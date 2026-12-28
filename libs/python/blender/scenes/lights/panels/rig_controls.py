@@ -211,8 +211,8 @@ def place_from_settings(target: bpy.types.Object, existing: Option[bpy.types.Obj
         members = (target, *descendants(target, layer))
         view = region.view_rotation if isinstance(region, bpy.types.RegionView3D) else None
 
-        def frame(depsgraph: bpy.types.Depsgraph) -> Outcome[tuple[Matrix, float]]:
-            return rig_frame(depsgraph, members, target=target, focus=RigFocus(setup.focus), bone=setup.bone, axes=RigAxes(setup.axes), view=view)
+        def frame(rig: Rig, depsgraph: bpy.types.Depsgraph) -> Outcome[tuple[Matrix, float]]:
+            return rig_frame(depsgraph, members, target=target, focus=RigFocus(setup.focus), bone=setup.bone, axes=RigAxes(setup.axes), upright=rig.outdoors, view=view)
 
         def stand(rig: Rig, at: tuple[Matrix, float]) -> Outcome[StandingRig]:
             pose, radius = at
@@ -224,7 +224,7 @@ def place_from_settings(target: bpy.types.Object, existing: Option[bpy.types.Obj
             copied = Snapshot.capture(setup).bind(lambda values: values.apply(attached.struct(standing.center)).outcome)
             return copied.bind(lambda _: rig_store(addon).write(standing.center, state)).map(lambda _: standing.lights)
 
-        return combined(stated_rig(state, setup.reference), evaluated_depsgraph(layer).bind(frame)).bind(stand).bind(keep)
+        return combined(stated_rig(state, setup.reference), evaluated_depsgraph(layer)).bind(lambda rig, depsgraph: frame(rig, depsgraph).bind(partial(stand, rig))).bind(keep)
 
     with ExitStack() as rollback:
         return commit(combined(context_member(context, bpy.types.Scene), context_member(context, bpy.types.ViewLayer), RIG_SETTINGS.bound(addon), rig_state(addon, source)).bind(place), rollback)

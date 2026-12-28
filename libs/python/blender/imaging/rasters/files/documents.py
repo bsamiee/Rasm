@@ -320,7 +320,7 @@ def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], dtype: numpy.dtype[C
         rgb = numpy.stack(tuple(place_channel(by_id.get(psdtags.PsdChannelId(index)), within, within, dtype) for index in range(3)), axis=-1)
         alpha = place_channel(by_id.get(psdtags.PsdChannelId.TRANSPARENCY_MASK), within, within, dtype, fill=opaque)
         mask_plane = by_id.get(psdtags.PsdChannelId.USER_LAYER_MASK)
-        mask = None if mask_plane is None or (rectangle := layer.mask.rectangle) is None else place_channel(mask_plane, rectangle, within, dtype, fill=opaque * (layer.mask.default_color or 0) / 255.0)
+        mask = None if mask_plane is None or (rectangle := layer.mask.rectangle) is None else place_channel(mask_plane, rectangle, within, dtype, fill=opaque * layer.mask.default_color / 255.0)
         return PixelLayer(name=name, color=rgb, alpha=alpha, origin=(within.left, within.top), mask=mask, mode=layer.blendmode, opacity=opacity, visible=visible)
 
     def children(group: str | None = None) -> Iterator[PixelLayer | LayerGroup]:

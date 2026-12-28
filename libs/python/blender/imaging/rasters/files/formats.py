@@ -51,7 +51,7 @@ class Codec(StrEnum):
 
 def openexr_release() -> tuple[int, ...]:
     """Release of the OpenEXR library OpenImageIO holds, which writes ZIP for a codec it predates."""
-    return tuple(map(int, re.findall(r"OpenEXR (\d+)\.(\d+)", OpenImageIO.get_string_attribute("library_list"))[0]))
+    return tuple(map(int, next(re.finditer(r"OpenEXR (\d+)\.(\d+)", OpenImageIO.get_string_attribute("library_list"))).groups()))
 
 
 CODEC_WRITERS: Final = MappingProxyType({

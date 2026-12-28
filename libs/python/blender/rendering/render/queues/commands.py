@@ -40,7 +40,7 @@ from rasm.render.execution.render import NATIVE_RENDERER, RenderCall, Renderer
 from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.jobs import captured_queue
-from rasm.render.queues.plans import JobScope, Plan, plan_scenes, QueueScope, ranged, scene_of, usual_frames
+from rasm.render.queues.plans import changed_scopes, JobScope, Plan, plan_scenes, QueueScope, ranged, scene_of, usual_frames
 from rasm.render.queues.preferences import post_test_notice, QUEUE_PREFERENCES, QueuePreferences
 from rasm.render.queues.sent import PrepareArguments, QUEUES, RunCommand, SentQueue
 from rasm.render.queues.temporal import FollowUp
@@ -148,6 +148,14 @@ def pack_blend(call: Call) -> Generator[float, None, Outcome[Finished]]:
 # --- [AUDIT]
 
 
+def changed_alone(addon: Addon, plan: Plan, /) -> Outcome[Plan]:
+    """Leaves out of a plan what would come out as the last queue of this folder that finished it rendered it."""
+    queues = QUEUES[addon]
+    runs = tuple(held.run for held in (queues.queues or queues.listed(bpy.data.filepath)).values() if held.run is not None)
+    changed = changed_scopes(plan.scopes, runs, framing=partial(FrameSize.framing, addon))
+    return changed.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, plan.title, member="change since the last finished queue")).map(lambda scopes: msgspec.structs.replace(plan, scopes=scopes))
+
+
 def audited(addon: Addon, scope: JobScope, day: datetime.date, scene: bpy.types.Scene, /) -> Outcome[None]:
     """Checks what one job names and the scene it renders, before anything is saved."""
     frames = scope.frames or ranged(scene)
@@ -250,15 +258,22 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
                 rendered = f"{delivery} stills" if delivery == len(frames) else f"{len(frames)} jobs, {delivery} frames"
                 return "\n".join((type(preferences.target).__name__, rendered, *((f"{extra} additional temporal source renders",) if extra else ())))
 
-            frames = self._planned(call, self.planning).bind(lambda plan: accumulated(map(counts, plan.scopes)))
-            return combined(QUEUE_PREFERENCES.read(call.addon), frames).map(described)
+            def told(plan: Plan) -> tuple[str, ...]:
+                few = 3
+                return tuple(f"{scope.title}: {', '.join(names[:few])}{f' and {len(names) - few} more' if len(names) > few else ''}" for scope in plan.scopes if (names := scope.changed))
+
+            def counted(plan: Plan) -> Outcome[str]:
+                heading = combined(QUEUE_PREFERENCES.read(call.addon), accumulated(map(counts, plan.scopes))).map(described)
+                return heading.map(lambda text: "\n".join((text, *told(plan))))
+
+            return self._planned(call, self.planning).bind(counted)
 
         @Operator.of(
             QueueScope,
             icon="RENDER_ANIMATION",
             condition=Preflight.condition,
             options=frozenset(),
-            invoke=Popup[QueueScope].dialog(message=summary, fields=("scope", "frames", "tile")),
+            invoke=Popup[QueueScope].dialog(message=summary, fields=("scope", "frames", "tile", "changed")),
             seed=lambda call, _event: option.of_optional(call.context.scene).map(lambda scene: {"frames": usual_frames(scene).name}).default_value({}),
         )
         def send_queue(call: Call[QueueScope]) -> Outcome[Finished]:
@@ -272,8 +287,8 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         return send_queue
 
     def _planned(self, call: Call[QueueScope], revise: Callable[[Addon, Plan], Outcome[Plan]] | None, /) -> Outcome[Plan]:
-        """Plans what the dialog asks for, with the second deliveries and what the extension changes."""
-        steps = (*(() if self.temporal is None else (self.temporal.planned,)), *(() if revise is None else (revise,)))
+        """Plans what the dialog asks for, without what is unchanged where it says so, with the second deliveries and what the extension changes."""
+        steps = (*((changed_alone,) if call.properties.changed else ()), *(() if self.temporal is None else (self.temporal.planned,)), *(() if revise is None else (revise,)))
         chosen = self.sets.bound(call.addon).bind(partial(plan_scenes, call.context, call.properties))
         return reduce(lambda plan, step: plan.bind(partial(step, call.addon)), steps, chosen)
 
@@ -306,7 +321,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             """Renders frames of a scene under the output root given after the record."""
 
             def placed(scene: bpy.types.Scene, root: Path) -> Outcome[tuple[Path, ...]]:
-                ready = combined(FileOutputs.bound(addon), ScenePaths.path(addon, scene)).bind(lambda routing, path: routing.set_up(scene, path.under(root)))
+                ready = ScenePaths.path(addon, scene).bind(lambda path: FileOutputs.set_up(addon, scene, path.under(root)))
                 return ready.bind(lambda _: delivery().deliver(scene, RenderCall(frames=arguments.frames), RunCommand.RENDER, frames=len(arguments.frames)))
 
             match trailing:

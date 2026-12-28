@@ -15,8 +15,6 @@ from rasm.records.fields import Finite
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_CIE_1931: Final = "CIE 1931 2 Degree Standard Observer"
-
 BT709_RGB_TO_XYZ: Final[NDArray[numpy.float64]] = numpy.array(colour.models.RGB_COLOURSPACE_BT709.matrix_RGB_to_XYZ, dtype=numpy.float64)
 BT709_RGB_TO_XYZ.setflags(write=False)
 
@@ -86,7 +84,7 @@ class WhitePoint(msgspec.Struct, frozen=True, kw_only=True):
 @cache
 def observer() -> NDArray[numpy.float64]:
     """CIE 1931 2° observer rows of wavelength in nm and XYZ color matching values."""
-    observer = colour.colorimetry.MSDS_CMFS[_CIE_1931]
+    observer = colour.colorimetry.MSDS_CMFS["CIE 1931 2 Degree Standard Observer"]
     rows = numpy.column_stack((observer.wavelengths, observer.values))
     rows.setflags(write=False)
     return rows

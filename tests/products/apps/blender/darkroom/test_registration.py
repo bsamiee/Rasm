@@ -9,7 +9,8 @@ from rasm.blender_host.plugin import Extension
 
 
 def test_a_disabled_extension_leaves_nothing_behind_and_returns_whole(extension: Extension, addon: Addon, run_script: Callable[[str], None]) -> None:
-    """Its commands and application handlers go when it is disabled, and come back once each when it is enabled again."""
+    """Its commands and application handlers go when it is disabled, and come back once each when it is enabled again, able to place an effect."""
+    exposure, adding = extension.module("rasm.compositing.effects.color.exposure").exposure, extension.module("catalog").effect_chain.commands.adding
     run_script(f"""
 import bpy
 
@@ -28,4 +29,10 @@ assert first[1] and first[0] != {{name: len(entries) for name, entries in before
 assert bpy.ops.preferences.addon_disable(module={extension.package!r}) == {{'FINISHED'}}
 assert state() == before
 assert enabled() == first
+
+assert getattr(getattr(bpy.ops, {addon.manifest.id!r}), {adding.key!r})(kind={exposure.kind!r}) == {{'FINISHED'}}
+(placed,) = bpy.context.scene.compositor_effects
+assert placed.name == {exposure.title!r} and placed.node_group is not None
+assert bpy.ops.preferences.addon_disable(module={extension.package!r}) == {{'FINISHED'}}
+assert state() == before
 """)

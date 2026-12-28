@@ -218,7 +218,7 @@ def _interrupted_by_signals() -> Generator[list[signal.Signals]]:
         elif not received:
             received.append(signal.Signals(number))
             interrupt = signal.getsignal(signal.SIGINT)
-            (interrupt if callable(interrupt) else signal.default_int_handler)(signal.SIGINT, frame)
+            (signal.default_int_handler if isinstance(interrupt, int | None) else interrupt)(signal.SIGINT, frame)
 
     with ExitStack() as stack:
         for number in _REQUESTS if threading.current_thread() is threading.main_thread() else ():

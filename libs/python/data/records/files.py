@@ -320,7 +320,7 @@ def remove_folder(path: Path, /) -> Outcome[Path]:
             removed = path.with_name(f"{_REMOVED}{uuid4().hex}")
             _rename(path, removed)
             shutil.rmtree(removed)
-            seq.iter(catch(shutil.rmtree, exception=OSError))(path.parent.glob(f"{_REMOVED}*"))
+            seq.iter(lambda left: shutil.rmtree(left, ignore_errors=True))(path.parent.glob(f"{_REMOVED}*"))
         elif path.exists(follow_symlinks=False):
             raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(path))
 

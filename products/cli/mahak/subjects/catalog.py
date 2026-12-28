@@ -1,54 +1,60 @@
-"""What a word of the command line names, and what that thing stands beside."""
+"""What a word names: the place it leads to, the kind of thing that lies there, and what a list or a manifest states of it."""
 
 from collections.abc import Callable
 import copy
-from difflib import get_close_matches
 from functools import partial
 from itertools import chain, starmap
 from pathlib import Path
 from typing import Final
 
 from expression import Error, Ok
+from expression.extra.result import catch
 import msgspec
 
 from rasm.bindings.listing import named
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import captured, Captures, MANIFEST, pictured, told
-from rasm.mahak.subjects.sources import Lookup, Subject
-from rasm.mahak.subjects.surfaces import Design, Document, mapped, shelved, titled
+from rasm.mahak.subjects.captures import Capture, captured, MANIFEST, pictured, pictures
+from rasm.mahak.subjects.designs import Design, Document
+from rasm.mahak.subjects.maps import mapped
+from rasm.mahak.subjects.sources import Anchor, Lookup, Place, Provenance, spelled, Subject
 from rasm.records.faults import Fault, Faults, Outcome, Reason
 from rasm.records.fields import Positive
-from rasm.records.files import nearest_folder, read_bytes
+from rasm.records.files import read_bytes
 from rasm.records.iterables import grouped
+from rasm.records.structs import layered
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 LIST: Final = "comparisons.json"
-KINDS: Final[tuple[Callable[[Lookup, Path, tuple[Path, ...], str, str], Outcome[Subject] | None], ...]] = (mapped, pictured)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Row(Document, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """One entry of a comparison list: a `candidate` by its word or a design in place of one, and the word of what it stands beside.
+class Entry(Document, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
+    """One thing as a file states it, a row of a comparison list or the whole of a manifest, with what it stands beside.
 
-    Paths start at the folder of the list. `width` is the meters both span, whatever a supplier or a camera says of
-    them, `thickness` the meters light from behind crosses in the thing, `families` more names that count as
-    recognizing it and `missing` what the candidate cannot show yet.
+    The thing is a `candidate` by its word, a design by its stages or, without either, the pictures its `captures` name
+    from an origin they share, every one beside the file where it names none. Paths start at the folder of the
+    file. `width` is the meters both sides span, whatever a supplier or a camera says of them, `thickness` the meters
+    light from behind crosses in the thing, `families` more names that count as recognizing it and `missing` what it
+    cannot show yet.
     """
 
     name: str = ""
     medium: Medium | None = None
     candidate: str = ""
+    provenance: Provenance = Provenance()
+    captures: tuple[Capture, ...] = ()
     reference: str = ""
     width: Positive | None = None
     thickness: Positive | None = None
     families: frozenset[str] = frozenset()
+    anchor: Anchor | None = None
     missing: str = ""
 
 
 class Catalog(Lookup, frozen=True, kw_only=True):
-    """What decodes words. A path is read as the list or manifest it holds, and else by the first of the `KINDS` that recognizes its files."""
+    """What decodes words. The first of the `KINDS` that recognizes a place reads it."""
 
     def subjects(self, word: str, /) -> tuple[Outcome[Subject], ...]:
         """Decodes one word into the subjects it names, each with its own faults so that a list keeps the rows that read.
@@ -65,17 +71,19 @@ class Catalog(Lookup, frozen=True, kw_only=True):
             One outcome per subject, or the fault of a file that cannot be read or a word that names nothing.
         """
         if word.lstrip().startswith(("{", "[")):
-            return self._stated(Ok(word.encode()), (self.folder / "design").resolve(), word)
-        place, _, said = (word, "", "") if (self.folder / Path(word).expanduser()).exists() else word.partition("#")
-        match self._placed(place), Document.chain(word) if self.presets else None:
-            case Error((Fault(reason=Reason.ABSENT),)), Document() as document:
-                called = frozenset(str(stage["chain"]).replace("_", " ") for stage in document.stages if "chain" in stage)
-                design = Design(document=document, folder=self.folder, library=self.library)
-                return (Ok(Subject(name=word, word=word, source=design, medium=design.medium, families=called)),)
+            return self.entries(Ok(word.encode()), Place(path=(self.folder / "design").resolve(), word=word))
+        name, said = _parted(self.folder, word)
+        match self.found(name), Document.chain(word):
+            case Ok(path), _:
+                return self.read(Place.of(path, said))
+            case Error((Fault(reason=Reason.ABSENT),)), Document() as document if self.presets:
+                design = Design(document=document, lookup=self)
+                return (Ok(Subject(name=word, word=word, source=design, medium=design.medium)),)
+            case Error((Fault(reason=Reason.ABSENT, cause=None) as lost,)), chained:
+                needs = (chained is not None, "a material needs --source, the library that forms it"), (not self.library and not Path(name).suffix, "a title needs the --library that holds it")
+                return (Error((copy.replace(lost, cause=", and ".join(text for lacks, text in needs if lacks).capitalize() or None),)),)
             case Error() as refused, _:
                 return (refused,)
-            case Ok(path), _:
-                return self._read(path, f"{spelled(path)}#{said}" if said else spelled(path), said)
 
     def subject(self, word: str, /) -> Outcome[Subject]:
         """Decodes a word that names one thing."""
@@ -85,106 +93,105 @@ class Catalog(Lookup, frozen=True, kw_only=True):
             case several:
                 return Error(Fault.of(Reason.OUTSIDE, word, f"{len(several)} subjects", member="one subject"))
 
-    def _placed(self, place: str, /) -> Outcome[Path]:
-        """Finds a file or folder by its path, or a folder by its title in the library."""
-        path = (self.folder / Path(place).expanduser()).resolve()
-        if path.exists():
-            return Ok(path)
-        match titled(self.library, place):
-            case Error((Fault(reason=Reason.ABSENT),)):
-                near = nearest_folder(path.parent)
-                close = get_close_matches(path.relative_to(near).parts[0], dict.fromkeys(chain((entry.name for entry in near.iterdir()), shelved(self.library))))
-                needs = (
-                    *(("a material needs --source, the library that forms it",) if not self.presets and Document.chain(place) is not None else ()),
-                    *(("a title needs the --library that holds it",) if not self.library and not path.suffix else ()),
-                )
-                return Error(Fault.of(Reason.ABSENT, near, f"Close: {', '.join(close)}" if close else ", and ".join(needs).capitalize() or None, member=place))
-            case found:
-                return found
+    # --- [PLACES]
 
-    # --- [FILES]
+    def read(self, place: Place, /) -> tuple[Outcome[Subject], ...]:
+        """Reads a place as the first kind that recognizes it."""
+        return next(filter(None, (kind(self, place) for kind in KINDS)), ())
 
-    def _read(self, path: Path, word: str, said: str, /) -> tuple[Outcome[Subject], ...]:
-        """Reads the list or manifest of a folder, what a kind of thing recognizes, or a file as JSON. A folder that holds none of these stands for the only folder in it, or for the lists below it."""
-        entries = tuple(sorted(entry for entry in path.iterdir() if not entry.name.startswith("."))) if path.is_dir() else (path,)
-        document = next((path / name for name in (LIST, MANIFEST) if (path / name).is_file()), None)
-        match next(filter(None, (kind(self, path, entries, word, said) for kind in KINDS)), None) if document is None else None, tuple(filter(Path.is_dir, entries)):
-            case None, _ if document is not None or path.is_file():
-                return self._stated(read_bytes(document or path), document or path, word, said)
-            case None, (only,):
-                return self._read(only, word, said)
-            case None, inner:
-                kinds = ", ".join(sorted({entry.suffix.lower() for entry in entries if entry.suffix}))
-                has = f"Each folder in it is a word of its own: {', '.join(map(spelled, inner))}" if inner else f"It has {kinds}" if kinds else None
-                nothing = Error(Fault.of(Reason.ABSENT, path, has, member="picture, clip, map set, manifest or list this reads"))
-                return tuple(chain.from_iterable(self._stated(read_bytes(file), file, spelled(file), said) for file in sorted(path.rglob(LIST)) or sorted(path.rglob("*.json")))) or (nothing,)
-            case found, _:
-                return (found,)
+    def listed(self, place: Place, /) -> tuple[Outcome[Subject], ...]:
+        """Recognizes a folder with a list or a manifest in it, or a file that is no picture."""
+        alone = place.path.is_file() and not pictures(place.files)
+        files = place.files if alone else tuple(filter(Path.is_file, (place.path / name for name in (LIST, MANIFEST))))
+        return self.entries(read_bytes(files[0]), copy.replace(place, path=files[0])) if files else ()
 
-    def _stated(self, read: Outcome[bytes], path: Path, word: str, said: str = "", /) -> tuple[Outcome[Subject], ...]:
-        """Reads a file that is no picture as JSON: a list of rows, whose file, or whose folder for a `comparisons.json`, is named by the word a stranger calls them, one row or design, or a manifest."""
-        near = copy.replace(self, folder=path.parent)
-        match read:
-            case Ok(raw) if raw.lstrip().startswith((b"{", b"[")):
-                pass
-            case Ok():
-                return (Error(Fault.of(Reason.UNREADABLE, path, f"Nothing here reads {path.suffix or 'such a file'}. Export a picture as TIFF, PNG or JPEG")),)
-            case Error() as refused:
-                return (refused,)
-        try:
-            match msgspec.json.decode(raw):
-                case list(listed):
-                    rows, title = msgspec.convert(listed, tuple[Row, ...]), path.parent.name if path.name == LIST else path.stem
-                case ({"formed": _} | {"candidate": _}) as single:
-                    row = msgspec.convert(single, Row)
-                    return (near.formed(row, "-".join(filter(None, (row.name or path.stem, said))), word, said),)
-                case manifest:
-                    return (told(said).bind(partial(captured, near, path, word, msgspec.convert(manifest, Captures))),)
-        except msgspec.DecodeError as error:
-            return (Error(Fault.of(Reason.INVALID, path, error)),)
-        chosen, _, variant = said.partition("#")
-        titles = grouped((row.name or Path(row.candidate.partition("#")[0]).stem or f"{at}", row) for at, row in enumerate(rows, 1))
+    def nested(self, place: Place, /) -> tuple[Outcome[Subject], ...]:
+        """Takes a folder nothing else recognizes for the only one in it, or for the lists below it."""
+        folders, kinds = tuple(filter(Path.is_dir, place.files)), sorted({file.suffix.lower() for file in place.files} - {""})
+        inner = folders if len(folders) == 1 else sorted(place.path.rglob(LIST)) or sorted(place.path.rglob("*.json"))
+        has = (folders, f"Each folder in it is a word of its own: {', '.join(map(spelled, folders))}"), (kinds, f"It has {', '.join(kinds)}")
+        nothing = Fault.of(Reason.ABSENT, place.path, next((text for held, text in has if held), None), member="picture, clip, map set, manifest or list this reads")
+        return tuple(chain.from_iterable(self.read(Place.of(path, place.said)) for path in inner)) or (Error(nothing),)
 
-        def only(name: str, same: tuple[Row, ...], /) -> Outcome[Subject]:
-            if len(same) > 1:
-                return Error(Fault.of(Reason.INVALID, path, f"{len(same)} rows are named {name}"))
-            called = "-".join(filter(None, (f"{title}/{name}", variant)))
-            return near.formed(copy.replace(same[0], families=same[0].families | {title}), called, f"{spelled(path)}#{said or name}", variant).map_error(partial(owned, called))
+    # --- [ENTRIES]
 
-        return (named(titles, chosen, path).bind(partial(only, chosen)),) if chosen else tuple(starmap(only, titles.items())) or (Error(Fault.of(Reason.ABSENT, path, member="row")),)
+    def entries(self, content: Outcome[bytes], place: Place, /) -> tuple[Outcome[Subject], ...]:
+        """Reads the one entry a file holds, or of a list the row its `said` names and else all of them. Rows are called by the file, a list or manifest of the usual name by its folder."""
+        path, near = place.path, copy.replace(self, folder=place.path.parent)
+        title, (chosen, _, said) = path.parent.name if path.name in {LIST, MANIFEST} else path.stem, place.said.partition("#")
 
-    def formed(self, stated: Row, name: str, word: str, variant: str, /) -> Outcome[Subject]:
-        """Forms the subject of a row, or of one variant of its design, its paths starting at the folder of its list."""
-
-        def formed(row: Row, /) -> Outcome[Subject]:
-            match row.stages, row.candidate:
-                case (_, *_), "":
-                    document = msgspec.convert({part: getattr(row, part) for part in Document.__struct_fields__}, Document)
-                    design = Design(document=document, folder=self.folder, library=self.library)
-                    return Ok(Subject(name=name, word=word, source=design, medium=row.medium or design.medium))
-                case (), str(candidate) if candidate:
-                    return copy.replace(self, medium=row.medium or self.medium, width=row.width or self.width).subject(candidate)
+        def decoded(raw: bytes, /) -> Outcome[tuple[Entry, ...] | Entry]:
+            match raw.lstrip()[:1]:
+                case b"{" | b"[":
+                    return catch(msgspec.json.Decoder(tuple[Entry, ...] | Entry).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.INVALID, path))
                 case _:
-                    return Error(Fault.of(Reason.UNMET, "the row", member="either a candidate or the stages of a design"))
+                    return Error(Fault.of(Reason.UNREADABLE, path, f"Nothing here reads {path.suffix or 'such a file'}. Export a picture as TIFF, PNG or JPEG"))
 
-        def whole(held: Subject, /) -> Subject:
-            reference, folder = (stated.reference, self.folder) if stated.reference else (held.reference, held.folder)
-            thickness, families = stated.thickness or held.thickness, held.families | stated.families
-            return copy.replace(held, name=name, word=word, reference=reference, folder=folder, width=stated.width, thickness=thickness, families=families, missing=stated.missing)
+        def only(name: str, rows: tuple[Entry, ...], /) -> Outcome[Subject]:
+            match rows:
+                case (row,):
+                    called = copy.replace(place, word=f"{spelled(path)}#{place.said or name}", said=said)
+                    return near.entered(copy.replace(row, families=row.families | {title}), f"{title}/{name}", called).map_error(partial(owned, f"{title}/{name}"))
+                case _:
+                    return Error(Fault.of(Reason.INVALID, path, f"{len(rows)} rows are named {name}"))
 
-        return (stated.variant(variant) if variant else Ok(stated)).bind(formed).map(whole)
+        def read(held: tuple[Entry, ...] | Entry, /) -> tuple[Outcome[Subject], ...]:
+            match held:
+                case Entry():
+                    return (near.entered(held, held.name or title, place),)
+                case ():
+                    return (Error(Fault.of(Reason.ABSENT, path, member="row")),)
+                case _:
+                    rows = grouped((row.name or Path(row.candidate.partition("#")[0]).stem or f"{at}", row) for at, row in enumerate(held, 1))
+                    return (named(rows, chosen, path).bind(partial(only, chosen)),) if chosen else tuple(starmap(only, rows.items()))
+
+        return content.bind(decoded).map(read).default_with(lambda faults: (Error(faults),))
+
+    def entered(self, entry: Entry, name: str, place: Place, /) -> Outcome[Subject]:
+        """Reads the thing an entry states, and lays all else it states over what the thing says of itself. What is said of a design is the variant to take, which its name then holds."""
+        near = copy.replace(self, medium=entry.medium or self.medium, width=entry.width or self.width)
+        match entry:
+            case Entry(candidate="", stages=()):
+                origin, variant = Capture(provenance=layered(entry.provenance, Provenance(specimen=entry.name))), ""
+                found = captured(near, place, tuple(row.over(origin) for row in entry.captures or (Capture(),)))
+            case Entry(candidate="", captures=()):
+                variant, chosen = place.said, entry.variant(place.said) if place.said else Ok(entry)
+                designs = chosen.map(lambda own: Design(document=Document(**{part: getattr(own, part) for part in Document.__struct_fields__}), lookup=self))
+                found = designs.map(lambda design: place.subject(design, medium=design.medium))
+            case Entry(stages=(), captures=()):
+                variant, found = place.said, near.subject("#".join(filter(None, (entry.candidate, place.said))))
+            case _:
+                return Error(Fault.of(Reason.UNMET, "the row", member="either a candidate, captures or the stages of a design"))
+
+        def stated(held: Subject, /) -> Subject:
+            called = "-".join(filter(None, (name, variant)))
+            return layered(Subject(name=called, word=place.word, source=held.source, folder=self.folder if entry.reference else held.folder), entry, held)
+
+        return found.map(stated)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def spelled(path: Path, /) -> str:
-    """Spells a path from the home folder where it lies below it, so another machine finds it too."""
-    home = Path.home().resolve()
-    return f"~/{path.relative_to(home)}" if path.is_relative_to(home) else str(path)
+def _parted(folder: Path, word: str, /) -> tuple[str, str]:
+    """Parts a word from what stands behind its `#`, unless a file has all of it for its name."""
+    name, _, said = word.partition("#")
+    return (word, "") if (folder / Path(word).expanduser()).exists() else (name, said)
+
+
+def lasting(word: str, /) -> str:
+    """Spells a word that names a file so that it names it from any folder, with what stands behind it."""
+    name, said = _parted(Path(), word)
+    path = Path(name).expanduser()
+    return "#".join(filter(None, (spelled(path.resolve()), said))) if path.exists() else word
 
 
 def owned(name: str, faults: Faults, /) -> Faults:
     """Says which subject some faults keep out, once for each."""
     first, *rest = (fault if fault.subject.partition(": ")[0] == name else copy.replace(fault, subject=f"{name}: {fault.subject}") for fault in faults)
     return first, *rest
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+KINDS: Final[tuple[Callable[[Catalog, Place], tuple[Outcome[Subject], ...]], ...]] = (Catalog.listed, mapped, pictured, Catalog.nested)

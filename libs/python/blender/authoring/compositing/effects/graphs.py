@@ -236,7 +236,7 @@ def _built[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], co
                 return Ok(result)
             blend = held.blend
             return blend.coverage(original, FRAME_INPUTS.aspect, FRAME_INPUTS.scale, config).bind(
-                lambda cover: mixed_back(item_key(Entry.blend), background, result, blend.mode, blend.opacity if cover is None else math("MULTIPLY", blend.opacity, cover))
+                lambda cover: mixed_back(item_key(Entry.blend), background, result, blend.mode, blend.opacity if cover is None else math("MULTIPLY", blend.opacity, cover), over=effect.mix is Mix.OVER)
             )
 
         return combined(*sides).bind(finished)

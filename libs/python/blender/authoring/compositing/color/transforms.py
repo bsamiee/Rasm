@@ -89,14 +89,14 @@ def convert_to_display(image: Input, view: DisplayView, /, *, invert: Input = Fa
 
 
 def pointwise_color(key: Identifier, entering: Expr, operation: Callable[[Expr], Outcome[Expr]]) -> Outcome[Expr]:
-    """Applies straight-color graph to associated RGB, zero alpha keeping transformed RGB."""
-    return operation(straight(entering)).map(lambda adjusted: associated_color(key, adjusted, entering["Alpha"]))
+    """Applies an operation on straight color to associated RGB. Light at zero alpha goes through it as it is, and an empty pixel stays empty."""
+    lit = vector_math("LENGTH", entering) > 0.0
+    return operation(straight(entering)).map(lambda adjusted: associated_color(key, adjusted, entering["Alpha"], vector_math("SCALE", adjusted, lit)))
 
 
-def associated_color(key: Identifier, adjusted: Expr, alpha: Expr, uncovered: Expr | None = None, /) -> Expr:
-    """Associates straight RGB with alpha. A pixel at zero alpha takes the light given for it, or keeps its RGB as it is."""
+def associated_color(key: Identifier, adjusted: Expr, alpha: Expr, light: Expr, /) -> Expr:
+    """Associates straight RGB with alpha. A pixel at zero alpha takes the light given for it."""
     associated = Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", set_alpha(adjusted, alpha)),), socket="Image", socket_type=bpy.types.NodeSocketColor)
-    light = adjusted if uncovered is None else uncovered
     return where(compare("EQUAL", alpha, 0.0, data_type=bpy.types.NodeSocketFloat, epsilon=0.0), set_alpha(light, alpha), associated).keyed(key)
 
 
@@ -108,6 +108,12 @@ def reassociated(key: Identifier, adjusted: Expr, source: Expr, /) -> Expr:
 def straight(image: Input) -> Expr:
     """Divides associated color by its alpha through Alpha Convert."""
     return Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", image), ("Type", "To Straight")), socket="Image", socket_type=bpy.types.NodeSocketColor)
+
+
+def laid_over(below: Input, above: Input, share: Input[float] = 1.0, /) -> Expr:
+    """Lays a share of an associated picture over another. Light it holds at zero alpha is added."""
+    inputs = (("Background", below), ("Foreground", above), ("Fac", share))
+    return Expr(kind=bpy.types.CompositorNodeAlphaOver, inputs=inputs, socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
 # --- [COORDINATES]
