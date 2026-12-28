@@ -9,7 +9,6 @@
 #include "graphics/shading/primitives.h"
 #include "hairs.h"
 #include "yarn.h"
-#include "yarn_order.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -84,7 +83,7 @@ MEANING("Distance between tufts as they fill the wales, which keep their own") i
 }
 
 MEANING("Tufts across and along the rows after which the pile comes round again") inline auto material_pile::repeat() const -> float2 {
-    return float2(ribs().x, float(yarn_repeat(2U, uint(order_extent(rows).yarns))));
+    return float2(ribs().x, float(yarn_repeat(2U, uint(order_count(rows)))));
 }
 
 inline auto material_pile::spacings() const -> metal::array<Pattern_steps, 4> {
