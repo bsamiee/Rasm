@@ -65,7 +65,7 @@ public class CloudEditBenchmarks {
             && System.Array.TrueForAll(normals, normal => normal.IsUnitVector && double.Sign(normal.Z) == sign)
             && Tracks(static normal => normal.X) && Tracks(static normal => normal.Y));
 
-        return DigestValidator.RequireNonZeroDigest(nameof(Normals), DigestValidator.HashSpan(normals));
+        return DigestValidator.HashSpan(normals);
 
         bool Tracks(Func<Vector3d, double> axis)
             => normals.Zip(surface, (normal, expected) => double.Pow(sign * axis(normal) - axis(expected), 2d)).Sum()

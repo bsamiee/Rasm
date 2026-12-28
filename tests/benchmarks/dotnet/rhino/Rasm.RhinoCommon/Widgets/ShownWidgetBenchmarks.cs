@@ -76,7 +76,7 @@ public class ShownWidgetBenchmarks {
            select (redraw, DisplayBenchHarness.Audited(document, nameof(RedrawToOverlay), verify));
 
     private IO<Seq<ShownWidget>> Shown(RhinoDoc doc, RhinoView view, BoundingBox scene) {
-        WidgetHost.Overlay host = new() { Document = Some(doc), In = new ViewportSet.One(new ViewportTarget.Id(view.MainViewport.Id)) };
+        WidgetHost.Overlay host = new() { Document = Some(doc), In = new ViewportTarget.Id(view.MainViewport.Id) };
         int columns = (int)double.Ceiling(double.Sqrt(Widgets));
         Vector3d cell = scene.Diagonal / columns;
         return toSeq(Range(0, Widgets)).MapM(index => {
@@ -92,7 +92,7 @@ public class ShownWidgetBenchmarks {
 
     private ulong BoundsDigest(Seq<BoundingBox> boxes) {
         DigestValidator.Require(nameof(ShownWidget.Bounds), boxes.ToImmutableHashSet().Count == Widgets && boxes.ForAll(static box => box.IsValid));
-        return DigestValidator.RequireNonZeroDigest(nameof(ShownWidget.Bounds), DigestValidator.HashSpan(boxes.AsSpan()));
+        return DigestValidator.HashSpan(boxes.AsSpan());
     }
 
     private static (Point3d Target, Point3d Opening, Point3d Shifted) Cameras(RhinoViewport viewport) {

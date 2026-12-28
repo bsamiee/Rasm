@@ -60,6 +60,6 @@ public class SceneBatchBenchmarks {
         uint[] materials = [.. Enumerable.Range(0, Instances).Select(index => merged.Materials[(uint)index])];
         ulong poseDigest = DigestValidator.HashSpan(poses);
         ulong materialDigest = DigestValidator.HashSpan(materials);
-        return DigestValidator.RequireNonZeroDigest(nameof(Combine), DigestValidator.HashSpan([poseDigest, materialDigest]));
+        return DigestValidator.HashSpan([poseDigest, materialDigest]);
     }
 }

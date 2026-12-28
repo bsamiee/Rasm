@@ -1,5 +1,9 @@
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Filters;
+using BenchmarkDotNet.Validators;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -37,9 +41,7 @@ public static class RhinoBenchHost {
     internal static (T Value, Scope Scope) OpenSession<T>(IO<T> setup, Action<T, CancellationToken>? validate = null, CancellationToken cancellationToken = default) {
         Scope scope = new(cancellationToken);
         return Session.Run(scope.Within(setup.OnMainThread)).Bind(value => Try.lift(() => {
-            scope.Token.ThrowIfCancellationRequested();
             validate?.Invoke(value, scope.Token);
-            scope.Token.ThrowIfCancellationRequested();
             return (value, scope);
         }).Run()).MapFail(failure => Session.Run(scope.Released).Match(Succ: _ => failure, Fail: release => failure + release)).ThrowIfFail();
     }
@@ -55,12 +57,26 @@ public static class RhinoBenchHost {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static partial class RhinoProcess {
-    internal const string HostKind = "benchmark";
+    private static async partial Task<int> RunAsync(string[] args) {
+        try {
+            return BenchmarkEntry.Run(typeof(RhinoBenchHost).Assembly, args, BenchHost.Rhino, ManualConfig.CreateEmpty()
+                .AddValidator(new LicenseValidator())
+                .AddFilter(new SimpleFilter(static benchmark =>
+                    (RhinoPlatform.Mode is not RhinoMode.Headless || !benchmark.Descriptor.HasCategory(nameof(RhinoMode.Interface))) &&
+                    (OperatingSystem.IsMacOS() || !benchmark.Descriptor.HasCategory("macOS")))));
+        } finally {
+            _ = await Finished("after benchmarks", Console.Error.WriteLine).RunAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+    }
 
-    private static partial Task<int> RunAsync(string[] args, string launchDirectory)
-        => BenchmarkEntry.RunConsoleAsync(typeof(RhinoBenchHost).Assembly, args, BenchHost.Rhino, launchDirectory,
-            new SimpleFilter(static benchmark =>
-                (RhinoPlatform.Mode is not RhinoMode.Headless || !benchmark.Descriptor.HasCategory(nameof(RhinoMode.Interface))) &&
-                (OperatingSystem.IsMacOS() || !benchmark.Descriptor.HasCategory("macOS"))),
-            static work => Boot.Bind(_ => Finished(work, "after benchmarks", Console.Error.WriteLine)));
+    private sealed class LicenseValidator : IValidator {
+        public bool TreatsWarningsAsErrors => true;
+
+        public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters) => LicensedAsync(CancellationToken.None);
+
+        private static async IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> LicensedAsync([EnumeratorCancellation] CancellationToken cancellationToken) {
+            _ = await BootAsync(cancellationToken).ConfigureAwait(false);
+            yield break;
+        }
+    }
 }

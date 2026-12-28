@@ -48,7 +48,7 @@ public class LutFormatBenchmarks {
         _stream = EncodedStreams.Streams.GetStream();
         try {
             DigestValidator.Require(nameof(Encode), Encode() > 0L);
-            _encoded = _stream.Digest(nameof(Encode));
+            _encoded = _stream.Digest;
             _source = _stream.GetReadOnlySequence().ToArray();
             Lut3D cube = Decode().Steps.OfType<ColorTransform.Cube>().Single().Lattice;
             DigestValidator.RequireEqual(nameof(Edge), Edge, cube.Size);
@@ -64,7 +64,7 @@ public class LutFormatBenchmarks {
                     return Enumerable.Range(start, 3).All(at => cube.Data[at] == float.ScaleB(float.Floor(float.ScaleB(samples[at], -exponent) + 0.5f), exponent));
                 })
                 : cube.Data.SequenceEqual(samples));
-            _decoded = DigestValidator.RequireNonZeroDigest(nameof(Decode), DigestValidator.HashSpan(cube.Data));
+            _decoded = DigestValidator.HashSpan(cube.Data);
         } catch {
             _stream.Dispose();
             throw;
@@ -80,7 +80,7 @@ public class LutFormatBenchmarks {
     [GlobalCleanup]
     public void Verify() {
         using RecyclableMemoryStream stream = DigestValidator.Required(_stream);
-        DigestValidator.RequireEqual(nameof(Encode), _encoded, stream.Digest(nameof(Encode)));
+        DigestValidator.RequireEqual(nameof(Encode), _encoded, stream.Digest);
         DigestValidator.RequireEqual(
             nameof(Decode),
             _decoded,

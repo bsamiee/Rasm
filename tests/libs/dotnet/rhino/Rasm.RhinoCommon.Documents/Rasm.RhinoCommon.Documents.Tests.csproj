@@ -23,7 +23,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Fixtures">
-        <Compile Include="../../../../support/dotnet/Rasm.Benchmarking/DeterministicLcg.cs;../../../../support/dotnet/RhinoHost/DeterministicFixtures.cs;../../../../support/dotnet/RhinoHost/PythonEngine.cs"
-            Link="Host/%(Filename)%(Extension)" />
+        <Compile Include="../../../../support/dotnet/RhinoHost/PythonEngine.cs" Link="Host/PythonEngine.cs" />
     </ItemGroup>
 </Project>

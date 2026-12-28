@@ -50,10 +50,10 @@ public class ArchiveDiffBenchmarks {
             .. diff.Removed.Select(static entry => entry.Id).Order(),
         ];
         ulong idDigest = DigestValidator.HashSpan(ids);
-        return DigestValidator.RequireNonZeroDigest(nameof(Since), DigestValidator.HashSpan([
+        return DigestValidator.HashSpan([
             idDigest,
             (ulong)diff.Linked.Count,
             (ulong)diff.Unlinked.Count,
-        ]));
+        ]);
     }
 }

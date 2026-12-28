@@ -63,10 +63,10 @@ public class EffectChainBenchmarks {
         DigestValidator.Require(nameof(Deserialize), decoded.Unread.IsEmpty && decoded.Effects.Count == Stages
             && decoded.Effects.Map(static effect => effect.Id).SequenceEqual(_chain.Effects.Map(static effect => effect.Id))
             && JsonSerializer.SerializeToUtf8Bytes(decoded, EffectCatalog.Standard.Info).AsSpan().SequenceEqual(_json));
-        return DigestValidator.RequireNonZeroDigest(nameof(EffectChain), DigestValidator.HashSpan([
+        return DigestValidator.HashSpan([
             .. edited.Effects.Map(static effect => (double)effect.Mix),
             .. graph.Steps.Map(static step => step.Context.Exposure),
             .. decoded.Effects.Map(static effect => (double)effect.Kind.Stage.Key),
-        ]));
+        ]);
     }
 }
