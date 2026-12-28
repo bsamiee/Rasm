@@ -147,7 +147,7 @@ public final class Renderer: Sendable {
             let (passes, transients) = isCurrent ? early : try await program(passes, on: ring, bundle: bundle)
             func send(_ passes: [PreparedPass], _ request: SubmissionRequest, keeping plans: PlanChanges = PlanChanges()) async throws(RenderingError) -> GPUSubmission {
                 let request = measured(request, works: passes.map(\.work))
-                return try await PipelineWaits.retrying { compiling async throws(RenderingError) in
+                return try await SubmissionWaits.retrying { compiling async throws(RenderingError) in
                     try await ring.waitingForMemory { () async throws(RenderingError) in
                         try await ring.submit(request) { graph throws(RenderingError) in
                             try validate()
@@ -241,7 +241,7 @@ public final class Renderer: Sendable {
 
     private func prepared(_ passes: [Pass], on ring: FrameRing, bundle: ShaderBundle?, transients: TransientLease) async throws(RenderingError) -> [PreparedPass] {
         let passes = try transients.place(passes, in: ring.history)
-        let ready = try await PipelineWaits.retrying { compiling async throws(RenderingError) in
+        let ready = try await SubmissionWaits.retrying { compiling async throws(RenderingError) in
             try RenderingError.checkCancellation()
             return try compiling.collecting { () throws(RenderingError) in try prepare(passes, history: ring.history, bundle: bundle) }
         }
