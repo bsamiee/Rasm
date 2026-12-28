@@ -45,13 +45,13 @@ internal sealed record DocumentGrade(EffectChain Stack, Option<Guid> ActiveLook)
             from active in IO.lift(() => Active.Read(settings))
             select new DocumentGrade(stack, active.Flatten())).OnMainThread;
 
-    internal IO<Unit> Write(RhinoDoc doc) => StackEffect.Write<GradeEffect>(doc, Stack, Active.Save<RenderSettings>(ActiveLook));
+    internal IO<Unit> Write(RhinoDoc doc) => EffectList.Write<GradeEffect, EffectChain>(doc, Stack, Active.Save<RenderSettings>(ActiveLook));
 
     private static IO<Unit> Written(RhinoDoc doc, bool sameStack, bool sameLook, DocumentGrade next)
         => (sameStack, sameLook) switch {
             (true, true) => unitIO,
             (true, false) => RenderSettingsSource.Edit(doc, Active.Save<RenderSettings>(next.ActiveLook)),
-            (false, true) => StackEffect.Write<GradeEffect>(doc, next.Stack),
+            (false, true) => EffectList.Write<GradeEffect, EffectChain>(doc, next.Stack),
             (false, false) => next.Write(doc),
         };
 }
@@ -96,23 +96,22 @@ internal static class EffectStack {
 [SupportedOSPlatform("macos")]
 [CustomPostEffect(PostEffectType.Early, nameof(Darkroom), PostEffectStyles.ExecuteForProductionRendering | PostEffectStyles.ExecuteForRealtimeRendering
     | PostEffectStyles.DefaultShown | PostEffectStyles.DefaultOn)]
-internal sealed class GradeEffect : StackEffect<GradeEffect>, IDefined<StackDefinition> {
+internal sealed class GradeEffect : DefinedEffect<GradeEffect, EffectChain>, IDefined<EffectDefinition<EffectChain>> {
     private static readonly Lazy<Fin<MetalRenderer>> s_renderer = new(static () =>
         use(MetalRenderer.Default).Bind(static renderer => renderer.With(OpenImageDenoise.Open)).Bracket().RunSafe());
 
     internal static IO<MetalRenderer> Renderer { get; } = IO.lift(static () => s_renderer.Value);
 
-    public static StackDefinition Definition { get; } = new(EffectCatalog.Standard) {
-        Sections = [EffectRows.Section],
-        Run = static (document, stack) =>
-            from settings in PlugInSettings.Stored.Read
-            from renderer in Renderer
-            select new StackRun(document, stack) {
-                Samples = settings.Samples,
-                Renderer = renderer,
-                SourceDenoise = Conversions.Present(settings.DenoiseCompleted, new Denoise()),
-            },
-    };
+    public static EffectDefinition<EffectChain> Definition { get; } = StackRun.Effect(EffectCatalog.Standard, Run) with { Sections = [EffectRows.Section] };
+
+    internal static IO<StackRun> Run(Option<RhinoDoc> document, EffectChain stack)
+        => from settings in PlugInSettings.Stored.Read
+           from renderer in Renderer
+           select new StackRun(document, stack) {
+               Samples = settings.Samples,
+               Renderer = renderer,
+               SourceDenoise = Conversions.Present(settings.DenoiseCompleted, new Denoise()),
+           };
 
     internal static IO<Unit> Snapshots
         => IO.lift(static () => Session.PlugIn.Map(static plugIn => new SnapshotDefinition(

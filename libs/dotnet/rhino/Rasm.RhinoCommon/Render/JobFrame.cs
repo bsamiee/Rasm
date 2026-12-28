@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
@@ -49,6 +50,13 @@ public sealed record JobFrame(Option<SequenceNumber> Number, Option<NodaTime.Dur
 
 public sealed record StagedFile(Seq<NamePart> Parts, FileExtension Extension, Func<FilePath, IO<Unit>> Write) {
     internal static NamePart Publication { get; } = NamePart.Create(nameof(StagedFile));
+
+    public static StagedFile Encoded(FileExtension extension, Func<Stream, IO<Unit>> encode, Seq<NamePart> parts = default)
+        => new(parts, extension, path => FilePublication.Write(path, encode, FileWriteMode.CreateNew));
+
+    [Description("Writes files together or not at all, under the names an output gives them in a document")]
+    public static IO<Seq<(OutputName Name, FilePath Path)>> Publish(RhinoDoc doc, FileOutput output, params Seq<StagedFile> files)
+        => output.Address(doc).Bind(place => Publish(output, place, files, scopeParts: true)).Map(static published => published.Files);
 
     internal static IO<(Seq<(OutputName Name, FilePath Path)> Files, Option<StagedFrame> Receipt)> Publish(
         FileOutput output, OutputAddress place, Seq<StagedFile> files, Option<SequenceNumber> number = default, bool scopeParts = false,
