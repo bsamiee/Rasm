@@ -27,7 +27,7 @@ from rasm.render.files.nodes import file_output_nodes
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.plans import scene_of
-from rasm.render.queues.progress import no_trailing, RunCommand
+from rasm.render.queues.progress import RunCommand
 from rasm.render.queues.queue import Dispatcher
 from rasm.render.queues.temporal import Blend, reconstructed
 from rasm.render_jobs.queues.jobs import Job, Task
@@ -89,12 +89,12 @@ def commanded(dispatcher: Dispatcher, arguments: RenderFrames, trailing: tuple[s
             return Error(Fault.of(Reason.OUTSIDE, RunCommand.RENDER, trailing, member="<output root>"))
 
 
-def worked(dispatcher: Dispatcher, trailing: tuple[str, ...]) -> Outcome[int]:
+def worked(dispatcher: Dispatcher, arguments: tuple[str, ...]) -> Outcome[int]:
     """Renders the tasks a supervisor sends on standard input."""
     opened = partial(
         open_batch, dispatcher.addon.manifest.id, partial(_dispatched, dispatcher), temporal=None if dispatcher.temporal is None else partial(dispatcher.temporal.blended_frame, dispatcher.addon)
     )
-    return no_trailing(RunCommand.WORK, trailing).bind(lambda _: receive_batch(opened)).map(lambda _: 0)
+    return Error(Fault.of(Reason.OUTSIDE, RunCommand.WORK, arguments, member="no arguments")) if arguments else receive_batch(opened).map(lambda _: 0)
 
 
 def _dispatched(dispatcher: Dispatcher, scene: bpy.types.Scene, call: RenderCall, /, *, alone: bool, publish: Publish | None) -> Outcome[tuple[Written, ...]]:
