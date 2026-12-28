@@ -151,10 +151,9 @@ struct Pattern_period {
     Pattern_period(const float2 span = 0.0F, const float most = 1.0F)
         : length(span), stretch(most) {}
 
-    MEANING("What of it a pattern drawn at a place closes: the tile that place lies on, however its frame is turned or stretched, and nothing on a piece, which ends at its own edges") auto on(
-        const Surface_location at) const -> Pattern_period {
-        const metal::float2x2 tile = at.tile();
-        return {metal::any(length > 0.0F) ? metal::abs(tile[0]) + metal::abs(tile[1]) : length, stretch};
+    MEANING("What of it a pattern drawn at a place closes: the tile that place lies on, in its own frame, and nothing on a piece, which ends at its edges") auto on(const Surface_location at) const
+        -> Pattern_period {
+        return {metal::any(length > 0.0F) ? at.period().xy : length, stretch};
     }
 };
 
