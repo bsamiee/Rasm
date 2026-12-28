@@ -155,8 +155,6 @@ internal sealed class CommandScope {
            from copied in Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), plane, [Some(image)])
            select copied;
 
-    internal IO<IMTLBuffer> Rented(nuint length) => IO.lift(() => Stream.Resources.Buffer(length));
-
     internal IO<IMTLTexture> Rented(Func<MTLTextureDescriptor> shape)
         => IO.lift(() => {
             using MTLTextureDescriptor descriptor = shape();

@@ -95,7 +95,7 @@ internal static class Statistics {
             Measurement.Histogram histogram => At(histogram.Scale.Bins, 1, sample => Binned(sample, histogram.Scale, input.Content.Code())),
             Measurement.Scope plot => (sample => sample.Target.Destination.Colored.Bind(written => Scoped(sample, Placed(plot.Kind, written, sample))),
                 source => Plot(plot.Kind, source)),
-            Measurement.ScopeCells cells => (sample => IO.lift(Plot(cells.Kind, sample.Target.Extent)).Bind(plot => ScopeCells(sample.Target, Placed(cells.Kind, plot, sample))), Fin.Succ),
+            Measurement.ScopeCells cells => (sample => IO.lift(Plot(cells.Kind, sample.Target.Extent)).Bind(plot => ScopeCells(sample, Placed(cells.Kind, plot, sample))), Fin.Succ),
             Measurement.Palette palette => At(palette.Size, 2, sample => Cluster(sample, palette.Size)),
             Measurement.Lighting lighting => Tables(lighting).Map(static table => table.Area).Aggregate(Rectangle.Union) switch {
                 var sheet => At(sheet.Width, sheet.Height, sample => Light(sample, lighting)),
@@ -267,26 +267,23 @@ internal static class Statistics {
     }
 
     private static IO<Unit> Binned(Sample sample, HistogramScale scale, metal_pixel_alpha alpha)
-        => sample.Target.Scope.Stream.Histogram(sample.Target.Destination, scale).Bind(counts => Tallied(sample, new() {
+        => sample.Target.Scope.Stream.Histogram(sample.Target.Destination, scale).Bind(counts => Counted(sample, new() {
             kind = imaging_scope_kind.histogram, columns = (uint)scale.Bins, rows = 1, planes = HistogramScale.Planes, pixels = sample.Colors with { alpha = alpha },
             levels = new() { stops = true.Flag, start = scale.LowerBound(scale.Below), bins = scale.BinsPerStop, toe = scale.Below / scale.BinsPerStop },
-        }, counts)).Bracket();
+        }, [(imaging_measurement_role.tallies, new PlannedSource(counts)), (imaging_measurement_role.counts, sample.Target.Destination)])).Bracket();
 
-    private static IO<Unit> Scoped(Sample sample, imaging_scope scope)
-        => sample.Target.Scope.Rented((nuint)scope.columns * scope.rows * scope.planes * sizeof(uint)).Bind(counts => Tallied(sample, scope, counts)).Bracket();
+    private static IO<Unit> Scoped(Sample sample, imaging_scope scope) => Counted(sample, scope, [(imaging_measurement_role.counts, sample.Target.Destination)]);
 
-    private static unsafe IO<Unit> Tallied(Sample sample, imaging_scope scope, IMTLBuffer counts)
-        => from tallied in sample.Target.Scope.Record(nameof(Planners.imaging_measurement_plan), pins => Asked(pins, [scope.pixels]) with {
-            scope = pins.Of<imaging_scope_view>(new[] { new imaging_scope_view { drawing = new imaging_scope_drawing { scope = scope } } }),
-        }, sample.Target.Extent, [(imaging_measurement_role.tallies, new PlannedSource(counts))], [
-               (imaging_measurement_role.picture, sample.Target.Source), (imaging_measurement_role.selection, sample.Within),
-           ])
-           from written in sample.Target.Scope.Dispatch(KernelRecord.Of(scope).Called(ShaderFunction.ImagingScopeTallies) with { Buffers = [new BufferRange(counts)] }, sample.Target.Destination, [])
-           select written;
-
-    private static IO<Unit> ScopeCells(Target target, imaging_scope scope)
+    private static IO<Unit> ScopeCells(Sample sample, imaging_scope scope)
         => IO.lift(Fault.Unless((long)scope.columns * scope.rows < 1 << 24, MetalReason.Oversize, (scope.columns, scope.rows)))
-            .Bind(_ => target.Dispatch(KernelRecord.Of(scope).Called(ShaderFunction.ImagingScopeCells), [target.Source]));
+            .Bind(_ => Counted(sample, scope, [(imaging_measurement_role.cells, sample.Target.Destination)]));
+
+    private static unsafe IO<Unit> Counted(Sample sample, imaging_scope scope, Seq<(imaging_measurement_role Role, PlannedSource Source)> written)
+        => sample.Target.Scope.Record(nameof(Planners.imaging_measurement_plan), pins => Asked(pins, [scope.pixels]) with {
+            scope = pins.Of<imaging_scope_view>(new[] { new imaging_scope_view { drawing = new imaging_scope_drawing { scope = scope } } }),
+        }, sample.Target.Extent, written, [
+            (imaging_measurement_role.picture, sample.Target.Source), (imaging_measurement_role.selection, sample.Within),
+        ]).Map(static _ => unit);
 
     // --- [PALETTES]
 

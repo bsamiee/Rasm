@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Numerics;
+using System.Runtime.InteropServices;
+using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -16,7 +18,9 @@ using Rasm.Imaging.Video;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
+using Rasm.Metal.Textures;
 using Rasm.Metal.Vectors;
+using Wacton.Unicolour;
 using static Rasm.Metal.Pictures.KernelRecord;
 using static Rasm.Metal.Pipelines.PixelKernels;
 
@@ -25,8 +29,14 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ProceduralKernels {
+    private const float TriangleHeight = 0.8660254f;
+
     private static readonly PixelExtent s_rampBins = PixelExtent.Validated(64, 64).ThrowIfFail();
     private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
+    private static readonly (shading_ornament_design Design, Seq<(int Offset, KernelRows.Stated Rows)> Lists) s_hexagons
+        = Celled(new Vector2(1.5f, TriangleHeight), new Vector2(0f, 2f * TriangleHeight), Even(6, Vector2.Zero, 0d));
+    private static readonly (shading_ornament_design Design, Seq<(int Offset, KernelRows.Stated Rows)> Lists) s_triangles
+        = Celled(Vector2.UnitX, new Vector2(0.5f, TriangleHeight), Even(3, new Vector2(0.5f, TriangleHeight / 3f), 7d / 6d), Even(3, new Vector2(1f, TriangleHeight * 2f / 3f), 1d / 6d));
 
     // --- [FIELDS]
 
@@ -134,30 +144,85 @@ internal static class ProceduralKernels {
                     [(imaging_density_role.colors, held.Colors), (imaging_density_role.glow, held.Glow)]));
     }
 
-    private static unsafe Work Ruled(ProceduralField.Grid layer, PixelExtent extent) {
+    // --- [GRIDS]
+
+    private static Fin<Work> Ruled(ProceduralField.Grid layer, PixelExtent extent) {
+        const float Unseen = 0.1f;
+        float side = 1f / new Vector2(layer.Frame.M11, layer.Frame.M12).Length();
+        float width = layer.Band * side;
+        float deviation = float.Sqrt(float.Max(width * width - 1f, 0f) / 12f);
+        Seq<FieldNode<Picture>> fields = Coursed(layer, side);
+        return deviation > Unseen ? Softened(layer, extent, deviation)
+            : new FieldGraph<Picture>(fields) { Results = [(uint)fields.Count] }.Lowered().Map(chain => Work.Draw(chain, extent, Shown));
+
+        static unsafe IO<Unit> Shown(CommandScope scope, FieldChain<Picture> chain, MPSImage shown)
+            => scope.Record(nameof(Planners.imaging_field_plan), pins => new imaging_field_picture { holds = field_texel.lanes, fields = pins.Of(chain.Bytes) }, (imaging_field_role.picture, shown),
+                chain.Pictures.Map(static (picture, index) => (imaging_field_role.followed + (uint)index, new PlannedSource(picture))));
+    }
+
+    [Description("The same grid through an edge wider than a pixel, drawn past its sides so that the blur meets nothing but the grid there")]
+    private static Fin<Work> Softened(ProceduralField.Grid layer, PixelExtent extent, float deviation) {
+        int margin = int.Min((int)float.Ceiling(4f * deviation), (TexturePool.MaximumExtent - int.Max(extent.Width, extent.Height)) / 2);
+        return PixelExtent.Validated(extent.Width + 2 * margin, extent.Height + 2 * margin).Map(whole => Filtering.Plan(new Picture.Filtered(
+            new Picture.Filtered(new Picture.Generated(whole, layer with { Band = 0f, Frame = Matrix3x2.CreateTranslation(-margin, -margin) * layer.Frame }), new ImageFilter.Gaussian(deviation, WrapMode.Clamp)),
+            new ImageFilter.Crop(new(margin, margin, extent.Width, extent.Height)))));
+    }
+
+    private static Seq<FieldNode<Picture>> Coursed(ProceduralField.Grid layer, float side) {
         Grid grid = layer.Settings;
         float cell = grid.Cell;
-        imaging_courses laid = grid.Pattern.Map(
-            lines: new imaging_courses(), checker: new imaging_courses { alternating = 1u }, brick: new imaging_courses(), dots: new imaging_courses { dotted = 1u },
-            hexagon: new imaging_courses { cell = imaging_courses_cell.hexagon }, triangle: new imaging_courses { cell = imaging_courses_cell.triangle }) with {
-            width = (float)grid.Aspect,
-            offset = grid.Offset,
-            offset_every = uint.CreateSaturating(grid.OffsetPeriod),
-            squash = (float)grid.Squash,
-            squash_every = uint.CreateSaturating(grid.SquashPeriod),
+        bool dotted = grid.Pattern == GridPattern.Dots;
+        bool alternating = grid.Pattern == GridPattern.Checker;
+        (shading_ornament_design Design, Seq<(int Offset, KernelRows.Stated Rows)> Lists) rows = (new() {
+            courses = new shading_ornament_courses {
+                length = (float)grid.Aspect, offset = grid.Offset, offset_every = uint.CreateSaturating(grid.OffsetPeriod),
+                squash = (float)grid.Squash, squash_every = uint.CreateSaturating(grid.SquashPeriod), alternating = alternating.Flag,
+            },
+        }, []);
+        (shading_ornament_design design, Seq<(int Offset, KernelRows.Stated Rows)> lists) = grid.Pattern.Map(
+            lines: rows, checker: rows, brick: rows, dots: rows, hexagon: s_hexagons, triangle: s_triangles);
+        Vector2 origin = Matrix3x2.Invert(layer.Frame, out Matrix3x2 pixels) ? pixels.Translation : Vector2.Zero;
+        field_ornament ornament = new() {
+            design = design with { form = dotted ? shading_ornament_form.drawn : shading_ornament_form.sides },
+            strap = new shading_ornament_strap { width = (dotted ? 2f : 1f) * grid.LineWidth.Share / cell, crown = 1f, seed = layer.Seed.Hashed },
+            place = new field_placement { basis = field_basis.site, origin = new Vector3(origin, 0f), turn = new Vector3(float.Atan2(layer.Frame.M12, layer.Frame.M11), 0f, 0f) },
+            size = cell * side,
         };
-        bool open = grid.Pattern == GridPattern.Lines || grid.Pattern == GridPattern.Dots;
-        imaging_ornament_picture picture = new() {
-            frame = layer.Frame * Matrix3x2.CreateScale(1f / cell),
-            strap = new shading_ornament_strap { width = (1u + laid.dotted) * grid.LineWidth.Share / cell, crown = 1f, seed = layer.Seed.Hashed },
-            kinds = laid.alternating, spread = open || laid.alternating is 1u ? 0f : (float)grid.ColorSpread, edge = layer.Band / cell,
-        };
-        Seq<Vector4> inks = Seq(grid.LineColor, grid.CellColor, grid.AlternateColor).Map(layer.Encoding.Gamut.Linear);
-        return Work.Draw((Picture: picture, Laid: laid, Colors: ColorKernels.Table((open ? [inks[0], Vector4.Zero, Vector4.Zero] : inks).AsSpan(), layer.Encoding.Transfer)), extent,
-            static (scope, held, shown) => scope.Record(nameof(Planners.imaging_ornament_plan),
-                pins => new imaging_ornament { picture = held.Picture, courses = pins.Of<imaging_courses>(new[] { held.Laid }) }, (imaging_ornament_role.shown, shown),
-                [(imaging_ornament_role.colors, held.Colors)]));
+        return dotted || grid.Pattern == GridPattern.Lines ? [Ink(grid.LineColor), Read(shading_ornament_reading.strap), Joined(field_operation.product, 1u, 2u, second: field_lane.x)] : [
+            Ink(grid.CellColor), Ink(grid.AlternateColor), Read(shading_ornament_reading.piece),
+            Joined(field_operation.over, 1u, 2u, mask: 3u, within: alternating ? field_lane.y : field_lane.z, share: alternating ? 1f : (float)grid.ColorSpread),
+            Ink(grid.LineColor), Read(shading_ornament_reading.strap), Joined(field_operation.over, 4u, 5u, mask: 6u),
+        ];
+
+        FieldNode<Picture> Ink(Unicolour color) => FieldNode<Picture>.Over(
+            Some<Picture>(new Picture.Positional(ColorKernels.Table(layer.Encoding, color), new PositionalOperation.Alpha(AlphaConvention.Associated))), field_sampling.nearest, field_basis.frame);
+
+        FieldNode<Picture> Read(shading_ornament_reading reading) => FieldNode<Picture>.Of(field_kind.ornament, ornament with { reading = reading }) with { Lists = lists };
+
+        static FieldNode<Picture> Joined(
+            field_operation operation, uint from, uint to, uint mask = 0u, field_lane second = field_lane.each, field_lane within = field_lane.x, float share = 1f)
+            => FieldNode<Picture>.Of(field_kind.combination, new field_combination {
+                operation = operation, first = from, first_lane = field_lane.each, second = to, second_lane = second, mask = mask, mask_lane = within, share = share,
+            });
     }
+
+    [Description("A design of cells that repeat after two steps, each of a kind of its own, in lengths of their side")]
+    private static (shading_ornament_design Design, Seq<(int Offset, KernelRows.Stated Rows)> Lists) Celled(Vector2 along, Vector2 up, params Seq<Seq<shading_ornament_corner>> cells)
+        => (new() { along = along, up = up }, [
+            Listed(nameof(shading_ornament_design.corners), cells.Flatten()),
+            Listed(nameof(shading_ornament_design.tiles), cells.Map(static (cell, kind) => new shading_ornament_tile { corners = (uint)cell.Count, kind = (uint)kind })),
+        ]);
+
+    private static (int Offset, KernelRows.Stated Rows) Listed<T>(string member, Seq<T> rows) where T : unmanaged
+        => ((int)Marshal.OffsetOf<field_ornament>(nameof(field_ornament.design)) + (int)Marshal.OffsetOf<shading_ornament_design>(member), (KernelRows.Stated)KernelRows.Of<T>([.. rows]));
+
+    private static Seq<shading_ornament_corner> Even(int sides, Vector2 middle, double first)
+        => toSeq(Range(0, sides)).Map(corner => {
+            (double sine, double cosine) = double.SinCosPi(first + 2d * corner / sides);
+            return new shading_ornament_corner { place = middle + new Vector2((float)cosine, (float)sine) * (float)(0.5d / double.SinPi(1d / sides)) };
+        }).Strict();
+
+    // --- [LAYERS]
 
     [Description("A setup as its kernel takes it, whose lamps stand in a table beside it")]
     private static KernelRecord Lit(ReferenceLighting lighting) {
