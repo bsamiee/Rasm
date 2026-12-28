@@ -90,7 +90,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(form) material_tension {
 
     MEANING("Thickness it keeps there over the one it was drawn to") auto thinned(const float reached) const -> float { return (1.0F + strain) / (1.0F + reached); }
 
-    auto eyelet() const -> metal_surface_properties { return material_constituent{.color = ring, .metalness = 1.0F, .roughness = ring_roughness}.surface(); }
+    [[gnu::always_inline]] auto eyelet() const -> metal_surface_properties { return material_constituent{.color = ring, .metalness = 1.0F, .roughness = ring_roughness}.surface(); }
 #endif
     STAGE
 } material_tension;
@@ -108,7 +108,7 @@ struct Taut_sheet {
 
 // --- [SLACK]
 
-inline auto material_taut_line::ridge(const Surface_location at, const float breadth) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_taut_line::ridge(const Surface_location at, const float breadth) const -> Dual<2> {
     const float whole = metal::length(run());
     const float2 heading = safe_normalize(run());
     const Dual<2> along = past(at, heading) / whole;
@@ -116,7 +116,7 @@ inline auto material_taut_line::ridge(const Surface_location at, const float bre
     return whole > 0.0F && along.value > 0.0F && along.value < 1.0F ? standing() : Dual<2>();
 }
 
-inline auto material_slack::hung(const Surface_location at, const float thickness, const uint field) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_slack::hung(const Surface_location at, const float thickness, const uint field) const -> Dual<2> {
     constexpr float arc = 3.0F / 8.0F;
     constexpr float bump = 105.0F / 128.0F;
     const metal::array<float2, 2> headings{{safe_normalize(lines[0].run()), safe_normalize(lines[1].run())}};
@@ -274,7 +274,7 @@ inline auto material_tension::drawn(const material_constituent body, const float
     return returned > 0.0F ? voided() : body;
 }
 
-inline auto material_tension::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_tension::operator()(const Surface_state held) const -> Surface_state {
     const auto taut = [&] {
         const Taut_sheet found = laid(held.site, held.period, held.surface.thickness);
         const auto filled = [&] { return drawn(material_constituent::of(held.surface), found.strain.value).filling(held.surface, held.surface.thickness * thinned(found.strain.value)); };

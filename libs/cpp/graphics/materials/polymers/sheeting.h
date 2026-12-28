@@ -59,8 +59,8 @@ typedef struct SUBJECT(joints) material_lapping {
 typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_sheeting {
     material_constituent body MEANING("Plastic, resin or paper of the sheet");
     material_strip strip;
+    float print_through PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the height of its weave that shows in the face") USUAL(0.0F, 0.8F);
     material_interlacing scrim MEANING("Threads or tapes woven between its skins. Those along a strip stand past its torn ends");
-    float print_through PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the height of that weave that shows in the face") USUAL(0.0F, 0.8F);
     material_strands pulls MEANING("Fine ripples along the tension, or the crepe across a paper tape, none at a density of 0");
     material_lapping laps;
     material_folding folding;
@@ -101,7 +101,7 @@ struct Lapped_sheet {
 
 // --- [STRIPS]
 
-inline auto material_strip::met(const Surface_location own, const material_interlacing scrim, const uint seed) const -> Strip_edge {
+[[gnu::always_inline]] inline auto material_strip::met(const Surface_location own, const material_interlacing scrim, const uint seed) const -> Strip_edge {
     const Dual<2> along = plane_axis(own, float2(1.0F, 0.0F));
     const Dual<2> across = plane_axis(own, float2(0.0F, 1.0F));
     const auto strayed = [&](const Surface_location at) { return rough(at, metal::max(width, tear), hurst, seed) * tear; };
@@ -133,7 +133,7 @@ inline auto material_strip::met(const Surface_location own, const material_inter
 
 // --- [LAPS]
 
-inline auto material_lapping::wound(const Surface_location at, const Pattern_period period, const uint seed) const -> Lapped_sheet {
+[[gnu::always_inline]] inline auto material_lapping::wound(const Surface_location at, const Pattern_period period, const uint seed) const -> Lapped_sheet {
     constexpr uint most = 12U;
     const auto turned = [&] {
         const Repeating_guide turns = straight_guide(at, lean, float2(0.0F, advance), period);
@@ -159,7 +159,7 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
     return (1.0F + returned) / (1.0F - returned);
 }
 
-inline auto material_sheeting::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_sheeting::operator()(const Surface_state held) const -> Surface_state {
     const auto laid_on = [&] {
         const Surface_location at = held.site;
         const float2 nearest = float2(strip.place) + held.period.length * metal::rint(safe_div(at.point.xy - float2(strip.place), held.period.length));
@@ -191,15 +191,17 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
 
         // --- [BODY]
 
-        const auto dusted = [&](const metal_surface_properties faced, const float share) { return phase_mixed(faced, dielectric_surface(float3(dirt), 1.0F), share); };
+        const auto dusted = [&](const metal_surface_properties faced, const float share) __attribute__((always_inline)) { return phase_mixed(faced, dielectric_surface(float3(dirt), 1.0F), share); };
         const auto freed = [&] {
             const auto sheet = sheeted(film.filling(dielectric_surface(float3(1.0F), roughness), mass));
             return dusted(with<&metal_surface_properties::ior>(sheet, stacked_index(film.index(), 1.0F + gaps + float(behind))), rest.speck);
         };
         const auto adhered = [&] {
             const auto ground = dusted(held.surface, rest.speck);
-            const auto faced = [&](const float faces) { return faces > 0.0F ? with<&metal_surface_properties::ior>(ground, film.index() * stacked_index(film.index(), faces)) : ground; };
-            return film.over(phase_mixed(faced(2.0F * gaps), faced(2.0F * gaps + 2.0F), rest.parted.value), mass, metal::mix(roughness, 1.0F, matting * held.pores.value));
+            const auto fronted = [&](const float faces) { return faces > 0.0F ? film.index() * stacked_index(film.index(), faces) : ground.ior; };
+            const auto lying = with<&metal_surface_properties::ior>(ground, fronted(2.0F * gaps));
+            const auto parted = with<&metal_surface_properties::ior>(ground, fronted(2.0F * gaps + 2.0F));
+            return film.over(phase_mixed(lying, parted, rest.parted.value), mass, metal::mix(roughness, 1.0F, matting * held.pores.value));
         };
         const auto clear = stuck ? adhered() : freed();
         const auto silvered = [&] { return phase_mixed(clear, film.over(material_constituent{.color = metal, .metalness = 1.0F, .roughness = roughness}.surface(), mass, roughness), metallizing); };

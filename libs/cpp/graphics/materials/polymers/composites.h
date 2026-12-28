@@ -65,7 +65,9 @@ typedef struct SUBJECT(form) material_honeycomb {
     float dimpling PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Depth a thin skin sinks between the walls as it cures") USUAL(0.0F, 0.00004F);
     float fillet PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height the adhesive climbs the walls from each skin") USUAL(0.0F, 0.002F);
 #ifdef __METAL_VERSION__
-    auto cells(const Pattern_period period) const -> Repeating_pattern { return repeating(shading_symmetry{}, metal::float2x2(float2(cell, 0.0F), cell * bearing(M_PI_F / 3.0F)), period); }
+    [[gnu::always_inline]] auto cells(const Pattern_period period) const -> Repeating_pattern {
+        return repeating(shading_symmetry{}, metal::float2x2(float2(cell, 0.0F), cell * bearing(M_PI_F / 3.0F)), period);
+    }
 
     auto dimpled(const Surface_location at, const Pattern_period period) const -> Dual<2>;
     auto cut(const Surface_state held, const float depth, const material_constituent adhesive) const -> Surface_state;
@@ -132,7 +134,7 @@ struct Tow_lay {
         return along(0) * along(1);
     }
 
-    auto section(const material_weave& cloth, const Surface_location at, const Dual<2> rise, const float depth, const int side) const -> Tow_section {
+    [[gnu::always_inline]] auto section(const material_weave& cloth, const Surface_location at, const Dual<2> rise, const float depth, const int side) const -> Tow_section {
         const float2 facing = side == 0 ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
         const Dual<2> across = plane_axis(at, facing);
         const Dual<2> along = plane_axis(at, facing.yx) / pitch[1 - side] - 0.5F;
@@ -157,7 +159,7 @@ struct Tow_lay {
 
 // --- [CHOPPED_FIBERS]
 
-inline auto material_chips::pressed(const Surface_state held) const -> Cloth_layer {
+[[gnu::always_inline]] inline auto material_chips::pressed(const Surface_state held) const -> Cloth_layer {
     const Strand_sample sample = chips.sampled<material_strand_visits / 2U>(straight_guide(held.stock, 0.0F, held.period), fiber);
     const float cover = sample.coverage();
     const float resolved = sample.order > 0.0F ? frequency_clamp(metal::length(sample.offset.slope) / chips.width) : 0.0F;
@@ -189,7 +191,7 @@ inline auto material_chips::pressed(const Surface_state held) const -> Cloth_lay
 
 // --- [HONEYCOMB]
 
-inline auto material_honeycomb::dimpled(const Surface_location at, const Pattern_period period) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_honeycomb::dimpled(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     constexpr float mean = 0.302F;
     constexpr float steepness = 1.21F;
     const auto sunk = [&] {
@@ -203,7 +205,7 @@ inline auto material_honeycomb::dimpled(const Surface_location at, const Pattern
     return dimpling * cell > 0.0F ? sunk() : Dual<2>();
 }
 
-inline auto material_honeycomb::cut(const Surface_state held, const float depth, const material_constituent adhesive) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_honeycomb::cut(const Surface_state held, const float depth, const material_constituent adhesive) const -> Surface_state {
     constexpr float mean_sheets = 4.0F / 3.0F;
     constexpr float mean_reach = 0.446F;
     constexpr float steepness = 1.2F;
@@ -276,7 +278,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
 
     // --- [FIBERS]
 
-    const auto soaked = [&](const metal_surface_properties dry, const material_fiber fiber, const float load, const float polish) {
+    const auto soaked = [&](const metal_surface_properties dry, const material_fiber fiber, const float load, const float polish) __attribute__((always_inline)) {
         const auto turned = [&](const float outside) {
             const float ratio = fiber.ior / outside;
             return 8.0F * M_1_PI_F * load / fiber.diameter * mean_dielectric_fresnel(metal::max(ratio, 1.0F / ratio));
@@ -311,7 +313,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
         const float2 repeat = ply.index > 0U ? (tows.pitch + float2(chopped.chips.length, chopped.chips.width)) * unit_draws(before.element, 4U).xy : float2(0.0F);
         const Surface_location seat = before.stock.shifted(float3(repeat, 0.0F));
         const Dual<2> above = seat.along(outward);
-        const auto overlooked = [&] {
+        const auto overlooked = [&]() __attribute__((always_inline)) {
             Cloth_layer layer{body.with<&Surface_state::stock>(seat), 0.0F};
             const Dual<2> depth = above + sunken(layer, ply);
             const Dual<2> filled = shape_coverage(-depth);
@@ -346,7 +348,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
             const auto face = matter.surface();
             return body.with<&Surface_state::surface, &Surface_state::hardness>(with<&metal_surface_properties::roughness>(face, metal::max(face.roughness, torn)), matter.resistance(body.hardness));
         };
-        const auto pitted = [&](const Surface_state cured) {
+        const auto pitted = [&](const Surface_state cured) __attribute__((always_inline)) {
             return cured.replaced(matrix, open, uint(material_composite_constituent_bubble))
                 .with<&Surface_state::pores, &Surface_state::local_visibility>(max(cured.pores, open), cured.local_visibility * (1.0F - 0.5F * open.value))
                 .raised(pore.front.relief);
