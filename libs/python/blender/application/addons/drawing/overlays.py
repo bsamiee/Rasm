@@ -153,18 +153,14 @@ def triggered(addon: Addon, triggers: tuple[RedrawTrigger, ...], refresh: Callab
     def opened() -> Generator[Outcome[None]]:
         with addon.scheduler.deferred(lambda: refresh().map(lambda _: NOTHING), captured=lambda: None) as later, ExitStack() as stack:
 
-            def deferring(*_: object) -> Outcome[None]:
-                later()
-                return Ok(None)
-
             def held(trigger: RedrawTrigger) -> AbstractContextManager[Outcome[None]]:
                 match trigger:
                     case RedrawSignal():
                         return trigger.followed(refresh)
                     case Handlers():
-                        return Handler(trigger, deferring).held(addon)
+                        return Handler(trigger, lambda: Ok(later())).held(addon)
                     case type():
-                        return Handler(bpy.app.handlers.depsgraph_update_post, when_updated((trigger,), deferring)).held(addon)
+                        return Handler(bpy.app.handlers.depsgraph_update_post, when_updated((trigger,), lambda *_: Ok(later()))).held(addon)
                     case owner, name:
                         return Subscription(owner, (name,), refresh).held(addon)
 

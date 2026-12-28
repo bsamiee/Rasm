@@ -266,4 +266,4 @@ def _refused(work: _Work, member: str, /) -> Error[Faults]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CapturedContext", "blocked"]
+__all__ = ["CapturedContext"]
