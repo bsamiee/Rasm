@@ -43,7 +43,7 @@ static inline auto air_gap_reflectance(const float slope, const float index) -> 
     return 2.0F * face / (1.0F + face);
 }
 
-[[gnu::always_inline]] static inline auto immersed(const metal_surface_properties host, const float3 color, const material_medium medium, const float depth) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto immersed(const metal_surface_properties host, const float3 color, const material_constituent medium, const float depth) -> metal_surface_properties {
     constexpr float alike = 0x1p-12F;
     const auto bare = metal::abs(host.coat_ior - medium.ior) < alike ? with<&metal_surface_properties::coat>(host, float4(1.0F, 1.0F, 1.0F, 0.0F)) : host;
     return overlaid(beneath(bare, color), medium.transmitted(2.0F * depth).rgb, medium.ior, host.roughness, depth);
@@ -51,7 +51,7 @@ static inline auto air_gap_reflectance(const float slope, const float index) -> 
 
 [[gnu::always_inline]] inline auto Embedded_body::seen_in(const Surface_state held, const uint kind) const -> Surface_state {
     const auto submerged_body = [&] {
-        const material_medium host = material_medium::of(held.surface);
+        const material_constituent host = material_constituent::of(held.surface);
         const float below = depth / light.a;
         const float share = light.a * host.transmitted(2.0F * below).a;
         return held.replaced(immersed(held.surface, light.rgb / light.a, host, below), share, kind).with<&Surface_state::height>(select(held.height, held.coat - below, share > 0.5F));
@@ -65,7 +65,7 @@ static inline auto air_gap_reflectance(const float slope, const float index) -> 
         const float landed = body.transmission.a * share;
         const auto clear = with<&metal_surface_properties::transmission>(body, float4(body.transmission.rgb, safe_div(body.transmission.a - landed, 1.0F - landed)));
         return held.with<&Surface_state::surface>(clear)
-            .replaced(immersed(body, float3(color), material_medium::of(body), body.thickness), landed, held.constituent)
+            .replaced(immersed(body, float3(color), material_constituent::of(body), body.thickness), landed, held.constituent)
             .with<&Surface_state::height>(select(held.height, held.coat - body.thickness, landed > 0.5F));
     };
     return share > 0.0F && held.surface.thickness > 0.0F ? laid() : held;

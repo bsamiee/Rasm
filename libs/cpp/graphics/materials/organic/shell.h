@@ -51,8 +51,8 @@ typedef struct ROLE(finish, 0.05F) material_nacre {
 
 typedef struct ROLE(substance, 0.1F) material_shell {
     material_shell_growth growth MEANING("Growth of the wall");
-    material_medium body MEANING("Matter laid through most of the year");
-    material_medium winter MEANING("Matter of the dark lines, laid while growth slowed");
+    material_constituent body MEANING("Matter laid through most of the year");
+    material_constituent winter MEANING("Matter of the dark lines, laid while growth slowed");
     float season PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from one strong line to the next, 0 for a wall without them") USUAL(0.003F, 0.03F);
     float slowing PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of that distance laid while growth slowed") USUAL(0.05F, 0.4F);
     float line PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between the fine lines, 0 for none") USUAL(0.0001F, 0.002F);
@@ -166,7 +166,7 @@ inline auto material_shell::operator()(const Surface_state held) const -> Surfac
     };
     const Dual<2> hills = swell > 0.0F ? undulation(at, float3(swelling), branch(seed, 3U)) * swell : Dual<2>();
     const Dual<2> rise = (ribs > 0U ? ribbed() : Dual<2>()) + hills + (strong.crest + fine.crest) * ridge;
-    const material_medium matter = mixed(body, winter, 1.0F - (1.0F - strong.dark) * (1.0F - fine.dark));
+    const material_constituent matter = mixed<Mixing::intimate>(body, winter, 1.0F - (1.0F - strong.dark) * (1.0F - fine.dark));
     return held.raised(rise).with<&Surface_state::surface>(matter.filling(dielectric_surface(float3(1.0F), roughness), metal::max(thickness + rise.value, 0.0F)));
 }
 
