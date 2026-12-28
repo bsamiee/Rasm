@@ -6,7 +6,7 @@ using Rasm.Typography;
 using SkiaSharp;
 using Xunit;
 
-namespace Rasm.Skia.AppKit.Tests.Input;
+namespace Rasm.Skia.AppKit.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
