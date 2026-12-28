@@ -54,6 +54,18 @@ internal struct Picture: Sendable {
 
     internal func drawn(on share: ClosedRange<Float>) -> Claim { Claim("share of texels drawn on", self.share { texel in texel.w > 0.004 || texel.x + texel.y + texel.z > 0.004 }, in: share) }
 
+    internal func kept(of source: Self) -> Float {
+        let (width, own, whole) = (texels.width, texels.values, source.texels.values)
+        let sums = (0..<texels.height).reduce(SIMD2<Double>.zero) { total, y in
+            let row = ((y * width)..<((y + 1) * width - 1)).reduce(SIMD2<Float>.zero) { sum, index in
+                let (step, stated) = (own[index + 1] - own[index], whole[index + 1] - whole[index])
+                return sum + SIMD2(simd_dot(step, stated), simd_dot(stated, stated))
+            }
+            return total + SIMD2<Double>(row)
+        }
+        return Float(sums.x / sums.y)
+    }
+
     internal var light: Float { simd_dot(mean(), SIMD4(1, 1, 1, 0)) / 3 }
 
     internal var warmth: Float { simd_dot(mean(), SIMD4(1, 0, -1, 0)) }
@@ -109,6 +121,37 @@ internal struct Readback: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SIMD4<Float> { internal var rgb: SIMD3<Float> { SIMD3(x, y, z) } }
+
+extension SIMD3<Float> {
+    internal var luminance: Float { simd_dot(self, SIMD3(0.2126, 0.7152, 0.0722)) }
+
+    internal func mapped(_ transform: (Float) -> Float) -> Self { Self(transform(x), transform(y), transform(z)) }
+}
+
+extension simd_float3x3 {
+    internal static let sRGBFromDisplayP3 = Self(rows: [SIMD3(1.224_940_18, -0.224_940_18, 0), SIMD3(-0.042_056_95, 1.042_056_95, 0), SIMD3(-0.019_637_55, -0.078_636_05, 1.098_273_6)])
+}
+
+internal func equals(
+    within tolerance: Float = 0.004, over share: ClosedRange<Float> = 0.999...1, _ expected: @escaping @Sendable (_ source: Picture, _ x: Int, _ y: Int) -> SIMD3<Float>
+) -> @Sendable (_ source: Picture, _ output: Picture) -> [Claim] {
+    { source, output in
+        let (width, values) = (output.texels.width, output.texels.values)
+        let right = values.indices.count { index in simd_reduce_max(simd_abs(values[index].rgb - expected(source, index % width, index / width))) <= tolerance }
+        return [Claim("share of texels holding the color the formula gives", Float(right) / Float(values.count), in: share)]
+    }
+}
+
+internal func maps(
+    within tolerance: Float = 0.004, over share: ClosedRange<Float> = 0.999...1, _ formula: @escaping @Sendable (SIMD3<Float>) -> SIMD3<Float>
+) -> @Sendable (_ source: Picture, _ output: Picture) -> [Claim] { equals(within: tolerance, over: share) { source, x, y in formula(source[x, y].rgb) } }
+
+internal func grades(within tolerance: Float = 0.004, _ formula: @escaping @Sendable (SIMD3<Float>) -> SIMD3<Float>) -> @Sendable (_ source: Picture, _ output: Picture) -> [Claim] {
+    let displayP3FromSRGB = simd_float3x3.sRGBFromDisplayP3.inverse
+    return maps(within: tolerance) { color in displayP3FromSRGB * formula(simd_float3x3.sRGBFromDisplayP3 * color) }
+}
 
 internal func changes(
     light: ClosedRange<Float> = 0.9...1.1, detail: ClosedRange<Float> = 0.5...2, touched: ClosedRange<Float> = 0.5...1, balance: ClosedRange<Float>? = 0.5...1.6

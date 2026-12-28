@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import MemberwiseInit
+internal import Rendering
 public import ShadingLayout
 public import VectorLayout
 internal import simd
@@ -151,7 +152,7 @@ extension VectorSegment {
 extension [VectorSubpath] {
     public static func connecting(_ segments: [VectorSegment]) -> Self {
         segments.chunked { previous, next in previous.endpoints.end == next.endpoints.start }.map { chunk in
-            VectorSubpath(segments: Array(chunk), closed: chunk.first?.endpoints.start == chunk.last?.endpoints.end)
+            VectorSubpath(segments: [VectorSegment](chunk), closed: chunk.first?.endpoints.start == chunk.last?.endpoints.end)
         }
     }
 }
@@ -232,7 +233,3 @@ extension VectorPath {
         self.init(subpaths: subpaths, fillColor: color, blendMode: blendMode, clips: clips)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SIMD2<Float> { package var isFinite: Bool { x.isFinite && y.isFinite } }

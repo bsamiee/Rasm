@@ -340,14 +340,14 @@ public enum ColorGradeEffect: Sendable {
 
         public var authoredColors: Set<Color> { .stated(foreground, background) }
 
-        private func matte(in context: EffectContext) -> Threshold_matte {
+        private func matte(in context: EffectContext, for space: PixelColorSpace = .extendedLinearSRGB) -> Threshold_matte {
             let light = { (color: SIMD4<Float>) in
-                let linear = EffectContext.convertLinearDisplayP3(color, to: .extendedLinearSRGB)
+                let linear = EffectContext.convertLinearDisplayP3(color, to: space)
                 return SIMD4(linear.x * linear.w, linear.y * linear.w, linear.z * linear.w, linear.w)
             }
             return Threshold_matte(
                 foreground: light(context.resolveColor(foreground, fallback: \.primaryInk)), background: background.map { color in light(context.resolveRGBA(color)) } ?? .zero,
-                threshold: held(threshold, 0...1), softness: held(softness, 0...1), luminance: .init(Gamut.sRGB.luminanceWeights))
+                threshold: held(threshold, 0...1), softness: held(softness, 0...1), luminance: .init(space.gamut.luminanceWeights))
         }
 
         private var radius: Float { Float(contourRadius).isFinite ? Float(max(0, contourRadius)) : 0 }
@@ -364,13 +364,12 @@ public enum ColorGradeEffect: Sendable {
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            let matte = matte(in: frame.context)
             switch mode {
             case .threshold:
-                try ColorDrawing(Threshold_matte.function, in: .linear, steps: [.init(matte)]).encode(
+                try ColorDrawing(Threshold_matte.function, in: .linear, steps: [.init(matte(in: frame.context))]).encode(
                     source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
             case .edgeContour:
-                let edges = Edge_matte(matte: matte, reach: radius)
+                let edges = Edge_matte(matte: matte(in: frame.context, for: frame.context.destination.stored(in: source.pixelFormat).linear), reach: radius)
                 try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
                     [Pass("edge_matte", bindings: Pass.bindings([output, input], buffers: [.value(edges)]), library: .rendering)]
                 }

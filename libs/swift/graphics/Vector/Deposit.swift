@@ -1,3 +1,4 @@
+internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -38,20 +39,20 @@ public import VectorLayout
         try RenderingError.require(!read.contains { input in written.contains { output in StorageIdentity.overlaps(input, output) } }, .disjointStorage)
         let request = vector_deposit_request(frame: frame, color: color, length: stroke.length, stroke: stroke.number)
         return Pass(
-            "vector_deposit", bindings: Pass.bindings(outputs + [stroke.coverage, stroke.places, earlier, heights], buffers: [.value(medium), .value(page), .value(request)]), library: .rendering,
+            "vector_deposit", bindings: Pass.bindings(outputs + [stroke.coverage, stroke.places, earlier, heights], buffers: [.value(medium), .value(page), .value(request)]), library: .bundle(VectorScene.shaders),
             grid: .threads(MTLSize(width: target.width, height: target.height, depth: 1)))
     }
 
     public static func heights(of picture: any MTLTexture, into heights: any MTLTexture) throws(RenderingError) -> [Pass] {
         try RenderingError.require(heights.mipmapLevelCount == Int.bitWidth - max(heights.width, heights.height).leadingZeroBitCount, .parameters)
-        try ImageGPU.requireDisjoint([picture], from: heights)
+        try RenderingError.requireDisjoint([picture], from: heights)
         let levels = try (0..<heights.mipmapLevelCount).map { level throws(RenderingError) in
             switch heights.makeTextureView(pixelFormat: heights.pixelFormat, textureType: .type2D, levels: level..<level + 1, slices: 0..<1) {
             case let view?: return view
             case nil: throw .unavailable(.texture(width: max(1, heights.width >> level), height: max(1, heights.height >> level)))
             }
         }
-        let measured = Pass("vector_page_heights", bindings: Pass.bindings([levels[0], picture]), library: .rendering)
+        let measured = Pass("vector_page_heights", bindings: Pass.bindings([levels[0], picture]), library: .bundle(VectorScene.shaders))
         let reduced = try levels.count > 1 ? ImagePyramid.passes(of: levels[0], into: [nil] + levels.dropFirst().map(Optional.some), reduction: .average) : []
         return [measured] + reduced
     }

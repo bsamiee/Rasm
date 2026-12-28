@@ -9,6 +9,7 @@ internal import MemberwiseInit
 public import Rendering
 internal import ShadingLayout
 internal import SwiftUI
+public import Vector
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------

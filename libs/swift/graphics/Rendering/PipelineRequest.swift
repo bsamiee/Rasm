@@ -1,6 +1,5 @@
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
-public import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -75,22 +74,4 @@ public enum ComputeLinkage: Hashable, Sendable {
 
     var functions: [String] { stages.functions + [fragment].compactMap(\.self) }
     var label: String { functions.joined(separator: "+") }
-}
-
-// --- [VECTOR] --------------------------------------------------------------------------
-
-extension ComputeRequest {
-    public static func vector(_ kind: vector_resolve_kind) -> Self {
-        switch kind {
-        case .plain: Self("vector_resolve_plain")
-        case .masked: Self("vector_resolve_masked")
-        case .nested: Self("vector_resolve_nested")
-        }
-    }
-}
-
-extension RenderRequest {
-    public static func vector(into attachments: [Attachment], sampleCount: Int = 1) -> Self {
-        Self(.vertex("vector_quad_vertex"), fragment: "vector_resolve_fragment", attachments: attachments, sampleCount: sampleCount)
-    }
 }

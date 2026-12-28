@@ -65,6 +65,13 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "VectorMetalTests",
+        "name": "VectorMetalTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "WindowControlMetalTests",
         "name": "WindowControlMetalTests"
       }

@@ -182,7 +182,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "Imaging", "libs/swift/graphics/Imaging",
-            ["Color", "Concurrency", "Containers", "Host", "ImagingLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "VectorLayout", "Algorithms", "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"],
+            ["Color", "Concurrency", "Containers", "Host", "ImagingLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"],
             swift: resourceSwiftSettings), Suite(["Host", "Rendering", "PropertyBased"], metal: ["Host", "ImagingLayout", "Rendering", "ShadingLayout"])
     ),
     (
@@ -195,12 +195,17 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Rendering", "libs/swift/graphics/Rendering",
             [
-                "Concurrency", "Containers", "Denoising", "Encoding", "ImagingLayout", "ReconstructionLayout", "ShadingLayout", "VectorLayout", "Algorithms", "AsyncAlgorithms", "CasePaths",
-                "DequeModule", "HashTreeCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
+                "Concurrency", "Containers", "Denoising", "Encoding", "ImagingLayout", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule", "HashTreeCollections",
+                "MemberwiseInit", "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
         Suite(
             ["Concurrency", "ImagingLayout", "VectorLayout", "PropertyBased", "Tagged"],
-            metal: ["Concurrency", "Encoding", "ImagingLayout", "ShadingLayout", "VectorLayout", "AsyncAlgorithms", "Tagged"])
+            metal: ["Concurrency", "Encoding", "ImagingLayout", "ShadingLayout", "AsyncAlgorithms", "Tagged"])
+    ),
+    (
+        library(
+            "Vector", "libs/swift/graphics/Vector", ["Concurrency", "Imaging", "Rendering", "ShadingLayout", "VectorLayout", "Algorithms", "MemberwiseInit"], swift: resourceSwiftSettings,
+            plugins: ["MetalShaderPlugin"]), Suite(["VectorLayout"], metal: ["Rendering", "VectorLayout"])
     ),
 
     // --- [HID]
@@ -355,8 +360,8 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Effects", "libs/swift/ui/Effects",
             [
-                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "Imaging", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "VectorLayout", "ViewportLayout", "Algorithms", "CasePaths",
-                "CasePathsCore", "ConcurrencyExtras", "MemberwiseInit"
+                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "Imaging", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout",
+                "SimulationLayout", "Vector", "VectorLayout", "ViewportLayout", "Algorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "MemberwiseInit"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
             ["EffectsLayout", "Imaging", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "Tagged"],

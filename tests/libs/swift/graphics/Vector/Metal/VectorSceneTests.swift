@@ -2,11 +2,12 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
+internal import Rendering
 internal import TestSupport
 internal import Testing
 internal import VectorLayout
 
-@testable internal import Rendering
+@testable internal import Vector
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -27,20 +28,23 @@ private func drawn(_ scene: VectorScene, width: Int, height: Int) async throws -
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .serialized) struct VectorSceneTests {
-    @Test func aRepaintedSceneShowsItsNewInkOverTheOutlinesOfTheOldAndAnotherRingRefusesThem() async throws {
+    @Test func aRepaintedSceneShowsItsNewInkOverTheOutlinesOfTheOldAndAnyRingDrawsThem() async throws {
         let device = try GPU.current.device
-        let library = try PipelineLibrary(device: device)
+        let library = try PipelineLibrary(device: device, bundle: VectorScene.shaders)
         let (ring, other) = (try FrameRing(device: device), try FrameRing(device: device))
         let red = VectorScene(paths: [VectorPath(subpaths: .connecting(rectangle(x: 8, y: 4, width: 12, height: 20)), fillColor: SIMD4(1, 0, 0, 1))], width: 32, height: 28)
         let green = red.painted { _, colors in (.init(SIMD4(0, 1, 0, 1)), .init(colors.stroke), .blending_mode_code_normal) }
-        let first = try await red.makeBuffers(frameRing: ring, pipelineLibrary: library)
-        let second = try await green.makeBuffers(frameRing: ring, pipelineLibrary: library)
-        #expect(second.outlines.segments === first.outlines.segments)
-        let target = try device.output(.rgba8, 32, 28)
-        await #expect(throws: RenderingError.unmet(.sameQueue)) { try await other.submit { graph throws(RenderingError) in _ = try first.bindResolve(output: target, into: &graph) } }
-        let expected = Raster<SIMD4<Float16>>(width: 32, height: 28) { x, y in (8..<20).contains(x) && (4..<24).contains(y) ? SIMD4(0, 1, 0, 1) : .zero }
-        let routes = try await drawn(green, width: 32, height: 28).map { $0.snapped(to: expected, within: 0.002) }
-        expectNoDifference(routes, [expected, expected])
+        let first = try await red.prepared(on: ring, using: library)
+        let second = try await green.prepared(on: other, using: library)
+        #expect(second.buffers.outlines.segments === first.buffers.outlines.segments)
+        func expected(_ ink: SIMD4<Float16>) -> Raster<SIMD4<Float16>> {
+            Raster(width: 32, height: 28) { x, y in (8..<20).contains(x) && (4..<24).contains(y) ? ink : .zero }
+        }
+        let target = try device.output(.rgba16, 32, 28, usage: [.shaderRead, .shaderWrite])
+        _ = try await other.submit { graph throws(RenderingError) in try graph.encode(first.passes(into: target)) }.completion()
+        expectNoDifference(try target.raster(.rgba16).snapped(to: expected(SIMD4(1, 0, 0, 1)), within: 0.002), expected(SIMD4(1, 0, 0, 1)))
+        let routes = try await drawn(green, width: 32, height: 28).map { $0.snapped(to: expected(SIMD4(0, 1, 0, 1)), within: 0.002) }
+        expectNoDifference(routes, [expected(SIMD4(0, 1, 0, 1)), expected(SIMD4(0, 1, 0, 1))])
     }
 
     @Test func aDashedStrokeFarFromTheOriginShowsItsImageOnBothRoutes() async throws {

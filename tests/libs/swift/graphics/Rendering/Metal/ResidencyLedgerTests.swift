@@ -35,10 +35,33 @@ extension ResidencyLedger {
         let tile = try #require(device.makeTexture(descriptor: descriptor))
         var recording = RecordingResidency()
         recording.retain([view, texture, texture, tile])
-        let retentions = recording.finalize()
+        let retentions = recording.retentions
         #expect(retentions.allocations.map(ObjectIdentifier.init) == [ObjectIdentifier(texture)])
-        #expect(retentions.memorylessTextures.map(ObjectIdentifier.init) == [ObjectIdentifier(tile)])
+        #expect(retentions.resources.count == 3)
+        #expect(Set(retentions.resources.map(ObjectIdentifier.init)) == [ObjectIdentifier(view), ObjectIdentifier(texture), ObjectIdentifier(tile)])
     }
+
+    // --- [SUBMISSIONS]
+
+    @Test func workPastTheMemoryLimitIsRefusedAndLeavesNothingBehind() throws {
+        let queue = try GPU.current.queue
+        let device = queue.device
+        func memory(_ mebibytes: Int) throws -> any MTLBuffer { try device.buffer(of: UInt8.self, count: mebibytes << 20) }
+        let (owned, sent, next, unheld) = (try memory(1), try memory(2), try memory(3), try memory(16))
+        let bytes = { (buffers: [any MTLBuffer]) in buffers.reduce(0) { total, buffer in total + buffer.allocatedSize } }
+        let limit = bytes([owned, sent, next]) - 1
+        let ledger = try ResidencyLedger(device: device, queue: queue, configuration: .init(memoryLimit: limit))
+        ledger.registerPersistent([owned])
+        let first = try ledger.hold(SubmissionRetentions(allocations: [sent]))
+        #expect(throws: RenderingError.unmet(.workingSet(bytes: limit + 1, limit: limit))) { try ledger.hold(SubmissionRetentions(allocations: [next])) }
+        let again = try ledger.hold(SubmissionRetentions(allocations: [owned, sent]))
+        [first, again].forEach(ledger.release)
+        let last = try ledger.hold(SubmissionRetentions(allocations: [next]))
+        #expect(last.allAllocations.map(ObjectIdentifier.init) == [ObjectIdentifier(next)])
+        withExtendedLifetime(unheld) { #expect(device.currentAllocatedSize > limit, "The device allocated too little for the limit to be read") }
+    }
+
+    // --- [ATTACHED_SETS]
 
     @Test func aFullQueueGivesUpTheSetUsedLongestAgo() throws {
         let queue = try GPU.current.queue

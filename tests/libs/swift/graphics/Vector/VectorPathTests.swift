@@ -1,7 +1,7 @@
 internal import Testing
 internal import simd
 
-@testable internal import Rendering
+@testable internal import Vector
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
