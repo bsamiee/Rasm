@@ -21,7 +21,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum film_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) film_role : uint32_t {
     film_role_scene MEANING("Linear light with coverage in alpha, or the exposure of each layer where the exposure says so"),
     film_role_spectrum MEANING("Array of pictures, one for each wavelength, in place of the scene's color"),
     film_role_exposed MEANING("Exposure the layers hold beside the scene, 1 for the metered middle gray. Held by the caller for the first half of a double exposure, else what the leaks give"),
@@ -83,11 +83,11 @@ typedef struct Film_photograph {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Passes that photograph a scene on film. It starts from the scene, a spectrum, or any later role the caller holds") size_t
-    imaging_film_plan(const Film_photograph* photograph, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that photograph a scene on film. It starts from the scene, a spectrum, or any later role the caller holds") size_t imaging_film_plan(
+    const Film_photograph* photograph, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Pass that makes the table of a process, which every photograph on it reads") size_t
-    imaging_film_table_plan(const Film_tables* process, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that makes the table of a process, which every photograph on it reads") size_t imaging_film_table_plan(
+    const Film_tables* process, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 
