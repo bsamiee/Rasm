@@ -43,7 +43,7 @@ public static class SkyLighting {
 
     private const int Fine = 2_048;
 
-    private static readonly ContentData<Sky> s_weather = new(new Guid("0d0a8f8b-0af2-405c-acf2-377a49afcd92"), (JsonTypeInfo<Sky>)EffectCatalog.Standard.Info.Options.GetTypeInfo(typeof(Sky)));
+    private static readonly ContentData<Sky> s_weather = new(new Guid(0x0d0a8f8b, 0x0af2, 0x405c, 0xac, 0xf2, 0x37, 0x7a, 0x49, 0xaf, 0xcd, 0x92), (JsonTypeInfo<Sky>)EffectCatalog.Standard.Info.Options.GetTypeInfo(typeof(Sky)));
 
     private static readonly ConcurrentLru<(Sky Sky, NodaTime.Duration Drift, int Height), Shine> s_drawn = new(capacity: 4);
 
@@ -167,7 +167,7 @@ public static class SkyLighting {
            let shown = moment.Sky with { White = white.IfNone(() => UnitsNet.Luminance.FromCandelasPerSquareMeter(own * shine.Exposed / double.Pi)) }
            let gain = (float)(own / (double)shown.White.CandelasPerSquareMeter)
            from file in (from around in IO.lift(() => Laid(shine, gain))
-                         from path in IO.lift(FilePath.From(Path.Join(folder, $"{around.Digest.ToString("x32", CultureInfo.InvariantCulture)}{ImageFormat.Radiance.Extension}")))
+                         from path in IO.lift(FilePath.From(Path.Join(folder, around.Digest.ToString("x32", CultureInfo.InvariantCulture) + ImageFormat.Radiance.Extension)))
                          from saved in unless(IO.lift(() => File.Exists(path.To())), new PictureFile.Raster(around, ImageFormat.Radiance, OutputDepth.Float16).Save(path.To(), FileMetadata.Empty)).As()
                          select path).OffMainThread
            from swept in when(white.IsNone, MaterialTexture.Trim(file.Folder, [ImageFormat.Radiance.Extension], [file])).As()
@@ -205,9 +205,9 @@ public static class SkyLighting {
     private static float Level(PixelFrame around) {
         (int across, int down) = (around.Size.Width, around.Size.Height);
         double step = double.Pi / down;
-        return (float)Enumerable.Range(0, down / 2).Sum(row => {
+        return (float)Enumerable.Range(0, down / 2).Sum(double (int row) => {
             (double sine, double cosine) = double.SinCos((down / 2d - row - 0.5d) * step);
-            return sine * cosine * step * (double.Tau / across) * Enumerable.Range(row * across, across).Sum(at => (double)Luminous(around[at].AsVector3()));
+            return sine * cosine * step * (double.Tau / across) * Enumerable.Range(row * across, across).Sum(double (int at) => Luminous(around[at].AsVector3()));
         });
     }
 
