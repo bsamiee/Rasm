@@ -102,7 +102,7 @@ auto stage_of(Extent extent, Flare_part part, std::uint32_t copies) -> std::shar
         .lamp = lamp,
         .elements = {element_of(imaging_flare_shape_star, 1U, 0.5F), element_of(imaging_flare_shape_opening, copies, 0.08F)},
         .ghosts = {.count = copies, .sizes = {-1.0F, 0.5F}, .softness = {0.002F, 0.02F}, .modulation = 0.35F, .shift = 0.01F},
-        .shafts = {.lamp = lamp, .reach = 0.65F, .density = 1.0F, .falloff = 1.0F, .jitter = 0.5F, .samples = 32U, .shade = 0.2F, .seed = default_seed(0U)},
+        .shafts = {.lamp = lamp, .light = {1.0F, 1.0F, 1.0F}, .reach = 0.65F, .density = 1.0F, .falloff = 1.0F, .jitter = 0.5F, .samples = 32U, .shade = 0.2F, .seed = default_seed(0U)},
         .glass = glass_of(11U)
     });
     staged->scene = {
@@ -114,9 +114,9 @@ auto stage_of(Extent extent, Flare_part part, std::uint32_t copies) -> std::shar
                 .reflected = 1.0F},
         .lamps = {.first = &staged->lamp, .count = part == Flare_part::elements || part == Flare_part::reflections ? 1U : 0U},
         .elements = {.first = staged->elements.data(), .count = part == Flare_part::elements ? 2U : 0U},
-        .glass = part == Flare_part::reflections ? &staged->glass : nullptr,
-        .ghosts = part == Flare_part::ghosts ? &staged->ghosts : nullptr,
-        .shafts = part == Flare_part::shafts ? &staged->shafts : nullptr
+        .glass = part == Flare_part::reflections ? staged->glass : Lens_prescription{},
+        .ghosts = part == Flare_part::ghosts ? staged->ghosts : imaging_ghost_copies{},
+        .shafts = part == Flare_part::shafts ? staged->shafts : imaging_shafts{}
     };
     return staged;
 }
@@ -268,14 +268,20 @@ auto panned(const benchmark::State& state) -> Work {
 }
 
 auto glowing(const benchmark::State& state) -> Work {
+    struct Spread {
+        imaging_glare_cause cause;
+        imaging_glare_scene scene;
+    };
+
     const auto reach = 0.01F * static_cast<float>(state.range(2));
+    const auto spread = std::make_shared<Spread>(Spread{
+        .cause = {.kind = imaging_glare_kind_halo, .halo = {.share = {0.12F, 0.1F, 0.08F}, .reach = {reach, reach, reach}, .core = 0.001F, .falloff = 0.25F}},
+        .scene = {.glare = {.tint = {1.0F, 1.0F, 1.0F}}}
+    });
+    spread->scene.causes = {.first = &spread->cause, .count = 1U};
     return {
         .planner = graphics::scheduling::planner_of<imaging_glare_plan>,
-        .record = std::make_shared<const imaging_glare>(imaging_glare{
-            .spread = imaging_glare_halo({0.12F, 0.1F, 0.08F}, {reach, reach, reach}, 0.001F, 0.25F, static_cast<float>(extent_of(state).height)),
-            .air = {.distance = 1.0F, .asymmetry = 0.9F, .scale = 1.0F},
-            .tint = {1.0F, 1.0F, 1.0F}
-        }),
+        .record = std::shared_ptr<const void>{spread, &spread->scene},
         .picture = imaging_glare_role_picture,
         .given = {{.role = imaging_glare_role_scene, .texel = card}},
         .holds = [](std::span<const Texel> texels) static { return std::abs(mean_of(texels) - 0.18) < 0.002; }

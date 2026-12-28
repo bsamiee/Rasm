@@ -424,7 +424,7 @@ let layouts: [Target] = [
             "analysis/differences.metal", "analysis/light_rigs.json", "analysis/lighting.metal", "analysis/measurement.metal", "analysis/motion_layers.metal", "analysis/optical_flow.metal",
             "analysis/overlays.metal", "analysis/pyramids.metal", "analysis/reference_lighting.json", "analysis/reference_lighting.metal", "analysis/scores.metal", "analysis/sorting.metal",
             "analysis/stripes.metal", "analysis/structure_tensor.metal", "camera/aperture.json", "camera/defocus.json", "camera/defocus.metal", "camera/diffraction.json", "camera/diffraction.metal",
-            "camera/exposure.json", "camera/flares.json", "camera/flares.metal", "camera/glare.metal", "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/sensors.json",
+            "camera/exposure.json", "camera/flares.json", "camera/flares.metal", "camera/glare.json", "camera/glare.metal", "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/sensors.json",
             "camera/sensors.metal", "camera/vignetting.metal", "color/blue_noise.metal", "color/chroma_subsampling.metal", "color/dither.metal", "color/gain_maps.metal", "color/layers.metal",
             "color/matching.metal", "color/program.metal", "film/burn.json", "film/burn.metal", "film/damage.json", "film/damage.metal", "film/emulsions.json", "film/emulsions.metal",
             "film/frame.json", "film/light_leaks.json", "film/light_leaks.metal", "film/stocks.json", "filters/blur.metal", "filters/convolution.metal", "filters/distance_transform.metal",

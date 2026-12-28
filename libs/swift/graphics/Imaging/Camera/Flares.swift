@@ -1,4 +1,3 @@
-internal import Algorithms
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -6,35 +5,26 @@ public import Rendering
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ImageFlare: Equatable, Sendable {
-    fileprivate struct Parts: Sendable {
-        var glass = Lens_prescription()
-        var ghosts = imaging_ghost_copies()
-        var shafts = imaging_shafts()
-    }
-
     public var flare: imaging_flare
     public var lamps: [imaging_lamp] = []
     public var elements: [imaging_flare_element] = []
-    public var colors: [imaging_flare_color] = []
-    public var glass: Lens_prescription? = nil
-    public var ghosts: imaging_ghost_copies? = nil
-    public var shafts: imaging_shafts? = nil
+    public var glass = Lens_prescription()
+    public var ghosts = imaging_ghost_copies()
+    public var shafts = imaging_shafts()
 
     public init(_ flare: imaging_flare = .init()) { self.flare = flare }
 
     @safe public init(_ look: imaging_flare_scene) {
         unsafe self.init(look.flare)
         unsafe elements = Array(UnsafeBufferPointer(start: look.elements.first, count: Int(look.elements.count)))
-        unsafe colors = Array(UnsafeBufferPointer(start: look.colors.first, count: Int(look.colors.count)))
-        unsafe (glass, ghosts, shafts) = (look.glass?.pointee, look.ghosts?.pointee, look.shafts?.pointee)
+        unsafe (glass, ghosts, shafts) = (look.glass, look.ghosts, look.shafts)
     }
 
+    public var readsTextures: Bool { glass.count > 0 || ghosts.count > 0 || max(shafts.light.x, shafts.light.y, shafts.light.z, shafts.shade) > 0 }
+
     public static func == (left: Self, right: Self) -> Bool {
-        let rows = left.lamps.elementsEqual(right.lamps, by: identical) && left.elements.elementsEqual(right.elements, by: identical) && left.colors.elementsEqual(right.colors, by: identical)
-        let glass = [left.glass].compacted().elementsEqual([right.glass].compacted(), by: identical)
-        let ghosts = [left.ghosts].compacted().elementsEqual([right.ghosts].compacted(), by: identical)
-        let shafts = [left.shafts].compacted().elementsEqual([right.shafts].compacted(), by: identical)
-        return identical(left.flare, right.flare) && rows && glass && ghosts && shafts
+        let rows = left.lamps.elementsEqual(right.lamps, by: identical) && left.elements.elementsEqual(right.elements, by: identical)
+        return rows && identical(left.flare, right.flare) && identical(left.glass, right.glass) && identical(left.ghosts, right.ghosts) && identical(left.shafts, right.shafts)
     }
 
     public func plan(
@@ -42,23 +32,15 @@ public struct ImageFlare: Equatable, Sendable {
         over before: (any MTLTexture)? = nil, into light: any MTLTexture
     ) -> Pass.Plan {
         let reading: [imaging_flare_role: Pass.Plan.Resource?] = [
-            .scene: scene.map { .texture($0) }, .source: source.map { .texture($0) }, .depth: depth.map { .texture($0) }, .aperture: opening.map { .texture($0) },
-            .before: before.map { .texture($0) }
+            .scene: scene.map { .texture($0) }, .source: source.map { .texture($0) }, .depth: depth.map { .texture($0) }, .aperture: opening.map { .texture($0) }, .before: before.map { .texture($0) }
         ]
-        let parts = Parts(glass: glass ?? .init(), ghosts: ghosts ?? .init(), shafts: shafts ?? .init())
         return Pass.Plan(reading: reading, writing: [.light: .texture(light)], library: .imaging) { request, storage, size, refusal in
             unsafe lamps.withUnsafeBufferPointer { lamps in
                 unsafe elements.withUnsafeBufferPointer { elements in
-                    unsafe colors.withUnsafeBufferPointer { colors in
-                        unsafe withUnsafePointer(to: parts) { parts in
-                            let scene = unsafe imaging_flare_scene(
-                                flare: flare, lamps: .init(first: lamps.baseAddress, count: UInt32(clamping: lamps.count), offset: 0),
-                                elements: .init(first: elements.baseAddress, count: UInt32(clamping: elements.count), offset: 0),
-                                colors: .init(first: colors.baseAddress, count: UInt32(clamping: colors.count), offset: 0), glass: glass.flatMap { _ in unsafe parts.pointer(to: \.glass) },
-                                ghosts: ghosts.flatMap { _ in unsafe parts.pointer(to: \.ghosts) }, shafts: shafts.flatMap { _ in unsafe parts.pointer(to: \.shafts) })
-                            return unsafe withUnsafePointer(to: scene) { scene in unsafe imaging_flare_plan(scene, request, storage, size, refusal) }
-                        }
-                    }
+                    let scene = unsafe imaging_flare_scene(
+                        flare: flare, lamps: .init(first: lamps.baseAddress, count: UInt32(clamping: lamps.count), offset: 0),
+                        elements: .init(first: elements.baseAddress, count: UInt32(clamping: elements.count), offset: 0), glass: glass, ghosts: ghosts, shafts: shafts)
+                    return unsafe withUnsafePointer(to: scene) { scene in unsafe imaging_flare_plan(scene, request, storage, size, refusal) }
                 }
             }
         }
@@ -71,13 +53,24 @@ extension ImageFlare {
     public static let classic = unsafe Self(.classic)
     public static let anamorphic = unsafe Self(.anamorphic)
     public static let phone = unsafe Self(.phone)
+    public static let threeBlades = unsafe Self(.threeBlades)
+    public static let mirrorRings = unsafe Self(.mirrorRings)
+    public static let mirrorHexagons = unsafe Self(.mirrorHexagons)
+    public static let roundGhosts = unsafe Self(.roundGhosts)
+    public static let doubleGauss = unsafe Self(.doubleGauss)
+    public static let triplet = unsafe Self(.triplet)
+    public static let beams = unsafe Self(.beams)
+    public static let images = unsafe Self(.images)
 }
 
 extension imaging_flare_element {
-    public init(_ shape: imaging_flare_shape, size: Float, light: SIMD3<Float> = .one, colors: Range<Int> = 0..<0) {
+    public init(_ shape: imaging_flare_shape, size: Float, light: SIMD3<Float> = .one, colors: [SIMD3<Float>] = []) {
         self.init()
         (self.shape, self.size, self.light) = (shape, size, .init(light))
-        (copies, first, last, spacing) = (1, 1, 1, 1)
-        self.colors = imaging_flare_ramp(first: UInt32(colors.lowerBound), count: UInt32(colors.count), offset: 0)
+        (copies, first, last, spacing, answer) = (1, 1, 1, 1, .steady)
+        color_count = UInt32(min(colors.count, Int(imaging_flare_color_limit)))
+        withUnsafeMutableBytes(of: &self.colors) { held in
+            colors.map { color in packed_float3(color) }.withUnsafeBytes { stated in unsafe held.copyMemory(from: UnsafeRawBufferPointer(rebasing: stated.prefix(held.count))) }
+        }
     }
 }

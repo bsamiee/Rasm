@@ -22,6 +22,9 @@
         "apodized": { "title": "Smooth", "source": "A filter that darkens toward the rim, as in lenses sold as STF or APD. Two stops less light, computed", "density": 1.7, "speck": 0.05 },
         "spider": { "title": "Spider", "source": "Four vanes 1.5 mm wide across an opening of 200 mm, as in a Newtonian telescope", "speck": 0.05, "vanes": 4, "vane_width": 0.0075 }
     },
+    "Lens": {
+        "normal": { "title": "Normal lens", "source": "The focus, opening, glass and exposure of the first look of each", "focus": "normal", "pupil": "seven_blades", "glass": "clear", "exposure": "daylight" }
+    },
     "Lens_prescription": {
         "double_gauss": {
             "title": "Double Gauss",

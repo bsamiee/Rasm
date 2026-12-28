@@ -27,19 +27,23 @@ public import SwiftUI
     public var shimmerRate: Float = 0
     public var seed: UInt32 = 0
 
-    public var drivers: EffectDriver { lamps.reduce(shimmerRate == 0 ? [] : .clock) { held, lamp in held.union(lamp.position.drivers) } }
+    private var looks: [ImageFlare] { [look] + lamps.compactMap(\.look) }
+
+    public var drivers: EffectDriver {
+        let moves = shimmerRate != 0 || looks.contains { look in look.elements.contains { element in element.shimmer != 0 } }
+        return lamps.reduce(moves ? .clock : []) { held, lamp in held.union(lamp.position.drivers) }
+    }
     public var authoredColors: Set<Color> { Set(lamps.map(\.tint)) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let size = frame.bounds.size
         let unit = Float(frame.points(scale)) / Float(max(1, min(size.width, size.height)))
-        let looks = [look] + lamps.compactMap(\.look)
-        let (firstColors, firstRows) = (looks.map(\.colors.count).reductions(0, +), looks.map(\.elements.count).reductions(0, +))
-        let placed = zip(looks, firstColors).flatMap { look, first in look.elements.map { element in element.placed(scaledBy: unit, colorsFrom: UInt32(first)) } }
-        let rows = placed.enumerated().map { index, element in
-            var row = element
-            row.shimmer += Float(frame.context.time) * shimmerRate
-            row.seed = metal_seed_parameters(seed: seed, draw: UInt32(index), stream: "lens-flare")
+        let looks = self.looks
+        let firstRows = looks.map(\.elements.count).reductions(0, +)
+        let rows = looks.flatMap(\.elements).map { element in
+            var row = element.scaled(by: unit)
+            row.shimmer += shimmerRate
+            row.seed &+= seed
             return row
         }
         let owned = lamps.map { lamp in lamp.look == nil ? 0 : 1 }.reductions(0, +).dropFirst()
@@ -47,16 +51,15 @@ public import SwiftUI
             let place = lamp.look == nil ? 0 : own
             let color = frame.context.resolveLinearSRGB(lamp.tint)
             var flare = looks[place].flare
-            (flare.lens.pupil, flare.elements) = (flare.lens.pupil.closed(), UInt32(looks[place].elements.count))
+            (flare.lens.pupil, flare.seconds, flare.elements) = (flare.lens.pupil.closed(), Float(frame.context.time), UInt32(looks[place].elements.count))
             var source = imaging_lamp(
                 at: lamp.position.point(in: size, following: frame.context.interaction), light: max(lamp.intensity, 0) * color.w * SIMD3(color.x, color.y, color.z), radius: max(unit * lamp.radius, 0))
             source.measured = min(max(lamp.measured, 0), 1)
             return effect_flare_lamp(flare: flare, lamp: source, first: UInt32(firstRows[place]))
         }
-        let readsTextures = looks.contains { look in look.glass != nil || look.ghosts != nil || look.shafts != nil }
         return EffectDraw(
-            effect_flare(colors: UInt32(firstColors.last ?? 0), lamps: UInt32(seen.count)), payload: Data(elements: looks.flatMap(\.colors)) + Data(elements: seen) + Data(elements: rows),
-            reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? size : .zero, spread: .zero, dithers: true, refusal: readsTextures ? .textureInputs : nil)
+            effect_flare(lamps: UInt32(seen.count)), payload: Data(elements: seen) + Data(elements: rows), reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? size : .zero, spread: .zero,
+            dithers: true, refusal: looks.contains(where: \.readsTextures) ? .textureInputs : nil)
     }
 }
 
@@ -74,12 +77,11 @@ extension SurfaceEffect where Self == LensFlare {
 }
 
 extension imaging_flare_element {
-    fileprivate func placed(scaledBy unit: Float, colorsFrom first: UInt32) -> Self {
-        var placed = self
-        (placed.size, placed.width, placed.softness, placed.pitch) = (unit * size, unit * width, unit * softness, unit * pitch)
-        placed.offset *= unit
-        placed.colors.first += first
-        return placed
+    fileprivate func scaled(by unit: Float) -> Self {
+        var scaled = self
+        (scaled.size, scaled.width, scaled.softness, scaled.pitch) = (unit * size, unit * width, unit * softness, unit * pitch)
+        scaled.offset *= unit
+        return scaled
     }
 }
 
