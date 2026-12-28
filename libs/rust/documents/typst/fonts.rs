@@ -1,19 +1,22 @@
-use core::iter;
+use core::{f64, iter};
 use core::num::NonZero;
-use core::slice;
 use std::sync::{Arc, LazyLock};
 
 use rayon::iter::{Either, IndexedParallelIterator, IntoParallelIterator, ParallelIterator};
 use read_fonts::types::GlyphId16;
 use read_fonts::{FileRef, FontRef};
 use typst::foundations::Bytes;
-use typst::layout::{FrameItem, GroupItem, Point, Transform};
+use typst::layout::{Abs, Em, FrameItem, GroupItem, Point, Rect, Transform};
 use typst::text::{Font, FontInfo, Glyph, TextItem};
+use typst::text::color::{GlyphFrameItem, glyph_frame, should_outline};
+use typst::visualize::{LineCap, LineJoin};
 use typst_kit::fonts::{FontSource, FontStore};
 use typst_layout::PagedDocument;
+use ttf_parser::GlyphId;
 use validated::Validated;
 
 use crate::TypstError;
+use crate::layout::frame::{image_ink, project_frames};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -108,30 +111,54 @@ pub fn runs(document: &PagedDocument) -> impl Iterator<Item = Run<'_>> {
 pub(crate) fn runs_with<'document, S: Clone + Default>(
     document: &'document PagedDocument, descend: impl Fn(&S, &'document GroupItem, Transform) -> S,
 ) -> impl Iterator<Item = (Run<'document>, S)> {
-    let mut pages = document.pages().iter().enumerate();
-    let mut frames = Vec::<(NonZero<usize>, Transform, slice::Iter<'_, (Point, FrameItem)>, S)>::new();
-    iter::from_fn(move || {
-        loop {
-            match frames.last_mut() {
-                None => {
-                    let (index, page) = pages.next()?;
-                    frames.push((NonZero::<usize>::MIN.strict_add(index), Transform::identity(), page.frame.items(), S::default()));
-                }
-                Some((page, transform, items, state)) => {
-                    let page = *page;
-                    let placed = |position: &Point| transform.pre_concat(Transform::translate(position.x, position.y));
-                    match items.next() {
-                        Some((position, FrameItem::Group(group))) => {
-                            let transform = placed(position).pre_concat(group.transform);
-                            let child = (page, transform, group.frame.items(), descend(state, group, transform));
-                            frames.push(child);
-                        }
-                        Some((position, FrameItem::Text(text))) => break Some((Run { page, transform: placed(position), text }, state.clone())),
-                        Some(_) => {}
-                        None => drop(frames.pop()),
-                    }
-                }
-            }
+    project_frames(
+        document.pages().iter().enumerate().map(|(index, page)| (&page.frame, (NonZero::<usize>::MIN.strict_add(index), S::default()))),
+        move |(page, state), group, transform| (*page, descend(state, group, transform)),
+        |(page, state), item, transform| match item {
+            FrameItem::Text(text) => Some((Run { page: *page, transform, text }, state.clone())),
+            _ => None,
+        },
+    )
+}
+
+pub(crate) fn glyph_bounds(text: &TextItem, glyph: &Glyph, pen: Point) -> (Point, Option<Rect>) {
+    let offset = |x: Em, y: Em| pen + Point::new(x.at(text.size), -y.at(text.size));
+    let ink = glyph_ink(text, glyph).map(|rect| {
+        let position = offset(glyph.x_offset, glyph.y_offset);
+        Rect::new(position + rect.min.min(rect.max), position + rect.min.max(rect.max))
+    });
+    (offset(glyph.x_advance, glyph.y_advance), ink)
+}
+
+fn glyph_ink(text: &TextItem, glyph: &Glyph) -> Option<Rect> {
+    let font = &text.font;
+    let id = GlyphId(glyph.id);
+    match should_outline(font, id) {
+        true => {
+            let rect = font.ttf().glyph_bounding_box(id)?;
+            let point = |x, y| Point::new(font.to_em(x).at(text.size), -font.to_em(y).at(text.size));
+            let outset = text.stroke.as_ref().map_or(Abs::zero(), |stroke| {
+                let join = match stroke.join {
+                    LineJoin::Miter => stroke.miter_limit.get(),
+                    LineJoin::Bevel | LineJoin::Round => 1.0,
+                };
+                let cap = match stroke.cap {
+                    LineCap::Square => f64::consts::SQRT_2,
+                    LineCap::Butt | LineCap::Round => 1.0,
+                };
+                stroke.thickness * (0.5 * join.max(cap))
+            });
+            Some(Rect::new(point(rect.x_min, rect.y_max) + Point::splat(-outset), point(rect.x_max, rect.y_min) + Point::splat(outset)))
         }
-    })
+        false => {
+            let frame = glyph_frame(font, glyph.id)?;
+            let scale = text.size / frame.upem;
+            let position = frame.item.pos();
+            let ink = match &frame.item {
+                GlyphFrameItem::Tofu(_, shape) => shape.bbox(true),
+                GlyphFrameItem::Image(_, image, size) => image_ink(image, *size)?,
+            };
+            Some(Rect::new((position + ink.min) * scale, (position + ink.max) * scale))
+        }
+    }
 }

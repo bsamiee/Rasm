@@ -62,7 +62,6 @@ ttf-parser                         = { workspace = true }
 unicode-bidi                       = { workspace = true, optional = true }
 i_overlay                          = { workspace = true }
 rstar                              = { workspace = true }
-line-clipping                      = { workspace = true }
 tar                                = { workspace = true, public = true }
 csv                                = { workspace = true, optional = true }
 merman                             = { workspace = true, optional = true, public = true }

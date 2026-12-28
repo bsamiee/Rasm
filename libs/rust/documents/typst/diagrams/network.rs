@@ -1,0 +1,314 @@
+use core::hash::Hash;
+
+use indexmap::IndexMap;
+use indexmap::map::Entry;
+use itertools::{Itertools as _, izip};
+use merman_layout_shoal::{Axis, Direction, EdgeId, EdgeSpec, Endpoint, Graph, GroupId, GroupSpec, LayoutError, LayoutOutput, MarkerMetrics, NodeId, NodeSpec, Options, PortSideHint, ShapeContourHint, Size, WorkError};
+use merman_render_core::route_paint::{RoutePaintError, RouteStyle};
+use merman_render_core::route_types;
+use rstar::RTree;
+use rstar::primitives::{GeomWithData, Rectangle};
+use rustc_hash::FxBuildHasher;
+use typst::layout::{Abs, Angle, FixedAlignment, Frame, Point, Rect, Transform};
+use typst::visualize::{FixedStroke, Geometry, Paint, Shape};
+
+use crate::layout::curve::curve;
+use crate::layout::frame::shape_bounds;
+use crate::layout::{enclose, occupied_bounds};
+
+use super::geometry::curves::{Painter, label_centers};
+use self::canvas::Canvas;
+use self::contours::{contour, fit, oriented};
+
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod canvas;
+pub(in crate::diagrams) mod contours;
+
+// --- [PAINT] ---------------------------------------------------------------------------
+
+#[derive(Debug, Default)]
+pub struct Panel {
+    pub position: Option<Point>,
+    pub body: Option<Frame>,
+    pub fill: Option<Paint>,
+    pub stroke: Option<FixedStroke>,
+}
+
+#[derive(Debug, Default)]
+pub struct Edge {
+    pub route: Route,
+    pub labels: [Option<Frame>; 3],
+    pub stroke: Option<FixedStroke>,
+    pub markers: [Option<Marker>; 2],
+    pub style: RouteStyle = RouteStyle::Curved,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct Route {
+    pub alternatives: [Vec<PortSideHint>; 2],
+    pub via: Vec<Point>,
+    pub bounds: Option<Rect>,
+    pub labels: [Option<Point>; 3],
+}
+
+#[derive(Debug)]
+pub struct Marker {
+    pub mut(self) shape: Shape,
+    pub trim: Abs,
+    bounds: Rect,
+}
+
+// --- [IDENTITY] ------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct Network<N, E> {
+    pub mut(self) endpoints: IndexMap<N, Endpoint>,
+    nodes: Vec<(NodeSpec, Panel)>,
+    groups: Vec<(GroupSpec, Panel)>,
+    edges: Vec<(E, EdgeSpec, Edge)>,
+}
+
+#[derive(Debug)]
+pub struct Drawing<N, E> {
+    pub mut(self) frame: Frame,
+    pub mut(self) layout: LayoutOutput,
+    pub mut(self) origin: Point,
+    pub mut(self) endpoints: IndexMap<N, Endpoint>,
+    pub mut(self) edges: Vec<E>,
+    index: RTree<GeomWithData<Rectangle<[f64; 2]>, (usize, Target<usize, usize>)>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target<N, E> {
+    Node(N),
+    Group(N),
+    Title(N),
+    Edge(E),
+    Label(E, FixedAlignment),
+    StartMarker(E),
+    EndMarker(E),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("duplicate key for {0:?}")]
+    Duplicate(Endpoint),
+    #[error("edge {edge:?} has no {end:?} endpoint")]
+    Unknown { edge: EdgeId, end: FixedAlignment },
+    #[error(transparent)]
+    Layout(#[from] LayoutError),
+    #[error("route obstacles: {0}")]
+    Clearance(RoutePaintError),
+    #[error("edge {edge:?}: {reason}")]
+    Edge { edge: EdgeId, reason: RoutePaintError },
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+impl<N: Eq + Hash, E> Network<N, E> {
+    pub fn new(nodes: impl IntoIterator<Item = (N, ShapeContourHint, Panel)>) -> Result<Self, Error> {
+        let mut endpoints = IndexMap::new();
+        let nodes = nodes.into_iter().enumerate().map(|(index, (key, contour, panel))| {
+            let seq = sequence(index)?;
+            let endpoint = Endpoint::Node(NodeId(seq));
+            endpoints.insert(key, endpoint).is_none().then_some(()).ok_or(Error::Duplicate(endpoint))?;
+            let mut spec = NodeSpec::new(Size::default(), seq);
+            spec.contour = contour;
+            Ok((spec, panel))
+        }).collect::<Result<_, Error>>()?;
+        Ok(Self { endpoints, nodes, groups: Vec::new(), edges: Vec::new() })
+    }
+
+    pub fn node(&mut self, key: &N) -> Option<&mut NodeSpec> {
+        match *self.endpoints.get(key)? {
+            Endpoint::Node(id) => Some(&mut self.nodes[id.0.strict_cast::<usize>()].0),
+            Endpoint::Group(_) => None,
+        }
+    }
+
+    pub fn group(&mut self, key: N, panel: Panel) -> Result<(GroupId, &mut GroupSpec), Error> {
+        match self.endpoints.entry(key) {
+            Entry::Occupied(entry) => Err(Error::Duplicate(*entry.get())),
+            Entry::Vacant(entry) => {
+                let seq = sequence(self.groups.len())?;
+                let id = GroupId(seq);
+                entry.insert(Endpoint::Group(id));
+                Ok((id, &mut self.groups.push_mut((GroupSpec::new(seq), panel)).0))
+            }
+        }
+    }
+
+    pub fn edge(&mut self, key: E, [from, to]: [&N; 2], edge: Edge) -> Result<&mut EdgeSpec, Error> {
+        let edge_id = EdgeId(sequence(self.edges.len())?);
+        let [source, target] = [(from, FixedAlignment::Start), (to, FixedAlignment::End)].try_map(|(name, end)| {
+            self.endpoints.get(name).copied().ok_or(Error::Unknown { edge: edge_id, end })
+        })?;
+        Ok(&mut self.edges.push_mut((key, EdgeSpec::new(source, target), edge)).1)
+    }
+}
+
+fn sequence(index: usize) -> Result<u32, Error> {
+    u32::try_from(index).map_err(|_| Error::Layout(LayoutError::Work(WorkError::ArithmeticOverflow)))
+}
+
+impl<N, E> Network<N, E> {
+    pub fn draw(self, configure: impl FnOnce(&mut Graph), options: &Options) -> Result<Drawing<N, E>, Error> {
+        let mut graph = Graph::default();
+        configure(&mut graph);
+        let (specs, nodes) = self.nodes.into_iter().map(|(mut spec, panel)| {
+            let panel = panel.measured();
+            spec.size = panel.body.as_ref().map_or(spec.size, |body| fit(panel.contour(spec.contour), dimensions(body), spec.size));
+            (spec, panel)
+        }).collect::<(Vec<_>, Vec<_>)>();
+        graph.nodes = specs;
+        let (specs, groups) = self.groups.into_iter().map(|(mut spec, panel)| {
+            let panel = panel.measured();
+            spec.title = panel.body.as_ref().map(dimensions).or(spec.title);
+            (spec, panel)
+        }).collect::<(Vec<_>, Vec<_>)>();
+        graph.groups = specs;
+        let (specs, edge_keys, edges) = self.edges.into_iter().map(|(key, mut spec, edge)| {
+            let edge = Edge { labels: edge.labels.map(|label| label.map(measured)), ..edge };
+            let markers = edge.markers.each_ref().map(|marker| marker.as_ref().map_or_else(route_types::Marker::default, Marker::metrics));
+            let [start, middle, end] = edge.labels.each_ref().map(|label| label.as_ref().map(dimensions));
+            spec.start_label = start.or(spec.start_label);
+            spec.label = middle.or(spec.label);
+            spec.end_label = end.or(spec.end_label);
+            spec.shaft_width = edge.stroke.as_ref().map_or(spec.shaft_width, |stroke| spec.shaft_width.max(stroke.thickness.to_pt()));
+            let [start, end] = markers.map(|marker| MarkerMetrics { length: marker.trim + marker.depth, width: marker.width });
+            spec.start_marker = edge.markers[0].as_ref().map_or(spec.start_marker, |_| start);
+            spec.end_marker = edge.markers[1].as_ref().map_or(spec.end_marker, |_| end);
+            (spec, key, (edge, markers))
+        }).collect::<(Vec<_>, Vec<_>, Vec<_>)>();
+        graph.edges = specs;
+
+        let (layout, bounds) = super::geometry::solve(&graph, options, nodes.iter().map(|panel| panel.position), edges.iter().map(|(edge, _)| &edge.route))?;
+        let geometry = &layout.geometry;
+        let mut canvas = Canvas::new(bounds);
+
+        let turn_lanes = !graph.lane_order.is_empty() && axis(graph.direction) != axis(geometry.direction);
+        let mut children = izip!((0..).map(GroupId), groups, &geometry.groups)
+            .into_group_map_by_with_hasher(|(_, _, solved)| solved.parent, FxBuildHasher);
+        let mut groups = children.remove(&None).unwrap_or_default();
+        groups.reverse();
+        let titles = core::iter::from_fn(|| {
+            let group @ (id, ..) = groups.pop()?;
+            groups.extend(children.remove(&Some(id)).into_iter().flatten().rev());
+            Some(group)
+        }).filter_map(|(id, panel, solved)| {
+            let index = id.0.strict_cast::<usize>();
+            let key = geometry.nodes.len() + index;
+            let rect = solved.rect;
+            let title = canvas.panel(Target::Group(key), point(rect.x, rect.y), || Geometry::Rect(size(rect.width, rect.height)), panel);
+            let (center, body) = solved.title_center.zip(title)?;
+            let body = orient(body, turn_lanes && solved.parent.is_none());
+            graph.groups[index].title = Some(dimensions(&body));
+            Some((Target::Title(key), point(center.x, center.y), body))
+        }).collect::<Vec<_>>();
+
+        let mut painter = Painter::new(geometry, &graph, edges.iter().map(|&(_, markers)| markers)).map_err(Error::Clearance)?;
+        let labels = edges.into_iter().zip(&geometry.edges).enumerate().map(|(index, ((edge, metrics), solved))| {
+            edge.stroke.map(|stroke| {
+                let (_, path) = painter.path(index, edge.style, metrics)
+                    .map_err(|reason| Error::Edge { edge: EdgeId(index.strict_cast()), reason })?;
+                canvas.shape(Target::Edge(index), Point::zero(), Geometry::Curve(curve(path)).stroked(stroke));
+                Ok::<_, Error>(())
+            }).transpose()?;
+            let ends = [Target::StartMarker(index), Target::EndMarker(index)];
+            let contacts = [solved.points.first(), solved.points.last()];
+            izip!(ends, edge.markers, contacts, painter.sides(index))
+                .filter_map(|(target, marker, contact, side)| Some((target, marker?, contact?, side)))
+                .for_each(|(target, marker, contact, side)| canvas.marker(target, point(contact.x, contact.y), marker, side));
+            let positions = [FixedAlignment::Start, FixedAlignment::Center, FixedAlignment::End];
+            Ok::<_, Error>(izip!(positions, label_centers(solved), edge.labels)
+                .filter_map(move |(position, center, label)| {
+                    let center = center?;
+                    Some((Target::Label(index, position), point(center.x, center.y), label?))
+                }))
+        }).process_results(|labels| labels.flatten().collect_vec())?;
+
+        izip!(nodes, &graph.nodes, &geometry.nodes).enumerate().for_each(|(index, (panel, spec, solved))| {
+            let box_size = size(solved.width, solved.height);
+            let (hint, transpose) = oriented(spec, &graph.groups, &geometry.groups, geometry.direction);
+            let target = Target::Node(index);
+            let offset = match panel.contour(hint) {
+                ShapeContourHint::OffsetDiamond { x, y } => point(x, y),
+                _ => Point::zero(),
+            };
+            let position = point(solved.x, solved.y) + offset;
+            canvas.panel(target, position, || contour(hint, box_size), panel).into_iter().for_each(|body| {
+                canvas.centered(target, position + (box_size / 2.0).to_point(), orient(body, transpose));
+            });
+        });
+        titles.into_iter().chain(labels).for_each(|(target, center, body)| canvas.centered(target, center, body));
+        let (frame, origin, index) = canvas.finish();
+        Ok(Drawing { frame, layout, origin, endpoints: self.endpoints, edges: edge_keys, index })
+    }
+}
+
+// --- [MEASUREMENTS] --------------------------------------------------------------------
+
+impl Marker {
+    #[must_use]
+    pub fn new(shape: Shape, trim: Abs) -> Self {
+        Self { bounds: shape_bounds(&shape), shape, trim }
+    }
+
+    fn metrics(&self) -> route_types::Marker {
+        let trim = self.trim.to_pt();
+        route_types::Marker {
+            trim,
+            depth: (-self.bounds.min.x.to_pt() - trim).max(0.0),
+            width: 2.0 * self.bounds.min.y.abs().max(self.bounds.max.y.abs()).to_pt(),
+        }
+    }
+}
+
+impl Panel {
+    fn contour(&self, hint: ShapeContourHint) -> ShapeContourHint {
+        match (&self.fill, &self.stroke) {
+            (None, None) => ShapeContourHint::Rectangle,
+            _ => hint,
+        }
+    }
+
+    fn measured(self) -> Self { Self { body: self.body.map(measured), ..self } }
+}
+
+fn measured(frame: Frame) -> Frame {
+    let bounds = occupied_bounds(&frame);
+    enclose(frame, bounds)
+}
+
+fn orient(mut body: Frame, transpose: bool) -> Frame {
+    match transpose {
+        false => body,
+        true => {
+            let extent = body.size();
+            let turn = Transform::rotate(Angle::deg(90.0));
+            body.transform(Transform::translate(extent.y, Abs::zero()).pre_concat(turn));
+            body.set_size(typst::layout::Size::new(extent.y, extent.x));
+            body
+        }
+    }
+}
+
+fn axis(direction: Direction) -> Axis {
+    match direction {
+        Direction::Down | Direction::Up => Axis::Vertical,
+        Direction::Left | Direction::Right => Axis::Horizontal,
+    }
+}
+
+fn size(width: f64, height: f64) -> typst::layout::Size {
+    typst::layout::Size::new(Abs::pt(width), Abs::pt(height))
+}
+
+fn point(x: f64, y: f64) -> Point {
+    Point::new(Abs::pt(x), Abs::pt(y))
+}
+
+fn dimensions(frame: &Frame) -> Size {
+    Size { width: frame.width().to_pt(), height: frame.height().to_pt() }
+}
