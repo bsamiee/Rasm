@@ -65,9 +65,8 @@ public sealed class CameraTests {
         PixelExtent extent = PixelExtent.Validated(320, 180).ThrowIfFail();
         Camera camera = new(Matrix4x4.Identity, new LensProjection.Rectilinear(extent, ViewWindow.Centered(1f, extent).ThrowIfFail()), None);
         return new LensFocus { FocalLength = UnitsNet.Length.FromMillimeters(50d), Distance = UnitsNet.Length.FromMeters(2d), FNumber = (float)aperture }.Focusing
-            .Bind(optics => Bokeh.Depth(new Picture.Frame(), new Picture.Frame(), new ImageFilter.Defocused(LensPupil.Round, 0d), camera, new VaryingNumber(8f), distance, Some(optics)))
-            .Map(static picture => (double)Assert.Single(Assert.IsType<ImageFilter.Defocused>(Assert.IsType<Picture.Filtered>(Assert.Single(picture.ToSeq())).Filter).Lens.ToSeq())
-                .Focus.Distance.Meters);
+            .Bind(focus => Bokeh.Depth(new Picture.Frame(), new ImageFilter.Defocused(LensPupil.Round, 0d), camera, new VaryingNumber(8f), distance, Some(new Lens { Focus = focus })))
+            .Map(static blur => (double)Assert.Single(Assert.Single(blur.ToSeq()).Lens.ToSeq()).Focus.Distance.Meters);
     }
 
     [Fact]

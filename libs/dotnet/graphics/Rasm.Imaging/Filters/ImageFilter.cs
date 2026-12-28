@@ -95,6 +95,9 @@ public closed record ImageFilter {
         public Option<Picture> Depth { get; init; }
         [Description("Focus of the lens and the view it looks through")]
         public Option<(LensFocus Focus, LensProjection View)> Lens { get; init; }
+        [Description("Smallest f-number of the lens, at which its opening and its glass are stated and from which they follow that of the focus. 0 where they are stated at the one it has")]
+        public float Widest { get; init; }
+        [Description("Shape and turn of its blades from stop to stop, where they were measured")] public IrisClosing Closing { get; init; } = new() { Stops = [] };
         [Description("Blur of each place in pixels, in red and below 0 in front of the focus, measured elsewhere")]
         public Option<Picture> Radii { get; init; }
         [Description("Share of the blur at each place, from 0 to 1 in red")]
