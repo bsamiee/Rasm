@@ -160,7 +160,9 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
                 case _:
                     return across - west, down - beyond
 
-        served = grouped(((corner(frame), frame.reach, frame.width / frame.columns, frame.elevation, frame.distance, frame.form, frame.slope, frame.thickness, frame.backdrop), frame) for frame in held)
+        served = grouped(
+            ((corner(frame), frame.reach, frame.width / frame.columns, frame.elevation, frame.distance, frame.form, frame.slope, frame.thickness, frame.backdrop), frame) for frame in held
+        )
         for (at, (west, beyond, east, before), pitch, *_), group in served.items():
             yield Window(
                 pitch=pitch,
