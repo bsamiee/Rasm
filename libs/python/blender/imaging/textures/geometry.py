@@ -14,7 +14,6 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.bindings.library import Handle, NativeLibrary, Progress
-from rasm.bindings.listing import NativeType
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.textures.materials.listing import SHIPPED
 
@@ -289,7 +288,7 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False):
         """
 
         def prepared(native: NativeLibrary[None], /) -> Outcome[tuple[Self, ...]]:
-            handles, refused = (native.records.types.native(NativeType(type="mesh_shape", pointer=1)) * len(bodies))(), ctypes.c_size_t(len(bodies))
+            handles, refused = (ctypes.POINTER(native.records.types.structure("mesh_shape")) * len(bodies))(), ctypes.c_size_t(len(bodies))
             rows = {"bodies": tuple(map(_body, bodies)), "count": len(bodies)}
             made = native.call("mesh_shapes_create", "meshes", **rows, **(progress or Progress()).members, refused=refused, shapes=handles)
             shapes = made.map(lambda _: tuple(cls(native, native.own("mesh_shape", handle), body.triangles.size // 3) for handle, body in zip(handles, bodies, strict=True)))
@@ -303,8 +302,7 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False):
         Returns:
             Edges, whose ends are the first vertices of those that share a place and whose second face is `EVERY` on a free border, and three edges a triangle.
         """
-        native, count = self.library.records.types.native, ctypes.c_size_t()
-        edges, sides = (native(NativeType(type=kind, pointer=1))() for kind in ("mesh_edge", "uint32_t"))
+        edges, sides, count = ctypes.POINTER(self.library.records.types.structure("mesh_edge"))(), ctypes.POINTER(ctypes.c_uint32)(), ctypes.c_size_t()
         read = self.library.call("mesh_shape_edges_read", "edges", self.native, edges=edges, count=count, sides=sides)
         return read.map(lambda _: (_copied(edges, count.value, EDGE), _copied(sides, 3 * self.triangles, numpy.dtype(numpy.uint32)).reshape(-1, 3)))
 
@@ -502,7 +500,7 @@ def _water(shape: tuple[int, ...], /) -> Water:
     return Water(numpy.empty((*shape, 2), numpy.float32), numpy.empty(shape, numpy.float32), numpy.empty(shape, numpy.float32))
 
 
-def _copied[K: numpy.generic](rows: object, count: int, kind: "numpy.dtype[K]", /) -> NDArray[K]:
+def _copied[K: numpy.generic](rows: "ctypes._Pointer[ctypes.Structure] | ctypes._Pointer[ctypes.c_uint32]", count: int, kind: "numpy.dtype[K]", /) -> NDArray[K]:
     return numpy.frombuffer(ctypes.string_at(rows, count * kind.itemsize), kind) if count else numpy.empty(0, kind)
 
 

@@ -58,7 +58,7 @@ class _Types(msgspec.Struct, frozen=True, eq=False):
 
     structure: Callable[[str], type[ctypes.Structure]]
     native: Callable[[NativeType], "type[ctypes._CDataType]"]
-    function: Callable[[Signature], Callable[[object], Callable[..., object]]]
+    function: Callable[[Signature], "type[ctypes._CFunctionType]"]
 
 
 class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
@@ -109,8 +109,8 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         A value is a number, a sequence of lanes, the name of a case, a mapping for a record or the name of
         its preset, a sequence of those for a list, an array for a pointer, whose memory the library reads or
-        fills, or a `Native`. A list sets the count its record holds beside it. Text at `base` names the preset the rest starts from, the first of the record where none
-        is named, and `None` there starts from none.
+        fills, or a `Native`. A list sets the count its record holds beside it. Text at `base` names the preset
+        the rest starts from, the first of the record where none is named, and `None` there starts from none.
 
         In a scene that takes fields, `{"field": ..., "lane": "x", "knots": [[at, value], ...]}` stands for a number
         that follows one from place to place and in time, `value` what it is without. The field is a mapping with its
@@ -189,8 +189,10 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 return Ok((native,) if isinstance(native, int) and layout is not None and not member.pointer else native)
             case numpy.ndarray() if member.pointer:
                 kind = interface.scalars.get(member.type, value.dtype)
-                fits = value.flags.c_contiguous and value.dtype == kind
-                return Ok(value.ctypes.data_as(self.types.native(member))) if fits else Error(Fault.of(Reason.OUTSIDE, place, value.dtype, member=f"an array of {kind} without gaps"))
+                if not value.flags.c_contiguous or value.dtype != kind:
+                    return Error(Fault.of(Reason.OUTSIDE, place, value.dtype, member=f"an array of {kind} without gaps"))
+                element = msgspec.structs.replace(member, pointer=member.pointer - 1)
+                return Ok(value.ctypes.data_as(ctypes.c_void_p if member.type == "void" else ctypes.POINTER(self.types.native(element))))
             case Callable() if isinstance(value, Buffer):
                 return Ok(ctypes.c_void_p.from_buffer_copy(value).value)
             case str() if member.type in self.resolved:
@@ -440,7 +442,7 @@ def _types(records: Mapping[str, Record], scalars: Mapping[str, str], /) -> _Typ
             kind = plain or (structure(name) if name in records else numpy.ctypeslib.as_ctypes_type(scalars[name]))
         return reduce(lambda element, _: ctypes.POINTER(element), range(depth), kind)
 
-    def function(signature: Signature, /) -> Callable[[object], Callable[..., object]]:
+    def function(signature: Signature, /) -> "type[ctypes._CFunctionType]":
         result = None if signature.result == NativeType(type="void", pointer=0) else native(signature.result)
         return ctypes.CFUNCTYPE(result, *map(native, signature.parameters))
 
