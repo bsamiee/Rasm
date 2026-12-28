@@ -491,14 +491,7 @@ internal sealed class CommandScope {
         => Reading([record], slots.Choose(identity).Strict(), handles => record.Encode(Stream, slots.Map(static slot => slot.Map(static image => image.Texture)), handles[0]));
 
     internal IO<Unit> Encode<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination) where T : MPSUnaryImageKernel
-        => Encode(edge, unit, (device, _) => create(device), source, destination);
-
-    internal IO<Unit> Encode<T, TParameters>(
-        MPSImageEdgeMode edge, TParameters parameters, Func<IMTLDevice, TParameters, T> create, MPSImage source, MPSImage destination)
-        where T : MPSUnaryImageKernel where TParameters : notnull {
-        WorkKey work = new(typeof(T).Name, (UInt128)unchecked((uint)parameters.GetHashCode()));
-        return IO.lift(() => Renderer.MpsKernels.Encode(Stream.Settled(), work, edge, parameters, create, source, destination));
-    }
+        => IO.lift(() => Renderer.MpsKernels.Encode(Stream.Settled(), edge, create, source, destination));
 
     internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, UInt128 settings = default)
         => IO.lift(() => MpsKernelCache.Encoded(kernel, Stream.Settled(), new WorkKey(kernel.GetType().Name, settings), source, destination));

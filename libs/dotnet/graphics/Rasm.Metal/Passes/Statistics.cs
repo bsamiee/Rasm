@@ -64,8 +64,8 @@ internal static class Statistics {
 
     private static readonly Rectangle s_texel = new(0, 0, 1, 1);
     private static readonly int s_steepest = RegionCount + LuminanceBand.Items.Length + 2;
-    private static readonly ImageFilter s_across = new ImageFilter.Correlation(3, 1, [-0.5f, 0f, 0.5f], WrapMode.Clamp);
-    private static readonly ImageFilter s_down = new ImageFilter.Correlation(1, 3, [0.5f, 0f, -0.5f], WrapMode.Clamp);
+    private static readonly ImageFilter.Correlation s_across = new(3, 1, [-0.5f, 0f, 0.5f], WrapMode.Clamp);
+    private static readonly ImageFilter.Correlation s_down = new(1, 3, [0.5f, 0f, -0.5f], WrapMode.Clamp);
 
     // --- [EXTENT]
 
@@ -266,10 +266,10 @@ internal static class Statistics {
             from ranked in Rank(sample.Into(quantile), error, [(float)difference.Quantile], Some<MPSImage>(values))
             from table in target.Scope.Scratch(Strip(Columns, 2))
             from tabled in Tabulate(sample.Into(table), [error, error with { reading = imaging_reading.errors }], Some(reference))
-            from scaled in analysis == target.Extent ? IO.pure(values) :
-                target.Scope.Scratch(analysis).Bind(image => Filtering.Encode(target.Scope, new ImageFilter.Scale(analysis, Sampling.Linear), values, image).Map(_ => image))
-            from boxed in width is 1 ? IO.pure(scaled) :
-                target.Scope.Scratch(analysis).Bind(image => Filtering.Encode(target.Scope, new ImageFilter.Box(width, width), scaled, image).Map(_ => image))
+            from scaled in Filtering.Bilinear(target.Scope, values, analysis)
+            let taps = Enumerable.Repeat(1f / width, width).ToImmutableArray()
+            from across in width is 1 ? IO.pure(scaled) : Weighed(target.Scope, analysis, new ImageFilter.Correlation(width, 1, taps, WrapMode.Clamp), scaled)
+            from boxed in width is 1 ? IO.pure(across) : Weighed(target.Scope, analysis, new ImageFilter.Correlation(1, width, taps, WrapMode.Clamp), across)
             from hotspot in target.Scope.Scratch(Texel)
             from found in Single(new Sample(new Target(target.Scope, boxed, hotspot, analysis), area, None, sample.Working, Stored: true),
                 Colors(area, None, stored: true) with { column = Measured_column.peak })
@@ -279,6 +279,11 @@ internal static class Statistics {
             ])
             select placed).Bracket();
     }
+
+    private static IO<MPSImage> Weighed(CommandScope scope, PixelExtent extent, ImageFilter.Correlation kernel, MPSImage source)
+        => from answer in scope.Scratch(extent)
+           from weighed in Filtering.Correlate(new Target(scope, source, answer, extent), [kernel], imaging_correlation_joining.sum)
+           select (MPSImage)answer;
 
     // --- [SCOPES]
 
@@ -352,18 +357,16 @@ internal static class Statistics {
             from sized in IO.lift(Fault.Unless(lighting.PaletteSize > 0, ImagingReason.Range, lighting.PaletteSize))
             from sample in target.Scope.Scratch(bound)
             from levels in target.Scope.Scratch(bound)
-            from across in target.Scope.Scratch(bound)
-            from down in target.Scope.Scratch(bound)
             from values in target.Scope.Scratch(bound)
             from ranks in target.Scope.Scratch(Strip(LuminanceBand.Ranks.Count, 1))
             from steepest in target.Scope.Scratch(Bounds)
             from palette in target.Scope.Scratch(Strip(clusters, 2))
             let whole = new Target(target.Scope, sample, ranks, bound)
-            from prepared in Resampling.Bilinear(target.Scope, target.Source, bound)
+            from prepared in Filtering.Bilinear(target.Scope, target.Source, bound)
                 .Bind(scaled => Quantified(new Target(target.Scope, scaled, sample, bound), Colors(frame, lighting.Working, stored))).Bracket()
             from leveled in target.Scope.Dispatch(KernelRecord.Of(new Lighting_levels { weights = lighting.Working.Luminance, floor = FrameStatistic.Floor }), levels, [sample])
-            from horizontal in Filtering.Encode(target.Scope, s_across, levels, across)
-            from vertical in Filtering.Encode(target.Scope, s_down, levels, down)
+            from across in Weighed(target.Scope, bound, s_across, levels)
+            from down in Weighed(target.Scope, bound, s_down, levels)
             from turned in target.Scope.Dispatch(KernelRecord.Of(new Lighting_gradients()), values, [levels, across, down])
             from momentsTotal in Totaled(target.Scope, values, subject)
             from sloped in target.Scope.Dispatch(KernelRecord.Of(new Lighting_gradients { steepest = true.Flag }), values, [levels, across, down])

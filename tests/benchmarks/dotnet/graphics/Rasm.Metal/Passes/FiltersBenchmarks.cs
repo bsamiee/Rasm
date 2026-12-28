@@ -80,8 +80,7 @@ public class FiltersBenchmarks : FramePassBenchmarks {
         bool Level(int far, int beside) => float.Abs(float.Log2(pixels[beside].Y / pixels[far].Y)) < 0.02f;
 
         bool Step(int sigma) {
-            ImmutableArray<double> kernel = ImageFilter.Gaussian.Weights(sigma).ThrowIfFail();
-            double tail = kernel.Take(kernel.Length / 2 - sigma).Sum();
+            const double tail = 0.16d;
             int center = middle + Extent.Width / 2;
             return Crosses(1, 0) && Crosses(Extent.Width, 1);
 

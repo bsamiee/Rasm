@@ -19,11 +19,11 @@ public sealed class FiltersAndConvolutionTests {
     // --- [CONVOLUTION]
 
     [Fact]
-    public void SeparableConvolutionAppliesRowAndColumnWeightsToTheirOwnAxes() {
+    public void ACorrelationWeighsColumnsAcrossAndRowsDown() {
         PixelExtent extent = PixelExtent.Validated(9, 7).ThrowIfFail();
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X, p.Y, p.X * p.Y, 1f));
         Picture source = TextureSamples.Pass(pixels, extent);
-        ImageFilter.Separable filter = new([0.25d, 0.25d, 0.5d], [0.5d, 0.5d, 0d], WrapMode.Clamp);
+        ImageFilter.Correlation filter = new(3, 3, [0.125f, 0.125f, 0.25f, 0.125f, 0.125f, 0.25f, 0f, 0f, 0f], WrapMode.Clamp);
 
         PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, filter), extent).Run();
 
@@ -57,21 +57,6 @@ public sealed class FiltersAndConvolutionTests {
         Expect.Close([.. convolved.View.Span], [.. correlated.View.Span], 1e-4f);
     }
 
-    [Theory]
-    [InlineData(false, 22f, 1176f)]
-    [InlineData(true, 186f, 38024f)]
-    public void IntegralHoldsInclusiveSumsAtTheSourceExtentWithoutABorder(bool squares, float interior, float total) {
-        PixelExtent extent = PixelExtent.Validated(8, 6).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.Index + 1f, 0f, 0f, 1f));
-        Picture source = TextureSamples.Pass(pixels, extent);
-
-        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.Integral(squares)), extent).Run();
-
-        Assert.Equal(1f, result.View.Span[0, 0].X, 1e-5f);
-        Assert.Equal(interior, result.View.Span[1, 1].X, 1e-5f);
-        Assert.Equal(total, result.View.Span[extent.Height - 1, extent.Width - 1].X, 1e-5f);
-    }
-
     public static TheoryData<int, int, Point[], Point[]> BoxFootprints { get; } = new() {
         { 3, 5, [new(4, 1), new(5, 3), new(3, 5)], [new(6, 3), new(4, 0), new(2, 1)] },
         { 2, 4, [new(4, 2), new(5, 5), new(5, 3)], [new(3, 3), new(6, 3), new(4, 1), new(4, 6)] },
@@ -79,29 +64,25 @@ public sealed class FiltersAndConvolutionTests {
 
     [Theory]
     [MemberData(nameof(BoxFootprints), DisableDiscoveryEnumeration = true)]
-    public void BoxAveragingSpreadsAnImpulseOverItsFootprintWithWidthAcrossAndHeightDown(int width, int height, Point[] inside, Point[] outside) {
+    public void AnEvenCorrelationSpreadsAnImpulseOverItsFootprintWithWidthAcrossAndHeightDown(int width, int height, Point[] inside, Point[] outside) {
         PixelExtent extent = PixelExtent.Validated(9, 7).ThrowIfFail();
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => p is { X: 4, Y: 3 } ? new Vector4(width * height, 0f, 0f, 1f) : Vector4.UnitW);
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.Box(width, height)), extent).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.Correlation(width, height, [.. Enumerable.Repeat(1f / (width * height), width * height)], WrapMode.Clamp)), extent).Run();
 
         Assert.All(inside, point => Assert.Equal(1f, result.View.Span[point.Y, point.X].X, 1e-5f));
         Assert.All(outside, point => Assert.Equal(0f, result.View.Span[point.Y, point.X].X, 1e-5f));
     }
 
-    public static TheoryData<ImageFilter> IncompleteKernels { get; } = [
-        new ImageFilter.Correlation(2, 3, [1f, 0f, 1f, 0f, 1f], WrapMode.Clamp),
-        new ImageFilter.Dilate(2, 3, [0f, 0f, 0f, 0f, 0f]),
-    ];
-
-    [Theory]
-    [MemberData(nameof(IncompleteKernels), DisableDiscoveryEnumeration = true)]
-    public async Task AFilterRefusesAnIncompleteKernelWithItsCountReason(ImageFilter filter) {
+    [Fact]
+    public void AFilterRefusesAnIncompleteKernelByItsCount() {
         PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
         Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One), extent);
+        Fin<PixelFrame> Filtered(ImageFilter filter) => TestHost.Renderer.Rendered(new Picture.Filtered(source, filter), extent).RunSafe();
 
-        _ = await Expect.FailReasonAsync(TestHost.Renderer.Rendered(new Picture.Filtered(source, filter), extent), ImagingReason.Miscounted);
+        _ = Expect.FailedReason(Filtered(new ImageFilter.Correlation(2, 3, [1f, 0f, 1f, 0f, 1f], WrapMode.Clamp)), MetalReason.Invalid);
+        _ = Expect.FailedReason(Filtered(new ImageFilter.Dilate(2, 3, [0f, 0f, 0f, 0f, 0f])), ImagingReason.Miscounted);
     }
 
     // --- [RESAMPLING]

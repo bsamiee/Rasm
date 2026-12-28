@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
@@ -243,8 +244,12 @@ internal static class ProceduralKernels {
         => flare.Occluders.Traverse(depth => {
             float radius = (float)flare.OcclusionRadius.Match(Some: length => length.Pixels(extent), None: () => (double)flare.HotspotSize * extent.ShortSide);
             int side = int.CreateSaturating(double.Ceiling(2d * radius) + 1d);
-            return PixelExtent.Validated(side, side).Map(size => Resampling.Summed(PixelKernel.Of(new Flare_occlusion { anchor = Anchored(flare.Anchor), radius = radius }).Drawn(size, [depth]), size));
+            return PixelExtent.Validated(side, side).Map(size => Total(PixelKernel.Of(new Flare_occlusion { anchor = Anchored(flare.Anchor), radius = radius }).Drawn(size, [depth]), size));
         }).As().Map(visibility => visibility.IfNone(Clear));
+
+    private static Picture Total(Picture picture, PixelExtent extent)
+        => Seq((Axis: 0, Last: new Rectangle(extent.Width - 1, 0, 1, extent.Height)), (Axis: 1, Last: new Rectangle(0, extent.Height - 1, 1, 1)))
+            .Fold(picture, static (held, line) => new Picture.Filtered(new Picture.Filtered(held, new ImageFilter.CumulativeSum(line.Axis, Exclusive: false)), new ImageFilter.Crop(line.Last)));
 
     private static Anchor_parameters Anchored(LightAnchor anchor)
         => anchor switch {

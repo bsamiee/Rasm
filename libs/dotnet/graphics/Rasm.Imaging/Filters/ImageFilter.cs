@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using System.Numerics.Tensors;
-using System.Runtime.InteropServices;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -56,23 +55,9 @@ public closed record GlareCause {
 public closed record ImageFilter {
     public sealed record Gaussian(double SigmaX, double SigmaY, WrapMode Border) : ImageFilter {
         public Gaussian(double sigma, WrapMode border) : this(sigma, sigma, border) { }
-
-        public static Fin<ImmutableArray<double>> Weights(double sigma, double norm = 1d)
-            => (TapsWithin(4d * sigma), Fault.Unless(norm > 0d, ImagingReason.Range, norm)).Apply((taps, _) => {
-                double[] weights = taps is 1 ? [1d] : Window.Gauss(taps, 2d * sigma / (taps - 1));
-                double magnitude = norm switch {
-                    1d => TensorPrimitives.Sum(weights),
-                    2d => TensorPrimitives.Norm(weights),
-                    _ => MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense(weights).Norm(norm),
-                };
-                TensorPrimitives.Divide(weights, magnitude, weights);
-                return ImmutableCollectionsMarshal.AsImmutableArray(weights);
-            }).As();
     }
-    public sealed record Separable(ImmutableArray<double> Row, ImmutableArray<double> Column, WrapMode Border) : ImageFilter;
+    [Description("Weighs the neighbors of each pixel by taps held row by row. The pixel itself stands on column Width / 2 and row Height / 2")]
     public sealed record Correlation(int Width, int Height, ImmutableArray<float> Weights, WrapMode Border) : ImageFilter;
-    public sealed record Box(int Width, int Height) : ImageFilter;
-    public sealed record Integral(bool Squares) : ImageFilter;
     public sealed record AdaptiveSharpen(float Amount, float Radius, float Onset, float Ceiling, Gamut Working) : ImageFilter;
     public sealed record Dilate(int Width, int Height, ImmutableArray<float> Probe) : ImageFilter;
     public sealed record Crop(Rectangle Region) : ImageFilter;
@@ -226,7 +211,7 @@ public closed record ImageFilter {
     }
 
     [Description("Taps on both sides of a pixel and on it that a radius reaches")]
-    public static Fin<int> TapsWithin(double radius)
+    internal static Fin<int> TapsWithin(double radius)
         => Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => 2 * (int)double.Ceiling(radius) + 1);
 }
 
