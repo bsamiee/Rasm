@@ -14,7 +14,11 @@ enum { hatch_most_layers = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Hatch_relief : uint32_t { hatch_relief_none, hatch_relief_height, hatch_relief_normal } Hatch_relief;
+typedef enum Hatch_relief : uint32_t {
+    hatch_relief_none MEANING("The rows stay where they are"),
+    hatch_relief_height MEANING("Height of a surface, in red"),
+    hatch_relief_normal MEANING("Normal map of a surface")
+} Hatch_relief;
 
 typedef enum __attribute__((enum_extensibility(closed))) Hatch_tool : uint32_t {
     hatch_tool_pen MEANING("Lays ink where the picture is dark"),
