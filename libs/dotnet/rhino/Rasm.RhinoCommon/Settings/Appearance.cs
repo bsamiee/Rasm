@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
@@ -27,11 +28,13 @@ public sealed partial class CommandPromptLocation {
     public CommandPromptStyle Style { get; }
 }
 
+[Description("The parts around Rhino's views. File menu is Windows' alone")]
 public sealed record ChromeOptions(
-    Option<bool> FileMenu, bool TitleBar, bool StatusBar, bool ViewportTitles, bool ObjectSnapBar, bool SelectionFilterBar, bool LayoutShadow);
+    Option<bool> FileMenu = default, bool TitleBar = true, bool StatusBar = true, bool ViewportTitles = true, bool ObjectSnapBar = true, bool SelectionFilterBar = true, bool LayoutShadow = true);
 
-public sealed record CrosshairOptions(
-    bool Visible, bool ScreenAxes, bool CursorVisible, double Pixels, Unicolour Color);
+public sealed record CrosshairOptions(bool Visible = false, bool ScreenAxes = false, bool CursorVisible = false, double Pixels = 0d) {
+    public Unicolour Color { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -95,43 +98,31 @@ public static class Appearance {
         IO.lift(static () => HostUtils.RunningInDarkMode),
         static dark => Calls.Accepted(() => dark ? AppearanceSettings.SetToDarkMode() : AppearanceSettings.SetToLightMode()));
 
-    public static Preference<ChromeOptions> Chrome { get; } = Preference.Of(
-        IO.lift(static () => new ChromeOptions(
-            OperatingSystem.IsWindows() ? Some(AppearanceSettings.MenuVisible) : None,
-            AppearanceSettings.ShowTitleBar, AppearanceSettings.ShowStatusBar, AppearanceSettings.ShowViewportTitles,
-            AppearanceSettings.ShowOsnapBar, AppearanceSettings.ShowSelectionFilterBar, AppearanceSettings.ShowLayoutDropShadow)).OnMainThread,
-        static options => (from valid in IO.lift(() => Fault.Unless(options.FileMenu.IsNone || OperatingSystem.IsWindows(), RhinoReason.Unsupported, nameof(ChromeOptions.FileMenu)))
-                           from changed in Preference.Swap(
-                               options.FileMenu.Traverse(shown => Change(static () => AppearanceSettings.MenuVisible, static value => AppearanceSettings.MenuVisible = value, shown))
-                                   .As().Map(static restore => restore.IfNone(unitIO)),
-                               Change(static () => AppearanceSettings.ShowTitleBar, static value => AppearanceSettings.ShowTitleBar = value, options.TitleBar),
-                               Change(static () => AppearanceSettings.ShowStatusBar, static value => AppearanceSettings.ShowStatusBar = value, options.StatusBar),
-                               Change(static () => AppearanceSettings.ShowViewportTitles, static value => AppearanceSettings.ShowViewportTitles = value, options.ViewportTitles),
-                               Change(static () => AppearanceSettings.ShowOsnapBar, static value => AppearanceSettings.ShowOsnapBar = value, options.ObjectSnapBar),
-                               Change(static () => AppearanceSettings.ShowSelectionFilterBar, static value => AppearanceSettings.ShowSelectionFilterBar = value, options.SelectionFilterBar),
-                               AppSettings.ShowLayoutDropShadow.Swap(options.LayoutShadow))
-                           select unit).OnMainThread,
-        Some(AppSettings.Changed.PerTurn().Signal()));
+    public static Preference<ChromeOptions> Chrome { get; } = Preference.Joined(new ChromeOptions(),
+        Preference.Member(static (ChromeOptions held) => held.FileMenu, AppSettings.Of(
+            IO.lift(static () => OperatingSystem.IsWindows() ? Some(AppearanceSettings.MenuVisible) : None),
+            static shown => IO.lift(() => Fault.Unless(shown.IsNone || OperatingSystem.IsWindows(), RhinoReason.Unsupported, nameof(ChromeOptions.FileMenu))
+                .Map(_ => shown.Iter(static visible => AppearanceSettings.MenuVisible = visible))))),
+        Preference.Member(static (ChromeOptions held) => held.TitleBar, AppSettings.Setting(static () => AppearanceSettings.ShowTitleBar, static shown => AppearanceSettings.ShowTitleBar = shown)),
+        Preference.Member(static (ChromeOptions held) => held.StatusBar, AppSettings.Setting(static () => AppearanceSettings.ShowStatusBar, static shown => AppearanceSettings.ShowStatusBar = shown)),
+        Preference.Member(static (ChromeOptions held) => held.ViewportTitles,
+            AppSettings.Setting(static () => AppearanceSettings.ShowViewportTitles, static shown => AppearanceSettings.ShowViewportTitles = shown)),
+        Preference.Member(static (ChromeOptions held) => held.ObjectSnapBar, AppSettings.Setting(static () => AppearanceSettings.ShowOsnapBar, static shown => AppearanceSettings.ShowOsnapBar = shown)),
+        Preference.Member(static (ChromeOptions held) => held.SelectionFilterBar,
+            AppSettings.Setting(static () => AppearanceSettings.ShowSelectionFilterBar, static shown => AppearanceSettings.ShowSelectionFilterBar = shown)),
+        Preference.Member(static (ChromeOptions held) => held.LayoutShadow, AppSettings.ShowLayoutDropShadow));
 
-    public static Preference<CrosshairOptions> Crosshair { get; } = Preference.Of(
-        IO.lift(static () => new CrosshairOptions(
-            AppearanceSettings.ShowCrosshairs, AppearanceSettings.CrosshairsAlignedToScreen, AppearanceSettings.ShowCursorWhenCrosshairsVisible,
-            AppearanceSettings.CrosshairScreenLength, RhinoTheme.ToUnicolour(AppearanceSettings.CrosshairColor))).OnMainThread,
-        static options => (from valid in IO.lift(() => Fault.Unless(double.IsFinite(options.Pixels) && options.Pixels >= 0, RhinoReason.OutOfRange, options.Pixels))
-                           from changed in Preference.Swap(
-                               Change(static () => AppearanceSettings.CrosshairsAlignedToScreen, static value => AppearanceSettings.CrosshairsAlignedToScreen = value, options.ScreenAxes),
-                               Change(static () => AppearanceSettings.ShowCursorWhenCrosshairsVisible, static value => AppearanceSettings.ShowCursorWhenCrosshairsVisible = value,
-                                   options.CursorVisible),
-                               Change(static () => AppearanceSettings.CrosshairScreenLength, static value => AppearanceSettings.CrosshairScreenLength = value, options.Pixels),
-                               Change(static () => AppearanceSettings.CrosshairColor, static value => AppearanceSettings.CrosshairColor = value, RhinoTheme.ToColor(options.Color)),
-                               Change(static () => AppearanceSettings.ShowCrosshairs, static value => AppearanceSettings.ShowCrosshairs = value, options.Visible))
-                           select unit).OnMainThread,
-        Some(AppSettings.Changed.PerTurn().Signal()));
-
-    private static IO<IO<Unit>> Change<T>(Func<T> read, Action<T> write, T value) where T : notnull
-        => IO.lift(read).Bind(prior => Preference.Same(prior, value) ? IO.pure(unitIO) : Preference.Exchange(
-            IO.lift(() => write(value)),
-            IO.lift(() => write(prior))));
+    public static Preference<CrosshairOptions> Crosshair { get; } = Preference.Joined(new CrosshairOptions(),
+        Preference.Member(static (CrosshairOptions held) => held.ScreenAxes,
+            AppSettings.Setting(static () => AppearanceSettings.CrosshairsAlignedToScreen, static aligned => AppearanceSettings.CrosshairsAlignedToScreen = aligned)),
+        Preference.Member(static (CrosshairOptions held) => held.CursorVisible,
+            AppSettings.Setting(static () => AppearanceSettings.ShowCursorWhenCrosshairsVisible, static shown => AppearanceSettings.ShowCursorWhenCrosshairsVisible = shown)),
+        Preference.Member(static (CrosshairOptions held) => held.Pixels, AppSettings.Of(
+            IO.lift(static () => AppearanceSettings.CrosshairScreenLength),
+            static pixels => IO.lift(() => Fault.Unless(pixels is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, pixels).Map(_ => ignore(AppearanceSettings.CrosshairScreenLength = pixels))))),
+        Preference.Member(static (CrosshairOptions held) => held.Color,
+            AppSettings.Setting(static () => AppearanceSettings.CrosshairColor, static color => AppearanceSettings.CrosshairColor = color).Map(RhinoTheme.ToUnicolour, RhinoTheme.ToColor)),
+        Preference.Member(static (CrosshairOptions held) => held.Visible, AppSettings.Setting(static () => AppearanceSettings.ShowCrosshairs, static shown => AppearanceSettings.ShowCrosshairs = shown)));
 
     // --- [PROMPT]
 

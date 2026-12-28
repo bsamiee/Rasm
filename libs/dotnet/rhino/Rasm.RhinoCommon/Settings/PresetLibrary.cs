@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
 using MathNet.Numerics;
@@ -43,14 +45,14 @@ public sealed record PresetEntry<T>(Guid Id, string Name, Fin<T> Value) where T 
 
 internal sealed record PresetCopy(PresetLocation Location, Option<PresetRecord> Record, Option<(string Key, Revision Revision)> File = default);
 
-internal sealed record PresetRecord(Guid Id, string Name, JsonElement Value) {
+internal sealed record PresetRecord(Guid Id, string Name, JsonElement Value, int Version = 1) {
     public bool Equals(PresetRecord? other)
-        => other is not null && Id == other.Id && string.Equals(Name, other.Name, StringComparison.Ordinal) && JsonElement.DeepEquals(Value, other.Value);
+        => other is not null && (Id, Version) == (other.Id, other.Version) && string.Equals(Name, other.Name, StringComparison.Ordinal) && JsonElement.DeepEquals(Value, other.Value);
 
     public override int GetHashCode() => HashCode.Combine(Id, StringComparer.Ordinal.GetHashCode(Name));
 }
 
-public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateReading<Seq<PresetLocation>> locations, IO<Instant> now, int version = 1)
+public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateReading<Seq<PresetLocation>> locations, IO<Instant> now)
     where T : notnull {
     private sealed record Move(PresetCopy Source, PresetRecord Target);
 
@@ -65,8 +67,8 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
     private static readonly StoreCodec<PresetRecord> s_record = RhinoJson.Info<PresetRecord>();
 
-    private readonly DictionaryCodec<Seq<PresetRecord>> _rows = DictionaryCodec.Json<Seq<PresetRecord>>(name, version);
-    private readonly DocumentSet<PresetRecord> _files = new(name, s_record, new SchemaRange(version, version), version);
+    private readonly DictionaryCodec<Seq<PresetRecord>> _rows = DictionaryCodec.Json<Seq<PresetRecord>>(name, version: 2, static node => node);
+    private readonly DocumentSet<PresetRecord> _files = new(name, s_record);
     private readonly Channel<Unit> _gate = Channel.CreateBounded<Unit>(1);
     private readonly Ref<Held> _held = Ref(new Held());
     private readonly Ref<HashMap<PresetLocation, Owned<LiveView<Seq<DocumentEntry<PresetRecord>>>>>> _watching = Ref(HashMap<PresetLocation, Owned<LiveView<Seq<DocumentEntry<PresetRecord>>>>>());
@@ -74,6 +76,9 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
         Atom((Serial: 0L, Others: Seq<(Option<PresetEntry<T>> Before, Option<PresetEntry<T>> After)>()));
 
     public Seq<PresetEntry<T>> Stock { get; init; }
+
+    [Description("Raises a preset by one version each, from the form of the first release on. Every preset states the version it was written at, so old ones read and those of a newer release stay as they are")]
+    public Seq<Func<JsonNode, Fin<JsonNode>>> Migrations { get; init; }
 
     // --- [READS]
 
@@ -132,12 +137,16 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
     private static string Named(string text, Guid id) => Conversions.Present(text.Trim()).IfNone(() => id.ToString("D", CultureInfo.InvariantCulture));
 
-    private Fin<T> Decoded(PresetRecord record) => RhinoJson.Decoded(name, () => record.Value.Deserialize(json));
+    private Fin<T> Decoded(PresetRecord record)
+        => Fault.Unless(record.Version <= Migrations.Count + 1, RhinoReason.Unreadable, (record.Name, record.Version))
+            .Bind(_ => RhinoJson.Decoded(name, () => JsonSerializer.SerializeToNode(record.Value, RhinoJson.Options)))
+            .Bind(node => Preference.Raised(node, record.Version, Migrations))
+            .Bind(node => RhinoJson.Decoded(name, () => node.Deserialize(json)));
 
     private Fin<PresetRecord> Encoded(PresetEntry<T> preset)
         => from title in Conversions.Present(preset.Name.Trim()).ToFin(Fault.Of(RhinoReason.Unqualified, preset.Name))
            from record in preset.Value.Match<Fin<PresetRecord>>(
-               Succ: value => new PresetRecord(preset.Id, title, JsonSerializer.SerializeToElement(value, json)),
+               Succ: value => new PresetRecord(preset.Id, title, JsonSerializer.SerializeToElement(value, json), Migrations.Count + 1),
                Fail: error => preset.Origin.Bind(static origin => origin.Record).Map(record => record with { Name = title }).ToFin(error))
            select record;
 
@@ -194,7 +203,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
         => from read in FilePublication.Read(source, StoreCodec.Json<JsonElement>(RhinoJson.Options))
            from root in IO.lift(read.ToFin(Fault.Of(RhinoReason.Missing, source)))
            let record = RhinoJson.Decoded(name, () => root.Deserialize(RhinoJson.Info<PresetRecord>()))
-               .IfFail(_ => new PresetRecord(Guid.Empty, Path.GetFileNameWithoutExtension(source.To()), root))
+               .IfFail(_ => new PresetRecord(Guid.Empty, Path.GetFileNameWithoutExtension(source.To()), root, Migrations.Count + 1))
            from value in IO.lift(() => Decoded(record))
            from added in Add(doc, record.Name, to, value, said)
            select added;

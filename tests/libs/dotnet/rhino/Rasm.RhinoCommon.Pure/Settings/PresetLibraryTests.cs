@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using NodaTime;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
@@ -69,6 +70,24 @@ public sealed class PresetLibraryTests(Fixtures fixtures) {
         Seq<PresetEntry<ValueSet>> listed = await library.Of(None).Read.RunAsync(token);
         Expect.FailedReason(Assert.Single(listed, row => row.Id == saved.Id).Value, StorageReason.Unreadable);
         Assert.Equal(stock.Value, Assert.Single(listed, row => row.Id == stock.Id).Value);
+    }
+
+    [Fact]
+    public async Task APresetOfTwoVersionsAgoReadsAfterEveryStepAndIsKeptInTheNewestForm() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        (PresetLibrary<ValueSet> first, PresetLocation shared, _) = await OpenAsync();
+        await first.Add(None, "Proof", shared, ValueSet.Fields("gain", 2)).RunAsync(token);
+        PresetLibrary<ValueSet> third = new("looks", ValueSetContext.Default.ValueSet, new StateReading<Seq<PresetLocation>>(IO.pure(Seq(shared)), Source.empty<Unit>()),
+            IO.pure(Instant.FromUnixTimeSeconds(1))) {
+            Migrations = [static node => new JsonObject { ["exposure"] = node["gain"]!.DeepClone() }, static node => new JsonObject { ["exposure"] = node["exposure"]!.GetValue<int>() * 10 }],
+        };
+
+        PresetEntry<ValueSet> read = Assert.Single(await third.Of(None).Read.RunAsync(token));
+        Assert.Equal(ValueSet.Fields("exposure", 20), read.Value.ThrowIfFail());
+        await third.Save(None, read with { Name = "Night" }).RunAsync(token);
+
+        Assert.Equal(ValueSet.Fields("exposure", 20), Assert.Single(await third.Of(None).Read.RunAsync(token)).Value.ThrowIfFail());
+        Expect.FailedReason(Assert.Single(await first.Of(None).Read.RunAsync(token)).Value, RhinoReason.Unreadable);
     }
 
     [Fact]
