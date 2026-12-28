@@ -39,6 +39,9 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
     private IO<MeshBooleanShapes> Combined(Conditions conditions, Operands<Mesh> meshes)
         => unitIO.Bind(_ => (
             Cutting.SplitAtCoplanar is HostSetting.Kept && Cutting.CreateNgons is HostSetting.Kept, OverlapTolerance.IsNone) switch {
+                _ when Operation == SetOperation.Difference && meshes.Others.IsEmpty =>
+                    Scopes.Transfer(meshes.First.Map(static mesh => Calls.Copied(mesh)))
+                        .Map(static copies => new MeshBooleanShapes(copies) { Sources = copies.Map(static (_, index) => Seq(index)).Strict() }),
                 (true, true) when Native.Available && Operation == SetOperation.Union && meshes.All.Count is 1 =>
                     Completed(conditions, meshes, rhino_mesh_boolean_kind.self_union, new rhino_mesh_boolean()),
                 (true, _) when Native.Available => Completed(conditions, meshes, Operation.Map(
