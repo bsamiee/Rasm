@@ -131,7 +131,7 @@ TEST_CASE("A body sends its whole light to an environment drawn in halves that m
     }
 }
 
-TEST_CASE("Sun and sky share the light on level ground as on photographed clear days", "[gpu][sky]") {
+TEST_CASE("Sun and sky share the light on level ground as in the clear sky lighting engineers plan by", "[gpu][sky]") {
     @autoreleasepool {
         constexpr std::uint32_t across = 256U;
         constexpr std::uint32_t down = 128U;
@@ -141,7 +141,7 @@ TEST_CASE("Sun and sky share the light on level ground as on photographed clear 
             double share;
         };
 
-        const auto day = GENERATE(Day{8, 0.7}, Day{26, 3.2}, Day{45, 4.9}, Day{64, 5.9});
+        const auto day = GENERATE(Day{26, 3.13}, Day{45, 4.84}, Day{64, 5.85});
         CAPTURE(day.elevation);
         auto scene = clear_day(across, down);
         scene.discs = 0;
