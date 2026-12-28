@@ -66,7 +66,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_sort_role : uin
     imaging_sort_role_share MEANING("Share of its way each pixel goes, in red"),
     imaging_sort_role_motion MEANING("Motion of this clip or another, the direction of form or a drawn stroke, which the runs follow in place of straight lines"),
     imaging_sort_role_levels MEANING("Level of each pixel, then above a half where it lies in a run"),
-    imaging_sort_role_moves MEANING("Pixels right and down from each pixel to the one it takes. Animate it, or give another picture the same shuffle"),
+    imaging_sort_role_moves
+    MEANING("Pixels right and down from each pixel to the one it takes, as the offsets of a warp read them at nearest sampling. Animate it, or give another picture the same shuffle"),
     imaging_sort_role_picture
 } imaging_sort_role;
 

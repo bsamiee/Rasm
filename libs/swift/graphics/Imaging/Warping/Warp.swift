@@ -159,12 +159,10 @@ extension metal_packed_float4x4 { public static var identity: Self { Self(rows: 
 // --- [ENCODING]
 
 extension ImageWarp {
-    private static func padded(_ data: Data) -> Data { data + Data(count: (alignment - data.count % alignment) % alignment) }
-
-    private static var alignment: Int { MemoryLayout<metal_step_header>.stride }
+    private static func padded(_ data: Data) -> Data { data + Data(count: RecordArena.aligned(data.count) - data.count) }
 
     private static func stepped(_ body: Data) -> Data {
-        withUnsafeBytes(of: metal_step_header(stride: UInt32(alignment + body.count), reserved: (0, 0, 0))) { header in unsafe Data(header) } + body
+        withUnsafeBytes(of: metal_step_header(stride: UInt32(MemoryLayout<metal_step_header>.stride + body.count), reserved: (0, 0, 0))) { header in unsafe Data(header) } + body
     }
 
     fileprivate static func followed<Record>(
@@ -286,7 +284,7 @@ extension Collection<Warp_stroke> {
     public func detail(over picture: SIMD2<Int>) -> Float { unsafe brushed(over: picture) { brushing in unsafe imaging_warp_strokes_detail(brushing) } }
 
     public func farthest(over picture: SIMD2<Int>) -> SIMD2<Float> {
-        unsafe brushed(over: picture) { brushing in unsafe imaging_warp_strokes_farthest(brushing, Warp_box(low: .zero, high: SIMD2<Float>(picture))) }
+        unsafe brushed(over: picture) { brushing in unsafe imaging_warp_strokes_farthest(brushing) }
     }
 }
 

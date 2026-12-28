@@ -192,10 +192,8 @@ auto holds(const warp_content content) -> bool {
     const Warp_place place = warp_place(chains.walk(placement.moment, start).sites, sampling.period(extent));
     const float2 seen = place.at + placement.parting * sampling.parted(place.at, start, extent);
     const auto exchanged = [&] {
-        const bool back = metal::determinant(place.stretch) < 0.0F;
-        const bool shown = sampling.sides == warp_sides_both || back == (sampling.sides == warp_sides_back);
         const float3 held = sampling.filter().wrapped(seen, extent);
-        return float4(held.x / extent.x, 1.0F - held.y / extent.y, place.delay, shown ? place.coverage * held.z : 0.0F);
+        return float4(held.x / extent.x, 1.0F - held.y / extent.y, place.delay, sampling.shows(place.stretch) ? place.coverage * held.z : 0.0F);
     };
     output.write(placement.exchanged != 0U ? exchanged() : float4(seen / extent, place.delay, place.coverage), pixel);
 }
@@ -224,9 +222,8 @@ auto holds(const warp_content content) -> bool {
             const float2 start = low * extent / result + (float2(place % cuts, place / cuts) + 0.5F) * cell;
             const Warp_sampling sampling = chains.sampling(start);
             const Warp_place seen = warp_place(chains.walk(index % moments, start).sites, sampling.period(extent));
-            const float filter = sampling.sampling == metal_sampling_code_lanczos ? float(metal::clamp(sampling.reach, 1, int(metal_sampling_limit_reach))) : float(uint(sampling.sampling));
-            const float2 around =
-                0.5F * (metal::abs(seen.stretch[0]) + metal::abs(seen.stretch[1]) + metal::abs(seen.bend[0]) + metal::abs(seen.bend[1])) + metal::abs(sampling.parted(seen.at, start, extent)) + filter;
+            const float2 around = 0.5F * (metal::abs(seen.stretch[0]) + metal::abs(seen.stretch[1]) + metal::abs(seen.bend[0]) + metal::abs(seen.bend[1]))
+                                  + metal::abs(sampling.parted(seen.at, start, extent)) + warp_filter_reach(sampling);
             const auto widened = [&] { return Bounds{metal::min(held.places, float4(seen.at - around, -seen.at - around)), metal::min(held.delays, float2(seen.delay, -seen.delay))}; };
             return seen.coverage > 0.0F ? widened() : held;
         });

@@ -215,12 +215,9 @@ extension Warp {
             let nodes = points.enumerated().map { index, point in SIMD4(point, SIMD2(heights.indices.contains(index) ? heights[index] : 0, 1)) }
             let (texels, farthest) = nodes.withUnsafeBufferPointer { nodes -> ([SIMD4<Float>], SIMD2<Float>) in
                 var mesh = unsafe Warp_mesh(nodes: nodes.baseAddress!, columns: UInt32(columns), rows: UInt32(rows))
-                let count = columns * (2 * rows - 1)
-                let plane = unsafe [SIMD4<Float>](unsafeUninitializedCapacity: count) { texels, written in
-                    unsafe imaging_warp_mesh_plane(&mesh, texels.baseAddress!)
-                    written = count
-                }
-                return unsafe (plane, imaging_warp_mesh_farthest(&mesh))
+                var plane = [SIMD4<Float>](repeating: .zero, count: columns * (2 * rows - 1))
+                let farthest = unsafe imaging_warp_mesh_plane(&mesh, &plane)
+                return (plane, farthest)
             }
             let extent = frame.bounds.size.extent
             return WarpMap(.grid(texels, columns: columns), reading: .landings, farthest: farthest * extent / extent.min(), in: frame)

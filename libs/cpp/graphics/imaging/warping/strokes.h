@@ -41,17 +41,11 @@ typedef struct SUBJECT(form) Warp_stroke {
 #ifdef __METAL_VERSION__
     auto weight(float2 offset) const -> float;
     auto covered(float2 place, float2 shape) const -> float;
-    auto dabs() const -> uint;
     auto moved(float2 place, float2 shape, float bare) const -> float2;
     auto undone(Warp_brushed held, float2 shape, float bare) const -> Warp_brushed;
     auto stilled(float held, float2 place, float2 shape) const -> float;
 #endif
 } Warp_stroke;
-
-typedef struct Warp_box {
-    packed_float2 low;
-    packed_float2 high;
-} Warp_box;
 
 typedef struct SUBJECT(form) Warp_brushwork {
     uint32_t width MEANING("Pixels of the picture the plane lies over, 0 for those of the plane");
@@ -61,7 +55,7 @@ typedef struct SUBJECT(form) Warp_brushwork {
 } Warp_brushwork;
 
 static_assert(sizeof(Warp_stroke) == 48U && alignof(Warp_stroke) == 4U && __builtin_offsetof(Warp_stroke, frozen) == 36U);
-static_assert(sizeof(Warp_box) == 16U && sizeof(Warp_brushwork) == 16U && alignof(Warp_brushwork) == 4U);
+static_assert(sizeof(Warp_brushwork) == 16U && alignof(Warp_brushwork) == 4U);
 
 #ifndef __METAL_VERSION__
 
@@ -102,9 +96,6 @@ extern "C" {
                          "plane") float
 imaging_warp_strokes_detail(const Warp_brushing* _Nonnull brushing);
 
-[[gnu::nothrow]] MEANING("Farthest the strokes move a point of a part of the picture, in short sides right and down, as a picture map states it. The part is in pixels") packed_float2
-imaging_warp_strokes_farthest(const Warp_brushing* _Nonnull brushing, Warp_box part);
-
 #ifdef __cplusplus
 }
 #endif
@@ -123,15 +114,11 @@ inline auto Warp_stroke::covered(const float2 place, const float2 shape) const -
     return weight(segment_offset(place - float2(center) * shape, -half_way, half_way));
 }
 
-inline auto Warp_stroke::dabs() const -> uint {
-    const float steepest = 4.0F * metal::sqrt(metal::max(falloff, 1.0F)) * safe_div(metal::length(float2(travel)), radius);
-    return Steps<uint(warp_most_dabs)>(metal::ceil(metal::max3(steepest, 2.0F * metal::abs(pressure), 1.0F))).count;
-}
-
 inline auto Warp_stroke::moved(const float2 place, const float2 shape, const float bare) const -> float2 {
     const float2 start = place - float2(center) * shape;
     const float2 way = float2(travel);
-    const Steps<uint(warp_most_dabs)> steps(dabs());
+    const float steepest = 4.0F * metal::sqrt(metal::max(falloff, 1.0F)) * safe_div(metal::length(way), radius);
+    const Steps<uint(warp_most_dabs)> steps(metal::ceil(metal::max3(steepest, 2.0F * metal::abs(pressure), 1.0F)));
     const float2 ended = fold(steps, start, [&](const uint index, const float2 held) {
         const float2 middle = way * (0.5F - (float(index) + 0.5F) / float(steps.count));
         const float2 radial = held - middle;
