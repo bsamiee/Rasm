@@ -191,7 +191,9 @@ typedef struct SUBJECT(variation) Screen_wander {
 } Screen_wander;
 
 typedef struct SUBJECT(pattern) Print_screen {
-    float ruling PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Marks along an inch, 0 for a plate cut by hand. For drops an inch over the size that carries most of their ink, which a print works out from them") USUAL(30.0F, 200.0F);
+    float ruling PARAMETER(
+        parameter_unit_one, 0.0F, 10000.0F, "Marks along an inch, 0 for a plate cut by hand. For drops an inch over the size that carries most of their ink, which a print works out from them")
+        USUAL(30.0F, 200.0F);
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows of marks, from the form where they follow it") USUAL(-3.1415927F, 3.1415927F);
     packed_float2 phase PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift of the screen in marks") USUAL(-0.5F, 0.5F);
     Screen_layout layout MEANING("Straight rows, rings around the center, rays from it, or rows along the form");
