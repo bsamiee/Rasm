@@ -311,7 +311,7 @@ public closed record WidgetHost {
                 Primitive.Geometry geometry when geometry.Display != default || geometry.Material.IsSome => WidgetNeeds.SurfacePreview,
                 Primitive.Painting => WidgetNeeds.Painting,
                 Primitive.Field or Primitive.Burst or Primitive.Inset.Model or Primitive.Inset.Texture or CameraPicture => WidgetNeeds.Metal,
-                Primitive.Geometry or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Samples
+                Primitive.Geometry or Primitive.Built or Primitive.Sector or Primitive.Path
                     or Primitive.Ruler or Primitive.Shape or Primitive.Label or Primitive.Inset.Pixels or Primitive.Image or Primitive.Object or Primitive.Grip => WidgetNeeds.None,
             })));
 }
