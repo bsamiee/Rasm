@@ -9,7 +9,6 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-MATERIAL_STAGE(material_applique);
 MATERIAL_STAGE(material_beadwork);
 MATERIAL_STAGE(material_cutwork);
 MATERIAL_STAGE(material_drawn_cloth);

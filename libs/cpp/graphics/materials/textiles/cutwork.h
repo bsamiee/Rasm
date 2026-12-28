@@ -4,7 +4,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/materials/composition.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
@@ -30,17 +29,6 @@ typedef struct ROLE(finish, 0.05F) material_cutwork {
     auto spacings() const -> metal::array<Pattern_steps, 1> { return {{radius > 0.0F ? Pattern_steps{float2(pitch.x, 0.0F), float2(0.0F, 2.0F * pitch.y), 0.0F} : Pattern_steps{}}}; }
 #endif
 } material_cutwork;
-
-typedef struct ROLE(join, 1.0F) material_applique {
-    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the patch still in place");
-    material_guide outline PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of the patch, below 0 inside. The whole face where it follows no field");
-    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height of the patch over the cloth under it") USUAL(0.0002F, 0.002F);
-    float roll PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of the edge turned under, 0 for a raw one") USUAL(0.0F, 0.006F);
-    float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the patch hides the relief of the cloth under it") USUAL(0.5F, 1.0F);
-    float raggedness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of a raw edge from its line") USUAL(0.0F, 0.0005F);
-    uint32_t seed MEANING("Draw of the edge");
-    JOIN
-} material_applique;
 
 #ifdef __METAL_VERSION__
 
@@ -90,18 +78,6 @@ inline auto material_cutwork::operator()(const Surface_state held) const -> Surf
         return turned.with<&Surface_state::surface, &Surface_state::edge>(with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * cloth.value), max(held.edge, -edge));
     };
     return eyeleted || openings.field != 0U ? cut() : held;
-}
-
-// --- [PATCHES]
-
-inline auto material_applique::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
-    const Surface_location at = held.site;
-    const Dual<2> inside = outline.field != 0U ? frayed_edge(-outline(at), at, raggedness, seed) : Dual<2>(INFINITY);
-    const float carried = 1.0F - leveling;
-    const Dual<2> rim = outline.field != 0U ? turned_edge(max(inside, 0.0F), roll, thickness) : Dual<2>();
-    const Surface_state patch = second.raised(held.coat * carried + thickness + rim);
-    const Dual<2> cover = (outline.field != 0U ? shape_coverage(-inside) : Dual<2>(1.0F)) * area * second.surface.opacity;
-    return covered(held, patch.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(patch.surface, 1.0F)), cover, carried);
 }
 
 #endif
