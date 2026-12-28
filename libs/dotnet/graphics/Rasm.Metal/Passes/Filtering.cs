@@ -54,7 +54,7 @@ internal static class Filtering {
             ImageFilter.Box box => Pass(target => IO.lift(PixelExtent.Validated(box.Width, box.Height)).Bind(window =>
                 int.IsOddInteger(window.Width) && int.IsOddInteger(window.Height)
                     ? target.Scope.Encode(MPSImageEdgeMode.Clamp, window, static (device, size) => new MPSImageBox(device, (nuint)size.Width, (nuint)size.Height),
-                        target.Source, target.Destination, window)
+                        target.Source, target.Destination)
                     : Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / window.Width, window.Width)],
                         [.. Enumerable.Repeat(1d / window.Height, window.Height)], WrapMode.Clamp)))),
             ImageFilter.Integral integral => Pass(target => Integral(target, integral.Squares)),
@@ -70,7 +70,7 @@ internal static class Filtering {
             ImageFilter.Dilate dilate => Pass(target =>
                 (from probe in IO.lift(Odd(dilate))
                  from kernel in use(() => new MPSImageDilate(target.Scope.Renderer.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
-                 from dilated in target.Scope.Encode(kernel, target.Source, target.Destination, (long)probe.Width * probe.Height)
+                 from dilated in target.Scope.Encode(kernel, target.Source, target.Destination, (UInt128)((ulong)probe.Width << 32 | (uint)probe.Height))
                  select dilated).Bracket()),
             ImageFilter.Crop { Region: var region } => Pass(target => target.Scope.Copy(target.Destination, [(target.Source, region, Point.Empty)]),
                 source => from extent in PixelExtent.Validated(region.Width, region.Height)
@@ -342,15 +342,15 @@ internal static class Filtering {
                 from coefficients in target.Scope.Scratch(grid)
                 from filter in use(() => new MPSImageGuidedFilter(target.Scope.Renderer.Device, (nuint)(guided.Diameter / scale | 1)) { Epsilon = guided.Epsilon })
                 from regressed in IO.lift(() => filter.EncodeRegression(
-                    Counted("guided_regression", grid, 32L), source.Texture, guidance.Texture, weight.Match<IMTLTexture?>(Some: static held => held.Texture, None: static () => null), coefficients.Texture))
+                    Counted("guided_regression", grid), source.Texture, guidance.Texture, weight.Match<IMTLTexture?>(Some: static held => held.Texture, None: static () => null), coefficients.Texture))
                 from full in Resampling.Bilinear(target.Scope, coefficients, extent)
                 from reconstructed in target.Scope.Scratch(extent, 1)
-                from encoded in IO.lift(() => filter.EncodeReconstruction(Counted("guided_restoration", extent, 4L), guide.Texture, full.Texture, reconstructed.Texture))
+                from encoded in IO.lift(() => filter.EncodeReconstruction(Counted("guided_restoration", extent), guide.Texture, full.Texture, reconstructed.Texture))
                 from spread in target.Scope.Dispatch("image_first_channel", target.Destination, [reconstructed])
                 select spread).Bracket();
 
-        IMTLCommandBuffer Counted(string stage, PixelExtent size, long reads) {
-            ignore(target.Scope.Stream.Settled().Spent(stage, reads * size.Width * size.Height));
+        IMTLCommandBuffer Counted(string stage, PixelExtent size) {
+            ignore(target.Scope.Stream.Settled().Spent(new WorkKey(stage, (UInt128)(uint)guided.Diameter), (double)size.Width * size.Height));
             return target.Scope.Stream.RootCommandBuffer;
         }
 

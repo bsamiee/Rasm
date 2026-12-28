@@ -23,15 +23,9 @@ namespace Rasm.Metal.Commands;
 internal sealed class CommandStream : MPSCommandBuffer {
     private enum Submission { Open, Submitted, Abandoned }
 
-    private const double UnitsPerSecond = 6e10;
-
-    internal const long WatchdogBudget = 1L << 30;
-    internal const long GroupBudget = WatchdogBudget >> 6;
-
     private static readonly ConditionalWeakTable<IMTLCommandBuffer, TaskCompletionSource<Fin<Unit>>> s_submissions = [];
 
     private readonly PacedQueue _queue;
-    private readonly GpuPace _pace;
     private readonly List<Func<Fin<Unit>>> _completions = [];
     private readonly List<(IMTLCommandBuffer Buffer, TaskCompletionSource<Fin<Unit>> Completion)> _segments = [];
     private readonly Dictionary<NativeHandle, (Seq<Picture.Measured> Readings, IMTLBuffer Shared, Either<Scope.Histogram, PixelExtent> Layout)> _readings = [];
@@ -44,17 +38,21 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private Submission _submission;
     private int _closed;
     private int _publishing;
-    private HashMap<string, double> _predicted;
+    private HashMap<WorkKey, double> _work;
+    private double _seconds;
+    private double _added;
 
     internal CommandResources Resources { get; }
 
     internal PipelineCache Pipelines { get; }
 
+    internal GpuPace Pace { get; }
+
     internal Option<(double GpuStart, double ScheduleStart)> FirstTimes { get; private set; }
 
     internal CommandStream(IMTLCommandBuffer first, CommandResources resources, PipelineCache pipelines, PacedQueue queue, GpuPace pace) : base(first) {
         (Resources, Pipelines) = (resources, pipelines);
-        (_queue, _pace) = (queue, pace);
+        (_queue, Pace) = (queue, pace);
     }
 
     internal static Fin<IMTLCommandBuffer> Opened(IMTLCommandQueue queue) {
@@ -184,9 +182,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
         => IO.lift(() => Optional(open()).ToFin(Fault.Of(MetalReason.Refused, subject)))
             .Using(pass => IO.lift(() => encode(pass)), static pass => IO.lift(pass.EndEncoding).Ensuring(IO.lift(pass.Dispose)));
 
-    internal Fin<IMTLComputeCommandEncoder> Dispatching(string name, long workUnits, (IMTLResource Resource, bool Written)[] touched) {
-        ignore(Spent(name, workUnits));
-        return Optional(_dispatching ??= RootCommandBuffer.ComputeCommandEncoderDispatch(MTLDispatchType.Concurrent)).ToFin(Fault.Of(MetalReason.Refused, name))
+    internal Fin<IMTLComputeCommandEncoder> Dispatching(WorkKey work, double threads, (IMTLResource Resource, bool Written)[] touched) {
+        ignore(Spent(work, threads));
+        return Optional(_dispatching ??= RootCommandBuffer.ComputeCommandEncoderDispatch(MTLDispatchType.Concurrent)).ToFin(Fault.Of(MetalReason.Refused, work.Function))
             .Map(pass => {
                 ignore(_touched.Any(prior => !ReferenceEquals(prior, touched) && Conflicts(prior, touched)) ? Ordered(pass) : unit);
                 _ = _touched.Add(touched);
@@ -203,8 +201,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private static bool Conflicts((IMTLResource Resource, bool Written)[] prior, (IMTLResource Resource, bool Written)[] next)
         => System.Array.Exists(prior, held => System.Array.Exists(next, use => (held.Written || use.Written) && held.Resource.SharesMemory(use.Resource)));
 
-    internal IMTLRenderCommandEncoder? Drawing(string name, IMTLTexture target, MTLLoadAction load, long workUnits) {
-        ignore(Spent(name, workUnits));
+    internal IMTLRenderCommandEncoder? Drawing(WorkKey work, double texels, IMTLTexture target, MTLLoadAction load) {
+        ignore(Spent(work, texels));
         using MTLRenderPassDescriptor pass = new();
         MTLRenderPassColorAttachmentDescriptor color = pass.ColorAttachments[0];
         (color.Texture, color.LoadAction, color.StoreAction) = (target, load, MTLStoreAction.Store);
@@ -228,7 +226,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
             Interlocked.Exchange(ref _copyOutput, value: null)?.Run();
             ignore(Settled());
             AddCompletedHandler(Completed);
-            ignore(_queue.Commit(RootCommandBuffer, _predicted, _pace, base.Commit));
+            ignore(_queue.Commit(RootCommandBuffer, _work, _added, Pace, base.Commit));
             return unit;
         } catch (Exception error) {
             Fin<Unit> failure = LanguageExt.Common.Error.New(error);
@@ -329,9 +327,9 @@ internal sealed class CommandStream : MPSCommandBuffer {
         IMTLCommandBuffer segment = Settled().RootCommandBuffer;
         TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         ObserveCompletion(segment, completion);
-        ignore(_queue.Commit(segment, _predicted, _pace, base.CommitAndContinue));
+        ignore(_queue.Commit(segment, _work, _added, Pace, base.CommitAndContinue));
         _segments.Add((segment, completion));
-        _predicted = [];
+        (_work, _seconds, _added) = ([], 0d, 0d);
     }
 
     internal Unit Awaiting(Func<Fin<Unit>> completion) {
@@ -339,46 +337,48 @@ internal sealed class CommandStream : MPSCommandBuffer {
         return unit;
     }
 
-    internal Unit Spent(string operation, long workUnits) {
-        double seconds = _queue.Predicted(operation, workUnits);
-        ignore(!_predicted.IsEmpty && _predicted.Fold(seconds, static (sum, held) => sum + held) > _pace.Slice.TotalSeconds ? Continued() : unit);
-        _predicted = _predicted.AddOrUpdate(operation, held => held + seconds, seconds);
+    internal Unit Spent(WorkKey work, double threads) {
+        double seconds = _queue.Timings.Predicted(work, threads);
+        ignore(_seconds > 0d && _seconds + seconds > Pace.Slice.TotalSeconds ? Continued(0d) : this);
+        _work = _work.AddOrUpdate(work, held => held + threads, threads);
+        _seconds += seconds;
         return unit;
     }
 
-    private Unit Continued() {
+    internal Unit Added(double seconds) {
+        _seconds += seconds;
+        _added += seconds;
+        return unit;
+    }
+
+    internal CommandStream Continued(double seconds) {
+        ignore(Added(seconds));
         CommitAndContinue();
-        return unit;
+        return this;
     }
 
-    internal Fin<Seq<MTLRegion>> Regions(string operation, nuint width, nuint height, long workUnits, MTLSize group) {
-        long units = long.Max(workUnits, 1L);
-        long limit = WatchdogBudget / units;
-        nint minimumRows = nint.Min((nint)height, group.Height);
-        long minimum = (long)nint.Min((nint)width, group.Width) * minimumRows;
+    internal Seq<MTLRegion> Regions(WorkKey work, nuint width, nuint height, MTLSize step, double threads = 1d) {
+        double cells = Pace.Slice.TotalSeconds / _queue.Timings.Predicted(work, threads);
+        nint rows = nint.Min((nint)height, step.Height);
         return (width, height) switch {
-            (0, _) or (_, 0) => Seq<MTLRegion>(),
-            _ when minimum > limit => Fault.Of(MetalReason.Timeout, (workUnits, group.Width, group.Height)),
-            _ => Tiled(long.Clamp(_queue.UnitsPerSlice(operation, _pace) / units, minimum, limit)),
+            (0, _) or (_, 0) => [],
+            _ => Tiled(nint.Max(nint.CreateSaturating(cells), nint.Min((nint)width, step.Width) * rows)),
         };
 
-        Seq<MTLRegion> Tiled(long texels) {
-            nint wide = AlignedLength((nint)width, (nint)(texels / minimumRows), group.Width);
-            nint tall = AlignedLength((nint)height, (nint)(texels / wide), group.Height);
+        Seq<MTLRegion> Tiled(nint most) {
+            nint wide = Aligned((nint)width, most / rows, step.Width);
+            nint tall = Aligned((nint)height, most / wide, step.Height);
             return toSeq(from y in Enumerable.Sequence(nint.Zero, (nint)height - 1, tall)
                          from x in Enumerable.Sequence(nint.Zero, (nint)width - 1, wide)
                          select MTLRegion.Create2D(x, y, nint.Min(wide, (nint)width - x), nint.Min(tall, (nint)height - y)));
         }
 
-        static nint AlignedLength(nint extent, nint available, nint alignment)
+        static nint Aligned(nint extent, nint available, nint alignment)
             => available >= extent ? extent : nint.Max(alignment, available / alignment * alignment);
     }
 
-    internal static Fin<Seq<MTLRegion>> Whole(nuint width, nuint height, long workUnits)
-        => Bounded((Int128)width * height * workUnits, (width, height, workUnits)).Map(_ => Seq(MTLRegion.Create2D(0, 0, (nint)width, (nint)height)));
-
-    internal static Fin<Unit> Bounded(Int128 workUnits, object subject)
-        => Fault.Unless(workUnits <= (Int128)(GpuPace.Longest.TotalSeconds * UnitsPerSecond), MetalReason.Timeout, subject);
+    internal Fin<Unit> Fits(WorkKey work, double threads)
+        => Fault.Unless(_queue.Timings.Predicted(work, threads) <= Pace.Timeout.TotalSeconds, MetalReason.Timeout, (work.Function, threads));
 
     internal IO<Unit> Joined()
         => _segments.Count is 0 && _completions.Count is 0 ? IO.pure(unit)
