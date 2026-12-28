@@ -3,6 +3,7 @@
 from collections import Counter
 from collections.abc import Iterable
 from difflib import get_close_matches
+from functools import partial
 from itertools import chain
 from pathlib import Path
 import re
@@ -78,10 +79,10 @@ class Subject(msgspec.Struct, frozen=True, kw_only=True):
         match self.source:
             case Design(document=document):
                 return f"design of {' + '.join('/'.join(str(stage[key]) for key in ('stage', 'base') if key in stage) for stage in document.stages)}"
-            case Maps(channels=channels, width=width, textures=textures, provenance=origin):
-                extent = origin.settings.get("width") or (f"{width:g} m across" if width else "of unknown width")
+            case Maps(width=width, textures=textures, provenance=origin):
+                extent = origin.settings.get("width") or ("of unknown width" if width is None else f"{width:g} m across")
                 unread = f"without {', '.join(file.name for file in textures.unmatched)}, which names no map" if textures.unmatched else ""
-                return ", ".join(filter(None, (f"maps of {', '.join(kind.name.casefold().replace('_', ' ') for kind in channels)}", extent, unread)))
+                return ", ".join(filter(None, (f"maps of {', '.join(kind.name.casefold().replace('_', ' ') for kind in textures.files)}", extent, unread)))
             case Captures(captures=captures, provenance=origin) as held:
                 moving = len({capture.file for capture in captures if capture.index is not None})
                 first, count = Path(captures[0].file).name, len(captures)
@@ -96,12 +97,12 @@ class Subject(msgspec.Struct, frozen=True, kw_only=True):
             case Design():
                 stated: tuple[str, ...] = ()
             case Maps(width=width, provenance=origin):
-                stated = *(() if width else ("width",)), *msgspec.structs.replace(origin, renderer=Route.CPU, output_transform=Route.CPU).lacking
+                stated = *(("width",) if width is None else ()), *msgspec.structs.replace(origin, renderer=Route.CPU, output_transform=Route.CPU).lacking
             case Captures(captures=captures, provenance=origin):
                 shots = () if self.medium is None else tuple(view.shot for view in self.medium.views)
                 unmeasured = any(capture.width is None or capture.scale is not Scale.STATED for capture in captures) and (not shots or any(shot.across is not None for shot in shots))
                 still = bool(shots) and all(shot.rate is not None for shot in shots) and len(captures) > 1 and all(capture.rate is None for capture in captures)
-                hint = f" ({resolution} if a scanner wrote it)" if (resolution := origin.settings.get("resolution")) and origin.route is Route.PICTURE else ""
+                hint = f" ({resolution} if a scanner wrote it)" if (resolution := origin.settings.get("resolution", "")) and origin.route is Route.PICTURE else ""
                 stated = *((f"measured width{hint}",) if unmeasured else ()), *(("rate, as its pictures are played in order",) if still else ()), *origin.lacking
         return (*(("medium",) if self.medium is None else ()), *stated, *filter(None, (self.missing,)))
 
@@ -355,24 +356,20 @@ def _spread(catalog: Catalog, row: Capture, folder: Path, apart: frozenset[Path]
 
 def measure(text: str, /) -> Outcome[float | Ruler | None]:
     """Reads the size a word states of its picture: meters across, the resolution of a scan, or two pixels and the meters between them."""
-    number = r"\d*\.?\d+"
-    stated = re.fullmatch(rf"(?P<meters>{number})m?|(?P<density>{number})dpi|(?P<ends>{number}(?:,{number}){{3}})=(?P<between>{number})m?", text.replace(" ", ""))
-
-    def read() -> float | Ruler | None:
-        match stated:
-            case re.Match() as held if held["meters"]:
-                return msgspec.convert(float(held["meters"]), Positive)
-            case re.Match() as held if held["density"]:
-                return msgspec.convert({"ends": [[0, 0], [float(held["density"]), 0]], "meters": INCH}, Ruler)
-            case re.Match() as held:
-                left, top, right, bottom = map(float, held["ends"].split(","))
-                return msgspec.convert({"ends": [[left, top], [right, bottom]], "meters": float(held["between"])}, Ruler)
-            case None:
-                return None
-
-    if text and stated is None:
-        return Error(Fault.of(Reason.OUTSIDE, "#", text, member="0.8 for meters across, 600dpi for a scan or 812,1040,3120,1052=0.3 for two pixels and the meters between them"))
-    return catch(read, exception=msgspec.ValidationError)().map_error(lambda error: Fault.of(Reason.INVALID, f"#{text}", error))
+    pixel, size = r"\d*\.?\d+", r"(?=[\d.]*[1-9])\d*\.?\d+"
+    stated = re.fullmatch(rf"(?P<meters>{size})m?|(?P<density>{size})dpi|(?P<ends>{pixel}(?:,{pixel}){{3}})=(?P<between>{size})m?", text.replace(" ", ""))
+    match {} if stated is None else stated.groupdict():
+        case _ if not text:
+            return Ok(None)
+        case {"meters": str(meters)}:
+            return Ok(float(meters))
+        case {"density": str(density)}:
+            return Ok(Ruler(ends=((0.0, 0.0), (float(density), 0.0)), meters=INCH))
+        case {"ends": str(ends), "between": str(between)}:
+            left, top, right, bottom = map(float, ends.split(","))
+            return catch(Ruler, exception=ValueError)(ends=((left, top), (right, bottom)), meters=float(between)).map_error(partial(Fault.of, Reason.INVALID, f"#{text}"))
+        case _:
+            return Error(Fault.of(Reason.OUTSIDE, "#", text, member="0.8 for meters across, 600dpi for a scan or 812,1040,3120,1052=0.3 for two pixels and the meters between them"))
 
 
 def _pictures(files: Iterable[Path], /) -> tuple[Path, ...]:
@@ -380,7 +377,7 @@ def _pictures(files: Iterable[Path], /) -> tuple[Path, ...]:
     shown = tuple(file for file in files if file.suffix.lower() in PICTURES and not file.name.startswith("."))
     stills = frozenset(file.stem for file in shown if file.suffix.lower() in STILLS)
 
-    def counted(file: Path, /) -> tuple[tuple[bool, int, str], ...]:
-        return tuple((part.isdigit(), int(part) if part.isdigit() else 0, part) for part in re.split(r"(\d+)", file.name))
+    def counted(file: Path, /) -> tuple[tuple[tuple[bool, int, str], ...], str]:
+        return tuple((part.isdecimal(), int(part) if part.isdecimal() else 0, part) for part in words(file.stem)), file.name
 
     return tuple(sorted((file for file in shown if file.suffix.lower() not in SUFFIXES or file.stem not in stills), key=counted))

@@ -76,11 +76,6 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
         return tuple(dict.fromkeys(self.textures.files.values()))
 
     @property
-    def channels(self) -> Mapping[MapKind, Path]:
-        """Each map by the role its name gives it."""
-        return self.textures.files
-
-    @property
     def size(self) -> tuple[float, float] | None:
         """Meters it spans across and down."""
         return self.textures.size

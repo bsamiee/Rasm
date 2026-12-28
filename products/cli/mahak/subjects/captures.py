@@ -244,7 +244,7 @@ def described(capture: Capture, cache: Path, /, *, width: float | Ruler | None =
         scanned = columns / density if density > SCREEN and not seconds else None
         distance = focus if focal / 1000.0 < focus < 1000.0 else None
         framed = None if distance is None or not equivalent else math.hypot(36.0, 24.0) * (distance - focal / 1000.0) / equivalent * columns / math.hypot(*size)
-        route = Route.PHOTOGRAPH if instrument and seconds else Route.SCAN if instrument and scanned else Route.PICTURE
+        route = Route.PHOTOGRAPH if instrument and seconds else Route.SCAN if instrument and scanned is not None else Route.PICTURE
         held = settled(columns, scanned if route is Route.SCAN else None, framed if route is Route.PHOTOGRAPH else None)
         readings = {
             "lens": text("Exif:LensModel"),
@@ -253,7 +253,7 @@ def described(capture: Capture, cache: Path, /, *, width: float | Ruler | None =
             "aperture": f"f/{number('FNumber'):g}" if number("FNumber") else "",
             "sensitivity": f"ISO {number('Exif:PhotographicSensitivity'):g}" if number("Exif:PhotographicSensitivity") else "",
             "taken": text("Exif:DateTimeOriginal"),
-            "resolution": f"{density * INCH:.0f} dpi spans {scanned:.3g} m" if scanned else "",
+            "resolution": f"{density * INCH:.0f} dpi spans {scanned:.3g} m" if scanned is not None else "",
         }
         origin = Provenance(
             route=route,
