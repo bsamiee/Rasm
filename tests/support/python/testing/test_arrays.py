@@ -46,7 +46,7 @@ def test_array_digest_covers_fixed_width_records_without_repacking() -> None:
 def test_hdr_grid_scales_one_seeded_plate_and_stays_opaque() -> None:
     """Channels and gain leave the gradients alone, and only the blue noise follows the seed."""
     plate = synthetic_hdr_grid(17, 13, channels=4, seed=21)
-    assert (plate.shape, plate.dtype) == ((17, 13, 4), numpy.float32)
+    assert (plate.shape, plate.dtype) == ((17, 13, 4), numpy.dtype(numpy.float32))
     numpy.testing.assert_array_equal(plate[..., 3], 1.0)
     numpy.testing.assert_array_equal(plate[..., :3], synthetic_hdr_grid(17, 13, gain=1.0, seed=21) * numpy.float32(2.0))
     reseeded = synthetic_hdr_grid(17, 13, seed=22)
