@@ -27,9 +27,10 @@ public sealed class SimulationTests(TestHost host) {
             ],
         };
 
-        using FluidSimulation fluid = await host.Renderer.Fluid(sheet, new FluidResolution(UnitsNet.Length.FromCentimeters(1)), scene).RunAsync(token);
-        _ = await fluid.Advance(NodaTime.Duration.FromSeconds(0.25)).RunAsync(token);
-        SolvedVolume solved = await fluid.Solved(FluidQuantity.Smoke).RunAsync(token);
+        using SimulationWorld world = await host.Renderer.World().RunAsync(token);
+        using FluidSimulation fluid = await world.Fluid(sheet, new FluidResolution(UnitsNet.Length.FromCentimeters(1)), scene).RunAsync(token);
+        using SimulationFrame frame = await world.Advance(NodaTime.Duration.FromSeconds(0.25)).RunAsync(token);
+        SolvedVolume solved = await fluid.Solved(frame, FluidQuantity.Smoke).RunAsync(token);
         float[] smoke = host.Channel(solved.Texture, (int)solved.Reading.first);
 
         Assert.Equal(sheet.Origin, solved.Reading.place.origin);
@@ -39,8 +40,38 @@ public sealed class SimulationTests(TestHost host) {
     }
 
     [Fact]
-    public void ARefusedSolverNamesItsReasonAndKeepsTheNativeCause() {
-        Fin<FluidSimulation> refused = host.Renderer.Fluid(new SimulationDomain(Vector3.One), new FluidResolution(UnitsNet.Length.Zero), new FluidScene()).RunSafe();
+    public async Task AFrameKeepsItsSmokeWhileTheWorldGoesOnAndOnceEverythingElseIsClosed() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        SimulationDomain box = new(new Vector3(0.32f)) { Lower = DomainSides.Open with { Z = DomainSide.Closed }, Upper = DomainSides.Open };
+        FluidScene plume = new() {
+            Sources = [
+                new FluidSource(SimulationShape.Ball(new Vector3(0.16f, 0.16f, 0.06f), UnitsNet.Length.FromCentimeters(4))) {
+                    Supply = new FluidSupply.Toward(
+                        new FluidMatter { Temperature = Some(Temperature.FromKelvins(600)), Smoke = Density.FromKilogramsPerCubicMeter(1e-2) }, FluidRates.Alike(Frequency.FromPerSecond(50))),
+                },
+            ],
+        };
+
+        SimulationWorld world = await host.Renderer.World().RunAsync(token);
+        FluidSimulation fluid = await world.Fluid(box, new FluidResolution(UnitsNet.Length.FromCentimeters(1)), plume).RunAsync(token);
+        using SimulationFrame held = await world.Advance(NodaTime.Duration.FromSeconds(0.25)).RunAsync(token);
+        SolvedVolume smoke = await fluid.Solved(held, FluidQuantity.Smoke).RunAsync(token);
+        float[] first = host.Channel(smoke.Texture, (int)smoke.Reading.first);
+        float[] later;
+        using (SimulationFrame next = await world.Advance(NodaTime.Duration.FromSeconds(0.5)).RunAsync(token))
+            later = host.Channel((await fluid.Solved(next, FluidQuantity.Smoke).RunAsync(token)).Texture, (int)smoke.Reading.first);
+        fluid.Dispose();
+        world.Dispose();
+
+        Assert.NotEqual(first, later);
+        Assert.Equal(first, host.Channel(smoke.Texture, (int)smoke.Reading.first));
+    }
+
+    [Fact]
+    public async Task ARefusedSolverNamesItsReasonAndKeepsTheNativeCause() {
+        using SimulationWorld world = await host.Renderer.World().RunAsync(TestContext.Current.CancellationToken);
+
+        Fin<FluidSimulation> refused = world.Fluid(new SimulationDomain(Vector3.One), new FluidResolution(UnitsNet.Length.Zero), new FluidScene()).RunSafe();
 
         Assert.NotEmpty(Expect.FailedReason(refused, MetalReason.Invalid).Inner.Map(static cause => cause.Message).IfNone(""));
     }

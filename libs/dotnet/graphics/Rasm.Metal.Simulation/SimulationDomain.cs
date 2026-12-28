@@ -50,10 +50,15 @@ public sealed record SimulationDomain([property: Description("Extent of the box 
 
 public closed record FieldSource {
     [Description("Texture with a depth of its own, laid across the box")]
-    public sealed record Volume(IMTLTexture Texture) : FieldSource;
+    public sealed record Volume(IMTLTexture Texture) : FieldSource {
+        [Description("Whether the texture is written again after the frame it serves. Its frames are then solved once, and a time that needs them again is refused")]
+        public bool Rewritten { get; init; }
+    }
 
     [Description("Flat picture laid across the box, its top toward the end of the second axis and alike along the third")]
     public sealed record Picture(Rasm.Imaging.Picture Image) : FieldSource;
+
+    internal bool Passing => this is Volume { Rewritten: true };
 
     internal IO<IMTLTexture> Bound(MetalRenderer renderer)
         => this switch {
@@ -104,6 +109,8 @@ public closed record SimulationShape {
     public Quaternion Turn { get; init; } = Quaternion.Identity;
 
     public static Solid Ball(Vector3 center, UnitsNet.Length radius) => new(radius) { Center = center, Extent = new Vector3((float)radius.Meters) };
+
+    internal bool Passing => this is Filled { Field.Passing: true };
 
     internal IO<BoundShape> Bound(MetalRenderer renderer, Vector3 origin) {
         simulation_shape placed = new() { center = Center - origin, extent = Extent, turn = Turn };

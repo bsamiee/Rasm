@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Solvers fed with drawn masks, refusals and heights from slopes, on an Apple silicon GPU</Description>
+        <Description>Solvers fed with drawn masks, frames that outlive their world, refusals and heights from slopes, on an Apple silicon GPU</Description>
 
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 

@@ -270,9 +270,12 @@ public sealed record FluidScene {
            from bodies in Bodies.MapM(body => body.Bound(renderer, origin))
            from force in Force.Match(Some: field => field.Bound(renderer).Map(static texture => Some(texture)), None: static () => IO.pure(Option<IMTLTexture>.None))
            select new BoundFluidScene(
-               new simulation_fluid_scene { fluid = Parameters, air = Medium.Record, tracked = Tracked.Fold(0u, static (kept, quantity) => kept | (1u << (int)quantity)) },
+               new simulation_fluid_scene { fluid = Parameters, air = Medium.Record, tracked = Tracked.Fold(0u, static (kept, quantity) => kept | (1u << (int)quantity)), passing = Passing ? 1u : 0u },
                [.. sources.Map(static source => source.Record)], [.. bodies.Map(static body => body.Record)], Fuel.Map(static fuel => fuel.Record), force,
                (sources.Map(static source => source.Field) + bodies.Map(static body => body.Field)).Somes().Strict());
+
+    private bool Passing
+        => Sources.Exists(static source => source.Shape.Passing) || Bodies.Exists(static body => body.Shape.Passing) || Force.Exists(static force => force.Passing);
 
     private simulation_fluid_parameters Parameters
         => new() {

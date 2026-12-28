@@ -1,8 +1,10 @@
 using System.ComponentModel;
+using System.Numerics;
 using Foundation;
 using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Simulation;
@@ -58,7 +60,7 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
         simulation_library* made = null;
         simulation_library** opened = &made;
         return Answered(NativeMethods.simulation_interface_verify(NativeMethods.InterfaceDigest), typeof(NativeMethods), None)
-            .Bind(_ => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, archives, opened, error), device))
+            .Bind(_ => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, archives, default(scheduling_memory), opened, error), device))
             .Map(_ => new SimulationLibrary(*opened, settings.Pace.Parameters));
     }
 
@@ -70,15 +72,15 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
             return NativeMethods.simulation_potential_solve(library, &stated, Pace, error);
         });
 
-    internal IO<Unit> Drawn(SimulationPicture picture)
-        => Drawn(picture, (library, error) => SimulationSolver.Read(picture.Particles, particles => SimulationSolver.Read(picture.Fluid, fluid => {
+    internal IO<Unit> Drawn(GrainPicture picture)
+        => Drawn(picture, (library, error) => SimulationSolver.Read(Some(picture.Particles), particles => {
             simulation_drawing stated = new() {
-                layer = picture.Layer, grains = picture.Grains, light_cells = picture.LightCells, fluid = (simulation_fluid*)fluid, particles = (simulation_particles*)particles,
-                target = Pointer(picture.Target), background = Pointer(picture.Background), depth = Pointer(picture.Depth), radiance = Pointer(picture.Radiance),
-                transmission = Pointer(picture.Transmission), deflection = Pointer(picture.Deflection),
+                scene = picture.Scene, particles = (simulation_particles*)particles, target = Pointer(picture.Target), background = Pointer(picture.Background), depth = Pointer(picture.Depth),
+                light = Pointer(picture.Light), transmission = Pointer(picture.Transmission), froxel_light = Pointer(picture.FroxelLight),
+                froxel_transmission = Pointer(picture.FroxelTransmission), froxel_fluence = Pointer(picture.FroxelFluence),
             };
             return NativeMethods.simulation_draw(library, &stated, Pace, error);
-        })));
+        }));
 
     internal IO<Unit> Drawn(AtmospherePicture picture)
         => Drawn(picture, (library, error) => {
@@ -87,18 +89,6 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
                 sunlight = Pointer(picture.Sunlight), panorama = Pointer(picture.Panorama), depth = Pointer(picture.Depth),
             };
             return NativeMethods.simulation_atmosphere_draw(library, &stated, Pace, error);
-        });
-
-    internal IO<Unit> Drawn(FogPicture picture)
-        => Drawn(picture, (library, error) => {
-            ReadOnlySpan<metal_local_light> lamps = picture.Lamps.AsSpan();
-            fixed (metal_local_light* first = lamps) {
-                simulation_fog stated = new() {
-                    fog = picture.Fog, lamps = first, lamp_count = (nuint)lamps.Length, density = Pointer(picture.Density), depth = Pointer(picture.Depth),
-                    sunward = Pointer(picture.Sunward), radiance = Pointer(picture.Radiance), transmission = Pointer(picture.Transmission),
-                };
-                return NativeMethods.simulation_fog_draw(library, &stated, Pace, error);
-            }
         });
 
     private IO<Unit> Drawn<TPicture>(TPicture picture, PictureCall call) where TPicture : class
@@ -148,7 +138,9 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
     public void Dispose() => Native.Dispose();
 }
 
-public abstract class SimulationSolver : IDisposable {
+public abstract unsafe class SimulationSolver : IDisposable {
+    private protected delegate scheduling_status FieldCall(nint solver, simulation_frame* frame, field_volume* volume, void** error);
+
     private readonly Lock _gate = new();
     private readonly NativeResource _state;
 
@@ -169,6 +161,15 @@ public abstract class SimulationSolver : IDisposable {
         });
 
     private protected Option<T> Shared<T>(Func<nint, nint> read) where T : class, INativeObject => Read(state => Optional(Runtime.GetINativeObject<T>(read(state), owns: false)));
+
+    private protected IO<SolvedVolume> Solved<TQuantity>(SimulationFrame frame, TQuantity quantity, Vector3 origin, FieldCall call) where TQuantity : struct, Enum
+        => IO.lift(() => frame.Read(instant => Read(solver => {
+            field_volume found = default;
+            field_volume* volume = &found;
+            return SimulationLibrary.Called(error => call(solver, (simulation_frame*)instant, volume, error), quantity)
+                .Bind(_ => Optional(Runtime.GetINativeObject<IMTLTexture>((nint)volume->volume.texture, owns: false)).ToFin(Fault.Of(MetalReason.Missing, quantity)))
+                .Map(texture => new SolvedVolume(texture, *volume with { place = volume->place with { origin = origin } }, frame));
+        })));
 
     public void Dispose() => _state.Dispose();
 }

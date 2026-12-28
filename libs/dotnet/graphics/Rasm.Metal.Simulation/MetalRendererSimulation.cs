@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using Rasm.Imaging.Shading;
 
 namespace Rasm.Metal.Simulation;
 
@@ -9,14 +8,9 @@ public static class MetalRendererSimulation {
     extension(MetalRenderer renderer) {
         // --- [SOLVERS]
 
-        [Description("Smoke, fire, wind or ink in water")]
-        public IO<FluidSimulation> Fluid(
-            SimulationDomain domain, FluidResolution resolution, FluidScene scene, Option<SimulationClock> clock = default, Option<SimulationSettings> settings = default)
-            => SimulationLibrary.Of(renderer, settings).Bind(library => FluidSimulation.Of(renderer, library, domain, resolution, scene, clock.IfNone(SimulationClock.Film)));
-
-        [Description("Waves over water, a drum or air, in a sheet or a volume")]
-        public IO<WaveSimulation> Waves(SimulationDomain domain, UnitsNet.Length cell, Option<SimulationSettings> settings = default)
-            => SimulationLibrary.Of(renderer, settings).Bind(library => WaveSimulation.Of(renderer, library, domain, cell));
+        [Description("A set of solvers with one clock, which holds a renderer of its own")]
+        public IO<SimulationWorld> World(Option<SimulationClock> clock = default, Option<SimulationSettings> settings = default)
+            => SimulationWorld.Of(renderer, clock.IfNone(SimulationClock.Film), settings);
 
         [Description("Open sea under a wind, whose waves are drawn on a grid of this many texels a side for each band")]
         public IO<OceanSimulation> Ocean(OceanSea sea, uint side = 256u, Option<SimulationSettings> settings = default)
@@ -31,13 +25,11 @@ public static class MetalRendererSimulation {
         public IO<Unit> Solve(GradientPicture picture, Option<SimulationSettings> settings = default)
             => SimulationLibrary.Of(renderer, settings).Bind(library => library.Solved(picture));
 
-        public IO<Unit> Draw(SimulationPicture picture, Option<SimulationSettings> settings = default)
+        [Description("Grains over a picture and inside the smoke around them")]
+        public IO<Unit> Draw(GrainPicture picture, Option<SimulationSettings> settings = default)
             => SimulationLibrary.Of(renderer, settings).Bind(library => library.Drawn(picture));
 
         public IO<Unit> Draw(AtmospherePicture picture, Option<SimulationSettings> settings = default)
-            => SimulationLibrary.Of(renderer, settings).Bind(library => library.Drawn(picture));
-
-        public IO<Unit> Draw(FogPicture picture, Option<SimulationSettings> settings = default)
             => SimulationLibrary.Of(renderer, settings).Bind(library => library.Drawn(picture));
 
         // --- [USAGE]
