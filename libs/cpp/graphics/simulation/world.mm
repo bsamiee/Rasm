@@ -340,7 +340,7 @@ auto World::solved(Schedule& schedule, std::span<const Run> runs, std::int64_t t
         };
     };
     const auto finished = [&](std::ranges::input_range auto& due, auto work) {
-        return schedule.finish([&] { return each(due, work); }).and_then([&] { return each(due, [](const Run& run) static { return run.member->keep(); }); }).transform([&] { retained.clear(); });
+        return each(due, work).and_then([&] { return schedule.wait(); }).and_then([&] { return each(due, [](const Run& run) static { return run.member->keep(); }); }).transform([&] { retained.clear(); });
     };
     const auto first = std::ranges::fold_left(runs, target, [](std::int64_t held, const Run& run) static { return std::min(held, run.start.frame); });
     const auto opened = [&](const Run& run) {

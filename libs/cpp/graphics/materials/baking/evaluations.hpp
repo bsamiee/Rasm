@@ -17,7 +17,7 @@
 #include "graphics/materials/following.hpp"
 #include "graphics/materials/library.hpp"
 #include "graphics/materials/slots.h"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/shading/fields/preparation.h"
 #include "steps.hpp"
 #include "windows.hpp"

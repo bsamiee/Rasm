@@ -15,6 +15,7 @@
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "encoding.hpp"
+#include "schedule.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -90,14 +91,21 @@ struct Lent_buffer {
 
 }
 
-struct Queue::Lending {
-    Stopwatch stopwatch;
-    id<MTLFence> _Nullable fence;
-    std::mutex lock{};
-    std::vector<std::unique_ptr<Command_slot>> free{};
+struct Queue::State {
+    struct Lending {
+        Stopwatch stopwatch;
+        id<MTLFence> _Nullable fence;
+        std::mutex lock{};
+        std::vector<std::unique_ptr<Command_slot>> free{};
 
-    explicit Lending(id<MTLDevice> device)
-        : stopwatch{device}, fence{[device newFence]} {}
+        explicit Lending(id<MTLDevice> device)
+            : stopwatch{device}, fence{[device newFence]} {}
+    };
+
+    id<MTL4CommandQueue> queue;
+    std::unique_ptr<Machine> machine;
+    scheduling_memory memory;
+    std::shared_ptr<Lending> lending;
 };
 
 namespace {
@@ -109,7 +117,8 @@ namespace {
 auto loaded(id<MTLDevice> device, const scheduling_shaders& shaders) -> std::expected<id<MTLLibrary>, Failure> {
     const auto file = [&] {
         NSError* error = nil;
-        NSString* const path = @(shaders.path);
+        const char* const located = shaders.path != nullptr ? shaders.path : "";
+        NSString* const path = @(located);
         return required<id<MTLLibrary>>([device newLibraryWithURL:[NSURL fileURLWithPath:path] error:&error], error, text(path), Cause::missing);
     };
     const auto held = [&] {
@@ -209,44 +218,72 @@ auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::exp
                   return data::outcomes::each(opening.libraries, [&](id<MTLLibrary> library) { return pipelines->add(library); });
               }).and_then([&] { return Machine::open(std::move(pipelines)); });
         })
-        .transform([&](std::unique_ptr<Machine> machine) { return std::shared_ptr<Queue>{new Queue{queue, std::move(machine), opening.memory, std::make_shared<Lending>(device)}}; });
+        .transform([&](std::unique_ptr<Machine> machine) {
+            return std::make_shared<Queue>(
+                std::make_shared<State>(State{.queue = queue, .machine = std::move(machine), .memory = opening.memory, .lending = std::make_shared<State::Lending>(device)}));
+        });
 }
+
+auto Queue::device() const -> id<MTLDevice> { return state_->machine->device(); }
+
+auto Queue::compiler() const -> id<MTL4Compiler> { return state_->machine->pipelines().compiler(); }
+
+auto Queue::memory() const -> Memory { return {device(), state_->memory}; }
+
+auto Queue::usage() const -> scheduling_usage { return state_->machine->usage(); }
+
+auto Queue::library(const std::string& function) const -> id<MTLLibrary> _Nullable { return state_->machine->pipelines().library(function); }
 
 auto Queue::add(const scheduling_shaders& shaders) const -> std::expected<id<MTLLibrary>, Failure> { return loaded(device(), shaders); }
 
 // --- [PIPELINES] -----------------------------------------------------------------------
 
-auto Queue::begin(std::span<const Kernel> kernels) const -> void { machine_->pipelines().begin(kernels); }
+auto Queue::begin(std::span<const Kernel> kernels) const -> void { state_->machine->pipelines().begin(kernels); }
 
 auto Queue::built(const Kernel& kernel) const -> std::optional<Built> {
     auto exact = kernel;
     exact.omitted.reset();
-    return std::as_const(machine_->pipelines()).known(exact).transform([](const Pipeline& found) static { return Built{.state = found.state(), .took = found.built()}; });
+    return std::as_const(state_->machine->pipelines()).known(exact).transform([](const Pipeline& found) static { return Built{.took = found.built()}; });
 }
 
-auto Queue::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) const -> std::expected<void, Failure> { return machine_->pipelines().prepare(kernels, cancelled); }
+auto Queue::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) const -> std::expected<void, Failure> {
+    return state_->machine->pipelines().prepare(kernels, cancelled);
+}
 
 auto Queue::pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputePipelineState>, Failure> {
-    return machine_->pipelines().find(kernel).transform([](const Pipeline& found) static { return found.state(); });
+    return valid({{.holds = !kernel.raster, .reason = "a draw has no compute pipeline"}})
+        .and_then([&] { return state_->machine->pipelines().find(kernel); })
+        .transform([](const Pipeline& found) static { return found.state(); });
 }
 
-auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, Failure> { return scheduling::demand(machine_->pipelines(), machine_->transfer_cost_, steps); }
+auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, Failure> { return scheduling::demand(state_->machine->pipelines(), state_->machine->transfer_cost_, steps); }
 
 auto Queue::prepare(std::span<const Step> steps, const Submission& submission) const -> std::expected<Demand, Failure> {
-    const auto tried = [&](const Demand& needed) -> std::expected<Demand, Failure> {
-        return needed.unmeasured == 0U ? std::expected<Demand, Failure>{needed}
-                                       : submit([&](Schedule& schedule) { return schedule.attempt(steps); }, submission).and_then([&] { return demand(steps); });
+    const auto tried = [&](const Demand& needed) {
+        const auto run = [&] {
+            Schedule::Recorder recorder{*state_->machine, state_->queue, submission};
+            return recorder.finish(recorder.attempt(steps)).and_then([&] { return demand(steps); });
+        };
+        return needed.unmeasured == 0U ? std::expected<Demand, Failure>{needed} : run();
     };
     return prepare(kernels_of(steps), data::outcomes::borrowed(submission.cancelled)).and_then([&] { return demand(steps); }).and_then(tried);
+}
+
+// --- [SUBMISSION] ----------------------------------------------------------------------
+
+auto Queue::perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure> {
+    Schedule::Recorder recorder{*state_->machine, state_->queue, submission};
+    Schedule schedule{recorder};
+    return recorder.finish(contain([&] { return std::invoke(record, schedule); }));
 }
 
 // --- [LENT_COMMANDS] -------------------------------------------------------------------
 
 auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, scheduling_pace pace) const -> std::expected<id<NSObject> _Nullable, Failure> {
-    const auto lending = lending_;
-    auto& pipelines = machine_->pipelines();
+    const auto lending = state_->lending;
+    auto& pipelines = state_->machine->pipelines();
     const auto slot = [&] {
-        const auto taken = [&] {
+        auto taken = [&] {
             const std::unique_lock held{lending->lock};
             auto found = lending->free.empty() ? nullptr : std::move(lending->free.back());
             lending->free.resize(lending->free.size() - (found != nullptr ? 1U : 0U));
@@ -279,7 +316,7 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
             stamp(0U);
             const auto recorded = data::outcomes::each(std::views::enumerate(steps), [&](const auto& entry) {
                 const auto& [index, step] = entry;
-                return record(*frame, pipelines, machine_->transfer_cost_, whole, static_cast<std::size_t>(index) + 1U, step);
+                return record(*frame, pipelines, state_->machine->transfer_cost_, whole, static_cast<std::size_t>(index) + 1U, step);
             });
             [frame->encoder barrierAfterEncoderStages:MTLStageAll beforeEncoderStages:MTLStageAll visibilityOptions:every_write];
             stamp(1U);

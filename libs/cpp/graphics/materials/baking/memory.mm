@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/schedule.hpp"
 
 using graphics::scheduling::Demand;
 using graphics::scheduling::Pass;

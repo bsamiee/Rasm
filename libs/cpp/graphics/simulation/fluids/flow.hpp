@@ -15,7 +15,7 @@
 #include "combustion.h"
 #include "flow.h"
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/simulation/domain.hpp"
 #include "graphics/simulation/potentials/poisson.hpp"

@@ -1,4 +1,4 @@
-#include "clock.hpp"
+#include "timing.hpp"
 
 #ifdef __APPLE__
 #include <os/clock.h>
@@ -10,12 +10,19 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <iterator>
+#include <limits>
 #include <memory>
+#include <mutex>
+#include <numeric>
 #include <optional>
+#include <ranges>
 #include <utility>
+#include <vector>
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
@@ -27,6 +34,12 @@
 namespace graphics::scheduling {
 
 namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto most_timings = 64UZ;
+constexpr auto unproven_share = 0.125;
+constexpr auto trial_spare = 4.0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -133,6 +146,74 @@ auto Turn::Yield::operator()(Claim* const claim) const noexcept -> void {
     const std::unique_ptr<Claim> ended{claim};
     exchanged(ended->record->next, ended->until, ended->opens);
     wake(ended->record->next);
+}
+
+// --- [COSTS]
+
+auto Cost::fixed() const -> double { return std::fmax(seconds - rate * work, 0.0); }
+
+auto Cost::estimate(double size) const -> double {
+    const auto within = fixed() + rate * std::fmin(size, largest);
+    return known() ? within * std::fmax(size / largest, 1.0) : std::numeric_limits<double>::infinity();
+}
+
+auto Cost::permits(double size, double budget) const -> bool {
+    const auto limit = std::fmax(budget, 2.0 * fixed());
+    return size <= 2.0 * proven && fixed() + rate * size <= limit;
+}
+
+auto Cost::observed(double size, double elapsed) const -> Cost {
+    const auto revised = [&] {
+        const auto expected = fixed() + rate * size;
+        const auto duration = elapsed < expected ? std::midpoint(elapsed, expected) : elapsed;
+        const auto distance = std::abs(size - work) / std::fmax(size, work);
+        const auto slope = distance > 0.0 ? (duration - seconds) / (size - work) : 0.0;
+        const auto combined = std::lerp(rate * (duration / expected), slope, distance);
+        return Cost{.work = size, .seconds = duration, .rate = std::clamp(combined, 0.0, duration / size), .largest = std::fmax(largest, size), .proven = std::fmax(proven, size)};
+    };
+    return known() ? revised() : Cost{.work = size, .seconds = elapsed, .rate = 0.0, .largest = size, .proven = size};
+}
+
+auto Cost::scaled(double change, double size) const -> Cost {
+    return {.work = work, .seconds = seconds * change, .rate = rate * change, .largest = std::fmax(largest, size), .proven = std::fmax(proven, size)};
+}
+
+Timing::Timing(const Cost& neighbor)
+    : neighbor_{.work = neighbor.work, .seconds = neighbor.seconds, .rate = neighbor.seconds / neighbor.work, .largest = neighbor.largest, .proven = neighbor.largest * unproven_share} {}
+
+auto Timing::guess() const -> Cost {
+    const auto spared = trial_.scaled(trial_spare, trial_.largest);
+    const auto rate = [](const Cost& cost) static { return cost.known() ? cost.seconds / cost.work : 0.0; };
+    auto guessed = rate(neighbor_) > rate(spared) ? neighbor_ : spared;
+    guessed.proven = std::fmax(guessed.proven, trial_.proven);
+    return guessed;
+}
+
+auto Timings::begun() const -> std::shared_ptr<Timing> {
+    const auto costs = recent_ | std::views::transform([](const Entry& prior) static { return prior.timing->measured(); }) | std::views::filter(&Cost::known) | std::ranges::to<std::vector>();
+    const auto dearest = std::ranges::max_element(costs, {}, [](const Cost& cost) static { return cost.seconds / cost.work; });
+    return dearest != costs.end() ? std::make_shared<Timing>(*dearest) : std::make_shared<Timing>();
+}
+
+auto Timings::timing(std::uint64_t workload) -> std::shared_ptr<Timing> {
+    const std::unique_lock held{lock_};
+    const auto found = std::ranges::find(recent_, workload, &Entry::workload);
+    const auto begin = [&] {
+        auto timing = begun();
+        recent_.resize(std::min(recent_.size(), most_timings - 1U));
+        return recent_.insert(recent_.begin(), Entry{.workload = workload, .timing = std::move(timing)});
+    };
+    const auto renew = [&] {
+        std::ranges::rotate(recent_.begin(), found, std::ranges::next(found));
+        return recent_.begin();
+    };
+    return (found != recent_.end() ? renew() : begin())->timing;
+}
+
+auto Timings::cost(std::uint64_t workload) const -> Cost {
+    const std::unique_lock held{lock_};
+    const auto found = std::ranges::find(recent_, workload, &Entry::workload);
+    return (found != recent_.end() ? found->timing : begun())->read();
 }
 
 }

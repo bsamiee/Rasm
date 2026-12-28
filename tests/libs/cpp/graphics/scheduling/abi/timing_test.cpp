@@ -13,7 +13,7 @@
 #include <thread>
 #include <vector>
 
-#include "graphics/scheduling/clock.hpp"
+#include "graphics/scheduling/timing.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
 

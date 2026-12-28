@@ -124,6 +124,12 @@ auto completed(id<MTLRenderPipelineState> compiled, const Kernel& kernel) -> std
     });
 }
 
+// --- [FUNCTIONS]
+
+auto Function::specialized() const -> std::string {
+    return std::ranges::fold_left(constants, name, [](const std::string& held, const Constant& constant) static { return std::format("{}_{}_{:x}", held, constant.index, constant.value); });
+}
+
 // --- [STAND_INS]
 
 auto steps_of(const Kernel& kernel) -> std::span<const Function> {
@@ -131,7 +137,7 @@ auto steps_of(const Kernel& kernel) -> std::span<const Function> {
 }
 
 auto omissions(std::span<const Constant> constants, std::uint32_t index) -> std::uint32_t {
-    const auto masks = constants | std::views::filter([index](const Constant& constant) { return constant.index == index; }) | std::views::transform(&Constant::value);
+    auto masks = constants | std::views::filter([index](const Constant& constant) { return constant.index == index; }) | std::views::transform(&Constant::value);
     return std::ranges::fold_left(masks, 0U, std::bit_or{});
 }
 
@@ -357,7 +363,9 @@ auto Pipelines::function(const Kernel& kernel, const Function& wanted, NSString*
                 MTLFunctionConstantValues* const values = [MTLFunctionConstantValues new];
                 std::ranges::for_each(constants, [values](const Constant& constant) {
                     const bool flag = constant.value != 0U;
-                    [values setConstantValue:(constant.type == MTLDataTypeBool ? static_cast<const void*>(&flag) : &constant.value) type:constant.type atIndex:constant.index];
+                    [values setConstantValue:(constant.type == scheduling_constant_type_bool ? static_cast<const void*>(&flag) : &constant.value)
+                                        type:static_cast<MTLDataType>(constant.type)
+                                     atIndex:constant.index];
                 });
                 MTL4SpecializedFunctionDescriptor* const made = [MTL4SpecializedFunctionDescriptor new];
                 made.functionDescriptor = found;

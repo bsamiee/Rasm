@@ -17,7 +17,6 @@
 #include "outcome.hpp"
 #include "plan.h"
 #include "queue.hpp"
-#include "schedule.hpp"
 #include "transients.hpp"
 
 #pragma clang assume_nonnull begin

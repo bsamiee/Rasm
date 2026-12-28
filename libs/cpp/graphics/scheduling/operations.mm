@@ -654,7 +654,7 @@ auto Executor::Lowering::pass_of(const Section& section, const scheduling_pass& 
         .kernel =
             {.name = stated.function,
                 .constants = viewed(stated.constants, stated.constant_count) | std::views::transform([](const scheduling_constant& constant) static {
-                    return Constant{.index = constant.index, .value = constant.value, .type = static_cast<MTLDataType>(constant.type)};
+                    return Constant{.index = constant.index, .value = constant.value, .type = constant.type};
                 }) | std::ranges::to<std::vector>(),
                 .reachable = listed(stated.linked, stated.linked_count),
                 .chain = borrowed(stated.chain).transform([&](const scheduling_chain& chain) {
@@ -669,7 +669,7 @@ auto Executor::Lowering::pass_of(const Section& section, const scheduling_pass& 
         .origin = MTLSizeMake(stated.origin[0], stated.origin[1], stated.origin[2]),
         .reached = section.operation.reached,
         .weight = stated.weight > 0.0F ? static_cast<double>(stated.weight) : 1.0,
-        .partition = static_cast<Axes>(stated.cut)
+        .cut = stated.cut
     };
     const auto image = [&](const scheduling_argument& argument) {
         return part_of(static_cast<id<MTLTexture>>(resource_of(argument.resource).resource), argument).transform([&](id<MTLTexture> _Nullable part) {

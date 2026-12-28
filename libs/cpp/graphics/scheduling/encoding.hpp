@@ -25,13 +25,13 @@
 #include <variant>
 #include <vector>
 
-#include "clock.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "outcome.hpp"
 #include "pace.h"
 #include "pipelines.hpp"
-#include "schedule.hpp"
+#include "queue.hpp"
+#include "timing.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -186,6 +186,17 @@ struct Transfer {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ENCODERS]
+
+template <std::convertible_to<id> Encoder, std::invocable<Encoder> Operation>
+auto with_encoder(Encoder _Nullable encoder, std::string_view subject, Operation encode) -> std::expected<void, Failure> {
+    @try {
+        return encoder != nil ? std::invoke(std::move(encode), encoder) : failure(nil, subject);
+    } @finally {
+        [encoder endEncoding];
+    }
+}
 
 // --- [PACING]
 
