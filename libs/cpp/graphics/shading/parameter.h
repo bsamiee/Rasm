@@ -127,3 +127,48 @@ static inline uint32_t parameter_scalar_size(const parameter_scalar scalar) {
 #undef PARAMETER_SIZE
     }
 }
+
+typedef struct metal_step_header {
+    uint32_t stride;
+    uint32_t reserved[3];
+} metal_step_header;
+
+static_assert(sizeof(metal_step_header) == 16U && alignof(metal_step_header) == 4U);
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Parameters>
+[[gnu::always_inline]] static inline auto parameters_of(const device uchar* const record) -> Parameters {
+    return *reinterpret_cast<const device Parameters*>(record + sizeof(metal_step_header));
+}
+
+template <typename T, typename Missing, typename Found>
+[[gnu::always_inline]] static inline auto load_record(const device void* const record, const int size, const Missing& missing, const Found& found) {
+    const auto copied = [record]() __attribute__((always_inline)) {
+        T value{};
+        __builtin_memcpy(&value, record, sizeof(T));
+        return value;
+    };
+    return record != nullptr && size >= static_cast<int>(sizeof(T)) ? found(copied()) : missing();
+}
+
+static inline auto next_record(const device uchar* const record) -> const device uchar* { return record + reinterpret_cast<const device metal_step_header*>(record)->stride; }
+
+template <typename Parameters>
+static inline auto step_after(const device void* const buffer, const uint count = 1U) -> const device uchar* {
+    return static_cast<const device uchar*>(buffer) + (count * sizeof(Parameters) + sizeof(metal_step_header) - 1U) / sizeof(metal_step_header) * sizeof(metal_step_header);
+}
+
+template <typename Parameters>
+static inline auto step_after(const device Parameters& parameters) -> metal::enable_if_t<metal::is_class_v<Parameters>, const device uchar*> {
+    return step_after<Parameters>(&parameters);
+}
+
+template <typename Parameters>
+static inline auto payload_after(const device uchar* const record) -> const device uchar* {
+    return step_after<Parameters>(record + sizeof(metal_step_header));
+}
+
+#endif
