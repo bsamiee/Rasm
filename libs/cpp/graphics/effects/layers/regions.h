@@ -128,6 +128,7 @@ struct Region_shape {
 
     template <typename Number>
     auto wedge(const Number x, const Number y) const -> Number {
+        using metal::abs;
         const Number across = abs(x * heading.x + y * heading.y);
         const Number along = x * heading.y - y * heading.x;
         const Number beside = across * edge.x - along * edge.y;
