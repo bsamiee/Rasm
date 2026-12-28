@@ -48,7 +48,7 @@ internal sealed partial class WorkEnd(Action<Option<IMTLCommandBuffer>> ended) {
 
     private void Reached(Option<IMTLCommandBuffer> commands) {
         using NSAutoreleasePool pool = new();
-        ignore(Optional(Interlocked.Exchange(ref _ended, null)).Iter(action => ignore(Try.lift(() => action(commands)).Run())));
+        ignore(Optional(Interlocked.Exchange(ref _ended, value: null)).Iter(action => ignore(Try.lift(() => action(commands)).Run())));
     }
 
     [LibraryImport(Constants.ObjectiveCLibrary)]
