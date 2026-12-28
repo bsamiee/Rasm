@@ -126,7 +126,7 @@ public sealed record Starfield : IEffect<Starfield> {
 
     public static Starfield Globular { get; } = Default with {
         Stars = Magnitudes(count: 700, faintest: 7f, brightest: 0f, slope: 0.36f),
-        Clusters = Clustering.At(UnitPoint.Center, ShortSideLength.Create(0.8f), members: 60_000f) with { Shape = Cluster.Globular },
+        Clusters = Clustering.At(UnitPoint.Center, ShortSideLength.Create(0.8f), members: 60_000f) with { Shape = Patterns.Cluster.Globular },
         View = Angle.FromDegrees(0.3d),
         Halo = 0.08f,
         SkyExposure = -9f,
