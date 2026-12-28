@@ -47,7 +47,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                         Member = font.Member with { Domain = static _ => new Domain<Option<string>>.Offered([None, .. GlyphFonts.Installed.Map(Some)]) },
                         Face = static (_, face) => new Item<Option<string>>(face.IfNone(() => Wording.Write(LocalText.Culture, "Picture.Font.System"))),
                     }),
-                Field<Effect, string> { Member.Key: Key.Path { Segments.IsEmpty: true } } when effect is Effect<GlyphPage> => None,
+                Field<Effect, string> font when effect is Effect<GlyphPage> && font.Member.Key == new Key.Named(nameof(GlyphPage.Font)) => None,
                 _ => Decorated(field with {
                     Actions = settings.Filter(setting => setting.Setting == field.Property.Key && !effect.Motions.Exists(motion => motion.Setting == setting.Setting))
                         .Map(static setting => (Command<Effect>)Row.Change<Effect>(Wording.Write(LocalText.Culture, "Picture.Animate"), held =>
