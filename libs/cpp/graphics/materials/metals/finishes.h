@@ -24,8 +24,8 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
     float mottle_size PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance between patches across the lay, up to 3 times that along a single direction of work") USUAL(0.005F, 0.1F);
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light a wider lobe scatters");
     float haze_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of that lobe between the roughness and 1");
-    float loss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Fraction of the clean metal's reflected light lost in the grooves, 0 for a bright finish") USUAL(0.0F, 0.4F);
-    float rebound PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Times light strikes the metal again among the grooves before it leaves, each deepening the color as gold, copper and titanium show")
+    float loss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Fraction of the clean metal's reflected light lost in grooves and dents, 0 for a bright finish") USUAL(0.0F, 0.4F);
+    float rebound PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Times light strikes the metal again inside grooves and dents before it leaves, each deepening the color as gold, copper and titanium show")
         USUAL(0.0F, 0.8F);
     float etch PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the grain relief the pass leaves open, 0 smearing the grains under");
     uint32_t seed SEED("Draw of the pass");
@@ -89,7 +89,9 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
         const float beaten = landing.value * struck.pressed.value;
         const bool marking = tool.cut.feed > 0.0F || tool.grit.active() || !striking;
         const float area = metal::max(marking ? contact.area : 0.0F, beaten);
-        const float trapped = metal::saturate(safe_div(contact.pressed.value * contact.grooved, area));
+        const float scored = metal::saturate(safe_div(contact.pressed.value * contact.grooved, area));
+        const float hollow = metal::saturate(safe_div(-struck.rise.value * landing.value, blows.depth * area));
+        const float trapped = scored + (1.0F - scored) * hollow;
         const float intact = contact.intact * (blows.depth > film ? 1.0F - beaten : 1.0F);
         const float opened = metal::saturate(safe_div(1.0F - intact, area));
 
