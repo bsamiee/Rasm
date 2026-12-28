@@ -132,6 +132,6 @@ public sealed unsafe class MaterialSampler : IDisposable {
             nuint count = _session.Library.Table->sampler_stages_read((material_sampler*)address, &first);
             Seq<MaterialStep> steps = Design.Steps;
             return toSeq(new ReadOnlySpan<material_sampled_stage>(first, checked((int)count)).ToArray()).Map(row => new PreparedStep(
-                row.node < (uint)steps.Count ? Some(steps[(int)row.node]) : None, row.preparation is material_preparation.omitted, row.pitch > 0f ? Some(UnitsNet.Length.FromMeters(row.pitch)) : None)).Strict();
+                row.node < steps.Count ? Some(steps[(int)row.node]) : None, row.preparation is material_preparation.omitted, row.pitch > 0f ? Some(UnitsNet.Length.FromMeters(row.pitch)) : None)).Strict();
         })));
 }
