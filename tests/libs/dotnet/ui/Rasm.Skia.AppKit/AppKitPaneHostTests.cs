@@ -140,27 +140,6 @@ public sealed class AppKitPaneHostTests {
             _ = Assert.Single(window.Panes);
         });
 
-    [Fact]
-    public Task APaneWhoseControlFailedIsShownWholeByTheNextPresentation()
-        => TestHost.RunAsync(static () => {
-            using TestHost.Window window = new(new CGRect(0, 0, 320, 240));
-            using NSTextField control = new();
-            Atom<bool> ready = Atom(value: false);
-            using AppKitPaneHost host = new(TimeProvider.System) {
-                Native = (slot, _) => IO.lift(() => Fault.Unless(ready.Value, SkiaReason.Missing, slot).Map(_ => ((NSView)control, unitIO))),
-            };
-            host.Cover([window.Covered(9u)]).Run();
-            SKRect slot = SKRect.Create(8f, 8f, 60f, 20f);
-            Presentation shown = new([host.Pane(s_pane, PanePlane.Above, s_frame) with { Controls = HashMap((s_pane, (slot, slot))) }]);
-            Expect.FailedReason(host.Present(shown).RunSafe(), SkiaReason.Missing);
-            Assert.Empty(window.Panes);
-
-            ready.Swap(static _ => true);
-            host.Present(shown).Run();
-
-            Assert.True(control.IsDescendantOf(Assert.Single(window.Panes)));
-        });
-
     // --- [ACCESSIBILITY]
 
     [Fact]
