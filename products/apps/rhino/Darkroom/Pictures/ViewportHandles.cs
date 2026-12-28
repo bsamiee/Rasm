@@ -18,8 +18,10 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
+using Rasm.Imaging.Volumes;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Lighting;
@@ -70,8 +72,64 @@ internal static class ViewportHandles {
                 Effect<Vignette> { State: Vignette.Outline outline } => VignetteHandle(effect.Id, outline),
                 Effect<Fog> { State: Fog.Depth } => Handles.Along(State<Fog, Fog.Depth>(effect.Id).Of(static depth => depth.Start),
                     new Ray3d(Frame.Camera.Frame.Origin, Frame.Camera.Target - Frame.Camera.Frame.Origin)),
+                Effect<VolumeScene> => Monoid.combine(State<VolumeScene, VolumeScene>(effect.Id)
+                    .Each(static scene => scene.Volumes, static (scene, volumes) => scene with { Volumes = volumes }).Map(VolumeBox)),
+                Effect<Sky> => Monoid.combine(State<Sky, Sky>(effect.Id).Each(static sky => sky.Clouds, static (sky, decks) => sky with { Clouds = decks })
+                    .Filter(static deck => deck.Value.Body is CloudVolume).Map(CloudBox)),
+                Effect<Sea> => Handles.Along(State<Sea, Sea>(effect.Id).Of(static sea => sea.Level), new Ray3d(new Point3d(Frame.Camera.Target.X, Frame.Camera.Target.Y, 0d), Vector3d.ZAxis)),
                 _ => Widget.Empty,
             };
+
+        // --- [BOXES]
+
+        [Description("The middle of the floor of a volume, with the box about it once it has a size. A box is widened about its middle and raised from its floor")]
+        private static Widget VolumeBox(WidgetState<Volume> volume) {
+            double unit = Quantities.As(UnitsNet.Length.FromMeters(1d), volume.Units.Length);
+            Volume held = volume.Value;
+            Vector3 across = Vector3.Transform(Vector3.UnitX, held.Turn);
+            Vector3 along = Vector3.Transform(Vector3.UnitY, held.Turn);
+            Plane floor = new(Placed(held.Floor), new Vector3d(across.X, across.Y, across.Z), new Vector3d(along.X, along.Y, along.Z));
+            Widget middle = Handles.Point(volume.Of(Property.Of(static (Volume box) => box.Floor)
+                .Mapped<Point3d>(Placed, at => new Vector3((float)(at.X / unit), (float)(at.Y / unit), (float)(at.Z / unit)))));
+            return held.SizeY == UnitsNet.Length.Zero ? middle
+                : Box(floor, (held.SizeX, held.SizeZ, held.SizeY), unit, middle, volume.Of(static box => box.SizeX), volume.Of(static box => box.SizeZ), volume.Of(static box => box.SizeY));
+
+            Point3d Placed(Vector3 at) => new(unit * at.X, unit * at.Y, unit * at.Z);
+        }
+
+        [Description("The box of a solved cloud, from the base of its deck through its depth")]
+        private static Widget CloudBox(WidgetState<CloudDeck> deck) {
+            double unit = Quantities.As(UnitsNet.Length.FromMeters(1d), deck.Units.Length);
+            WidgetState<CloudVolume> volume = deck.Under(static held => held.Body is CloudVolume body ? Some(body) : None, static (held, body) => held with { Body = body });
+            Bound<Point3d> middle = deck.Of(new Property<CloudDeck, Point3d>(new Key.Named(nameof(Volume.Floor)), Wording.Write(LocalText.Culture, "Solved.Middle"), held => Some(Base(held))) {
+                Write = Some<Func<CloudDeck, Point3d, Fin<CloudDeck>>>((held, at) => held with {
+                    CenterX = UnitsNet.Length.FromMeters(at.X / unit),
+                    CenterZ = UnitsNet.Length.FromMeters(-at.Y / unit),
+                    BaseHeight = UnitsNet.Length.FromMeters(double.Max(0d, at.Z / unit)),
+                }),
+            });
+            (double sine, double cosine) = double.SinCos(deck.Value.Body is CloudVolume { Turn: var turn } ? turn.Radians.ToDouble() : 0d);
+            return deck.Value.Body is CloudVolume box
+                ? Box(new Plane(Base(deck.Value), new Vector3d(cosine, -sine, 0d), new Vector3d(sine, cosine, 0d)), (box.SizeX, box.SizeZ, deck.Value.Depth), unit, Handles.Point(middle),
+                    volume.Of(static held => held.SizeX), volume.Of(static held => held.SizeZ), deck.Of(static held => held.Depth))
+                : Widget.Empty;
+
+            Point3d Base(CloudDeck held) => new(unit * held.CenterX.Meters.ToDouble(), -unit * held.CenterZ.Meters.ToDouble(), unit * held.BaseHeight.Meters.ToDouble());
+        }
+
+        private static Widget Box(Plane floor, (UnitsNet.Length Across, UnitsNet.Length Along, UnitsNet.Length Up) size, double unit, Widget middle,
+            Bound<UnitsNet.Length> across, Bound<UnitsNet.Length> along, Bound<UnitsNet.Length> up) {
+            Seq<(double X, double Y)> corners = [(-0.5d, -0.5d), (0.5d, -0.5d), (0.5d, 0.5d), (-0.5d, 0.5d)];
+            return new Widget(new WidgetPart([
+                    new Primitive.Path(corners.Map(corner => At(corner, 0d))) { Closed = true }, new Primitive.Path(corners.Map(corner => At(corner, 1d))) { Closed = true },
+                    .. corners.Map<Primitive>(corner => new Primitive.Path(At(corner, 0d), At(corner, 1d))),
+                ]) { Role = WidgetRole.Guide, Style = new WidgetStyle { Stroke = Some(s_white) } })
+                + middle + Handles.Along(across, new Ray3d(floor.Origin, floor.XAxis), share: 0.5d) + Handles.Along(along, new Ray3d(floor.Origin, floor.YAxis), share: 0.5d)
+                + Handles.Along(up, new Ray3d(floor.Origin, floor.ZAxis));
+
+            ScalarPoint At((double X, double Y) corner, double rise)
+                => floor.PointAt(unit * size.Across.Meters.ToDouble() * corner.X, unit * size.Along.Meters.ToDouble() * corner.Y, unit * size.Up.Meters.ToDouble() * rise);
+        }
 
         private Widget VignetteHandle(Guid id, Vignette.Outline outline) {
             Rectangle3d sheet = Frame.Camera.Sheet;

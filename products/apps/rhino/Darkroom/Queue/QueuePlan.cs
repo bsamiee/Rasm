@@ -44,7 +44,7 @@ internal closed record QueueTarget {
 }
 
 internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> entries, Seq<FileOutput> outputs, Seq<RenderFinding> refusals) {
-    internal sealed record Retention(Guid Work, DocumentStamp Stamp, Func<KeptGeneration, IO<Unit>> Record) {
+    internal sealed record Retention(Guid Work, DocumentStamp Stamp, Func<KeptGeneration, IO<Unit>> Record, Func<SequenceNumber, Error, IO<Unit>> Omit) {
         private static readonly StoreCodec<CameraView> s_camera = RhinoJson.Info<CameraView>();
 
         public Fin<Guid> Attempt(Guid entry, EncodedBytes grade, CameraView camera)
@@ -127,7 +127,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
            let shot = fun((KeptGeneration kept) => entry.Series.Filter(_ => retention is not null).Match(
                Some: series => moments.MapM(Environment.ProcessorCount, found).Bind(rendered => KeptFrames.Shot(series, rendered.Somes())).Map(Some),
                None: () => KeptFrames.Shot(doc, kept)))
-           let files = fun((RenderedView print, KeptGeneration kept) => placed.IsSome ? IO.lift(output.Files(print with { Shot = shot(kept) }, stack, entry.Print, caption, kept.Moment)) : IO.pure(Seq<StagedFile>()))
+           let files = fun((RenderedView print, KeptGeneration kept) => placed.IsSome ? IO.lift(output.Files(print with { Shot = shot(kept), Noted = Optional(retention).Map<Func<Error, IO<Unit>>>(held => error => held.Omit(kept.Moment, error)) }, stack, entry.Print, caption, kept.Moment)) : IO.pure(Seq<StagedFile>()))
            select new JobPlan(job with { Closes = job.Region.IsNone || job.Output is not RegionOutput.Viewport }, placed, (moment, view) =>
                from tried in attempt(moment)
                from kept in KeptFrames.Capture(view, entry.Id, moment.Position, side, stack, Optional(retention).Map(static held => held.Stamp), tried)

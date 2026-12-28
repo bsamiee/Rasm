@@ -446,6 +446,24 @@
           "Rasm.Metal": "[0.1.0, )"
         }
       },
+      "rasm.metal.simulation": {
+        "type": "Project",
+        "dependencies": {
+          "BitFaster.Caching": "[2.6.1, )",
+          "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
+          "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
+          "NodaTime": "[3.3.7, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Editing": "[0.1.0, )",
+          "Rasm.Imaging": "[0.1.0, )",
+          "Rasm.Metal": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "System.Numerics.Tensors": "[11.0.1, )",
+          "UnitsNet": "[6.0.0-pre021, )",
+          "Wacton.Unicolour": "[8.0.0, )"
+        }
+      },
       "rasm.processes": {
         "type": "Project",
         "dependencies": {

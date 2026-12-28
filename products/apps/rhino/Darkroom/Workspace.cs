@@ -347,7 +347,7 @@ internal sealed record Workspace(
             (held, picture) => new Workspace(doc, held.Grade.Stack, held.Grade.ActiveLook, held.Looks,
                 held.Queue, held.Run, DeliveryReading.Idle, picture, held.View),
             static workspace => (new DocumentGrade(workspace.Stack, workspace.ActiveLook), workspace.Queue, workspace.View, workspace.Looks, workspace.Run));
-        state = StateSource.Join(state, new StateReading<DeliveryReading>(delivery.Read.Map(static states => states.Head.IfNone(DeliveryReading.Idle)), delivery.Changed),
+        state = StateSource.Join(state, new StateReading<DeliveryReading>(delivery.Read.Map(static states => states.Head.IfNone(DeliveryReading.Idle)), Source.merge(delivery.Changed, SolvedMatter.Changed.Feed)),
             static (workspace, current) => workspace with { Delivery = current }, static workspace => workspace);
         return state.Displayed(PictureCache.Of(doc).Standing);
     }

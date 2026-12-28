@@ -191,5 +191,11 @@ internal sealed record ViewFrames(HashMap<int, KeptGeneration> Frames) {
     [Description("The look it rendered with, where the view was queued without one")]
     public Option<EncodedBytes> Grade { get; init; }
 
-    internal ViewFrames With(KeptGeneration frame) => this with { Frames = Frames.AddOrUpdate(frame.Moment.To(), frame) };
+    [Description("Why effects were left out of a frame, for each frame that lacks one")]
+    public HashMap<int, Seq<string>> Omissions { get; init; }
+
+    internal ViewFrames With(KeptGeneration frame) => this with { Frames = Frames.AddOrUpdate(frame.Moment.To(), frame), Omissions = Omissions.Remove(frame.Moment.To()) };
+
+    internal ViewFrames Without(SequenceNumber frame, string reason)
+        => this with { Omissions = Omissions.AddOrUpdate(frame.To(), held => held.Add(reason).Distinct().Strict(), [reason]) };
 }

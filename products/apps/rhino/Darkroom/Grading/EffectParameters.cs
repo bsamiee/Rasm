@@ -9,6 +9,8 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Painting;
+using Rasm.Imaging.Skies;
+using Rasm.Imaging.Volumes;
 using Rasm.Metal.Passes;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
@@ -53,7 +55,16 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                         .Map(static setting => (Command<Effect>)Row.Change<Effect>(Wording.Write(LocalText.Culture, "Picture.Animate"), held =>
                             held with { Motions = held.Motions.Add(new Motion(setting.Setting, MotionCurve.Wander.Default)) })),
                 }),
+            })
+            .Rewritten(static (Field<Effect> field) => field.Property.Key == new Key.Named(nameof(Sea.Waves)) ? None : Some(field))
+            .Rewritten(static (Field<CloudDeck> field) => field.Property.Key is Key.Named { Name: nameof(CloudVolume.Grid) }
+                or Key.Path { Segments: [.., Key.Named { Name: nameof(CloudVolume.Grid) }] } ? None : Some(field))
+            .Rewritten(static (Field<Volume> field) => field.Property.Key switch {
+                Key.Named { Name: nameof(Volume.Density) or nameof(Volume.Temperature) or nameof(Volume.Burning) or nameof(Volume.Color) } => None,
+                Key.Named { Name: nameof(Volume.NoiseCells) } => Some(field with { Name = Wording.Write(LocalText.Culture, "Solved.Cells") }),
+                _ => Some(field),
             });
+        Seq<Group<Effect>> solved = SolvedMatter.Switch(effect, Room).ToSeq().Map(static setting => new Group<Effect>(Row.Of(setting)));
         Seq<Key> chosen = Room.IsSome ? effect.Kind.Controls.Map(static control => control.Key).Strict() : [];
         (Seq<Row<Effect>> first, Seq<Row<Effect>> rest) = chosen.IsEmpty ? ([], []) : (
             derived.Bind(static group => group.Preorder()).Filter(Chosen),
@@ -65,6 +76,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 .Chosen(workspace.View.Held<PictureTool.HuePick>().Exists(pick => pick.Effect == effect.Id))));
         return effect.Kind.Mixes ? [
             .. hue,
+            .. solved,
             .. groups,
             new([
                 Row.Of(static (Effect held) => held.Mix.Value),
@@ -109,7 +121,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 Property<Effect, (double First, double Second)> pair = EffectVariation.EndsOf(field.Property);
                 bool Active(Effect held) => pair.Read(held).IsSome;
                 bool paired = vary && Active(effect);
-                Option<(int Count, Func<Effect, Option<ItemPicture>> Picture)> samples = paired ? None : EffectRows.Samples(workspace, effect, setting);
+                Option<(int Count, Func<Effect, Option<ItemPicture>> Picture)> samples = paired || field.Property.Across(effect, 2).Exists(stepped => SolvedMatter.SolvesAnew(effect, stepped)) ? None : EffectRows.Samples(workspace, effect, setting);
                 Option<Command<Effect>> test = field.Property.Number(effect).Filter(_ => samples.IsSome && field.Property.Measure(effect).IsSome).Map<Command<Effect>>(_ =>
                     Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.TestValues"), held => EffectRows.Test(workspace, held, setting)).Styled(icon: Overlays.IconFor("Steps")));
                 Field<Effect> control = paired

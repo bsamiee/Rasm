@@ -110,6 +110,8 @@ internal sealed class GradeEffect : DefinedEffect<GradeEffect, EffectChain>, IDe
            select new StackRun(document, stack) {
                Renderer = renderer,
                SourceDenoise = Conversions.Present(settings.DenoiseCompleted, new Denoise()),
+               Supplied = SolvedMatter.Supplied,
+               Noted = static _ => unitIO,
            };
 
     internal static IO<Unit> Snapshots

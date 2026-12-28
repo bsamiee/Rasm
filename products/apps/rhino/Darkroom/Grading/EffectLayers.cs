@@ -149,7 +149,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
             Option<ItemPicture> picture = Room.Picture.Frame.Filter(_ => missing.IsNone).Map<ItemPicture>(_ => formation.IsSome
                 ? RenderPicture.Thumbnail(Room, stack.Through(effect.Id).Bind(prefix => prefix.Applied(new EffectEdit.Replace(effect with { On = true }))))
                 : EffectDifference.Picture(Room, effect, emphasized, light));
-            string note = (missing || formation
+            string note = (missing || SolvedMatter.Note(effect, snapshot.Format).Filter(_ => effect.On).Map(static said => said.Text) || formation
                     || effect.Kind.Strength.Filter(_ => shown && effect.On && !chosen).Map(main => EffectRows.DisplayedStrength(effect, main).Value.Said(effect, snapshot.Format)))
                 .IfNone(() => shown ? Wording.FilmCaption(effect, Room.Picture.Reaches.Find(effect.Id), emphasized, culture) : Wording.Write(culture, "Layers.ProofHidden"));
             return Card(layer, effect.Kind.Name, Some(note), picture, chosen, Conversions.Present(picture.IsSome, Inspect(proof: proof)), effect.On);

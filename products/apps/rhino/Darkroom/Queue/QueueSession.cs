@@ -195,7 +195,7 @@ internal static class QueueSession {
                               _ => run.Wait(entry.Id, DarkroomPlugIn.Zone, LocalText.Culture)
                                   .Map(wait => due.Bind(static time => time.Start).Map(at => Wording.Write(LocalText.Culture, "Run.RowStarts", ("wait", wait), ("clock", ViewRows.Clock(at)))).IfNone(wait))
                                   || run.Time(entry).Filter(_ => frames == entry.Frames).Map(ViewRows.Span),
-                          })).ToSeq() + makers.ToSeq())),
+                          })).ToSeq() + job.Bind(static held => held.Omitted).ToSeq() + makers.ToSeq())),
             Progress = failure.Map<Progress>(static reason => new Progress.Failed(Error.New(reason))) || run.Of(entry.Id),
             Actions = [
                 .. Conversions.Present(results && available, (Command<QueuedRender>)Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Results.Open"),

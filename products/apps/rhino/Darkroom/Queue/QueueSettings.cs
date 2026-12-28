@@ -55,7 +55,10 @@ internal closed record QueueNotice {
 
     internal sealed record Estimate(NodaTime.Duration Left, Instant Finish) : QueueNotice;
 
-    internal sealed record Complete(int CompletedViews, int TotalViews, Seq<(string View, string Reason)> Skipped, Option<PushAttachment> FirstPrint) : QueueNotice;
+    internal sealed record Complete(int CompletedViews, int TotalViews, Seq<(string View, string Reason)> Skipped, Option<PushAttachment> FirstPrint) : QueueNotice {
+        [Description("Views whose pictures lack an effect")]
+        public Seq<(string View, string Reason)> Lacking { get; init; }
+    }
 
     internal sealed record Stopped(long Done, long Total, Option<string> NextView) : QueueNotice {
         internal static Stopped Of(ViewRun run)
@@ -78,10 +81,10 @@ internal closed record QueueNotice {
         => this switch {
             Started start => Wording.Write(culture, "Notice.Queue.Start", ("frames", start.Frames), ("views", start.Views)),
             Estimate estimate => Wording.Write(culture, "Run.Ready", ("span", Wording.FormatSpan(estimate.Left, culture)), ("clock", Wording.FormatClock(estimate.Finish, zone, culture))),
-            Complete done => Wording.Write(culture, done.Skipped.IsEmpty ? "Notice.Phone.All" : "Notice.Phone.Short",
+            Complete done => Wording.Write(culture, done.Skipped.IsEmpty && done.Lacking.IsEmpty ? "Notice.Phone.All" : "Notice.Phone.Short",
                 ("done", done.CompletedViews), ("total", done.TotalViews),
                 ("skipped", Wording.FormatList(done.Skipped.Map(row => Wording.Write(culture, "Notice.Queue.Omitted",
-                    ("view", row.View), ("reason", row.Reason))), culture))),
+                    ("view", row.View), ("reason", row.Reason))) + done.Lacking.Map(row => Wording.Write(culture, "Notice.Queue.Lacks", ("view", row.View), ("reason", row.Reason))), culture))),
             Stopped stop => stop.NextView.Match(
                 Some: next => Wording.Write(culture, "Run.StoppedToast", ("done", stop.Done), ("total", stop.Total), ("next", next)),
                 None: () => Wording.Write(culture, "Run.Stopped", ("done", stop.Done), ("total", stop.Total))),
@@ -93,7 +96,8 @@ internal closed record QueueNotice {
         => this switch {
             Started => (Notification.Severity.Info, "racehorse", "Notice.Queue.Started"),
             Estimate => (Notification.Severity.Info, "hourglass", "Notice.Queue.Estimate"),
-            Complete { Skipped.IsEmpty: true } => (Notification.Severity.Info, "white_check_mark", "Notice.Queue.Complete"),
+            Complete { Skipped.IsEmpty: true, Lacking.IsEmpty: true } => (Notification.Severity.Info, "white_check_mark", "Notice.Queue.Complete"),
+            Complete { Skipped.IsEmpty: true } => (Notification.Severity.Warning, "warning", "Notice.Queue.Incomplete"),
             Complete => (Notification.Severity.Warning, "warning", "Notice.Queue.Short"),
             Stopped => (Notification.Severity.Warning, "warning", "Notice.Queue.Stopped"),
             Held => (Notification.Severity.Warning, "floppy_disk", "Notice.Queue.Held"),
