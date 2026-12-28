@@ -414,7 +414,7 @@ public sealed class MountTests(RasterFixture raster) {
             Key = glassKey,
             Width = Fixed(50f), Height = Fixed(32f),
             Style = new ElementStyle(StyleRole.Panel) {
-                Rules = new StyleSheet(HashMap((StyleRole.Panel, new ViewStyle { Backdrop = new Backdrop.Glass(GlassStyle.Regular) { Sheet = Some(new GlassSheet { Thickness = 12f }) } }))),
+                Rules = new StyleSheet(HashMap((StyleRole.Panel, new ViewStyle { Backdrop = new Backdrop.Glass(GlassStyle.Regular) { Sheet = Some(new GlassSheet { Thickness = 12f, Radius = 4f }) } }))),
             },
             Accessibility = new() { Role = AccessibilityRole.Group },
         };
