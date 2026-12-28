@@ -803,7 +803,7 @@ auto Queue::Lowering::step_of(const Section& section, const scheduling_pass& sta
 
 auto Queue::Lowering::pass_of(const Section& section, const scheduling_pass& stated) const -> std::expected<Pass, Failure> {
     return bound_at(section, stated, scheduling_stage_main).transform([&](Pass pass) {
-        const auto [across, down, deep] = stated.group;
+        const auto& [across, down, deep] = stated.group;
         const auto [resource, offset] = place_of(section, stated.counted);
         pass.kernel = kernel_of(section, stated);
         pass.grid = size_of(stated.grid);

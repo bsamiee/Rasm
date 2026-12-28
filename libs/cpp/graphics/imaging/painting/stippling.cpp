@@ -45,7 +45,7 @@ struct Ground {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto divided(Plan& plan, Resource darkness, Resource sites, const scheduling_resource& placed, Resource along, const Record& record, bool stretches) -> Ground {
-    const auto [width, height, depth] = plan.picture(scheduling_format_any).extent;
+    const auto& [width, height, depth] = plan.picture(scheduling_format_any).extent;
     const auto count = placed.extent[0] * placed.extent[1];
     const auto owners = plan.scratch(scheduling::buffer(std::uint64_t{width} * height * sizeof(std::uint32_t), true));
     plan.update({.function = "imaging_stipple_claim", .grid = {placed.extent[0], placed.extent[1], 1U}, .cut = scheduling_axis_flags_all}, owners, {.resources = {sites, darkness}});

@@ -584,7 +584,7 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
     const auto region = region_of(lighting.region, request.width, request.height);
     const auto [across, down] = region_extent(region);
     const auto halvings = static_cast<std::uint32_t>(std::bit_width((std::max(across, down) - 1U) / std::uint32_t{imaging_light_longest_side}));
-    const auto [width, height, _] = level_of(plane(scheduling_format_any, across, down), halvings).extent;
+    const auto& [width, height, _] = level_of(plane(scheduling_format_any, across, down), halvings).extent;
     const bool kept = halvings == 0U && across == request.width && down == request.height;
     const auto share = [](auto pixels, std::uint32_t side) static { return static_cast<float>(pixels) / static_cast<float>(side); };
     const std::array part{share(region.left, request.width), share(region.top, request.height), share(across, request.width), share(down, request.height)};

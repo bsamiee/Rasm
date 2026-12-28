@@ -32,7 +32,7 @@ constexpr auto score_table(const scheduling_resource& scores) -> scheduling_reso
 
 inline auto scored(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& scores, const scheduling_resource& table) -> Scored_picture {
     constexpr auto most = 1U << 20U;
-    const auto [width, height, _] = scores.extent;
+    const auto& [width, height, _] = scores.extent;
     auto levels = std::views::iota(0U) | std::views::transform([&](std::uint32_t halvings) { return level_of(scores, halvings); });
     const auto sampled = *std::ranges::find_if(levels, [](const scheduling_resource& level) static { return std::uint64_t{level.extent[0]} * level.extent[1] <= most; });
     const std::array samples{sampled.extent[0], sampled.extent[1]};

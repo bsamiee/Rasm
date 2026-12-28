@@ -46,7 +46,7 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
 
     const auto image = [&](scheduling_format format, std::uint32_t level) { return plane(format, std::max(request.width >> level, 1U), std::max(request.height >> level, 1U)); };
     const auto over = [&](std::uint32_t level) {
-        const auto [width, height, _] = image(scheduling_format_any, level).extent;
+        const auto& [width, height, _] = image(scheduling_format_any, level).extent;
         const auto [across, down] = std::array{static_cast<float>(request.width) / static_cast<float>(width), static_cast<float>(request.height) / static_cast<float>(height)};
         return imaging_relief_domain{.texel_size = {asked.domain.texel_size.x * across, asked.domain.texel_size.y * down}, .across = asked.domain.across, .down = asked.domain.down};
     };
@@ -76,7 +76,7 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
     };
 
     const auto pass = [&](const char* function, std::uint32_t level, std::uint32_t count, std::span<const Resource> written, std::span<const Resource> read, const Crossing& crossing) {
-        const auto [width, height, _] = image(scheduling_format_any, level).extent;
+        const auto& [width, height, _] = image(scheduling_format_any, level).extent;
         const auto planes = std::views::concat(written, read, maps, std::views::single(charts)) | std::ranges::to<std::vector>();
         std::vector arguments{storage(3U, crossing.pasts), storage(4U, rows), storage(5U, crossing.arrived, crossing.access)};
         std::ranges::transform(std::views::indices(static_cast<std::uint32_t>(planes.size())), std::back_inserter(arguments), [&](std::uint32_t slot) {
@@ -111,7 +111,7 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
         const std::array turns{ground(), ground()};
         const std::array around{made(scheduling_format_rgba16_float), made(scheduling_format_rgba16_float), made(scheduling_format_rg16_float, windy)};
         const auto shares = made(scheduling_format_rgba16_float);
-        const auto [width, height, _] = image(scheduling_format_any, level).extent;
+        const auto& [width, height, _] = image(scheduling_format_any, level).extent;
         const auto each_texel = [&](std::size_t bytes, bool zeroed) { return rows != Resource::none ? plan.scratch(buffer(std::uint64_t{width} * height * bytes, zeroed)) : Resource::none; };
         const auto arrived = each_texel(sizeof(imaging_relief_crossing), false);
         const auto nearness = each_texel(sizeof(std::uint32_t), true);

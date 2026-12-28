@@ -38,7 +38,7 @@ using scheduling::within;
 auto reaches(const imaging_extremum_line& line) -> bool { return std::abs(line.radius) > 0.0F; }
 
 auto swept(Plan& plan, Resource picture, const scheduling_resource& content, const std::vector<imaging_extremum_line>& lines, const scheduling_resource& output) -> Resource {
-    const auto [width, height, _] = content.extent;
+    const auto& [width, height, _] = content.extent;
     auto runs = content;
     runs.kind = scheduling_resource_kind_planes;
     runs.extent[2] = 2U;

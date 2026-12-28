@@ -233,7 +233,7 @@ auto checked(const vector_paint& paint, const Drawing_rows& rows) -> std::expect
 
 auto checked(const vector_node& node, const Drawing_rows& rows) -> std::expected<void, scheduling_refusal> {
     const std::array counts{rows.shapes.size(), rows.groups.size(), rows.instances.size()};
-    const auto [across, down, origin] = node.transform.rows;
+    const auto& [across, down, origin] = node.transform.rows;
     return within("nodes.kind", node.kind, vector_node_kind_shape, vector_node_kind_instances).and_then([&] {
         return every(below("nodes.item", node.item, counts[node.kind]),
             within("nodes.count", node.count, 0.0, node.kind == vector_node_kind_shape ? 0.0 : static_cast<double>(rows.nodes.size())),

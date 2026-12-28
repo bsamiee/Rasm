@@ -44,7 +44,7 @@ using scheduling::within_limits;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto shorter_side(const Plan& plan, const imaging_foreground& settings) -> float {
-    const auto [width, height, _] = plan.picture(scheduling_format_any).extent;
+    const auto& [width, height, _] = plan.picture(scheduling_format_any).extent;
     return static_cast<float>(settings.whole.x > 0U && settings.whole.y > 0U ? std::min(settings.whole.x, settings.whole.y) : std::min(width, height));
 }
 
