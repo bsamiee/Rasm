@@ -10,10 +10,10 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import numpy
 import PyOpenColorIO
-from rasm.image_data.color.views import EmulationMode, view_members
 
 from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
 from rasm.datablocks.rna.values import Value
+from rasm.image_data.color.views import EmulationMode, view_members
 from rasm.nodes.expressions.choices import equal, where
 from rasm.nodes.expressions.placement import group_input, place_group
 from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, Scalar, Term, vector, xyz
@@ -23,7 +23,7 @@ from rasm.nodes.graphs.topology import Members, NodeGroup
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
-from rasm.rasters.color.processors import GRAY, lin_to_log, luma, processor
+from rasm.rasters.color.processors import lin_to_log, luma, processor
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -249,12 +249,9 @@ def matrix_values(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Tran
     return processor(config, transform_op).bind(reduced)
 
 
-def matrixed(color: Expr, rows: tuple[Expr, Expr, Expr], offset: Expr) -> Expr:
+def matrixed(color: Term, rows: tuple[Term, Term, Term], offset: Term = (0.0, 0.0, 0.0)) -> Expr:
     """Applies RGB matrix rows and their offset, the `MATRIX` inputs, to straight RGB."""
-    cells = {
-        (row, column): value for row, (held, axis) in enumerate(zip(rows, AXES), 1) for column, value in (*((column, held[component]) for column, component in enumerate(AXES, 1)), (4, offset[axis]))
-    }
-    return transformed(color, matrix(cells))
+    return vector("ADD", xyz(*(vector("DOT_PRODUCT", color, row) for row in rows)), offset)
 
 
 def spanned(points: tuple[Expr, ...], white: Term) -> Expr:
@@ -276,29 +273,13 @@ def color_balance(image: Term, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *,
     return Expr(kind=bpy.types.CompositorNodeColorBalance, inputs=tuple(merged.items()), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
-def cdl(color: Expr, slope: Expr, offset: Expr, power: Expr, saturation: Scalar) -> Expr:
+def cdl(color: Expr, slope: Term, offset: Term, power: Term, saturation: Term) -> Expr:
     """ASC CDL in OCIO's `CDL_NO_CLAMP` style, negative slopes passing power unchanged, saturation about OCIO's CDL luma."""
     sloped = vector("MULTIPLY_ADD", color, slope, offset)
     return saturated(vector("POWER", vector("MAXIMUM", sloped, (0.0, 0.0, 0.0)), power) + vector("MINIMUM", sloped, (0.0, 0.0, 0.0)), saturation)
 
 
-def primary(
-    color: Expr,
-    *,
-    offset: Expr | tuple[float, float, float] = (0.0, 0.0, 0.0),
-    exposure: Expr | tuple[float, float, float] = (0.0, 0.0, 0.0),
-    contrast: Expr | tuple[float, float, float] = (1.0, 1.0, 1.0),
-    pivot: Option[Scalar] = NOTHING,
-    saturation: Scalar = 1.0,
-) -> Expr:
-    """`GradingPrimaryTransform` in `GRADING_LIN` style: offset, exposure in stops, signed power contrast about `GRAY * 2^pivot`, and saturation."""
-    exposed = vector("MULTIPLY", vector("ADD", color, offset), vector("POWER", (2.0, 2.0, 2.0), exposure))
-    center = math("MULTIPLY", GRAY, math("POWER", 2.0, pivot.default_with(lambda: PyOpenColorIO.GradingPrimary(PyOpenColorIO.GRADING_LIN).pivot)))
-    contrasted = vector("MULTIPLY", vector("SIGN", exposed), vector("SCALE", vector("POWER", vector("DIVIDE", vector("ABSOLUTE", exposed), xyz(center, center, center)), contrast), center))
-    return saturated(contrasted, saturation)
-
-
-def saturated(color: Expr, saturation: Scalar) -> Expr:
+def saturated(color: Expr, saturation: Term) -> Expr:
     """Scales RGB away from OCIO's CDL luma by a saturation."""
     level = vector("DOT_PRODUCT", color, SATURATION_LUMA)
     return vector("MULTIPLY_ADD", color - level, saturation, level)
@@ -307,20 +288,20 @@ def saturated(color: Expr, saturation: Scalar) -> Expr:
 # --- [GAMUT]
 
 
-def gamut_compression(color: Expr, *, limits: tuple[Expr | float, Expr | float, Expr | float], thresholds: tuple[Expr | float, Expr | float, Expr | float], power: Expr | float) -> Expr:
+def gamut_compression(color: Expr, *, limits: tuple[Term, Term, Term], thresholds: tuple[Term, Term, Term], power: Term) -> Expr:
     """`FixedFunctionTransform` `FIXED_FUNCTION_ACES_GAMUT_COMP_13` with bounded powers and a defined zero-achromatic case."""
     channels = (color["Red"], color["Green"], color["Blue"])
     achromatic = math("MAXIMUM", math("MAXIMUM", channels[0], channels[1]), channels[2])
-    sign, inverse = math("SIGN", achromatic), 1.0 / power
+    sign, inverse = math("SIGN", achromatic), math("DIVIDE", 1.0, power)
 
-    def channel(value: Expr, bound: Expr | float, floor: Expr | float) -> Expr:
-        headroom = 1.0 - floor
-        scale = headroom / (1.0 - (headroom / (bound - floor)) ** power) ** inverse
+    def channel(value: Expr, bound: Term, floor: Term) -> Expr:
+        headroom = math("SUBTRACT", 1.0, floor)
+        scale = headroom / (1.0 - (headroom / math("SUBTRACT", bound, floor)) ** power) ** inverse
         distance = sign - value / abs(achromatic)
         excess = math("MAXIMUM", distance - floor, 0.0)
         lower = math("MINIMUM", excess, scale)
         pulled = math("MINIMUM", distance, floor) + lower / (1.0 + (lower / math("MAXIMUM", excess, scale)) ** power) ** inverse
-        return where(floor < distance, achromatic * (1.0 - sign * pulled), where(abs(sign), value, 0.0))
+        return where(distance > floor, achromatic * (1.0 - sign * pulled), where(abs(sign), value, 0.0))
 
     return rgba(*map(channel, channels, limits, thresholds))
 
@@ -417,7 +398,6 @@ __all__ = [
     "nonnegative",
     "pointwise_color",
     "preserved",
-    "primary",
     "space_item",
     "spanned",
     "st2084",

@@ -10,7 +10,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import EXPOSURE
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.entries import Enabled
@@ -31,6 +30,7 @@ from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.analysis.metering import Samples
+from rasm.rasters.color.processors import Stops
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -42,8 +42,6 @@ from rasm.render.view_layers.passes import PassRequest
 LATER: Final = Socket(key="later_gain", kind=bpy.types.NodeSocketFloat, description="Product of later render-enabled exposure gains mixed by opacity", hide_in_modifier=True, default_value=1.0)
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-type Stops = Annotated[float, msgspec.Meta(ge=EXPOSURE.hard_min, le=EXPOSURE.hard_max)]
 
 
 class Exposure(CompositorRecord, frozen=True, kw_only=True):
@@ -180,4 +178,4 @@ levels: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LATER", "Exposure", "Flicker", "Levels", "Stops", "auto_levels", "exposed", "exposure", "flicker", "gain", "later", "levels"]
+__all__ = ["LATER", "Exposure", "Flicker", "Levels", "auto_levels", "exposed", "exposure", "flicker", "gain", "later", "levels"]

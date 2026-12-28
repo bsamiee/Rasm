@@ -6,6 +6,7 @@ from typing import Final
 
 from expression import Error, Ok
 
+from rasm.compositing.color import grading
 from rasm.compositing.effects.inputs import path_key, snapshot
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.presets import Valued
@@ -17,10 +18,12 @@ from rasm.datablocks.rna.values import Value
 from ..effects.finish.halftone import Halftone, Mono
 from ..effects.finish.outline import Contrast, CreaseAngle, InnerLines, OuterLines, Outline, Paper
 from ..effects.formation.film import FilmStock, STOCKS
-from ..effects.grade.colorimetry import TEMPERATURE, white_balance
 from ..effects.grade.exposure import Exposure
 from ..effects.grade.grain import FILM, grain, GRANULARITY
-from ..effects.grade.primary import GAIN, OFFSET, primary, S_CONTRAST, saturation, SCALE, SLOPE, VIBRANCE, zones
+from ..effects.grade.primary import PrimaryGrade
+from ..effects.grade.saturation import Saturation
+from ..effects.grade.tonal_zones import TonalZones
+from ..effects.grade.white_balance import White, WhiteBalance
 from ..effects.operations.filters import Highlights
 from ..effects.optics.glare import Bloom, bloom
 from ..effects.optics.halation import Halation, halation
@@ -30,8 +33,6 @@ from ..effects.optics.lens import Falloff, Shaped, Vignette, vignette
 
 MIX: Final = path_key(BLEND, OPACITY)
 GRAIN_AMOUNT: Final = path_key(FILM, GRANULARITY)
-GAIN_COLOR: Final = GAIN.socket("color").key
-OFFSET_MASTER: Final = OFFSET.socket("master").key
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -53,6 +54,16 @@ def film(name: str) -> FilmStock:
             raise LookupError(name, faults)
 
 
+def balanced(temperature: float) -> WhiteBalance:
+    """White balance for a light of a color temperature."""
+    return WhiteBalance(source=White(temperature=temperature))
+
+
+def graded(contrast: float, *, offset: float = 0.0, gain: tuple[float, float, float] = (1.0, 1.0, 1.0)) -> PrimaryGrade:
+    """Primary grade of scene light."""
+    return PrimaryGrade(linear=grading.Linear(offset=grading.Shift(master=offset), gain=grading.Gain(color=gain), contrast=grading.Contrast(master=contrast)))
+
+
 def shaded_corners(*, mix: float, size: tuple[float, float], feather: float, amount: float, highlights: float) -> Mapping[str, Value]:
     """Values of an oval vignette."""
     return {MIX: mix, **vignette.values(Vignette(amount=amount, falloff=Falloff.SHAPED, highlights=highlights, shaped=Shaped(size=size, feather=feather)))}
@@ -63,41 +74,35 @@ def shaded_corners(*, mix: float, size: tuple[float, float], feather: float, amo
 looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
     name: authored_look(name, *effects)
     for name, effects in {
-        "Daylight": (Exposure(stops=0.35), (white_balance, {TEMPERATURE.key: 5600.0}), (primary, {SLOPE.key: 1.04}), (saturation, {SCALE.key: 0.98, VIBRANCE.key: 0.08})),
-        "Overcast": (
-            (bloom, {MIX: 0.45, **bloom.values(Bloom(scatter=0.045, size=0.26))}),
-            Exposure(stops=0.45),
-            (white_balance, {TEMPERATURE.key: 6200.0}),
-            (primary, {SLOPE.key: 0.92, OFFSET_MASTER: 0.008}),
-            (saturation, {SCALE.key: 0.84}),
-        ),
+        "Daylight": (Exposure(stops=0.35), balanced(5600.0), graded(1.04), Saturation(saturation=0.98, vibrance=0.08)),
+        "Overcast": ((bloom, {MIX: 0.45, **bloom.values(Bloom(scatter=0.045, size=0.26))}), Exposure(stops=0.45), balanced(6200.0), graded(0.92, offset=0.008), Saturation(saturation=0.84)),
         "Dusk": (
             (bloom, {MIX: 0.65, **bloom.values(Bloom(scatter=0.06, size=0.3))}),
             (vignette, shaded_corners(mix=0.85, size=(0.44, 0.44), feather=0.36, amount=0.58, highlights=0.72)),
             Exposure(stops=0.25),
             (grain, {GRAIN_AMOUNT: 0.035, MIX: 0.45}),
-            (white_balance, {TEMPERATURE.key: 7400.0}),
-            (primary, {SLOPE.key: 1.08, GAIN_COLOR: (1.04, 0.98, 0.91, 1.0)}),
-            (saturation, {SCALE.key: 1.06}),
+            balanced(7400.0),
+            graded(1.08, gain=(1.04, 0.98, 0.91)),
+            Saturation(saturation=1.06),
         ),
         "Night": (
             (bloom, {MIX: 0.72, **bloom.values(Bloom(scatter=0.08, size=0.34))}),
             (vignette, shaded_corners(mix=0.75, size=(0.46, 0.46), feather=0.38, amount=0.45, highlights=0.8)),
             Exposure(stops=-0.65),
             (grain, {GRAIN_AMOUNT: 0.05, MIX: 0.5}),
-            (white_balance, {TEMPERATURE.key: 4400.0}),
-            (primary, {SLOPE.key: 1.18, OFFSET_MASTER: -0.008, GAIN_COLOR: (0.9, 0.96, 1.06, 1.0)}),
-            (saturation, {SCALE.key: 0.92}),
+            balanced(4400.0),
+            graded(1.18, offset=-0.008, gain=(0.9, 0.96, 1.06)),
+            Saturation(saturation=0.92),
         ),
         "Film 500T": (
             (bloom, {MIX: 0.5, **bloom.values(Bloom(scatter=0.045, size=0.16))}),
             (halation, {MIX: 0.7, **halation.values(Halation(radius=0.224, color=(1.0, 0.14, 0.02, 1.0), highlights=Highlights(threshold=1.5, smoothness=0.8)))}),
             Exposure(stops=0.35),
             (grain, {GRAIN_AMOUNT: 0.06, MIX: 0.85}),
-            (white_balance, {TEMPERATURE.key: 5900.0}),
+            balanced(5900.0),
             film("Film"),
         ),
-        "Monochrome": ((grain, {GRAIN_AMOUNT: 0.03, MIX: 0.35}), (zones, {S_CONTRAST.key: 1.12}), (primary, {SLOPE.key: 1.14}), (saturation, {SCALE.key: 0.0})),
+        "Monochrome": ((grain, {GRAIN_AMOUNT: 0.03, MIX: 0.35}), TonalZones(contrast=1.12), graded(1.14), Saturation(saturation=0.0)),
         "Cyanotype": (
             Exposure(stops=0.25),
             Outline(
@@ -106,37 +111,16 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
                 paper=Paper(use=True, color=(0.015, 0.065, 0.19, 1.0), underlay=0.32, softening=0.012),
             ),
         ),
-        "Newsprint": (
-            Exposure(stops=0.15),
-            (primary, {SLOPE.key: 1.12}),
-            Halftone(ruling=65.0, print_width=33.0, paper=(0.91, 0.86, 0.76, 1.0), ink_lift=0.14, mono=Mono(color=(0.08, 0.075, 0.07, 1.0))),
-        ),
-        "High Key": (
-            (bloom, {MIX: 0.4, **bloom.values(Bloom(scatter=0.04, size=0.22))}),
-            Exposure(stops=0.85),
-            (white_balance, {TEMPERATURE.key: 5800.0}),
-            (primary, {SLOPE.key: 0.88, OFFSET_MASTER: 0.015}),
-            (saturation, {SCALE.key: 0.82}),
-        ),
-        "Archival Print": (
-            (grain, {GRAIN_AMOUNT: 0.035, MIX: 0.4}),
-            (primary, {SLOPE.key: 0.96, OFFSET_MASTER: 0.012, GAIN_COLOR: (1.02, 1.0, 0.96, 1.0)}),
-            (saturation, {SCALE.key: 0.86}),
-            film("Film Nostalgia"),
-        ),
+        "Newsprint": (Exposure(stops=0.15), graded(1.12), Halftone(ruling=65.0, print_width=33.0, paper=(0.91, 0.86, 0.76, 1.0), ink_lift=0.14, mono=Mono(color=(0.08, 0.075, 0.07, 1.0)))),
+        "High Key": ((bloom, {MIX: 0.4, **bloom.values(Bloom(scatter=0.04, size=0.22))}), Exposure(stops=0.85), balanced(5800.0), graded(0.88, offset=0.015), Saturation(saturation=0.82)),
+        "Archival Print": ((grain, {GRAIN_AMOUNT: 0.035, MIX: 0.4}), graded(0.96, offset=0.012, gain=(1.02, 1.0, 0.96)), Saturation(saturation=0.86), film("Film Nostalgia")),
         "Warm Plaster": (
             (bloom, {MIX: 0.35, **bloom.values(Bloom(scatter=0.035, size=0.2))}),
             Exposure(stops=0.3),
-            (white_balance, {TEMPERATURE.key: 7100.0}),
-            (primary, {SLOPE.key: 0.95, GAIN_COLOR: (1.04, 1.0, 0.94, 1.0)}),
-            (saturation, {SCALE.key: 0.88, VIBRANCE.key: 0.06}),
+            balanced(7100.0),
+            graded(0.95, gain=(1.04, 1.0, 0.94)),
+            Saturation(saturation=0.88, vibrance=0.06),
         ),
-        "Cool Steel": (
-            Exposure(stops=0.1),
-            (white_balance, {TEMPERATURE.key: 4900.0}),
-            (zones, {S_CONTRAST.key: 1.1}),
-            (primary, {SLOPE.key: 1.15, GAIN_COLOR: (0.94, 0.98, 1.04, 1.0)}),
-            (saturation, {SCALE.key: 0.82}),
-        ),
+        "Cool Steel": (Exposure(stops=0.1), balanced(4900.0), TonalZones(contrast=1.1), graded(1.15, gain=(0.94, 0.98, 1.04)), Saturation(saturation=0.82)),
     }.items()
 })

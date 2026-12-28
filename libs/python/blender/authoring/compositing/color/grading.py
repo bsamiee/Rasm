@@ -1,56 +1,185 @@
-"""OCIO grading tone transforms in Blender node expressions."""
+"""Primary and tonal grades of OpenColorIO as compositor nodes, and the controls they take."""
 
 from functools import reduce
 from itertools import accumulate, starmap
+from typing import Annotated, ClassVar
 
 import bpy
 from expression import Some
 import msgspec
 import PyOpenColorIO
 
-from rasm.compositing.color.transforms import logarithmic
+from rasm.compositing.color.transforms import logarithmic, saturated
 from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import Expr, math, rgba, vector
+from rasm.nodes.expressions.terms import Expr, Input, math, rgba, Term, vector, xyz
 from rasm.nodes.graphs.groups import grouped
+from rasm.rasters.color.processors import GRAY, Stops
 from rasm.records.faults import Outcome
+from rasm.records.fields import NonNegative
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type Triple = tuple[float, float, float]
 
-class Zone(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """One `GradingRGBMSW` zone of `GradingToneTransform` as node terms: channel adjustments, master adjustment, start, and width in stops."""
+# --- [AMOUNTS]
 
-    rgb: tuple[Expr, Expr, Expr]
-    master: Expr
-    start: Expr
-    width: Expr
+
+class Amount(msgspec.Struct, frozen=True, kw_only=True):
+    """Amount of an adjustment, a color setting it apart per channel."""
+
+    color: Annotated[Input[Triple], msgspec.Meta(description="Amount per channel, even at white", extra={"color": True})] = (1.0, 1.0, 1.0)
+
+
+class Shift(Amount, frozen=True, kw_only=True):
+    """Value added to each channel."""
+
+    master: Annotated[Input[float], msgspec.Meta(description="Value added to every channel", extra={"usual": (-0.1, 0.1)})] = 0.0
+
+    @property
+    def rgb(self) -> Expr:
+        """Value added per channel, the color counting by its distance from white."""
+        return vector("ADD", vector("SUBTRACT", self.color, (1.0, 1.0, 1.0)), self.master)
+
+
+class Strength(Amount, frozen=True, kw_only=True):
+    """Strength of each channel."""
+
+    master: Annotated[Input[float], msgspec.Meta(ge=0.01, description="Strength of every channel, unchanged at 1", extra={"usual": (0.5, 1.5)})] = 1.0
+
+    @property
+    def rgb(self) -> Expr:
+        """Strength per channel."""
+        return vector("SCALE", self.color, self.master)
+
+
+class Gain(Amount, frozen=True, kw_only=True):
+    """Light of each channel."""
+
+    stops: Annotated[Input[Stops], msgspec.Meta(description="Light of every channel in stops", extra={"usual": (-2.0, 2.0)})] = 0.0
+
+    @property
+    def rgb(self) -> Expr:
+        """Factor per channel."""
+        return vector("SCALE", self.color, math("POWER", 2.0, self.stops))
+
+
+class Contrast(Strength, frozen=True, kw_only=True):
+    """Contrast about a tone that stays in place."""
+
+    pivot: Annotated[Input[float], msgspec.Meta(description="Tone that stays in place, from middle gray in stops of light or in log values", extra={"usual": (-2.0, 2.0)})] = 0.0
+
+
+# --- [PRIMARIES]
+
+
+class Linear(msgspec.Struct, frozen=True, kw_only=True):
+    """Offset, gain and contrast of scene light."""
+
+    offset: Shift = Shift()
+    gain: Gain = Gain()
+    contrast: Contrast = Contrast()
+    saturation: Annotated[Input[NonNegative], msgspec.Meta(description="Color intensity, gray at 0", extra={"usual": (0.0, 2.0)})] = 1.0
+
+    def __call__(self, light: Expr, /) -> Expr:
+        """`GradingPrimaryTransform` in `GRADING_LIN` style."""
+        lit = vector("MULTIPLY", vector("ADD", light, self.offset.rgb), self.gain.rgb)
+        center = math("MULTIPLY", math("POWER", 2.0, self.contrast.pivot), GRAY)
+        turned = vector("SCALE", vector("POWER", vector("DIVIDE", vector("ABSOLUTE", lit), xyz(center, center, center)), self.contrast.rgb), center)
+        return saturated(vector("MULTIPLY", vector("SIGN", lit), turned), self.saturation)
+
+
+class Log(msgspec.Struct, frozen=True, kw_only=True):
+    """Brightness, contrast and gamma of log values."""
+
+    brightness: Shift = Shift()
+    contrast: Contrast = Contrast()
+    gamma: Strength = Strength()
+    black: Annotated[Input[float], msgspec.Meta(description="Log value gamma leaves in place at the dark end")] = 0.0
+    white: Annotated[Input[float], msgspec.Meta(description="Log value gamma leaves in place at the bright end")] = 1.0
+    saturation: Annotated[Input[NonNegative], msgspec.Meta(description="Color intensity, gray at 0", extra={"usual": (0.0, 2.0)})] = 1.0
+
+    def __call__(self, values: Expr, gray: float, /) -> Expr:
+        """`GradingPrimaryTransform` in `GRADING_LOG` style, contrast turning about middle gray's own log value and brightness given in log values."""
+        pivot = math("ADD", self.contrast.pivot, gray)
+        turned = vector("MULTIPLY_ADD", vector("ADD", values, self.brightness.rgb) - pivot, self.contrast.rgb, pivot)
+        return saturated(bent(turned, self.gamma.rgb, self.black, self.white), self.saturation)
+
+
+class LiftGammaGain(msgspec.Struct, frozen=True, kw_only=True):
+    """Lift for the shadows, gamma for the midtones and gain for the highlights of display or log values."""
+
+    lift: Shift = Shift()
+    gamma: Strength = Strength()
+    gain: Strength = Strength()
+    offset: Shift = Shift()
+    black: Annotated[Input[float], msgspec.Meta(description="Value gain and gamma leave in place")] = 0.0
+    white: Annotated[Input[float], msgspec.Meta(description="Value lift and gamma leave in place")] = 1.0
+    saturation: Annotated[Input[NonNegative], msgspec.Meta(description="Color intensity, gray at 0", extra={"usual": (0.0, 2.0)})] = 1.0
+
+    def __call__(self, values: Expr, /) -> Expr:
+        """`GradingPrimaryTransform` in `GRADING_VIDEO` style."""
+        raised = vector("SUBTRACT", self.lift.rgb, self.black)
+        slope = math("SUBTRACT", self.white, self.black) / vector("ADD", vector("DIVIDE", self.white, self.gain.rgb), raised)
+        lined = vector("MULTIPLY_ADD", vector("ADD", values, self.offset.rgb) + raised, slope, self.black)
+        return saturated(bent(lined, self.gamma.rgb, self.black, self.white), self.saturation)
+
+
+# --- [ZONES]
+
+
+class Zone(msgspec.Struct, frozen=True, kw_only=True):
+    """Tonal range with an adjustment of its own, placed in stops from middle gray."""
+
+    reach: ClassVar[float] = 0.9
+    color: Annotated[Input[Triple], msgspec.Meta(description="Brightness per channel, unchanged at white, darkest at black and brightest at twice white", extra={"color": True})] = (1.0, 1.0, 1.0)
+    master: Annotated[Input[float], msgspec.Meta(ge=0.1, le=1.9, description="Brightness of the range, unchanged at 1")] = 1.0
+    start: Annotated[Input[Stops], msgspec.Meta(description="Stops from middle gray where the range starts, or the center of the midtones")]
+    width: Annotated[Input[float], msgspec.Meta(ge=0.01, description="Stops the range spans")]
+
+    @property
+    def adjustments(self) -> tuple[Expr, Expr, Expr]:
+        """Adjustment of each channel."""
+        tint = vector("MULTIPLY_ADD", self.color, (self.reach,) * 3, (1.0 - self.reach,) * 3)
+        return tint["X"], tint["Y"], tint["Z"]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def tone(color: Expr, *, blacks: Zone, shadows: Zone, midtones: Zone, highlights: Zone, whites: Zone, contrast: Expr) -> Outcome[Expr]:
+def bent(values: Expr, gamma: Expr, black: Term, white: Term, /) -> Expr:
+    """Raises values to one over gamma between a black and a white that stay in place, mirrored below black."""
+    span = math("SUBTRACT", white, black)
+    share = vector("DIVIDE", vector("SUBTRACT", values, black), span)
+    return vector("MULTIPLY_ADD", vector("MULTIPLY", vector("SIGN", share), vector("POWER", vector("ABSOLUTE", share), 1.0 / gamma)), span, black)
+
+
+def tone(color: Expr, *, blacks: Zone, shadows: Zone, midtones: Zone, highlights: Zone, whites: Zone, contrast: Term) -> Outcome[Expr]:
     """`GradingToneTransform` in `GRADING_LIN` style on OCIO's log stop axis: zone chain per channel with master placement, then S-contrast."""
-    whites_start, whites_end = (tone_highlights(edge, highlights.master, highlights.start, highlights.width) for edge in (whites.start, whites.start + whites.width))
-    blacks_start, blacks_end = (tone_shadows(edge, shadows.master, shadows.start, shadows.width) for edge in (blacks.start, blacks.start - blacks.width))
-    placed_zones = (
-        (midtones, tone_midtones, midtones.start, midtones.width),
-        (highlights, tone_highlights, highlights.start, highlights.width),
-        (whites, tone_whites, whites_start, whites_end - whites_start),
-        (shadows, tone_shadows, shadows.start, shadows.width),
-        (blacks, tone_blacks, blacks_start, blacks_start - blacks_end),
+    zones = tuple((zone.master, zone.adjustments) for zone in (midtones, highlights, whites, shadows, blacks))
+    whites_start, whites_end = (tone_highlights(edge, highlights.master, highlights.start, highlights.width) for edge in (whites.start, math("ADD", whites.start, whites.width)))
+    blacks_start, blacks_end = (tone_shadows(edge, shadows.master, shadows.start, shadows.width) for edge in (blacks.start, math("SUBTRACT", blacks.start, blacks.width)))
+    curves = (
+        (tone_midtones, midtones.start, midtones.width),
+        (tone_highlights, highlights.start, highlights.width),
+        (tone_whites, whites_start, whites_end - whites_start),
+        (tone_shadows, shadows.start, shadows.width),
+        (tone_blacks, blacks_start, blacks_start - blacks_end),
     )
-    offsets = (*(deviation - 1.0 for zone in (blacks, shadows, midtones, highlights, whites) for deviation in (zone.master, *zone.rgb)), contrast - 1.0)
-    total = reduce(lambda held, offset: math("MULTIPLY_ADD", offset, offset, held), offsets[1:], offsets[0] * offsets[0])
+    offsets = (math("SUBTRACT", amount, 1.0) for amount in (*(amount for master, channels in zones for amount in (master, *channels)), contrast))
+    total = reduce(lambda held, offset: math("MULTIPLY_ADD", offset, offset, held), offsets, 0.0)
 
     def graded(index: int, value: Expr) -> Expr:
-        steps = ((group, adjustment, low, extent) for zone, group, low, extent in placed_zones for adjustment in (zone.rgb[index], zone.master))
+        steps = ((curve, amount, low, extent) for (master, channels), (curve, low, extent) in zip(zones, curves, strict=True) for amount in (channels[index], master))
         return tone_contrast(reduce(lambda held, step: step[0](held, *step[1:]), steps, value), contrast)
 
     def returned(entering: Expr) -> Outcome[Expr]:
         return logarithmic(PyOpenColorIO.TRANSFORM_DIR_INVERSE, rgba(*starmap(graded, enumerate((entering["Red"], entering["Green"], entering["Blue"])))))
 
-    return logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, color).bind(returned).map(lambda linear: switched(total > 0.0, linear, vector("MINIMUM", linear, (65504.0, 65504.0, 65504.0))))
+    return (
+        logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, color)
+        .bind(returned)
+        .map(lambda linear: switched(math("GREATER_THAN", total, 0.0), linear, vector("MINIMUM", linear, (65504.0, 65504.0, 65504.0))))
+    )
 
 
 @grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_segment"))
@@ -174,4 +303,4 @@ def tone_contrast_end(value: Expr, gain: Expr, limit: Expr | float) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Zone", "tone"]
+__all__ = ["Amount", "Contrast", "Gain", "LiftGammaGain", "Linear", "Log", "Shift", "Strength", "Zone", "tone"]

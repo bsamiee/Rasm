@@ -42,7 +42,7 @@ from rasm.render.paths.templates import ScenePaths
 from .catalog import CATEGORY, effect_chain
 from .color.looks import film_controls
 from .effects.finish.instruments import Difference, difference
-from .effects.grade.primary import tone_deck
+from .quick_grade import quick_grade
 from .render import queue
 from .render.export import copied, layered, slots, still, tiff_layers
 from .review.comparison import STRIP
@@ -224,7 +224,7 @@ panels: Final = (
     scopes.panel.placed(ON_PICTURE),
     panel(
         Section(
-            key="grade", opened=True, rows=(tone_deck, effect_chain.stack_editor.look, Collapsible(key=Some("film_stocks"), title=Some("Film Stocks"), default_closed=True, rows=(film_controls,)))
+            key="grade", opened=True, rows=(quick_grade, effect_chain.stack_editor.look, Collapsible(key=Some("film_stocks"), title=Some("Film Stocks"), default_closed=True, rows=(film_controls,)))
         ),
         VIEW,
         IMAGE,

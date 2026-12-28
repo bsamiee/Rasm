@@ -35,10 +35,8 @@ from rasm.nodes.trees.ownership import OwnedNodes
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import converted, lin_to_log, luma
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.fields import Identifier
-
-from .colorimetry import unread
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -325,6 +323,11 @@ def revised(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneComposit
 
     effect = option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, addon.manifest.id)).bind(selected).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="curve grade"))
     return effect.bind(lambda held: held.revised(addon, scene, entry, change))
+
+
+def unread(entry: bpy.types.SceneCompositorEffect) -> Faults:
+    """Fault of an area that adds nothing to an entry's curves."""
+    return Fault.of(Reason.ABSENT, f"Picked area of {entry.name}", member="value its curves lack")
 
 
 def curve_knot(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:

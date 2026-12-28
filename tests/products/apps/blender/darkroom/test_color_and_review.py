@@ -10,7 +10,6 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
-from rasm.image_data.color.views import viewed
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
@@ -28,6 +27,7 @@ from rasm.datablocks.operators import call_operator
 from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.theme import Metrics
+from rasm.image_data.color.views import viewed
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.color.colorimetry import Rgb
@@ -189,13 +189,11 @@ def test_tone_response_derives_log_window_renders_curve_and_handles_raw_config(
 # --- [REVIEW]
 
 
-def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_through_compositor(
+def test_chart_calibration_recovers_known_color_matrix_and_restores_patches_through_compositor(
     extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
-    """Fitting a ColorChecker transformed by a known 3x3 matrix recovers its exact inverse, and writing it into `Primaries` restores reference patches in the compositor."""
-    inputs = extension.module(entered.__module__)
-
-    colorimetry_mod = extension.module("effects.grade.colorimetry")
+    """Fitting a ColorChecker transformed by a known 3x3 matrix recovers its exact inverse, and writing it into `ChannelMixer` restores reference patches in the compositor."""
+    mixer = extension.module("effects.grade.channel_mixer")
     chart = PublishedChart.COLORCHECKER_CLASSIC
     reference = numpy.asarray(settled(chart.values(ocio_config)), dtype=numpy.float64)
 
@@ -203,14 +201,7 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_th
     measured = (reference @ skew.T).astype(numpy.float64)
     fit = settled(Calibration.fit(msgspec.convert(numpy.stack((measured, reference), axis=1).tolist(), tuple[tuple[Rgb, Rgb], ...])))
 
-    entry = place_effect(
-        camera_scene,
-        colorimetry_mod.primaries,
-        values={
-            inputs.path_key(colorimetry_mod.REMAP): colorimetry_mod.MIXER.item.name,
-            **{inputs.path_key(socket): tuple(map(float, row)) for socket, row in zip(colorimetry_mod.MIXER.inputs, fit.color_matrix)},
-        },
-    )
+    entry = place_effect(camera_scene, mixer.channel_mixer, values={channel: tuple(map(float, row)) for channel, row in zip(("red", "green", "blue"), fit.color_matrix, strict=True)})
     patch_plane = numpy.concatenate((measured.reshape(4, 6, 3), numpy.ones((4, 6, 1))), axis=-1).astype(numpy.float32)
     corrected = sampler((entry,), patch_plane)
     assert_pixels_close(corrected[..., :3], reference.reshape(4, 6, 3).astype(numpy.float32), rtol=0.0, atol=2e-3, label="calibration-primaries")

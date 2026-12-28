@@ -4,7 +4,6 @@ from collections.abc import Callable
 
 import bpy
 from colour.models import eotf_inverse_ST2084, eotf_ST2084
-from expression import Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -94,15 +93,30 @@ def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(
     p = column("p", bpy.types.NodeSocketVector)
 
     cdl_expr = transforms.cdl(c, xyz(1.2, 0.9, 1.05), xyz(0.03, -0.02, 0.01), xyz(1.1, 0.95, 1.02), 1.15)
-    prim_expr = transforms.primary(c, offset=(0.02, -0.01, 0.01), exposure=(0.4, -0.2, 0.1), contrast=(1.2, 1.0, 0.85), pivot=Some(0.25), saturation=1.1)
+    linear = grading.Linear(
+        offset=grading.Shift(color=(1.02, 0.99, 1.01)), gain=grading.Gain(color=(2.0**0.4, 2.0**-0.2, 2.0**0.1)), contrast=grading.Contrast(color=(1.2, 1.0, 0.85), pivot=0.25), saturation=1.1
+    )
+    log = grading.Log(
+        brightness=grading.Shift(color=(1.02, 0.99, 1.01), master=0.03),
+        contrast=grading.Contrast(color=(1.1, 0.9, 1.05), master=1.2),
+        gamma=grading.Strength(color=(1.1, 0.8, 1.2), master=1.1),
+        saturation=1.3,
+    )
+    lift_gamma_gain = grading.LiftGammaGain(
+        lift=grading.Shift(color=(1.02, 0.97, 1.01), master=0.02),
+        gamma=grading.Strength(color=(1.1, 0.8, 1.2), master=1.1),
+        gain=grading.Strength(color=(1.1, 0.9, 1.2), master=1.05),
+        offset=grading.Shift(color=(1.01, 1.02, 0.97), master=0.01),
+        saturation=0.7,
+    )
     rgc_expr = transforms.gamut_compression(col_c, limits=(xyz(1.147)["X"], xyz(1.264)["X"], xyz(1.312)["X"]), thresholds=(xyz(0.815)["X"], xyz(0.803)["X"], xyz(0.880)["X"]), power=xyz(1.2)["X"])
     pq_fwd = transforms.st2084(p, PyOpenColorIO.TRANSFORM_DIR_FORWARD)
     codes = numpy.asarray(eotf_inverse_ST2084(pos_rgb * 10000.0), dtype=numpy.float32)
     pq_inverse = transforms.st2084(column("encoded", bpy.types.NodeSocketVector), PyOpenColorIO.TRANSFORM_DIR_INVERSE)
     eetf_out = transforms.eetf(column("encoded", bpy.types.NodeSocketVector), source=4000.0, target=1000.0)
 
-    out_cdl, out_prim, out_rgc, out_pq_fwd, out_pq_inverse, out_eetf = settled(
-        sampled(addon.manifest.id, {"c": rgb, "p": pos_rgb, "encoded": codes}, cdl_expr, prim_expr, rgc_expr, pq_fwd, pq_inverse, eetf_out)
+    out_cdl, out_linear, out_log, out_video, out_rgc, out_pq_fwd, out_pq_inverse, out_eetf = settled(
+        sampled(addon.manifest.id, {"c": rgb, "p": pos_rgb, "encoded": codes}, cdl_expr, linear(c), log(c, 0.4), lift_gamma_gain(c), rgc_expr, pq_fwd, pq_inverse, eetf_out)
     )
 
     cdl_tx = PyOpenColorIO.CDLTransform(slope=[1.2, 0.9, 1.05], offset=[0.03, -0.02, 0.01], power=[1.1, 0.95, 1.02], sat=1.15)
@@ -116,7 +130,24 @@ def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(
     prim_val.pivot = 0.25
     prim_val.saturation = 1.1
     prim_tx = PyOpenColorIO.GradingPrimaryTransform(prim_val, PyOpenColorIO.GRADING_LIN)
-    numpy.testing.assert_allclose(out_prim, _ocio_rgb(config, prim_tx, rgb), atol=2e-4)
+    numpy.testing.assert_allclose(out_linear, _ocio_rgb(config, prim_tx, rgb), atol=2e-4)
+
+    log_val = PyOpenColorIO.GradingPrimary(PyOpenColorIO.GRADING_LOG)
+    brightness_unit = 1023.0 / 6.25
+    log_val.brightness = PyOpenColorIO.GradingRGBM(0.02 * brightness_unit, -0.01 * brightness_unit, 0.01 * brightness_unit, 0.03 * brightness_unit)
+    log_val.contrast = PyOpenColorIO.GradingRGBM(1.1, 0.9, 1.05, 1.2)
+    log_val.gamma = PyOpenColorIO.GradingRGBM(1.1, 0.8, 1.2, 1.1)
+    log_val.pivot = -0.2
+    log_val.saturation = 1.3
+    numpy.testing.assert_allclose(out_log, _ocio_rgb(config, PyOpenColorIO.GradingPrimaryTransform(log_val, PyOpenColorIO.GRADING_LOG), rgb), atol=3e-4)
+
+    video_val = PyOpenColorIO.GradingPrimary(PyOpenColorIO.GRADING_VIDEO)
+    video_val.lift = PyOpenColorIO.GradingRGBM(0.02, -0.03, 0.01, 0.02)
+    video_val.gamma = PyOpenColorIO.GradingRGBM(1.1, 0.8, 1.2, 1.1)
+    video_val.gain = PyOpenColorIO.GradingRGBM(1.1, 0.9, 1.2, 1.05)
+    video_val.offset = PyOpenColorIO.GradingRGBM(0.01, 0.02, -0.03, 0.01)
+    video_val.saturation = 0.7
+    numpy.testing.assert_allclose(out_video, _ocio_rgb(config, PyOpenColorIO.GradingPrimaryTransform(video_val, PyOpenColorIO.GRADING_VIDEO), rgb), atol=3e-4)
 
     rgc_tx = PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13, [1.147, 1.264, 1.312, 0.815, 0.803, 0.880, 1.2])
     numpy.testing.assert_allclose(out_rgc[:, :3], _ocio_rgb(config, rgc_tx, rgb), atol=2e-4)
@@ -160,8 +191,10 @@ def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(
     opaque = numpy.concatenate([plane[..., :3], numpy.ones((*plane.shape[:2], 1), dtype=numpy.float32)], axis=-1)
 
     def zone(rgb: tuple[float, float, float], master: float, start: float, width: float) -> grading.Zone:
-        red, green, blue, gain, onset, span = (xyz(value)["X"] for value in (*rgb, master, start, width))
-        return grading.Zone(rgb=(red, green, blue), master=gain, start=onset, width=span)
+        reach = grading.Zone.reach
+        red, green, blue = ((value - 1.0 + reach) / reach for value in rgb)
+        gain, onset, span = (xyz(value)["X"] for value in (master, start, width))
+        return grading.Zone(color=(red, green, blue), master=gain, start=onset, width=span)
 
     def tone(shell: GraphInputs) -> Outcome[Expr]:
         return grading.tone(

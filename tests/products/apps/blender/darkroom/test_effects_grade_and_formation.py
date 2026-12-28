@@ -97,12 +97,13 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """Non-default grades preserve the result of their OCIO transforms."""
-    primary_mod = extension.module("effects.grade.primary")
-    colorimetry_mod = extension.module("effects.grade.colorimetry")
-
     plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.25, 0.7, 1.0), (0.0, 0.0, 0.0, 0.0)), dtype=numpy.float32), (4, 1, 1))
 
-    primary_entry = place_effect(camera_scene, primary_mod.primary, values={"gain_master": 0.5, "offset_master": 0.02, "contrast_slope": 1.25, "contrast_pivot": 0.5})
+    primary_entry = place_effect(
+        camera_scene,
+        extension.module("effects.grade.primary").primary_grade,
+        values={"linear_gain_stops": 0.5, "linear_offset_master": 0.02, "linear_contrast_master": 1.25, "linear_contrast_pivot": 0.5},
+    )
     primary_out = sampler((primary_entry,), plane, alpha=True)
     ocio_primary = PyOpenColorIO.GradingPrimaryTransform(style=PyOpenColorIO.GRADING_LIN)
     gp = PyOpenColorIO.GradingPrimary(PyOpenColorIO.GRADING_LIN)
@@ -115,7 +116,8 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     assert_pixels_close(primary_out[0, :, :3], expected_primary, rtol=1e-3, atol=2e-3, label="primary-vs-ocio")
     assert_pixels_close(primary_out[0, :, 3], plane[0, :, 3], rtol=0.0, atol=1e-6, label="primary-alpha")
 
-    sat_zero = place_effect(camera_scene, primary_mod.saturation, values={"scale": 0.0, "vibrance": 0.0})
+    saturation = extension.module("effects.grade.saturation").saturation
+    sat_zero = place_effect(camera_scene, saturation, values={"saturation": 0.0, "vibrance": 0.0})
     desat = sampler((sat_zero,), plane)
     to_xyz = PyOpenColorIO.GroupTransform([
         PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=PyOpenColorIO.ROLE_INTERCHANGE_SCENE),
@@ -124,7 +126,7 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     expected_luma = ocio_rgb(ocio_config, to_xyz, plane[0, :3, :3])[:, 1]
     assert_pixels_close(desat[0, :3, :3], numpy.repeat(expected_luma[:, None], 3, axis=-1), rtol=0.0, atol=2e-3, label="saturation-zero-luma")
 
-    sat_vib_pos = place_effect(camera_scene, primary_mod.saturation, values={"scale": 1.0, "vibrance": 0.8})
+    sat_vib_pos = place_effect(camera_scene, saturation, values={"saturation": 1.0, "vibrance": 0.8})
     muted_vivid = numpy.tile(numpy.asarray(((0.22, 0.20, 0.19, 1.0), (0.60, 0.05, 0.05, 1.0)), dtype=numpy.float32), (4, 1, 1))
     vib_out = sampler((sat_vib_pos,), muted_vivid)
     muted_gain = (float(vib_out[0, 0, 0] - vib_out[0, 0, 2])) / (0.22 - 0.19)
@@ -132,7 +134,7 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     assert muted_gain > 1.0
     assert muted_gain > vivid_gain
 
-    zones_entry = place_effect(camera_scene, primary_mod.zones, values={"s_contrast": 1.35, "midtones_master": 1.2})
+    zones_entry = place_effect(camera_scene, extension.module("effects.grade.tonal_zones").tonal_zones, values={"contrast": 1.35, "midtones_master": 1.2})
     zones_out = sampler((zones_entry,), plane)
     ocio_tone = PyOpenColorIO.GradingToneTransform(style=PyOpenColorIO.GRADING_LIN)
     gt = PyOpenColorIO.GradingTone(PyOpenColorIO.GRADING_LIN)
@@ -142,15 +144,51 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     expected_zones = ocio_rgb(ocio_config, ocio_tone, plane[0, :3, :3])
     assert_pixels_close(zones_out[0, :3, :3], expected_zones, rtol=2e-3, atol=3e-3, label="zones-vs-ocio")
 
-    rgc_entry = place_effect(camera_scene, colorimetry_mod.gamut_compression)
+    gamut_mod = extension.module("effects.grade.gamut_compression")
+    rgc_entry = place_effect(camera_scene, gamut_mod.gamut_compression)
     rgc_plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.4, 0.3, 0.25, 1.0), (2.0, -0.3, -0.2, 1.0)), dtype=numpy.float32), (4, 1, 1))
     rgc_out = sampler((rgc_entry,), rgc_plane)
     assert_pixels_close(rgc_out[0, :2, :3], rgc_plane[0, :2, :3], rtol=0.0, atol=1e-4, label="rgc-in-gamut-identity")
     assert float(rgc_out[0, 2, 1]) > float(rgc_plane[0, 2, 1])
     assert float(rgc_out[0, 2, 2]) > float(rgc_plane[0, 2, 2])
-    if colorimetry_mod.ACES_RGC_LOOK in ocio_config.getLookNames():
-        aces_rgc = PyOpenColorIO.LookTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=PyOpenColorIO.ROLE_SCENE_LINEAR, looks=colorimetry_mod.ACES_RGC_LOOK)
+    if gamut_mod.REFERENCE_LOOK in ocio_config.getLookNames():
+        aces_rgc = PyOpenColorIO.LookTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=PyOpenColorIO.ROLE_SCENE_LINEAR, looks=gamut_mod.REFERENCE_LOOK)
         assert_pixels_close(rgc_out[0, :, :3], ocio_rgb(ocio_config, aces_rgc, rgc_plane[0, :, :3]), rtol=1e-3, atol=2e-3, label="rgc-aces2-vs-ocio")
+
+
+@pytest.mark.parametrize(
+    "values, style, change",
+    [
+        pytest.param({"style": "Log", "log_contrast_master": 1.3}, PyOpenColorIO.GRADING_LOG, {"contrast": PyOpenColorIO.GradingRGBM(1.0, 1.0, 1.0, 1.3)}, id="log-contrast"),
+        pytest.param(
+            {"style": "Lift Gamma Gain", "lift_gamma_gain_lift_master": 0.03, "lift_gamma_gain_gamma_master": 1.2},
+            PyOpenColorIO.GRADING_VIDEO,
+            {"lift": PyOpenColorIO.GradingRGBM(0.0, 0.0, 0.0, 0.03), "gamma": PyOpenColorIO.GradingRGBM(1.0, 1.0, 1.0, 1.2)},
+            id="lift-and-gamma",
+        ),
+    ],
+)
+def test_primary_grade_runs_log_and_lift_gamma_gain_in_the_color_timing_space(
+    extension: Extension,
+    place_effect: EffectPlacement,
+    camera_scene: bpy.types.Scene,
+    sampler: PreviewSampler,
+    ocio_config: PyOpenColorIO.Config,
+    values: dict[str, Value],
+    style: PyOpenColorIO.GradingStyle,
+    change: dict[str, PyOpenColorIO.GradingRGBM],
+) -> None:
+    """Both styles match OCIO's grade between conversions to and from the color timing space, log contrast turning about middle gray."""
+    linear, timing = PyOpenColorIO.ROLE_SCENE_LINEAR, PyOpenColorIO.ROLE_COLOR_TIMING
+    entering, leaving = PyOpenColorIO.ColorSpaceTransform(src=linear, dst=timing), PyOpenColorIO.ColorSpaceTransform(src=timing, dst=linear)
+    grade = PyOpenColorIO.GradingPrimary(style)
+    grade.pivot = 2.0 * float(ocio_rgb(ocio_config, entering, numpy.full((1, 3), 0.18, dtype=numpy.float32))[0, 1]) - 1.0
+    for name, amount in change.items():
+        setattr(grade, name, amount)
+    plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.25, 0.7, 1.0)), dtype=numpy.float32), (4, 1, 1))
+    out = sampler((place_effect(camera_scene, extension.module("effects.grade.primary").primary_grade, values=values),), plane)
+    expected = ocio_rgb(ocio_config, PyOpenColorIO.GroupTransform([entering, PyOpenColorIO.GradingPrimaryTransform(grade, style), leaving]), plane[0, :, :3])
+    assert_pixels_close(out[0, :, :3], expected, rtol=3e-3, atol=2e-3, label="primary-style-vs-ocio")
 
 
 def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(

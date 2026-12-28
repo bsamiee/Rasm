@@ -40,13 +40,18 @@ from .effects.finish.video import analog_damage, digital_glitch, jpeg_damage
 from .effects.formation.display import formed_view, peak_mapping, view_transform
 from .effects.formation.film import film_stock
 from .effects.formation.tone import neutral, photoreceptor, tone_curve, tony
-from .effects.grade.colorimetry import gamut_compression, primaries, white_balance
+from .effects.grade.channel_mixer import channel_mixer
+from .effects.grade.colorspace import convert_colorspace
 from .effects.grade.curves import curves, hue_curves
 from .effects.grade.exposure import exposure, flicker, levels
+from .effects.grade.gamut_compression import gamut_compression
 from .effects.grade.grain import grain
 from .effects.grade.local_exposure import local_exposure
 from .effects.grade.luts import cdl, lookup
-from .effects.grade.primary import primary, saturation, zones
+from .effects.grade.primary import primary_grade
+from .effects.grade.saturation import saturation
+from .effects.grade.tonal_zones import tonal_zones
+from .effects.grade.white_balance import white_balance
 from .effects.optics.detail import denoise, filtering, sharpen
 from .effects.optics.displacement import displacement
 from .effects.optics.flares import lens_flare, light_rays
@@ -154,7 +159,27 @@ effect_chain: Final = composed(
                 light_leak,
             ),
         ),
-        Phase(key="grade", members=(exposure, flicker, grain, white_balance, primaries, gamut_compression, levels, zones, (cdl,), primary, saturation, curves, hue_curves, lookup, local_exposure)),
+        Phase(
+            key="grade",
+            members=(
+                channel_mixer,
+                convert_colorspace,
+                gamut_compression,
+                exposure,
+                flicker,
+                white_balance,
+                levels,
+                primary_grade,
+                (cdl,),
+                tonal_zones,
+                curves,
+                saturation,
+                hue_curves,
+                local_exposure,
+                lookup,
+                grain,
+            ),
+        ),
     ),
     (
         Phase(key="formation", members=(tones, (view_transform,), (peak_mapping,))),
