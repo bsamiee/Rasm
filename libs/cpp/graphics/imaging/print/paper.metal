@@ -257,8 +257,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
         const Plate_films own = films_at(films, point, group);
         const auto bled = [&] {
             constexpr uint taps = 6U;
-            const auto lifts = [&](const uint lane) { return 4U * group + lane < process.count ? print_plates(process)[4U * group + lane].ink.solubility : 0.0F; };
-            const float4 lifted = float4(lifts(0U), lifts(1U), lifts(2U), lifts(3U)) * washed.z;
+            const float4 lifted = washed.z * plate_lanes(process, group, 0.0F, [&](const uint index, const uint) { return print_plates(process)[index].ink.solubility; });
             const Plate_films carried = fold(Steps<taps>(), Plate_films{}, [&](const uint tap, const Plate_films held) {
                 const float share = (float(tap) + 0.5F) / float(taps);
                 return held + films_at(films, point - share * washed.xy, group) * (2.0F * (1.0F - share) / float(taps));
@@ -314,7 +313,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     const Band_spectrum ground = (stacked ? Band_spectrum::reflecting(below.rgb) * Band_spectrum(below.a) : pile) * Band_spectrum(sheet.contact) * (front ? twice : Band_spectrum(1.0F));
 
     const Print_face face = print_face(process, inks, look);
-    const Lamp_response seen{lamp, inks, metal::min(process.count, uint(plate_limit_count))};
+    const Lamp_response seen{lamp, inks, process.count};
     const Lamp_light light = seen(
         printed_reflectance(body.reflected(ground) * (front ? Band_spectrum(1.0F) : twice), face.light),
         [&](const uint plate) { return looked(impressions, plate / 4U)[plate % 4U]; },

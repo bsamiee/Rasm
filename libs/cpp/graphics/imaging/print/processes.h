@@ -258,7 +258,13 @@ static inline Plate_extent plate_extent(const Plate_setter setter) {
 
 static inline auto print_plates(const device Print_process& process) -> const device Print_plate* { return reinterpret_cast<const device Print_plate*>(&process + 1); }
 
-static inline auto print_groups(const device Print_process& process) -> uint { return (metal::min(process.count, uint(plate_limit_count)) + 3U) / 4U; }
+static inline auto print_groups(const device Print_process& process) -> uint { return (process.count + 3U) / 4U; }
+
+template <typename Value>
+[[gnu::always_inline]] static inline auto plate_lanes(const device Print_process& process, const uint group, const float absent, const Value value) -> float4 {
+    const auto lane = [&](const uint at) { return 4U * group + at < process.count ? value(4U * group + at, at) : absent; };
+    return float4(lane(0U), lane(1U), lane(2U), lane(3U));
+}
 
 template <typename State, typename Look, typename Step>
 [[gnu::always_inline]] static inline auto fold_plates(const device Print_process& process, const State start, const Look look, const Step step) -> State {

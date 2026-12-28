@@ -123,9 +123,13 @@ auto shop_of(const Print_proof& proof, const scheduling_request& request) -> Sho
     return {.proof = proof, .process = process, .plates = laid(proof.plates) | std::views::transform(worn) | std::ranges::to<std::vector>(), .sheet = sheet, .groups = (process.count + 3U) / 4U};
 }
 
+auto job_of(const Shop& shop, Print_process process, auto kept) -> Record {
+    process.count = shop.process.count;
+    return Record{process, shop.plates | std::views::transform(kept) | std::ranges::to<std::vector>()};
+}
+
 auto solved_job(const Shop& shop) -> Record {
-    const Print_process process{.count = shop.process.count, .separation = shop.process.separation, .stock = shop.process.stock};
-    const auto plates = shop.plates | std::views::transform([](const Print_plate& plate) static {
+    return job_of(shop, {.separation = shop.process.separation, .stock = shop.process.stock}, [](const Print_plate& plate) static {
         return Print_plate{
             .ink = plate.ink,
             .screen = {.ruling = plate.screen.ruling},
@@ -136,16 +140,13 @@ auto solved_job(const Shop& shop) -> Record {
             .neutral = plate.neutral,
             .curve = plate.curve
         };
-    }) | std::ranges::to<std::vector>();
-    return Record{process, plates};
+    });
 }
 
 auto separated_job(const Shop& shop) -> Record {
-    const Print_process process{.count = shop.process.count, .size = shop.process.size, .separation = {.trap = shop.process.separation.trap}};
-    const auto plates = shop.plates | std::views::transform([](const Print_plate& plate) static {
+    return job_of(shop, {.size = shop.process.size, .separation = {.trap = shop.process.separation.trap}}, [](const Print_plate& plate) static {
         return Print_plate{.tones = plate.tones, .channel = plate.channel, .curve = plate.curve, .growth = plate.growth};
-    }) | std::ranges::to<std::vector>();
-    return Record{process, plates};
+    });
 }
 
 auto stacked(scheduling_format format, std::uint32_t width, std::uint32_t height, std::uint32_t count) -> scheduling_resource {
