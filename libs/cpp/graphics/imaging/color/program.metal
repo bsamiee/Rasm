@@ -29,6 +29,8 @@ IMAGING_PICTURE_STEPS(INSTANTIATE_COLOR_STEP)
 
 [[stitchable]] auto imaging_premultiplied(const float4 color, const uint2, const uint4, const device uchar* const) -> float4 { return associated(color); }
 
+[[stitchable]] auto imaging_unchanged(const float4 color, const uint2, const uint4, const device uchar* const) -> float4 { return color; }
+
 // --- [PROGRAMS]
 
 [[visible]] auto imaging_color_steps(float4 color, uint2 position, uint4 part, const device uchar* step) -> float4;
@@ -42,7 +44,12 @@ static inline auto part_drawn(const imaging_color_part part, const uint2 extent)
     const device uchar* steps [[buffer(0)]],
     constant imaging_color_part& part [[buffer(1)]]) {
     const uint2 position = grid_position();
-    output.write(imaging_color_steps(input.read(position), position, part_drawn(part, texture_extent(output)), steps), position);
+    output.write(imaging_color_steps(input.read(position), position, part_drawn(part, texture_extent(input)), steps), position);
+}
+
+[[vertex]] float4 imaging_color_corners(constant imaging_color_area& area [[buffer(0)]], const uint corner [[vertex_id]]) {
+    const float2 place = float2(uint2(area.left, area.top) + uint2(corner & 1U, corner >> 1U) * uint2(area.width, area.height)) / float2(uint2(area.across, area.down));
+    return float4(metal::fma(place, float2(2.0F, -2.0F), float2(-1.0F, 1.0F)), 0.0F, 1.0F);
 }
 
 [[fragment]] auto imaging_color_program_drawn(

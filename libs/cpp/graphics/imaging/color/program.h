@@ -1,5 +1,6 @@
 #pragma once
 
+#include "aces.h"
 #include "data/parameters/parameter.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
@@ -7,7 +8,6 @@
 #include "step_arguments.h"
 
 #ifdef __METAL_VERSION__
-#include "aces.h"
 #include "channels.h"
 #include "dither.h"
 #include "gamuts.h"
@@ -20,6 +20,10 @@
 #include "layers.h"
 #include "luts.h"
 #include "tone.h"
+#else
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -70,13 +74,25 @@
     STEP(depth, straight, depth_applied) \
     STEP(normals, straight, normals_applied) \
     STEP(reciprocal, straight, reciprocal_applied) \
-    STEP(opaque, straight, opaque_applied)
+    STEP(opaque, opaque, opaque_applied)
+
+#define IMAGING_STITCHED_STEPS(STEP) \
+    STEP(premultiplied, premultiplied) \
+    STEP(unpremultiplied, straight) \
+    STEP(edge_source, straight) \
+    STEP(picture_grain, premultiplied) \
+    STEP(density_step, premultiplied) \
+    STEP(overlaid, premultiplied) \
+    STEP(present_step, premultiplied)
 
 #define IMAGING_STEP_NAME(step) "imaging_" #step
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_color_program_limit : uint32_t { imaging_color_program_limit_steps = 64U } imaging_color_program_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_color_program_limit : uint32_t {
+    imaging_color_program_limit_steps = 64U,
+    imaging_color_program_limit_textures = 48U
+} imaging_color_program_limit;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_working_space : uint32_t {
     imaging_working_space_stored MEANING("Numbers as the picture stores them. A program over a texture of light reads that light"),
@@ -88,13 +104,15 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_working_space :
 
 #define IMAGING_COLOR_STEP_CODE(code, ...) imaging_color_step_code_##code,
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_color_step_code : uint32_t { IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_CODE) } imaging_color_step_code;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_color_step_code : uint32_t {
+    IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_CODE) IMAGING_PICTURE_STEPS(IMAGING_COLOR_STEP_CODE) IMAGING_STITCHED_STEPS(IMAGING_COLOR_STEP_CODE)
+} imaging_color_step_code;
 
 #undef IMAGING_COLOR_STEP_CODE
 
 typedef struct imaging_color_step {
-    uint32_t stride MEANING("Bytes to the next step, over the record and the tables of this one");
-    imaging_color_step_code code MEANING("Operation, read where one function runs any program. A stitched step holds its own");
+    uint32_t stride MEANING("Bytes to the next step, over the record of this one, its tables and the steps of a shape it follows");
+    imaging_color_step_code code MEANING("Operation. A function that runs any program knows those up to vignette, and lets the color through the others");
     imaging_working_space space MEANING("Numbers the step reads and writes");
     float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the color before the step that stays, mixed outside the logarithm and the codes. 0 takes the whole step");
 } imaging_color_step;
@@ -104,6 +122,28 @@ typedef struct imaging_color_part {
     shading_kernel_origin whole SUPPLIED("Pixels of the whole picture, 0 where this one is all of it");
 } imaging_color_part;
 
+typedef enum __attribute__((enum_extensibility(open))) imaging_color_role : uint32_t {
+    imaging_color_role_picture MEANING("Picture to work, in the form given states"),
+    imaging_color_role_shown MEANING("The worked picture, in the form taken states"),
+    imaging_color_role_textures
+    MEANING("First of the textures the steps name, a role for each row of the list. One texture may fill several. A step reads its texture whole, or by the pixel at hand where it is as large as the "
+            "part")
+} imaging_color_role;
+
+typedef struct imaging_color_area {
+    uint32_t left;
+    uint32_t top;
+    uint32_t width;
+    uint32_t height;
+    uint32_t across MEANING("Pixels of the whole target");
+    uint32_t down;
+} imaging_color_area;
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_aces_table_role : uint32_t {
+    imaging_aces_table_role_table MEANING("Reach of chroma and cusps by hue, imaging_aces_table_width by imaging_aces_table_rows, for every step with one rendering")
+} imaging_aces_table_role;
+
+static_assert(sizeof(imaging_color_area) == 24U && alignof(imaging_color_area) == 4U);
 static_assert(sizeof(imaging_color_part) == 16U && alignof(imaging_color_part) == 4U);
 static_assert(sizeof(imaging_color_program_limit) == 4U && sizeof(imaging_working_space) == 4U && sizeof(imaging_color_step_code) == 4U);
 static_assert(sizeof(imaging_color_step) == sizeof(parameter_step) && alignof(imaging_color_step) == alignof(parameter_step));
@@ -113,15 +153,64 @@ static_assert(sizeof(imaging_color_step) == sizeof(parameter_step) && alignof(im
 #ifndef __METAL_VERSION__
 MEANING("Name of the stitched function of a step") static inline const char* _Nonnull imaging_color_step_name(const imaging_color_step_code code) {
 #define IMAGING_COLOR_STEP_NAME(step, ...) code == imaging_color_step_code_##step ? IMAGING_STEP_NAME(step):
-    return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_NAME) "";
+    return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_NAME) IMAGING_PICTURE_STEPS(IMAGING_COLOR_STEP_NAME) IMAGING_STITCHED_STEPS(IMAGING_COLOR_STEP_NAME) "";
 #undef IMAGING_COLOR_STEP_NAME
 }
 
-MEANING("Form of the color that function takes and returns") static inline shading_color_alpha imaging_color_step_alpha(const imaging_color_step_code code) {
+MEANING("Form of the color that function takes and leaves. Unpremultiplied and premultiplied set it, so a color that has it stays as it is. Opaque takes either and keeps its red, green and blue, and "
+        "present_step finds both forms in its record") static inline shading_color_alpha
+imaging_color_step_alpha(const imaging_color_step_code code) {
 #define IMAGING_COLOR_STEP_ALPHA(step, alpha, ...) code == imaging_color_step_code_##step ? shading_color_alpha_##alpha:
-    return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_ALPHA) shading_color_alpha_straight;
+    return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_ALPHA) IMAGING_PICTURE_STEPS(IMAGING_COLOR_STEP_ALPHA) IMAGING_STITCHED_STEPS(IMAGING_COLOR_STEP_ALPHA) shading_color_alpha_straight;
 #undef IMAGING_COLOR_STEP_ALPHA
 }
+
+MEANING("Whether a function that runs any program knows a step. The others run stitched alone") static inline bool imaging_color_step_runs(const imaging_color_step_code code) {
+    return code <= imaging_color_step_code_vignette;
+}
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct imaging_color_function {
+    const char* _Nullable name MEANING("Step of another library, by its stitchable function. Null for one of the codes");
+    shading_color_alpha alpha MEANING("Form of the color that function takes and leaves");
+} imaging_color_function;
+
+typedef struct imaging_color_texture {
+    uint32_t offset MEANING("Byte in the steps where the ID of the texture goes");
+    uint32_t solid MEANING("1 for a volume, as that of a cube, 0 for a flat texture");
+} imaging_color_texture;
+
+typedef struct imaging_color_work {
+    const void* _Nullable steps MEANING("Steps one after the other, each an imaging_color_step with its record behind it");
+    size_t bytes;
+    const imaging_color_function* _Nullable functions MEANING("A row for each step where one comes from another library, null where none does");
+    const imaging_color_texture* _Nullable textures;
+    uint32_t step_count PARAMETER(parameter_unit_one, 0, imaging_color_program_limit_steps, "Steps in the list. Changes of alpha the plan puts between them do not count. 0 copies the picture");
+    uint32_t texture_count PARAMETER(parameter_unit_one, 0, imaging_color_program_limit_textures, "Textures in the list. A table of ACES the plan makes counts as one");
+    shading_color_alpha given MEANING("Form of the picture. The plan changes it wherever a step takes the other one. An opaque picture covers every pixel, whatever it stores");
+    shading_color_alpha taken MEANING("Form of the result. An opaque one lies over black. A last step that presents leaves the form of its destination whatever this says");
+    uint32_t drawn MEANING("1 for a target that can only be drawn into, 0 for one a kernel writes");
+    uint32_t slices PARAMETER(parameter_unit_one, 0, 2048, "Slices of the result, each worked alike. 0 for flat textures");
+    uint32_t extent MEANING("Width, height and slices of the picture, 0 where it has those of the result. The first pixels of both lie on each other, and only what both cover is written")[3];
+    uint32_t left MEANING("First pixel of the part to write, in the picture as in the result. What lies around it stays");
+    uint32_t top;
+    uint32_t width MEANING("Pixels of that part, 0 for all that both cover from its first one on");
+    uint32_t height;
+    imaging_color_part part;
+} imaging_color_work;
+
+[[gnu::nothrow]] MEANING("Pass that works a list of color steps on a picture, stitched into one function, and writes the last into its target") size_t imaging_color_plan(
+    const imaging_color_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Pass that makes the table an ACES step reads. A list of steps makes its own where nobody names one") size_t imaging_aces_table_plan(
+    const imaging_aces_rendering* _Nonnull rendering, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
 
 #else
 inline auto film_applied(const float3 color, const imaging_film parameters, const Step_payload payload) -> float3 { return Film_table{payload.texels(parameters.table)}(color); }
@@ -177,13 +266,10 @@ template <typename Answers = Step_numbers>
         }
     };
     const auto stepped_by = [&](const imaging_color_step_code code, const float4 light, const device uchar* const step, const uint place) -> float4 {
-        switch (code) {
-#define IMAGING_COLOR_STEP_RUN(code, alpha, applied) \
-    case imaging_color_step_code_##code: \
-        return color_worked<applied, shading_color_alpha_##alpha, shading_color_alpha_straight>(light, site, step, answers, place);
-            IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_RUN)
+#define IMAGING_COLOR_STEP_RUN(known, alpha, applied) \
+    code == imaging_color_step_code_##known ? color_worked<applied, shading_color_alpha_##alpha, shading_color_alpha_straight>(light, site, step, answers, place):
+        return IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_RUN) light;
 #undef IMAGING_COLOR_STEP_RUN
-        }
     };
     const auto next = [&](const uint, const Worked held) __attribute__((always_inline)) {
         const device imaging_color_step& stated = *reinterpret_cast<const device imaging_color_step*>(held.step);

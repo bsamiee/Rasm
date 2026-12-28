@@ -16,7 +16,7 @@ internal import Testing
         let renderer = try Renderer.shared(for: device)
         let source = try device.texture(.rgba32, pixels.count, 1) { x, _ in SIMD4(pixels[x], 1) }
         let output = try device.output(.rgba32, pixels.count, 1)
-        _ = try await renderer.run(ImageColorProgram(steps.map { step in ImageColorStep(step) }, on: device, alpha: .straight).passes(from: source, into: output))
+        _ = try await renderer.run([.plan(ImageColorProgram(steps.map { step in ImageColorStep(step) }, alpha: .straight).plan(of: source, into: output))])
         let picture = Raster(width: expected.count, height: 1, values: expected.map { color in SIMD4(color, 1) })
         expectNoDifference(try output.raster(.rgba32).snapped(to: picture, within: 1e-4), picture, sourceLocation: sourceLocation)
     }

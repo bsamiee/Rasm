@@ -47,15 +47,18 @@ public struct Grade: DrawnEffect {
         return draws.map { draw in draw.steps.reduce(AuthoredRecord(effect_grade(count: UInt32(draw.steps.count)))) { grade, step in grade.followed(by: step) } }
     }
 
+    private static func recorded(_ steps: [ColorStep]) -> (steps: [ColorStep], records: [AuthoredRecord]) { (steps, records(of: steps)) }
+
     public func draw(in frame: EffectFrame) -> EffectDraw { draws(in: frame).first ?? .unchanged }
 
     public func draws(in frame: EffectFrame) -> [EffectDraw] {
-        let records =
+        let drawn: (steps: [ColorStep], records: [AuthoredRecord]) =
             switch steps {
-            case .stated(_, let records): records
-            case .following(_, let steps): Self.records(of: steps(frame))
+            case .stated(let steps, let records): (steps, records)
+            case .following(_, let steps): Self.recorded(steps(frame))
             }
-        return records.isEmpty ? [.unchanged] : records.map { record in EffectDraw(authored: record) }
+        let refusal = drawn.steps.lazy.compactMap(\.refusal).first
+        return drawn.records.isEmpty ? [.unchanged] : drawn.records.map { record in EffectDraw(authored: record, refusal: refusal) }
     }
 }
 

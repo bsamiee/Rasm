@@ -69,8 +69,8 @@ public import ShadingLayout
 
         func step(at corner: SIMD2<Float>?) -> ImageColorStep {
             ImageColorStep(
-                "imaging_halftone", imaging_halftone(films: .init(), inks: .init(), thresholds: .init(), corner: corner ?? process.center, process: process), rows: RecordRows(plates),
-                attaching: [(\.films, films), (\.inks, inks), (\.thresholds, thresholds)])
+                .halftone, imaging_halftone(films: .init(), inks: .init(), thresholds: .init(), corner: corner ?? process.center, process: process), rows: RecordRows(plates),
+                reading: [(\.films, films), (\.inks, inks), (\.thresholds, thresholds)])
         }
     }
 

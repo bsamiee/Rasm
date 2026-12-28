@@ -137,11 +137,8 @@ internal import simd
     }
 
     public static func copy(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil) throws(RenderingError) -> [Pass] {
-        let array = target.textureType == .type2DArray
-        try ImageGPU.match([source], target, type: array ? .type2DArray : .type2D)
-        return switch color {
-        case let mapping?: [ImageGPU.kernel(array ? "imaging_present_convert_array" : "imaging_present_convert", into: target, reading: [source], buffers: [.value(try mapping.record(from: source, to: target))])]
-        case nil: [ImageGPU.kernel(array ? "imaging_present_copy_array" : "imaging_present_copy", into: target, reading: [source])]
-        }
+        let record = try color.map { mapping throws(RenderingError) in try mapping.record(from: source, to: target) }
+        let steps = record.map { record in [ImageColorStep.stored(as: record)] } ?? []
+        return [.plan(try ImageColorProgram(steps, alpha: record?.source.alpha ?? .premultiplied).plan(of: source, into: target))]
     }
 }

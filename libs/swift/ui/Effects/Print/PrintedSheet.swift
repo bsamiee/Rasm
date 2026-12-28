@@ -156,9 +156,9 @@ internal import ShadingLayout
         let source = try textures.content()
         let gamut = frame.context.working(for: source).gamut
         let steps: [ImageColorStep] = [.init(imaging_affine(from: gamut, to: .sRGB)), .halftone(screens, corner: corner), .init(imaging_affine(from: .sRGB, to: gamut))]
-        let program = try ImageColorProgram(steps, on: textures.session.device)
+        let program = try ImageColorProgram(steps)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in try program.passes(from: input, into: output)
+            input, output, _ throws(RenderingError) in [.plan(try program.plan(of: input, into: output))]
         }
     }
 }

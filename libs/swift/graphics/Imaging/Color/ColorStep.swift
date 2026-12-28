@@ -61,12 +61,7 @@ public struct ColorTable: Equatable, Sendable {
 
 // --- [STEPS]
 
-public protocol ColorStepRecord: ColorRecord, NativeRecord { static var code: imaging_color_step_code { get } }
-
-extension ColorStepRecord {
-    public static var function: String { code.function }
-    public static var alpha: shading_color_alpha { imaging_color_step_alpha(code) }
-}
+public protocol ColorStepRecord: ColorRecord, NativeRecord {}
 
 public struct ColorStep: Equatable, Sendable {
     internal let code: imaging_color_step_code
@@ -78,6 +73,11 @@ public struct ColorStep: Equatable, Sendable {
 
     public init<Record: ColorStepRecord & BitwiseCopyable>(_ record: Record, in space: imaging_working_space = .light, tables: [ColorTable] = [], _ members: [FieldMember<Record>] = []) {
         self.init(Record.code, in: space, AuthoredRecord(record, members).followed(by: RecordRows(bytes: tables.reduce(into: Data()) { bytes, table in bytes += table.bytes })))
+    }
+
+    package var refusal: RenderingError? {
+        imaging_color_step_runs(code)
+            ? nil : .refused(.init(.unfit, at: code.function, stating: "The step runs in a program over a texture, and one function draws all steps of an effect"))
     }
 
     public func share(_ share: Double) -> Self {
@@ -294,7 +294,8 @@ extension ColorStep {
         let rendering = imaging_aces_rendering_for(peak, limit)
         let (width, height) = (Int(imaging_aces_table_width), Int(imaging_aces_table_rows))
         let hues = try ImageGPU.texture(on: renderer.device, width: width, height: height, format: .rgba32Float, storage: .shared, usage: [.shaderRead, .shaderWrite])
-        let ticket = try await renderer.offscreen.submit { graph throws(RenderingError) in try graph.encode([ImageGPU.kernel("imaging_aces_table", into: hues, buffers: [.value(rendering)])]) }
+        let table = Pass.Plan(unsafe imaging_aces_table_plan, rendering, writing: [imaging_aces_table_role.table: .texture(hues)], library: .imaging)
+        let ticket = try await renderer.offscreen.submit { graph throws(RenderingError) in try graph.encode(table) }
         _ = try await ticket.completion()
         let step = Self(imaging_aces(tables: .init(), rendering: rendering, inverted: inverted ? 1 : 0), tables: [ColorTable(width: width, texels: ImageGPU.texels(of: hues))])
         return inverted

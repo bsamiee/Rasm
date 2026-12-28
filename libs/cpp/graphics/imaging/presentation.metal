@@ -108,8 +108,7 @@ auto signal_of(const float3 light, const imaging_present_color color) -> float3 
 
 auto target_alpha(const imaging_present_color color) -> shading_color_alpha { return is_function_constant_defined(stated_alpha) ? shading_color_alpha(stated_alpha) : color.destination.alpha; }
 
-auto mapped_color(const float4 light, const imaging_present_color color, const float opacity, const uint2 at, const bool straight = false) -> float4 {
-    const auto alpha = target_alpha(color);
+auto mapped_color(const float4 light, const imaging_present_color color, const shading_color_alpha alpha, const float opacity, const uint2 at, const bool straight = false) -> float4 {
     const bool opaque = alpha == shading_color_alpha_opaque;
     const bool apart = alpha == shading_color_alpha_straight;
     const bool encoded = color.destination.encoding.transfer != shading_color_transfer_linear;
@@ -125,10 +124,11 @@ auto mapped_color(const float4 light, const imaging_present_color color, const f
 
 auto converted(const float4 stored, const imaging_present_color color, const uint2 at) -> float4 {
     const auto transfer = transfer_only(color.source);
-    const bool straight = transfer.alpha == shading_color_alpha_straight && target_alpha(color) == shading_color_alpha_straight;
-    const bool unchanged = color.source.encoding == color.destination.encoding && transfer.alpha == target_alpha(color) && color.peak() <= 0.0F;
+    const auto alpha = color.destination.alpha;
+    const bool straight = transfer.alpha == shading_color_alpha_straight && alpha == shading_color_alpha_straight;
+    const bool unchanged = color.source.encoding == color.destination.encoding && transfer.alpha == alpha && color.peak() <= 0.0F;
     const auto light = [&] { return straight ? float4(display_decoded(stored.rgb, transfer.encoding), stored.a) : display_decoded(stored, transfer); };
-    return unchanged ? float4(stored.rgb, transfer.alpha == shading_color_alpha_opaque ? 1.0F : stored.a) : mapped_color(light(), color, 1.0F, at, straight);
+    return unchanged ? float4(stored.rgb, transfer.alpha == shading_color_alpha_opaque ? 1.0F : stored.a) : mapped_color(light(), color, alpha, 1.0F, at, straight);
 }
 
 // --- [TEXTURE_ACCESS]
@@ -146,7 +146,7 @@ auto sample_image(const metal::texture2d<float> source, const float2 at, const m
         const auto averaged = [&] { return anisotropic(source, at * extent, spans, shading_texture_wrap_clamp, shading_texture_wrap_clamp, decode); };
         const auto read = [&] { return texels ? bilinear(source, at * extent, decode) : decode(source.sample(linear, at, metal::level(0.0F))); };
         const float4 light = footprint_axes(spans).x > same_size ? averaged() : read();
-        return mapped_color(light, color, uniforms.opacity, pixel);
+        return mapped_color(light, color, target_alpha(color), uniforms.opacity, pixel);
     };
     return uniforms.opacity > 0.0F ? shown() : float4(0.0F, 0.0F, 0.0F, float(target_alpha(color) == shading_color_alpha_opaque));
 }
