@@ -150,7 +150,7 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
         (int start, int end) = Selection.Range;
         int focus = TextSelection.ClampUtf16(Selection.Text, Selection.Focus);
         Option<Typeset> matched = TextSource.Matching(Selection.Text, typeset);
-        Option<CaretGeometry> caret = matched.Map(set => set.CaretAt(focus, Selection.Affinity));
+        Option<TextCaret> caret = matched.Map(set => set.CaretAt(focus, Selection.Affinity));
         bool forward = (move is TextMove.Right or TextMove.WordRight) != caret.Exists(static held => held.IsRtl);
         bool ending = move is TextMove.LineEnd || (move is TextMove.LineLeft or TextMove.LineRight
             && (move is TextMove.LineRight) != matched.Exists(set => set.DirectionAt(focus) is TextDirection.RTL));
@@ -231,7 +231,7 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
     // --- [BOUNDARIES]
 
     private static ((int Offset, CaretAffinity Affinity) Stop, Option<float> PreferredX) VerticalStep(
-        string text, bool up, float distance, Option<float> preferredX, Option<Typeset> typeset, Option<CaretGeometry> caret) {
+        string text, bool up, float distance, Option<float> preferredX, Option<Typeset> typeset, Option<TextCaret> caret) {
         Option<float> x = preferredX || caret.Map(static held => held.Primary.Left);
         return (from set in typeset
                 from current in caret

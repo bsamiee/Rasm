@@ -81,7 +81,7 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Fr
             (from prior in was.Tree.FindByPath(field)
              from node in now.Tree.FindByPath(field)
              where !prior.Secret(was.Entering) && !node.Secret(now.Entering)
-             let details = (prior.TextContent(was.Entering) == node.TextContent(now.Entering) ? AccessChangeKind.None : AccessChangeKind.Text)
+             let details = (prior.Text(was.Entering).Content == node.Text(now.Entering).Content ? AccessChangeKind.None : AccessChangeKind.Text)
                  | (Cursor(prior, was.Entering) == Cursor(node, now.Entering) ? AccessChangeKind.None : AccessChangeKind.Selection)
              where details is not AccessChangeKind.None
              select notices.Exists(notice => notice is AccessibilityNotice.Changed held && held.Element == field)
@@ -89,8 +89,7 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Fr
                  : notices.Add(new AccessibilityNotice.Changed(field, details))).IfNone(notices));
 
         static Option<TextSelection> Cursor(AccessibilityNode node, Option<TextSession> entering)
-            => (node.ActiveText(entering).Map(static session => session.Selection) || node.TextPattern(entering).Bind(static text => text.Selection))
-                .Map(static selection => selection with { Text = "" });
+            => node.Text(entering).Selection.Map(static selection => selection with { Text = "" });
     }
 
     // --- [EMISSION]

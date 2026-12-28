@@ -9,7 +9,6 @@ using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
 using SkiaSharp;
 
 namespace Rasm.Eto.Accessibility;
@@ -40,12 +39,12 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
            from node in tree.Current(key, this)
            select (tree, node);
 
-    private Option<AccessibilityText> Text => Current.Map(static current => new AccessibilityText(current.Node, current.Tree.Entering));
+    private Option<AccessibilityText> Text => Current.Map(static current => current.Node.Text(current.Tree.Entering));
 
     // --- [UPDATES]
 
     internal Unit Update(AccessibilityNode node, AppKitAccessibilityTree tree) {
-        AccessibilityText text = new(node, tree.Entering);
+        AccessibilityText text = node.Text(tree.Entering);
         (NSString role, Option<NSString> subrole) = RoleOf(node.Role, text.Pattern, text.Secret);
         AccessibilityParent = tree.Parent(node);
         AccessibilityIdentifier = node.FullPath.ToString();
@@ -146,12 +145,12 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
     public override CGRect AccessibilityFrame => Current.Map(static held => held.Tree.Screened(held.Node.Frame)).IfNone(CGRect.Empty);
 
     public override NSObject? AccessibilityMinValue {
-        get => Current.Bind(static held => held.Node.RangeFor(held.Tree.Entering)).Map<NSObject>(static range => NSNumber.FromDouble(range.Min)).ValueUnsafe();
+        get => Current.Bind(static held => held.Node.Range(held.Tree.Entering)).Map<NSObject>(static range => NSNumber.FromDouble(range.Min)).ValueUnsafe();
         set => base.AccessibilityMinValue = value;
     }
 
     public override NSObject? AccessibilityMaxValue {
-        get => Current.Bind(static held => held.Node.RangeFor(held.Tree.Entering)).Map<NSObject>(static range => NSNumber.FromDouble(range.Max)).ValueUnsafe();
+        get => Current.Bind(static held => held.Node.Range(held.Tree.Entering)).Map<NSObject>(static range => NSNumber.FromDouble(range.Max)).ValueUnsafe();
         set => base.AccessibilityMaxValue = value;
     }
 
@@ -162,19 +161,19 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     private static Option<string> ValueDescription(AccessibilityNode node, AppKitAccessibilityTree tree)
         => node.Secret(tree.Entering) ? None
-            : node.RangeFor(tree.Entering).Bind(static range => range.Description)
-                || new AccessibilityText(node, tree.Entering).Value(tree.Tree.Format) || node.Spoken.StatusText;
+            : node.Range(tree.Entering).Bind(static range => range.Description)
+                || node.Text(tree.Entering).Spoken(tree.Tree.Format) || node.Spoken.StatusText;
 
     public override NSObject? AccessibilityValue {
         get => Current.Bind(static held => held.Node.Secret(held.Tree.Entering) ? None
             : (held.Node.Role.Toggleable || held.Node.Role == AccessRole.Radio || held.Node.Role == AccessRole.Tab)
                 ? Some<NSObject>(held.Node.Phase.Has(StyleState.Mixed) ? NSNumber.FromInt32(2) : NSNumber.FromBoolean(held.Node.Selected))
-                : held.Node.RangeFor(held.Tree.Entering).Map<NSObject>(static range => NSNumber.FromDouble(range.Value))
+                : held.Node.Range(held.Tree.Entering).Map<NSObject>(static range => NSNumber.FromDouble(range.Value))
                     || ValueDescription(held.Node, held.Tree).Map<NSObject>(static value => new NSString(value))).ValueUnsafe();
         set => ignore(Current.Exists(held => value switch {
             NSNumber { DoubleValue: var number } when held.Node.WritableRange(held.Tree.Entering).Exists(range => range.Accepts(number))
                 => held.Tree.Send(new InputEvent.Assign(held.Node.FullPath, number)),
-            NSString content when new AccessibilityText(held.Node, held.Tree.Entering).Writable
+            NSString content when held.Node.Text(held.Tree.Entering).Writable
                 => held.Tree.Send(new InputEvent.Assign(held.Node.FullPath, content.ToString())),
             _ => false,
         }));
@@ -187,13 +186,10 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     public override bool AccessibilitySelected {
         get => Current.Exists(static held => held.Node.Selected);
-        set => ignore(Current.Exists(held => {
-            Option<AccessibilityNode> owner = held.Tree.Tree.SelectionOwner(held.Node.FullPath);
-            return held.Node.CanSelect && held.Node.Selected != value && (value || owner.ForAll(static item => !item.SelectionRequired || item.SelectedCount > 1))
-                && held.Tree.Send(new InputEvent.Assign(held.Node.FullPath, value
-                    ? owner.Exists(static item => item.MultipleSelection) ? SelectionChange.Include : SelectionChange.Replace
-                    : SelectionChange.Exclude));
-        }));
+        set => ignore(Current.Filter(held => held.Node.Selected != value).Exists(held => held.Tree.Tree.Select(held.Node.FullPath,
+            !value ? SelectionChange.Exclude
+                : held.Tree.Tree.SelectionOwner(held.Node.FullPath).Exists(static owner => owner.MultipleSelection) ? SelectionChange.Include : SelectionChange.Replace)
+            .Exists(held.Tree.Send)));
     }
 
     public override NSObject? GetAccessibilityCellForColumn(nint column, nint row)
@@ -211,9 +207,9 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     public override string? AccessibilitySelectedText {
         get => Text.Filter(static text => text.Pattern.IsSome).Bind(static text =>
-            text.Content.Map(content => content[text.Selection.Start..text.Selection.End])).ValueUnsafe();
+            text.Content.Map(content => content[text.SelectedRange.Start..text.SelectedRange.End])).ValueUnsafe();
         set => ignore(value is not null && Current.Exists(held => {
-            AccessibilityText text = new(held.Node, held.Tree.Entering);
+            AccessibilityText text = held.Node.Text(held.Tree.Entering);
             return text.Writable && text.Session.Exists(session => held.Tree.Send(new InputEvent.Inserted(value) {
                 Field = session.Field,
                 Revision = session.Revision,
@@ -223,7 +219,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     public override NSValue[]? AccessibilitySelectedTextRanges {
         get => Text.Filter(static text => text.Pattern.IsSome && text.Content.IsSome)
-            .Map<NSValue[]>(static text => [NSValue.FromRange(CocoaRange(text.Selection))]).IfNone([]);
+            .Map<NSValue[]>(static text => [NSValue.FromRange(CocoaRange(text.SelectedRange))]).IfNone([]);
         set => ignore(value is [var single] && Selected(single.RangeValue));
     }
 
@@ -234,13 +230,13 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
     }
 
     public override NSRange AccessibilitySelectedTextRange {
-        get => Text.Map(static text => CocoaRange(text.Selection)).IfNone(default(NSRange));
+        get => Text.Map(static text => CocoaRange(text.SelectedRange)).IfNone(default(NSRange));
         set => ignore(Selected(value));
     }
 
     private bool Selected(NSRange range)
         => Current.Exists(held => {
-            AccessibilityText text = new(held.Node, held.Tree.Entering);
+            AccessibilityText text = held.Node.Text(held.Tree.Entering);
             return text.Select(ClampedRange(text.Length, range)).Exists(held.Tree.Send);
         });
 
@@ -265,7 +261,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     public override CGRect GetAccessibilityFrame(NSRange range)
         => Current.Bind(held => {
-            AccessibilityText text = new(held.Node, held.Tree.Entering);
+            AccessibilityText text = held.Node.Text(held.Tree.Entering);
             return text.Content.Map(content => {
                 Seq<SKRect> rects = text.Rectangles(ClampedRange(content.Length, range));
                 return rects.Head.Map(first => held.Tree.Screened(rects.Tail.Fold(first, SKRect.Union))).IfNone(CGRect.Empty);
@@ -274,8 +270,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     public override nint GetAccessibilityLine(nint index)
         => Text.Bind(text => text.Session.Bind(session => session.Geometry.Map(geometry =>
-            (nint)geometry.CaretAt((int)nint.Clamp(index, 0, session.Selection.Length),
-                index == session.Selection.Focus ? session.Selection.Affinity : CaretAffinity.Leading).Line))).IfNone(0);
+            (nint)geometry.CaretAt((int)nint.Clamp(index, 0, session.Selection.Length), session.AffinityAt(int.CreateSaturating(index))).Line))).IfNone(0);
 
     public override NSRange GetAccessibilityRangeForLine(nint line)
         => line is >= 0 and <= int.MaxValue
@@ -287,9 +282,9 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     public override NSRange GetAccessibilityRange(CGPoint point)
         => (from held in Current
-            let text = new AccessibilityText(held.Node, held.Tree.Entering)
+            let text = held.Node.Text(held.Tree.Entering)
             from local in held.Tree.LocalFromScreen(point)
-            from index in text.Geometry.Bind(geometry => geometry.CharacterIndexAt(local))
+            from index in text.Geometry.Bind(geometry => geometry.HitTest(local)).Bind(static hit => hit.Character)
             select CocoaRange(text.Character(index))).IfNone(default(NSRange));
 
     public override NSRange GetAccessibilityRange(nint index)
@@ -362,7 +357,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         => selector.Name switch {
             "accessibilityPerformPick" => Current.Exists(static held => held.Node.Role.Selectable && held.Node.Offers(Act.Press)),
             "setAccessibilityValue:" => Current.Exists(static held => held.Node.WritableRange(held.Tree.Entering).IsSome
-                || new AccessibilityText(held.Node, held.Tree.Entering).Writable),
+                || held.Node.Text(held.Tree.Entering).Writable),
             "setAccessibilityFocused:" => Current.Exists(static held => held.Node.Focusable),
             "setAccessibilitySelected:" => Current.Exists(static held => held.Node.CanSelect),
             "setAccessibilitySelectedTextRange:" or "setAccessibilitySelectedTextRanges:" => Text.Exists(static text => text.Selectable),
@@ -384,7 +379,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         };
 
     private bool Sent(Act act, bool pick = false)
-        => Current.Exists(held => (!pick || held.Node.Role.Selectable) && held.Node.Perform(act, held.Tree.Send));
+        => Current.Exists(held => (!pick || held.Node.Role.Selectable) && held.Node.Perform(act).Exists(held.Tree.Send));
 
     public override bool AccessibilityPerformPress() => Sent(Act.Press);
 
