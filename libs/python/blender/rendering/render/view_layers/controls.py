@@ -13,7 +13,7 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import properties
-from rasm.addons.layout.items import Layout, separator
+from rasm.addons.layout.items import Layout
 from rasm.addons.layout.presets import PresetList
 from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.layout.tables import Table, TableRow
@@ -368,7 +368,7 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             *map(Button, (view_layer_solo, view_layer_rename, view_layer_tint, view_layer_split)),
             *(Button(command, enum=member) for command, member in ((self.override, "setup"), (view_layer_copy, "part"), (view_layer_paste, "scope"))),
         )
-        return Panel(key="layers", title="View Layers", items=(Layout(layers, prerequisites=(self,)), separator("LINE"), commands), default_closed=True)
+        return Panel(key="layers", title="View Layers", items=(Layout(layers, prerequisites=(self,)), Layout.separator("LINE"), commands), default_closed=True)
 
     @cached_property
     def overrides(self) -> Panel:

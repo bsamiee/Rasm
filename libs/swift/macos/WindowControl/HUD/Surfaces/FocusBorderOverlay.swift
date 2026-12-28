@@ -125,12 +125,13 @@ public enum FocusBorderAlignment: String, CaseIterable, Codable, Sendable {
 
 struct FocusBorderDrawing: Equatable {
     let canvas: CGRect
-    let region: SurfaceRegion
-    let styles: [RegionStyle]
+    let frame: CGRect
+    let radii: RectangleCornerRadii
+    let layers: [LayerBody]
     let frameRate: ClosedRange<Float>
     let accent: PerceptualColor?
 
-    var groups: [RegionGroup] { styles.map { style in RegionGroup(region, style: style) } }
+    var groups: [RegionGroup] { layers.map { layer in RegionGroup(effect_layer_region(frame, radii: radii), layer: layer) } }
 }
 
 @MainActor final class FocusBorderOverlayController {
@@ -267,13 +268,11 @@ struct FocusBorderDrawing: Equatable {
     // --- [LAYER]
 
     private func layered(_ drawing: FocusBorderDrawing, around window: WindowSnapshot, level: Int32?, in environment: EnvironmentValues, on connection: ServerConnection?) -> Surface? {
-        let isLayer = configuration.prefersLayer && capabilities.contains(.layerContext) && drawing.styles.allSatisfy { style in style.surface == nil }
-        let (frame, radii) = (drawing.region.frame, drawing.region.radii)
+        let isLayer = configuration.prefersLayer && capabilities.contains(.layerContext) && drawing.layers.allSatisfy { layer in layer.surface == nil && layer.foil == nil && layer.flakes == nil }
         let line = isLayer
             ? RegionLineLayer.Drawing(
-                drawing.styles.flatMap(\.styles), in: drawing.canvas.size, around: frame, context: EffectContext(environment: environment),
-                frameRate: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : drawing.frameRate
-            ) { away in UnevenRoundedRectangle(cornerRadii: radii.grown(by: away)).path(in: frame.insetBy(dx: -away, dy: -away)) } : nil
+                drawing.layers.flatMap(\.styles), in: drawing.canvas.size, along: UnevenRoundedRectangle(cornerRadii: drawing.radii), over: drawing.frame,
+                context: EffectContext(environment: environment), frameRate: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : drawing.frameRate) : nil
         let drawn = line.map { line in
             Result { () throws(WindowServerError) in
                 let held = surface.flatMap { shown in shown.display == window.displayID ? shown : nil }
@@ -320,10 +319,10 @@ struct FocusBorderSurface: View {
     var body: some View {
         let (shift, rate) = (CGSize(width: drawing.canvas.minX - part.minX, height: drawing.canvas.minY - part.minY), drawing.frameRate)
         let groups = drawing.groups.map { group in
-            var placed = group
-            placed.frame = group.frame.offsetBy(dx: shift.width, dy: shift.height)
-            placed.style = motionPolicy.permitsMotion ? group.style : group.style.still
-            return placed
+            group.with { group in
+                group.frame = group.frame.offsetBy(dx: shift.width, dy: shift.height)
+                group.layer = motionPolicy.permitsMotion ? group.layer : group.layer.still
+            }
         }
         RegionSurface(
             groups, configuration: MetalSurfaceConfiguration(preferredFrameRateRange: CAFrameRateRange(minimum: rate.lowerBound, maximum: rate.upperBound, preferred: rate.upperBound))
@@ -336,7 +335,7 @@ struct FocusBorderSurface: View {
 // --- [LOOKS]
 
 extension FocusBorderConfiguration {
-    public func standardLook(of window: WindowSnapshot) -> [RegionStyle] {
+    public func standardLook(of window: WindowSnapshot) -> [LayerBody] {
         let look = style.look
         let primary = primaryColor ?? PerceptualColor(cgColor: NSColor.controlAccentColor.cgColor) ?? PerceptualColor(gamut: .displayP3, linear: SIMD3(0, 0.2, 1))
         let palette = [primary, secondaryColor ?? primary, glowColor ?? primary, PerceptualColor(gamut: .displayP3, linear: SIMD3(1, 1, 1))]
@@ -370,7 +369,7 @@ extension FocusBorderConfiguration {
         }
         let glow = glowColor.map { color in halo > 0 ? [stroke(shed(line, halo), ColorGradient(colors: [color]))] : [] } ?? []
         let own = shed(line, glow.isEmpty ? thrown : 0)
-        return thickness > 0 ? [RegionStyle(styles: glow + [stroke(own, colors)] + rails(around: window))] : []
+        return thickness > 0 ? [LayerBody(surface: nil, styles: glow + [stroke(own, colors)] + rails(around: window))] : []
     }
 
     private func rails(around window: WindowSnapshot) -> [LayerStyle] {
@@ -398,19 +397,13 @@ extension FocusBorderConfiguration {
     }
 
     func drawing(around window: WindowSnapshot, looks: OverlayLooks = .standard, accent: PerceptualColor? = nil, scale: CGFloat = 1) -> FocusBorderDrawing? {
-        let styles = window.frame.isFiniteNonEmpty ? looks.border(window, self) : []
-        let whole = SurfaceRegion(CGRect(origin: .zero, size: window.frame.size), radii: (cornerRadii ?? window.cornerRadii).rectangle)
-        let margin = (styles.map { style in RegionGroup(whole, style: style).spread() }.max() ?? 0) + 2 / scale
+        let layers = window.frame.isFiniteNonEmpty ? looks.border(window, self) : []
+        let radii = (cornerRadii ?? window.cornerRadii).rectangle
+        let whole = effect_layer_region(CGRect(origin: .zero, size: window.frame.size), radii: radii)
+        let margin = (layers.map { layer in RegionGroup(whole, layer: layer).spread() }.max() ?? 0) + 2 / scale
         let canvas = window.frame.insetBy(dx: -margin, dy: -margin).pixelAligned(scale: scale)
-        let region = SurfaceRegion(window.frame.offsetBy(dx: -canvas.minX, dy: -canvas.minY), radii: whole.radii)
-        return styles.isEmpty || !canvas.isFiniteNonEmpty ? nil : FocusBorderDrawing(canvas: canvas, region: region, styles: styles, frameRate: frameRate, accent: accent)
-    }
-}
-
-extension RectangleCornerRadii {
-    fileprivate func grown(by distance: CGFloat) -> Self {
-        Self(
-            topLeading: max(0, topLeading + distance), bottomLeading: max(0, bottomLeading + distance), bottomTrailing: max(0, bottomTrailing + distance), topTrailing: max(0, topTrailing + distance))
+        let frame = window.frame.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
+        return layers.isEmpty || !canvas.isFiniteNonEmpty ? nil : FocusBorderDrawing(canvas: canvas, frame: frame, radii: radii, layers: layers, frameRate: frameRate, accent: accent)
     }
 }
 

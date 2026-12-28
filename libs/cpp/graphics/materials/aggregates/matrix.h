@@ -131,7 +131,8 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
                                            metal::max(held.wear, closed ? metal::saturate(face.pressed.value - covered.value) : 0.0F))
                                        .raised(bands.support * amplitude);
 
-        const Surface_state filled = laid.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), laid.coat - laid.height) >> spots;
+        const Dual<2> over = laid.coat - laid.height;
+        const Surface_state filled = spots.settled(laid.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), over), 1.0F, 1.0F, over);
         return {
             .state = hollowed(filled.with<&Surface_state::height, &Surface_state::coat>(laid.height, laid.coat), face.bubbles, max(-face.sunk, 0.0F)),
             .grains = (bands.height - bands.support) * amplitude + filled.height + face.sunk,

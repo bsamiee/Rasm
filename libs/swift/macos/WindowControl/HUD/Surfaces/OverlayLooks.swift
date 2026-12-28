@@ -13,9 +13,9 @@ internal import SwiftUI
 @MemberwiseInit(.public) public struct OverlayLooks: Sendable {
     public static let standard = Self()
 
-    public var zone: @Sendable (ZonePart, ZonePreviewConfiguration) -> [RegionStyle] = { part, configuration in configuration.standardLook(of: part) }
-    public var menu: @Sendable (RadialMenuPart, RadialMenuConfiguration) -> [RegionStyle] = { part, configuration in configuration.standardLook(of: part) }
-    public var border: @Sendable (WindowSnapshot, FocusBorderConfiguration) -> [RegionStyle] = { window, configuration in configuration.standardLook(of: window) }
+    public var zone: @Sendable (ZonePart, ZonePreviewConfiguration) -> [LayerBody] = { part, configuration in configuration.standardLook(of: part) }
+    public var menu: @Sendable (RadialMenuPart, RadialMenuConfiguration) -> [LayerBody] = { part, configuration in configuration.standardLook(of: part) }
+    public var border: @Sendable (WindowSnapshot, FocusBorderConfiguration) -> [LayerBody] = { window, configuration in configuration.standardLook(of: window) }
     public var proxy: @Sendable (WindowTravel, WindowProxyMode, WindowProxyStyle) -> WindowProxyLook = { travel, mode, style in style.standardLook(of: travel, as: mode) }
 }
 
@@ -94,13 +94,7 @@ extension BezelRadii {
 
 // --- [STYLES]
 
-extension RegionStyle {
-    var still: Self {
-        var style = self
-        style.styles = styles.map { style in style.with { style in style.line?.cyclesPerSecond = 0 } }
-        return style
-    }
-}
+extension LayerBody { var still: Self { with { layer in layer.styles = styles.map { style in style.with { style in style.line?.cyclesPerSecond = 0 } } } } }
 
 extension OverlayLighting {
     var angle: Angle { .degrees(Double(angleDegrees.isFinite ? angleDegrees : Self().angleDegrees)) }

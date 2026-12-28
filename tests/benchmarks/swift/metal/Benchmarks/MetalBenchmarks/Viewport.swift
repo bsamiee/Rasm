@@ -117,7 +117,7 @@ extension Workload {
     @ListBuilder<Workload> static var surfaces: [Self] {
         let section = ViewportSection([ViewportPlane(origin: SIMD3(0, 0, -3.3), normal: SIMD3(0, 0, 1), across: SIMD3(1, 0, 0))].compactMap(\.self))
         mesh("256-boxes-hatched-where-cut", of: { stage throws(RenderingError) in try stage.boxes() }) { boxes, camera, stage, graph throws(RenderingError) in
-            try graph.encode(.plan(ViewportSurfaces.capped(boxes, cut: section, from: camera, into: stage.output, graph: &graph)))
+            try graph.encode(ViewportSurfaces.capped(boxes, cut: section, from: camera, into: stage.output, graph: &graph))
         }
         let layers: KeyValuePairs<String, viewport_layers> = ["xray": .xray, "glass": .glass]
         layers.map { name, layers in

@@ -2,8 +2,10 @@
 
 #include <simd/simd.h>
 
+#include <array>
 #include <bit>
 #include <cmath>
+#include <compare>
 #include <format>
 #include <functional>
 #include <map>
@@ -18,6 +20,7 @@
 #include "graphics/materials/layouts/drawn.h"
 #include "graphics/materials/layouts/unit_list.h"
 #include "graphics/materials/library.hpp"
+#include "graphics/materials/sampling/pages.h"
 #include "graphics/vector/paths.h"
 #include "steps.hpp"
 
@@ -29,7 +32,6 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto texels_per_region = 16UZ;
 constexpr Relief_relaxation usual_relaxation{.relaxation = 0.8F, .passes = 8U};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -53,39 +55,45 @@ auto segments_of(std::int64_t first, std::int64_t size, std::int64_t length, std
            | std::ranges::to<std::vector>();
 }
 
+auto blocks_in(const Window& window, Texels extent, Texels step) -> std::vector<Window> {
+    const auto columns = segments_of(window.first.x, window.size.x, extent.x, step.x);
+    const auto rows = segments_of(window.first.y, window.size.y, extent.y, step.y);
+    return std::views::indices(columns.size() * rows.size()) | std::views::transform([&](std::size_t index) {
+        const auto [left, width] = columns[index % columns.size()];
+        const auto [top, height] = rows[index / columns.size()];
+        return Window{.first = {.x = left, .y = top}, .size = {.x = width, .y = height}};
+    }) | std::ranges::to<std::vector>();
+}
+
 // --- [START]
 
-auto map_mask(Recorder& recorder, const material_outline& outline) -> Placement_maps {
-    const auto raster = recorder.domain.raster;
-    const auto level = outline.level > 0.0F ? outline.level : 0.5F;
-    const auto& bounds = recorder.domain.bounds;
+auto level_of(const material_outline& outline) -> float { return outline.level > 0.0F ? outline.level : 0.5F; }
+
+auto edges_of(const Domain& domain, const material_outline& outline) -> imaging_outline {
+    return {.domain = domain.relief, .boundary = {.level = level_of(outline)}, .continuations = domain.continued()};
+}
+
+auto units_of(const Domain& domain, const material_outline& outline) -> imaging_region_search {
+    return region_search(domain, {.low = level_of(outline), .high = INFINITY, .diagonal = outline.diagonal, .capacity = outline.capacity});
+}
+
+auto map_mask(Recorder& recorder, const Domain& domain, const material_outline& outline) -> Placement_maps {
     const MTLTextureSwizzleChannels channels{.red = static_cast<MTLTextureSwizzle>(MTLTextureSwizzleRed + outline.channel)};
     const id<MTLTexture> mask = recorder.storing.kept([&] { return scheduling::required(levels_of(borrowed(outline.mask), 0U, 1U, channels), "the mask has no view of its channel"); });
-    const id<MTLBuffer> _Nullable continuations = recorder.domain.continuations;
-    const imaging_outline drawn{.domain = recorder.domain.relief, .boundary = {.level = level}, .continuations = recorder.domain.continued()};
-    const auto edges = recorder.run<imaging_outline_plan>(drawn,
-        raster,
-        {{imaging_outline_role_mask, mask},
-            {imaging_outline_role_positions, borrowed(bounds.positions)},
-            {imaging_outline_role_charts, borrowed(bounds.charts)},
-            {imaging_outline_role_continuations, continuations}},
-        {{imaging_outline_role_distance, nil}});
-    const auto search = region_search(recorder.domain, {.low = level, .high = INFINITY, .diagonal = outline.diagonal, .capacity = outline.capacity});
-    const auto found = recorder.run<imaging_regions_plan>(search,
-        raster,
-        {{imaging_region_role_values, mask},
-            {imaging_region_role_charts, borrowed(bounds.charts)},
-            {imaging_region_role_positions, borrowed(bounds.positions)},
-            {imaging_region_role_continuations, continuations}},
-        {{imaging_region_role_numbers, nil}, {imaging_region_role_regions, nil}});
+    auto drawn = domain.mesh(imaging_outline_role_positions, imaging_outline_role_charts, imaging_outline_role_continuations);
+    drawn.emplace(imaging_outline_role_mask, mask);
+    const auto edges = recorder.run<imaging_outline_plan>(edges_of(domain, outline), domain.extent.grid(), drawn, {{imaging_outline_role_distance, nil}});
+    auto covered = domain.mesh(imaging_region_role_positions, imaging_region_role_charts, imaging_region_role_continuations);
+    covered.emplace(imaging_region_role_values, mask);
+    const auto found = recorder.run<imaging_regions_plan>(units_of(domain, outline), domain.extent.grid(), covered, {{imaging_region_role_numbers, nil}, {imaging_region_role_regions, nil}});
     const id<MTLBuffer> regions = found.buffer(imaging_region_role_regions);
     const auto capacity = regions.length / sizeof(Region);
     const id<MTLBuffer> rows = recorder.storing.room<material_set_unit>(capacity);
-    const bool rolled = bounds.positions != nullptr;
-    recorder.dispatch("material_region_units",
-        MTLSizeMake(capacity, 1U, 1U),
-        {},
-        {{.slot = 0U, .value = Range{.buffer = regions}}, {.slot = 1U, .value = scheduling::bytes(rolled ? 1U : 0U)}, {.slot = 3U, .value = Range{.buffer = rows}}});
+    const bool rolled = domain.bounds.positions != nullptr;
+    recorder.enqueue(
+        {.kernel = {.name = "material_region_units"},
+            .grid = MTLSizeMake(capacity, 1U, 1U),
+            .arguments = {{.slot = 0U, .value = Range{.buffer = regions}}, {.slot = 1U, .value = scheduling::bytes(rolled ? 1U : 0U)}, {.slot = 3U, .value = Range{.buffer = rows}}}});
     return {
         .distances = edges.texture(imaging_outline_role_distance),
         .units = found.texture(imaging_region_role_numbers),
@@ -95,14 +103,13 @@ auto map_mask(Recorder& recorder, const material_outline& outline) -> Placement_
     };
 }
 
-auto heights_from(Recorder& recorder, id<MTLTexture> normals, const Relief_relaxation& relaxation) -> id<MTLTexture> {
-    const auto& [texel, across, down] = recorder.domain.relief;
+auto rising(const Domain& domain, id<MTLTexture> normals, const Environment& environment) -> imaging_relief {
     const simd_float2 extent{static_cast<float>(normals.width), static_cast<float>(normals.height)};
-    const imaging_relief asked{
-        .domain = {.texel_size = recorder.domain.size() / extent, .across = across, .down = down}, .relaxation = relaxation, .complete = recorder.domain.bounds.positions == nullptr ? 1U : 0U
+    return {
+        .domain = {.texel_size = domain.size() / extent, .across = domain.relief.across, .down = domain.relief.down},
+        .relaxation = environment.relaxation.value_or(usual_relaxation),
+        .complete = domain.bounds.positions == nullptr ? 1U : 0U
     };
-    return recorder.run<imaging_relief_plan>(asked, MTLSizeMake(normals.width, normals.height, 1U), {{imaging_relief_role_normals, normals}}, {{imaging_relief_role_heights, nil}})
-        .texture(imaging_relief_role_heights);
 }
 
 // --- [SUPPLIES]
@@ -149,31 +156,27 @@ auto rows_of(const material_supply& supply, id<MTLTexture> _Nullable relief) -> 
 
 // --- [WINDOWS]
 
+auto Tile::placed(scheduling::Pass pass) const -> scheduling::Pass {
+    std::ranges::for_each(data::outcomes::borrowed(points.get()), [&](const Point_list& listed) {
+        pass.kernel.constants.push_back({.index = material_points_constant, .value = 1U, .type = scheduling_constant_type_bool});
+        pass.arguments.append_range(listed.arguments);
+    });
+    return pass;
+}
+
 auto floor_of(std::int64_t value, std::int64_t step) -> std::int64_t { return value - remainder_of(value, step); }
 
 auto tiles_in(const Window& window, Texels extent, std::int64_t step) -> std::vector<Tile> {
-    const auto columns = segments_of(window.first.x, window.size.x, extent.x, step);
-    const auto rows = segments_of(window.first.y, window.size.y, extent.y, step);
-    return std::views::indices(columns.size() * rows.size()) | std::views::transform([&](std::size_t index) {
-        const auto [left, width] = columns[index % columns.size()];
-        const auto [top, height] = rows[index / columns.size()];
-        return Tile{
-            .first = {.x = static_cast<std::uint32_t>(remainder_of(left, extent.x)), .y = static_cast<std::uint32_t>(remainder_of(top, extent.y))},
-            .width = static_cast<std::uint32_t>(width),
-            .height = static_cast<std::uint32_t>(height),
-            .lattice = {.x = left, .y = top}
-        };
+    return blocks_in(window, extent, {.x = step, .y = step}) | std::views::transform([&](const Window& block) {
+        const auto wrapped = [&](int axis) { return static_cast<std::uint32_t>(remainder_of(block.first[axis], extent[axis])); };
+        return Tile{.first = {.x = wrapped(0), .y = wrapped(1)}, .width = static_cast<std::uint32_t>(block.size.x), .height = static_cast<std::uint32_t>(block.size.y), .lattice = block.first};
     }) | std::ranges::to<std::vector>();
 }
 
 auto parts_of(const Window& window, Texels side) -> std::vector<Window> {
-    const auto columns = segments_of(0, window.size.x, window.size.x, side.x);
-    const auto rows = segments_of(0, window.size.y, window.size.y, side.y);
-    return std::views::indices(columns.size() * rows.size()) | std::views::transform([&](std::size_t index) {
-        const auto [left, width] = columns[index % columns.size()];
-        const auto [top, height] = rows[index / columns.size()];
-        return Window{.first = window.first + Texels{.x = left, .y = top}, .size = {.x = width, .y = height}};
-    }) | std::ranges::to<std::vector>();
+    return blocks_in({.size = window.size}, window.size, side)
+           | std::views::transform([&](const Window& block) { return Window{.first = window.first + block.first, .size = block.size}; })
+           | std::ranges::to<std::vector>();
 }
 
 // --- [DOMAIN]
@@ -199,18 +202,19 @@ auto Domain::over(const Window& window) const -> Relief_domain {
     return {.texel_size = relief.texel_size, .across = wrap(0, relief.across), .down = wrap(1, relief.down)};
 }
 
-auto Domain::origin_of(const Window& window) const -> metal_grid_origin {
-    return {.x = static_cast<std::uint32_t>(remainder_of(window.first.x, extent.x)), .y = static_cast<std::uint32_t>(remainder_of(window.first.y, extent.y))};
-}
-
-auto Domain::interior(const Window& over, const Window& need) const -> Interior {
+auto Domain::inside(const Window& over, const Window& need) const -> Sample_region {
     const auto axis = [&](int at) {
         const bool whole = over.spans(at, extent);
-        return std::pair{static_cast<std::size_t>(whole ? 0 : need.first[at] - over.first[at]), static_cast<std::size_t>(whole ? extent[at] : need.size[at])};
+        const auto from = whole ? 0 : need.first[at] - over.first[at];
+        return std::pair{static_cast<std::int32_t>(from), static_cast<std::int32_t>(from + (whole ? extent[at] : need.size[at]))};
     };
-    const auto [left, width] = axis(0);
-    const auto [top, height] = axis(1);
-    return {.origin = MTLSizeMake(left, top, 0U), .grid = MTLSizeMake(width, height, 1U)};
+    const auto [left, right] = axis(0);
+    const auto [top, bottom] = axis(1);
+    return {.left = left, .top = top, .right = right, .bottom = bottom};
+}
+
+auto Domain::mesh(std::uint32_t positions, std::uint32_t charts, std::uint32_t onward) const -> std::map<std::uint32_t, id<MTLResource> _Nullable> {
+    return {{positions, borrowed(bounds.positions)}, {charts, borrowed(bounds.charts)}, {onward, continuations}};
 }
 
 auto Domain::region(const Tile& tile, std::uint32_t stride, metal_grid_origin continued) const -> Material_region {
@@ -353,30 +357,42 @@ auto Environment::hold(scheduling::Storing& storing) -> void {
     });
 }
 
-auto place(Recorder& recorder, const Environment& environment) -> Placement_maps {
+auto place(Recorder& recorder, const Domain& domain, const Environment& environment) -> Placement_maps {
     const auto drawn = [&](const material_outline& outline) {
-        return environment.outlines == nil ? map_mask(recorder, outline)
+        return environment.outlines == nil ? map_mask(recorder, domain, outline)
                                            : Placement_maps{.rows = environment.units, .stock = recorder.storing.copy(std::span{&outline.stock, 1UZ}), .outlines = environment.outlines};
     };
+    const auto risen = [&](id<MTLTexture> normals) {
+        return recorder
+            .run<imaging_relief_plan>(
+                rising(domain, normals, environment), MTLSizeMake(normals.width, normals.height, 1U), {{imaging_relief_role_normals, normals}}, {{imaging_relief_role_heights, nil}})
+            .texture(imaging_relief_role_heights);
+    };
     auto maps = environment.outline.transform(drawn).value_or(Placement_maps{});
-    const auto normals = environment.normals();
-    maps.relief = normals != nil ? heights_from(recorder, normals, environment.relaxation.value_or(usual_relaxation)) : environment.raised;
+    maps.relief = scheduling::filled(environment.normals()).transform(risen).value_or(environment.raised);
     return maps;
 }
 
 auto placement_bytes(const Domain& domain, const Environment& environment) -> Held_bytes {
-    constexpr auto pyramid_share = 4.0 / 3.0;
-    constexpr auto drawn = sizeof(simd_float4) + sizeof(simd_uint4);
-    constexpr auto integrating = pyramid_share * (sizeof(simd_float2) + sizeof(float)) + sizeof(float);
-    const auto sums = std::size_t{region_spread_sums} + (domain.bounds.positions != nullptr ? std::size_t{region_middle_sums} : 0U);
-    const auto labeling = 5.0 * sizeof(std::uint32_t) + static_cast<double>(sums * sizeof(std::uint64_t)) / static_cast<double>(texels_per_region);
-    const auto texels = domain.all().texels();
-    const bool pictured = environment.outline && environment.outlines == nil;
-    const bool raised = environment.normals() != nil;
-    return {
-        .kept = texels * ((pictured ? drawn + region_bytes() : 0.0) + (raised ? sizeof(float) : 0.0)) + static_cast<double>(environment.outlines.length + environment.units.length),
-        .working = texels * std::max(pictured ? labeling + domain.nearest_bytes() : 0.0, raised ? integrating + domain.nearest_bytes() : 0.0)
+    const auto drawn = [&](const material_outline& outline) {
+        const auto edges = Recorder::footprint<imaging_outline_plan>(edges_of(domain, outline),
+            domain.extent.grid(),
+            domain.mesh(imaging_outline_role_positions, imaging_outline_role_charts, imaging_outline_role_continuations),
+            {imaging_outline_role_mask},
+            {imaging_outline_role_distance});
+        return edges.beside(Recorder::footprint<imaging_regions_plan>(units_of(domain, outline),
+            domain.extent.grid(),
+            domain.mesh(imaging_region_role_positions, imaging_region_role_charts, imaging_region_role_continuations),
+            {imaging_region_role_values},
+            {imaging_region_role_numbers, imaging_region_role_regions}));
     };
+    const auto risen = [&](id<MTLTexture> normals) {
+        return Recorder::footprint<imaging_relief_plan>(
+            rising(domain, normals, environment), MTLSizeMake(normals.width, normals.height, 1U), {}, {imaging_relief_role_normals}, {imaging_relief_role_heights});
+    };
+    const Held_bytes given{.kept = static_cast<double>(environment.outlines.length + environment.units.length)};
+    return given.beside(environment.outlines == nil ? environment.outline.transform(drawn).value_or(Held_bytes{}) : Held_bytes{})
+        .beside(scheduling::filled(environment.normals()).transform(risen).value_or(Held_bytes{}));
 }
 
 // --- [REGIONS]
@@ -386,7 +402,5 @@ auto region_search(const Domain& domain, Region_rule rule) -> imaging_region_sea
     rule.capacity = rule.capacity > 0U ? std::min(rule.capacity, domain.bounds.width * domain.bounds.height) + 1U : 0U;
     return {.domain = domain.relief, .rule = rule, .stock = {}, .continuations = domain.continued()};
 }
-
-auto region_bytes() -> double { return static_cast<double>(region_piece_words * sizeof(std::uint32_t) + sizeof(Region)) / static_cast<double>(texels_per_region); }
 
 }

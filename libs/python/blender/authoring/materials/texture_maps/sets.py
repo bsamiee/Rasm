@@ -15,7 +15,7 @@ from rasm.image_data.images import udim_path
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.inputs import ports
-from rasm.materials.surfaces.normals import bump, shading_vector, tangent_normal, uv_frame
+from rasm.materials.surfaces.normals import bump, geometry_normal, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, ImagePlane, ImageSource
 from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
 from rasm.records.faults import accumulated, combined, Outcome
@@ -147,8 +147,7 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
         return flat
 
     position = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector)
-    geometry = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Normal", socket_type=bpy.types.NodeSocketVector)
-    normal = shading_vector(geometry, vector_type="NORMAL", to="OBJECT")
+    normal = shading_vector(geometry_normal(), vector_type="NORMAL", to="OBJECT")
     x, y, z = map(abs, (normal["X"], normal["Y"], normal["Z"]))
     peak = math("MAXIMUM", math("MAXIMUM", x, y), z)
     if setup.projection_blend == 0.0:

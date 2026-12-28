@@ -206,20 +206,13 @@ static inline auto glass_field(const metal_seed_parameters seed) -> uint { retur
     constexpr float grazing = -0.02F;
     const bool falls = ray.z < grazing;
     const float2 span = falls ? (float2(page.rise, 0.0F) - lens.z) / ray.z : float2(0.0F);
-    const auto above = [&](const float along) {
+    const auto above = [&](const float along, const float) {
         const float3 at = lens + along * ray;
         return at.z - page.height(at.x);
     };
-    const float stride = (span.y - span.x) / float(marches);
-    const float3 crossed = fold(Steps<marches>(page.rise > 0.0F ? marches : 0U), float3(span.x, span.y, 0.0F), [&](const uint step, const float3 held) {
-        const float next = span.x + stride * float(step + 1U);
-        return held.z > 0.0F ? held : above(next) <= 0.0F ? float3(next - stride, next, 1.0F) : float3(next, span.y, 0.0F);
-    });
-    const float2 bracket = fold(Steps<halvings>(page.rise > 0.0F ? halvings : 0U), crossed.xy, [&](const uint, const float2 held) {
-        const float middle = 0.5F * (held.x + held.y);
-        return above(middle) > 0.0F ? float2(middle, held.y) : float2(held.x, middle);
-    });
-    const float traveled = page.rise > 0.0F ? 0.5F * (bracket.x + bracket.y) : span.y;
+    const auto next = [&](const uint step, const Crossing<float>) { return metal::mix(span.x, span.y, float(step + 1U) / float(marches)); };
+    const Crossing<float> crossed = first_crossing<halvings>(Steps<marches>(page.rise > 0.0F ? marches : 0U), Crossing<float>{span.x, span.x, 0.0F}, next, above);
+    const float traveled = crossed.met ? 0.5F * (crossed.before + crossed.at) : span.y;
     const float3 hit = lens + traveled * ray;
 
     const float bend = page.slope(hit.x);

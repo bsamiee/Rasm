@@ -16,7 +16,6 @@ from rasm.addons.screens.node_editor import NodeEditor
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT, Condition
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.datablocks.rna.values import length_scale
 from rasm.materials.designs.definitions import LIBRARY, Offered, offered_listing
 from rasm.materials.designs.materials import active_item, MaterialDesign
 from rasm.materials.designs.nodes import GroupNode, StageNode
@@ -90,18 +89,21 @@ def _offered(*, surfaces: bool) -> tuple[tuple[str, str], ...]:
 
 
 def _layable(context: bpy.types.Context, /) -> tuple[tuple[str, str], ...]:
-    own = MaterialDesign.active(context).map(lambda design: design.design_tree).default_value(None)
-    trees = ((tree.name, "This File" if tree.library is None else tree.library.name) for tree in design_trees() if own is None or not tree.lays(own))
+    own = _tree(context).default_value(None)
+    trees = ((tree.name_full, "This File" if tree.library is None else tree.library.name) for tree in design_trees() if own is None or not tree.lays(own))
     return (*trees, *((name, "Library") for name in offered_listing().map(lambda listing: tuple(listing.chains)).default_value(())))
 
 
 def _fields(context: bpy.types.Context, /) -> tuple[tuple[str, str], ...]:
-    tree = MaterialDesign.active(context).map(lambda design: design.design_tree).default_value(None)
-    held = () if tree is None else (node for node in tree.nodes if isinstance(node, StageNode) and node.role is Role.FIELD)
+    held = (node for tree in _tree(context).to_option().to_list() for node in tree.nodes if isinstance(node, StageNode) and node.role is Role.FIELD)
     return (*((node.name, node.label or label(node.stage)) for node in held), *_offered(surfaces=False))
 
 
 # --- [LOOKUP]
+
+
+def _tree(context: bpy.types.Context, /) -> Outcome[DesignTree]:
+    return MaterialDesign.active(context).bind(lambda design: design.required)
 
 
 def _staged(call: Call[StepChoice], /) -> Outcome[tuple[DesignTree, StageNode | GroupNode]]:
@@ -112,7 +114,7 @@ def _staged(call: Call[StepChoice], /) -> Outcome[tuple[DesignTree, StageNode | 
         node = tree.nodes.get(name)
         return Ok((tree, node)) if isinstance(node, StageNode | GroupNode) else Error(Fault.of(Reason.ABSENT, tree, member=name))
 
-    return MaterialDesign.active(call.context).bind(lambda design: design.required).bind(lambda tree: tree.editable).bind(found)
+    return _tree(call.context).bind(lambda tree: tree.editable).bind(found)
 
 
 def _grown(context: bpy.types.Context, name: str, /) -> Outcome[DesignTree]:
@@ -120,14 +122,9 @@ def _grown(context: bpy.types.Context, name: str, /) -> Outcome[DesignTree]:
 
     def started(receiver: bpy.types.Object, /) -> Outcome[DesignTree]:
         with ExitStack() as scope:
-            made = DesignTree.new(name, length_scale(context.scene), scope)
-            return commit(made.bind(lambda tree: MaterialDesign.place(context, receiver, tree).map(lambda _: tree)), scope)
+            return commit(DesignTree.new(name, scope).bind(lambda tree: MaterialDesign.place(receiver, tree).map(lambda _: tree)), scope)
 
-    match MaterialDesign.active(context).map(lambda design: design.design_tree):
-        case Ok(DesignTree() as tree):
-            return tree.editable
-        case _:
-            return active_item(context).bind(started)
+    return _tree(context).map(lambda tree: tree.editable).default_with(lambda _: active_item(context).bind(started))
 
 
 def _known(name: str, /) -> Outcome[str]:
@@ -143,14 +140,13 @@ def add_design_step(call: Call[StageChoice]) -> Outcome[OperatorResult]:
     """Adds a stage or another design as a step of the active material's design, or starts a new material from it. The named fields of a design stay open to change here."""
     form = call.properties
     name, _, base = form.step.partition(".")
-    shared = next((tree for tree in design_trees() if tree.name == form.step), None)
+    shared = next((tree for tree in design_trees() if tree.name_full == form.step), None)
 
     def opened(library: MaterialLibrary, /) -> Outcome[DesignTree]:
         chain = library.listing.chains[form.step]
         held = {"formed": chain} if isinstance(chain, list) else {"formed": stated(chain, "stages"), "fields": stated(chain, "fields") or {}}
         with ExitStack() as scope:
-            made = DesignTree.new(form.step, length_scale(call.context.scene), scope)
-            return commit(Design.read(library, held).bind(lambda read: made.bind(lambda tree: tree.place(read).map(lambda _: tree))), scope)
+            return commit(Design.read(library, held).bind(lambda read: DesignTree.new(form.step, scope).bind(lambda tree: tree.place(read).map(lambda _: tree))), scope)
 
     def added(laid: DesignTree | None, tree: DesignTree, /) -> Outcome[OperatorResult]:
         after = tree.nodes.get(form.after)
@@ -167,7 +163,7 @@ def add_design_step(call: Call[StageChoice]) -> Outcome[OperatorResult]:
 @Operator.of(condition=ACTIVE_OBJECT & Offered(), icon="DUPLICATE")
 def vary_material_design(call: Call) -> Outcome[OperatorResult]:
     """Gives the active object a material of its own over the design it wears, to change on this object alone while the rest follows the design."""
-    return active_item(call.context).bind(lambda item: MaterialDesign.active(call.context).bind(lambda design: design.vary(call.context, item))).map(lambda _: Finished())
+    return active_item(call.context).bind(lambda item: MaterialDesign.active(call.context).bind(lambda design: design.vary(item))).map(lambda _: Finished())
 
 
 @Operator.of(StepChoice, icon="X")
@@ -223,7 +219,7 @@ def show_design_control(call: Call[StepChoice]) -> Outcome[OperatorResult]:
 
 @Operator.of(StepChoice, condition=ACTIVE_OBJECT & Offered(), icon="BRUSH_DATA")
 def paint_design_picture(call: Call[StepChoice]) -> Outcome[OperatorResult]:
-    """Starts painting the picture a field reads: its image where it has one, else an attribute of the mesh, made and named after the field where none is chosen."""
+    """Starts painting the picture a field reads: its image where it has one, else the color attribute or vertex group it names, a new attribute with the name of the field where none is chosen."""
     path, tools = call.properties.control, call.context.tool_settings
 
     def painted(tree: DesignTree, node: StageNode | GroupNode, receiver: bpy.types.Object, /) -> Outcome[str]:
@@ -234,7 +230,16 @@ def paint_design_picture(call: Call[StepChoice]) -> Outcome[OperatorResult]:
             tools.image_paint.mode, tools.image_paint.canvas = "IMAGE", slot.image
             return Ok("TEXTURE_PAINT")
         name = slot.attribute or tree.names[node]
-        held = mesh.color_attributes.get(name) or mesh.color_attributes.new(name, "FLOAT_COLOR", "POINT")
+        held = mesh.color_attributes.get(name)
+        if slot.attribute and held is None:
+            other, group = mesh.attributes.get(name), receiver.vertex_groups.get(name)
+            if other is not None:
+                remedy = f"It holds {other.data_type} by {other.domain}. Convert it under Object Data > Attributes, or clear its name on the field to paint a new one"
+                return Error(Fault.of(Reason.UNMET, name, remedy, member="a color by point or face corner, which a brush paints"))
+            if group is not None:
+                receiver.vertex_groups.active = group
+                return Ok("WEIGHT_PAINT")
+        held = held or mesh.color_attributes.new(name, "FLOAT_COLOR", "POINT")
         mesh.color_attributes.active_color, slot.attribute = held, held.name
         return Ok("VERTEX_PAINT")
 
@@ -261,8 +266,7 @@ def enter_design_group(call: Call) -> None:
 def edit_material_design(call: Call) -> Outcome[OperatorResult]:
     """Shows the nodes of the active material's design in the largest node editor, or in the largest editor where none is open."""
     editor = AreaQuery(space=bpy.types.SpaceNodeEditor).largest().or_else_with(lambda _: AreaQuery().largest(where=lambda at: at.area != call.context.area))
-    tree = MaterialDesign.active(call.context).bind(lambda design: design.required)
-    return tree.bind(lambda held: editor.bind(lambda at: NodeEditor.open(at, held))).bind(lambda shown: shown.frame()).map(lambda _: Finished())
+    return _tree(call.context).bind(lambda held: editor.bind(lambda at: NodeEditor.open(at, held))).bind(lambda shown: shown.frame()).map(lambda _: Finished())
 
 
 # --- [FILES]
@@ -273,14 +277,13 @@ def open_material_design(call: Call) -> Outcome[OperatorResult]:
     """Opens a design file on the active object as a new material, its stages and fields as nodes and its chains as shared designs."""
     path = call.paths[0]
     opened = LIBRARY[call.addon]().bind(lambda library: Design.read(library, path))
-    return opened.bind(lambda design: active_item(call.context).bind(lambda item: MaterialDesign.place(call.context, item, design, name=label(path.stem)))).map(lambda _: Finished())
+    return opened.bind(lambda design: active_item(call.context).bind(lambda item: MaterialDesign.place(item, design, name=label(path.stem)))).map(lambda _: Finished())
 
 
 @Operator.of(condition=Offered(), invoke=SaveFile(extensions=(_SUFFIX,)), icon="FILE_TICK")
 def save_material_design(call: Call) -> Outcome[OperatorResult]:
     """Writes the design of the active material to a file that states every value, painted images beside it."""
-    tree = MaterialDesign.active(call.context).bind(lambda design: design.required)
-    design = LIBRARY[call.addon]().bind(lambda library: tree.bind(lambda held: held.design(library)))
+    design = LIBRARY[call.addon]().bind(lambda library: _tree(call.context).bind(lambda held: held.design(library)))
     return design.bind(lambda held: held.write(call.paths[0])).map(lambda path: Finished.wrote((path,)))
 
 

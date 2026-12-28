@@ -3,6 +3,7 @@
 #include <boost/scope/scope_exit.hpp>
 #include <rhinoSdkChannelAttributes.h>
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -73,6 +74,10 @@ struct Clipping {
     auto with(const ON_UUID& id, const ON_PlaneEquation& removed) const -> Clipping;
 
     auto without(const ON_UUID& id) const -> Clipping;
+
+    auto cutting(const CRhinoObject& object) const -> Clipping;
+
+    auto same_planes(const Clipping& other) const -> bool { return std::ranges::equal(planes, other.planes, {}, &ON_ClippingPlaneInfo::m_plane_id, &ON_ClippingPlaneInfo::m_plane_id); }
 
     auto apply(CRhinoDisplayPipeline& pipeline) const -> void;
 };
@@ -205,18 +210,18 @@ struct Displays {
 
     const std::stop_token closing;
     values::Slot_map<std::shared_ptr<Drawing>> drawings;
-    values::Slot_map<std::shared_ptr<values::Live_registration>> registrations;
+    values::Slot_map<std::shared_ptr<values::Live_registration>> pipelines;
     values::Slot_map<std::shared_ptr<Settings>> settings;
     values::Slot_map<std::shared_ptr<View_render>> renders;
 
     explicit Displays(std::uint32_t first_pool, std::stop_token session = {})
-        : closing{std::move(session)}, drawings{first_pool}, registrations{first_pool + 1U}, settings{first_pool + 2U}, renders{first_pool + 3U} {}
+        : closing{std::move(session)}, drawings{first_pool}, pipelines{first_pool + 1U}, settings{first_pool + 2U}, renders{first_pool + 3U} {}
 
     auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-        return handle.pool == drawings.serial()        ? drawings.remove(handle)
-               : handle.pool == registrations.serial() ? registrations.take(handle).transform(values::Live_registration::retire)
-               : handle.pool == renders.serial()       ? renders.remove(handle)
-                                                       : settings.take(handle).and_then(restore_settings);
+        return handle.pool == drawings.serial()    ? drawings.remove(handle)
+               : handle.pool == pipelines.serial() ? pipelines.take(handle).transform(values::Live_registration::retire)
+               : handle.pool == renders.serial()   ? renders.remove(handle)
+                                                   : settings.take(handle).and_then(restore_settings);
     }
 };
 
@@ -264,11 +269,15 @@ auto pixel_scale_of(const CRhinoDisplayPipeline& pipeline) -> double;
 
 auto whole_port_of(const CRhinoDisplayPipeline& pipeline, const ON_4iRect& port) -> ON_4iRect;
 
-auto clip_to(CRhinoDisplayPipeline& pipeline, const ON_PlaneEquation& kept, std::invocable auto drawn) -> void {
+auto draw_clipped(CRhinoDisplayPipeline& pipeline, const Clipping& clipping, std::invocable auto drawn) -> void {
     const auto prior = Clipping::of(pipeline);
     const boost::scope::scope_exit restored{[&] noexcept { values::contain([&] { prior.apply(pipeline); }); }};
-    prior.with(drawn_viewport_of(pipeline), kept.NegatedPlaneEquation()).apply(pipeline);
+    clipping.apply(pipeline);
     std::invoke(drawn);
+}
+
+auto clip_to(CRhinoDisplayPipeline& pipeline, const ON_PlaneEquation& kept, std::invocable auto drawn) -> void {
+    draw_clipped(pipeline, Clipping::of(pipeline).with(drawn_viewport_of(pipeline), kept.NegatedPlaneEquation()), std::move(drawn));
 }
 
 auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -> std::vector<bool>;
@@ -276,12 +285,6 @@ auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -
 auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool;
 
 auto camera_distances(CRhinoDisplayPipeline& pipeline, ON_2iSize size) -> std::expected<std::vector<float>, values::Rhino_error>;
-
-template <std::derived_from<CRhinoDisplayConduit> Conduit, typename... Document>
-auto adopt_enabled(std::shared_ptr<Conduit> conduit, Document... document) -> std::expected<std::shared_ptr<Conduit>, values::Rhino_error> {
-    conduit->Enable(document...);
-    return data::outcomes::require(conduit->IsEnabled(), values::Rhino_error::declined).and_then([&conduit] { return values::Live_registration::adopt(std::move(conduit)); });
-}
 
 // --- [IMAGES]
 
@@ -328,8 +331,6 @@ auto draw_framed(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_
 // --- [REGISTRATIONS]
 
 auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino_pipeline_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
-
-auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
 auto reset_pipelines(std::optional<const CRhinoDoc&> spared = std::nullopt) -> void;
 

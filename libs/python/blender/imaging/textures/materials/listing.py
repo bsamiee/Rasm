@@ -16,8 +16,8 @@ import numpy
 from numpy.typing import NDArray
 
 import rasm.bindings.listing
-from rasm.bindings.listing import Choice, installed, Interface, named
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.bindings.listing import Choice, installed, Interface
+from rasm.records.faults import accumulated, Fault, named, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.records.iterables import grouped
 
@@ -326,7 +326,7 @@ class Listing(Shipped, frozen=True, kw_only=True, eq=False, dict=True):
     def channel(self, name: str, /) -> Outcome[Channel]:
         """Finds a property by the name files use, a fault telling that name where a design's own was given."""
         own = next((channel.exchange for channel in self.properties if channel.name == name), None)
-        held = named(self.channels, name, "listing")
+        held = named("listing", name, self.channels)
         return held if own is None or held.is_ok() else Error(Fault.of(Reason.ABSENT, "listing", f"Files name it {own}", member=name))
 
     @cached_property

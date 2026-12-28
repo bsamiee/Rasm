@@ -5,8 +5,8 @@
         "buffed": { "swell": { "base": "melt", "amplitude": 4.14e-5, "wavelength": 0.03 }, "roughness": 0.12 },
         "floated": { "swell": { "base": "melt", "amplitude": 3.31e-7, "wavelength": 0.06, "stretch": 6 } },
         "rolled": { "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.03, "stretch": 2 } },
-        "reeded": { "figures": [{ "pitch": [0.0127, 0.0], "depth": 0.0016, "rounding": 0.1, "spread": 0.01 }], "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.03 } },
-        "fluted": { "figures": [{ "pitch": [0.025, 0.0], "depth": -0.0022, "rounding": 0.15, "spread": 0.01 }], "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.03 } },
+        "reeded": { "source": "Ribs 12 mm wide and 0.7 mm deep, as one maker rolls half-inch reeded glass (hhglass.com, Narrow Reeded)", "figures": [{ "pitch": [0.012, 0.0], "depth": 0.0007, "rounding": 0.1, "spread": 0.01 }], "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.03 } },
+        "fluted": { "source": "Estimated", "figures": [{ "pitch": [0.025, 0.0], "depth": -0.0022, "rounding": 0.15, "spread": 0.01 }], "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.03 } },
         "hammered": { "figures": [{ "pitch": [0.0085, 0.0085], "depth": -0.00045, "rounding": 0.35, "scatter": 0.85, "spread": 0.35 }], "swell": { "base": "melt", "amplitude": 1.65e-5, "wavelength": 0.03 } },
         "rain": {
             "figures": [

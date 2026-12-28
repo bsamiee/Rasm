@@ -34,21 +34,24 @@ internal import SimulationLayout
         let content = try textures.content(for: followed, in: frame, into: &graph)
         let run = try textures.session.shared.instance(id).evolve(
             Self.self, for: space.sides, over: grid.extent, clock: clock, to: frame.context.time, into: &graph,
-            making: { allocator throws(RenderingError) in
-                try allocator.texture(width: grid.cells.x, height: grid.cells.y, pixelFormat: .rgba16Float, label: "Effects.Waves.Surface", depth: grid.cells.z)
-            }, opening: { surface, stream in plan(of: .first, into: surface, on: stream, over: grid) },
-            plan: { step, surfaces, stream, graph throws(RenderingError) in
+            make: { allocator throws(RenderingError) in
+                let surfaces = try (0..<2).map { _ throws(RenderingError) in
+                    try allocator.texture(width: grid.cells.x, height: grid.cells.y, pixelFormat: .rgba16Float, label: "Effects.Waves.Surface", depth: grid.cells.z)
+                }
+                return (surfaces: surfaces, stream: try allocator.stream { stream in plan(of: .first, into: surfaces[0], on: stream, over: grid) })
+            },
+            step: { state, step, graph throws(RenderingError) in
                 let supplied = try grid.volumes(
                     [
                         (simulation_wave_role_raised, step.index == 0 ? raised : nil, .r16Float), (simulation_wave_role_forcing, pushed, .r16Float),
                         (simulation_wave_role_speeds, speedShare, .r8Unorm), (simulation_wave_role_openness, walls?.inverted, .rgba8Unorm)
                     ], at: step, showing: content, of: textures, in: frame, into: &graph)
-                return plan(of: step, into: surfaces.after, on: stream, over: grid, reading: supplied)
+                return [.plan(plan(of: step, into: step.states(in: state.surfaces).after, on: state.stream, over: grid, reading: supplied))]
             })
         return switch reading {
-        case .height: grid.field(of: run.pair, share: run.share, lanes: 0..<1, unit: parameter_unit_meter)
-        case .slope: grid.field(of: run.pair, share: run.share, lanes: 1..<(grid.cells.z > 1 ? 4 : 3), unit: parameter_unit_one)
-        case .rate: grid.field(of: try run.states(of: simulation_wave_role_state), share: run.share, lanes: 1..<2, unit: parameter_unit_meter_per_second)
+        case .height: grid.field(of: run.last.states(in: run.state.surfaces), share: run.share, lanes: 0..<1, unit: parameter_unit_meter)
+        case .slope: grid.field(of: run.last.states(in: run.state.surfaces), share: run.share, lanes: 1..<(grid.cells.z > 1 ? 4 : 3), unit: parameter_unit_one)
+        case .rate: grid.field(of: try run.state.stream.textures(of: simulation_wave_role_state, at: run.last), share: run.share, lanes: 1..<2, unit: parameter_unit_meter_per_second)
         }
     }
 

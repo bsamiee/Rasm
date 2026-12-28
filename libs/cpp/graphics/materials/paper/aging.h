@@ -45,7 +45,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_cockling {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_foxing::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_foxing::operator()(const Surface_state held) const -> Surface_state {
     constexpr float border = 0.5F;
     constexpr float filled = 0.575F;
     constexpr float narrowest = 0x1p-10F;
@@ -77,7 +77,7 @@ inline auto material_foxing::operator()(const Surface_state held) const -> Surfa
     return spacing > 0.0F && rusting + browning > 0.0F ? spotted() : held;
 }
 
-inline auto material_cockling::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_cockling::operator()(const Surface_state held) const -> Surface_state {
     constexpr float farthest = 0x1p10F;
     const Dual<2> swelled = fluting > 0.0F ? exp(min(max(held.edge, -farthest), 0.0F) * (1.0F / reach)) * fluting + 1.0F : Dual<2>(1.0F);
     return held.with<&Surface_state::moisture>(Differential(max(held.moisture.field(), damp))).raised(waves(held.site, seed) * swelled);

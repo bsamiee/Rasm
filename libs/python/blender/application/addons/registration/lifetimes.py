@@ -96,14 +96,6 @@ def hook_draw[Owner](kind: type[Owner], draw: Callable[[Owner, bpy.types.Context
     return partial(remove, draw)
 
 
-def timed(stack: ExitStack, tick: Callable[[], float | None], first_interval: float, /, *, persistent: bool = True) -> None:
-    """Register a Blender timer until it stops or the stack closes."""
-    timers = bpy.app.timers
-    timers.register(tick, first_interval=first_interval, persistent=persistent)
-
-    stack.callback(lambda: timers.unregister(tick) if timers.is_registered(tick) else None)
-
-
 @contextmanager
 def scoped[H](subject: object, acquired: Callable[[], H], released: Callable[[H], object], /, *, exception: type[Exception] = ValueError) -> Generator[Outcome[None]]:
     """Acquire a host handle and release it at scope exit."""

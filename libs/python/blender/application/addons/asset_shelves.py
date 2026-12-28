@@ -8,9 +8,9 @@ from expression import Ok
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.items import Content, drawing
-from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupKind
-from rasm.addons.operators.operator import OperatorType, polled
-from rasm.addons.registration.classes import Interface
+from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupTarget
+from rasm.addons.operators.operator import OperatorType
+from rasm.addons.registration.classes import Interface, native_class
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.operators import OperatorFunction
 from rasm.datablocks.rna.conditions import Condition
@@ -41,9 +41,9 @@ class AssetShelf(PopupClass, frozen=True, kw_only=True):
 
     @property
     @override
-    def kind(self) -> PopupKind:
+    def target(self) -> PopupTarget:
         """Opens as a popover."""
-        return PopupKind.SHELF
+        return PopupTarget(bpy.types.AssetShelf, self.key)
 
     @override
     def declarations(self, addon: Addon, /) -> Declarations:
@@ -51,7 +51,7 @@ class AssetShelf(PopupClass, frozen=True, kw_only=True):
         return (*declared_by((self.activate, self.drag, *self.menu)), Interface(lambda: Ok((self._class(addon),))))
 
     def _class(self, addon: Addon, /) -> type[bpy.types.AssetShelf]:
-        name, assets, active, menu = self.target.idname(addon), self.assets, self.active, drawing(addon, self.menu)
+        assets, active, menu = self.assets, self.active, drawing(addon, self.menu)
 
         def asset_poll(_cls: type[bpy.types.AssetShelf], asset: bpy.types.AssetRepresentation | None) -> bool:
             return asset is not None and (assets is None or assets(asset))
@@ -62,20 +62,20 @@ class AssetShelf(PopupClass, frozen=True, kw_only=True):
         def context_menu(_cls: type[bpy.types.AssetShelf], context: bpy.types.Context, asset: bpy.types.AssetRepresentation, layout: bpy.types.UILayout) -> None:
             menu(layout, context, asset, addon)
 
-        members = {
-            "bl_idname": name,
-            "bl_space_type": self.space,
-            "bl_options": {*self.options, *(("NO_ASSET_DRAG",) if self.drag is False else ())},
+        return native_class(
+            bpy.types.AssetShelf,
+            self.target.idname(addon),
+            condition=self.condition,
+            bl_space_type=self.space,
+            bl_options={*self.options, *(("NO_ASSET_DRAG",) if self.drag is False else ())},
+            bl_activate_operator=None if self.activate is None else OperatorCall.of(self.activate).idname(addon),
+            bl_drag_operator=None if isinstance(self.drag, bool) else OperatorCall.of(self.drag).idname(addon),
+            bl_default_preview_size=self.preview_size,
+            asset_poll=None if assets is None else classmethod(asset_poll),
+            get_active_asset=None if active is None else classmethod(active_asset),
+            draw_context_menu=classmethod(context_menu) if self.menu else None,
             **dict.fromkeys((prop.identifier for prop in self.filters), True),
-            **({} if self.activate is None else {"bl_activate_operator": OperatorCall.of(self.activate).idname(addon)}),
-            **({} if isinstance(self.drag, bool) else {"bl_drag_operator": OperatorCall.of(self.drag).idname(addon)}),
-            **({} if assets is None else {"asset_poll": classmethod(asset_poll)}),
-            **({} if active is None else {"get_active_asset": classmethod(active_asset)}),
-            **({"draw_context_menu": classmethod(context_menu)} if self.menu else {}),
-            **({} if self.preview_size is None else {"bl_default_preview_size": self.preview_size}),
-            **polled(self.condition),
-        }
-        return type(name, (bpy.types.AssetShelf,), members)
+        )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

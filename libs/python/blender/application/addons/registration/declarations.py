@@ -1,6 +1,5 @@
 """Registration of an extension's declarations and their release in reverse order."""
 
-from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 from enum import auto, Enum
@@ -8,7 +7,7 @@ from functools import partial
 from itertools import chain
 import logging
 import sys
-from typing import Final, override, Protocol, runtime_checkable, TypeIs
+from typing import override, Protocol, runtime_checkable, TypeIs
 
 import bpy
 from expression import Error, Ok
@@ -17,20 +16,20 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.shaders import release_shaders
-from rasm.addons.lifecycle.callbacks import Handler, Subscription, Timer
+from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.lifecycle.logs import Log
-from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.classes import entered, Groups, Interface
 from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.ids.blocks import remove_ids
-from rasm.datablocks.ids.ownership import OwnedIds, OwnershipTag, Persistence
+from rasm.datablocks.ids.ownership import OwnedIds, Persistence
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Declaration = Registrable | Gathering | Dependent | Handler | Subscription | Timer | Interface | OwnedIds | type | AbstractContextManager[Outcome[None]] | Callable[[Addon], _Answer]
+type Declaration = Registrable | Gathering | Dependent | Handler | Subscription | Interface | OwnedIds | type | AbstractContextManager[Outcome[None]] | Callable[[Addon], _Answer]
 type Declarations = tuple[Declaration, ...]
 type _Answer = Declarations | Outcome[Declarations] | AbstractContextManager[Declarations | Outcome[Declarations]]
 type _Entry = type | Interface | AbstractContextManager[Outcome[None]]
@@ -161,11 +160,14 @@ class Registration:
         stack.callback(lambda: context_member(bpy.context, bpy.types.WindowManager).map(lambda manager: manager.keyconfigs.update(keep_properties=True)))
         stack.callback(release_shaders)
         settings = stack.enter_context(ExitStack())
-        stages = {stage: stack.enter_context(ExitStack()) for stage in _Stage}
-        waiting: dict[_Stage, dict[_Entry, None]] = {stage: {} for stage in _Stage}
+        stages = {stage: (stack.enter_context(ExitStack()), dict[_Entry, None]()) for stage in _Stage}
         groups: Groups = {}
         declared: list[Declaration] = []
         expanding: set[int] = set()
+
+        def waiting(stage: _Stage, entry: _Entry) -> Outcome[None]:
+            stages[stage][1][entry] = None
+            return Ok(None)
 
         def expanded(declarations: Iterable[Declaration]) -> Outcome[None]:
             held = tuple(declarations)
@@ -177,12 +179,9 @@ class Registration:
                 return settings.enter_context(item)
             match item:
                 case type() as kind:
-                    if not issubclass(kind, bpy.types.PropertyGroup):
-                        waiting[_Stage.of(kind)][kind] = None
-                    return Ok(None)
+                    return Ok(None) if issubclass(kind, bpy.types.PropertyGroup) else waiting(_Stage.of(kind), kind)
                 case Interface():
-                    waiting[_Stage.INTERFACE][item] = None
-                    return Ok(None)
+                    return waiting(_Stage.INTERFACE, item)
                 case _ if item in declared:
                     return Ok(None)
                 case _ if id(item) in expanding:
@@ -194,13 +193,11 @@ class Registration:
                     finally:
                         expanding.remove(id(item))
 
-        def resolved(item: Registrable | Gathering | Dependent | Handler | Subscription | Timer | OwnedIds | Callable[[Addon], _Answer]) -> Outcome[None]:
+        def resolved(item: Registrable | Gathering | Dependent | Handler | Subscription | OwnedIds | Callable[[Addon], _Answer]) -> Outcome[None]:
             answer: _Answer = ()
             match item:
-                case Handler() | Subscription() | Timer():
-                    waiting[_Stage.CALLBACKS][item.held(addon)] = None
-                case OwnedIds():
-                    answer = _merged_imports(item, addon)
+                case Handler() | Subscription():
+                    waiting(_Stage.CALLBACKS, item.held(addon))
                 case Gathering():
                     answer = item.gathered(addon, tuple(declared))
                 case Registrable():
@@ -214,7 +211,8 @@ class Registration:
             return (Ok(held) if isinstance(held, tuple) else held).bind(expanded)
 
         def staged(stage: _Stage) -> Outcome[None]:
-            return entered(addon, stages[stage], tuple(waiting[stage]), groups)
+            scope, entries = stages[stage]
+            return entered(addon, scope, tuple(entries), groups)
 
         gathering = tuple(item for item in self.declarations if isinstance(item, Gathering))
         others = tuple(item for item in self.declarations if not isinstance(item, Gathering))
@@ -223,6 +221,7 @@ class Registration:
             expanded((*(item for item in others if isinstance(item, type)), *first))
             .bind(lambda _: expanded(others))
             .bind(lambda _: expanded(gathering))
+            .bind(lambda _: expanded(_merging(addon, declared)))
             .bind(lambda _: completed(map(staged, _Stage)))
             .map(lambda _: None)
         )
@@ -253,59 +252,27 @@ def declared_by(items: Iterable[object], /) -> Declarations:
     return tuple(item for item in items if isinstance(item, Registrable | Gathering | Dependent | OwnedIds))
 
 
-# --- [IMPORTS]
-
-
-@contextmanager
-def _merging(addon: Addon, /) -> Generator[defaultdict[type[bpy.types.ID], list[Identifier]]]:
-    """Watches imports for data-blocks the file has already, and gives their users the one it had. Yields the keys watched by type."""
-    rows: defaultdict[type[bpy.types.ID], list[Identifier]] = defaultdict(list)
+def _merging(addon: Addon, declared: Iterable[Declaration], /) -> tuple[Handler, ...]:
+    """Has a link or an append give the users of a data-block the file has already the one it had, for blocks saved with the file and held once."""
+    owned = tuple(item for item in declared if isinstance(item, OwnedIds) and item.single and item.persistence is not Persistence.RUNTIME)
 
     def merged(context: bpy.types.BlendImportContext) -> Outcome[None]:
-        database = bpy.data
         imported = frozenset(item.id for item in context.import_items if item.id is not None and item.id.library is None)
-        kinds = frozenset(kind for block in imported for kind in type(block).__mro__)
-        duplicates = tuple(
-            (block, keeper)
-            for kind, keys in rows.items()
-            if kind in kinds
-            for local in (tuple((block, mark) for block, mark in OwnershipTag.local(database, addon.manifest.id, kind) if mark.key in keys),)
-            for keepers in ({mark: block for block, mark in sorted(local, key=lambda pair: pair[0].session_uid, reverse=True)},)
-            for block, mark in local
-            if block in imported and block != (keeper := keepers[mark])
-        )
-
-        for block, keeper in duplicates:
+        keepers = {
+            block: keeper
+            for ownership in owned
+            if any(isinstance(block, ownership.kind) for block in imported)
+            for blocks in grouped((tag, block) for block, tag in ownership.blocks(addon.manifest.id)).values()
+            for keeper in (min(blocks, key=lambda block: block.session_uid),)
+            for block in blocks
+            if block in imported and block != keeper
+        }
+        for block, keeper in keepers.items():
             block.user_remap(keeper)
-        return remove_ids(tuple(dict.fromkeys(block for block, _ in duplicates)), data=database).map(lambda _: None)
+        return remove_ids(tuple(keepers)).map(lambda _: None)
 
-    with Handler(bpy.app.handlers.blend_import_post, merged).held(addon):
-        yield rows
+    return (Handler(bpy.app.handlers.blend_import_post, merged),) if owned else ()
 
-
-def _merged_imports(ownership: OwnedIds, addon: Addon, /) -> Declarations:
-    """Keeps one local data-block per mark after a link or an append brings another, for blocks saved with the file and held once."""
-    if not ownership.single or ownership.persistence is Persistence.RUNTIME:
-        return ()
-
-    @contextmanager
-    def held() -> Generator[Outcome[None]]:
-        rows = _IMPORTS[addon]
-        keys = rows[ownership.kind]
-        keys.append(ownership.key)
-        try:
-            yield Ok(None)
-        finally:
-            keys.remove(ownership.key)
-            if not keys:
-                del rows[ownership.kind]
-
-    return _IMPORTS, held()
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-_IMPORTS: Final = Resource(made=_merging)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

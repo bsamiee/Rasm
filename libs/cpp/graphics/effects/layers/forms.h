@@ -115,6 +115,11 @@ typedef struct effect_layer_outline {
     field_section_corner_rows corners MEANING("That edge as it is drawn, by rising place, from height 0 at the outline to 1 where the face is reached, in place of the section. Fewer than 2 for the "
                                               "section. The offset counts from the "
                                               "first row after the record");
+#ifdef __METAL_VERSION__
+    auto over(const device effect_layer_region* const regions, const uint count, const float2 extent) const -> Layer_outline {
+        return {source, flow, regions, count, float2(center) * extent, 1.0F / metal::max(float2(stretch), FLT_EPSILON), growth};
+    }
+#endif
 } effect_layer_outline;
 
 static_assert(sizeof(effect_layer_section) == 12U && alignof(effect_layer_section) == 4U);

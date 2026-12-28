@@ -18,7 +18,6 @@ import pillow_heif
 import rawpy
 
 from rasm.rasters.files.buffers import applied
-from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.images import cicp_to_srgb, emitted, Subimage
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash, file_hash
@@ -26,6 +25,9 @@ from rasm.records.hashes import ContentHash, file_hash
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _HEIF: Final = frozenset({".heic", ".heif", ".hif"})
+_FILM: Final = frozenset({".mov", ".mp4"})
+"""What a phone keeps the seconds around a photograph in."""
+
 SUFFIXES: Final = _HEIF | {".3fr", ".arw", ".cr2", ".cr3", ".dng", ".erf", ".iiq", ".kdc", ".mrw", ".nef", ".nrw", ".orf", ".pef", ".raf", ".rw2", ".rwl", ".sr2", ".srf", ".srw", ".x3f"}
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -89,8 +91,8 @@ def distinct(files: Iterable[pathlib.Path], /) -> tuple[pathlib.Path, ...]:
     """Leaves out what a camera wrote twice: the raw file or HEIC beside another still of one name, and the seconds of film a phone keeps beside its HEIC."""
     given = tuple(files)
     photographed = frozenset(file.stem for file in given if file.suffix.lower() in SUFFIXES)
-    stills = frozenset(file.stem for file in given if file.suffix.lower() not in SUFFIXES | Clip.suffixes)
-    return tuple(file for file in given if file.stem not in (stills if file.suffix.lower() in SUFFIXES else photographed if file.suffix.lower() in Clip.suffixes else ()))
+    stills = frozenset(file.stem for file in given if file.suffix.lower() not in SUFFIXES | _FILM)
+    return tuple(file for file in given if file.stem not in (stills if file.suffix.lower() in SUFFIXES else photographed if file.suffix.lower() in _FILM else ()))
 
 
 def metered[T](shots: Iterable[T], bias: Callable[[T], float | None], scene: Callable[[T], object], /) -> tuple[tuple[T, ...], tuple[T, ...]]:

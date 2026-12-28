@@ -86,13 +86,12 @@ internal import ShadingLayout
         var star = star(over: frame.context.size(of: source), in: frame).held
         star.gamut = frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding.gamut
         let version = star.version
-        let spread = try textures.session.resources(of: Self.self, for: (version, side), in: graph) { allocator throws(RenderingError) in
-            PreparedTextures([try allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Diffraction.Star")])
-        }
-        try spread.fill(in: &graph, label: "Diffraction.Star", [.plan(star.plan(into: spread.textures[0]))])
+        let spread = try textures.session.prepared(of: Self.self, for: (version, side), into: &graph) { allocator throws(RenderingError) in
+            try allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Diffraction.Star")
+        } filling: { [star] spread throws(RenderingError) in [.plan(star.plan(into: spread))] }
         let convolution = imaging_convolution(width: UInt32(side), height: UInt32(side), across: .clamp, down: .clamp, threshold: threshold, share: spreading, lanes: convolution_lanes_light).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(convolution.plan(of: input, spread: spread.textures[0], version: version, into: output))]
+            input, output, _ throws(RenderingError) in [.plan(convolution.plan(of: input, spread: spread, version: version, into: output))]
         }
     }
 }

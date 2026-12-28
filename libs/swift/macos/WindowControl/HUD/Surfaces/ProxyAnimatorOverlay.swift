@@ -56,7 +56,7 @@ public enum WindowProxyMode: String, CaseIterable, Codable, Sendable {
 
     public var transition: (any PairedTransition)? = nil
     public var way: Way = .moving
-    public var style: RegionStyle = RegionStyle()
+    public var layer: LayerBody = LayerBody(surface: nil)
 }
 
 public struct WindowProxyStyle: Codable, Equatable, Sendable {
@@ -268,8 +268,8 @@ private struct ProxyAnimationView: View {
 
 extension WindowTravel {
     fileprivate func margin(looks: OverlayLooks, as mode: WindowProxyMode, _ style: WindowProxyStyle) -> CGFloat {
-        let widest = SurfaceRegion(CGRect(x: 0, y: 0, width: max(from.width, to.width, 1), height: max(from.height, to.height, 1)), radii: cornerRadii.rectangle)
-        return max(RegionGroup(widest, style: looks.proxy(self, mode, style).style).spread(), CGFloat(style.shadowPad))
+        let widest = effect_layer_region(CGRect(x: 0, y: 0, width: max(from.width, to.width, 1), height: max(from.height, to.height, 1)), radii: cornerRadii.rectangle)
+        return max(RegionGroup(widest, layer: looks.proxy(self, mode, style).layer).spread(), CGFloat(style.shadowPad))
     }
 
     fileprivate func grown(by margin: CGFloat) -> Self {
@@ -296,7 +296,7 @@ extension WindowTravel {
         let shown = { (picture: any MTLTexture) in RegionPicture.picture(.texture(picture)) }
         let (first, second) = (picture.map(shown), (arriving ?? picture).map(shown))
         let window = { (frame: CGRect, picture: RegionPicture?, opacity: Double) in
-            RegionGroup(SurfaceRegion(frame, radii: cornerRadii.rectangle), style: look.style, picture: picture, opacity: opacity)
+            RegionGroup(effect_layer_region(frame, radii: cornerRadii.rectangle), layer: look.layer, picture: picture, opacity: opacity)
         }
         let margin = self.margin(looks: looks, as: mode, style)
         let dressed = { (frame: CGRect, picture: RegionPicture) in RegionPicture.sheet([window(CGRect(x: margin, y: margin, width: frame.width, height: frame.height), picture, 1)]) }
@@ -329,7 +329,7 @@ extension WindowProxyStyle {
             .stated(Color(cgColor: shadowColor.cgColor)), radius: 3 * CGFloat(shadowFeather), offset: CGSize(width: CGFloat(shadowOffset.x), height: CGFloat(shadowOffset.y)), opacity: 1
         ).cutOut
         let rim = LayerStyle.stroke(RegionLine(thickness: CGFloat(rimWidth), side: -1), color: .stated(Color(cgColor: rimColor.cgColor)))
-        let style = RegionStyle(styles: (shadowColor.alpha > 0 ? [shadow] : []) + (rimWidth > 0 && rimColor.alpha > 0 ? [rim] : []) + (mode == .edgePeek ? [handle(on: travel)] : []))
+        let layer = LayerBody(surface: nil, styles: (shadowColor.alpha > 0 ? [shadow] : []) + (rimWidth > 0 && rimColor.alpha > 0 ? [rim] : []) + (mode == .edgePeek ? [handle(on: travel)] : []))
         let (pattern, softness) = (revealPattern ?? RevealPattern(), clampedHUDMetric(feather))
         let (side, softened) = (Float(max(1, min(travel.from.width, travel.from.height))), 2 * softness / (1 + 2 * softness))
         let grain = pattern.grainSize > 0 ? pattern.grainSize / side : nil
@@ -341,30 +341,30 @@ extension WindowProxyStyle {
             case .trailing: 0
             }
         switch mode {
-        case .card, .edgePeek: return WindowProxyLook(style: style)
+        case .card, .edgePeek: return WindowProxyLook(layer: layer)
         case .genie:
             let timing = genieTiming ?? GenieTiming()
             let limits = { (range: ClosedRange<Float>) in min(1, clampedHUDMetric(range.lowerBound))...min(1, clampedHUDMetric(range.upperBound)) }
             let genie = GenieTransition(
                 target: travel.to, edge: travel.edge, near: limits(timing.near), far: limits(timing.far), fade: travel.vanishes ? min(1, clampedHUDMetric(timing.fadeStart))...1 : 0...0,
                 kept: travel.vanishes ? 0 : 1)
-            return WindowProxyLook(transition: genie, way: .carried, style: style)
+            return WindowProxyLook(transition: genie, way: .carried, layer: layer)
         case .pixelate:
             let pixels = PictureTransition<FlatGeometry>.pixelate.with { picture in
                 picture.scene.camera.mosaic = pixelBlockSize * (1 + clampedHUDMetric(pixelBlockGrowth ?? 8)) / side
             }
-            return WindowProxyLook(transition: pixels, style: style)
+            return WindowProxyLook(transition: pixels, layer: layer)
         case .dissolve:
             let grains = PictureTransition<FlatGeometry>.linearWipe.with { picture in
                 (picture.scene.wipe.roughness, picture.scene.wipe.grain, picture.scene.fronts.0.duration) = (1, grain ?? 1 / 24, softened)
             }
-            return WindowProxyLook(transition: grains, way: .handedOver, style: style)
+            return WindowProxyLook(transition: grains, way: .handedOver, layer: layer)
         case .wipe:
             let wipe = PictureTransition<FlatGeometry>.linearWipe.with { picture in (picture.scene.wipe.angle, picture.scene.fronts.0.duration) = (heading, softened) }
-            return WindowProxyLook(transition: wipe, way: .handedOver, style: style)
+            return WindowProxyLook(transition: wipe, way: .handedOver, layer: layer)
         case .circle:
             let circle = PictureTransition<FlatGeometry>.irisWipe.with { picture in (picture.scene.wipe.inverted, picture.scene.fronts.0.duration) = (1, softened) }
-            return WindowProxyLook(transition: circle, way: .handedOver, style: style)
+            return WindowProxyLook(transition: circle, way: .handedOver, layer: layer)
         case .burn:
             let burn = PictureTransition<FlatGeometry>.burn.with { picture in
                 let (width, ember, light) = (burnEmberWidth, picture.scene.fronts.1, burnColor.linearRGBA(.displayP3))
@@ -375,7 +375,7 @@ extension WindowProxyStyle {
                 picture.scene.fronts.1.emission = width > 0 ? SIMD4(glow.x, glow.y, glow.z, ember.emission.w) : .zero
                 (picture.scene.fronts.1.ahead, picture.scene.fronts.1.behind, picture.scene.fronts.1.relief) = (ember.ahead * width, ember.behind * width, width > 0 ? ember.relief : 0)
             }
-            return WindowProxyLook(transition: burn, way: .handedOver, style: style)
+            return WindowProxyLook(transition: burn, way: .handedOver, layer: layer)
         }
     }
 

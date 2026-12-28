@@ -1,10 +1,10 @@
 public import CoreGraphics
-internal import EffectsLayout
+public import EffectsLayout
 internal import Encoding
 internal import Foundation
 internal import Imaging
 internal import ImagingLayout
-public import Interface
+internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
@@ -27,6 +27,7 @@ public import SwiftUI
     }
 
     public var outline: LayerOutline = .rounded()
+    public var tube: effect_layer_tube = .neon
     public var gas: EffectColor = .stated(Color(.displayP3, red: 1, green: 0.25, blue: 0.55, opacity: 0.85))
     public var core: EffectColor = .stated(Color(.displayP3, red: 1, green: 0.95, blue: 0.9))
     public var glass: EffectColor = .stated(Color(white: 0.6, opacity: 0.35))
@@ -37,67 +38,57 @@ public import SwiftUI
     public var wallAngle: Angle = .degrees(45)
     public var place: EffectLength = 0
     public var width: EffectLength = 5
-    public var coreShare: Float = 0.65
-    public var falloff: Float = 2
-    public var power: Float = 1
-    public var flicker: Float = 0
     public var flickersPerSecond: Double = 24
     public var breaks: [Break] = []
-    public var bloomAtBreak: Float = 0.55
-    public var glare: Float = 1.15
-    public var seed: UInt32 = 0
 
-    public var drivers: EffectDriver { breaks.reduce(outline.drivers.union(flicker > 0 && flickersPerSecond != 0 ? .clock : [])) { held, gap in held.union(gap.center.drivers) } }
+    public var drivers: EffectDriver {
+        EffectDriver(breaks.map(\.center.drivers)).union(outline.drivers).union(tube.flicker > 0 && flickersPerSecond != 0 ? .clock : [])
+    }
     public var authoredColors: [EffectColor] { [gas, core, glass, bloom.color, wall?.color].compactMap(\.self) }
-    public var withoutFlashes: Self { with { tube in tube.flicker = 0 } }
+    public var withoutFlashes: Self { with { steady in steady.tube.flicker = 0 } }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let context = frame.context
-        let edge = outline.edge(in: frame)
+        let (context, edge) = (frame.context, outline.edge(in: frame))
         let gaps = breaks.prefix(Int(effect_layer_most_tube_breaks)).map { gap in
             let center = gap.center.point(in: frame.bounds.size, following: context.interaction)
             return effect_layer_tube_break(center: SIMD2(Float(center.x), Float(center.y)), radius: Float(frame.points(gap.radius)))
         }
         let lit = { (color: EffectColor) in color.sRGB(in: context) * SIMD4(gain, gain, gain, 1) }
-        let (shed, returned) = (bloom.record(in: frame), wall?.record(in: frame) ?? (.zero, .zero))
-        let flickers = (context.time * flickersPerSecond).truncatingRemainder(dividingBy: Double(UInt16.max) + 1)
-        let record = effect_layer_tube(
-            gas: lit(gas), core: lit(core), glass: glass.sRGB(in: context), bloom: packed_float3(shed.light), wall: packed_float3(returned.light), bloom_reach: shed.reach, wall_reach: returned.reach,
-            wall_offset: Float(frame.points(wallDistance)) * wallAngle.direction, place: Float(frame.points(place)), width: Float(frame.points(width)), core_width: coreShare, falloff: falloff,
-            power: power, flicker: flicker, flickers: Float(flickers), left: bloomAtBreak, glare: glare, source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count),
-            breaks: UInt32(gaps.count), seed: seed, reserved: (0, 0))
-        return EffectDraw(
-            record, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.picture, reach: .zero, spread: .square(max(effect_layer_tube_spread(record.held), 0)))
+        let shed = { (glow: Glow) in
+            (glow.color.sRGB(in: context).shone(by: max(glow.strength, 0)), SIMD2(Float(frame.points(glow.radius)), glow.ending))
+        }
+        let drawn = tube.with { tube in
+            (tube.gas, tube.core, tube.glass) = (lit(gas), lit(core), glass.sRGB(in: context))
+            (tube.bloom, tube.bloom_reach) = shed(bloom)
+            (tube.wall, tube.wall_reach) = wall.map(shed) ?? (packed_float3(), .zero)
+            tube.wall_offset = Float(frame.points(wallDistance)) * wallAngle.direction
+            (tube.place, tube.width) = (Float(frame.points(place)), Float(frame.points(width)))
+            tube.flickers = Float((context.time * flickersPerSecond).truncatingRemainder(dividingBy: Double(UInt16.max) + 1))
+            (tube.shape, tube.breaks) = (edge.shape, UInt32(gaps.count))
+        }
+        return EffectDraw(drawn, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.picture, reach: .zero, spread: .square(max(effect_layer_tube_spread(drawn.held), 0)))
     }
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct BledInk: DrawnEffect {
     public var outline: LayerOutline = .rounded()
+    public var ink: effect_layer_bleed = .writing
     public var color: EffectColor = .stated(Color(.displayP3, red: 0.1, green: 0.1, blue: 0.14))
     public var fibers: Angle = .zero
     public var fiber: EffectLength = 4
-    public var stretch: Float = 3
     public var spread: EffectLength = 1.5
     public var stroke: EffectLength = 2
-    public var share: Float = 0.45
-    public var age: CGFloat = 1
-    public var density: Float = 0.85
-    public var response: Float = 0.5
-    public var settled: Float = 0.65
-    public var grain: Float = 0.35
-    public var depletion: Float = 0.2
-    public var seed: UInt32 = 0
 
     public var drivers: EffectDriver { outline.drivers }
     public var authoredColors: [EffectColor] { [color] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let edge = outline.edge(in: frame)
-        let record = effect_layer_bleed(
-            color: color.sRGB(in: frame.context), heading: fibers.direction, fiber: Float(frame.points(fiber)), length: stretch, spread: Float(frame.points(spread)),
-            stroke: Float(frame.points(stroke)), share: share, age: Float(age), density: density, response: response, settled: settled, grain: grain, depletion: depletion, source: edge.source,
-            flow: Float(edge.flow), regions: UInt32(edge.regions.count), seed: seed, reserved: (0, 0, 0))
-        return EffectDraw(record, payload: edge.rows(), picture: edge.picture, reach: .zero, spread: .square(effect_layer_bleed_reach(record.held)))
+        let drawn = ink.with { ink in
+            (ink.color, ink.heading, ink.shape) = (color.sRGB(in: frame.context), fibers.direction, edge.shape)
+            (ink.fiber, ink.spread, ink.stroke) = (Float(frame.points(fiber)), Float(frame.points(spread)), Float(frame.points(stroke)))
+        }
+        return EffectDraw(drawn, payload: edge.rows(), picture: edge.picture, reach: .zero, spread: .square(effect_layer_bleed_reach(drawn.held)))
     }
 }
 
@@ -156,14 +147,5 @@ public import SwiftUI
         let shape = imaging_outline(over: Relief_domain(texelSize: SIMD2(repeating: Float(frame.context.pixelLength))), channel: source.pixelFormat.hasAlpha ? 3 : 0, level: level)
         try graph.encode(shape.plan(of: source, into: field))
         try Drawn(outline: self, distance: .texture(field), range: 0).encode(textures, in: frame, into: &graph)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension NeonTube.Glow {
-    fileprivate func record(in frame: EffectFrame) -> (light: SIMD3<Float>, reach: SIMD2<Float>) {
-        let light = color.sRGB(in: frame.context)
-        return (SIMD3(light.x, light.y, light.z) * (light.w * max(strength, 0)), SIMD2(Float(frame.points(radius)), ending))
     }
 }

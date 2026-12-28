@@ -44,8 +44,8 @@ struct Chart_borders {
     MEANING("Where the surface goes on under a texel past a chart, in texels of this level, and the texel itself where a chart covers it") auto place(const uint2 texel) const -> imaging_continuation {
         const uint2 own = finest(texel);
         const uint past = row(texel);
-        const imaging_continuation itself{{own.x, own.y}, packed_float2(shading::sample_position(own)), packed_float2(1.0F, 0.0F), packed_float2(0.0F, 1.0F)};
-        const imaging_continuation held = past != 0U ? rows[past - 1U] : itself;
+        const imaging_continuation held =
+            past != 0U ? rows[past - 1U] : imaging_continuation{{own.x, own.y}, packed_float2(shading::sample_position(own)), packed_float2(1.0F, 0.0F), packed_float2(0.0F, 1.0F)};
         const float2 aside = shading::sample_position(texel) * scale() - shading::sample_position(own);
         return with<&imaging_continuation::texel>(held, packed_float2((float2(held.texel) + aside.x * float2(held.right) + aside.y * float2(held.down)) / scale()));
     }

@@ -1,15 +1,13 @@
 """One choice of patches, read in windows of any property the exemplars hold."""
 
-from collections.abc import Generator, Mapping, Sequence
-from functools import cache, partial
+from collections.abc import Callable, Generator, Mapping, Sequence
+from functools import cache
 from itertools import accumulate
 import math
 from types import MappingProxyType
 from typing import Final, Self
-import zlib
 
 from expression import Error, Ok
-from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -18,7 +16,7 @@ from scipy.sparse import coo_array
 from scipy.sparse.linalg import splu, SuperLU
 
 from rasm.rasters.files.buffers import by_rows
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome
 from rasm.records.progress import portion
 from rasm.textures.materials.listing import Channel, Plane, Transform
 from rasm.textures.materials.maps import COVERAGE, Window
@@ -28,6 +26,9 @@ from rasm.textures.synthesis.exemplars import all_hold, Exemplar, Placement, Sca
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _RELIEF: Final[Mapping[str, str]] = MappingProxyType({"slope": "height", "geometry_normal": "height", "coat_slope": "coat_height", "geometry_coat_normal": "coat_height"})
+
+_LIT: Final = 0.5
+"""Largest step in the logarithm of a color that is light falling off, and no other substance beside."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -72,14 +73,15 @@ class _Cells(msgspec.Struct, frozen=True, eq=False):
         row, column = numpy.divmod(self.keys >> 32, self.grid[1])
         return self.part(row + down, column + across, (self.keys & (2**32 - 1)).astype(numpy.int32))
 
-    def around(self, patches: NDArray[numpy.int32], rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /) -> tuple[NDArray[numpy.intp], Plane]:
-        """The parts whose shifts a texel of a patch takes, `(4, texels)`, with the share of each, so shifts run smoothly over the cells the patch reaches."""
+    def around(self, patches: NDArray[numpy.int32], rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /) -> Callable[[Plane], Plane]:
+        """Reads the shifts of parts at texels of patches, each from the four parts around it, so shifts run smoothly over the cells a patch reaches."""
         at = numpy.stack([(texels + 0.5) * count / size - 0.5 for texels, count, size in zip((rows, columns), self.grid, self.extent, strict=True)])
         low = numpy.floor(at).astype(numpy.int64)
         (below, right), corners = at - low, ((0, 0), (0, 1), (1, 0), (1, 1))
         parts = numpy.stack([self.part(low[0] + down, low[1] + across, patches) for down, across in corners])
         shares = (parts >= 0) * numpy.stack([(below if down else 1.0 - below) * (right if across else 1.0 - right) for down, across in corners])
-        return parts, (shares / shares.sum(axis=0)).astype(numpy.float32)
+        weights = (shares / shares.sum(axis=0)).astype(numpy.float32)
+        return lambda shifts: numpy.einsum("ct,ctl->tl", weights, shifts[parts])
 
 
 class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -123,21 +125,6 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         if mask is not None:
             owners = numpy.where(mask[numpy.ix_(numpy.minimum(down, tall - 1) * mask.shape[0] // tall, numpy.minimum(across, wide - 1) * mask.shape[1] // wide)], owners, -1)
         return msgspec.structs.replace(self, owners=owners, pitch=pitch)
-
-    def encoded(self) -> bytes:
-        """Returns the plan as bytes, to read again or go on from another day."""
-        return msgspec.msgpack.encode(self, enc_hook=lambda array: (array.dtype.str, array.shape, zlib.compress(array.tobytes(), 1)))
-
-    @staticmethod
-    def decoded(data: bytes, /) -> Outcome["PatchPlan"]:
-        """Reads what `encoded` returned, or answers a fault for other bytes."""
-
-        def unpacked(_kind: type, value: tuple[str, tuple[int, ...], bytes], /) -> NDArray[numpy.generic]:
-            code, shape, packed = value
-            return numpy.frombuffer(zlib.decompress(packed), code).reshape(shape)
-
-        decode = catch(msgspec.msgpack.Decoder(PatchPlan, dec_hook=unpacked).decode, exception=msgspec.DecodeError)
-        return decode(data).map_error(partial(Fault.of, Reason.INVALID, PatchPlan))
 
     def raster(self, exemplars: Sequence[Exemplar], /) -> Raster:
         """Returns the target as a surface to read whole, in windows or in steps, bare texels as uncovered ones.
@@ -230,8 +217,8 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
         if self.earlier is not None:
             before, mask = self.earlier
             stays = numpy.flatnonzero(stretched(mask, (self.plan.owners.shape[0], self.plan.owners.shape[1]))[cells.row, cells.column])
-            near = before.cells.around((cells.keys[stays] & (2**32 - 1)).astype(numpy.int32), cells.row[stays], cells.column[stays])
-            kept = {name: _taken(shift, *near) for name, shift in before.shifts.items()}
+            taken = before.cells.around((cells.keys[stays] & (2**32 - 1)).astype(numpy.int32), cells.row[stays], cells.column[stays])
+            kept = {name: taken(shift) for name, shift in before.shifts.items()}
 
         @cache
         def system(fading: float, /) -> SuperLU:
@@ -246,6 +233,8 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
             if not apart.any() and name not in kept:
                 return numpy.zeros((count, 3 if channel.transform is Transform.HEIGHT else channel.lanes), numpy.float32)
             steps = numpy.nan_to_num(numpy.stack([median(values, within, numpy.arange(len(joints))) for values in apart.T], axis=1)) * meetings[:, None]
+            if channel.color:
+                steps[(numpy.abs(steps[:, :3]) > _LIT * meetings[:, None]).any(axis=1)] = 0.0
             aims = numpy.zeros((count, channel.lanes))
             numpy.add.at(aims, joints % count, steps)
             numpy.subtract.at(aims, joints // count, steps)
@@ -282,10 +271,10 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
             """What patches show at texels of the window, shifted as where each is met."""
             values, usable = read_patches(plan, self.scans, patches, *(texels + corner))
             if self.shifts:
-                near = self.cells.around(patches, *(met + corner))
+                taken = self.cells.around(patches, *(met + corner))
                 for name, lane in self.lanes.items():
                     if (source := name if name in self.shifts else _RELIEF.get(name, "")) in self.shifts:
-                        values[:, lane] = _shifted(values[:, lane], channels[name], _taken(self.shifts[source], *near))
+                        values[:, lane] = _shifted(values[:, lane], channels[name], taken(self.shifts[source]))
             return values, usable
 
         plane = numpy.concatenate([numpy.broadcast_to(numpy.asarray(channel.unformed, numpy.float32), (*shape, channel.lanes)) for channel in channels.values()], axis=2)
@@ -346,10 +335,6 @@ def _key(rows: NDArray[numpy.int64], columns: NDArray[numpy.int64], grid: tuple[
     """Cell of a grid under places of an extent, with a patch, as one number."""
     cells = rows % extent[0] * grid[0] // extent[0] * grid[1] + columns % extent[1] * grid[1] // extent[1]
     return numpy.asarray((cells << 32) + patches, numpy.int64)
-
-
-def _taken(shifts: Plane, parts: NDArray[numpy.intp], shares: Plane, /) -> Plane:
-    return numpy.einsum("ct,ctl->tl", shares, shifts[parts])
 
 
 def _mixture(

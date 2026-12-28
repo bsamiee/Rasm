@@ -105,13 +105,9 @@ MEANING("Points by which the shadow of a lamp strays and softens for each point 
 }
 
 static inline float effect_layer_style_reach(const effect_layer_style style, const effect_layer_line line, const float lean) {
-    const float across = __builtin_fabsf(style.offset.x);
-    const float down = __builtin_fabsf(style.offset.y);
-    const float moved = (across > down ? across : down) + style.height * lean;
-    const float grown = style.spread > 0.0F ? style.spread : 0.0F;
-    const float along = style.line > 0U ? effect_layer_line_reach(line) : 0.0F;
-    const float thrown = style.radius + grown;
-    return moved + (along > thrown ? along : thrown);
+    const float moved = __builtin_fmaxf(__builtin_fabsf(style.offset.x), __builtin_fabsf(style.offset.y)) + style.height * lean;
+    const float thrown = style.radius + __builtin_fmaxf(style.spread, 0.0F);
+    return moved + __builtin_fmaxf(style.line > 0U ? effect_layer_line_reach(line, 1.0F) : 0.0F, thrown);
 }
 #endif
 
@@ -165,23 +161,10 @@ struct Styled_shape {
         float way;
     };
 
-    struct Run {
-        Region_place place;
-        effect_layer_region region;
-    };
-
     Layer_site<Layer> at;
-    effect_layer_outline_source source;
-    const device effect_layer_region* regions;
-    uint count;
-    float flow;
-    float2 middle = float2(0.0F);
-    float2 inverse = float2(1.0F);
-    float growth = 0.0F;
+    Layer_outline outline;
 
-    auto drawn_by_opacity() const -> bool { return source == effect_layer_outline_source_alpha; }
-
-    auto measured() const -> bool { return !drawn_by_opacity() || count > 0U; }
+    auto moved(const float2 offset) const -> Site { return outline.unstretched(with<&Site::position>(at.site, at.site.position - offset)); }
 
     auto opacity(const float2 offset, const float deviation) const -> float {
         const float2 place = at.site.position - offset;
@@ -201,39 +184,17 @@ struct Styled_shape {
         return {-deviation * normal_quantile(covered), safe_normalize(-sum.yz)};
     }
 
-    auto run(const float2 offset, const float deviation) const -> Run {
-        const float2 local = at.site.position - offset - at.site.bounds.xy - middle;
-        const Site moved = with<&Site::position>(at.site, at.site.bounds.xy + middle + local * inverse);
-        const auto stretched = [&](const Region_place place) -> Region_place {
-            const float2 slope = place.contour.slope * inverse;
-            const float squeezed = safe_div(metal::length(slope), metal::length(place.contour.slope), 1.0F);
-            return {
-                Shape_contour{place.contour.distance / squeezed, slope / squeezed, place.contour.width / squeezed}.grown(growth), {place.place.along, place.place.slope * inverse, place.place.length}
-            };
-        };
-        const auto placed = [&](const effect_layer_region region) -> Run { return {stretched(region_place(moved, region)), region}; };
-        const effect_layer_region whole{.rectangle = float4(0.0F, 0.0F, at.site.bounds.zw)};
-        const auto joined = [&]() -> Run {
-            const float2 point = moved.position - moved.bounds.xy;
-            const Shape_contour contour =
-                regions_joined(moved, [&](const uint index) { return regions[index]; }, count, Shape_join<float>{flow, 0.0F}, [](const uint, const Shape_contour) { return 0.0F; }).contour();
-            const float4 corners = fold(Steps<effect_layer_most_regions>(count), float4(INFINITY, INFINITY, -INFINITY, -INFINITY), [&](const uint index, const float4 held) {
-                const float4 rectangle = regions[index].rectangle;
-                return float4(metal::min(held.xy, rectangle.xy), metal::max(held.zw, rectangle.xy + rectangle.zw));
-            });
-            const effect_layer_region around{.rectangle = float4(corners.xy, corners.zw - corners.xy)};
-            return {stretched({contour, Region_shape::of(around).place(point - region_middle(around), contour)}), around};
-        };
-        const auto unmeasured = [&]() -> Run {
-            const Shape_contour contour = traced(offset, deviation);
-            return {{contour, Region_shape::of(whole).place(moved.centered(), contour)}, whole};
-        };
-        return !measured() ? unmeasured() : source == effect_layer_outline_source_bounds ? placed(whole) : count > 1U ? joined() : placed(regions[0]);
+    auto run(const float2 offset, const float deviation) const -> Outline_run {
+        const Site place = moved(offset);
+        const effect_layer_region region = outline.around(place);
+        const Shape_contour stated = outline.measured() ? outline.contour(place) : traced(offset, deviation);
+        const Outline_place along = Region_shape::of(region).place(place.local() - region_middle(region), stated);
+        return {outline.measured() ? outline.stretched(stated) : stated, {along.along, along.slope * outline.inverse, along.length}, region};
     }
 
     auto covered(const float2 offset, const float deviation, const float spread) const -> float {
         const auto filled = [&] {
-            const Shape_contour copy = run(offset, deviation).place.contour.grown(spread);
+            const Shape_contour copy = run(offset, deviation).contour.grown(spread);
             const float far_side = copy.distance + metal::min(copy.width, 8.0F * deviation);
             const auto blurred = [&] { return normal_survival(copy.distance / deviation) - normal_survival(far_side / deviation); };
             return copy.width <= 0.0F || copy.distance >= INFINITY ? 0.0F : deviation > 0.0F ? metal::saturate(blurred()) : copy.area(float2(at.site.pixel));
@@ -246,12 +207,12 @@ struct Styled_shape {
             const float edge = metal::max(deviation, 0.5F * at.site.pixel);
             return share > faintest ? normal_survival(distance / edge) : 0.0F;
         };
-        return !drawn_by_opacity() ? filled() : spread != 0.0F ? grown() : opacity(offset, deviation);
+        return outline.source != effect_layer_outline_source_alpha ? filled() : spread != 0.0F ? grown() : opacity(offset, deviation);
     }
 
     auto faded(const float2 offset, const float deviation, const float spread, const bool inner) const -> float {
         const auto distant = [&] {
-            const float distance = run(offset, deviation).place.contour.distance;
+            const float distance = run(offset, deviation).contour.distance;
             const float away = metal::max((inner ? -distance : distance) - spread, 0.0F) / metal::max(deviation, 0.5F * at.site.pixel);
             return metal::exp(-0.5F * away * away);
         };
@@ -259,7 +220,7 @@ struct Styled_shape {
             const float share = covered(offset, deviation, inner ? -spread : spread);
             return metal::saturate(2.0F * (inner ? 1.0F - share : share));
         };
-        return measured() ? distant() : softened();
+        return outline.measured() ? distant() : softened();
     }
 
     auto swept(const float2 offset, const float spread) const -> Sweep {
@@ -272,7 +233,7 @@ struct Styled_shape {
         const Steps<effect_most_reads> steps(metal::max(at.site.reads, 1U));
         const float depth = metal::max(metal::length(offset), FLT_MIN);
         const float least = metal::max(at.site.pixel, depth / float(steps.count));
-        const auto away = [&](const float2 moved) { return measured() ? run(moved, 0.0F).place.contour.distance - spread : at.site.pixel * (0.5F - opacity(moved, 0.0F)); };
+        const auto away = [&](const float2 carried) { return outline.measured() ? run(carried, 0.0F).contour.distance - spread : at.site.pixel * (0.5F - opacity(carried, 0.0F)); };
         const March found = fold(
             steps,
             March{0.0F, INFINITY, 0.0F},
@@ -283,32 +244,28 @@ struct Styled_shape {
             },
             [&](const March held) { return held.travel <= depth && held.nearest > -0.5F * at.site.pixel; });
         const float way = found.reached / depth;
-        return {found.nearest, measured() ? safe_normalize(run(way * offset, 0.0F).place.contour.slope) : float2(0.0F), way};
+        return {found.nearest, outline.measured() ? safe_normalize(run(way * offset, 0.0F).contour.slope) : float2(0.0F), way};
     }
 
     auto inked(const thread effect_layer_style& style) const -> float4 {
         const float4 color(style.color);
-        const Site site = at.site;
-        const float2 local = site.position - float2(style.offset) - site.bounds.xy - middle;
-        const float2 point = middle + local * inverse;
-        const auto mixed = [&](const auto fill) {
-            return unpremultiply(
-                regions_joined(with<&Site::position>(site, site.bounds.xy + point), [&](const uint index) { return regions[index]; }, count, Shape_join<float4>{flow, float4(0.0F)}, fill).mixed());
-        };
+        const Site site = moved(float2(style.offset));
+        const float2 point = site.local();
+        const auto mixed = [&](const auto fill) { return unpremultiply(outline.joined<float4>(site, fill).mixed()); };
         const auto own = [&](const uint index, const Shape_contour) { return site.linear(site.colors[style.first_color + index]); };
         const auto carried = [&](const uint index, const Shape_contour contour) {
-            const float4 rectangle = regions[index].rectangle;
+            const float4 rectangle = outline.regions[index].rectangle;
             const float2 inner = contour.distance > 0.0F ? point - contour.slope * (contour.distance + site.pixel) : point;
             const float2 anchor = metal::clamp(inner, rectangle.xy, rectangle.xy + rectangle.zw);
-            return site.linear(at.clamped(site.bounds.xy + point + metal::clamp(anchor - point, -style.pull, style.pull)));
+            return site.linear(at.clamped(site.position + metal::clamp(anchor - point, -style.pull, style.pull)));
         };
         switch (style.ink) {
         case effect_layer_ink_even:
             return color;
         case effect_layer_ink_regions:
-            return count > 0U ? color * mixed(own) : color;
+            return outline.count > 0U ? color * mixed(own) : color;
         case effect_layer_ink_content:
-            return color * (count > 0U ? mixed(carried) : unpremultiply(site.linear(at.clamped(site.position))));
+            return color * (outline.count > 0U ? mixed(carried) : unpremultiply(site.linear(at.clamped(at.site.position))));
         }
     }
 
@@ -318,7 +275,7 @@ struct Styled_shape {
             const float2 step = metal::max(radius, at.site.pixel) * heading;
             return opacity(offset + step, 0.0F) - opacity(offset - step, 0.0F);
         };
-        return metal::saturate(measured() ? metal::dot(safe_normalize(run(offset, radius).place.contour.slope), heading) : stepped());
+        return metal::saturate(outline.measured() ? metal::dot(safe_normalize(run(offset, radius).contour.slope), heading) : stepped());
     }
 
     // --- [SHARES]
@@ -351,10 +308,7 @@ struct Styled_shape {
 };
 
 template <typename Layer>
-Styled_shape(Layer_site<Layer>, effect_layer_outline_source, const device effect_layer_region*, uint, float) -> Styled_shape<Layer>;
-
-template <typename Layer>
-Styled_shape(Layer_site<Layer>, effect_layer_outline_source, const device effect_layer_region*, uint, float, float2, float2, float) -> Styled_shape<Layer>;
+Styled_shape(Layer_site<Layer>, Layer_outline) -> Styled_shape<Layer>;
 
 struct Style_lamps {
     const device metal_light* rows;
@@ -443,13 +397,10 @@ template <typename Shape>
         const auto lined = [&]() __attribute__((always_inline)) -> Ink {
             constexpr float flattest = 0.5F;
             const effect_layer_line line = rows.lines[style.line - 1U];
-            const auto copy = shape.run(float2(style.offset), 0.5F * metal::max(line.width.x, line.width.y));
-            const Site site = shape.at.site;
-            const auto row = [&](const uint place) { return site.linear(site.colors[place]); };
-            const Shape_contour contour = copy.place.contour;
-            const float steepness = metal::max(metal::length(contour.slope), flattest);
-            const Region_place place{Shape_contour{contour.distance / steepness, contour.slope / steepness, contour.width}.grown(style.spread), copy.place.place};
-            const Lit_layer lit = drawn(line, with<&Site::position>(site, site.position - float2(style.offset)), place, copy.region, line_colors(line, shape.inked(style), row));
+            const Outline_run copy = shape.run(float2(style.offset), 0.5F * metal::max(line.width.x, line.width.y));
+            const float steepness = metal::max(metal::length(copy.contour.slope), flattest);
+            const auto even = with<&Outline_run::contour>(copy, Shape_contour{copy.contour.distance / steepness, copy.contour.slope / steepness, copy.contour.width}.grown(style.spread));
+            const Lit_layer lit = drawn(line, with<&Site::position>(shape.at.site, shape.at.site.position - float2(style.offset)), even, shape.inked(style));
             return {packed_layer(lit.matter), lit.light};
         };
         const auto thrown = [&]() __attribute__((always_inline)) -> Ink {

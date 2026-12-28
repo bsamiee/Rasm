@@ -3,21 +3,20 @@
 #include <Metal/Metal.h>
 #include <objc/objc.h>
 
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <expected>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <span>
-#include <string>
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "domain.hpp"
-#include "graphics/materials/library.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.hpp"
@@ -40,21 +39,46 @@ struct Planned {
     auto buffer(std::uint32_t role) const -> id<MTLBuffer> _Nullable { return static_cast<id<MTLBuffer>>(bound[role].resource); }
 };
 
+struct Progress {
+    std::uint32_t parts{};
+    const std::uint32_t* _Nullable cancelled{};
+    double* _Nullable share{};
+};
+
+struct Task {
+    std::function<void()> run MEANING("Records passes, or adds the tasks it stands for");
+    std::function<void()> settled MEANING("Runs once the GPU ended the passes"){};
+    std::function<void()> undone MEANING("Takes back what later calls would build on, where the GPU never ended them"){};
+    double work{};
+    bool expands MEANING("Its work is that of the tasks it adds"){};
+};
+
+struct Gathered {
+    std::vector<scheduling::Step> steps{};
+    bool prepares MEANING("Holds passes later calls would build on"){};
+};
+
 struct Recorder {
-    Recorder(const Domain& over, std::shared_ptr<scheduling::Queue> through)
-        : domain{over}, queue{std::move(through)}, storing{.memory = queue->memory()} {}
+    Recorder(std::shared_ptr<scheduling::Queue> through, scheduling_pace paced)
+        : queue{std::move(through)}, storing{.memory = queue->memory()}, pace{paced} {}
 
     Recorder(const Recorder&) = delete;
 
-    const Domain& domain;
     std::shared_ptr<scheduling::Queue> queue;
     scheduling::Storing storing;
+    scheduling_pace pace;
     std::function<std::expected<void, scheduling::Failure>(std::span<const scheduling::Step>)> send{};
+    std::function<std::expected<void, scheduling::Failure>()> land MEANING("Waits for the GPU, null while a caller holds the commands"){};
+    std::deque<Task> tasks{};
+    double queued{};
+    double done{};
 
     auto follow(std::shared_ptr<scheduling::Queue> next) -> void {
         storing.memory = next->memory();
         queue = std::move(next);
     }
+
+    // --- [PASSES]
 
     static auto pass(
         scheduling::Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants)
@@ -70,80 +94,45 @@ struct Recorder {
     auto run(scheduling::Operation operation, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted)
         -> Planned;
 
-    auto dispatch(std::string kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::vector<scheduling::Argument> arguments, double weight = 1.0, MTLSize origin = {}) -> void;
+    template <auto Plan>
+    MEANING("Bytes such a run holds, its results as kept and the most of its scratch at once as working, with the roles in later given by then") static auto footprint(
+        const auto& asked, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, std::initializer_list<std::uint32_t> later, std::initializer_list<std::uint32_t> wanted)
+        -> Held_bytes {
+        return footprint(scheduling::Operation{.planner = scheduling::planner_of<Plan>, .record = &asked}, extent, given, later, wanted);
+    }
+
+    static auto footprint(scheduling::Operation operation,
+        MTLSize extent,
+        const std::map<std::uint32_t, id<MTLResource> _Nullable>& given,
+        std::initializer_list<std::uint32_t> later,
+        std::initializer_list<std::uint32_t> wanted) -> Held_bytes;
 
     auto image(MTLPixelFormat format, MTLSize extent) -> id<MTLTexture>;
 
-    auto image(MTLPixelFormat format, Texels size) -> id<MTLTexture>;
-};
+    auto wait(bool reads = false) -> void;
 
-// --- [TASKS]
+    template <typename Item>
+    MEANING("Items the passes so far wrote, none where they failed") auto landed(id<MTLBuffer> buffer) -> std::span<const Item> {
+        wait(true);
+        return data::outcomes::borrowed(storing.outcome ? static_cast<const Item*>(buffer.contents) : nullptr, buffer.length / sizeof(Item));
+    }
 
-struct Progress {
-    std::uint32_t parts{};
-    const std::uint32_t* _Nullable cancelled{};
-    double* _Nullable share{};
-};
-
-struct Forming_task {
-    std::function<void()> run{};
-    std::function<void()> settled{};
-    std::function<void()> undone{};
-    std::function<std::expected<bool, scheduling::Failure>(Progress)> alone{};
-    double work{};
-    bool expands{};
-    bool lasts{};
-    bool waits{};
-};
-
-struct Forming_owner {
-    std::function<void()> settle;
-    std::function<void()> stop;
-    std::function<void()> forget;
-};
-
-class Forming_queue {
-public:
-    Forming_queue(Recorder& into, scheduling_pace paced, Forming_owner holder)
-        : recorder_{into}, pace_{paced}, owner_{std::move(holder)} {}
-
-    Forming_queue(const Forming_queue&) = delete;
-
-    auto empty() const -> bool { return tasks_.empty(); }
+    // --- [TASKS]
 
     auto clear() -> void;
 
-    auto restart(std::vector<Forming_task> tasks) -> void;
+    auto restart(std::vector<Task> next) -> void;
 
-    auto add(std::vector<Forming_task> tasks) -> void;
+    auto add(std::vector<Task> next) -> void;
 
-    auto advance(const Program& program, double piece, Progress progress) -> std::expected<void, scheduling::Failure>;
+    MEANING("Runs tasks in batches of most work, each one ended by the GPU before the next begins. A stopped batch goes back to the front") auto advance(
+        double most, id<NSObject> _Nullable backing, Progress progress) -> std::expected<void, scheduling::Failure>;
 
-    auto gather() -> std::expected<bool, scheduling::Failure>;
+    MEANING("Runs every task and hands over its passes in place of running them") auto gather() -> std::expected<Gathered, scheduling::Failure>;
 
 private:
-    auto tell(const Progress& progress, double work, double most) const -> void;
-    auto batch(const Program& program, double piece, const Progress& progress) -> std::expected<void, scheduling::Failure>;
-    auto lone(const Progress& progress) -> std::expected<void, scheduling::Failure>;
-
-    Recorder& recorder_;
-    scheduling_pace pace_;
-    Forming_owner owner_;
-    std::deque<Forming_task> tasks_{};
-    double queued_{};
-    double done_{};
+    auto batch(double most, id<NSObject> _Nullable backing, const Progress& progress) -> std::expected<void, scheduling::Failure>;
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <std::predicate Remains, std::invocable Advance>
-auto repeated(Remains remains, Advance advance) -> std::expected<void, scheduling::Failure> {
-    std::expected<void, scheduling::Failure> outcome{};
-    while (outcome && std::invoke(remains)) {
-        outcome = std::invoke(advance);
-    }
-    return outcome;
-}
 
 }
 

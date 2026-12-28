@@ -31,9 +31,9 @@ static_assert(sizeof(material_eaves) == 12U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_weathering::lost(const Surface_state held) const -> Surface_loss { return max(held.surroundings.worn, 0.0F); }
+[[gnu::always_inline]] inline auto material_weathering::lost(const Surface_state held) const -> Surface_loss { return max(held.surroundings.worn, 0.0F); }
 
-inline auto material_weathering::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_weathering::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     constexpr float opaque = 1.0e-4F;
     constexpr float loose_roughness = 0.95F;
     constexpr float loose_pores = 0.4F;
@@ -57,7 +57,7 @@ inline auto material_weathering::operator()(const Surface_state held, const Dual
     return weather.storm.storms > 0.0F ? laid() : worn;
 }
 
-inline auto material_eaves::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_eaves::operator()(const Surface_state held) const -> Surface_state {
     const auto& around = held.surroundings;
     const float3 gravity = surface_axes(held.site) * (around.facing * float3(1.0F, 1.0F, -1.0F));
     const float beneath = height + metal::dot(held.site.point, gravity);

@@ -174,27 +174,27 @@ inline auto region_at(constant imaging_mosaic& mosaic, const metal::texture2d<ui
     constexpr float reach = 0.75F;
     const uint2 position = grid_position();
     const auto lined = [&](const float ahead, const float2 across) { return metal::any(across != 0.0F) ? float4(1.0F, 1.0F, (2.0F + metal::clamp(ahead, -reach, reach)) * across) : float4(0.0F); };
-    const auto measured = [&] {
-        const float3 held = distances.read(position).xyz;
-        return metal::abs(held.x) <= reach ? lined(-held.x, safe_normalize(held.yz)) : float4(0.0F);
+    const bool stated = !metal::is_null_texture(distances);
+    const float3 nearest = stated ? distances.read(position).xyz : float3(INFINITY, 0.0F, 0.0F);
+    const uint own = region_at(mosaic, numbers, int2(position));
+    const auto beside = [&](const int2 step) { return region_at(mosaic, numbers, int2(position) + step); };
+    const auto meets = [&](const int2 step) {
+        const uint other = beside(step);
+        return own != 0U && other != own && (other != 0U || !stated);
     };
-    const auto traced = [&] {
+    const auto fitted = [&] {
         constexpr int around = 5;
         constexpr uint side = 2U * uint(around) + 1U;
         constexpr float deviation = 2.0F;
-        const uint own = region_at(mosaic, numbers, int2(position));
-        const auto parts = [&](const int2 step) { return region_at(mosaic, numbers, int2(position) + step) != own; };
-        const auto fitted = [&] {
-            const float4 sum = fold(Steps<side * side>(), float4(0.0F), [&](const uint index, const float4 held) {
-                const int2 step = int2(uint2(index % side, index / side)) - around;
-                const float weight = gaussian_weight(float(metal::dot(float2(step), float2(step))), deviation);
-                return held + weight * float4((parts(step) ? 1.0F : -1.0F) * float3(float2(step), 1.0F), 1.0F);
-            });
-            return lined(-deviation * metal::sqrt(M_PI_2_F) * sum.z / sum.w, safe_normalize(sum.xy));
-        };
-        return own != 0U && (parts(int2(1, 0)) || parts(int2(-1, 0)) || parts(int2(0, 1)) || parts(int2(0, -1))) ? fitted() : float4(0.0F);
+        const float4 sum = fold(Steps<side * side>(), float4(0.0F), [&](const uint index, const float4 held) {
+            const int2 step = int2(uint2(index % side, index / side)) - around;
+            const float weight = gaussian_weight(float(metal::dot(float2(step), float2(step))), deviation);
+            return held + weight * float4((beside(step) != own ? 1.0F : -1.0F) * float3(float2(step), 1.0F), 1.0F);
+        });
+        return lined(-deviation * metal::sqrt(M_PI_2_F) * sum.z / sum.w, safe_normalize(sum.xy));
     };
-    outlines.write(metal::is_null_texture(distances) ? traced() : measured(), position);
+    const auto traced = [&] { return meets(int2(1, 0)) || meets(int2(-1, 0)) || meets(int2(0, 1)) || meets(int2(0, -1)) ? fitted() : float4(0.0F); };
+    outlines.write(metal::abs(nearest.x) <= reach ? lined(-nearest.x, safe_normalize(nearest.yz)) : traced(), position);
 }
 
 [[kernel]] void imaging_mosaic_drawing(metal::texture2d<uint, metal::access::write> pieces [[texture(0)]],

@@ -159,15 +159,22 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def forms(self, look: SceneLook, /) -> bool:
         """Whether an effect of the look forms the picture for a display, in place of the scene's own view."""
-        return self.chain.closing is not None and any(type(entry.record) is self.chain.closing.record for entry in look.entries)
+        return self.chain.catalog.forms(look.entries)
 
     def give(self, addon: Addon, scene: bpy.types.Scene, file: LookFile, /) -> Outcome[None]:
         """Gives a scene the look of a file in place of its own, or leaves it as it was when a step fails."""
+        effects, closing = self.chain.commands.on(addon, scene), self.chain.closing
 
-        def placed(look: SceneLook) -> Outcome[bool]:
+        def viewed(scope: ExitStack) -> Outcome[object]:
+            return Ok(None) if file.view is None else shown(scene, file.view, scope)
+
+        def finished(rollback: ExitStack) -> Outcome[object]:
+            """Shows the view again where no effect forms the picture, as the one the scene had before gives the scene its own view back when it goes."""
+            return Ok(None) if closing is not None and effects.entries(closing) else viewed(rollback)
+
+        def placed(look: SceneLook) -> Outcome[object]:
             with ExitStack() as rollback:
-                viewed = Ok(None) if file.view is None else shown(scene, file.view, rollback)
-                return commit(viewed.bind(lambda _: look.write(self.chain.commands.on(addon, scene), scope=rollback)), rollback)
+                return commit(viewed(rollback).bind(lambda _: look.write(effects, scope=rollback)).bind(lambda _: finished(rollback)), rollback)
 
         return file.look.converted().bind(partial(relinked, addon, file.files)).bind(placed).map(lambda _: None)
 

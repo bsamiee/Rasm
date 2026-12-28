@@ -33,6 +33,6 @@ declarations: Final = (
     sets,
     batch,
     temporal_denoise,
-    Append(target=TOPBAR_MT_render, items=(Button(PopupTarget.menu(RenderSet.key)), *map(Button, (batch.send, batch.resume, batch.stop, batch.open_log, batch.keep_on, batch.pack)))),
+    Append(target=TOPBAR_MT_render, items=(Button(PopupTarget(key=RenderSet.key)), *map(Button, (batch.send, batch.resume, batch.stop, batch.open_log, batch.keep_on, batch.pack)))),
     *(panel.placed(EditorRegion.of(RENDER_PT_color_management)) for panel in (sets.panel, temporal_denoise.panel)),
 )

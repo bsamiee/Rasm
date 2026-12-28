@@ -362,7 +362,8 @@
                         ],
                         "blend": "linear"
                     },
-                    "thickness": 0.0002,
+                    "source": "0.2 mm over the face of a glaze 0.9 mm thick",
+                    "thickness": 0.0011,
                     "leveling": 1.0,
                     "with": [{ "stage": "material_alloy", "base": "gold" }]
                 }

@@ -234,7 +234,7 @@ const plugin = Plugin({
                                     ...(containers && { channels: ['containers' as const] }),
                                 },
                                 ...(cleanPatterns.length > 0 && { clean: { patterns: cleanPatterns } }),
-                                ...(node.released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(node.file)], releases } } } }),
+                                ...(node.released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(node.file)], releases, packs: node.implicit.map(Struct.get('name')) } } } }),
                                 targets: [
                                     restore(node.file, node.declared.map(Struct.get('configuration')), [...closure.flatMap(({ file, locks, assets }) => [file, ...locks, assets]), ...ownImports], closure, Array.dedupe(closure.flatMap(Struct.get('environment')))),
                                     {

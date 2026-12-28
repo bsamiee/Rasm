@@ -14,7 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "graphics/shading/fields/paths.h"
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -297,22 +297,25 @@ static inline auto swept(const Sample tap, const float reach) -> decltype(tap(0.
 extern "C" {
 #endif
 
-[[gnu::nothrow]]
-MEANING("Prepares outlines once for any number of letters, sizes and views, and returns the bytes they take. Writes nothing where size is smaller. contour_counts states how many contours "
-        "each outline takes, in order, and every contour closes. tolerance is the farthest a curve may stray, in the space of the letter")
-size_t vector_glyph_set_write(const vector_curve* _Nullable curves,
-    const vector_contour* _Nullable contours,
-    const uint32_t* _Nullable contour_counts,
-    uint32_t outline_count,
-    float tolerance,
+#pragma clang assume_nonnull begin
+
+[[gnu::nothrow]] MEANING("Prepares outlines once for any number of letters, sizes and views, one for each path, and returns the bytes they take. Storage of that size receives the "
+                         "vector_glyph_set. Every contour closes, and flatness is the farthest a curve may stray, in the space of the letter")
+size_t vector_glyph_set_write(const vector_paths* outlines, float flatness, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Fits paths as one letter into a tile of an atlas and returns the bytes of the field_tree its distances are read from. Edges count in two of three channels, which change "
+                         "at each turn of more than corner radians, so corners stay sharp in a map read larger than it was drawn. frame receives the low corner and the size of the tile in the space "
+                         "of the letter") size_t
+vector_outline_tree_write(const vector_paths* letter,
+    const vector_distance_atlas* atlas,
+    float flatness,
+    float corner,
+    packed_float4* _Nullable frame,
     void* _Nullable storage,
-    size_t size);
+    size_t size,
+    scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Bytes of the tree over the outline of one tile of an atlas, 0 where it needs more than field_tree_leaf_limit leaves") size_t vector_outline_tree_size(
-    const vector_arc* _Nullable arcs, uint32_t arc_count);
-
-[[gnu::nothrow]] MEANING("Writes the tree an atlas of distances is read from. placed holds the channels an arc counts in, one bit each") void vector_outline_tree_write(
-    const vector_arc* _Nullable arcs, uint32_t arc_count, field_tree* _Nonnull tree);
+#pragma clang assume_nonnull end
 
 #ifdef __cplusplus
 }

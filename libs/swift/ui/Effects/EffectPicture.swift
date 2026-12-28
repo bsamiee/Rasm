@@ -53,6 +53,15 @@ internal struct DrawnPicture: PictureSource {
     }
 }
 
+internal enum PictureUse {
+    case picture(_ encoding: metal_pixel_encoding? = nil)
+    case swatch(_ encoding: metal_pixel_encoding? = nil)
+    case map(atAnySize: Bool = false)
+    case labels
+    case integers
+    case table
+}
+
 internal struct PicturePart: Sendable {
     var area = SIMD4<Float>(0, 0, 1, 1)
     var texels = Data()
@@ -217,7 +226,8 @@ extension PassGraph {
     }
 
     internal mutating func texture(
-        laying picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, atAnySize isFree: Bool = false, sampling: field_sampling = .linear, over textures: EffectTextures, in frame: EffectFrame
+        laying picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, atAnySize isFree: Bool = false, sampling: field_sampling = .linear, over textures: EffectTextures,
+        in frame: EffectFrame
     ) throws(RenderingError) -> (any MTLTexture)? {
         let light = metal_pixel_encoding(space: frame.context.working(for: textures.source ?? textures.destination))
         return try texture(of: picture, as: encoding ?? light, over: textures, in: frame).map { held throws(RenderingError) in
@@ -233,9 +243,24 @@ extension PassGraph {
     }
 
     internal mutating func textures<Role: Hashable>(
-        laying pictures: [Role: FieldPicture?], as encoding: metal_pixel_encoding? = nil, over textures: EffectTextures, in frame: EffectFrame
+        of pictures: [Role: FieldPicture?], over textures: EffectTextures, in frame: EffectFrame, as use: (Role) -> PictureUse = { _ in .picture() }
     ) throws(RenderingError) -> [Role: any MTLTexture] {
-        try pictures.mapValues { picture throws(RenderingError) in try texture(laying: picture, as: encoding, over: textures, in: frame) }.compactMapValues(\.self)
+        try pictures.compactMapKeyedValues { role, picture throws(RenderingError) -> (any MTLTexture)? in
+            switch use(role) {
+            case .picture(let encoding): try texture(laying: picture, as: encoding, over: textures, in: frame)
+            case .swatch(let encoding): try texture(of: picture, as: encoding, over: textures, in: frame)
+            case .map(let isFree): try texture(laying: picture?.holding(.data), atAnySize: isFree, over: textures, in: frame)
+            case .labels: try texture(laying: picture?.holding(.data), sampling: .nearest, over: textures, in: frame)
+            case .integers: try integers(of: picture, over: textures, in: frame)
+            case .table: try texture(of: picture?.holding(.data), over: textures, in: frame)
+            }
+        }
+    }
+
+    private mutating func integers(of picture: FieldPicture?, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> (any MTLTexture)? {
+        let held = try texture(of: picture?.holding(.data), over: textures, in: frame)
+        try RenderingError.require(held?.pixelFormat.laid == nil, .pixelFormat(.r32Uint))
+        return held
     }
 
     private mutating func cut(_ picture: any MTLTexture, to part: CGRect) throws(RenderingError) -> any MTLTexture {

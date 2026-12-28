@@ -37,7 +37,7 @@ from rasm.lights.panels.lists import LightList
 from rasm.lights.panels.mesh_lights import MeshLights
 from rasm.lights.panels.rig_controls import LightRig
 from rasm.lights.panels.world import SceneSun
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.slots import RenderSlots
 from rasm.render.node_previews.controls import NodePreview
@@ -64,7 +64,7 @@ CATEGORY: Final = "Darkroom"
 VIEW_SPACE: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, "type", bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
 COMPOSITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
 WAS_VIEW: Final = IMAGE_SPACE & Count(collection=Descriptor(root=bpy.types.Area, prop=bpy.types.Area.bl_rna.properties["spaces"]), where=VIEW_SPACE)
-TAB: Final = EditorState.of(bpy.types.Region, {"active_panel_category": CATEGORY}, "UI")
+TAB: Final = EditorState(root=bpy.types.Region, values={"active_panel_category": CATEGORY}, region="UI")
 EFFECT_MENU: Final = effect_chain.commands.menu
 node_previews: Final = NodePreview()
 
@@ -94,9 +94,9 @@ def light_owner(addon: Addon, context: bpy.types.Context) -> Iterable[str]:
 # --- [COMMANDS]
 
 
-def arranged(call: Call, *changes: Outcome[EditorState | EditorPlacement]) -> Outcome[OperatorResult]:
+def arranged(call: Call, *changes: EditorState | EditorPlacement) -> Outcome[OperatorResult]:
     """Changes the current editor in order."""
-    return combined(EditorArea.current(call.context), accumulated(changes)).bind(lambda at, made: call.addon.scheduler.run(arrange(at, *made))).map(lambda _: Finished())
+    return EditorArea.current(call.context).bind(lambda at: call.addon.scheduler.run(arrange(at, *changes))).map(lambda _: Finished())
 
 
 @Operator.of(condition=VIEW_SPACE | IMAGE_SPACE | COMPOSITOR, icon="IMAGE_DATA", options=frozenset())
@@ -104,7 +104,7 @@ def show_darkroom(call: Call) -> Outcome[OperatorResult]:
     """Open Darkroom's tab in this editor's sidebar."""
     match call.context.space_data:
         case bpy.types.SpaceView3D() | bpy.types.SpaceImageEditor() | bpy.types.SpaceNodeEditor() as space:
-            return arranged(call, EditorState.of(type(space), {"show_region_ui": True}), TAB)
+            return arranged(call, EditorState(root=type(space), values={"show_region_ui": True}), TAB)
         case _:
             return Error(Fault.of(Reason.UNMET, CATEGORY, member="a 3D View, Image Editor or Compositor"))
 
@@ -114,10 +114,10 @@ def toggle_render_view(call: Call) -> Outcome[OperatorResult]:
     """Switch this 3D View to the render and back."""
     match call.context.space_data, call.context.scene:
         case bpy.types.SpaceImageEditor(), _:
-            return arranged(call, Ok(EditorPlacement(ui_type=VIEW3D_HT_header.bl_space_type)))
+            return arranged(call, EditorPlacement(ui_type=VIEW3D_HT_header.bl_space_type))
         case _, bpy.types.Scene(render_image=bpy.types.Image() as result):
-            shown = EditorState.of(bpy.types.SpaceImageEditor, {"image": result, "show_region_ui": True})
-            return arranged(call, shown.map(lambda state: EditorPlacement(ui_type=IMAGE_HT_header.bl_space_type, changes=(state,))), TAB)
+            shown = EditorState(root=bpy.types.SpaceImageEditor, values={"image": result, "show_region_ui": True})
+            return arranged(call, EditorPlacement(ui_type=IMAGE_HT_header.bl_space_type, changes=(shown,)), TAB)
         case _, bpy.types.Scene() as scene:
             stored = HISTORY[call.addon].latest(scene).map(lambda render: HISTORY[call.addon].show(call.context, render).map(lambda _: Finished()))
             return stored.default_value(Ok(Cancelled(reason="Render the scene first")))
@@ -127,7 +127,7 @@ def toggle_render_view(call: Call) -> Outcome[OperatorResult]:
 
 @Operator.of(icon="OVERLAY")
 def toggle_difference(call: Call) -> Outcome[OperatorResult]:
-    """Preview what the effects change, leaving the render as it is."""
+    """Preview what the effects on scene light change, leaving the render as it is."""
 
     def toggled(scene: bpy.types.Scene) -> Outcome[OperatorResult]:
         effects = effect_chain.commands.on(call.addon, scene)

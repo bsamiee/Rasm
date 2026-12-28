@@ -40,7 +40,7 @@ from rasm.textures.materials.surfaces import SurfaceLibrary
 
 TEXELS: Final = 2**23
 RULING: Final = 0.01
-STATED: Final = ("cycles.device", "cycles.samples", "cycles.adaptive_threshold", "cycles.adaptive_min_samples", "cycles.use_denoising")
+STATED: Final = ("cycles.device", "cycles.samples", "cycles.max_bounces", "cycles.adaptive_threshold", "cycles.adaptive_min_samples", "cycles.use_denoising")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -159,7 +159,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
     scene.render.use_persistent_data = len(taken) > 1
     for camera, frames in grouped((Camera.of(frame, window), frame) for frame in taken).items():
         camera.placed(scene)
-        canvases = {frame.file: numpy.empty((frame.rows, frame.columns, 3), numpy.uint8) for frame in frames}
+        canvases = {frame.source: numpy.empty((frame.rows, frame.columns, 3), numpy.uint8) for frame in frames}
         shares = tuple(divided(surface, body, maps, heights[0], camera)) if heights else ((((0, camera.size[0]), (0, camera.size[1])), None),)
         parts.append(len(shares))
         for part, cells in shares:
@@ -169,13 +169,13 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
                 with timed(spent, "drawing"):
                     lit(scene, frame)
                     light, counts = traced(scene, part)
-                canvases[frame.file][top:bottom, left:right] = coded(light)
-                samples[frame.file] += float(counts.sum()) / (frame.rows * frame.columns)
+                canvases[frame.source][top:bottom, left:right] = coded(light)
+                samples[frame.source] += float(counts.sum()) / (frame.rows * frame.columns)
         for name, codes in canvases.items():
-            unwrap(write_codes(out / name, codes))
+            unwrap(write_codes(out / f"{name}.png", codes))
     return msgspec.structs.replace(
         surface.found(tuple(surveys)),
-        pictures={frame.file: (frame.columns, frame.rows) for frame in taken},
+        pictures={frame.source: (frame.columns, frame.rows) for frame in taken},
         output_transform="sRGB",
         settings={**{path.rpartition(".")[2].removeprefix("use_"): f"{scene.path_resolve(path)}" for path in STATED}, "parts": f"{max(parts)}"},
         samples=dict(samples),
@@ -188,9 +188,9 @@ def mapped(surface: Surface, window: Window, out: Path, /) -> Report:
     planes = surface.planes()
     for channel, plane in planes.items():
         numpy.save(out / f"{channel}.npy", plane, allow_pickle=False)
-    shown = tuple((frame.file, frame.channel) for frame in window.frames if frame.channel in planes)
+    shown = tuple((frame.source, frame.channel) for frame in window.frames if frame.channel in planes)
     for name, channel in shown:
-        unwrap(write_codes(out / name, plotted(channel, planes[channel])))
+        unwrap(write_codes(out / f"{name}.png", plotted(channel, planes[channel])))
     return Report(pictures=dict.fromkeys((name for name, _ in shown), surface.shape))
 
 

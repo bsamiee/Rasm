@@ -207,12 +207,12 @@ struct material_rising_damp::Risen {
 
         const Dual<2> bloomed = marks.bloomed * found.supply * ((1.0F - deliquescence) * safe_div(bloom, 1.0F - matter.porosity));
         const Dual<2> brine = marks.dried * found.supply * (2.0F * deliquescence * Risen::crystal_density / (solubility * wall.water_content * wall.thickness));
-        const Deposit clung{saturating_growth(bloomed, clinging), safe_div(marks.aged, marks.bloomed.value), {}, 0.0F};
+        const Deposit clung{saturating_growth(bloomed, clinging), safe_div(marks.aged, marks.bloomed.value)};
         const Deposit film = clung.worn(held.surroundings.worn);
         const Dual<2> crumbs = max(saturating_growth(taken.without_unresolved_variance(), clinging) - max(held.surroundings.worn - clung.depth, 0.0F), 0.0F);
         const auto powder = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(held.surface, 1.0F, 1.0F);
         const Surface_state crumbled = held.strewn(crumbs, powder, -expm1(crumbs * -matter.scattering), held.pores);
-        return film.laid(crumbled, matter, 1.0F, held.constituent + uint(film.hiding(matter) > 0.5F), true)
+        return film.laid(crumbled, matter, 1.0F, held.constituent + uint(film.hiding(matter) > 0.5F))
             .with<&Surface_state::moisture, &Surface_state::hardness, &Surface_state::age>(max(max(held.moisture.field(), wet), min(brine, 1.0F)),
                 held.hardness * (1.0F - wet * soaking) * (1.0F - safe_div(taken, taken + clinging) * softening),
                 metal::min(held.age, dry + safe_div(years * clinging, taken.value, INFINITY)));

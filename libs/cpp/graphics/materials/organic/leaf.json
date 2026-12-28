@@ -22,7 +22,7 @@
         "oak": { "length": 0.12, "width": 0.074, "widest": 0.62, "slimness": 0.8, "bow": 0.005, "stalk": 0.006, "stalk_bend": -0.2, "stalk_foot": 0.5, "notch": 0.52, "narrowing": 1.7, "unlobed": 0.85, "cup": 0.013, "ripple": 0.006, "wavelength": 0.045, "quilting": 0.0012 },
         "birch": { "length": 0.055, "width": 0.043, "widest": 0.26, "slimness": 1.1, "bow": 0.0015, "stalk": 0.02, "stalk_bend": 0.35, "stalk_foot": 0.5, "tooth": 0.0024, "teeth": 4, "lesser": 0.5, "hook": 0.6, "cup": 0.001, "wavelength": 0.02, "quilting": 0.00025 },
         "laurel": { "length": 0.1, "width": 0.036, "widest": 0.5, "slimness": 0.85, "bow": -0.002, "stalk": 0.01, "stalk_bend": 0.15, "stalk_foot": 0.3, "cup": 0.0008, "ripple": 0.0012, "wavelength": 0.022, "quilting": 0.0002 },
-        "ivy": { "length": 0.055, "width": 0.042, "widest": 0.32, "slimness": 0.75, "stalk": 0.03, "stalk_bend": -0.45, "stalk_foot": 0.4, "lobes": 5, "spread": 0.85, "dwindling": 0.72, "webbing": 0.78, "cup": 0.001, "ripple": 0.0006, "wavelength": 0.025, "quilting": 0.00015 },
+        "ivy": { "length": 0.055, "width": 0.042, "widest": 0.32, "slimness": 0.75, "stalk": 0.03, "stalk_bend": -0.45, "stalk_foot": 0.4, "lobes": 5, "spread": 1.03, "dwindling": 0.72, "webbing": 0.78, "cup": 0.001, "ripple": 0.0006, "wavelength": 0.025, "quilting": 0.00015 },
         "dumb_cane": { "length": 0.2, "width": 0.096, "widest": 0.45, "slimness": 0.72, "bow": 0.004, "stalk": 0.02, "stalk_bend": 0.1, "stalk_foot": 0.2, "cup": 0.005, "ripple": 0.003, "wavelength": 0.08, "quilting": 0.0008 },
         "ginkgo": { "length": 0.07, "width": 0.062, "widest": 0.84, "slimness": 1.05, "stalk": 0.05, "stalk_bend": 0.5, "stalk_foot": 0.5, "lobes": 2, "spread": 0.72, "dwindling": 1.0, "webbing": 0.55, "tooth": 0.0006, "cup": 0.002, "ripple": 0.0015, "wavelength": 0.02, "quilting": 3e-5 },
         "hosta": { "length": 0.2, "width": 0.13, "widest": 0.34, "slimness": 0.7, "bow": 0.004, "stalk": 0.02, "stalk_bend": 0.12, "stalk_foot": 0.3, "cup": 0.009, "ripple": 0.002, "wavelength": 0.07, "quilting": 0.0016 },
@@ -163,7 +163,18 @@
         },
         "birch": { "base": "maple", "form": "birch", "veins": "birch", "upper": { "roughness": 0.4, "relief": -0.05 }, "lower": { "roughness": 0.55, "relief": 0.5 }, "living": "thin_green", "changes": { "autumn": { "tissue": "yellow", "share": 0.7 } }, "mass": 0.06, "thickness": 0.00013, "source": "Betula pendula" },
         "laurel": { "base": "chestnut", "form": "laurel", "veins": "laurel", "upper": { "roughness": 0.17, "relief": -0.06 }, "lower": { "roughness": 0.48, "relief": 0.4, "covered": 0.0 }, "living": "evergreen", "mass": 0.12, "thickness": 0.00034, "palisade": 0.68, "spongy": 1.0, "source": "Laurus nobilis" },
-        "ivy": { "base": "laurel", "form": "ivy", "veins": "ivy", "upper": { "roughness": 0.26, "relief": 0.12 }, "living": "ivy_green", "mass": 0.095, "thickness": 0.00033, "palisade": 0.95, "spongy": 0.535, "source": "Hedera helix: optics within 0.02 of Stuckens et al. 2009, thickness of Metcalfe 2005" },
+        "ivy": {
+            "base": "laurel",
+            "form": "ivy",
+            "veins": "ivy",
+            "upper": { "roughness": 0.26, "relief": 0.12 },
+            "living": "ivy_green",
+            "mass": 0.095,
+            "thickness": 0.00033,
+            "palisade": 0.95,
+            "spongy": 0.535,
+            "source": "Hedera helix: optics within 0.02 of Stuckens et al. 2009, thickness of Metcalfe 2005, lobes of herbarium sheets"
+        },
         "ivy_variegated": { "base": "ivy", "changes": ["pale_margin"], "source": "Hedera helix with a pallid margin whose border follows the side veins" },
         "dumb_cane": { "base": "laurel", "form": "dumb_cane", "veins": "dumb_cane", "upper": { "roughness": 0.3, "relief": -0.1 }, "lower": { "roughness": 0.45, "relief": 0.5 }, "living": "summer_green", "changes": ["pale_midrib"], "mass": 0.06, "thickness": 0.0004, "palisade": 0.62, "source": "Dieffenbachia" },
         "ginkgo": { "base": "birch", "form": "ginkgo", "veins": "ginkgo", "upper": { "roughness": 0.44, "relief": 0.2 }, "lower": { "roughness": 0.5, "relief": 0.2 }, "changes": ["goldening"], "mass": 0.07, "thickness": 0.00028, "palisade": 0.55, "spongy": 0.78, "source": "Ginkgo biloba, a fan of 5 to 8 cm" },
@@ -171,7 +182,8 @@
         "magnolia_skeleton": { "base": "chestnut", "form": "magnolia", "veins": "magnolia", "upper": { "roughness": 0.6, "relief": 0.45 }, "lower": { "roughness": 0.6, "relief": 0.45, "covered": 0.0 }, "living": "tan", "wood": "dry_wood", "skeleton": 0.98, "mass": 0.03, "thickness": 0.0001, "source": "Magnolia" },
         "lilac_mildewed": { "base": "chestnut", "form": "lilac", "veins": "lilac", "upper": { "roughness": 0.4, "relief": -0.08 }, "lower": { "roughness": 0.55, "relief": 0.45, "covered": 0.0 }, "changes": ["yellowing", "withering", "powdery_mildew"], "source": "Syringa vulgaris: blade of 5 to 12 cm" },
         "olive_beneath": { "base": "laurel", "form": "olive", "veins": "olive", "upper": { "roughness": 0.4 }, "lower": { "roughness": 0.7, "relief": 0.35, "covering": [0.8, 0.82, 0.76], "covered": 0.5, "upright": 1.0 }, "mass": 0.2, "thickness": 0.00055, "beneath": 1, "source": "Olea europaea, silver beneath" },
-        "beech": { "base": "chestnut", "form": "beech", "veins": "beech", "changes": ["tanning", { "base": "oak_withering", "share": 0.6 }], "mass": 0.05, "thickness": 0.00012, "rotting": 2.33, "source": "European beech, 50 to 100 mm, studies/evidence/masonry/ground.md [07]" },
+        "beech": { "base": "chestnut", "form": "beech", "veins": "beech", "hairs": "silky", "shedding": 0.9, "changes": ["tanning", { "base": "oak_withering", "share": 0.6 }], "mass": 0.05, "thickness": 0.00012, "rotting": 2.33, "source": "European beech, 50 to 100 mm, studies/evidence/masonry/ground.md [07]" },
+        "beech_autumn": { "base": "beech", "living": "thin_green", "wood": "dry_wood", "changes": { "autumn": { "name": "autumn", "base": "along_veins", "tissue": "tan", "share": 0.45 }, "death": { "share": 0.12 } }, "source": "Fagus sylvatica in October, 50 to 100 mm, turning from the margin" },
         "grass_blade": {
             "base": "chestnut",
             "form": "grass_blade",
@@ -197,6 +209,9 @@
             "lower": { "covering": [0.8, 0.8, 0.78], "covered": 0.7, "upright": 1.0 },
             "source": "Populus alba, studies/evidence/masonry/ground.md [07]: blade of 50 to 85 by 40 to 80 mm on a stalk of 25 to 55 mm, of 3 or 5 lobes with 3 to 8 coarse teeth a side, dense white felt beneath. How deep the bays go, how far it cups and how white the felt is are designed"
         }
+    },
+    "material_hairs": {
+        "silky": { "strands": { "length": 0.0014, "length_spread": 0.5, "width": 1.6e-5, "depth": 8e-6, "curvature_spread": 90.0, "orientation_spread": 0.5, "density": 0.9, "pitch": 0.00028, "taper": 0.6 }, "fiber": "silk", "color": { "sections": [{ "color": [0.86, 0.86, 0.8] }] }, "paling": 1.0, "source": "Assumed" }
     },
     "material_marks": {
         "caterpillar": { "share": 0.1, "size": 0.009, "least": 0.5, "abundance": 0.6, "halvings": 1, "depth": 0.08, "easing": 0.8, "ridge": 1e-6, "source": "Assumed: bites of 4 to 9 mm" },
@@ -228,20 +243,6 @@
             "source": "Laurus nobilis: leaves by turns, pale and small at the tip. Distances and growth assumed"
         },
         "oak_shoot": { "base": "laurel_shoot", "leaf": { "base": "oak", "wood": "pale_wood", "form": { "length": 0.1, "width": 0.062 }, "changes": ["third_leaf_eaten"] }, "length": 0.16, "internode": 0.018, "angle": 1.0, "seed": 2, "source": "Quercus robur in June, the third leaf eaten" },
-        "beech_shoot": {
-            "base": "laurel_shoot",
-            "leaf": { "base": "beech", "living": "thin_green", "wood": "dry_wood", "upper": { "roughness": 0.3 }, "changes": { "autumn": { "name": "autumn", "base": "along_veins", "tissue": "tan", "share": 0.45 }, "death": { "share": 0.12 } } },
-            "bend": -0.8,
-            "length": 0.18,
-            "width": 0.0012,
-            "thickening": 0.006,
-            "internode": 0.024,
-            "angle": 0.95,
-            "disorder": 0.15,
-            "growth": [],
-            "youth": [],
-            "seed": 3,
-            "source": "Fagus sylvatica in October: leaves of 50 to 100 mm by turns in one plane, turning from the margin. Distances assumed"
-        }
+        "beech_shoot": { "base": "laurel_shoot", "leaf": "beech_autumn", "bend": -0.8, "length": 0.18, "width": 0.0012, "thickening": 0.006, "internode": 0.024, "angle": 0.95, "disorder": 0.15, "growth": [], "youth": [], "seed": 3, "source": "Fagus sylvatica in October. Distances assumed" }
     }
 }

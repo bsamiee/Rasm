@@ -12,12 +12,12 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button, operator_context
-from rasm.addons.layout.items import Content, drawing, host_draw, Layout, separator
+from rasm.addons.layout.items import Content, drawing, host_draw, Layout
 from rasm.addons.layout.properties import DataPath
-from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupKind, PopupTarget
-from rasm.addons.operators.operator import OperatorType, polled
+from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupTarget
+from rasm.addons.operators.operator import OperatorType
 from rasm.addons.panels import Panel
-from rasm.addons.registration.classes import Interface
+from rasm.addons.registration.classes import Interface, native_class
 from rasm.addons.registration.declarations import Declarations, declared_by, Keyed
 from rasm.addons.registration.lifetimes import hook_draw
 from rasm.datablocks.operators import operator_type, OperatorFunction
@@ -54,7 +54,7 @@ class Pie(msgspec.Struct, frozen=True, kw_only=True):
         """One item per direction up to the last stated, a space where none is stated."""
 
         def slot(item: Content | None) -> Content:
-            return separator() if item is None else item if isinstance(item, Button) else Layout.column(item)
+            return Layout.separator() if item is None else item if isinstance(item, Button) else Layout.column(item)
 
         stated = msgspec.structs.astuple(self)
         return tuple(map(slot, stated[: next((end for end in range(len(stated), 0, -1) if stated[end - 1] is not None), 0)]))
@@ -87,9 +87,9 @@ class Menu(PopupClass, frozen=True, kw_only=True):
 
     @property
     @override
-    def kind(self) -> PopupKind:
+    def target(self) -> PopupTarget:
         """Opens as a pie where the items stand around the pointer."""
-        return PopupKind.PIE if isinstance(self.items, Pie) else PopupKind.MENU
+        return PopupTarget(bpy.types.Menu, self.key, pie=isinstance(self.items, Pie))
 
     @property
     def _content(self) -> tuple[Content, ...]:
@@ -112,16 +112,16 @@ class Menu(PopupClass, frozen=True, kw_only=True):
             with operator_context(layout, "INVOKE_REGION_WIN"):
                 draw(layout, context, data, held)
 
-        members = {
-            "bl_idname": name,
-            "bl_label": title,
-            "bl_description": self.description,
-            "bl_owner_id": addon.package,
-            "bl_options": {"SEARCH_ON_KEY_PRESS"} if self.search else set(),
-            **polled(self.condition),
-            "draw": host_draw(title, searched if self.search else draw, addon),
-        }
-        return type(name, (bpy.types.Menu,), members)
+        return native_class(
+            bpy.types.Menu,
+            name,
+            condition=self.condition,
+            bl_label=title,
+            bl_description=self.description,
+            bl_owner_id=addon.package,
+            bl_options={"SEARCH_ON_KEY_PRESS"} if self.search else None,
+            draw=host_draw(title, searched if self.search else draw, addon),
+        )
 
 
 class Header(Keyed, frozen=True, kw_only=True):
@@ -149,7 +149,7 @@ class Header(Keyed, frozen=True, kw_only=True):
                         menus.draw_collapsible(context, layout)
                     draw(layout, context, data, held)
 
-            return (type(name, (bpy.types.Header,), {"bl_idname": name, "bl_space_type": self.space, "bl_region_type": self.region, "draw": host_draw(name, shown, addon)}),)
+            return (native_class(bpy.types.Header, name, bl_space_type=self.space, bl_region_type=self.region, draw=host_draw(name, shown, addon)),)
 
         def build() -> Outcome[tuple[type[bpy.types.Header]]]:
             target = PopupTarget.of(self.menus)

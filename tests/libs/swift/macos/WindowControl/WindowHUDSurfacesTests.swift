@@ -27,16 +27,16 @@ struct WindowHUDSurfacesTests {
 
     @Test(arguments: [(0, -90.0), (2, 0), (4, 90), (6, 180)]) func theMenuLightsTheSlotItRuns(slot: Int, middle: Double) throws {
         let state = RadialState(origin: .zero, slotCount: 8, currentSlot: slot)
-        let looks = OverlayLooks(menu: { part, _ in part == .slot(slot, isLit: true) ? [RegionStyle(styles: [.fill(.white)])] : [] })
+        let looks = OverlayLooks(menu: { part, _ in part == .slot(slot, isLit: true) ? [LayerBody(surface: nil, styles: [.fill(.white)])] : [] })
         let lit = state.groups(in: CGSize(width: 240, height: 240), metrics: .standard, RadialMenuConfiguration(), looks: looks).flatMap { group -> [LayerFigure] in
-            switch group.outline {
+            switch group.layer.outline {
             case .figures(let figures, _, _): figures
             case .bounds, .content: []
             }
         }
         let arcs = lit.map { figure -> Double? in
             switch figure {
-            case .region(let region): region.arc?.middle.degrees
+            case .region(let region): 360 * Double(region.arc.x) - 90
             default: nil
             }
         }
@@ -80,7 +80,7 @@ struct WindowHUDSurfacesTests {
     ) throws {
         let drawing = try #require(FocusBorderConfiguration(alignment: alignment, thickness: 4, glowRadius: glow).drawing(around: Self.bordered))
         expectNoDifference(drawing.canvas, Self.bordered.frame.insetBy(dx: -margin - 2, dy: -margin - 2))
-        expectNoDifference(drawing.region.frame.size, Self.bordered.frame.size)
+        expectNoDifference(drawing.frame.size, Self.bordered.frame.size)
     }
 
     @Test(arguments: FocusBorderStyle.allCases) func aBorderFinishesItsPulseWithinOneTurn(style: FocusBorderStyle) {

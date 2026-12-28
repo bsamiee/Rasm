@@ -783,7 +783,9 @@ inline auto material_scratch_pattern::landed(const Tool_path path) const -> Dual
 [[gnu::always_inline]] inline auto material_tool_marks::scratched(const Tool_path path, const float film, const Dual<2> contact, const Dual<2> sinking) const -> Scratches {
     constexpr float thinnest = 1.0e-8F;
     const material_strands stated = grit.scored();
-    const material_strands scoring = with<&material_strands::width, &material_strands::repeat>(stated, stated.width * metal::sqrt(sinking.value), metal::max(lay.repeat, stated.repeat));
+    const float wider = metal::sqrt(sinking.value);
+    const material_strands scoring =
+        with<&material_strands::width, &material_strands::density, &material_strands::repeat>(stated, stated.width * wider, stated.density * wider, metal::max(lay.repeat, stated.repeat));
     const float spacing = metal::max(2.0F * scoring.width_spread, 1.0F);
     const uint grades = grit.abundance > 0.0F ? grit.grades : metal::min(grit.grades, 1U);
     const Dual<2> load = contact * sinking;

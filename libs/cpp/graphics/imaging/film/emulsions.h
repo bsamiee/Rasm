@@ -40,16 +40,11 @@ typedef struct SUBJECT(tone) Film_development {
     packed_float3 tone COLOR("Light a unit of image passes beyond its own color, 1 for an image that was not toned");
 } Film_development;
 
-typedef struct SUBJECT(light) Film_lamp {
-    float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 25000.0F, "Color temperature, 0 for the light the stock is balanced for") USUAL(2000.0F, 10000.0F);
-    Film_spectrum spectrum MEANING("Measured relative power, used in place of the temperature where it holds values");
-} Film_lamp;
-
 typedef struct SUBJECT(tone) Film_stage {
     Film_stock stock MEANING("Stock exposed here, one without layers to leave the stage out");
     float crystal_size PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Size of the crystals against their stock's, as a narrower gauge shows them larger") USUAL(0.5F, 3.0F);
     float halation_size PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Size of the halo against its stock's") USUAL(0.5F, 3.0F);
-    Film_lamp lamp MEANING("Light the stock is exposed by");
+    lamp_emitter lamp MEANING("Light the stock is exposed by, the one it is balanced for where nothing is stated. A temperature alone is a glowing body below 4000 K and daylight above");
     float stops PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Exposure over the metered or timed one") USUAL(-2.0F, 4.0F);
     float seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Duration of the exposure. Film loses effect past one second");
     float flash PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Even light given beside the picture as a share of the exposure for middle gray") USUAL(0.0F, 0.1F);
@@ -66,7 +61,7 @@ typedef struct SUBJECT(tone) Film_printing {
 } Film_printing;
 
 typedef struct SUBJECT(light) Film_projection {
-    Film_lamp lamp MEANING("Light the last stage is seen by");
+    lamp_emitter lamp MEANING("Light the last stage is seen by, stated as that of a stage is");
     float adaptation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp's color the eye takes for white");
     float stops PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Light over the one that shows a clear base as white");
     float flare PARAMETER(parameter_unit_one, 0.0F, 0.1F, "Stray light as a share of white") USUAL(0.0F, 0.01F);
@@ -117,8 +112,8 @@ typedef struct Film_parameters {
     metal_table_texture table MEANING("Output of imaging_film_table");
 } Film_parameters;
 
-static_assert(sizeof(Film_development) == 52U && sizeof(Film_lamp) == 340U && sizeof(Film_stage) == 3596U && sizeof(Film_printing) == 28U && sizeof(Film_projection) == 368U);
-static_assert(sizeof(Film_process) == 7660U && alignof(Film_process) == 4U);
+static_assert(sizeof(Film_development) == 52U && sizeof(Film_stage) == 3336U && sizeof(Film_printing) == 28U && sizeof(Film_projection) == 108U);
+static_assert(sizeof(Film_process) == 6880U && alignof(Film_process) == 4U);
 static_assert(sizeof(Film_spread) == 28U && sizeof(Film_halo) == 24U && sizeof(Film_exposure) == 16U && sizeof(Film_finish) == 4U && sizeof(Film_parameters) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

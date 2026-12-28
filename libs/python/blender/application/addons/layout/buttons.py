@@ -12,12 +12,12 @@ from expression import Ok
 from rasm.addons.addon import Addon
 from rasm.addons.icons import Icon, icon_declarations, LayoutIcon
 from rasm.addons.layout.properties import label_keywords, LabelKeywords
-from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupKind, PopupTarget, ResolvedCall
+from rasm.addons.operators.calls import Command, OperatorCall, PopupClass, PopupTarget, ResolvedCall
 from rasm.addons.operators.jobs import JOBS
 from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.theme import WidgetRole
-from rasm.datablocks.operators import operator_idname, OperatorFunction
+from rasm.datablocks.operators import operator_idname
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.faults import Outcome
 
@@ -43,7 +43,7 @@ class Button:
     `invoke` overrides whether an operator opens its form first.
     """
 
-    target: "OperatorType | OperatorFunction | OperatorCall | PopupClass | PopupTarget | StockPopup"
+    target: "Command | StockPopup"
     _: KW_ONLY
     text: str | None = None
     text_ctxt: str = ""
@@ -75,26 +75,24 @@ class Button:
 
     def _draw(self, addon: Addon, icon: LayoutIcon, /) -> Draw[BpyStruct]:
         label = label_keywords(self.text, self.text_ctxt, translate=self.translate)
-        popup = PopupTarget.of(self.target)
-        match self.target:
-            case _ if popup is not None and popup.kind is not PopupKind.PIE:
-                return partial(self._open, popup.kind, popup.idname(addon), icon, label)
-            case _ if popup is not None:
-                return partial(self._run, OperatorCall(popup).resolved(addon), icon, label)
-            case type() as stock:
+        match PopupTarget.of(self.target), self.target:
+            case PopupTarget(pie=False) as popup, _:
+                return partial(self._open, popup, icon, label)
+            case PopupTarget() as pie, _:
+                return partial(self._run, OperatorCall(pie).resolved(addon), icon, label)
+            case _, type() as stock:
                 raise TypeError(stock)
-            case operator:
+            case _, operator:
                 return partial(self._run, OperatorCall.of(operator).resolved(addon), icon, label)
 
-    def _open(self, kind: PopupKind, name: str, icon: LayoutIcon, label: LabelKeywords, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, _addon: Addon) -> None:
-        shown = icon.keywords(layout, context, lambda ui: ui.wcol_menu)
-        match kind:
-            case PopupKind.PANEL:
-                layout.popover(name, direction=self.direction, **label, **shown)
-            case PopupKind.SHELF:
-                layout.template_asset_shelf_popover(name, name=self.text or "", **shown)
-            case _:
-                layout.menu(name, **label, **shown)
+    def _open(self, popup: PopupTarget, icon: LayoutIcon, label: LabelKeywords, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
+        name, shown = popup.idname(addon), icon.keywords(layout, context, lambda ui: ui.wcol_menu)
+        if issubclass(popup.base, bpy.types.Panel):
+            layout.popover(name, direction=self.direction, **label, **shown)
+        elif issubclass(popup.base, bpy.types.AssetShelf):
+            layout.template_asset_shelf_popover(name, name=self.text or "", **shown)
+        else:
+            layout.menu(name, **label, **shown)
 
     def _run(self, call: ResolvedCall, icon: LayoutIcon, label: LabelKeywords, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
         operator = self.target.operator if isinstance(self.target, OperatorCall) else self.target

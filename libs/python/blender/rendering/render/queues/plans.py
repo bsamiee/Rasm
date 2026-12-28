@@ -5,7 +5,7 @@ import copy
 import datetime
 from enum import auto, Enum
 from functools import partial, reduce
-from itertools import chain, product, starmap
+from itertools import chain, product, starmap, takewhile
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Final, Self
@@ -32,7 +32,7 @@ from rasm.render.sets.members import Members
 from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import NumberKey, OutputName, TextKey
 from rasm.render_jobs.queues.files import Watched
-from rasm.render_jobs.queues.jobs import Frames, Job, JobCamera, Marker
+from rasm.render_jobs.queues.jobs import Frames, JobCamera, Marker
 from rasm.render_jobs.queues.progress import Status
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -92,7 +92,7 @@ class JobScope(msgspec.Struct, frozen=True, kw_only=True):
         version: Number in its output path, given when the plan is sent.
         raw_frames: Frames whose passes stay on disk for another job.
         raw_source: Position in the plan of the job whose passes it reads.
-        changed: Data-blocks that are others now than when the last queue finished it, as `changed_scopes` found them.
+        changed: Data-blocks that are others now than when a queue last wrote it, as `changed_scopes` found them.
     """
 
     scene: str
@@ -225,14 +225,18 @@ def made_from(scopes: tuple[JobScope, ...], /) -> Outcome[tuple[MadeFrom, ...]]:
     def hashed(scope: JobScope, blocks: Mapping[str, str | None]) -> MadeFrom:
         return None if None in blocks.values() else content_hash(JobScope, scope.values, blocks).hex(), blocks
 
-    parts = accumulated(scene_of(scope.scene).map(lambda scene, scope=scope: (scene, scope.layer)) for scope in scopes)
+    def part(scope: JobScope) -> Outcome[tuple[bpy.types.Scene, str | None, *tuple[bpy.types.Object, ...]]]:
+        cameras = (camera for name in scope.camera.names if (camera := bpy.data.objects.get(name)) is not None)
+        return scene_of(scope.scene).map(lambda scene: (scene, scope.layer, *cameras))
+
+    parts = accumulated(map(part, scopes))
     return parts.bind(lambda held: dependencies(*held)).map(lambda found: tuple(map(hashed, scopes, found)))
 
 
 def changed_scopes(
     scopes: tuple[JobScope, ...], runs: tuple[Watched, ...], /, *, framing: Callable[[bpy.types.Scene], Outcome[Framing]] = lambda scene: Ok(Framing.of(scene.render))
 ) -> Outcome[tuple[JobScope, ...]]:
-    """Leaves out each scope whose pictures would come out as the last queue that finished it rendered them.
+    """Leaves out each scope whose pictures would come out as the queues that last wrote its frames rendered them.
 
     Args:
         scopes: What a queue would render.
@@ -240,25 +244,23 @@ def changed_scopes(
         framing: Framing a scene renders with.
 
     Returns:
-        The other scopes, each with the data-blocks that changed since, or with none where no queue finished it at this size and over these frames, or the faults of a scene.
+        The other scopes, each with the data-blocks that changed since, or with none where some of these frames were never finished at this size, or the faults of a scene.
     """
 
     def compared(scope: JobScope, made: MadeFrom, scene: bpy.types.Scene, frame: Framing) -> JobScope | None:
         key, blocks = made
         wanted, frames = (scope.scene, scope.layer, scope.camera, frame.pixels()), frozenset((scope.frames or ranged(scene)).numbers)
-        finished = (
-            (run.queue, job)
+        wrote = tuple(
+            (run.queue, job, state.status)
             for run in runs
             for name, job in run.queue.keyed.items()
-            if (job.scene, job.layer, job.camera, job.pixels) == wanted and frames.issubset(job.frames.numbers) and run.progress.job(run.queue, name).status is Status.SUCCEEDED
+            if (job.scene, job.layer, job.camera, job.pixels) == wanted and not frames.isdisjoint(job.frames.numbers) and (state := run.progress.job(run.queue, name)).frames
         )
-        match next(finished, None):
-            case None:
-                return copy.replace(scope, changed=())
-            case _, Job(made_from=str(then)) if then == key:
-                return None
-            case queue, _:
-                return copy.replace(scope, changed=tuple(sorted(name for name, digest in blocks.items() if digest is None or queue.data_blocks.get(name) != digest)))
+        same = tuple(takewhile(lambda row: key is not None and row[1].made_from == key and row[2] is Status.SUCCEEDED, wrote))
+        if frames.issubset(chain.from_iterable(job.frames.numbers for _, job, _ in same)):
+            return None
+        before = next((queue.data_blocks for queue, _, _ in wrote[len(same) :]), blocks)
+        return copy.replace(scope, changed=tuple(sorted(name for name, digest in blocks.items() if digest is None or before.get(name) != digest)) if wrote else ())
 
     def told(scope: JobScope, made: MadeFrom) -> Outcome[JobScope | None]:
         return scene_of(scope.scene).bind(lambda scene: framing(scene).map(partial(compared, scope, made, scene)))

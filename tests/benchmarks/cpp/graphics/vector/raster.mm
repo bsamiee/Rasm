@@ -84,7 +84,17 @@ struct Case {
 auto diamond() -> Artwork {
     Artwork held{};
     held.verbs = {vector_verb_move, vector_verb_quadratic, vector_verb_quadratic, vector_verb_quadratic, vector_verb_quadratic, vector_verb_close};
-    held.points = {{0, -1}, {0.3F, -0.3F}, {1, 0}, {0.3F, 0.3F}, {0, 1}, {-0.3F, 0.3F}, {-1, 0}, {-0.3F, -0.3F}, {0, -1}};
+    held.points = {
+        packed_float2{0, -1},
+        packed_float2{0.3F, -0.3F},
+        packed_float2{1, 0},
+        packed_float2{0.3F, 0.3F},
+        packed_float2{0, 1},
+        packed_float2{-0.3F, 0.3F},
+        packed_float2{-1, 0},
+        packed_float2{-0.3F, -0.3F},
+        packed_float2{0, -1}
+    };
     held.paths = {{.verb_count = 6U}};
     return held;
 }
@@ -125,7 +135,7 @@ auto folded(Extent extent, std::uint32_t count) -> Artwork {
     constexpr float shrink = 0.99F;
     Artwork held{};
     held.verbs = {vector_verb_move, vector_verb_cubic, vector_verb_cubic, vector_verb_close};
-    held.points = {{-1, 0}, {-0.6F, -1.1F}, {0.5F, 0.7F}, {1, 0}, {0.7F, 1.2F}, {-0.4F, -0.5F}, {-1, 0}};
+    held.points = {packed_float2{-1, 0}, packed_float2{-0.6F, -1.1F}, packed_float2{0.5F, 0.7F}, packed_float2{1, 0}, packed_float2{0.7F, 1.2F}, packed_float2{-0.4F, -0.5F}, packed_float2{-1, 0}};
     held.paths = {{.verb_count = 4U}};
     held.paints = {{.frame = in_place, .tint = {0.4F, 0.6F, 1, 0.5F}, .kind = vector_paint_kind_solid}};
     held.strokes = {{.width = 1.5F, .miter_limit = 4, .space = vector_width_space_pixels}};

@@ -33,7 +33,7 @@ typedef struct SUBJECT(pattern) material_fixings {
         parameter_unit_one, 0U, 1U, "1 where they follow lines that run on behind the units, as studs, battens, joists or ribs, 0 where each unit is set out from its own middle");
     uint32_t seed SEED("Draw of the fixings");
 #ifdef __METAL_VERSION__
-    auto stated(const Surface_state held) const -> bool { return spacing.x > 0.0F && (spacing.y > 0.0F || present(float3(held.unit.half_extent).xy)); }
+    [[gnu::always_inline]] auto stated(const Surface_state held) const -> bool { return spacing.x > 0.0F && (spacing.y > 0.0F || present(float3(held.unit.half_extent).xy)); }
 
     auto cycled(const float2 change) const -> float2 {
         const auto apart = [&](const float rows) { return metal::abs(stagger * rows - metal::rint(stagger * rows)) > 0x1p-10F || metal::fmod(rows, change.y) > 0.0F; };

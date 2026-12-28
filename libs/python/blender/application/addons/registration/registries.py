@@ -1,8 +1,8 @@
 """Native registries for interface translations, manuals, presets, and command-line entry points."""
 
 from base64 import b64decode
-from collections.abc import Callable, Iterator, Mapping
-from functools import cache, partial
+from collections.abc import Callable, Mapping
+from functools import partial
 import inspect
 from itertools import count
 from pathlib import Path
@@ -11,16 +11,14 @@ import sys
 from typing import Final, TYPE_CHECKING, TypeIs
 
 import bpy
-from expression import Error, Ok
+from expression import Error
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.text import visual_order
 from rasm.addons.registration.lifetimes import scoped
-from rasm.datablocks.rna.structs import rna_definition
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.iterables import reachable
 
 if TYPE_CHECKING:
     from rasm.addons.registration.declarations import Declarations
@@ -50,7 +48,7 @@ class ManualMap(msgspec.Struct, frozen=True, kw_only=True):
     """Manual pages Online Manual opens for the extension's operators and settings.
 
     `url` is the address of the manual. Each pattern joins a page or anchor to an RNA path (`bpy.ops.<id>.<key>`, `bpy.types.<class>.<property>`),
-    and without patterns every operator opens the anchor of its key.
+    and without patterns every operator opens the anchor of its key, and every setting the manual itself.
     """
 
     url: str
@@ -58,9 +56,11 @@ class ManualMap(msgspec.Struct, frozen=True, kw_only=True):
 
     def declarations(self, addon: Addon, /) -> "Declarations":
         """Register the links."""
+        category, prefix = addon.manifest.id.lower(), addon.manifest.prefix
 
         def hook() -> tuple[str, list[tuple[str, str]]]:
-            return self.url, list(self.patterns) if self.patterns is not None else manual_patterns(addon)
+            operators = ((f"bpy.ops.{category}.{key}", f"#{key}") for key in dir(getattr(bpy.ops, category)))
+            return self.url, list((*operators, (f"bpy.types.{prefix}*", ""), (f"bpy.types.*.{prefix}*", "")) if self.patterns is None else self.patterns)
 
         return (scoped(self.url, partial(bpy.utils.register_manual_map, hook), lambda _: bpy.utils.unregister_manual_map(hook)),)
 
@@ -102,7 +102,11 @@ class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
 
         match self.decoder, arguments:
             case msgspec.json.Decoder() as decoder, [document, *rest]:
-                return _decoded_arg(decoder, command, document).bind(lambda value: ran(value, *rest))
+                try:
+                    value = decoder.decode(b64decode(document, validate=True))
+                except (ValueError, msgspec.DecodeError) as error:
+                    return Error(Fault.of(Reason.UNREADABLE, command, error))
+                return ran(value, *rest)
             case msgspec.json.Decoder(), _:
                 return Error(Fault.of(Reason.ABSENT, command, member="arguments"))
             case decode, _:
@@ -114,7 +118,8 @@ class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
         with log.commanded(command):
             answer = log.traced(command, partial(self.executed, command, arguments))
             log.faults(answer)
-            status = answer.default_with(_refused)
+            sys.stderr.write("".join(f"{fault.message}\n" for fault in answer.swap().default_value(())))
+            status = answer.default_value(1)
             log.logger.info("Command ended", status=status)
             return status
 
@@ -137,48 +142,6 @@ def _drawn_order(text: str, /) -> str:
 
 def _takes_rest[A](run: Callable[[A], Outcome[int]] | Callable[[A, tuple[str, ...]], Outcome[int]], /) -> TypeIs[Callable[[A, tuple[str, ...]], Outcome[int]]]:
     return len(inspect.signature(run).parameters) > 1
-
-
-def _decoded_arg[T](decoder: msgspec.json.Decoder[T], subject: str, text: str, /) -> Outcome[T]:
-    """Decodes a base64-encoded JSON command argument, returning an `UNREADABLE` fault on malformed input."""
-    try:
-        payload = b64decode(text, validate=True)
-        return Ok(decoder.decode(payload))
-    except (ValueError, msgspec.DecodeError) as error:
-        return Error(Fault.of(Reason.UNREADABLE, subject, error))
-
-
-def _refused(faults: tuple[Fault, ...], /) -> int:
-    """Writes command faults to stderr, returning the failing exit code."""
-    sys.stderr.write("".join(f"{fault.message}\n" for fault in faults))
-    return 1
-
-
-def manual_patterns(addon: Addon, /) -> list[tuple[str, str]]:
-    """Return the patterns of the extension's operators, each opening the anchor of its key, and of its settings, opening the manual itself."""
-    category, prefix, group = addon.manifest.id.lower(), addon.manifest.prefix, rna_definition(bpy.types.PropertyGroup)
-
-    def grouped(struct: bpy.types.Struct) -> bool:
-        return struct.base == group
-
-    attached = tuple(target for identifier, target in _walked((rna_definition(bpy.types.BlendData),), lambda _: True) if addon.owns(identifier) and grouped(target))
-    owned = addon.preferences(bpy.types.AddonPreferences).map(rna_definition).to_list()
-    nested = tuple(target for _, target in _walked((*attached, *owned), grouped) if grouped(target))
-    return [
-        *((f"bpy.ops.{category}.{key}", f"#{key}") for key in dir(getattr(bpy.ops, category))),
-        *((f"bpy.types.{identifier.lower()}.*", "") for identifier in dict.fromkeys(struct.identifier for struct in (*owned, *attached, *nested))),
-        (f"bpy.types.{prefix}*", ""),
-        (f"bpy.types.*.{prefix}*", ""),
-    ]
-
-
-def _walked(starts: tuple[bpy.types.Struct, ...], followed: Callable[[bpy.types.Struct], bool], /) -> Iterator[tuple[str, bpy.types.Struct]]:
-    @cache
-    def links(struct: bpy.types.Struct) -> tuple[tuple[str, bpy.types.Struct], ...]:
-        return tuple((prop.identifier, target) for prop in struct.properties if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty) and (target := prop.fixed_type) is not None)
-
-    structs = reachable(starts, lambda struct: (target for _, target in links(struct) if followed(target)))
-    return (link for struct in structs for link in links(struct))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

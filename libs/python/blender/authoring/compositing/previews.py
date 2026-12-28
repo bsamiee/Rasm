@@ -232,7 +232,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         effects = SceneEffects(scene, self.catalog, addon.manifest.id)
 
         def opened(closing: CompositorEffect, entries: tuple[Entry, ...], kept: tuple[RoutedEntry, ...]) -> Outcome[tuple[Entry, ...]]:
-            if any(self.closes(addon, item) for item in kept) or any(type(entry.record) is closing.record for entry in entries):
+            if any(self.closes(addon, item) for item in kept) or self.catalog.forms(entries):
                 return Ok(())
             match next((item.entry for item in routed if self.closes(addon, item)), None):
                 case bpy.types.SceneCompositorEffect() as live:

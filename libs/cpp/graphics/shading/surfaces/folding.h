@@ -169,7 +169,7 @@ struct Creased_sheet {
 
 // --- [CRUSHING]
 
-static inline auto faceted(const Repeating_lattice lattice, const Dual_vector<2, 2> place, const float2 shift, const float rounding, const uint field) -> Dual<2> {
+[[gnu::always_inline]] static inline auto faceted(const Repeating_lattice lattice, const Dual_vector<2, 2> place, const float2 shift, const float rounding, const uint field) -> Dual<2> {
     const auto at = lattice.inverse * place + shift;
     const float2 cell = metal::floor(at.value());
     const auto local = at - cell;

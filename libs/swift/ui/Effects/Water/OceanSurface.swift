@@ -98,18 +98,21 @@ public import SimulationLayout
                 step: step.index, library: .bundle(EffectLibrary.bundle))
         }
         var clock = clock
-        let past = try plan(of: clock.step(at: 1), after: window(at: 0), on: Pass.Plan.Stream()).past
+        let past = try plan(of: clock.step(reaching: 1 / clock.stepsPerSecond), after: window(at: 0), on: Pass.Plan.Stream()).past
         clock.mostLag = max(clock.mostLag, Double(past.pictures ?? 0) / clock.stepsPerSecond)
         let run = try session.evolve(
-            Self.self, for: bands.tile, over: [foamResolution, foamResolution, Int(window(at: time).rings)], clock: clock, to: time, into: &graph, making: { _ in StepNote<effect_water_window>() },
-            opening: { _, stream in plan(of: .first, after: window(at: 0), on: stream) },
-            plan: { step, notes, stream, graph throws(RenderingError) in
+            Self.self, for: bands.tile, over: [foamResolution, foamResolution, Int(window(at: time).rings)], clock: clock, to: time, into: &graph,
+            make: { allocator throws(RenderingError) in
+                (stream: try allocator.stream { stream in plan(of: .first, after: window(at: 0), on: stream) }, windows: [StepNote<effect_water_window>(), StepNote<effect_water_window>()])
+            },
+            step: { state, step, graph throws(RenderingError) in
+                let notes = step.states(in: state.windows)
                 let before = notes.before.value(at: step.index - 1) ?? window(at: step.time - step.seconds)
                 notes.after.keep(window(at: step.time), at: step.index)
-                return plan(of: step, after: before, on: stream, under: try raised(at: step.time, into: &graph))
+                return [.plan(plan(of: step, after: before, on: state.stream, under: try raised(at: step.time, into: &graph)))]
             })
-        let (ages, last) = (try run.states(of: simulation_foam_role.age), run.last)
-        return run.share > 0
-            ? (ages.after, run.pair.after.value(at: last.index) ?? window(at: last.time)) : (ages.before, run.pair.before.value(at: last.index - 1) ?? window(at: last.time - last.seconds))
+        let (last, notes) = (run.last, run.last.states(in: run.state.windows))
+        let ages = try run.state.stream.textures(of: simulation_foam_role.age, at: last)
+        return run.share > 0 ? (ages.after, notes.after.value(at: last.index) ?? window(at: last.time)) : (ages.before, notes.before.value(at: last.index - 1) ?? window(at: last.time - last.seconds))
     }
 }

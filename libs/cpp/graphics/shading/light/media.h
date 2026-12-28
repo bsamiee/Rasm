@@ -194,6 +194,15 @@ struct Sheet {
     }
 
     static auto leaf(const float asymmetry) -> Sheet { return {float3(0.5F * (1.0F - asymmetry)), float3(0.5F * (1.0F + asymmetry))}; }
+
+    MEANING("What matter sends back and lets through once a face on both its sides keeps that share in, by its light alike on both and against each other. A share below 0 takes the faces off") auto
+    faced(const float share) const -> Sheet {
+        const float farthest = 1.0F / (2.0F * metal::min(share, 0.0F) - 1.0F);
+        const auto leaving = [&](const float3 inside) { return (1.0F - share) * inside / (1.0F - share * inside); };
+        const float3 alike = leaving(reflected + transmitted);
+        const float3 against = leaving(metal::max(reflected - transmitted, farthest));
+        return {0.5F * (alike + against), 0.5F * (alike - against)};
+    }
 };
 
 template <typename T>
@@ -251,9 +260,10 @@ struct Medium {
         return thickness > 0.0F ? metal::min(metal::exp(-turns * thickness) / faintest, 1.0F) : float(turns <= 0.0F);
     }
 
-    auto cloud(const float asymmetry, const float thickness) const -> Sheet {
+    MEANING("Light it turns aside, over what it stops: what leaves after one turn, then after many, of which its faces keep that share in") auto cloud(
+        const float asymmetry, const float thickness, const float kept = 0.0F) const -> Sheet {
         const metal::vec<float, N> straight = metal::exp(-scattering * metal::min(thickness, FLT_MAX));
-        return (Sheet::leaf(asymmetry) * straight + reduced(asymmetry).sheet(thickness) * (1.0F - straight)) * safe_div(scattering, extinction());
+        return (Sheet::leaf(asymmetry) * straight + reduced(asymmetry).sheet(thickness).faced(kept) * (1.0F - straight)) * safe_div(scattering, extinction());
     }
 
     friend auto operator+(const Medium a, const Medium b) -> Medium { return {a.absorption + b.absorption, a.scattering + b.scattering, a.emission + b.emission}; }

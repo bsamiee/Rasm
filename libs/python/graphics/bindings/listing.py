@@ -1,17 +1,23 @@
 """Declarations a native library was built from, and what each value of its records means to a person."""
 
-from collections.abc import Mapping
-from difflib import get_close_matches
+from collections.abc import Iterable, Mapping
 from functools import cached_property
+from itertools import chain
+import math
 from pathlib import Path
+import re
 import sys
-from typing import Self
+from typing import Final, Self
 
-from expression import Error, Ok
 import msgspec
 
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome
 from rasm.records.files import RecordFile
+from rasm.records.iterables import grouped
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_STEP: Final = re.compile(r"\w+")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -25,19 +31,14 @@ class NativeType(msgspec.Struct, frozen=True):
     pointer: int
 
 
-class Parameter(NativeType, frozen=True):
-    """One named argument of a native function."""
-
-    name: str
-
-
-class Field(Parameter, frozen=True, kw_only=True):
-    """Storage of a single value or an array in a native record. A pointer to a function is one to `void`.
+class Field(NativeType, frozen=True, kw_only=True):
+    """Argument of a native function, or the storage of a single value or an array in a native record. A pointer to a function is one to `void`.
 
     A list of `field_node` states what its nodes hold: a record of each kind its enumeration `kinds` numbers, or `record` alone. A pointer to
     `void` with a `record` is a buffer of those.
     """
 
+    name: str
     type: str = "void"
     pointer: int = 1
     offset: int = 0
@@ -50,7 +51,7 @@ class Signature(msgspec.Struct, frozen=True, kw_only=True):
     """Result and arguments of a native function in declaration order, `roles` the enumeration that numbers the resources of one that plans passes."""
 
     result: NativeType
-    parameters: tuple[Parameter, ...]
+    parameters: tuple[Field, ...]
     roles: str | None = None
 
 
@@ -65,6 +66,19 @@ class Record(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def members(self) -> Mapping[str, Field]:
         """Fields a caller fills, by their names in the native declaration."""
         return {field.name: field for field in self.fields if field.name != "reserved"}
+
+    @cached_property
+    def counters(self) -> Mapping[str, str]:
+        """The member that counts each list, as `volume_count` for `volumes`, or a lone `count` for those beside it."""
+        lists = tuple(field.name for field in self.fields if field.pointer or field.count > 1)
+        own = {name: counter for name in lists for counter in self.members if counter.endswith("_count") and name.startswith(counter.removesuffix("_count")[:-1])}
+        return {**(dict.fromkeys(lists, "count") if "count" in self.members else {}), **own}
+
+    @cached_property
+    def entries(self) -> Field | None:
+        """The one pointer of a record that is a list by itself, a first entry with their count."""
+        pointers = tuple(field for field in self.fields if field.pointer)
+        return pointers[0] if len(pointers) == 1 and "count" in self.members else None
 
 
 class Interface(msgspec.Struct, frozen=True, kw_only=True):
@@ -91,7 +105,7 @@ class Choice(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Control(msgspec.Struct, frozen=True, kw_only=True):
-    """What a record states about one of its values, its unit in the Unified Code for Units of Measure."""
+    """What a record states about one of its values, its unit in the Unified Code for Units of Measure. `when` holds the choice and the `case` of it that a body of a union belongs to."""
 
     path: str
     kind: str
@@ -108,6 +122,7 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
     usual_least: float | None = None
     usual_most: float | None = None
     supplied: bool = False
+    when: Mapping[str, str] | None = None
 
     def outside(self, value: float, /) -> bool:
         """Whether a number breaks the limits."""
@@ -122,12 +137,26 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
         return nearest(end for end in ends if end is not None)
 
 
-class Preset(msgspec.Struct, frozen=True, kw_only=True):
-    """A named setting of a record, by path in the record, those at 0 left out and `None` for one without end. `follows` holds the numbers a field answers, each with its field."""
+class Preset(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+    """A named setting of a record, or an entry of a list in one, by path in the record.
 
-    name: str
+    - `values`: Numbers, those at 0 left out and `None` for one without end
+    - `rows`: Entries of each list of any length
+    - `follows`: Numbers a field answers, each with its field
+    - `responses`: Answers a record gives by itself, as the colors of a scale
+    """
+
+    name: str = ""
     values: Mapping[str, tuple[float | None, ...]] = msgspec.field(default_factory=dict)
+    rows: "Mapping[str, tuple[Preset, ...]]" = msgspec.field(default_factory=dict)
     follows: Mapping[str, Mapping[str, object]] = msgspec.field(default_factory=dict)
+    responses: Mapping[str, Mapping[str, object]] = msgspec.field(default_factory=dict)
+
+    @cached_property
+    def stated(self) -> Mapping[str, object]:
+        """The setting as a caller states it, member by member, the entries of an array under their numbers."""
+        numbers = {path: tuple(math.inf if lane is None else lane for lane in lanes) for path, lanes in self.values.items()}
+        return _nested((tuple(_STEP.findall(path)), value) for path, value in chain(numbers.items(), self.rows.items(), self.responses.items(), self.follows.items()))
 
 
 class Description(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -148,6 +177,16 @@ class Description(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def presets(self) -> Mapping[str, Preset]:
         """Presets by name."""
         return {preset.name: preset for preset in self.settings}
+
+    def stands(self, name: str, stated: Mapping[str, object], /) -> bool:
+        """Whether a member holds anything under stated values, as of the bodies of a union the one whose case they take does."""
+        when = self.controls[name].when if name in self.controls else None
+        if when is None:
+            return True
+        cases = {choice.name: choice.value for choice in self.controls[when["path"]].cases}
+        chosen = stated.get(when["path"], 0)
+        number = cases.get(chosen, 0) if isinstance(chosen, str) else chosen[0] if isinstance(chosen, tuple) else chosen
+        return number == cases[when["case"]]
 
 
 class Listing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -177,18 +216,18 @@ def installed(path: Path, /) -> Path:
     return next(filter(Path.is_file, (path, *places)), path)
 
 
-def named[T](held: Mapping[str, T], name: str, subject: object, /) -> Outcome[T]:
-    """Reads an entry by name.
+def _nested(rows: Iterable[tuple[tuple[str, ...], object]], /) -> dict[str, object]:
+    """Builds the record that holds a value at each path, a vector lane by lane where one of its lanes stands apart."""
 
-    Returns:
-        The entry, or a fault listing the names the subject holds, the nearest of them where they are many.
-    """
-    if name in held:
-        return Ok(held[name])
-    near = get_close_matches(name, held, n=5, cutoff=0.0)
-    return Error(Fault.of(Reason.ABSENT, subject, f"Nearest: {', '.join(near)}" if len(held) > 2 * len(near) else f"Fits: {', '.join(held)}", member=name))
+    def joined(parts: tuple[tuple[tuple[str, ...], object], ...], /) -> object:
+        *_, whole = (None, *(value for steps, value in parts if not steps))
+        within = tuple(part for part in parts if part[0])
+        lanes = (((str(index),), lane) for index, lane in enumerate(whole if isinstance(whole, tuple) else ()))
+        return _nested((*lanes, *within)) if within else whole
+
+    return {step: joined(parts) for step, parts in grouped((steps[0], (steps[1:], value)) for steps, value in rows).items()}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Choice", "Control", "Description", "Interface", "Listing", "Preset", "Record", "installed", "named"]
+__all__ = ["Choice", "Control", "Description", "Interface", "Listing", "Preset", "Record", "installed"]

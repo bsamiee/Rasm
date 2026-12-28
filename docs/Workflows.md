@@ -29,19 +29,20 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 Run `gh workflow run release.yml` to start [Release](../.github/workflows/release.yml) from `main`. Dispatch publishes changes immediately. Ordinary pushes deploy cloud changes and leave package versions alone.
 
 1. On macOS, Nx reads the full project graph, including Apple apps, native libraries and Rhino plug-ins
-2. Conventional commits and dependent projects determine versions. Nx pushes the commit and tags together and writes GitHub releases
-3. Tags on the new commit select delivery jobs. A run without a version commit publishes nothing
-4. Each job checks out that commit. Projects sharing a publisher run together on Linux, or on macOS when a member packs there alone
-5. `attach` uploads archives to GitHub. CPack adds an archive per supported runner. Projects without archives keep their release notes
+2. Conventional commits and dependent projects determine versions. A project that packs the output of another follows its version through `packs` of its version options, as Nx passes over the implicit edges between them. Nx pushes the commit and tags together and writes GitHub releases
+3. Tags on the new commit select delivery jobs. A run without a version commit publishes nothing, and a rerun of the version job delivers the tags at the tip of `main`
+4. Each job checks out that commit. Projects naming `systems` get a job on each, where they make its part. Wheels and Blender archives name the keys of `CI_RUNNERS`, processor included, and C++ packages the platforms of their presets, of which `win32` is left out, as every step of a delivery job runs through Nix. Other projects sharing a publisher run together on Linux, or on macOS when a member packs there alone
+5. `attach` uploads archives to GitHub. Projects without archives keep their release notes
 6. `nx-release-publish` sends the selected packages to their registries and store listings. Each channel can finish independently
 
-Rerun a failed delivery job to keep its commit and versions. Matching GitHub assets and published versions are skipped. A different digest under an existing asset name stops attachment. If `main` moves before Nx pushes, dispatch again from the new tip.
+Rerun a failed delivery job to keep its commit and versions. Matching GitHub assets and published files are skipped. A different digest under an existing asset name stops attachment, so NuGet, CPack and Blender archives hold fixed dates. Signatures of Mac apps carry a timestamp, so delete an app’s asset before the rerun. If `main` moves before Nx pushes, dispatch again from the new tip.
 
-Projects release independently, except packages that bind one native library. Each of them refuses a library built from other headers, and only `feat`, `fix` and breaking commits raise a version. A fixed group of `.config/nx.json` therefore releases them together:
-- `@rasm/nx-dotnet` tags release projects with the name of a native library more than one of them binds, and the group selects that tag
-- Name a group after the package holding the library, so its tag keeps the form `<project>@<version>`
-- When `nx conformance:check` reports a library tag no group selects, add a group for it and exclude the tag from `independent`
-- Version jobs write one GitHub release per group from the commits of its members
+Projects release independently, except packages that hold parts of one interface. Only `feat`, `fix` and breaking commits raise a version, so members released apart could meet with different headers. A fixed group of `.config/nx.json` therefore releases them together:
+- C++ packages install the headers they take from others, so two of them in one prefix write the same files. `@rasm/nx-cpp` tags release projects that link each other with the name of the package they all build on, and group `rasm-shading` selects that tag
+- .NET packages that bind one native library refuse a library built from other headers. `@rasm/nx-dotnet` tags release projects with the name of a native library more than one of them binds, and their group selects that tag
+- Name a group after the package holding what its members share, so its tag keeps the form `<project>@<version>`
+- When `nx conformance:check` reports a library tag no group selects, add a group for it and exclude the tag from `independent`. Release reads members from the tag, so a group states no other pattern
+- Version jobs write one GitHub release per group from the commits of its members, and each member attaches its archives to it
 - Delivery jobs publish with `--projects`, which Nx takes for a group when it names every member
 - `updateDependents` of a group is `auto`, as Nx otherwise publishes each project depending on it in the same job
 - Preview a release on macOS, as Linux gives no version settings to a member it cannot pack

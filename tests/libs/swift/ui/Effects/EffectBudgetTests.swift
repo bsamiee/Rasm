@@ -22,10 +22,10 @@ struct EffectBudgetTests {
     }
 
     @Test func aCountOfACallerStaysWithinWhatEachPixelHasTimeToRead() {
-        let regions = (0..<5_000).map { index in SurfaceRegion(CGRect(x: 10 * index, y: 0, width: 8, height: 8), radius: 2) }
+        let regions = (0..<5_000).map { index in effect_layer_region(CGRect(x: 10 * index, y: 0, width: 8, height: 8), radius: 2) }
         let counts = [
             Self.field(\Warp_waves.count, in: AuthoredRecord(Warp.Waves(count: .max, cyclesPerSecond: 1).record(at: 0)).bytes),
-            Self.field(\effect_spotlight.regions, of: Spotlight(outline: .joined(regions, flow: 0))),
+            Self.field(\effect_spotlight.shape.regions, of: Spotlight(outline: .joined(regions, flow: 0))),
             Self.field(\effect_layer_body.regions, of: LayerBody(outline: .joined(regions, flow: 10), surface: nil)),
             Self.field(\effect_background_points.points, of: PointGradient(points: regions.map { _ in .init(position: .zero, color: .stated(.red)) }))
         ]

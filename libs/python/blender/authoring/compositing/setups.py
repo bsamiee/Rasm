@@ -17,7 +17,8 @@ from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.effects.locks import ENTRY_LOCKS
 from rasm.compositing.stacks.looks import Look, SceneLook
 from rasm.datablocks.rna.structs import context_member
-from rasm.records.faults import combined, Outcome
+from rasm.nodes.interfaces.controls import item_key
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.hashes import content_hash
 from rasm.render.compositor_effects import Enabled
@@ -68,10 +69,15 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
 
     def applied(self, members: Members, scene: bpy.types.Scene, sparse: EffectSetup, /) -> Outcome[None]:
-        """Writes settings and effects to a scene."""
-        effects = SceneEffects(scene, self.catalog, members.addon.manifest.id)
-        wrote = combined(ENTRY_LOCKS.read(members.addon, scene), sparse.effects.converted()).bind(lambda locks, held: effects.write(held.effects, locks=locks.held))
-        return combined(SettingSetups.applied(members, scene, sparse.settings), wrote).map(lambda *_: None)
+        """Writes settings and effects to a scene. The settings come after what effects hold them at, but first where the scene has to form the picture, as that starts from their view."""
+
+        def finished() -> Outcome[None]:
+            effects = SceneEffects(scene, self.catalog, members.addon.manifest.id)
+            return combined(ENTRY_LOCKS.read(members.addon, scene), sparse.effects.converted()).bind(lambda locks, held: effects.write(held.effects, locks=locks.held)).map(lambda _: None)
+
+        steps = (finished, partial(SettingSetups.applied, members, scene, sparse.settings))
+        unformed = self.catalog.unformed(item_key(type(entry.record)) for entry in sparse.effects.content.effects.values())
+        return accumulated(step() for step in (reversed(steps) if unformed else steps)).map(lambda _: None)
 
     def rows(self, _members: Members, setups: PresetList[EffectSetup], /) -> tuple[Content, ...]:
         """Draws the setups as tiles above the member lists."""

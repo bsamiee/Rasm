@@ -38,17 +38,17 @@ constexpr constant float heat_hurst = 0.7F;
 
 typedef struct SUBJECT(form) material_clay {
     uint32_t name WORD("Name a lot or a figure finds it by");
+    float shrinkage PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the pores it lost that the piece shrank by, less where they closed to bubbles, below 0 where it grew") USUAL(0.1F, 1.0F);
     material_mix body MEANING("Fines, sand and grit it was mixed of, with the color, pores and hardness it fires to where its tint and its pores are 1");
     packed_float3 band TINT("Color of the pale band around a heart or a flash that starved of air and burned clean again, over that of the clay beside it, black for none");
+    float cracking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of pieces that crack in a fire that melts their skin whole") USUAL(0.0F, 0.3F);
     field_response tint TINT("Color a firing in clean air gives it over that color, by the kelvin it reached") FOLLOWS(parameter_unit_kelvin, 800.0F, 2000.0F);
     field_response starved TINT("Color a firing starved of air gives it over that color, by the kelvin it reached") FOLLOWS(parameter_unit_kelvin, 800.0F, 2000.0F);
     field_response pores PARAMETER(
         parameter_unit_one, 0.0F, 8.0F, "Open pores left over those of the body, by the kelvin it reached. Its size, hardness, shine, bend and cracks follow from how far they closed")
         FOLLOWS(parameter_unit_kelvin, 800.0F, 2000.0F);
-    float shrinkage PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the pores it lost that the piece shrank by, less where they closed to bubbles, below 0 where it grew") USUAL(0.1F, 1.0F);
     float hardening PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Natural logarithm of hardness gained for each share of its volume that closed") USUAL(1.0F, 4.0F);
     float bow PARAMETER(parameter_unit_per_meter, -5.0F, 5.0F, "Bend along and across its face once its skin has melted whole") USUAL(0.0F, 1.0F);
-    float cracking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of pieces that crack in a fire that melts their skin whole") USUAL(0.0F, 0.3F);
 #ifdef __METAL_VERSION__
     auto raw() const -> float { return pores.knots.count > 0U ? pores.knots.first[0].value[0] : 1.0F; }
 

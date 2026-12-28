@@ -524,7 +524,7 @@ Each question goes to a judge that has seen nothing before it, and holds one mat
 2. Preference: one pair at a time. The judge says what shows on each side, which side it wants, which side is real and how soon it could tell. The same pair with its sides swapped is another question
 3. Ratings: one view in one light at a time, a whole with four crops of it. The judge rates both anonymous sides. It cites a picture, says what shows there, marks each defect with its place and severity, and gives the grade last. Null means the pictures do not show the attribute, and it is an answer
 4. One of these questions comes back with its sides exchanged, which shows how far the judge moves on the same pictures
-5. Places a model pointed at in a reduced whole come back at full size on both sides
+5. Places a model pointed at in a reduced whole come back at full size on both sides, once all else is answered
 6. Diagnosis: once every blind answer is in, the judge sees up to five of its own marks at full size, with the sides named and the reference beside them. It returns those the reference bears out, with likely causes, and adds what it only sees now
 
 Pairs with a known answer stand among the others. Two show real pictures alone. Two show a real or made reference beside its own spoiled copy, once on either side, so a judge who always picks left misses one.
@@ -551,9 +551,10 @@ Any other name is a person or an outside agent, who answers by hand in the folde
 - `Save answers` writes `answers.json`. Put it beside the page, or have the judge send it back and put it there
 - Agents answer the numbered folders, each by a fresh session. A folder holds the pictures, `question.txt` and `schema.json`, and takes `answer.json`
 - Name an agent with its model (`reader:gpt-6.3-astra`). A name without a model is a person
-- Give the judge a copy of that folder and nothing else. It names no subject, no side and no other judge, and one folder serves every comparison of the study
+- Give the judge a copy of that folder and nothing else, as the path of a study names its subject. The folder names no subject, no side and no other judge, and serves every comparison of the study
+- Folders of questions stay while a run goes on. Those nobody asks any more and nobody answered go once a run has reached every comparison
 
-The next run of `mahak --study NAME` reads the answers. One out of form is refused by its file and field, stays open and says so on the page. Once all blind questions are answered, the folder holds the diagnosis. The grade stands without it.
+The next run of `mahak --study NAME` reads the answers. One out of form is refused by its file and field, stays open and says so on the page. Once the blind questions of every comparison are answered, the folder holds the diagnosis, as it names the sides. The grade stands without it.
 
 Models are paid by the picture. A run states the questions and pictures each judge still has to answer before it asks, and each judgment keeps the tokens it took. Answers belong to the judge, its model, the question and the exact pictures, so a photograph added later asks nobody twice, and forty samples beside one floor ask about the floor once.
 
@@ -573,8 +574,8 @@ Models are paid by the picture. A run states the questions and pictures each jud
 - Judges who have answered a part of their questions do not count yet
 
 [ASKED_AGAIN]:
-- Another study of the same two things that ended below 9.5 keeps this one from passing. Resume that study, or change the thing
-- Judges who counted in a study stay in it. A grade without one of them names who is gone and cannot pass
+- Another study of the same two things that ended below 9.5 keeps this one from passing, and so does this one with another `--seed`. Resume that study, or change the thing
+- Judges who counted in a study stay in it under their name and model, however often it runs without them. A grade without one of them names who is gone and cannot pass
 
 Counts carry their proof. Each share is printed with the least the true share can be at 95 percent confidence (Clopper and Pearson), over independent specimens. Eight crops of one photograph are one specimen, and so are the answers of three judges to it.
 

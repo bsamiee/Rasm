@@ -305,7 +305,7 @@ CustomChecks:
           match decl(user, unless(isImplicit()), hasAttr("attr::Deprecated")).bind("deprecated")
           match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::Hot"), hasAttr("attr::NoInline"), hasAttr("attr::AlwaysInline"), hasAttr("attr::Flatten"), hasAttr("attr::OptimizeNone"))).bind("optimizer")
           match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::Pure"), hasAttr("attr::Const"))).bind("pure")
-          match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::NonNull"), hasAttr("attr::ReturnsNonNull"))).bind("nonnull")
+          match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::NonNull"), hasAttr("attr::ReturnsNonNull")), has(attr(unless(isImplicit())).bind("nonnull")))
           match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::NoThreadSafetyAnalysis"), hasAttr("attr::NoSanitize"), hasAttr("attr::DisableSanitizerInstrumentation"), hasAttr("attr::Suppress"), hasAttr("attr::UnsafeBufferUsage"))).bind("suppression")
           match decl(user, unless(isImplicit()), hasAttr("attr::Uninitialized")).bind("uninitialized")
           match decl(user, unless(isImplicit()), anyOf(hasAttr("attr::AcquiredBefore"), hasAttr("attr::AcquiredAfter"))).bind("order")

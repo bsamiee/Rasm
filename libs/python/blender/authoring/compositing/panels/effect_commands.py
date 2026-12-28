@@ -58,7 +58,14 @@ if TYPE_CHECKING:
 
 TREE_ICON: Final = Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty).prop.enum_items[rna_definition(bpy.types.CompositorNodeTree).identifier].icon
 
-LAYER_READS: Final = ((bpy.types.RenderSettings, "film_transparent"), (bpy.types.ViewLayer, "name"), (bpy.types.ViewLayer, "use"), (bpy.types.Object, "lightgroup"), (bpy.types.World, "lightgroup"))
+LAYER_READS: Final = (
+    (bpy.types.ColorManagedSequencerColorspaceSettings, "name"),
+    (bpy.types.RenderSettings, "film_transparent"),
+    (bpy.types.ViewLayer, "name"),
+    (bpy.types.ViewLayer, "use"),
+    (bpy.types.Object, "lightgroup"),
+    (bpy.types.World, "lightgroup"),
+)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

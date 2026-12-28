@@ -73,7 +73,7 @@ public import SwiftUI
         (record.wake, record.grid, record.guides) = (Float(frame.points(trail)), Float(frame.points(grid)), Float(gridOpacity))
         record.opacity = fade > 0 ? Float(leaving * leaving * (3 - 2 * leaving)) : 1
         record.pictured = picture == nil ? 0 : 1
-        (record.source, record.flow, record.regions) = (edge.source, Float(edge.flow), UInt32(edge.regions.count))
+        record.shape = edge.shape
         let shown = [edge.picture, picture].shared
         return EffectDraw(record, payload: edge.rows(), picture: shown.picture, refusal: shown.refusal)
     }

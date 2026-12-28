@@ -109,7 +109,7 @@ class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
     @cached_property
     def faces(self) -> tuple[Faces, ...]:
         """Every text and ornament face in declaration order, its original by its path from the declaration."""
-        return tuple(copy.replace(face, original=f"{group.original}/{face.original}") for group in self.groups for face in group.members)
+        return tuple(msgspec.structs.replace(face, original=f"{group.original}/{face.original}") for group in self.groups for face in group.members)
 
     def selected(self, *names: str) -> Outcome[tuple[Faces, ...]]:
         """Returns the faces of some families, families with their suffix, or PostScript names in declaration order, every face for no name.

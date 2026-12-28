@@ -946,8 +946,7 @@ auto structure_built(id<MTLAccelerationStructure> structure,
 auto structure_of(const Library& library, MTL4AccelerationStructureDescriptor* descriptor) -> std::expected<id<MTLAccelerationStructure>, Failure> {
     const auto device = library.device();
     const auto length = [device accelerationStructureSizesWithDescriptor:descriptor].accelerationStructureSize;
-    const bool fits = length > 0U && length <= library.room();
-    return required(fits ? [device newAccelerationStructureWithSize:length] : nil, nil, "the shapes do not fit on this device", Cause::out_of_memory);
+    return library.queue->memory().allocate<id<MTLAccelerationStructure>>(length, [&] { return [device newAccelerationStructureWithSize:length]; });
 }
 
 auto build_forms(const Library& library, std::vector<Pending_form>& pending) -> std::expected<void, Failure> {

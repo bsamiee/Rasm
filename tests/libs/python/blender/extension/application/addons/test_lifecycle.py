@@ -11,10 +11,10 @@ import pytest
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import Overlay, RedrawSignal
-from rasm.addons.lifecycle.callbacks import Handler, Subscription, Timer
+from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.telemetry import Telemetry
-from rasm.addons.registration.declarations import Registration
+from rasm.addons.registration.declarations import Declarations, Registration
 from rasm.addons.screens.areas import AreaQuery
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile, Extension
@@ -66,9 +66,13 @@ def _watching(extension: Extension, window: Window, /) -> Generator[tuple[Callab
         settled(signal.fired())
         window.until(lambda: expected in drawn, describe=lambda: drawn)
 
+    def ticking(addon: Addon) -> Declarations:
+        addon.scheduler.repeat(tick)
+        return ()
+
     member = "frame_current"
     overlay = Overlay(area=AreaQuery(space=bpy.types.SpaceView3D), read=read, draw=lambda state, _canvas: drawn.append(state), triggers=((bpy.types.Scene, member), signal), respect_overlays=False)
-    with Registration(extension.package, (overlay, Subscription(bpy.types.Scene, (member,), changed), Timer(tick)), log=Telemetry).opened() as enabled:
+    with Registration(extension.package, (overlay, Subscription(bpy.types.Scene, (member,), changed), ticking), log=Telemetry).opened() as enabled:
         settled(enabled)
         yield observe, signal, lambda: (len(notified), len(drawn), len(ticked))
 

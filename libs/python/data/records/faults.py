@@ -1,9 +1,10 @@
 """Faults, their reasons, and results read together."""
 
-__lazy_modules__ = ("expression",)
+__lazy_modules__ = ("difflib", "expression")
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date
+from difflib import get_close_matches
 from enum import StrEnum
 from functools import singledispatch
 from itertools import chain
@@ -178,6 +179,15 @@ def present(subject: object, member: object, value: object, /) -> Outcome[object
             return Ok(value)
 
 
+def named[T](subject: object, name: str, held: Mapping[str, T], /) -> Outcome[T]:
+    """Returns the entry of a name, `ABSENT` fault listing the names there are, the nearest of them where they are many."""
+    if name in held:
+        return Ok(held[name])
+    near = get_close_matches(name, held, n=5, cutoff=0.0)
+    names = f"Nearest: {', '.join(near)}" if len(held) > 2 * len(near) else f"Fits: {', '.join(held)}"
+    return Error(Fault.of(Reason.ABSENT, subject, names if held else None, member=name))
+
+
 def typed[T](kind: type[T], subject: object, value: object, /) -> Outcome[T]:
     """Returns value narrowed to kind, `OUTSIDE` fault naming the kind and the class found."""
     return Ok(value) if isinstance(value, kind) else Error(Fault.of(Reason.OUTSIDE, subject, type(value), member=kind))
@@ -193,4 +203,4 @@ def converted_value[T](kind: TypeForm[T], subject: object, value: object, /) -> 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "combined", "completed", "converted_value", "keyed", "present", "shown", "typed"]
+__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "combined", "completed", "converted_value", "keyed", "named", "present", "shown", "typed"]

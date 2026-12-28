@@ -4,7 +4,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 import copy
 from functools import cache
-from itertools import batched, chain, product, starmap
+from itertools import batched, product, starmap
 import math
 from pathlib import Path
 from typing import Annotated, Final
@@ -164,20 +164,17 @@ class Session(msgspec.Struct, frozen=True, kw_only=True):
 
     def flaws(self, answer: Answer, /) -> Iterator[tuple[bool, str]]:
         """States what would keep an answer in the right form from being one to this question, by its field, with whether it does."""
+        sizes = {(name, frame.side): (frame.columns, frame.rows) for name, frame in self.pictures.items()}
 
         def stray(defect: Defect, side: Side, /) -> bool:
-            frame = self.pictures.get(defect.picture)
-            return (
-                frame is None
-                or frame.side is not side
-                or not (0 <= defect.x < frame.columns and 0 <= defect.y < frame.rows and 0 < defect.across <= max(frame.columns, frame.rows) and defect.loss.strip())
-            )
+            columns, rows = sizes.get((defect.picture, side), (0, 0))
+            return not (0 <= defect.x < columns and 0 <= defect.y < rows and 0 < defect.across <= max(columns, rows) and defect.loss.strip())
 
         match answer:
             case Recognition(substance=substance, x=x, y=y):
-                (frame,) = self.pictures.values()
+                ((columns, rows),) = sizes.values()
                 yield not substance.strip(), "$.substance names nothing"
-                yield not (0 <= x < frame.columns and 0 <= y < frame.rows), "$.x and $.y lie outside the picture"
+                yield not (0 <= x < columns and 0 <= y < rows), "$.x and $.y lie outside the picture"
             case Preference(real=real, told=told):
                 yield (real is None) != (told is Discrimination.NOT_AT_ALL), "$.told contradicts $.real"
             case Assessment(ratings=ratings):
@@ -185,44 +182,20 @@ class Session(msgspec.Struct, frozen=True, kw_only=True):
                 for key in dict.fromkeys((*self.asked, *given)):
                     yield given[key] != int(key in self.asked), f"$.ratings holds {given[key]} ratings for {key[1].label} on the {key[0]}"
                 for at, rating in enumerate(ratings):
-                    side, own = self.sides[rating.position], self.pictures.get(rating.picture)
-                    yield own is None or own.side is not side, f"$.ratings[{at}].picture is no picture of the {rating.position}"
+                    side = self.sides[rating.position]
+                    yield (rating.picture, side) not in sizes, f"$.ratings[{at}].picture is no picture of the {rating.position}"
                     yield from ((stray(defect, side), f"$.ratings[{at}].defects[{nth}] names no loss inside a picture of the {rating.position}") for nth, defect in enumerate(rating.defects))
             case Diagnosis(differences=differences):
                 yield from ((stray(held.defect, Side.CANDIDATE), f"$.differences[{at}].defect names no loss inside a picture of the {Side.CANDIDATE}") for at, held in enumerate(differences))
 
 
-class Condition(msgspec.Struct, frozen=True):
-    """What one question about ratings shows, matched pictures or those of one side, and the attributes it can ask for."""
-
-    pairs: tuple[tuple[Frame, ...], ...]
-    among: frozenset[Attribute] = frozenset(Attribute)
-
-    @property
-    def name(self) -> str:
-        """What it shows, whichever side stands where."""
-        return " ".join(pair[0].match for pair in self.pairs)
-
-    def rated(self, comparison: Comparison, about: str, /, *, again: bool = False) -> Session:
-        """Asks for ratings of both sides, the candidate on one drawn by what the question is `about`, and on the other where it comes `again`."""
-        positions, seen = tuple(Position)[: len(self.pairs[0])], self.among.intersection(chain.from_iterable(pair[0].attributes for pair in self.pairs))
-        attributes = tuple(item for item in Attribute if item in seen)
-        candidate = positions[(int(comparison.draw(about).integers(len(positions))) + again) % len(positions)]
-        captions = _numbered(comparison, (fitted(pair[0]) for pair in self.pairs))
-        sides = "Left and right are two sources of one subject." if len(positions) > 1 else f"There is one source. Use {candidate} for every rating."
-        return Session(
-            form=Assessment,
-            question="\n\n".join((f"{sides} {_ASSESS}", "\n".join(("The numbers show:", *captions)), comparison.medium.context(attributes), tables(attributes))),
-            pictures={f"{position}-{nth}.webp": fitted(pair[position is not candidate]) for nth, pair in enumerate(self.pairs, 1) for position in positions},
-            about=about,
-            candidate=candidate,
-            asked=tuple(product(positions, attributes)),
-            again=again,
-            captions=captions,
-        )
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def stated(rows: Iterable[tuple[object, str]], /) -> tuple[str, ...]:
+    """Keeps what is said by the rules that apply."""
+    return tuple(said for applies, said in rows if applies)
+
 
 # --- [BLIND]
 
@@ -231,8 +204,9 @@ def questions(comparison: Comparison, /) -> tuple[Session, ...]:
     """Lists every question a judge answers before the sides are named: the substance of each side, each trial, the ratings of each condition and one of those again."""
 
     def trial(pair: Pair, /) -> Session:
+        """Asks about one pair, in words that follow from the reference alone, so that they are the same whether it shows two sides, two real pictures or a spoiled one."""
         both = {f"{position}.webp": fitted(comparison.pictures[file]) for position, file in zip(Position, (pair.left, pair.right), strict=True)}
-        caption = min(both.values(), key=lambda frame: frame.side).description
+        caption = max(both.values(), key=lambda frame: frame.side).description
         return Session(
             form=Preference,
             question="Left and right show the same subject under the same conditions. Say in one sentence each what shows on the left and on the right. "
@@ -246,34 +220,37 @@ def questions(comparison: Comparison, /) -> tuple[Session, ...]:
             captions=(caption,),
         )
 
-    def conditions() -> Iterator[Condition]:
+    def conditions() -> Iterator[tuple[tuple[tuple[Frame, ...], ...], frozenset[Attribute]]]:
         """Gathers a whole with its crops, several places or maps of one view, or moments of one clip, adjacent ones for what changes from one to the next."""
-        stills = grouped(((pair[0].view, pair[0].view and pair[0].light, pair[0].setting), pair) for pair in comparison.views if not pair[0].moving)
-        for pairs in stills.values():
-            held = grouped(((pair[0].place, pair[0].channel), pair) for pair in pairs).values()
-            yield from (Condition(tuple(sorted(group, key=lambda pair: pair[0].crop))[:RUN]) for group in held if len(group) > 1)
-            yield from map(Condition, batched((group[0] for group in held if len(group) == 1), RUN))
+        every = frozenset(Attribute)
+        for pairs in grouped(((pair[0].view, pair[0].view and pair[0].light, pair[0].setting), pair) for pair in comparison.views if not pair[0].moving).values():
+            held = grouped((pair[0].uncut, pair) for pair in pairs).values()
+            yield from ((tuple(sorted(group, key=lambda pair: pair[0].crop))[:RUN], every) for group in held if len(group) > 1)
+            yield from ((group, every) for group in batched((pair for pair, *others in held if not others), RUN))
         for pairs in grouped((pair[0].track, pair) for pair in comparison.views if pair[0].moving).values():
             ordered = sorted(pairs, key=lambda pair: pair[-1].time)
-            first = ordered[0][0]
-            yield Condition(tuple(dict.fromkeys(min(ordered, key=lambda pair: abs(pair[-1].time - at)) for at in numpy.linspace(ordered[0][-1].time, ordered[-1][-1].time, RUN))))
-            x, y = (int(at) for at in comparison.draw(f"crops of {first.match}").integers((first.columns, first.rows)))
-            for start in dict.fromkeys(round(float(at)) for at in numpy.linspace(0, len(ordered) - RUN, RUNS) if len(ordered) > RUN):
-                yield Condition(tuple(tuple(around(frame, x, y) for frame in pair) for pair in ordered[start : start + RUN]), frozenset((Attribute.VARIETY, Attribute.DETAIL, Attribute.MOTION)))
+            first, moments = ordered[0][0], numpy.linspace(ordered[0][-1].time, ordered[-1][-1].time, RUN)
+            yield tuple(dict.fromkeys(min(ordered, key=lambda pair: abs(pair[-1].time - at)) for at in moments)), every
+            starts = dict.fromkeys(round(float(at)) for at in numpy.linspace(0, len(ordered) - RUN, RUNS) if len(ordered) > RUN)
+            spots = comparison.draw(f"crops of {first.match}").integers((first.columns, first.rows), size=(RUNS, 2)).tolist()
+            for start, (x, y) in zip(starts, spots, strict=False):
+                adjacent = tuple(tuple(around(frame, x, y) for frame in pair) for pair in ordered[start : start + RUN])
+                yield adjacent, frozenset((Attribute.VARIETY, Attribute.DETAIL, Attribute.MOTION))
 
     named = (
         "Say in one or two sentences what you see in this picture. Then name the physical substance with the most specific ordinary noun you can support, or write 'uncertain'. "
         "Last, give the center of the one place you would look at closer, in pixels from the top left."
     )
-    stills = tuple(pair for pair in comparison.views if comparison.medium is Medium.MATERIAL and pair[0].plain)
-    neutral = next((pair for pair in stills if pair[0].view in {None, View.ARM} and pair[0].light in {"", Light.OVERCAST}), next(iter(stills), ()))
-    shown = tuple(conditions())
-    twice = sorted(shown, key=lambda held: comparison.draw(f"again {held.name}").random())[:1]
+    stills = (pair for pair in comparison.views if comparison.medium is Medium.MATERIAL and pair[0].plain)
+    neutral = min(stills, key=lambda pair: pair[0].view not in {None, View.ARM} or pair[0].light not in {"", Light.OVERCAST}, default=())
+    held = tuple(conditions())
+    shown = tuple(_rated(comparison, *condition) for condition in held)
+    twice = sorted(zip(shown, held, strict=True), key=lambda row: comparison.draw(f"again {row[0].about}").random())[:1]
     return (
         *(Session(form=Recognition, question=named, pictures={"picture.webp": fitted(frame)}) for frame in mixed(comparison.draw("recognition"), neutral)),
         *map(trial, comparison.pairs),
-        *(held.rated(comparison, held.name) for held in shown),
-        *(held.rated(comparison, held.name, again=True) for held in twice),
+        *shown,
+        *(_rated(comparison, *condition, again=True) for _, condition in twice),
     )
 
 
@@ -286,8 +263,27 @@ def closer(comparison: Comparison, seen: Iterable[tuple[Session, Recognition]], 
         for pair in comparison.views
         if own.file in {frame.file for frame in pair} and max(pair[0].columns, pair[0].rows) > WHOLE
     )
-    places = Condition(tuple(tuple(around(frame, x, y) for frame in pair) for pair, x, y in chosen))
-    return (places.rated(comparison, f"closer {places.name}"),) if places.pairs else ()
+    places = tuple(tuple(around(frame, x, y) for frame in pair) for pair, x, y in chosen)
+    return (_rated(comparison, places, lead="closer "),) if places else ()
+
+
+def _rated(comparison: Comparison, pairs: tuple[tuple[Frame, ...], ...], among: frozenset[Attribute] = frozenset(Attribute), /, *, lead: str = "", again: bool = False) -> Session:
+    """Asks for ratings of both sides of matched pictures, or of the only one, in what they show `among` some attributes. The candidate stands on a side drawn by what the question is about, and on the other where it comes `again`."""
+    about, positions = f"{lead}{' '.join(pair[0].match for pair in pairs)}", tuple(Position)[: len(pairs[0])]
+    attributes = tuple(item for item in Attribute if item in among and any(item in pair[0].attributes for pair in pairs))
+    candidate = positions[(int(comparison.draw(about).integers(len(positions))) + again) % len(positions)]
+    captions = _numbered(comparison, (fitted(pair[0]) for pair in pairs))
+    sides = "Left and right are two sources of one subject." if len(positions) > 1 else f"There is one source. Use {candidate} for every rating."
+    return Session(
+        form=Assessment,
+        question="\n\n".join((f"{sides} {_ASSESS}", "\n".join(("The numbers show:", *captions)), comparison.medium.context(attributes), tables(attributes))),
+        pictures={f"{position}-{nth}.webp": fitted(pair[position is not candidate]) for nth, pair in enumerate(pairs, 1) for position in positions},
+        about=about,
+        candidate=candidate,
+        asked=tuple(product(positions, attributes)),
+        again=again,
+        captions=captions,
+    )
 
 
 @cache
@@ -306,13 +302,13 @@ def diagnosis(comparison: Comparison, marked: tuple[Difference, ...], /) -> tupl
     pictures = {
         f"{side}-{nth}.webp": around(frame, held.defect.x, held.defect.y, size) for nth, held, own, size in shown for side, frame in zip(Side, (own, *opposite.get(own.file, ())), strict=False)
     }
-    places = {f"{Side.CANDIDATE}-{nth}.webp": (held, own) for nth, held, own, _ in shown}
-    marks = tuple(copy.replace(held, defect=held.defect.moved(own, pictures[name], name)) for name, (held, own) in places.items())
+    names = tuple(f"{Side.CANDIDATE}-{nth}.webp" for nth, *_ in shown)
+    marks = tuple(copy.replace(held, defect=held.defect.moved(own, pictures[name], name)) for name, (_, held, own, _) in zip(names, shown, strict=True))
     lines = (
         f"{nth}  {held.attribute.label}, {held.defect.severity}, {held.defect.across} wide at x {held.defect.x} y {held.defect.y} in {held.defect.picture}: {held.defect.loss}"
         for nth, held in enumerate(marks, 1)
     )
-    attributes, captions = tuple(dict.fromkeys(held.attribute for held in marks)), _numbered(comparison, map(pictures.__getitem__, places))
+    attributes, captions = tuple(dict.fromkeys(held.attribute for held in marks)), _numbered(comparison, (pictures[name] for name in names))
     lead = (
         "Files starting with candidate show the thing under study, and those starting with reference show what it is measured against. The same number is the same place. "
         "The grades are settled and cannot change.\n\n"

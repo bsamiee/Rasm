@@ -71,7 +71,7 @@ internal import simd
     public var patches: imaging_patches? = nil
     public var sum: imaging_running_sum? = nil
     public var samples: UInt32 = 0
-    public var part = imaging_part()
+    public var part: imaging_part = .init()
 
     // --- [PLANS]
 

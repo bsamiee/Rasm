@@ -9,7 +9,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -29,11 +28,6 @@ namespace graphics::materials {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Dispatch {
-    scheduling::Kernel kernel;
-    std::uint64_t workload{};
-};
-
 struct Kept_tile {
     std::map<std::size_t, id<MTLBuffer>> states{};
     std::array<id<MTLBuffer> _Nullable, 3U> history{};
@@ -44,76 +38,92 @@ struct Surface_cut {
     std::map<std::array<std::uint32_t, 6U>, Kept_tile> tiles{};
 };
 
-struct Stage_points {
-    std::vector<scheduling::Argument> arguments;
-    std::uint32_t closing;
-};
-
 struct Stages {
-    Stages(Recorder& into, const Environment& around, const Surveys& measured)
-        : recorder{into}, environment{around}, surveys{measured} {}
+    Stages(Recorder& into, const Domain& over, const Environment& around, const Surveys& measured)
+        : recorder{into}, domain{over}, environment{around}, surveys{measured} {}
 
     Stages(const Stages&) = delete;
 
     Recorder& recorder;
+    const Domain& domain;
     const Environment& environment;
     const Surveys& surveys;
-    Evaluations evaluations{recorder};
+    Evaluations evaluations{recorder, domain};
     std::shared_ptr<const Program> program{};
-    std::vector<std::uint64_t> workloads{};
     std::optional<Placement_maps> placement{};
-    std::optional<Stage_points> points{};
     std::uint32_t side{};
-    std::uint32_t parts{1U};
-    bool keeping{};
+    std::uint32_t parts MEANING("Times smaller a tile beside a cut is, whose surface is formed four times"){1U};
+    bool keeping MEANING("Forms the finished surface, which the next call can go on from"){};
+    bool bare MEANING("Forms it for the search of a cut, which reads nothing measured of its relief"){};
+    bool pricing MEANING("States passes alone, without room for what they write"){};
+    bool sampling{};
+
+    // --- [PLANS]
+
+    std::vector<Stage_inputs> inputs{};
+    std::vector<Forming_plan> plans MEANING("How each surface of the program is formed, the finished one last"){};
+    std::vector<id<MTLBuffer> _Nullable> reading_rows{};
+    std::vector<std::uint64_t> workloads{};
+    std::vector<std::uint64_t> field_workloads{};
+    std::size_t place_size{};
+    bool losing{};
+    std::vector<float> sunken MEANING("Depth every texel of a stage is known to lose, 0 where they differ"){};
+    bool sampled{};
+
+    // --- [STORAGE]
+
+    std::unordered_map<std::string, id<MTLBuffer>> scratched{};
+    std::vector<Surface_cut> cuts MEANING("Steps after which tiles are kept, the fewest first"){};
+    std::array<std::int64_t, 5U> cut_place{};
+    std::vector<std::pair<std::size_t, std::array<std::uint32_t, 6U>>> unsettled MEANING("Tiles kept by passes the GPU has not ended"){};
+
+    // --- [OPENING]
 
     auto open(std::shared_ptr<const Program> stated) -> void;
 
     auto resize(std::uint32_t across) -> void;
 
-    auto formings() const -> std::span<const Forming_plan> { return plans_; }
+    auto forget() -> void;
 
-    auto dispatches_of(const Forming_plan& plan, const Forming_step& step) const -> std::vector<Dispatch>;
-
-    auto at_points(scheduling::Pass pass) const -> scheduling::Pass;
+    // --- [TILES]
 
     auto tile_texels() const -> std::size_t { return std::size_t{side} * side; }
 
     auto tile_bytes() const -> std::size_t;
 
+    MEANING("Side of the largest tile that takes no more than these bytes, a multiple of reduction") auto fitting_side(double bytes, std::uint32_t reduction) const -> std::uint32_t;
+
     auto scratch_buffer(const std::string& name, std::size_t size) -> id<MTLBuffer>;
 
-    auto form(const Tile& tile, metal_grid_origin continued, std::size_t count) -> id<MTLBuffer>;
+    MEANING("One surface of the program over a tile, or over the same tile a repeat further on") auto form(const Tile& tile, metal_grid_origin continued, std::size_t count) -> id<MTLBuffer>;
 
-    auto forget() -> void;
+    MEANING("Passes that form a surface over a window, to be priced and not run") auto passes_over(const Window& window, std::size_t count) -> std::vector<scheduling::Step>;
 
-    auto rest() -> void { scratch_.clear(); }
+    // --- [KEPT_SURFACES]
 
     auto keep(const Window& source, std::uint32_t reduction, double room) -> void;
-
-    auto sheltered(std::size_t surface) const -> bool;
 
     auto keep_before(std::size_t unchanged) -> void;
 
     auto finish_keeping() -> void;
 
+    auto settle() -> void { unsettled.clear(); }
+
+    auto revert() -> void;
+
+    MEANING("Goes on from what another program kept of the stages both share") auto follow(const Stages& first, std::size_t unchanged) -> void;
+
+    auto sheltered(std::size_t surface) const -> bool;
+
+    // --- [EVEN_DEPTHS]
+
     auto samples() const -> bool;
 
     auto sample() -> void;
 
-    auto learn() -> void;
-
-    auto follow(const Stages& first, std::size_t unchanged) -> void;
-
-    auto settle() -> void { fresh_.clear(); }
-
-    auto revert() -> void;
-
 private:
     struct Tile_run;
 
-    auto evaluating(const Forming_step& step, std::size_t evaluation) const -> Dispatch;
-    auto forming(const Forming_step& step) const -> Dispatch;
     auto supplied(scheduling::Pass pass) const -> scheduling::Pass;
     auto restates(const Forming_step& step) const -> bool;
     auto region_within(const Tile& tile, metal_grid_origin continued, const Relief_survey& survey) const -> Material_region;
@@ -122,20 +132,6 @@ private:
     auto holds(const Kept_tile& kept, std::size_t begun) const -> bool;
     auto shorten(std::size_t unchanged) -> void;
     auto inherit(std::vector<float> depths, std::size_t unchanged) -> void;
-
-    std::vector<Stage_inputs> inputs_{};
-    std::vector<Forming_plan> plans_{};
-    std::vector<id<MTLBuffer> _Nullable> readings_{};
-    std::vector<std::uint64_t> field_workloads_{};
-    std::size_t place_size_{};
-    bool losing_{};
-    bool sampled_{};
-    std::vector<float> sunk_{};
-    id<MTLBuffer> _Nullable depths_{};
-    std::unordered_map<std::string, id<MTLBuffer>> scratch_{};
-    std::vector<Surface_cut> kept_{};
-    std::vector<std::pair<std::size_t, std::array<std::uint32_t, 6U>>> fresh_{};
-    std::array<std::int64_t, 5U> kept_place_{};
 };
 
 }

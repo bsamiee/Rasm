@@ -3,9 +3,8 @@
 from collections.abc import Buffer, Callable, Iterable, Mapping
 import ctypes
 from dataclasses import dataclass, field
-from functools import cache, partial
 from pathlib import Path
-from typing import Self, Unpack
+from typing import override, Self
 from weakref import WeakKeyDictionary, WeakValueDictionary
 
 from expression import Ok
@@ -13,7 +12,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.bindings.library import NativeLibrary, Opening
+from rasm.bindings.library import NativeLibrary
 import rasm.bindings.listing
 from rasm.bindings.metal import Pixels, Queue, Texture
 from rasm.bindings.values import Records
@@ -21,6 +20,20 @@ from rasm.records.faults import keyed, Outcome
 from rasm.textures.materials.listing import Listing, SHIPPED
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class _Library(NativeLibrary[Queue | None], frozen=True, kw_only=True, eq=False, dict=True):
+    """The functions of the library, whose error is a record of its own."""
+
+    @override
+    def failure(self, error: object, /) -> Mapping[str, object]:
+        """Reads the `material_error` a call left, what an edit or a design got wrong as an invalid value whatever its status."""
+        if not isinstance(error, Buffer):
+            return {}
+        held, cases = ctypes.POINTER(self.records.types.structure("material_error")).from_buffer_copy(error).contents, self.records.listing.interface.cases
+        status = "invalid" if held.refusal else "timed_out" if held.status == cases["material_status"]["stalled"] else None
+        limits = {"least": held.least, "most": held.most} if held.refusal == cases["material_refusal"]["outside"] else {}
+        return {"message": held.message.decode(), "control": held.place.decode() or None, **({} if status is None else {"status": status}), **limits}
 
 
 class _Memory(msgspec.Struct, frozen=True, eq=False):
@@ -52,30 +65,31 @@ class MaterialLibrary:
     _domains: "WeakKeyDictionary[object, Mapping[str, Texture]]" = field(default_factory=WeakKeyDictionary, init=False, repr=False)
 
     @classmethod
-    def open(cls, queue: Queue | None = None, /, *, path: Path = SHIPPED, shaders: Iterable[Path] = (), **options: Unpack[Opening]) -> Outcome[Self]:
+    def open(cls, queue: Queue | None = None, /, *, path: Path = SHIPPED, shaders: Iterable[Path] = (), archives: Path | None = None, kept: int = 0) -> Outcome[Self]:
         """Opens the library of this package, or that of another path, as `NativeLibrary.open` does.
 
         A library with shaders forms materials on the GPU, one without on the processor. A machine that can form
         none still opens designs, and compiling one answers why.
 
         Args:
-            queue: Queue it shares, by default one the process keeps, so everything on it holds one order and one share of the GPU.
+            queue: Queue it shares, by default the one the process keeps, so everything on it holds one order and one share of the GPU.
             path: Folder and name its files share.
             shaders: Compiled shaders in place of those beside it, each with its listing beside it, as those with stages of one's own.
-            **options: What it keeps.
+            archives: Folder of its own for compiled pipelines, which makes the next start quick.
+            kept: Bytes of prepared resources and scratch memory held between calls.
 
         Returns:
             Library, or a fault for a missing or unreadable file or a listing of another build.
         """
-        beside = path.with_suffix(".metallib")
+        beside = path.with_name(f"{path.name}.metallib")
         sources = tuple(shaders) or (beside,) * beside.is_file()
 
         def loaded(listing: Listing, /) -> Outcome[Self]:
-            properties = {"material_property": lambda name: listing.channel(name).map(lambda channel: channel.property)}
-            records = Records(listing=rasm.bindings.listing.Listing(interface=listing.interface), resolved=properties)
-            shared: Outcome[Queue | None] = Ok(None) if not sources else _queue() if queue is None else Ok(queue)
+            cases = {**listing.interface.cases, "material_property": {name: channel.property for name, channel in listing.channels.items()}}
+            records = Records(listing=rasm.bindings.listing.Listing(interface=msgspec.structs.replace(listing.interface, cases=cases)))
+            shared: Outcome[Queue | None] = Ok(None) if not sources else Queue.shared() if queue is None else Ok(queue)
             device = shared.map(lambda held: _Memory(records) if held is None else held)
-            native = NativeLibrary[Queue | None].open(path, shared.default_value(None), records=records, shaders=sources, failure=partial(_failure, records), **options)
+            native = _Library.open(shared.default_value(None), path=path, records=records, shaders=sources, archives=archives, kept=kept)
             return native.map(lambda native: cls(listing=listing, native=native, device=device))
 
         return Listing.read(file.with_suffix(".json") for file in sources or (beside,)).bind(loaded)
@@ -102,24 +116,6 @@ class MaterialLibrary:
         """Uploads the planes of a value once, for as long as that value lives."""
         known = self._domains.get(owner)
         return keyed((name, self.uploaded(plane)) for name, plane in planes.items()).map(lambda made: self._domains.setdefault(owner, made)) if known is None else Ok(known)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-@cache
-def _queue() -> Outcome[Queue]:
-    return Queue.open()
-
-
-def _failure(records: Records, error: object, /) -> Mapping[str, object]:
-    """Reads the `material_error` a call left, what an edit or a design got wrong as an invalid value whatever its status."""
-    if not isinstance(error, Buffer):
-        return {}
-    held, cases = ctypes.POINTER(records.types.structure("material_error")).from_buffer_copy(error).contents, records.listing.interface.cases
-    status = "invalid" if held.refusal else "timed_out" if held.status == cases["material_status"]["stalled"] else None
-    limits = {"least": held.least, "most": held.most} if held.refusal == cases["material_refusal"]["outside"] else {}
-    return {"message": held.message.decode(), "control": held.place.decode() or None, **({} if status is None else {"status": status}), **limits}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -52,7 +52,15 @@ internal import Synchronization
         let source = try textures.content()
         let working = frame.context.working(for: source)
         let placed = placed(in: frame.context.straight(joints, in: working), over: frame).held
-        let laid = try graph.textures(laying: self.laid, numbers: [.drawing, .pieces], tones: [.detail, .distances, .edges], colors: [.glasses, .borders, .colors], in: working, over: textures, in: frame)
+        let laid = try graph.textures(of: self.laid, over: textures, in: frame) { role in
+            switch role {
+            case .detail: .map(atAnySize: true)
+            case .edges: .map()
+            case .drawing, .pieces: .integers
+            case .glasses, .borders, .colors: .swatch(metal_pixel_encoding(space: working, alpha: .straight))
+            default: .table
+            }
+        }
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, graph throws(RenderingError) in
             try guides.passes(Self.self, for: (input.pixelFormat, placed.size, placed.proportion), of: input, into: output, by: textures, in: frame, into: &graph) { step, led, shown, stream in
@@ -137,7 +145,8 @@ internal import Synchronization
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (inks, sheet) = (colors.map { color in color.displayP3(in: frame.context) }, sheet(over: frame))
         let placed = placed(in: inks, setting: sheet, over: frame)
-        let isGrid = laid.isEmpty && placed.letters == 0 && placed.rows.finest <= 1 && [placed.course.following, placed.rows.turn, placed.rows.stagger].allSatisfy { share in share == 0 }
+        let isStraight = [placed.course.following, placed.rows.turn, placed.rows.stagger].allSatisfy { share in share == 0 }
+        let isGrid = laid.isEmpty && placed.letters == 0 && placed.rows.finest <= 1 && isStraight
         let isRanked = isGrid && placed.shaping == 0 && placed.evenness == 1 && placed.jitter == 0 && placed.coloring != .glyph_coloring_code_per_cell
         return EffectDraw(
             placed, colors: inks, picture: sheet.drawn.map { drawn in .image(drawn.image) }, reach: frame.reach(of: placed.held.size, proportion: placed.held.aspect, turned: placed.follow > 0),
@@ -163,7 +172,13 @@ internal import Synchronization
         var placed = placed(in: colors.map { color in frame.context.straight(color, in: working) }, setting: sheet, over: frame)
         placed.luminance = .init(working.gamut.luminanceWeights)
         let set = placed.held
-        let held = try graph.textures(laying: self.laid, tones: [.detail], colors: [.inks], in: working, over: textures, in: frame)
+        let held = try graph.textures(of: self.laid, over: textures, in: frame) { role in
+            switch role {
+            case .detail: .map(atAnySize: true)
+            case .inks: .swatch(metal_pixel_encoding(space: working, alpha: .straight))
+            default: .table
+            }
+        }
         let laid = text.map { text in held.merging([.text: text]) { _, text in text } } ?? held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, graph throws(RenderingError) in
@@ -239,23 +254,6 @@ extension EffectFrame {
     }
 }
 
-extension PassGraph {
-    fileprivate mutating func textures<Role: Hashable>(
-        laying pictures: [Role: FieldPicture], numbers: Set<Role> = [], tones: Set<Role>, colors: Set<Role>, in working: PixelColorSpace, over textures: EffectTextures, in frame: EffectFrame
-    ) throws(RenderingError) -> [Role: any MTLTexture] {
-        let held = try pictures.map { role, picture throws(RenderingError) -> (Role, (any MTLTexture)?) in
-            let data = picture.holding(.data)
-            return switch (tones.contains(role), numbers.contains(role), colors.contains(role)) {
-            case (true, _, _): (role, try texture(laying: data, over: textures, in: frame))
-            case (_, true, _): (role, try texture(laying: data, sampling: .nearest, over: textures, in: frame))
-            case (_, _, true): (role, try texture(of: picture, as: metal_pixel_encoding(space: working, alpha: .straight), over: textures, in: frame))
-            case (false, false, false): (role, try texture(of: data, over: textures, in: frame))
-            }
-        }
-        return Dictionary(uniqueKeysWithValues: held).compactMapValues(\.self)
-    }
-}
-
 // --- [GLYPHS]
 
 extension GlyphMosaic.Sheet {
@@ -263,7 +261,10 @@ extension GlyphMosaic.Sheet {
         let (tiles, weights) = glyphs.reading.isEmpty ? (tiles.sorted { left, right in left.ink < right.ink }, 1) : (tiles, faces.count)
         let columns = Int(Double(tiles.count).squareRoot().rounded(.up))
         let sheet = tiles.isEmpty ? nil : canvas(columns, (tiles.count + columns - 1) / columns)
-        tiles.enumerated().forEach { index, tile in sheet?.draw(tile.image, in: CGRect(x: side * (index % columns), y: (sheet?.height ?? 0) - side * (index / columns + 1), width: side, height: side))
+        let height = sheet?.height ?? 0
+        tiles.enumerated().forEach { index, tile in
+            let (across, up) = (side * (index % columns), height - side * (index / columns + 1))
+            sheet?.draw(tile.image, in: CGRect(x: across, y: up, width: side, height: side))
         }
         return sheet?.makeImage().map { image in Drawn(image: image, count: tiles.count, weights: weights) }
     }
@@ -312,7 +313,7 @@ extension GlyphMosaic.Sheet {
     private func tile(_ draw: (CGContext) -> Void) -> (image: CGImage, ink: Int)? {
         canvas(1, 1).flatMap { canvas in
             draw(canvas)
-            let ink = unsafe canvas.data.map { base in
+            let ink: Int? = unsafe canvas.data.map { base in
                 let bytes = unsafe base.assumingMemoryBound(to: UInt8.self)
                 return (0..<side * side).reduce(0) { total, texel in total + Int(unsafe bytes[texel / side * canvas.bytesPerRow + 4 * (texel % side) + 3]) }
             }

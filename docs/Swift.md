@@ -72,7 +72,7 @@ Xcode and SwiftPM ownership:
 
 ## [03]-[MANIFESTS]
 
-The root manifest groups Swift libraries and their suites in `exported`. Each `module.modulemap` below `libs/cpp` supplies a native target's name and its `use` dependencies. SwiftPM discovers C, Objective-C and C++ sources in that folder. CMake owns the Objective-C++ implementations, and the shader and preset plugins read the Metal and JSON files. A module imported from a separately built library takes a `.systemLibrary` entry in `layouts()`.
+The root manifest groups Swift libraries and their suites in `exported`. Each `module.modulemap` below `libs/cpp` supplies a native target's name and its `use` dependencies. SwiftPM discovers C, Objective-C and C++ sources in that folder, and Objective-C++ ones where the map has a `link framework` line. Those units take what other packages lend them from headers alone. CMake owns every other Objective-C++ implementation, and the shader and preset plugins read the Metal and JSON files. A module imported from a separately built library takes a `.systemLibrary` entry in `layouts()`.
 
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target

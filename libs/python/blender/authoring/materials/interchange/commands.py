@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory
 from typing import Annotated, Final, override
 
 import bpy
+from MaterialX.PyMaterialXCore import Document
+from MaterialX.PyMaterialXGenShader import getUdimCoordinates
 
 from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
@@ -105,9 +107,9 @@ def render_materialx(call: Call[ChartOutputs]) -> Outcome[OperatorResult]:
 
     def rendered(files: Delivery, /) -> Outcome[OperatorResult]:
         def baked(document: Document, /) -> Outcome[OperatorResult]:
-            corner = (form.tile - 1001) % 10, (form.tile - 1001) // 10
+            ((across, up),) = getUdimCoordinates([str(form.tile)])
             return chart_outputs(document, names).bind(
-                lambda found: bake_outputs(document, path, found[0], size=size, origin=corner, tile=form.tile).map(
+                lambda found: bake_outputs(document, path, found[0], size=size, origin=(across, up), tile=form.tile).map(
                     lambda written: Finished(reports=Finished.wrote((written,)).reports, skipped=(*files.losses, *found[1]))
                 )
             )

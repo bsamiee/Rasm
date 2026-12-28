@@ -24,7 +24,14 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { vector_block_alignment = 16U, vector_item_limit = 1U << 24U, vector_nesting_limit = 1U << 8U, vector_ramp_window MEANING("Stops of a ramp one dispatch mixes") = 1U << 12U };
+enum : uint32_t {
+    vector_block_alignment = 16U,
+    vector_item_limit = 1U << 24U,
+    vector_nesting_limit = 1U << 8U,
+    vector_pixel_steps MEANING("Places along a pixel that the ends of arcs lie on, so neighbors meet") = 1U << 11U,
+    vector_curve_pieces MEANING("Dashes one curve can show in a window") = 1U << 20U,
+    vector_ramp_window MEANING("Stops of a ramp one dispatch mixes") = 1U << 12U
+};
 
 PRESET uint32_t vector_tile_side = 1U << 4U;
 
@@ -169,6 +176,13 @@ struct vector_piece {
     uint32_t dash MEANING("Number of the dash along its contour, 0 for a fill or a solid stroke and vector_none for an arrowhead, at the start of the contour where the piece lies at 0");
     float start MEANING("Distance along the contour, minus infinity where the line runs on over the seam of a closed path");
     float end MEANING("Distance along the contour, infinity where the line runs on over the seam");
+};
+
+struct vector_arc {
+    packed_float2 start;
+    packed_float2 control;
+    packed_float2 end;
+    uint32_t placed MEANING("Placed shape it belongs to");
 };
 
 struct vector_run {
@@ -347,7 +361,7 @@ struct vector_deep_request {
 
 enum vector_result_constant : uint32_t { vector_result_constant_color, vector_result_constant_coverage, vector_result_constant_identity };
 
-static_assert(sizeof(vector_span) == 20U && sizeof(vector_piece) == 20U && sizeof(vector_run) == 28U);
+static_assert(sizeof(vector_span) == 20U && sizeof(vector_piece) == 20U && sizeof(vector_arc) == 28U && sizeof(vector_run) == 28U);
 static_assert(sizeof(vector_item) == 100U && alignof(vector_item) == 4U);
 static_assert(sizeof(vector_level) == 64U && sizeof(vector_batch) == 128U && sizeof(vector_block) == 176U);
 static_assert(sizeof(vector_room) == 48U && sizeof(vector_totals) == 128U && sizeof(vector_window) == 176U && sizeof(vector_distance_part) == 20U);
@@ -377,6 +391,19 @@ MEANING("Whether a mode gives a result linear in the color below it") static inl
 MEANING("Whether a mode gives a result linear in the color it paints with") static inline bool vector_mode_linear_above(const uint32_t mode) {
     return vector_mode_linear_below(mode) && mode != blending_mode_code_hard_light && mode != blending_mode_code_divide && mode != blending_mode_code_dissolve;
 }
+
+MEANING("Farthest a stroke lies from its path, with its joins, ends and arrowheads") static inline float vector_stroke_reach(const vector_stroke stroke) {
+    const float square = 1.41421356F;
+    const float corner = stroke.join == vector_join_miter && stroke.miter_limit > square ? stroke.miter_limit : square;
+    const float line = ((stroke.offset < 0.0F ? -stroke.offset : stroke.offset) + 0.5F * stroke.width) * corner + stroke.bristle_length;
+    const float first = 2.0F * (stroke.start.arrow.x + stroke.start.arrow.y);
+    const float last = 2.0F * (stroke.end.arrow.x + stroke.end.arrow.y);
+    const float start = stroke.start.reach + (line > first ? line : first);
+    const float end = stroke.end.reach + (line > last ? line : last);
+    return start > end ? start : end;
+}
+
+static inline bool vector_stroke_measured(const vector_stroke stroke) { return stroke.dash_count != 0U || stroke.width_count != 0U || stroke.start.taper > 0.0F || stroke.end.taper > 0.0F; }
 
 static inline bool vector_paint_has_ramp(const vector_paint_kind kind) { return kind == vector_paint_kind_linear || kind == vector_paint_kind_radial || kind == vector_paint_kind_conic; }
 

@@ -142,7 +142,8 @@ extension ParticleSystem {
     }
 
     public var drivers: EffectDriver {
-        let asked = EffectDriver(sources.map(\.record.drivers) + forces.map(\.record.drivers) + looks.map(\.drivers))
+        let parts: [[EffectDriver]] = [sources.map(\.record.drivers), forces.map(\.record.drivers), looks.map(\.drivers)]
+        let asked = EffectDriver(parts.joined())
         let touched: EffectDriver = pointer == nil ? [] : [.hover, .drag]
         return animation?.isEmpty == true ? [] : asked.union(touched).union(.clock)
     }
@@ -160,7 +161,8 @@ extension ParticleSystem {
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let time = context.looped(context.time)
         let windows = animationWindows(in: EffectFrame(size: .zero, budget: budget))
-        let isShown = windows.map { windows in windows.contains { window in window.contains(time) || window.contains(time + (context.loop ?? 0)) } } ?? true
+        let next = time + (context.loop ?? 0)
+        let isShown = windows.map { windows in windows.contains { window in window.contains(time) || window.contains(next) } } ?? true
         return isShown ? [.drawn(by: self)] : []
     }
 
@@ -184,7 +186,7 @@ extension ParticleSystem {
             return try laid.isEmpty && context.overlap == nil ? steady : design(of: rows, laying: laid, over: bounds, after: run, from: origin, reading: late(at: step), in: context)
         }
         try textures.lit(in: space.displayEncoding, of: frame, label: "Effects.Particles", into: &graph) { light, picture, graph throws(RenderingError) in
-            let (states, last, share) = try textures.session.evolve(
+            let moved = try textures.session.evolve(
                 Self.self, for: (steady.capacity, seed), clock: clock, to: context.time, into: &graph,
                 make: { allocator throws(RenderingError) in
                     try (0..<2).map { _ throws(RenderingError) in
@@ -193,13 +195,13 @@ extension ParticleSystem {
                 },
                 step: { states, moment, graph throws(RenderingError) in
                     let (before, after) = moment.states(in: states)
-                    let step = try placed(at: moment, showing: moment, into: &graph).plan(from: moment.index == 0 ? nil : before, into: after, at: moment, on: device)
-                    try graph.encode(step)
+                    return [.plan(try placed(at: moment, showing: moment, into: &graph).plan(from: moment.index == 0 ? nil : before, into: after, at: moment, on: device))]
                 })
-            let sight = sight(over: target, in: steady.domain, behind: (1 - share) * last.seconds, since: last.seconds)
+            let last = moved.last
+            let sight = sight(over: target, in: steady.domain, behind: (1 - moved.share) * last.seconds, since: last.seconds)
             let sheet = try sheet(in: context, as: space, session: textures.session, into: graph)
             let shown = try placed(at: last, showing: SimulationStep(index: 0, time: context.time, seconds: 0), into: &graph)
-            try draw(shown, in: last.states(in: states).after, at: last, seen: sight, over: light, showing: sheet, into: picture, on: &graph)
+            try draw(shown, in: last.states(in: moved.state).after, at: last, seen: sight, over: light, showing: sheet, into: picture, on: &graph)
         }
     }
 

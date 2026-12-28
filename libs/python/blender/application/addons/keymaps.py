@@ -18,12 +18,11 @@ from expression.extra.result import catch
 import rna_keymap_ui
 
 from rasm.addons.addon import Addon
-from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupKind, PopupTarget, ResolvedCall
-from rasm.addons.operators.operator import OperatorType
+from rasm.addons.operators.calls import Command, OperatorCall, PopupTarget, ResolvedCall
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.operators import OperatorFunction, OperatorValue
+from rasm.datablocks.operators import OperatorValue
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 
@@ -103,7 +102,7 @@ class Chord(_Modifiers, total=False):
     value: "rna_enums.EventValueItems"
 
 
-type Bindings = tuple[tuple[Chord, OperatorCall | OperatorType | OperatorFunction | PopupClass | PopupTarget], ...]
+type Bindings = tuple[tuple[Chord, Command], ...]
 
 
 class Keymap:
@@ -159,15 +158,6 @@ class Keymap:
 
         return context_member(context, bpy.types.WindowManager).to_option().map(updated).default_value(())
 
-    def match_event(self, context: bpy.types.Context, event: bpy.types.Event, /, *, keymap: bpy.types.KeyMap | None = None) -> Option[bpy.types.KeyMapItem]:
-        """Matches the native winner in each owned map or one concrete active map."""
-        active = keymap.active() if keymap is not None else None
-        pairs = tuple((held, item.id) for held, item in self.counterparts(context) if active is None or held == active)
-        owned = frozenset(pairs)
-        return option.of_optional(
-            next((found for held in dict.fromkeys(keymap for keymap, _ in pairs) if (found := held.keymap_items.match_event(event)) is not None and (held, found.id) in owned), None)
-        )
-
     # --- [DRAWING]
 
     def editors(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, _addon: Addon) -> None:
@@ -177,11 +167,6 @@ class Keymap:
                 column = layout.column()
                 column.context_pointer_set("keymap", keymap)
                 rna_keymap_ui.draw_kmi([], user, keymap, item, column, 0)
-
-    def hints(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, _addon: Addon) -> None:
-        """Draws the keys of the user's shortcuts, as an item of a layout."""
-        for _, item in self.counterparts(context):
-            layout.template_event_from_keymap_item(item, text=item.name, translate=False)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -264,7 +249,8 @@ def resolved(addon: Addon, bindings: Bindings, /) -> Outcome[tuple[Row, ...]]:
         return mac_bindings(bindings_data) if sys.platform == "darwin" else tuple(bindings_data)
 
     def pie(call: OperatorCall) -> bool:
-        return isinstance(call.operator, PopupClass | PopupTarget) and call.operator.kind is PopupKind.PIE
+        opened = PopupTarget.of(call.operator)
+        return opened is not None and opened.pie
 
     calls = tuple((chord, OperatorCall.of(target)) for chord, target in bindings)
     requires_roles = any(isinstance(chord["type"], MouseButton) or ("value" not in chord and pie(call)) for chord, call in calls)

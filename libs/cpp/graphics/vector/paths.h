@@ -16,7 +16,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { vector_none = ~0U, vector_pixel_steps = 1U << 11U, vector_curve_limit = 1U << 24U, vector_curve_pieces = 1U << 20U, vector_dash_limit = 1U << 16U };
+enum : uint32_t { vector_none = ~0U, vector_curve_limit = 1U << 24U, vector_dash_limit = 1U << 16U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,13 +35,6 @@ typedef struct vector_contour {
     uint32_t curve_count;
     uint32_t closed;
 } vector_contour;
-
-typedef struct vector_arc {
-    packed_float2 start;
-    packed_float2 control;
-    packed_float2 end;
-    uint32_t placed MEANING("Placed shape it belongs to");
-} vector_arc;
 
 // --- [STROKES]
 
@@ -91,55 +84,14 @@ typedef struct SUBJECT(form) vector_stroke {
 
 static_assert(sizeof(vector_curve) == 36U && alignof(vector_curve) == 4U);
 static_assert(sizeof(vector_contour) == 12U && alignof(vector_contour) == 4U);
-static_assert(sizeof(vector_arc) == 28U && alignof(vector_arc) == 4U);
 static_assert(sizeof(vector_width) == 12U && alignof(vector_width) == 4U);
 static_assert(sizeof(vector_nib) == 8U && sizeof(vector_end) == 28U && alignof(vector_end) == 4U);
 static_assert(sizeof(vector_stroke) == 116U && alignof(vector_stroke) == 4U);
 static_assert(__builtin_offsetof(vector_stroke, start) == 20U && __builtin_offsetof(vector_stroke, first_dash) == 92U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline float vector_end_reach(const vector_end end, const float line) {
-    const float arrow = 2.0F * (end.arrow.x + end.arrow.y);
-    return end.reach + (line > arrow ? line : arrow);
-}
-
-static inline float vector_stroke_reach(const vector_stroke stroke) {
-    const float square = 1.41421356F;
-    const float corner = stroke.join == vector_join_miter && stroke.miter_limit > square ? stroke.miter_limit : square;
-    const float line = ((stroke.offset < 0.0F ? -stroke.offset : stroke.offset) + 0.5F * stroke.width) * corner + stroke.bristle_length;
-    const float start = vector_end_reach(stroke.start, line);
-    const float end = vector_end_reach(stroke.end, line);
-    return start > end ? start : end;
-}
-
-static inline bool vector_stroke_measured(const vector_stroke stroke) { return stroke.dash_count != 0U || stroke.width_count != 0U || stroke.start.taper > 0.0F || stroke.end.taper > 0.0F; }
-
 #ifndef __METAL_VERSION__
 
-#if __STDC_HOSTED__
-
-// --- [CURVES]
-
-static inline vector_curve vector_cubic(const simd_float2 start, const simd_float2 start_control, const simd_float2 end_control, const simd_float2 end) {
-    const vector_curve curve = {{start.x, start.y}, {start_control.x, start_control.y}, {end_control.x, end_control.y}, {end.x, end.y}, 1.0F};
-    return curve;
-}
-
-static inline vector_curve vector_quadratic(const simd_float2 start, const simd_float2 control, const simd_float2 end) {
-    return vector_cubic(start, start + (control - start) * (2.0F / 3.0F), end + (control - end) * (2.0F / 3.0F), end);
-}
-
-static inline vector_curve vector_conic(const simd_float2 start, const simd_float2 control, const simd_float2 end, const float weight) {
-    const float share = 1.0F / (1.0F + 2.0F * weight);
-    vector_curve curve = vector_cubic(start, share * start + (2.0F * weight * share) * control, share * end + (2.0F * weight * share) * control, end);
-    curve.weight = (1.0F + 2.0F * weight) / 3.0F;
-    return curve;
-}
-
-static inline vector_curve vector_line(const simd_float2 start, const simd_float2 end) { return vector_cubic(start, start + (end - start) / 3.0F, end + (start - end) / 3.0F, end); }
-
-#endif
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [PATHS]
 

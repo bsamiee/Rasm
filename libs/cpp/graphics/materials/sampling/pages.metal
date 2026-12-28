@@ -47,15 +47,15 @@ struct Seen_point {
         const float4 place = places.read(pixel);
         const auto named = [&] {
             const uint slot = slots.read(pixel).x;
-            const uint found = partition_point(0U, batch.objects, [&](const uint entry) { return objects[entry].slot < slot; });
+            const uint found = partition_point(0U, batch.objects, [&](const uint index) { return objects[index].slot < slot; });
             return found < batch.objects && objects[found].slot == slot ? found : uint(material_object_absent);
         };
         const auto shown = [&]() -> Seen_point {
-            const float3 at = rotated(back_of(table), place.xyz - float3(table.origin));
-            const float2 within = repeated(table, at.xy);
-            const uint entry = metal::is_null_texture(slots) ? 0U : named();
+            const float3 local = rotated(back_of(table), place.xyz - float3(table.origin));
+            const float2 within = repeated(table, local.xy);
+            const uint object = metal::is_null_texture(slots) ? 0U : named();
             const uint2 closes(within < float2(table.closing));
-            return {float3(within, at.z), entry, entry != material_object_absent ? entry + (closes.x | (closes.y << 1U)) * batch.objects : 0U};
+            return {float3(within, local.z), object, object != material_object_absent ? object + (closes.x | (closes.y << 1U)) * batch.objects : 0U};
         };
         return present(place) && place.w > 0.0F ? shown() : Seen_point{float3(0.0F), uint(material_object_absent), 0U};
     }

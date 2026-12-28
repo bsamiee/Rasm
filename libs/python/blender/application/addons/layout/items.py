@@ -106,6 +106,11 @@ class Layout:
         """Frames items in a box."""
         return Layout(*items, sublayout=lambda layout: layout.box(), **options)
 
+    @staticmethod
+    def separator(kind: Literal["AUTO", "SPACE", "LINE"] = "AUTO", /, *, factor: float = 1.0) -> Draw[BpyStruct]:
+        """Leaves a space or a line between items."""
+        return lambda layout, _context, _data, _addon: layout.separator(factor=factor, type=kind)
+
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """What the items reach besides themselves."""
@@ -192,11 +197,6 @@ class Label:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def separator(kind: Literal["AUTO", "SPACE", "LINE"] = "AUTO", /, *, factor: float = 1.0) -> Draw[BpyStruct]:
-    """Returns a draw leaving a space or a line between items."""
-    return lambda layout, _context, _data, _addon: layout.separator(factor=factor, type=kind)
-
-
 def drawing(addon: Addon, items: Iterable[Content], /, *, order: Callable[[Addon, bpy.types.Context], Iterable[int]] | None = None) -> Draw[BpyStruct]:
     """Returns one draw of the items, realized once, `order` choosing and arranging them by index each redraw.
 
@@ -259,4 +259,4 @@ def _continued(layout: bpy.types.UILayout, /) -> bpy.types.UILayout:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Content", "Label", "Layout", "LayoutItem", "separator"]
+__all__ = ["Content", "Label", "Layout"]

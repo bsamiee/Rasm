@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 from mathutils import Euler, Vector
 import msgspec
 
@@ -22,6 +22,7 @@ from rasm.materials.baking.surfaces import BakeSettings, form_slots, Formed, ins
 from rasm.materials.designs.materials import MaterialDesign
 from rasm.materials.designs.sources import read_plane, read_strokes, Receiver
 from rasm.materials.designs.trees import DesignTree, NAMESPACE
+from rasm.materials.slots import wearer
 from rasm.materials.surfaces.fields import FACINGS
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.keys import KeyedTree
@@ -93,18 +94,17 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return slots is None or (slots(material) if callable(slots) else slot in slots)
 
         filled = own if any(own) else rendered_materials(context, item).default_value(())
-        ranked = sorted(((slot, held) for slot, held in enumerate(filled) if held is not None), key=lambda row: (not wanted(*row), _design(row[1]) is None, row[0] != active, row[0]))
+        ranked = sorted(((slot, held) for slot, held in enumerate(filled) if held is not None), key=lambda row: (not wanted(*row), MaterialDesign.held(row[1]) is None, row[0] != active, row[0]))
         stated = next((design for _, held in ranked for design in MaterialDesign.of(held).to_option().to_list()), None)
         sampled = settings or (BakeSettings() if stated is None else stated.settings(unit))
         excluded = frozenset(() if stated is None or stated.excluded is None else stated.excluded.all_objects)
-        named = frozenset(name for tree in bpy.data.node_groups if isinstance(tree, DesignTree) for name in tree.attributes)
-        groups = None if surfaces else named & {group.name for group in item.vertex_groups}
+        weights = frozenset(group.name for group in item.vertex_groups)
+        groups = None if surfaces else weights.intersection(name for tree in (bpy.data.node_groups if weights else ()) if isinstance(tree, DesignTree) for name in tree.attributes)
         asked = (item, sampled.uv_map, sampled.space, sampled.surroundings, excluded, groups, len(own))
 
         def dressed(held: UnwrappedObject, /) -> Outcome[Self]:
-            wearing = enumerate((*own, *held.materials[len(own) :]))
-            worn = {slot: material for slot, material in wearing if material is not None and slot not in surfaces and wanted(slot, material)}
-            designs = {slot: design for slot, material in worn.items() if (design := _design(material)) is not None}
+            worn = {slot: material for slot, material in held.wearing.items() if slot not in surfaces and wanted(slot, material)}
+            designs = {slot: design for slot, material in worn.items() if (design := MaterialDesign.held(material)) is not None}
             charts = dict.fromkeys(design.uv_map for design in designs.values())
             if settings is None and len(charts) > 1:
                 return Error(Fault.of(Reason.INVALID, item, f"One bake covers one UV map, and its materials ask for {', '.join(name or 'the active one' for name in charts)}"))
@@ -115,8 +115,9 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             made = cls(context=context, library=library, settings=sampled, unwrapped=held, surfaces={**formed, **surfaces}, origins=origins, asked=asked)
             return Ok(made) if made.tiles else Error(Fault.of(Reason.ABSENT, item, member="material to bake"))
 
-        kept = earlier if earlier is not None and earlier.asked == asked else None
-        return (sampled.unwrapped(context, item, excluded=excluded, groups=groups) if kept is None else Ok(kept.unwrapped)).bind(dressed)
+        if earlier is not None and earlier.asked == asked:
+            return dressed(earlier.unwrapped)
+        return UnwrappedObject.read(context, item, uv_map=sampled.uv_map, space=sampled.space, reach=sampled.surroundings, excluded=excluded, groups=groups).bind(dressed)
 
     @property
     def draft(self) -> Self:
@@ -126,15 +127,8 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def delivered(self) -> Self:
         """The same bake as another program is to get it. A design the artist laid nodes of their own over counts with them as the object shows both, where `show` forms the design anew below those nodes."""
-        mixed = {slot: material for slot, material in self._worn.items() if slot in self.surfaces and _is_laid_over(material)}
+        mixed = {slot: material for slot, material in self.unwrapped.wearing.items() if slot in self.surfaces and _is_laid_over(material)}
         return msgspec.structs.replace(self, surfaces={slot: surface for slot, surface in self.surfaces.items() if slot not in mixed}, origins={**self.origins, **mixed})
-
-    @property
-    def _worn(self) -> Mapping[int, bpy.types.Material]:
-        """What each slot wears now, those a modifier fills as the object was read."""
-        item = self.unwrapped.receiver
-        wearing = (*(slot.material for slot in item.material_slots), *self.unwrapped.materials[len(item.material_slots) :])
-        return {slot: material for slot, material in enumerate(wearing) if material is not None}
 
     @property
     def tiles(self) -> tuple[int, ...]:
@@ -231,12 +225,12 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             Share done.
         """
         item, first = self.unwrapped.receiver, self.origins.get(self.slots[0])
-        title = name or (item.name if first is None or self._worn.keys() <= set(self.slots) else f"{item.name} {first.name}")
-        if item.library is not None:
-            return Error(Fault.of(Reason.UNMET, item, "What it wears stands in the file it is linked from", member="a library override to show a bake on"))
+        title = name or (item.name if first is None or self.unwrapped.wearing.keys() <= set(self.slots) else f"{item.name} {first.name}")
+        if isinstance(kept := wearer(item), Error):
+            return kept
 
         def shown(maps: MaterialMaps | dict[int, MaterialFile], /) -> Generator[float, None, Outcome[ShownMaps]]:
-            same = {slot: material for slot, material in self._worn.items() if _origin(material) == self.origins.get(slot)}
+            same = {slot: material for slot, material in self.unwrapped.wearing.items() if _origin(material) == self.origins.get(slot)}
             sources = {slot: source for slot, source in self.nodes.items() if slot in same}
             placed = yield from install_maps(
                 self.context,
@@ -330,15 +324,9 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _design(material: bpy.types.Material | None, /) -> MaterialDesign | None:
-    """The design a material holds, none for one without a tree."""
-    held = option.of_optional(material).bind(lambda found: MaterialDesign.of(found).to_option()).to_optional()
-    return held if held is not None and held.design_tree is not None else None
-
-
 def _origin(material: bpy.types.Material, /) -> bpy.types.ID:
     """What gives a material its look: the tree of its design, else the material whose nodes it shows baked, else itself."""
-    design, tag = _design(material), OwnershipTag.read(NAMESPACE, material).to_optional()
+    design, tag = MaterialDesign.held(material), OwnershipTag.read(NAMESPACE, material).to_optional()
     if design is not None and design.design_tree is not None:
         return design.design_tree
     return tag.source if tag is not None and tag.key == _BAKED and isinstance(tag.source, bpy.types.Material) else material

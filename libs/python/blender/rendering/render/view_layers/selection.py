@@ -14,12 +14,14 @@ import mathutils
 import msgspec
 
 from rasm.addons.settings.attachments import Attachment
+from rasm.datablocks.animation import animated_paths
 from rasm.datablocks.collections import layer_collections
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member, owning_id
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, Outcome, present
+from rasm.records.iterables import reachable
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render_jobs.outputs import Fields, NumberKey, OutputName, TextKey
 
@@ -89,6 +91,16 @@ RESTRICTIONS: Final[Mapping[str, Descriptor[bpy.types.BoolProperty]]] = MappingP
 def rendered_layers(scene: bpy.types.Scene) -> tuple[bpy.types.ViewLayer, ...]:
     """Returns the view layers a render of the scene includes, in list order."""
     return tuple(layer for layer in scene.view_layers if layer.use)
+
+
+def rendered_objects(layer: bpy.types.ViewLayer, /) -> tuple[bpy.types.Object, ...]:
+    """Returns the objects a view layer renders at some frame, in the order of its collections, those its instances show left out.
+
+    A collection hidden in renders hides all inside it. One left out of the layer still shows the collections inside it that are not. `ViewLayer.objects` lists the hidden ones too.
+    """
+    shown = reachable((layer.layer_collection,), lambda held: (child for child in held.children if not child.collection.hide_render))
+    objects = dict.fromkeys(item for held in shown if not held.exclude for item in held.collection.objects)
+    return tuple(item for item in objects if not item.hide_render or "hide_render" in animated_paths(item, muted=False).default_value(()))
 
 
 def layer_of(scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.ViewLayer]:
@@ -206,4 +218,4 @@ LAYER_TAG: Final = Attachment(key="layer", form=LayerTag, owner=bpy.types.ViewLa
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Extent", "rename_layers", "render_alone", "rendered_layers", "restrict_collection", "split_layers"]
+__all__ = ["Extent", "rename_layers", "render_alone", "rendered_layers", "rendered_objects", "restrict_collection", "split_layers"]

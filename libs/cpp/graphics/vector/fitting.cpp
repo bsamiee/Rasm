@@ -593,8 +593,7 @@ auto readable(std::span<const vector_pen_sample> samples, const vector_smoothing
 }
 
 auto drawable(const vector_paths& paths, const vector_hand& hand) -> std::expected<void, scheduling_refusal> {
-    const auto curves = vector_paths_outline(paths, nullptr, nullptr, nullptr).curve_count;
-    return every(within_limits(hand), within("unit", hand.unit, least_normal, greatest_finite), within("paths.verbs", curves, paths.verb_count > 0U ? 1 : 0, vector_curve_limit));
+    return every(within_limits(hand), within("unit", hand.unit, least_normal, greatest_finite), traceable(paths));
 }
 
 // --- [MEASURED_HANDS]

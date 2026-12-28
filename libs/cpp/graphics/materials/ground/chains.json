@@ -319,7 +319,19 @@
             "synonyms": ["potholes", "broken asphalt"],
             "source": "studies/evidence/masonry/ground.md [04]: moderate potholes are 25 to 50 mm deep and at least 150 mm wide",
             "fields": { "holes": { "stage": "material_patches", "share": 0.04, "size": 0.9, "hurst": 0.8, "seed": 4 } },
-            "stages": [{ "chain": "alligator_cracked_asphalt" }, { "stage": "material_layer", "name": "base", "share": { "field": "holes" }, "thickness": -0.035, "leveling": 1.0, "blend": 0.0, "with": [{ "stage": "material_bed", "base": "compacted_gravel" }] }]
+            "stages": [
+                { "chain": "alligator_cracked_asphalt" },
+                {
+                    "stage": "material_mixture",
+                    "name": "base",
+                    "share": "holes",
+                    "contrast": 1.0,
+                    "with": [
+                        { "stage": "material_bed", "base": "compacted_gravel" },
+                        { "stage": "material_displacement", "height": -0.035 }
+                    ]
+                }
+            ]
         },
         "trench_reinstatement": {
             "width": 4.0,

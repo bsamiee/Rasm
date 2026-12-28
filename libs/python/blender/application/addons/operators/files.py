@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, nullcontext
+from functools import partial
 from pathlib import Path
 from types import MethodType
 from typing import Annotated, Final, TYPE_CHECKING
@@ -14,8 +15,8 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.operators.operator import Body, OperatorType
-from rasm.addons.registration.classes import Interface
+from rasm.addons.operators.operator import Body, Flags, OperatorType
+from rasm.addons.registration.classes import Interface, native_class
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.structs import context_member
@@ -60,14 +61,14 @@ class OpenFiles[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.St
     def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Declarations:
         """Derive the operator class over `ImportHelper`, taking chosen and dropped files."""
 
-        def chosen(operator: _Opening, context: bpy.types.Context) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
-            return Ok(body.chose(operator, context, _selected_paths(operator.filepath, operator.directory, operator.files)))
-
-        def opened(operator: _Opening, context: bpy.types.Context, _event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+        def opened(operator: _Opening, context: bpy.types.Context, _event: bpy.types.Event) -> Outcome[Flags]:
             if not operator.properties.is_property_set("filepath") and (paths := _selected_paths("", operator.directory, operator.files)):
                 operator.filepath = str(paths[0])
-            show: Callable[[bpy.types.Context, str], set[rna_enums.OperatorReturnItems]] = MethodType(ImportHelper.invoke_popup, operator)
+            show: Callable[[bpy.types.Context, str], Flags] = MethodType(ImportHelper.invoke_popup, operator)
             return Ok(show(context, self.confirm_text))
+
+        def chosen(operator: _Opening) -> tuple[Path, ...]:
+            return _selected_paths(operator.filepath, operator.directory, operator.files)
 
         return (_browser(body, base, _Opening, chosen, opened, native=ImportHelper, properties={"filter_glob": _globbed(self.extensions)}),)
 
@@ -81,13 +82,11 @@ class OpenFolder(msgspec.Struct, frozen=True, kw_only=True):
     def classed[T: bpy.types.PropertyGroup](body: Body[T], base: type[bpy.types.Operator], /) -> Declarations:
         """Derive the operator class whose browser lists folders alone."""
 
-        def chosen(operator: _Browsed, context: bpy.types.Context) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
-            return Ok(body.chose(operator, context, _selected_paths(operator.directory)))
-
-        def opened(operator: _Browsed, context: bpy.types.Context, _event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+        def opened(operator: _Browsed, context: bpy.types.Context, _event: bpy.types.Event) -> Outcome[Flags]:
             return context_member(context, bpy.types.WindowManager).map(lambda manager: manager.fileselect_add(operator)).map(lambda _: {"RUNNING_MODAL"})
 
-        return (_browser(body, base, _Browsed, chosen, opened, properties={"filter_folder": bpy.props.BoolProperty(default=True, options={"HIDDEN", "SKIP_SAVE"})}),)
+        folders = {"filter_folder": bpy.props.BoolProperty(default=True, options={"HIDDEN", "SKIP_SAVE"})}
+        return (_browser(body, base, _Browsed, lambda operator: _selected_paths(operator.directory), opened, properties=folders),)
 
 
 class SaveFile[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
@@ -104,7 +103,12 @@ class SaveFile[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
         """Derive the operator class over `ExportHelper`."""
         destinations = self.destinations
 
-        def replaced(operator: _Saving, paths: tuple[Path, ...], found: tuple[Path, ...]) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+        def written(operator: _Saving) -> tuple[Path, ...]:
+            approved, operator.confirmed_paths = operator.confirmed_paths, ()
+            paths = _selected_paths(operator.filepath)
+            return approved or (paths if destinations is None else tuple(found for path in paths for found in destinations(path, body.properties(operator))))
+
+        def replaced(operator: _Saving, paths: tuple[Path, ...], found: tuple[Path, ...]) -> Outcome[Flags]:
             operator.confirmed_paths = paths
             iface = bpy.app.translations.pgettext_iface
             try:
@@ -115,27 +119,29 @@ class SaveFile[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
                 operator.confirmed_paths = ()
                 return Error(Fault.of(BlenderReason.REFUSED, operator.bl_idname, error))
 
-        def chosen(operator: _Saving, context: bpy.types.Context) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
-            approved, operator.confirmed_paths = operator.confirmed_paths, ()
-            chosen_paths = _selected_paths(operator.filepath)
-            paths = approved or (tuple(found for path in chosen_paths for found in destinations(path, body.properties(operator))) if destinations is not None else chosen_paths)
-
-            def execute() -> Outcome[set["rna_enums.OperatorReturnItems"]]:
-                return Ok(body.chose(operator, context, paths))
-
-            if not approved and destinations is not None and operator.options.is_invoke and not operator.options.is_repeat:
-                return _present(paths).map_error(lambda error: Fault.of(Reason.UNREADABLE, paths, error)).bind(lambda found: replaced(operator, paths, found) if found else execute())
-            return execute()
+        def asked(operator: _Saving) -> Outcome[Flags] | None:
+            """Asks once before files are replaced, and nothing where none are or that was answered."""
+            if operator.confirmed_paths or destinations is None or not operator.options.is_invoke or operator.options.is_repeat:
+                return None
+            paths = written(operator)
+            match _present(paths):
+                case Ok(()):
+                    return None
+                case Ok(found):
+                    return replaced(operator, paths, found)
+                case Error(error):
+                    return Error(Fault.of(Reason.UNREADABLE, paths, error))
 
         def extension(operator: bpy.types.Operator) -> str:
             return (self.extensions(body.properties(operator)) if callable(self.extensions) else self.extensions)[0]
 
-        def opened(operator: _Saving, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
-            show: Callable[[bpy.types.Context, bpy.types.Event], set[rna_enums.OperatorReturnItems]] = MethodType(ExportHelper.invoke, operator)
+        def opened(operator: _Saving, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[Flags]:
+            show: Callable[[bpy.types.Context, bpy.types.Event], Flags] = MethodType(ExportHelper.invoke, operator)
             return Ok(show(context, event))
 
         unchecked = {"check_existing": bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})} if destinations is not None else {}
-        return (_browser(body, base, _Saving, chosen, opened, native=ExportHelper, members={"filename_ext": property(extension)}, properties={"filter_glob": _globbed(self.extensions), **unchecked}),)
+        members = {"filename_ext": property(extension)}
+        return (_browser(body, base, _Saving, written, opened, asked, native=ExportHelper, members=members, properties={"filter_glob": _globbed(self.extensions), **unchecked}),)
 
 
 class FileHandler(msgspec.Struct, frozen=True, kw_only=True):
@@ -156,22 +162,24 @@ class FileHandler(msgspec.Struct, frozen=True, kw_only=True):
 
     def declarations(self, addon: Addon, /) -> Declarations:
         """Register the operators, then the handler over the suffixes no exclusive one took."""
-        name, drop = addon.name(bpy.types.FileHandler, self.key), self.drop
+        drop = self.drop
 
         def poll_drop(_cls: type[bpy.types.FileHandler], context: bpy.types.Context) -> bool:
             return (context.area is not None and context.area.type in drop) if isinstance(drop, frozenset) else drop(context)
 
         def classes() -> Outcome[tuple[type[bpy.types.FileHandler], ...]]:
             taken = frozenset(suffix for key, suffixes in EXCLUSIVE[addon].items() if key != self.key for suffix in suffixes)
-            members = {
-                "bl_idname": name,
-                "bl_label": self.label or label(self.key),
-                "bl_file_extensions": ";".join(suffix for suffix in self.extensions if suffix not in taken),
-                "bl_collection_import_enabled": self.collection_import,
-                **({"bl_import_operator": self.importing.idname(addon), "poll_drop": classmethod(poll_drop)} if self.importing is not None else {}),
-                **({"bl_export_operator": self.exporting.idname(addon)} if self.exporting is not None else {}),
-            }
-            return Ok((type(name, (bpy.types.FileHandler,), members),))
+            handler = native_class(
+                bpy.types.FileHandler,
+                addon.name(bpy.types.FileHandler, self.key),
+                bl_label=self.label or label(self.key),
+                bl_file_extensions=";".join(suffix for suffix in self.extensions if suffix not in taken),
+                bl_collection_import_enabled=self.collection_import,
+                bl_import_operator=None if self.importing is None else self.importing.idname(addon),
+                bl_export_operator=None if self.exporting is None else self.exporting.idname(addon),
+                poll_drop=None if self.importing is None else classmethod(poll_drop),
+            )
+            return Ok((handler,))
 
         return (*(operator for operator in (self.importing, self.exporting) if operator is not None), EXCLUSIVE, *((self._claimed(addon),) if self.exclusive else ()), Interface(classes))
 
@@ -192,23 +200,37 @@ def _browser[T: bpy.types.PropertyGroup, O: bpy.types.Operator](
     body: Body[T],
     base: type[bpy.types.Operator],
     helper: type[O],
-    choose: Callable[[O, bpy.types.Context], Outcome[set["rna_enums.OperatorReturnItems"]]],
-    open_browser: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[set["rna_enums.OperatorReturnItems"]]],
+    choose: Callable[[O], tuple[Path, ...]],
+    open_browser: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[Flags]],
+    ask: Callable[[O], Outcome[Flags] | None] = lambda _operator: None,
     /,
     *,
     properties: dict[str, bpy.props._PropertyDeferred],
     members: dict[str, object] | None = None,
     native: type[ImportHelper | ExportHelper] | None = None,
 ) -> type[bpy.types.Operator]:
+    """Derives the class whose browser gives the function its paths, `ask` opening another popup before it runs."""
     check = body.definition.check
 
     def checked(operator: O, context: bpy.types.Context) -> bool:
         browser = native is not None and bool(MethodType(native.check, operator)(context))
         return browser | (check(body.call(operator, context)) if check is not None else False)
 
+    def execute(operator: O, context: bpy.types.Context) -> Flags:
+        """Tests the condition again in the editor the browser returns to."""
+
+        def ran(_: None) -> Outcome[Flags]:
+            if (asking := ask(operator)) is not None:
+                return asking
+            paths = Ok(choose(operator)).filter_with(bool, lambda _: Fault.of(Reason.UNMET, body.definition.label, member="chosen file"))
+            return Ok(body.finished(operator, paths.bind(partial(body.performed, operator, context))))
+
+        condition = body.definition.condition if operator.options.is_invoke else None
+        return body.reported(operator, (Ok(None) if condition is None else condition.check(context)).bind(ran))
+
     callbacks = {"check": checked} if native is not None else {}
     mixins = (native, helper) if native is not None else (helper,)
-    return body.derived(base, {**(members or {}), **callbacks, "execute": body.browsing(choose), "invoke": body.invoking(open_browser)}, *mixins, properties=properties)
+    return body.derived(base, {**(members or {}), **callbacks, "execute": execute, "invoke": body.invoking(open_browser)}, *mixins, properties=properties)
 
 
 def _selected_paths(filename: str, directory: str = "", files: Iterable[bpy.types.OperatorFileListElement] = (), /) -> tuple[Path, ...]:

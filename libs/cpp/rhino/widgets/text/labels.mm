@@ -671,9 +671,9 @@ auto collect_panels(const List& list, Evaluation& held, const CRhinoDisplayPipel
                             .box = ON_BoundingBox{low, high},
                             .corners = corners,
                             .list = list.handle,
+                            .part = reader.part(),
                             .plane = flat ? std::optional{plane} : std::nullopt,
-                            .farthest = placed ? -seen.m_min.z : std::numeric_limits<double>::infinity(),
-                            .part = reader.part()
+                            .farthest = placed ? -seen.m_min.z : std::numeric_limits<double>::infinity()
                         };
                     });
             };

@@ -120,12 +120,12 @@ struct Follicle_relief {
 
 // --- [GRAIN]
 
-static inline auto sample_grain_pattern(const material_grain_pattern& grain, const Skin_place& skin) -> Crease_relief {
+[[gnu::always_inline]] static inline auto sample_grain_pattern(const material_grain_pattern& grain, const Skin_place& skin) -> Crease_relief {
     const float2 joined = metal::max(float2(grain.joined), 1.0F);
     const bool lengthwise = joined.x >= joined.y;
     const float2 moments = crease_moments(grain.fullness);
     const auto patched = [&] { return rough<3U>(skin.at, patch_wavelength * grain.patch, brownian, branch(grain.seed, material_grain_pattern_sets)).without_unresolved_variance() * grain.patching; };
-    const Dual<2> loosened = M_LN2_F * (grain.regions.belly * skin.belly + grain.regions.neck * skin.neck) + (grain.patch * grain.patching > 0.0F ? patched() : Dual<2>());
+    const Dual<2> loosened = grain.regions(skin) * (grain.patch * grain.patching > 0.0F ? exp(patched()) : Dual<2>(1.0F));
     return fold(Steps<material_grain_pattern_sets>(grain.sets), Crease_relief{}, [&](const uint order, const Crease_relief held) {
         const float scale = metal::powr(grain.ratio, float(order));
         const float2 pitch = scale * float2(grain.rows.pitch);
@@ -133,30 +133,27 @@ static inline auto sample_grain_pattern(const material_grain_pattern& grain, con
         const float reach = 0.5F * grain.width * narrow;
         const float peak = grain.steepness * metal::powr(grain.persistence, float(order)) * reach;
         const uint seed = branch(grain.seed, order);
-        const Dual<2> gain = exp(loosened * (1.0F + float(order)));
+        const Dual<2> gain = powr(loosened, 1.0F + float(order));
         const Dual<2> seen = frequency_clamp(skin.pixel / narrow);
         const auto parted = [&]() -> Crease_relief {
             const auto bowed = [&](const Dual<2>& place, const uint axis) { return place + undulation(skin.at, float3(1.5F * narrow), branch(seed, 2U + axis)) * (grain.bend * narrow); };
             const Skin_place bent = grain.bend > 0.0F ? skin.drawn(bowed(skin.along, 0U), bowed(skin.across, 1U)) : skin;
-            const Dual_vector<2, 2> place{{{bent.along, bent.counted}}};
+            const metal::float2x3 steps = reciprocal_steps(bent.at);
             const auto members = grain.rows.around(bent, seed, scale, grain.turn + grain.crossing * float(order));
-            const float2 metric(1.0F, skin.width.value * skin.width.value);
             const auto run = [&](const Row_member own) {
                 const float2 lines(float(own.site.y), metal::floor(float(own.site.x) + grain.rows.stagger * float(own.site.y)));
                 const float2 runs = lengthwise ? (lines / joined).yx : lines / joined;
                 const int beside = int(metal::floor(runs.x));
                 return int2(beside, int(metal::floor(runs.y + unit_draws(int2(beside, 0), seed).x)));
             };
-            const auto levels = collected<row_neighbors>([&](const uint index) { return 0.5F * metal::dot(members[index].offset * metric, members[index].offset); });
-            const int home = unrolled<1, int(row_neighbors)>(0, [&](const int index, const int nearest) { return levels[uint(index)] < levels[uint(nearest)] ? index : nearest; });
-            const int2 own = run(members[uint(home)]);
+            const auto levels = collected<row_neighbors>([&](const uint index) { return length_squared(members[index].apart(bent)); });
+            const uint home = least_of(levels);
+            const int2 own = run(members[home]);
             const Row_borders borders = unrolled<0, int(row_neighbors)>(Row_borders::of(grain.rounding), [&](const int index, const Row_borders before) {
                 const int2 next = run(members[uint(index)]);
                 const auto opened = [&] {
-                    const float2 way = (members[uint(index)].offset - members[uint(home)].offset) * metric;
-                    const Dual<2> away = (place[0].mapped(levels[uint(index)] - levels[uint(home)], way.x) + place[1].mapped(0.0F, way.y)) / narrow;
                     const float draw = unit_draws(pcg(uint4(as_type<uint2>(next + own), seed, 1U))).x;
-                    return before.met(length(away, 0.5F * skin.pixel), lognormal(grain.spread, normal_quantile(draw)));
+                    return before.met(length(meters_to(levels[uint(index)] - levels[home], steps), 0.5F * skin.pixel), lognormal(grain.spread, normal_quantile(draw)));
                 };
                 return metal::any(next != own) ? opened() : before;
             });
@@ -183,7 +180,7 @@ static inline auto sample_grain_pattern(const material_grain_pattern& grain, con
 
 // --- [FOLLICLES]
 
-static inline auto sample_follicles(const material_follicles& set, const Skin_place& skin, const Follicle_relief before, const uint seed, const uint kind) -> Follicle_relief {
+[[gnu::always_inline]] static inline auto sample_follicles(const material_follicles& set, const Skin_place& skin, const Follicle_relief before, const uint seed, const uint kind) -> Follicle_relief {
     constexpr float largest = 3.0F;
     constexpr float faded = 2.5F;
     const auto thinned = [&] {
@@ -255,7 +252,7 @@ static inline auto sample_follicles(const material_follicles& set, const Skin_pl
 
 // --- [HIDE]
 
-inline auto material_hide::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_hide::operator()(const Surface_state held) const -> Surface_state {
     const Skin_place skin = anatomy.mapped(held.stock, branch(seed, 0U));
     const Follicle_relief hairs = fold(Steps<material_follicle_kinds>(), Follicle_relief{skin.along, skin.across}, [&](const uint kind, const Follicle_relief before) {
         return follicles[kind].members > 0U && follicles[kind].groups.laid() ? sample_follicles(follicles[kind], skin, before, branch(seed, 1U), kind) : before;
@@ -285,7 +282,7 @@ inline auto material_hide::operator()(const Surface_state held) const -> Surface
 
 // --- [FINISHING]
 
-inline auto material_buffing::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_buffing::operator()(const Surface_state held) const -> Surface_state {
     const float kept = 1.0F - sanding;
     const Surface_state napped = nap(
         held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::wear>(held.height * kept, held.coat * kept, mix(held.pores, 1.0F, sanding), held.wear * kept));

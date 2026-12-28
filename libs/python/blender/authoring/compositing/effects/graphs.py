@@ -103,6 +103,7 @@ class GroupContext(msgspec.Struct, frozen=True, kw_only=True):
 
     `view_layer` is the layer whose passes it reads, the first one that renders while `None`.
     `rasters` states the grids of its picture and `image` a prepared picture in place of the entering one, both for a single frame.
+    `space` is the colorspace of an effect that names none, the working space while `None`.
     """
 
     scene: bpy.types.Scene
@@ -111,6 +112,7 @@ class GroupContext(msgspec.Struct, frozen=True, kw_only=True):
     view_layer: str | None = None
     rasters: tuple[Raster, Raster] | None = None
     image: IdName | None = None
+    space: str | None = None
 
 
 class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -204,7 +206,8 @@ def _built[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], co
     prepared = Expr(kind=bpy.types.CompositorNodeImage, members={"image": context.image}, socket="Image", socket_type=bpy.types.NodeSocketColor)
     entering = original if context.image is None else uv_mapped(prepared, PixelGrid.of(original).base, interpolation="Nearest")
     source = transforms.straight(entering) if straight else entering
-    space = None if entry.record.operation_space == linear else entry.record.operation_space
+    named = entry.record.operation_space or context.space
+    space = None if named == linear else named
     render = render_layer(scene, layer).keyed("render")
     kept = (render,) if request is not None and request.written_by(scene.render.engine) else ()
     shown = effect.interface_of(entry)

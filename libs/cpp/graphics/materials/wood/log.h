@@ -273,8 +273,8 @@ typedef struct material_log_defects {
 } material_log_defects;
 
 typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_log {
-    material_log_anatomy wood;
     material_stem stem;
+    material_log_anatomy wood;
     material_log_grain grain;
     material_log_defects defects;
     float riven PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way the face follows the waves of the fibers, as wood split along them does, 0 for a sawn face");
@@ -308,16 +308,16 @@ struct Grain_point {
         return max(max(span(across), span(through)), metal::sqrt(12.0F * metal::max(across.variance, through.variance)));
     }
 
-    auto coordinates() const -> Dual_vector<3, 2> { return {{{along, across, through}}}; }
+    [[gnu::always_inline]] auto coordinates() const -> Dual_vector<3, 2> { return {{{along, across, through}}}; }
 
     auto location() const -> Surface_location { return Surface_location::of(coordinates()); }
 
-    auto wedged(const float reach, const float radial) const -> Grain_point {
+    [[gnu::always_inline]] auto wedged(const float reach, const float radial) const -> Grain_point {
         const Dual<2> gain = 1.0F / radial + (reach * (1.0F - 1.0F / radial)) / max(length(across, through), FLT_EPSILON);
         return {growth, along, across * gain, through * gain};
     }
 
-    auto wound(const Dual<2> lean, const float core) const -> Grain_point {
+    [[gnu::always_inline]] auto wound(const Dual<2> lean, const float core) const -> Grain_point {
         const Dual<2> radius = length(across, through);
         const Dual<2> angle = along * (lean * M_1_PI_F) / max(radius, core);
         const Dual<2> x = cospi(angle);
@@ -348,7 +348,7 @@ struct Stem_point {
         return with<&Stem_point::swing>(drawn(carried(growth), carried(along), carried(across), carried(through)), swing + carried(swing));
     }
 
-    auto on(const Wood_cut cut) const -> Grain_point {
+    [[gnu::always_inline]] auto on(const Wood_cut cut) const -> Grain_point {
         return {composed<3>(growth, cut.point) + cut.pith, composed<3>(along, cut.point), composed<3>(across, cut.point), composed<3>(through, cut.point)};
     }
 };
@@ -357,9 +357,9 @@ struct Lumen_sample {
     Dual<2> share MEANING("Share of the face they open") = 0.0F;
     Dual<2> depth MEANING("Mean meters they reach below the whole face") = 0.0F;
 
-    friend auto operator*(const Lumen_sample a, const Dual<2> weight) -> Lumen_sample { return {a.share * weight, a.depth * weight}; }
+    [[gnu::always_inline]] friend auto operator*(const Lumen_sample a, const Dual<2> weight) -> Lumen_sample { return {a.share * weight, a.depth * weight}; }
 
-    friend auto operator+(const Lumen_sample a, const Lumen_sample b) -> Lumen_sample { return {a.share + b.share, a.depth + b.depth}; }
+    [[gnu::always_inline]] friend auto operator+(const Lumen_sample a, const Lumen_sample b) -> Lumen_sample { return {a.share + b.share, a.depth + b.depth}; }
 
     auto crossed(const Lumen_sample later) const -> Lumen_sample { return {share + later.share * (1.0F - share), depth * (1.0F - later.share) + later.depth}; }
 };
@@ -446,7 +446,7 @@ static inline auto between_lumens(const float3 mean, const float mouth, const fl
     return safe_div(2.0F * mean, linear + metal::sqrt(metal::max(linear * linear - 4.0F * (1.0F - open) * (1.0F - mouth) * mean, 0.0F)));
 }
 
-static inline auto with_lumens(const metal_surface_properties face, const float3 floor, const float mouth, const float share) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto with_lumens(const metal_surface_properties face, const float3 floor, const float mouth, const float share) -> metal_surface_properties {
     const auto lumen = with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::roughness>(
         face, float4(floor, face.base.a), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
     return phase_mixed(face, lumen, share);
@@ -454,7 +454,7 @@ static inline auto with_lumens(const metal_surface_properties face, const float3
 
 // --- [GROWTH]
 
-static inline auto sample_buds(const material_buds buds, const Stem_point stem, const float radius, const metal::float2x3 pixel, const uint field) -> Stem_point {
+[[gnu::always_inline]] static inline auto sample_buds(const material_buds buds, const Stem_point stem, const float radius, const metal::float2x3 pixel, const uint field) -> Stem_point {
     const float count = metal::max(metal::rint(math_tau * radius / buds.spacing), 3.0F);
     const Dual<3> around = turn(stem.across, stem.through) * count;
     const Dual<3> along = stem.along / (buds.spacing * buds.stretch);
@@ -607,7 +607,7 @@ struct Grown_branch {
     });
 }
 
-static inline auto sample_stem(const material_log tree, const Wood_cut cut, const uint field) -> Stem_point {
+[[gnu::always_inline]] static inline auto sample_stem(const material_log tree, const Wood_cut cut, const uint field) -> Stem_point {
     const material_stem stem = tree.stem;
     const Surface_location at = cut.location();
     const metal::float2x3 pixel(at.dx, at.dy);
@@ -665,7 +665,7 @@ inline auto material_vessels::mean(const Dual<2> occupied, const float slant) co
 }
 
 template <typename Present>
-inline auto material_vessels::cut(const Grain_point at, const float2 facing, const float straight, const uint field, const Present present) const -> Lumen_sample {
+[[gnu::always_inline]] inline auto material_vessels::cut(const Grain_point at, const float2 facing, const float straight, const uint field, const Present present) const -> Lumen_sample {
     const float slant = metal::length(facing);
     const float2 down = slant > FLT_EPSILON ? facing / slant : float2(0.0F, 1.0F);
     const float triangle = metal::sqrt(0.5F * metal::sqrt(3.0F));
@@ -719,7 +719,8 @@ inline auto material_vessels::cut(const Grain_point at, const float2 facing, con
 }
 
 template <typename Present>
-inline auto material_vessels::seen(const Grain_point at, const float2 facing, const float straight, const uint field, const Dual<2> occupied, const Present present) const -> Lumen_sample {
+[[gnu::always_inline]] inline auto material_vessels::seen(const Grain_point at, const float2 facing, const float straight, const uint field, const Dual<2> occupied, const Present present) const
+    -> Lumen_sample {
     const Dual<2> resolved = frequency_clamp(at.pixel() / pitch());
     const auto gathered = [&] {
         const Surface_location place = at.location();
@@ -731,7 +732,8 @@ inline auto material_vessels::seen(const Grain_point at, const float2 facing, co
     return resolved.value > 0.0F ? cut(at, facing, straight, field, present) * resolved + even : even;
 }
 
-static inline auto sample_vessel_relief(const material_log_anatomy wood, const Grain_point at, const Growth_ring_sample year, const float2 facing, const float run, const uint field) -> Lumen_sample {
+[[gnu::always_inline]] static inline auto sample_vessel_relief(
+    const material_log_anatomy wood, const Grain_point at, const Growth_ring_sample year, const float2 facing, const float run, const uint field) -> Lumen_sample {
     const auto population = [&](const material_vessels set, const Dual<2> share, const uint stream, const auto present) -> Lumen_sample {
         return set.crowding * set.diameter > 0.0F && (share.value > 0.0F || year.resolved) ? set.seen(at, facing, run, branch(field, stream), share, present) : Lumen_sample{};
     };
@@ -741,7 +743,7 @@ static inline auto sample_vessel_relief(const material_log_anatomy wood, const G
 
 // --- [RAYS]
 
-static inline auto rays_cut(const material_rays set, const Grain_point at, const uint field, const float sight) -> Lumen_sample {
+[[gnu::always_inline]] static inline auto rays_cut(const material_rays set, const Grain_point at, const uint field, const float sight) -> Lumen_sample {
     constexpr float golden = 0.618034F;
     const float faded = metal::abs(sight);
     const float way = sight > 0.0F ? -1.0F : 1.0F;
@@ -808,7 +810,7 @@ static inline auto rays_cut(const material_rays set, const Grain_point at, const
 
 // --- [FIBERS]
 
-inline auto material_fibers::sample_mottle(const Surface_location at, const uint field) const -> float {
+[[gnu::always_inline]] inline auto material_fibers::sample_mottle(const Surface_location at, const uint field) const -> float {
     const float3 size = float3(cloud_length, 1.0F, 1.0F) * cloud;
     return clouding * cloud > 0.0F ? clouding * undulation(at, size, field).value : 0.0F;
 }
@@ -840,8 +842,8 @@ inline auto material_fibers::sample_mottle(const Surface_location at, const uint
 
 // --- [GROWTH_RINGS]
 
-static inline auto sample_growth_ring(const material_log_anatomy wood, const material_stem stem, const Stem_point point, const Dual<2> stray, const Wood_cut cut, const uint field)
-    -> Growth_ring_sample {
+[[gnu::always_inline]] static inline auto sample_growth_ring(
+    const material_log_anatomy wood, const material_stem stem, const Stem_point point, const Dual<2> stray, const Wood_cut cut, const uint field) -> Growth_ring_sample {
     const material_years years = stem.years;
     const float vigor = metal::exp2(years.vigor * triangular_quantile(unit_draws(int4(0, 1, 0, 0), field).x));
     const float rate = 1.0F / (wood.ring * vigor);
@@ -908,7 +910,7 @@ inline auto material_log_anatomy::tissue(const float ripe) const -> float3 {
 
 static inline auto kept_to(const float sapwood, const float ripe) -> float { return metal::mix(1.0F, sapwood < 0.0F ? ripe : 1.0F - ripe, metal::abs(sapwood)); }
 
-inline auto material_shakes::opened(const Grain_point at, const float scale, const uint field) const -> Lumen_sample {
+[[gnu::always_inline]] inline auto material_shakes::opened(const Grain_point at, const float scale, const uint field) const -> Lumen_sample {
     const float turns = float(count);
     const Dual<2> radius = length(at.across, at.through);
     const Dual<2> place = turn(at.across, at.through) * turns;
@@ -921,7 +923,7 @@ inline auto material_shakes::opened(const Grain_point at, const float scale, con
     return {share, share * gape * depth};
 }
 
-inline auto material_log_stain::reached(const Grain_point at, const float radius, const uint field) const -> float2 {
+[[gnu::always_inline]] inline auto material_log_stain::reached(const Grain_point at, const float radius, const uint field) const -> float2 {
     const Dual<2> outline = with<&material_patches::seed>(places, field).level(at.wedged(radius, radial).location());
     const Dual<2> metric = metric_relief(at.location(), outline);
     const float beside = 0.5F * line * metal::max(metal::sqrt(metal::length_squared(metric.slope) + metric.slope_variance()), 0.5F / places.size);
@@ -1012,7 +1014,7 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
     const auto bored = [&] {
         const material_borers borers = defects.borers;
         const float likely = kept_to(borers.sapwood, ripe);
-        const auto tunneled = [&](const Grain_point run, const float2 turned, const float share, const uint stream) {
+        const auto tunneled = [&](const Grain_point run, const float2 turned, const float share, const uint stream) __attribute__((always_inline)) {
             const material_vessels tunnels{
                 .diameter = borers.diameter,
                 .crowding = 1.0e-6F * share / (borers.spacing * borers.spacing),
@@ -1093,6 +1095,6 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
     return dried(waned != 0U ? ended() : faced, cut);
 }
 
-inline auto material_log::operator()(const Surface_state held) const -> Surface_state { return grown(held, {held.stock.coordinates(), held.element, held.stock.outward}); }
+[[gnu::always_inline]] inline auto material_log::operator()(const Surface_state held) const -> Surface_state { return grown(held, {held.stock.coordinates(), held.element, held.stock.outward}); }
 
 #endif

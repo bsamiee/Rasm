@@ -8,9 +8,9 @@ from importlib import import_module
 from typing import Final, Literal, override, Protocol
 
 import bpy
-from expression import Error, Ok
+from expression import Error
 from expression.collections import seq
-from MaterialX.PyMaterialXCore import createDocument, Document, Input, Node, NodeDef, NodeGraph, PortElement, SURFACE_SHADER_TYPE_STRING
+from MaterialX.PyMaterialXCore import createDocument, Document, Input, Node, NodeDef, NodeGraph, PortElement, SURFACE_SHADER_TYPE_STRING, ValueElement
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -18,7 +18,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.interchange.materials import install_material, material_document, material_plan, MaterialPlan, THICKNESS
+from rasm.materials.interchange.materials import image_file, install_material, material_document, material_plan, MaterialPlan, THICKNESS
 from rasm.materials.interchange.meshes import bound_meshes, CANDELA, mesh_charts
 from rasm.materials.interchange.preview import author_preview
 from rasm.materials.interchange.trees import float_values, live_tree, LiveTree
@@ -100,12 +100,10 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
             pictures = dict.fromkeys(held.node.image for held in live.nodes.values() if isinstance(held.node, bpy.types.ShaderNodeTexImage) and held.node.image is not None)
             held[path] = live, {picture: context.export_texture(picture) for picture in pictures}, material.displacement_method
 
-        match tree_of(material).bind(partial(bpy_call, path, read)):
-            case Ok():
-                return True
-            case Error(faults):
-                report(str(path), Error(faults))
-                return False
+        outcome = tree_of(material).bind(partial(bpy_call, path, read)).map(lambda _: tuple[Fault, ...]())
+        if outcome.is_error():
+            report(str(path), outcome)
+        return outcome.is_ok()
 
     def on_export(context: HookContext, /) -> bool:
         stage = context.get_stage()
@@ -121,7 +119,7 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
             seq.iter(prim.RemoveProperty)([output.GetFullName() for output in shade.Material(prim).GetOutputs()])
             seq.iter(prim.GetStage().RemovePrim)([child.GetPath() for child in prim.GetAllChildren()])
             if settings["generate_preview_surface"]:
-                frame.losses.extend(author_preview(prim, document, worn))
+                author_preview(prim, document, worn, partial(frame.told, f"The Preview Surface of {prim.GetName()}"))
             if settings["generate_materialx_network"]:
                 author_document(prim, document)
             kept = tuple(dict.fromkeys(frame.losses))
@@ -169,6 +167,8 @@ def author_document(prim: object, document: Document, /) -> None:
                     wired(built.CreateOutput(output.getName(), _TYPES[output.getType()]), inside(output.getNodeName()), output)
             else:
                 shade.Shader(built).CreateIdAttr(definition.getName())
+            if title := node.getAttribute(ValueElement.UI_NAME_ATTRIBUTE):
+                built.GetPrim().SetDisplayName(title)
             if record := {key: held.getAttribute(key) for held in (definition, node) for key in held.getAttributeNames() if key.startswith("blender_")}:
                 built.GetPrim().SetCustomDataByKey(_RECORD, record)
             return built
@@ -215,7 +215,7 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
         packaged = ar.IsPackageRelativePath(path)
         if packaged and settings["import_textures_mode"] == "IMPORT_NONE":
             raise MaterialXError(path, "Blender leaves the images of this package where they are")
-        return (PackagedImage if packaged else FileImage)(path=path, settings=reading)
+        return PackagedImage(path=path, settings=reading) if packaged else image_file(path, reading)
 
     worn = cache(lambda stage: Receiver(charts=mesh_charts(stage)))
 
@@ -349,10 +349,7 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
             raise MaterialXError(place, "Blender reads one value where this input varies in time")
         match usd.Attribute.Get(attribute):
             case sdf.AssetPath(path=path, resolvedPath=resolved):
-                found = resolved or (shade.UdimUtils.ResolveUdimPath(path, _layer(attribute)) if shade.UdimUtils.IsUdimIdentifier(path) else "")
-                if path and not found:
-                    raise MaterialXError(place, "missing image", path)
-                return found
+                return resolved or (shade.UdimUtils.ResolveUdimPath(path, _layer(attribute)) if shade.UdimUtils.IsUdimIdentifier(path) else "") or path
             case None | bool() | int() | float() | str() as value:
                 return value
             case value:

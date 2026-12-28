@@ -28,6 +28,7 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_reading : uint
     viewport_reading_height MEANING("Meters along the axis from the origin"),
     viewport_reading_depth MEANING("Meters from the eye along the view"),
     viewport_reading_hidden MEANING("Meters a part lies behind the scene, missing where it is seen"),
+    viewport_reading_seen MEANING("Meters from the eye along the view, missing where a part lies behind the scene"),
     viewport_reading_curvature MEANING("Bend of the strongest direction in one over meters, above 0 where the surface stands out. Missing where nothing of the same surface lies beside it"),
     viewport_reading_light MEANING("Light from the lamps over what flat ground that faces the axis receives, or in W/m² where the axis is zero")
 } viewport_reading;

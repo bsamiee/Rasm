@@ -100,7 +100,9 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
             return entering.bind(partial(connected_viewer, call.addon, entry, keyed_nodes))
 
-        def focus_editors(node_state: EditorState, viewer_state: EditorState, manager: bpy.types.WindowManager) -> Outcome[OperatorResult]:
+        def focus_editors(manager: bpy.types.WindowManager) -> Outcome[OperatorResult]:
+            node_state = EditorState(root=bpy.types.SpaceNodeEditor, values={"node_tree_sub_type": "SCENE", "show_backdrop": True})
+            viewer_state = EditorState(root=bpy.types.SpaceImageEditor, values={"render_display_compositor": "ACTIVE_VIEWER"})
             render_viewers = AreaQuery(space=bpy.types.SpaceImageEditor, ui_type="RENDER_VIEWER").areas(manager.windows)
             node_editors_open = node_query.areas(manager.windows)
             applied_viewers = accumulated(viewer_state.applied(at) for at in render_viewers)
@@ -109,17 +111,11 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 lambda _viewers, has_node: Finished() if has_node or render_viewers else Finished(reports=(("INFO", "No compositor Node Editor or Render Viewer open"),))
             )
 
-        return combined(
-            EditorState.of(bpy.types.SpaceNodeEditor, {"node_tree_sub_type": "SCENE", "show_backdrop": True}),
-            EditorState.of(bpy.types.SpaceImageEditor, {"render_display_compositor": "ACTIVE_VIEWER"}),
-            context_member(call.context, bpy.types.Scene).bind(lambda scene: self.entry(call.addon, scene, chosen.name)),
-        ).bind(
-            lambda node_state, viewer_state, entry: (
-                KeyedTree
-                .used_by(entry, call.addon.manifest.id)
-                .bind(partial(viewed, entry))
-                .bind(lambda _: context_member(call.context, bpy.types.WindowManager).bind(partial(focus_editors, node_state, viewer_state)))
-            )
+        return (
+            context_member(call.context, bpy.types.Scene)
+            .bind(lambda scene: self.entry(call.addon, scene, chosen.name))
+            .bind(lambda entry: KeyedTree.used_by(entry, call.addon.manifest.id).bind(partial(viewed, entry)))
+            .bind(lambda _: context_member(call.context, bpy.types.WindowManager).bind(focus_editors))
         )
 
     def clear_viewer(self, call: Call[EffectForm]) -> Outcome[OperatorResult]:

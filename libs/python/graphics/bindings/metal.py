@@ -3,9 +3,10 @@
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 import ctypes
-from functools import partial
+from functools import cache
 from importlib import import_module
 from itertools import count
+import sys
 from types import ModuleType
 from typing import Final, Protocol, Self
 
@@ -96,27 +97,31 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Opens a queue on the GPU of this Mac.
 
         Args:
-            memory: Bytes of the GPU this process may hold, what it made itself included. The libraries on the queue take no more together. Left out, it is what the device recommends.
+            memory: Bytes of the GPU this process may hold, what it made itself included. The libraries on the queue allocate nothing past it and count what each keeps between calls, which `kept` bounds as one opens. A texture made here is not held to it. Left out, it is what the device recommends.
 
         Returns:
             Queue, or a fault for a Python without PyObjC or a machine without Metal 4.
         """
+        absent = Fault.of(Reason.ABSENT, "this machine", member="Metal 4 device")
         try:
             metal, objc = import_module("Metal"), import_module("objc")
         except ImportError as error:
-            return Error(Fault.of(Reason.UNMET, "this Python", error, member="rasm-bindings[metal]"))
+            return Error(Fault.of(Reason.UNMET, "this Python", error, member="rasm-bindings[metal]") if sys.platform == "darwin" else absent)
         device = metal.MTLCreateSystemDefaultDevice()
         commands = None if device is None else device.newMTL4CommandQueue()
         if commands is None:
-            return Error(Fault.of(Reason.ABSENT, "this machine", member="Metal 4 device"))
+            return Error(absent)
         kinds: tuple[tuple[str, type[Scalar]], ...] = (("8Unorm", numpy.uint8), ("16Float", numpy.float16), ("32Float", numpy.float32), ("32Uint", numpy.uint32))
         formats = {getattr(metal, f"MTLPixelFormat{order}{name}"): (scalar, len(order)) for name, scalar in kinds for order in ("R", "RG", "RGBA")}
 
-        def room(limit: int, _context: int | None, _bytes: int, /) -> int:
-            return max(limit - int(device.currentAllocatedSize()), 0)
+        room = None if memory is None else ctypes.CFUNCTYPE(ctypes.c_uint64, ctypes.c_void_p, ctypes.c_uint64)(lambda _context, _bytes: max(memory - int(device.currentAllocatedSize()), 0))
+        return Ok(cls(metal=metal, objc=objc, device=device, commands=commands, copies=device.newCommandQueue(), formats=formats, room=room))
 
-        asked = None if memory is None else ctypes.CFUNCTYPE(ctypes.c_uint64, ctypes.c_void_p, ctypes.c_uint64)(partial(room, memory))
-        return Ok(cls(metal=metal, objc=objc, device=device, commands=commands, copies=device.newCommandQueue(), formats=formats, room=asked))
+    @staticmethod
+    @cache
+    def shared() -> "Outcome[Queue]":
+        """Answers the one queue this process keeps, for libraries whose caller has none of its own."""
+        return Queue.open()
 
     @property
     def native(self) -> int:
@@ -176,13 +181,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             Texture, or an `OUTSIDE` fault for a format of packed bits.
         """
         held = self._object(address, keeper)
-        code, deep = int(held.pixelFormat()), int(held.textureType()) == self.metal.MTLTextureType3D
-        found = self.formats.get(code)
-        if found is None:
-            return Error(Fault.of(Reason.OUTSIDE, "texture", code, member="a pixel format of whole lanes"))
-        scalar, lanes = found
-        plane = (int(held.height()), int(held.width()), lanes)
-        return Ok(self._texture(held, (held, keeper), scalar, (int(held.depth()), *plane) if deep else plane, 0))
+        return self._texture(held, (held, keeper))
 
     def rows(self, address: int, kind: "numpy.dtype[numpy.generic]", /, *, keeper: object) -> "NDArray[numpy.generic]":
         """Copies the rows of a buffer a library wrote, whose owner `keeper` holds it meanwhile."""
@@ -202,10 +201,9 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def _made(self, shape: tuple[int, ...], scalar: "numpy.dtype[numpy.generic]", pixels: "NDArray[numpy.generic] | None", /) -> Outcome[Texture]:
         *slices, rows, columns, lanes = shape
         depth, row = slices[0] if slices else 1, columns * lanes * scalar.itemsize
-        found = next(((code, kind) for code, (kind, held) in self.formats.items() if held == lanes and numpy.dtype(kind) == scalar), None)
-        if found is None:
+        code = next((code for code, (kind, held) in self.formats.items() if held == lanes and numpy.dtype(kind) == scalar), None)
+        if code is None:
             return Error(Fault.of(Reason.OUTSIDE, "texture", f"{lanes} lanes of {scalar}", member="1, 2 or 4 lanes of uint8, float16, float32 or uint32"))
-        code, kind = found
         with self.pool():
             descriptor = self.metal.MTLTextureDescriptor.alloc().init()
             descriptor.setTextureType_(self.metal.MTLTextureType3D if slices else self.metal.MTLTextureType2D)
@@ -221,11 +219,16 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             if pixels is not None:
                 region = self.metal.MTLRegionMake3D(0, 0, 0, columns, rows, depth)
                 texture.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage_(region, 0, 0, pixels, row, row * rows if slices else 0)
-        return Ok(self._texture(texture, texture, kind, shape, 0 if pixels is None else next(_VERSIONS)))
+        return self._texture(texture, texture, version=0 if pixels is None else next(_VERSIONS))
 
-    def _texture(self, texture: _Object, backing: object, scalar: type[Scalar], shape: tuple[int, ...], version: int, /) -> Texture:
-        *slices, rows, columns, lanes = shape
-        row, depth = columns * lanes * numpy.dtype(scalar).itemsize, slices[0] if slices else 1
+    def _texture(self, texture: _Object, backing: object, /, *, version: int = 0) -> Outcome[Texture]:
+        code, depth, rows, columns = (int(held()) for held in (texture.pixelFormat, texture.depth, texture.height, texture.width))
+        found = self.formats.get(code)
+        if found is None:
+            return Error(Fault.of(Reason.OUTSIDE, "texture", code, member="a pixel format of whole lanes"))
+        scalar, lanes = found
+        shape = (*((depth,) if int(texture.textureType()) == self.metal.MTLTextureType3D else ()), rows, columns, lanes)
+        row = columns * lanes * numpy.dtype(scalar).itemsize
         origin, extent = self.metal.MTLOriginMake(0, 0, 0), self.metal.MTLSizeMake(columns, rows, depth)
 
         def copy(encoder: _Object, target: _Object, /) -> object:
@@ -236,7 +239,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def read() -> Pixels:
             return numpy.frombuffer(self._copied(row * rows * depth, copy), scalar).reshape(shape)
 
-        return Texture(native=self.objc.pyobjc_id(texture), backing=backing, shape=shape, version=version, read=read)
+        return Ok(Texture(native=self.objc.pyobjc_id(texture), backing=backing, shape=shape, version=version, read=read))
 
     def _copied(self, size: int, copy: Callable[[_Object, _Object], object], /) -> bytearray:
         """Copies memory of the GPU a library keeps to itself, on a queue of its own as every library has finished when its call returns."""

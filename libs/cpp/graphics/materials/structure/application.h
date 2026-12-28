@@ -60,9 +60,9 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(relief) material_application {
         USUAL(0.0F, 6.0F);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Mean direction of the passes");
     float swing PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of a patch from that direction");
+    float bow PARAMETER(parameter_unit_per_meter, -20.0F, 20.0F, "Curvature of a pass, as an arm sweeps a trowel") USUAL(0.0F, 4.0F);
     material_guide turn MEANING("Further turn of a patch in radians, read over the whole patch, so passes follow a drawing, an edge or the piece they are laid on");
     material_guide area MEANING("Meters inside the area worked, below 0 outside it. Passes whose middle lies outside are left out, none where it follows no field");
-    float bow PARAMETER(parameter_unit_per_meter, -20.0F, 20.0F, "Curvature of a pass, as an arm sweeps a trowel") USUAL(0.0F, 4.0F);
     float feather PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance over which a pass thins out at its edges and frays") USUAL(0.001F, 0.05F);
     float drops PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of the largest drops the edge of a spray breaks into, finer ones between them, 0 for an edge that thins evenly")
         USUAL(0.0F, 0.001F);

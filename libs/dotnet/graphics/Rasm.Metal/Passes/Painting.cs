@@ -41,7 +41,7 @@ internal static class Painting {
                     contrast = hatched.Contrast, slack = hatched.Slack, interval = hatched.Lead.Moved.Seconds, motion = hatched.Lead.Moved.Field,
                 },
             },
-            layers = pins.Of<Hatch_layer>(hatched.Layers.ToArray()), layer_count = (uint)hatched.Layers.Count,
+            layers = pins.Of<Hatch_layer>(hatched.Layers.Map(static layer => layer.Parameters()).ToArray()), layer_count = (uint)hatched.Layers.Count,
         };
 
     internal static Fin<PlannedOperation> Stated(ImageFilter.Flattened flattened, Picture input, Func<Picture, Fin<IMTLTexture>> textures)

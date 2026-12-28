@@ -14,13 +14,14 @@ extern "C" {
 #endif
 
 typedef struct motion_field {
-    packed_float2 across MEANING("Texels of its own picture, right and down, that a unit of the first lane moves a point");
-    packed_float2 down MEANING("Texels of its own picture, right and down, that a unit of the second lane moves a point");
-    float span MEANING("Seconds of its clip a stored value covers, 1 for a velocity a second. Below 0 where it leads back in time");
-    float moment MEANING("Seconds of its clip from the picture that reads it to the one its vectors stand on. 0 for the same picture, below 0 for an earlier one");
-    uint32_t confident MEANING(
-        "1 where the third lane holds confidence from 0 to 1, below 0 all over where the two pictures its vectors join are two shots, and the fourth the meters a surface moves away. 0 to trust "
-        "every finite vector");
+    packed_float2 across PARAMETER(parameter_unit_pixel, -INFINITY, INFINITY, "Texels of its own picture, right and down, that a unit of the first lane moves a point");
+    packed_float2 down PARAMETER(parameter_unit_pixel, -INFINITY, INFINITY, "Texels of its own picture, right and down, that a unit of the second lane moves a point");
+    float span PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Seconds of its clip a stored value covers, 1 for a velocity a second. Below 0 where it leads back in time");
+    float moment PARAMETER(
+        parameter_unit_second, -INFINITY, INFINITY, "Seconds of its clip from the picture that reads it to the one its vectors stand on. 0 for the same picture, below 0 for an earlier one");
+    uint32_t confident MEANING("1 where the third lane holds confidence from 0 to 1, below 0 all over where the two pictures its vectors join are two shots, and the fourth the meters a surface moves "
+                               "away. 0 to trust "
+                               "every finite vector");
     picture_fit fit MEANING("How it lies on a picture of another shape. Nothing outside it moves");
 } motion_field;
 
@@ -35,23 +36,20 @@ static_assert(__builtin_offsetof(motion_field, span) == 16U && __builtin_offseto
 
 // --- [SOURCES]
 
-MEANING("Displacements in pixels with their confidence, as optical flow and a renderer write them, to the place each point has some seconds away. Below 0 they lead to an earlier picture")
-
-static inline motion_field motion_field_displacement(const float seconds) {
+MEANING("Displacements in pixels with their confidence, as optical flow and a renderer write them, to the place each point has some seconds away. Below 0 they lead to an earlier "
+        "picture") static inline motion_field
+motion_field_displacement(const float seconds) {
     const motion_field field = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = seconds, .moment = 0.0F, .confident = 1U, .fit = picture_fit_stretched};
     return field;
 }
 
-MEANING("Velocities in meters a second, right and up, on texels that lie some meters apart, as a fluid writes them")
-
-static inline motion_field motion_field_velocity(const float spacing) {
+MEANING("Velocities in meters a second, right and up, on texels that lie some meters apart, as a fluid writes them") static inline motion_field motion_field_velocity(const float spacing) {
     const motion_field field = {.across = {1.0F / spacing, 0.0F}, .down = {0.0F, -1.0F / spacing}, .span = 1.0F, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched};
     return field;
 }
 
-MEANING("Displacements in clip space, right and up over a picture of so many texels, as an engine writes them")
-
-static inline motion_field motion_field_clip_space(const packed_float2 texels, const float seconds) {
+MEANING("Displacements in clip space, right and up over a picture of so many texels, as an engine writes them") static inline motion_field motion_field_clip_space(
+    const packed_float2 texels, const float seconds) {
     const motion_field field = {.across = {0.5F * texels.x, 0.0F}, .down = {0.0F, -0.5F * texels.y}, .span = seconds, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched};
     return field;
 }

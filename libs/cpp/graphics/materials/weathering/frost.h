@@ -76,7 +76,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
 
 // --- [CRYSTALS]
 
-inline auto material_frost::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_frost::operator()(const Surface_state held) const -> Surface_state {
     constexpr float densest = 1.0F - 0x1p-10F;
     constexpr float hours_a_year = 8766.0F;
     constexpr float thinnest = 1.0e-6F;
@@ -155,10 +155,11 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
     constexpr float most_scales = 4.0F;
     const float scaled = metal::min(M_LN2_F * frosts * metal::min(years, held.age) / endurance, most_scales);
     const bool pointed = held.unit.own.element != 0U && held.edge.value < 0.0F;
-    const float drained = pointed ? metal::saturate(1.0F - held.unit.adhesion[0]) * metal::exp(-safe_div(-held.edge.value, draining, INFINITY)) : 0.0F;
+    const float mortar = held.gap_depth != 0.0F ? 0.0F : held.unit.adhesion[0];
+    const float drained = pointed ? metal::saturate(1.0F - mortar) * bordering(held, -held.edge, draining).value : 0.0F;
     const float soaked = metal::saturate(safe_div(held.moisture.value * (1.0F - drained) - critical, 1.0F - critical));
     const float inward = metal::max(metal::min(-held.edge.value, held.boundary_distance), 0.0F);
-    const float cornered = metal::exp(-safe_div(inward, arris, INFINITY));
+    const float cornered = bordering(held, inward, arris).value;
     const float open = soaked * metal::saturate(1.0F - held.hardness.value) * metal::mix(face, 1.0F, cornered);
     const auto burst = [&]() -> Surface_loss {
         struct Scaled {

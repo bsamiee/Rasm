@@ -87,6 +87,36 @@ static inline auto partition_point(const uint first, const uint last, const Pred
     return fold(Steps<Halvings>(), uint2(first, last), bisect, [](const uint2 span) { return span.x < span.y; }).x;
 }
 
+// --- [CROSSINGS]
+
+template <typename Read>
+struct Crossing {
+    float before;
+    float at;
+    Read read;
+    bool met = false;
+};
+
+static inline auto gap_left(const float read) -> float { return read; }
+
+static inline auto gap_left(const float3 read) -> float { return read.x; }
+
+template <uint Halvings, uint Most, typename Read, typename Next, typename Gap, typename... Continue>
+[[gnu::always_inline]] static inline auto first_crossing(const Steps<Most> steps, const Crossing<Read> start, const Next next, const Gap gap, const Continue... continuing) -> Crossing<Read> {
+    const auto walked = [&](const uint index, const Crossing<Read> held) __attribute__((always_inline)) {
+        const float distance = next(index, held);
+        const Read found = gap(distance, held.read);
+        return Crossing<Read>{held.at, distance, found, gap_left(held.read) >= 0.0F && gap_left(found) < 0.0F};
+    };
+    const auto halved = [&](const uint, const Crossing<Read> held) __attribute__((always_inline)) {
+        const float middle = 0.5F * (held.before + held.at);
+        const Read found = gap(middle, held.read);
+        return gap_left(found) < 0.0F ? Crossing<Read>{held.before, middle, found, true} : Crossing<Read>{middle, held.at, held.read, true};
+    };
+    const Crossing<Read> crossed = fold(steps, start, walked, [&](const Crossing<Read> held) { return !held.met && (... && continuing(held)); });
+    return fold(Steps<Halvings>(crossed.met ? Halvings : 0U), crossed, halved);
+}
+
 // --- [PACKS]
 
 template <int From, int To, typename T, typename Step>

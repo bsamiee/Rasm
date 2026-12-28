@@ -3,6 +3,7 @@
 #include <Metal/Metal.h>
 #include <objc/objc.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -29,8 +30,8 @@ namespace graphics::materials {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Evaluations {
-    explicit Evaluations(Recorder& into)
-        : recorder_{into} {}
+    Evaluations(Recorder& into, const Domain& over)
+        : recorder_{into}, domain_{over} {}
 
     Evaluations(const Evaluations&) = delete;
 
@@ -40,9 +41,7 @@ struct Evaluations {
 
     auto prepared() const -> bool { return prepared_; }
 
-    auto prepare() -> bool;
-
-    auto preparing(Forming_queue& queue, bool waits = false) -> Forming_task;
+    MEANING("Measures the shares fields are ranked by, then lowers every chain and draws every guide") auto prepare() -> void;
 
     auto forget() -> void;
 
@@ -50,9 +49,9 @@ struct Evaluations {
 
     auto supply(std::size_t evaluation, std::map<std::uint32_t, id<MTLTexture>> maps) -> void;
 
-    auto texel_bytes(std::size_t evaluation) const -> std::size_t {
-        const auto& stated = plan_.evaluations[evaluation];
-        return stated.reach == field_reach_surface ? 0UZ : sample_size_ * stated.results.size();
+    auto texel_bytes() const -> std::size_t {
+        return std::ranges::fold_left(
+            plan_.evaluations, 0UZ, [this](std::size_t held, const Field_evaluation& stated) { return held + (stated.reach == field_reach_surface ? 0UZ : sample_size_ * stated.results.size()); });
     }
 
     auto evaluating(const scheduling::Kernel& kernel, const Tile& tile, const Material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const
@@ -96,11 +95,6 @@ private:
         Plane plane;
     };
 
-    struct Share {
-        id<MTLBuffer> _Nullable counted{};
-        std::unique_ptr<field_distribution> found{};
-    };
-
     auto measurements() const -> std::vector<field_measurement>;
 
     auto chain_of(std::span<const std::uint32_t> results, const std::map<std::uint32_t, id<MTLTexture>>& maps) const -> std::expected<Chain, field_lowered>;
@@ -115,20 +109,21 @@ private:
 
     auto draw(const Plane& plane, std::uint32_t field, field_lane lane) -> void;
 
-    auto count(std::size_t share) -> void;
+    auto counted(std::size_t share) -> id<MTLBuffer>;
 
     auto lower(std::size_t evaluation) -> void;
 
     auto follow() -> void;
 
     Recorder& recorder_;
+    const Domain& domain_;
     Field_plan plan_{};
     std::shared_ptr<const Program> program_{};
     std::vector<field_node> nodes_{};
     std::vector<Evaluation> evaluations_{};
     std::vector<Stage> stages_{};
     std::vector<Guide> guides_{};
-    std::vector<Share> shares_{};
+    std::vector<std::unique_ptr<field_distribution>> shares_{};
     std::size_t sample_size_{};
     std::size_t texels_{};
     bool prepared_{};

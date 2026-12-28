@@ -116,6 +116,15 @@ auto found(const glz::generic& root [[clang::lifetimebound]], std::span<const st
     });
 }
 
+auto by_number(const glz::generic& root, std::span<const std::string> steps) -> std::string {
+    return std::ranges::fold_left(std::views::indices(steps.size()), std::string{}, [&](const std::string& held, std::size_t index) {
+        const auto around = found(root, steps.first(index));
+        const auto rows = around && around->is_array() ? std::span<const glz::generic>{around->get_array()} : std::span<const glz::generic>{};
+        const auto named = std::ranges::find_if(rows, [&](const glz::generic& row) { return text_in(row, "name") == steps[index]; });
+        return named != rows.end() ? indexed(held, static_cast<std::size_t>(named - rows.begin())) : joined(held, steps[index]);
+    });
+}
+
 auto step_in(std::vector<Step>& held, std::span<const std::string> steps, std::size_t used) -> std::optional<Spot> {
     const auto named = used < steps.size() ? std::ranges::find_if(held, [&](const Step& one) { return !one.record.name.empty() && one.record.name == steps[used]; }) : held.end();
     const auto index = named != held.end() ? std::optional{static_cast<std::size_t>(named - held.begin())} : used < steps.size() ? index_of(steps[used]) : std::nullopt;
@@ -218,7 +227,10 @@ auto rename(Document& document, std::span<const std::string> steps, const std::s
         });
     };
     const auto entries = [&](const Spot& held) {
-        controls(held.step, [&](const material_parameter& parameter) { return parameter.kind == material_parameter_kind_entry && parameter.part == steps[steps.size() - 2U]; });
+        controls(held.step, [&](const material_parameter& parameter) {
+            const std::string_view list{parameter.kind == material_parameter_kind_entry ? parameter.part : ""};
+            return list.substr(list.rfind('.') + 1U) == steps[steps.size() - 2U];
+        });
     };
     const auto chains = [&] {
         key(document.chains);
@@ -281,7 +293,17 @@ auto write_variant(Variant& held, const glz::generic& value, const std::string& 
                                  : refused(material_refusal_unfit, joined(place, "edits"), "is no object of places and values");
     };
     const auto key = [&](const auto& row) -> std::expected<void, Refusal> {
-        const auto write = [&] { return accepted().transform([&] { held.edits[row.first] = row.second; }); };
+        const std::array openings{std::format("{}.", row.first), std::format("{}[", row.first)};
+        const auto stays = [&](const auto& earlier) {
+            return row.second.is_object() || std::ranges::none_of(openings, [&](const std::string& opening) { return earlier.first.starts_with(opening); });
+        };
+        const auto write = [&] {
+            glz::generic::object_t kept{};
+            std::ranges::for_each(held.edits | std::views::filter(stays), [&](const auto& earlier) { kept[earlier.first] = earlier.second; });
+            kept[row.first] = row.second;
+            held.edits = std::move(kept);
+            return accepted();
+        };
         return row.first == "approved" ? accepted()
                : row.first == "edits"  ? edit(row.second)
                : held.approved         ? refused(material_refusal_approved, place, "is approved. Clear its approved to change it")
@@ -707,7 +729,7 @@ struct Editor {
     }
 
     auto write(const Change& wanted, std::span<const std::string> steps) -> std::expected<void, Refusal> {
-        return decoded(catalog, document, nested(steps, wanted.value), wanted.inserts ? place_of(steps) : std::string{});
+        return decoded(catalog, document, nested(steps, wanted.value), wanted.inserts ? by_number(document_json(document), steps) : std::string{});
     }
 
     auto retitle_key(const Change& wanted, std::span<const std::string> steps) -> std::expected<void, Refusal> {

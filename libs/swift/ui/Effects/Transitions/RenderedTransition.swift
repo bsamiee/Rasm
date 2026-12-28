@@ -78,7 +78,7 @@ extension PictureTransition: RenderedTransition {
     internal func encode(_ pair: TransitionPair, stating moments: (any MTLTexture)?, into graph: inout PassGraph) throws(RenderingError) {
         let (stage, maps, output) = (pair.stage, pair.maps, pair.output)
         var record = held(in: stage)
-        try RenderingError.require(!stage.changes || Geometry.code != .morph || maps.motion != nil, .requiredInput)
+        try RenderingError.require(!stage.changes || record.scene.flow.carried == 0 || maps.motion != nil || motion != nil, .requiredInput)
         try RenderingError.require(!stage.changes || record.scene.camera.parallax == .zero || (maps.sourceDepth != nil && maps.destinationDepth != nil), .requiredInput)
         let arriving = try stage.changes ? arrival(record.scene.wipe, over: pair, into: &graph) : nil
         let scattered = try (Geometry.code == .shatter && record.shatter.sites > 0 ? density : nil).map { field throws(RenderingError) in

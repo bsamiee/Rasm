@@ -55,7 +55,6 @@ class Manifest(msgspec.Struct, frozen=True, kw_only=True):
     id: str
     name: str
     version: str
-    website: str | None = None
 
     @property
     def prefix(self) -> str:

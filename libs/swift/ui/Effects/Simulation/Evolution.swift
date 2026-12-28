@@ -1,0 +1,248 @@
+internal import Algorithms
+@unsafe @preconcurrency public import Metal
+public import Rendering
+internal import ShadingLayout
+internal import Synchronization
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public protocol Simulated {
+    var clock: SimulationClock { get }
+    var drivers: EffectDriver { get }
+}
+
+public struct Evolved<State: Sendable>: Sendable {
+    public let state: State
+    public let last: SimulationStep
+    public let share: Double
+}
+
+internal struct SolverReader: Sendable {
+    let time: Double
+    let takes: Bool
+    var isExact = true
+}
+
+internal final class SolverRun: Sendable {
+    let identity: ComputeEffectSession.Identity
+    let extent: [Int]
+    let memory: [any MTLAllocation]
+    let kept: [[any MTLAllocation]]
+    let courses: Mutex<(submitted: SolverCourse, recorded: SolverCourse)>
+
+    init(_ identity: ComputeEffectSession.Identity, over extent: [Int], in memory: [any MTLAllocation], keeping kept: [[any MTLAllocation]], after earlier: SolverRun?) {
+        (self.identity, self.extent, self.memory, self.kept) = (identity, extent, memory, kept)
+        let course = earlier.map { earlier in earlier.courses.withLock { courses in courses.submitted }.moved(from: earlier.memory, over: earlier.extent, keeping: kept.count) }
+        let start = course ?? SolverCourse(keeping: kept.count)
+        courses = Mutex((submitted: start, recorded: start))
+    }
+}
+
+internal final class StepNote<Value: Sendable>: Sendable {
+    private let held = Mutex<(index: Int, value: Value)?>(nil)
+
+    func keep(_ value: Value, at index: Int) { held.withLock { held in held = (index, value) } }
+
+    func value(at index: Int) -> Value? { held.withLock { held in held.flatMap { held in held.index == index ? held.value : nil } } }
+}
+
+// --- [STEPS] ---------------------------------------------------------------------------
+
+extension ComputeEffectSession {
+    private static let mostKept = 64
+
+    public func evolve<each Key: Hashable & Sendable, State: Sendable>(
+        _ owner: Any.Type, for key: (repeat each Key), over extent: [Int] = [], keeping parts: [Int] = [], clock: SimulationClock, to time: Double, retakes: Bool = false,
+        decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State,
+        step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> [Pass]
+    ) throws(RenderingError) -> Evolved<State> {
+        try RenderingError.require(clock.isValid && time.isFinite, .parameters)
+        let (state, run) = try running(owner, for: Identity(repeat each key), over: extent, keeping: parts, in: graph, make: make)
+        let (isOpen, again) = (graph.isPrepared(storage), graph.isPrepared(run))
+        let (reader, sought) = storage.held.withLock { held in
+            held.evolved = (isOpen ? held.evolved : []) + (again ? [] : [(scope: scope, run: run)])
+            return (held.reader, held.sought)
+        }
+        graph.onSubmission(of: storage) { [storage] in withExtendedLifetime(storage) {} }
+        graph.onSubmission(of: run) { run.courses.withLock { courses in courses.submitted = courses.recorded } }
+        let (seeks, aim) = (sought != nil, sought.map { screen in stage.time(at: screen) } ?? reader?.time ?? time)
+        var course = run.courses.withLock { courses in again ? courses.recorded : courses.submitted }
+        let isStill = !again && course.aim == aim
+        func passes(of next: SimulationStep, takes: Bool = true) throws(RenderingError) -> (passes: [Pass], isExact: Bool) {
+            let outer = storage.held.withLock { held in exchange(&held.reader, with: SolverReader(time: reader?.time ?? time, takes: takes)) }
+            defer { storage.held.withLock { held in held.reader = outer } }
+            let passes = try step(state, next, &graph)
+            return (passes, storage.held.withLock { held in held.reader?.isExact ?? true })
+        }
+        func take(_ next: SimulationStep, along way: SolverCourse.Way? = nil) throws(RenderingError) {
+            let read = try passes(of: next)
+            try EffectLibrary.encode(read.passes, into: &graph, label: String(describing: owner))
+            course.take(next, along: way, isExact: read.isExact)
+        }
+        _ = try course.origin.map { origin throws(RenderingError) in
+            let start = course.reached?.step.time ?? time
+            let whole = [SimulationStep(index: 0, time: start, seconds: 0), SimulationStep(index: 1, time: start, seconds: 1 / clock.stepsPerSecond)]
+            _ = try (origin.extent == extent ? [] : whole).map { next throws(RenderingError) in try EffectLibrary.encode(passes(of: next).passes, into: &graph) }
+            try Self.copy(origin.memory, to: run.memory, into: &graph)
+        }
+        course.origin = nil
+        course.begin(at: time, aiming: aim, by: clock, on: stage, again: again, needed: seeks && reader?.takes == true)
+        let way = course.way(to: time, seeks: seeks, remembering: past)
+        let steps = way.map { way in course.steps(along: way, until: time, reading: seeks && reader != nil) } ?? []
+        switch (way?.begins, way?.slot) {
+        case (true?, _): course.leave()
+        case (_, let slot?):
+            try Self.copy(run.kept[slot], to: run.memory, into: &graph)
+            course.restore(slot)
+        case (_, nil): ()
+        }
+        _ = try steps.map { next throws(RenderingError) in
+            try take(next, along: way)
+            _ = try course.slot(for: next).map { slot throws(RenderingError) in
+                try Self.copy(run.memory, to: run.kept[slot], into: &graph)
+                course.keep(in: slot)
+            }
+        }
+        switch (steps.isEmpty, seeks && !course.isExact(at: time, seeks: seeks), course.reached) {
+        case (true, true, _): _ = try passes(of: clock.step(reaching: time), takes: false)
+        case (true, false, let state?) where retakes && isStill: try take(state.step)
+        case _: ()
+        }
+        let isExact = course.isExact(at: time, seeks: seeks)
+        run.courses.withLock { [course] courses in courses.recorded = course }
+        storage.held.withLock { held in held.reader?.isExact = isExact && held.reader?.isExact == true }
+        return Evolved(state: state, last: course.reached?.step ?? SimulationStep(index: 0, time: time, seconds: 0), share: course.share(at: time))
+    }
+
+    private func running<State: Sendable>(
+        _ owner: Any.Type, for identity: Identity, over extent: [Int], keeping parts: [Int], in graph: borrowing PassGraph, make: (Allocator) throws(RenderingError) -> State
+    ) throws(RenderingError) -> (state: State, run: SolverRun) {
+        let (slot, revision) = (Slot(scope: scope, owner: ObjectIdentifier(owner)), graph.historyRevision)
+        let (prior, history) = storage.held.withLock { held in (held.revision == revision ? held.resources[slot]?.value : nil, held.history) }
+        let earlier = (prior as? (state: State, run: SolverRun)).flatMap { prior in prior.run.identity == identity && !prior.run.memory.isEmpty ? prior.run : nil }
+        return try resources(of: owner, for: (identity, extent, parts, history), in: graph) { allocator throws(RenderingError) in
+            let running = Allocator(on: device, continuing: earlier.flatMap { earlier in earlier.extent == extent ? earlier.memory : nil } ?? [])
+            let state = try make(running)
+            let memory = running.memory
+            let bytes = memory.reduce(0) { total, allocation in total + allocation.allocatedSize }
+            let kept = try (0..<(bytes > 0 ? min(history / bytes, Self.mostKept) : 0)).map { _ throws(RenderingError) -> [any MTLAllocation] in
+                let copy = Allocator(on: device)
+                _ = try make(copy)
+                return copy.memory
+            }
+            allocator.track(memory + kept.flatMap(\.self))
+            return (state: state, run: SolverRun(identity, over: extent, in: memory, keeping: kept, after: earlier))
+        }
+    }
+
+    private static func copy(_ sources: [any MTLAllocation], to targets: [any MTLAllocation], into graph: inout PassGraph) throws(RenderingError) {
+        func label(of allocation: any MTLAllocation) -> String? { (allocation as? any MTLResource)?.label }
+        let held = Dictionary(grouping: sources, by: label)
+        let pairs = Dictionary(grouping: targets, by: label).flatMap { label, targets in zip(held[label] ?? [], targets) }.filter { source, target in source !== target }
+        let usages = pairs.flatMap { source, target in [PassResourceUsage(resource: source, access: .read(stages: .blit)), PassResourceUsage(resource: target, access: .write(stages: .blit))] }
+        try graph.computePass(label: "Effects.Simulation.copy", usages: usages) { scope throws(RenderingError) in
+            pairs.forEach { source, target in
+                switch (source, target) {
+                case (let source as any MTLBuffer, let target as any MTLBuffer) where source.length == target.length:
+                    scope.encoder.copy(sourceBuffer: source, sourceOffset: 0, destinationBuffer: target, destinationOffset: 0, size: source.length)
+                case (let source as any MTLTexture, let target as any MTLTexture) where source.pixelFormat == target.pixelFormat:
+                    let (width, height, depth) = (min(source.width, target.width), min(source.height, target.height), min(source.depth, target.depth))
+                    product(0..<min(source.mipmapLevelCount, target.mipmapLevelCount), 0..<min(source.arrayLength, target.arrayLength)).forEach { level, slice in
+                        scope.encoder.copy(
+                            sourceTexture: source, sourceSlice: slice, sourceLevel: level, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                            sourceSize: MTLSize(width: max(1, width >> level), height: max(1, height >> level), depth: max(1, depth >> level)), destinationTexture: target, destinationSlice: slice,
+                            destinationLevel: level, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+                    }
+                default: ()
+                }
+            }
+        }
+    }
+
+    // --- [SEEKING]
+
+    private var evolved: [SolverRun] { storage.held.withLock { state in state.evolved.compactMap { entry in entry.scope.lies(in: scope) ? entry.run : nil } } }
+
+    public var isBehind: Bool { evolved.contains { run in run.courses.withLock { courses in courses.submitted.behind > 0 } } }
+
+    public func nextStep(toward time: Double, looping seconds: Double? = nil, after shown: Double? = nil) -> Double? {
+        evolved.compactMap { run in run.courses.withLock { courses in courses.submitted.next(toward: time, looping: seconds, after: shown) } }.min()
+    }
+
+    @discardableResult public func render<Value, Failure: Error>(_ frame: EffectFrame, _ submit: (EffectFrame) async throws(Failure) -> Value) async throws(Failure) -> Value {
+        let (time, loop) = (frame.context.time, frame.context.loop)
+        let outer = storage.held.withLock { state in exchange(&state.sought, with: time) }
+        defer { storage.held.withLock { state in state.sought = outer } }
+        func following(_ shown: Double) async throws(Failure) -> (time: Double, value: Value)? {
+            switch nextStep(toward: time, looping: loop, after: shown) ?? (shown == time ? nil : time) {
+            case let next?: (time: next, value: try await submit(frame.at(next)))
+            case nil: nil
+            }
+        }
+        let first = nextStep(toward: time, looping: loop) ?? time
+        var shown = (time: first, value: try await submit(frame.at(first)))
+        while let next = try await following(shown.time) { shown = next }
+        return shown.value
+    }
+}
+
+extension Pass.Plan.Stream {
+    public func textures(of role: some RawRepresentable<UInt32>, at step: SimulationStep) throws(RenderingError) -> (before: any MTLTexture, after: any MTLTexture) {
+        let kept = states(of: role, at: step.index)
+        switch (kept.before?.texture ?? kept.current?.texture, kept.current?.texture) {
+        case (let before?, let after?): return (before, after)
+        case (nil, _), (_, nil): throw .refused(.init(.missing, at: "tracked", stating: "This solver keeps no such quantity, as nothing asks for it. Name it among those it tracks"))
+        }
+    }
+}
+
+// --- [LOOPS] ---------------------------------------------------------------------------
+
+extension [(field: Field, share: Float)] { fileprivate var mixed: Field { dropFirst().reduce(self[0].field) { shown, next in shown.combined(.over, with: next.field, share: next.share) } } }
+
+extension EffectFrame {
+    internal var inClip: Self { context.overlap == nil ? self : with { frame in (frame.context.time, frame.context.overlap) = (context.looped(context.time), nil) } }
+
+    fileprivate func parts(of effect: Any, reading textures: EffectTextures) -> [(textures: EffectTextures, frame: Self, share: Float)] {
+        let clock = (effect as? any Simulated).flatMap { simulated in simulated.drivers.contains(.clock) ? simulated.clock : nil }
+        switch (clock, context.loop) {
+        case (let clock?, let seconds?) where context.overlap == nil && seconds > 0:
+            let overlap = min(max(clock.loopOverlap, 0), seconds)
+            let turn = (context.time / seconds).rounded(.down)
+            let left = seconds * (turn + 1) - context.time
+            let isOver = left <= overlap + 1e-9
+            let rising: Float = Float(max(0, 1 - left / max(overlap, .leastNormalMagnitude))).eased
+            return (isOver ? [turn, turn + 1] : [turn]).map { part in
+                let shift = seconds * part - overlap
+                return (
+                    textures.with { held in held.session = textures.session.staged { stage in (stage.shift, stage.turn) = (shift, Int(part)) } },
+                    with { frame in (frame.context.time, frame.context.overlap) = (context.time - shift, overlap) }, part == turn ? 1 : rising
+                )
+            }
+        case (.some, _): return [(textures, self, 1)]
+        case (nil, _): return [(textures, inClip, 1)]
+        }
+    }
+}
+
+extension FieldSource {
+    internal func looped(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
+        try frame.parts(of: self, reading: textures).map { part throws(RenderingError) in (field: try field(reading, of: part.textures, in: part.frame, into: &graph), share: part.share) }.mixed
+    }
+}
+
+extension PassGraph {
+    internal mutating func looped(_ effect: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
+        let parts = frame.parts(of: effect, reading: textures)
+        switch parts.count {
+        case 1: try effect.encode(parts[0].textures, in: parts[0].frame, into: &self)
+        default:
+            let drawn = try parts.map { part throws(RenderingError) in
+                let picture = try effectTexture(like: textures.destination, label: "Effects.Loop")
+                try effect.encode(part.textures.with { held in held.destination = picture }, in: part.frame, into: &self)
+                return (field: Field.picture(.texture(picture), sampling: .nearest), share: part.share)
+            }
+            try encode(Pass.fields([FieldTarget(drawn.mixed, into: textures.destination)], over: FieldBox(SIMD2(1, 1))).passes)
+        }
+    }
+}

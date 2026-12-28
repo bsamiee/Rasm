@@ -448,7 +448,7 @@ inline auto material_mail::rows(const Dual<2> down) const -> Dual<2> {
         const material_link own = link(index);
         const auto measured = [&]() -> Extent {
             const float2 lean = bearing(leaning(own));
-            const float2 laid = metal::abs(bearing(own.direction));
+            const float2 heading = metal::abs(bearing(own.direction));
             const float2 half_extent = own.extent();
             const float2 flat(half_extent.x, half_extent.y * lean.x + 0.5F * own.wire.thickness * metal::abs(lean.y));
             const float high = half_extent.y * metal::abs(lean.y) + 0.5F * own.wire.thickness * lean.x;
@@ -457,7 +457,7 @@ inline auto material_mail::rows(const Dual<2> down) const -> Dual<2> {
             const float tilted = metal::min(safe_div(lean.y * lean.y, lean.x * lean.x, 4.0F), 4.0F);
             const float round = own.wire.rounding * metal::min(own.wire.thickness / own.wire.width, 1.0F);
             return {
-                .reach = metal::max(before.reach, float2(metal::dot(laid, flat), metal::dot(laid.yx, flat)) + farthest * tolerance),
+                .reach = metal::max(before.reach, float2(metal::dot(heading, flat), metal::dot(heading.yx, flat)) + farthest * tolerance),
                 .levels = float2(metal::min(before.levels.x, own.rise - high), metal::max(before.levels.y, own.rise + high)),
                 .area = before.area + shown,
                 .steep = before.steep + shown * (tilted + round),

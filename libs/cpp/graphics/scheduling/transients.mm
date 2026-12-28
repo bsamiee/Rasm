@@ -28,37 +28,12 @@ struct Heap_block {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [DESCRIPTORS]
-
-auto describe_texture(const Shape& shape, MTLResourceOptions options) -> MTLTextureDescriptor* {
-    MTLTextureDescriptor* const made = [MTLTextureDescriptor new];
-    const auto flat = shape.slices > 0U ? MTLTextureType2DArray : MTLTextureType2D;
-    made.textureType = shape.type.value_or(shape.extent.depth > 1U ? MTLTextureType3D : flat);
-    made.pixelFormat = shape.format;
-    made.width = shape.extent.width;
-    made.height = shape.extent.height;
-    made.depth = shape.extent.depth;
-    made.arrayLength = std::max(shape.slices, 1UZ);
-    made.mipmapLevelCount = shape.levels;
-    made.usage = shape.usage;
-    made.resourceOptions = options;
-    return made;
-}
-
-// --- [DEVICE_MEMORY]
-
-template <typename Object>
-auto allocate_within_budget(const Memory& memory, std::size_t length, std::invocable auto make) -> std::expected<Object, Failure> {
-    const bool fits = length > 0U && length <= memory.room(length);
-    return required<Object>(fits ? make() : nil, nil, std::format("{} bytes do not fit in the memory of the GPU", length), Cause::out_of_memory);
-}
-
 // --- [HEAP_PLACEMENT]
 
 auto describe_heap_block(id<MTLDevice> device, const Transient& request) -> Heap_block {
     return request.content.visit<Heap_block>(data::outcomes::Overloaded{
         [&](const Shape& shape) {
-            MTLTextureDescriptor* const descriptor = describe_texture(shape, transient_options);
+            MTLTextureDescriptor* const descriptor = describe(shape, transient_options);
             const auto [length, alignment] = [device heapTextureSizeAndAlignWithDescriptor:descriptor];
             const auto place = [=](id<MTLHeap> heap, std::size_t offset) { return [heap newTextureWithDescriptor:descriptor offset:offset]; };
             return Heap_block{.length = length, .alignment = alignment, .alive = request.alive, .place = place};
@@ -92,20 +67,10 @@ auto pack(std::span<Heap_block> blocks) -> void {
 
 // --- [RESOURCE_ALLOCATION]
 
-auto Memory::room(std::uint64_t bytes) const -> std::uint64_t {
-    return host.room != nullptr ? host.room(host.context, bytes) : std::saturating_sub<std::uint64_t>(device.recommendedMaxWorkingSetSize, device.currentAllocatedSize);
-}
-
-auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions options) -> std::expected<id<MTLTexture>, Failure> {
-    const auto device = memory.device;
-    MTLTextureDescriptor* const descriptor = describe_texture(shape, options);
-    return allocate_within_budget<id<MTLTexture>>(memory, [device heapTextureSizeAndAlignWithDescriptor:descriptor].size, [&] { return [device newTextureWithDescriptor:descriptor]; });
-}
-
 auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions options) -> std::expected<id<MTLBuffer>, Failure> {
     const auto device = memory.device;
     const auto wanted = std::max(length, minimum_buffer_length);
-    return allocate_within_budget<id<MTLBuffer>>(memory, wanted, [&] { return wanted <= device.maxBufferLength ? [device newBufferWithLength:wanted options:options] : nil; });
+    return memory.allocate<id<MTLBuffer>>(wanted, [&] { return wanted <= device.maxBufferLength ? [device newBufferWithLength:wanted options:options] : nil; });
 }
 
 auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure> {
@@ -120,8 +85,6 @@ auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::e
 auto texture_of(id<MTLResource> _Nullable resource) -> id<MTLTexture> _Nullable { return [resource conformsToProtocol:@protocol(MTLTexture)] ? static_cast<id<MTLTexture>>(resource) : nil; }
 
 auto buffer_of(id<MTLResource> _Nullable resource) -> id<MTLBuffer> _Nullable { return [resource conformsToProtocol:@protocol(MTLBuffer)] ? static_cast<id<MTLBuffer>>(resource) : nil; }
-
-auto grants(id<MTLTexture> texture, MTLTextureUsage usage) -> bool { return texture.usage == MTLTextureUsageUnknown || (texture.usage & usage) == usage; }
 
 auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> id<MTLTexture> _Nullable {
     return [whole newTextureViewWithPixelFormat:whole.pixelFormat
@@ -142,7 +105,7 @@ auto Transients::open(const Memory& memory, std::span<const Transient> requests)
     descriptor.type = MTLHeapTypePlacement;
     descriptor.resourceOptions = transient_options;
     descriptor.size = length;
-    return allocate_within_budget<id<MTLHeap>>(memory, length, [&] { return [device newHeapWithDescriptor:descriptor]; }).and_then([&](id<MTLHeap> heap) {
+    return memory.allocate<id<MTLHeap>>(length, [&] { return [device newHeapWithDescriptor:descriptor]; }).and_then([&](id<MTLHeap> heap) {
         Transients made{.heap = heap, .bytes = length};
         return data::outcomes::each(blocks, [&](const Heap_block& block) {
             return required<id<MTLResource>>(block.place(heap, block.offset), nil, "a heap holds no more resources", Cause::out_of_memory).transform([&](id<MTLResource> placed) {

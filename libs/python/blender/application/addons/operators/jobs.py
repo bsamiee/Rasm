@@ -4,7 +4,8 @@ from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass, field
-from typing import Final, override, TYPE_CHECKING
+from time import monotonic
+from typing import Final, TYPE_CHECKING
 
 import bpy
 from expression import Error, Ok
@@ -24,6 +25,8 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type _Reporter = Callable[[bpy.types.Operator, Outcome[OperatorResult]], set[rna_enums.OperatorReturnItems]]
+
 
 @dataclass(slots=True, eq=False, kw_only=True)
 class Job:
@@ -32,10 +35,15 @@ class Job:
     title: str
     edits: bool
     steps: Generator[float | Outcome[OperatorResult]]
-    report: Callable[[bpy.types.Operator, Outcome[OperatorResult]], set["rna_enums.OperatorReturnItems"]]
+    report: _Reporter
     captured: CapturedContext | None
     share: float = 0.0
     answer: Outcome[OperatorResult] | None = None
+
+    @property
+    def going(self) -> bool:
+        """Whether steps are left that change nothing in the file."""
+        return self.answer is None and self.share < 1.0
 
     def advance(self) -> None:
         """Takes one step. One that raises ends the job in its fault."""
@@ -51,7 +59,7 @@ class Job:
         """Takes the steps left, and stores an undo step where they changed the file."""
         while self.answer is None:
             self.advance()
-        if self.edits and any(isinstance(done, Finished) for done in self.answer.to_option().to_list()):
+        if self.edits and isinstance(self.answer.default_value(None), Finished):
             bpy.ops.ed.undo_push(message=self.title)
         return self.answer
 
@@ -75,15 +83,7 @@ class Jobs:
         """The job taking steps."""
         return self._queue[0] if self._queue else None
 
-    def begin(
-        self,
-        steps: Generator[float, None, Outcome[OperatorResult]],
-        report: Callable[[bpy.types.Operator, Outcome[OperatorResult]], set["rna_enums.OperatorReturnItems"]],
-        /,
-        *,
-        title: str,
-        edits: bool,
-    ) -> Outcome[OperatorResult]:
+    def begin(self, steps: Generator[float, None, Outcome[OperatorResult]], report: _Reporter, /, *, title: str, edits: bool) -> Outcome[OperatorResult]:
         """Takes the first step at once, so the press reads its settings and refuses, and the others on the main loop."""
         job = Job(title=title, edits=edits, steps=_answering(steps), report=report, captured=self.addon.scheduler.captured())
         job.advance()
@@ -94,7 +94,7 @@ class Jobs:
         return Ok(Finished())
 
     def proceed(self) -> None:
-        """Has the main loop take the next step of the running job."""
+        """Has the main loop take the next steps of the running job."""
         if self._queue:
             self.addon.scheduler.repeat(self._advance, persistent=False)
 
@@ -125,14 +125,15 @@ class Jobs:
         return job if self.running is job else None
 
     def _advance(self) -> Outcome[float | None]:
-        job = self.running
+        """Takes the steps of a twentieth of a second, one at least, so that many short ones wait for few redraws."""
+        job, until = self.running, monotonic() + 0.05
         if job is None or self._ending is not None:
             return Ok(None)
         captured = job.captured
         with nullcontext() if captured is None else captured.override() or captured.override(editor=False) or nullcontext():
-            if job.share < 1.0:
+            while job.going and monotonic() < until:
                 job.advance()
-            if job.share >= 1.0 or job.answer is not None:
+            if not job.going:
                 called = call_operator(_ending_name(self.addon), {}, context="INVOKE_DEFAULT", accept=frozenset())
                 if self.running is job and self._ending is None:
                     self.addon.log.faults(called)
@@ -148,26 +149,6 @@ class Jobs:
             job.steps.close()
 
 
-class _Running(Resource[Jobs]):
-    """Jobs of each add-on, with the hidden operator that ends one."""
-
-    @override
-    def declarations(self, addon: Addon, /) -> Declarations:
-        def invoke(operator: bpy.types.Operator, context: bpy.types.Context, _event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
-            return self[addon].wait(operator, context)
-
-        def modal(operator: bpy.types.Operator, _context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
-            return self[addon].end(operator) if event.type == "TIMER" else {"PASS_THROUGH"}
-
-        def cancel(_operator: bpy.types.Operator, _context: bpy.types.Context) -> None:
-            self[addon].wake()
-            self[addon].proceed()
-
-        name = _ending_name(addon)
-        members = {"bl_idname": name, "bl_label": "End Job", "bl_options": {"INTERNAL"}, "invoke": invoke, "modal": modal, "cancel": cancel}
-        return *super().declarations(addon), type(name, (bpy.types.Operator,), members)
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -178,6 +159,23 @@ def _answering[R](steps: Generator[float, None, R], /) -> Generator[float | R]:
 
 def _ending_name(addon: Addon, /) -> str:
     return addon.name(bpy.types.Operator, "end_job")
+
+
+def _ending_operator(addon: Addon, /) -> Declarations:
+    """The hidden operator that ends a job."""
+
+    def invoke(operator: bpy.types.Operator, context: bpy.types.Context, _event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
+        return JOBS[addon].wait(operator, context)
+
+    def modal(operator: bpy.types.Operator, _context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
+        return JOBS[addon].end(operator) if event.type == "TIMER" else {"PASS_THROUGH"}
+
+    def cancel(_operator: bpy.types.Operator, _context: bpy.types.Context) -> None:
+        JOBS[addon].wake()
+        JOBS[addon].proceed()
+
+    name = _ending_name(addon)
+    return (type(name, (bpy.types.Operator,), {"bl_idname": name, "bl_label": "End Job", "bl_options": {"INTERNAL"}, "invoke": invoke, "modal": modal, "cancel": cancel}),)
 
 
 @contextmanager
@@ -193,7 +191,7 @@ def _held(addon: Addon, /) -> Generator[Jobs]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-JOBS: Final = _Running(made=_held)
+JOBS: Final = Resource[Jobs](made=_held, prerequisites=(_ending_operator,))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

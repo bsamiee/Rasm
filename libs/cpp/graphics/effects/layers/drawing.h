@@ -134,8 +134,6 @@ static inline float effect_layer_opening(const float corner, const float depth) 
     return depth > curved ? depth : curved;
 }
 
-MEANING("Farthest a body reads its picture from its own place, in points") [[gnu::nothrow]] float effect_layer_body_reach(const effect_layer_body* body);
-
 MEANING("How far a layer this wide and high reads and draws. A rim, a dome and a relief count as bending the view as far as it can bend") [[gnu::nothrow]] effect_layer_reach effect_layer_reach_of(
     const effect_layer* layer, float width, float height);
 

@@ -6,16 +6,17 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <numbers>
 #include <ranges>
-#include <string>
-#include <utility>
+#include <span>
 #include <vector>
 
 #include "graphics/scheduling/plan.hpp"
-#include "metal/image.hpp"
+#include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
@@ -25,6 +26,10 @@ extern "C" {
 
 namespace imaging {
 namespace {
+
+using test::metal::Operation_stage;
+using test::metal::Picture_size;
+using test::metal::Supplied;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -81,25 +86,33 @@ constexpr Warp_sampling clamped{
 
 // --- [PASSES]
 
-auto warped(const Image& image, id<MTLTexture> picture, const std::vector<std::byte>& moment, std::vector<id<MTLAllocation>> reads = {}) -> std::vector<std::array<float, 4>> {
-    reads.push_back(picture);
-    return image.pass(
-        {.entry = "imaging_warp",
-            .buffers =
-                {{.index = 0, .buffer = checked(image.gpu.upload(padded(padded(clamped), moment)))},
-                    {.index = 1, .buffer = image.uniform(Warp_frame{.picture = std::bit_cast<metal_table_texture>(picture.gpuResourceID)})}},
-            .indirect_resources = std::move(reads),
-            .constants = {{.index = warp_constant_contents, .value = std::uint32_t{warp_content_color}}, {.index = warp_constant_followed, .value = false}}});
+auto chain_over(const Operation_stage& stage, const std::vector<std::byte>& moment [[clang::lifetimebound]]) -> imaging_warp {
+    auto sampling = clamped;
+    sampling.region = {.right = static_cast<std::int32_t>(stage.size.width), .bottom = static_cast<std::int32_t>(stage.size.height)};
+    return {.sampling = sampling, .moments = moment.data(), .bytes = moment.size()};
 }
 
-auto traced(
-    const Image& image, std::string entry, const auto& settings, const std::vector<std::byte>& moment, const Warp_sampling& sampling = clamped, std::vector<test::metal::Texture_binding> optional = {})
-    -> std::vector<std::array<float, 4>> {
-    return image.pass(
-        {.entry = std::move(entry),
-            .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(padded(padded(sampling), moment)))}, {.index = 1, .buffer = image.uniform(settings)}},
-            .textures = std::move(optional),
-            .constants = {{.index = warp_constant_followed, .value = false}}});
+auto drawn(const Operation_stage& stage, const imaging_warp& warp, std::uint32_t role, Picture_size extent, const std::vector<id<MTLResource>>& reached = {}) -> std::vector<std::array<float, 4>> {
+    const auto picture = stage.plane(extent);
+    const Supplied result{.role = role, .object = picture};
+    stage.run(imaging_warp_plan, warp, std::span{&result, 1UZ}, std::span<const Supplied>{}, reached);
+    return stage.texels(picture);
+}
+
+auto warped(const Operation_stage& stage, const std::vector<std::byte>& moment, id<MTLTexture> picture, std::vector<id<MTLResource>> reached = {}) -> std::vector<std::array<float, 4>> {
+    const Warp_frame frame{.picture = std::bit_cast<metal_table_texture>(picture.gpuResourceID)};
+    constexpr auto content = warp_content_color;
+    auto warp = chain_over(stage, moment);
+    warp.frames = &frame;
+    warp.frame_count = 1U;
+    warp.contents = &content;
+    warp.plane_count = 1U;
+    reached.push_back(picture);
+    return drawn(stage, warp, imaging_warp_role_plane, stage.size, reached);
+}
+
+auto each_pixel(std::span<const std::array<float, 4>> pixels, std::uint32_t width, std::invocable<std::uint32_t, std::uint32_t, const std::array<float, 4>&> auto visit) -> void {
+    std::ranges::for_each(std::views::indices(pixels.size()), [&](std::size_t at) { std::invoke(visit, static_cast<std::uint32_t>(at % width), static_cast<std::uint32_t>(at / width), pixels[at]); });
 }
 
 }
@@ -109,34 +122,40 @@ auto traced(
 TEST_CASE("A picture one map pushes past its edge comes back whole, unless that map ends at its edge", "[gpu][warp]") {
     const auto edge = GENERATE(warp_edge_open, warp_edge_black);
     CAPTURE(edge);
-    with_image(16, 4, [edge](const Image& image) {
-        const auto ramp = [](NSUInteger x, NSUInteger y) static { return std::array{static_cast<float>(x) / 16.0F, static_cast<float>(y) / 4.0F, 0.5F, 1.0F}; };
-        const auto shown = warped(image, image.plane(16, 4, ramp), chained(shifted(6, 0, edge), shifted(-6)));
-        image.each_pixel(shown, [&](NSUInteger x, NSUInteger y, const auto& texel) {
+    @autoreleasepool {
+        const Operation_stage stage{16U, 4U};
+        const auto ramp = [](std::uint32_t x, std::uint32_t y) static { return std::array{static_cast<float>(x) / 16.0F, static_cast<float>(y) / 4.0F, 0.5F, 1.0F}; };
+        const auto shown = warped(stage, chained(shifted(6, 0, edge), shifted(-6)), stage.plane(ramp));
+        each_pixel(shown, stage.size.width, [&](std::uint32_t x, std::uint32_t y, const auto& texel) {
             CAPTURE(x, y);
             CHECK_THAT(texel, Catch::Matchers::RangeEquals(edge == warp_edge_black && x >= 10U ? std::array<float, 4>{} : ramp(x, y), test::Tolerance{.absolute = 1e-4}));
         });
-    });
+    }
 }
 
 TEST_CASE("An exchanged map holds the place each pixel shows in shares from the lower left, as other programs read one", "[gpu][warp]") {
     constexpr float width = 24;
     constexpr float height = 16;
-    with_image(24, 16, [](const Image& image) static {
-        image.each_pixel(traced(image, "imaging_warp_places", Warp_placement{.exchanged = 1U}, chained(shifted(3, 2))), [](NSUInteger x, NSUInteger y, const auto& place) static {
+    @autoreleasepool {
+        const Operation_stage stage{24U, 16U};
+        const auto moment = chained(shifted(3, 2));
+        auto warp = chain_over(stage, moment);
+        warp.placement.exchanged = 1U;
+        each_pixel(drawn(stage, warp, imaging_warp_role_places, stage.size), stage.size.width, [](std::uint32_t x, std::uint32_t y, const auto& place) static {
             CAPTURE(x, y);
             const auto right = std::min(static_cast<float>(x) + 3.5F, width - 0.5F) / width;
             const auto below = std::min(static_cast<float>(y) + 2.5F, height - 0.5F) / height;
             CHECK_THAT(place, Catch::Matchers::RangeEquals(std::array{right, 1.0F - below, 0.0F, 1.0F}, test::Tolerance{.absolute = 1e-6}));
         });
-    });
+    }
 }
 
 TEST_CASE("Moves read at nearest sampling take each pixel whole", "[gpu][warp]") {
-    constexpr NSUInteger width = 8;
-    with_image(width, 1, [](const Image& image) static {
-        const auto color = [](NSUInteger x) static { return std::array{static_cast<float>(x) / width, 1.0F - static_cast<float>(x * x) / 64.0F, 0.5F, 1.0F}; };
-        const auto moves = image.plane(width, 1, [](NSUInteger x, NSUInteger) static { return std::array{x % 2U == 0U ? 1.0F : -1.0F, 0.0F, 0.0F, 1.0F}; });
+    constexpr std::uint32_t width = 8;
+    @autoreleasepool {
+        const Operation_stage stage{width, 1U};
+        const auto color = [](std::uint32_t x) static { return std::array{static_cast<float>(x) / width, 1.0F - static_cast<float>(x * x) / 64.0F, 0.5F, 1.0F}; };
+        const auto moves = stage.plane([](std::uint32_t x, std::uint32_t) static { return std::array{x % 2U == 0U ? 1.0F : -1.0F, 0.0F, 0.0F, 1.0F}; });
         const Warp_picture swapped{
             .map = map_of(warp_map_code_picture),
             .reading = warp_reading_offsets,
@@ -144,12 +163,12 @@ TEST_CASE("Moves read at nearest sampling take each pixel whole", "[gpu][warp]")
             .gain = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}},
             .sampling = metal_sampling_code_nearest
         };
-        const auto shown = warped(image, image.plane(width, 1, [&](NSUInteger x, NSUInteger) { return color(x); }), chained(swapped), {moves});
-        image.each_pixel(shown, [&](NSUInteger x, NSUInteger, const auto& texel) {
+        const auto shown = warped(stage, chained(swapped), stage.plane([&](std::uint32_t x, std::uint32_t) { return color(x); }), {moves});
+        each_pixel(shown, width, [&](std::uint32_t x, std::uint32_t, const auto& texel) {
             CAPTURE(x);
             CHECK_THAT(texel, Catch::Matchers::RangeEquals(color(x ^ 1U), test::Tolerance{.absolute = 1e-4}));
         });
-    });
+    }
 }
 
 // --- [BOUNDS]
@@ -174,13 +193,14 @@ TEST_CASE("The bound of a tile holds what its pixels read through each kind of m
         chained(listed(warp_map_code_ripples, std::array{Warp_ripple{.center = {0.3F, 0.4F}, .age = 1.0F, .amplitude = 0.1F, .frequency = 12.0F, .speed = 0.5F, .decay = 2.0F}})),
         chained(listed(warp_map_code_poles, std::array{Warp_pole{.center = {0.25F, 0.3F}, .strength = 0.05F, .circulation = 0.03F, .exponent = 1.0F, .core = 0.1F}}))
     };
-    with_image(2, 2, [&](const Image& image) {
-        const Warp_regions regions{.tile = tile, .cuts = tile};
-        auto sampling = clamped;
-        sampling.whole = {.x = side, .y = side};
+    @autoreleasepool {
+        constexpr auto tiles = side / tile;
+        const Operation_stage stage{side, side};
         std::ranges::for_each(std::views::enumerate(moments), [&](const auto& row) {
             const auto& [map, moment] = row;
-            image.each_pixel(traced(image, "imaging_warp_regions", regions, moment, sampling, {{.index = 1, .texture = nil}}), [&](NSUInteger x, NSUInteger y, const auto& read) {
+            auto warp = chain_over(stage, moment);
+            warp.regions = {.tile = tile, .cuts = tile};
+            each_pixel(drawn(stage, warp, imaging_warp_role_regions, {.width = tiles, .height = tiles}), tiles, [&](std::uint32_t x, std::uint32_t y, const auto& read) {
                 constexpr float slack = 0.1F;
                 const std::array low{static_cast<float>(x * tile), static_cast<float>(y * tile)};
                 const auto reach =
@@ -198,7 +218,7 @@ TEST_CASE("The bound of a tile holds what its pixels read through each kind of m
                 });
             });
         });
-    });
+    }
 }
 
 TEST_CASE("A part of the result that shows nothing reads nothing, whatever map follows", "[warp]") {

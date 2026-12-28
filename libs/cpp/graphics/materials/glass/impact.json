@@ -82,9 +82,27 @@
     },
     "material_strands": { "crack_hairs": { "length": 0.012, "length_spread": 1.3, "width": 6e-5, "width_spread": 0.7, "orientation": 1.5708, "orientation_spread": 0.07, "density": 0.012, "density_spread": 0.8, "taper": 0.8 } },
     "material_glass_blow": {
-        "stone": { "cracks": { "base": "stone", "center": [0.15, 0.15], "radials": 16 }, "hole": 0.006, "spall": 0.015, "depth": 0.8, "crushed": 0.0015, "haired": 0.05, "dropped": 0.12 },
+        "stone": {
+            "source": "Shell on the far face 1.5 thicknesses past the hole in glass of 6 mm. Glass of 5 mm shot with a 10 mm ball at 41 to 51 m/s gave 1.7, Applied Sciences 15, 10898, table 1",
+            "cracks": { "base": "stone", "center": [0.15, 0.15], "radials": 16 },
+            "hole": 0.006,
+            "spall": 0.015,
+            "depth": 0.8,
+            "crushed": 0.0015,
+            "haired": 0.05,
+            "dropped": 0.12
+        },
         "hammer": { "cracks": { "base": "hammer", "center": [0.15, 0.15], "radials": 22 }, "hole": 0.016, "crater": 0.02, "spall": 0.03, "depth": 0.7, "crushed": 0.009, "haired": 0.07, "dropped": 0.35 },
-        "bullet": { "cracks": { "base": "bullet", "center": [0.15, 0.15], "radials": 26, "length": 0.055 }, "hole": 0.0027, "spall": 0.011, "depth": 0.9, "crushed": 0.005, "haired": 0.02, "dropped": 0.08 },
+        "bullet": {
+            "source": "Shell on the far face 1.4 thicknesses past the hole in glass of 6 mm, against 1.7 measured with a 10 mm ball, Applied Sciences 15, 10898, table 1",
+            "cracks": { "base": "bullet", "center": [0.15, 0.15], "radials": 26, "length": 0.055 },
+            "hole": 0.0027,
+            "spall": 0.011,
+            "depth": 0.9,
+            "crushed": 0.005,
+            "haired": 0.02,
+            "dropped": 0.08
+        },
         "chip": { "cracks": { "base": "chip", "center": [0.15, 0.15], "radials": 6, "length": 0.02 }, "crater": 0.0016, "depth": 0.45, "crushed": 0.0008 }
     },
     "material_impact": {
@@ -217,8 +235,18 @@
             "seed": 8,
             "source": "Star up to 75 mm across around a pit of 3 mm or more in the outer ply, ANSI/AGSC/NWRD/ROLAGS 002-2022"
         },
-        "bullseye": { "base": "star_break", "blows": [{ "base": "chip", "cracks": { "radials": 0, "length": 0.0 }, "cone": 0.0115 }], "seed": 9, "source": "Bullseye up to 25 mm across around a pit of 3 mm or more, ANSI/AGSC/NWRD/ROLAGS 002-2022" },
-        "combination_break": { "base": "star_break", "blows": [{ "base": "chip", "cracks": { "base": "chip", "unevenness": 0.8, "forks": 2, "radials": 9, "length": 0.026 }, "cone": 0.0095 }], "seed": 10, "source": "Bullseye with a star whose body measures up to 50 mm without its legs, ANSI/AGSC/NWRD/ROLAGS 002-2022" },
+        "bullseye": {
+            "base": "star_break",
+            "blows": [{ "base": "chip", "cracks": { "radials": 0, "length": 0.0 }, "cone": 0.0075 }],
+            "seed": 9,
+            "source": "Foot of the cone 2 thicknesses past the pit, chosen a little flatter than the 1.7 of a 10 mm ball at 41 to 51 m/s through 5 mm glass, Applied Sciences 15, 10898, table 1. Around a pit of 3 mm or more and up to 25 mm across where it can still be repaired, ANSI/AGSC/NWRD/ROLAGS 002-2022"
+        },
+        "combination_break": {
+            "base": "star_break",
+            "blows": [{ "base": "chip", "cracks": { "base": "chip", "unevenness": 0.8, "forks": 2, "radials": 9, "length": 0.026 }, "cone": 0.0067 }],
+            "seed": 10,
+            "source": "Foot of the cone 1.7 thicknesses past the pit, as a 10 mm ball at 41 to 51 m/s left it in 5 mm glass, Applied Sciences 15, 10898, table 1. Bullseye with a star whose body measures up to 50 mm without its legs, ANSI/AGSC/NWRD/ROLAGS 002-2022"
+        },
         "hail": {
             "base": "toughened",
             "blows": [{ "cracks": { "base": "toughened", "center": [0.12, -0.35], "radials": 16, "forking": 0.02 }, "crater": 0.003, "depth": 0.4, "crushed": 0.004, "beneath": 0.13 }],

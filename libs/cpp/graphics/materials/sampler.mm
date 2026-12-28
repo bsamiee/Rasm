@@ -1,12 +1,12 @@
 #include "sampler.hpp"
 
-#import <Metal/MTLBuffer.h>
 #include <simd/simd.h>
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -19,11 +19,9 @@
 #include <ranges>
 #include <set>
 #include <span>
-#include <string>
 #include <utility>
 #include <vector>
 
-#include "baking/memory.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/transients.hpp"
@@ -31,7 +29,6 @@
 
 #pragma clang assume_nonnull begin
 
-using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
@@ -53,7 +50,6 @@ constexpr auto tile_share = 0.375;
 constexpr auto overview_share = 0.25;
 constexpr auto closing_parts = 4U;
 constexpr auto closing_runs = 1U << 2U;
-constexpr auto largest_piece = 0x1p22;
 constexpr auto tile_columns = 64U;
 constexpr auto page_texels = std::uint32_t{material_page_slot} * material_page_slot;
 
@@ -77,7 +73,6 @@ struct Points {
 struct Request {
     Points points{};
     Output output{};
-    bool measures{};
     bool averages{};
 
     auto operator==(const Request&) const -> bool = default;
@@ -138,6 +133,8 @@ auto itself(std::size_t count) -> std::vector<std::optional<std::size_t>> {
 
 auto pieces(std::size_t count, std::size_t each) -> std::size_t { return (count + each - 1U) / each; }
 
+auto after(const std::vector<Run>& runs) -> std::uint32_t { return runs.empty() ? 0U : runs.back().end(); }
+
 auto batches_of(std::span<const Run> runs, std::uint32_t side) -> std::vector<Batch> {
     return std::ranges::fold_left(runs, std::vector<Batch>{}, [&](std::vector<Batch> made, const Run& run) {
         const auto rows = run.closing != 0U ? side / closing_parts : side;
@@ -177,54 +174,42 @@ auto validate_sampling(const Program& program, const material_domain& domain, co
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Sampler {
+class Sampler : public Formation {
 public:
     Sampler(const Sampled_surface& surface, double bytes, scheduling_pace paced)
-        : domain_{.bounds = surface.domain, .owner = surface.owner},
-          environment_{surface.environment},
-          recorder_{domain_, surface.program->library->queue},
-          relief_{recorder_, surface.domain},
-          queue_{recorder_, paced, {.settle = [this] { stages_.settle(); }, .stop = [this] { stop(); }, .forget = [this] { forget(); }}},
-          pace_{paced},
-          budget_{bytes},
-          supplied_{environment_.maps()} {
-        stages_.parts = closing_parts;
-        relief_.levels.table.closing = {seams_.strip(0U), seams_.strip(1U)};
-        open(surface.program);
-        relief_.plan(surveys_, {});
+        : Formation{std::make_shared<Recorder>(surface.program->library->queue, paced), surface.program, {.bounds = surface.domain, .owner = surface.owner}, surface.environment},
+          relief_{*recorder, surface.domain},
+          budget_{bytes} {
+        stages.parts = closing_parts;
+        relief_.levels.table.closing = {seams.strip(0U), seams.strip(1U)};
+        relief_.plan(surveys, {});
         describe();
     }
-
-    Sampler(Sampler&&) = delete;
 
     auto edit(std::shared_ptr<const Program> stated, Host_object owner, std::optional<Environment> around) -> std::expected<void, Failure>;
 
     auto write(const material_points& points, std::span<const material_plane> planes, const Request& wanted, Progress progress) -> std::expected<std::optional<Found_values>, Failure>;
 
-    auto outcome() const -> std::expected<void, Failure> { return recorder_.storing.outcome; }
-
-    auto domain() const -> const Domain& { return domain_; }
-
-    auto library() const -> const Library& { return *stages_.program->library; }
-
     auto stages_read() const -> std::span<const material_sampled_stage> { return shown_; }
 
 private:
-    auto count() const -> std::size_t { return stages_.program->surfaces.nodes.size(); }
-
-    auto work_of(double points, std::size_t surface) const -> double { return points * static_cast<double>(stages_.formings()[surface].steps.size()); }
+    auto library() const -> const Library& { return *stages.program->library; }
 
     auto crosses() const -> bool {
-        return std::ranges::any_of(surveys_.held, [this](const Relief_survey& survey) { return surveys_.crosses(survey); });
+        return std::ranges::any_of(surveys.held, [this](const Relief_survey& survey) { return surveys.crosses(survey); });
     }
 
-    auto joined(const std::vector<Run>& held, const Run& next) const -> bool {
-        return !held.empty() && held.back().closing == next.closing && (held.back().object == next.object || (next.closing == 0U && !crosses()));
+    auto risen() const -> id<MTLTexture> _Nullable { return stages.placement.value_or(Placement_maps{}).relief; }
+
+    MEANING("Runs with one more, which goes on from the last where one tile can take points of both") auto merged(std::vector<Run> held, const Run& next) const -> std::vector<Run> {
+        const bool follows = !held.empty() && held.back().closing == next.closing && (held.back().object == next.object || (next.closing == 0U && !crosses()));
+        held.insert(held.end(), follows ? 0U : 1U, next);
+        held.back().count += follows ? next.count : 0U;
+        return held;
     }
 
     // --- [PLANNING]
 
-    auto open(std::shared_ptr<const Program> stated) -> void;
     auto describe() -> void;
     auto accepted(const material_points& points, std::span<const material_plane> planes, const Request& wanted) const -> std::expected<void, Failure>;
     auto fitting_slots(std::size_t objects) const -> std::size_t;
@@ -232,13 +217,11 @@ private:
 
     // --- [TASKS]
 
-    auto preparing_tasks() -> std::vector<Forming_task>;
-    auto reading_tasks(const Points& stated) -> std::vector<Forming_task>;
-    auto planned_tasks() -> std::vector<Forming_task>;
-    auto overview_tasks(std::uint32_t entry) -> std::vector<Forming_task>;
-    auto survey_tasks(std::size_t index) -> std::vector<Forming_task>;
-    auto point_tasks() -> std::vector<Forming_task>;
-    auto closing_task(std::size_t groups, std::size_t points) -> Forming_task;
+    auto read_points() -> void;
+    auto planned_tasks() -> std::vector<Task>;
+    auto overview_tasks(std::uint32_t entry) -> std::vector<Task>;
+    auto page_tasks(std::size_t index) -> std::vector<Task>;
+    auto point_tasks() -> std::vector<Task>;
 
     // --- [FORMING]
 
@@ -246,44 +229,27 @@ private:
 
     auto overview() const -> Domain;
     auto surround(std::uint32_t entry) -> void;
-    auto formed(id<MTLBuffer> listed, const Batch& batch, std::size_t surface, std::optional<std::size_t> raised = std::nullopt) -> id<MTLBuffer>;
-    auto joining(id<MTLBuffer> into, std::map<std::size_t, id<MTLBuffer>> from, Material_batch settings) -> void;
-
-    auto stop() -> void {
-        stages_.revert();
-        recorder_.storing.outcome = {};
-    }
+    auto laid(id<MTLBuffer> listed, const Batch& batch, std::optional<std::size_t> raised = std::nullopt) -> Tile;
+    auto join(id<MTLBuffer> into, id<MTLBuffer> from, std::size_t slot, Material_batch settings, const Tile& tile) -> void;
+    auto averaged(id<MTLBuffer> joined, std::size_t groups, std::size_t points) -> material_texel;
 
     auto forget() -> void {
-        stages_.forget();
-        delivery_.forget();
+        stages.forget();
+        delivery.forget();
         relief_.forget();
         overviews_.clear();
-        started_ = nil;
         seen_ = {};
-        recorder_.storing.outcome = {};
+        recorder->storing.outcome = {};
     }
 
     auto release() -> void {
-        queue_.clear();
-        stages_.points.reset();
+        recorder->clear();
         request_ = {};
         seen_.stated.textures = {};
     }
 
-    Domain domain_;
-    Environment environment_;
-    Recorder recorder_;
-    Surveys surveys_{recorder_, environment_};
-    Stages stages_{recorder_, environment_, surveys_};
-    Seams seams_{stages_};
-    Delivery delivery_{seams_};
     Relief_pages relief_;
-    Forming_queue queue_;
-    scheduling_pace pace_;
     double budget_;
-    std::vector<id<MTLTexture>> supplied_;
-    id<MTLTexture> _Nullable started_{};
     std::vector<Host_object> known_{};
     std::vector<std::uint32_t> entries_{};
     std::map<std::uint32_t, Overview_maps> overviews_{};
@@ -295,9 +261,7 @@ private:
     Seen_points seen_{};
     Request request_{};
     id<MTLBuffer> _Nullable objects_{};
-    id<MTLBuffer> _Nullable range_{};
-    id<MTLBuffer> _Nullable joined_{};
-    std::optional<Found_values> found_{};
+    material_texel mean_{};
 };
 
 }
@@ -308,60 +272,32 @@ struct material_sampler : graphics::materials::Sampler {
 
 namespace graphics::materials {
 
-// --- [LIFETIME]
-
-auto Sampler::open(std::shared_ptr<const Program> stated) -> void {
-    stages_.open(std::move(stated));
-    surveys_.plan(*stages_.program, stages_.evaluations, stages_.formings());
-    surveys_.measured = true;
-}
+// --- [EDITING]
 
 auto Sampler::edit(std::shared_ptr<const Program> stated, Host_object owner, std::optional<Environment> around) -> std::expected<void, Failure> {
-    const auto prior = stages_.program;
-    const auto unchanged = prior->library == stated->library ? unchanged_stages(*prior, *stated) : 0U;
-    const bool same = std::exchange(domain_.owner, owner) == owner;
-    const auto risen = [this] { return std::pair{environment_.supplied(material_property_height), environment_.normals()}; };
-    const auto before = risen();
+    const bool surrounded = around.has_value();
     release();
-    stop();
-    recorder_.follow(stated->library->queue);
-    std::ranges::for_each(around, [this](Environment& next) {
-        environment_ = std::move(next);
-        supplied_ = environment_.maps();
-    });
-    const bool restarts = before != risen();
-    const auto earlier = surveys_.held;
-    open(std::move(stated));
-    const bool closes_alike = seams_.stays(*prior, unchanged);
-    const auto stays = [&](const Relief_survey& survey) -> std::optional<std::size_t> {
-        const auto known = std::ranges::find_if(earlier, [&](const Relief_survey& held) { return held.answers(survey); });
-        const bool holds = known != earlier.end() && survey.source <= unchanged && closes_alike && !restarts && (!around || !stages_.sheltered(survey.source));
-        return holds ? std::optional{static_cast<std::size_t>(known - earlier.begin())} : std::nullopt;
-    };
-    const auto kept = surveys_.held | std::views::transform(stays) | std::ranges::to<std::vector>();
-    relief_.plan(surveys_, kept);
-    const bool holds = !around && kept == itself(earlier.size()) && closes_alike;
+    recorder->storing.outcome = {};
+    const auto kept = change(std::move(stated), owner, std::move(around));
+    const bool holds = !surrounded && kept.closes && kept.surveys == itself(kept.earlier.size());
+    relief_.plan(surveys, kept.surveys);
     coarsest_ = holds ? coarsest_ : 0.0F;
     std::erase_if(overviews_, [=](const auto&) { return !holds; });
-    started_ = restarts ? nil : started_;
-    stages_.keep_before(around || !same ? 0U : unchanged);
     describe();
-    return outcome();
+    return recorder->storing.outcome;
 }
 
 // --- [STAGES]
 
 auto Sampler::describe() -> void {
-    const auto& nodes = stages_.program->surfaces.nodes;
-    const auto& catalog = *library().catalog;
+    const auto& nodes = stages.program->surfaces.nodes;
     const auto prepared = [](std::size_t node, float pitch) static {
-        return material_sampled_stage{
-            .node = static_cast<std::uint32_t>(node), .preparation = pitch < INFINITY ? material_preparation_prepared : material_preparation_omitted, .pitch = pitch < INFINITY ? pitch : 0.0F
-        };
+        const bool found = pitch < INFINITY;
+        return material_sampled_stage{.node = static_cast<std::uint32_t>(node), .preparation = found ? material_preparation_prepared : material_preparation_omitted, .pitch = found ? pitch : 0.0F};
     };
     const auto guided = [&](std::size_t node) {
         constexpr auto widest = 2048.0F;
-        return prepared(node, std::max(domain_.bounds.placement.texel, simd_reduce_max(simd_float2{relief_.levels.table.size.x, relief_.levels.table.size.y}) / widest));
+        return prepared(node, std::max(domain.bounds.placement.texel, simd_reduce_max(domain.size()) / widest));
     };
     const auto pitch_of = [&](std::size_t survey) {
         const auto pitches = std::views::values(overviews_) | std::views::transform([&](const Overview_maps& maps) { return survey < maps.held.size() && maps.held[survey] ? maps.pitch : INFINITY; });
@@ -369,15 +305,15 @@ auto Sampler::describe() -> void {
     };
     shown_.clear();
     std::ranges::for_each(std::views::indices(nodes.size()), [&](std::size_t node) {
-        const auto exposure = surveys_.sites[node + 1U].input;
-        const bool looks = exposure && surveys_.crosses(surveys_.held[*exposure]);
-        const auto definition = catalog.record(nodes[node].stage);
+        const auto exposure = surveys.sites[node + 1U].input;
+        const bool looks = exposure && surveys.crosses(surveys.held[*exposure]);
+        const auto definition = library().catalog->record(nodes[node].stage);
         const bool follows = definition && holds_guide(*definition);
         shown_.append_range(std::array{looks ? std::optional{prepared(node, pitch_of(*exposure))} : std::nullopt, follows ? std::optional{guided(node)} : std::nullopt} | std::views::join);
     });
-    std::ranges::for_each(std::views::enumerate(surveys_.held), [&](const auto& entry) {
+    std::ranges::for_each(std::views::enumerate(surveys.held), [&](const auto& entry) {
         const auto& [index, survey] = entry;
-        shown_.insert(shown_.end(), survey.external && surveys_.crosses(survey) ? 1U : 0U, prepared(nodes.size(), pitch_of(static_cast<std::size_t>(index))));
+        shown_.insert(shown_.end(), survey.external && surveys.crosses(survey) ? 1U : 0U, prepared(nodes.size(), pitch_of(static_cast<std::size_t>(index))));
     });
 }
 
@@ -405,19 +341,20 @@ auto Sampler::accepted(const material_points& points, std::span<const material_p
             {.holds = pages < std::numeric_limits<std::uint32_t>::max(), .reason = "the domain is too long at this pitch for as many objects"},
             {.holds = std::ranges::all_of(planes, std::bind_front(states_lanes, std::cref(library()))),
                 .reason = "a plane needs a texture and up to four lanes its properties have, each with a finite range"},
-            {.holds = output.rows != nil || !planes.empty() || wanted.measures || wanted.averages, .reason = "the points are formed into a plane, rows, a measure or a mean"},
+            {.holds = output.rows != nil || !planes.empty() || output.ranged || wanted.averages, .reason = "the points are formed into a plane, rows, a measure or a mean"},
             {.holds = std::ranges::all_of(output.planes, [&](const Plane& plane) { return plane.writable(library(), wanted.points.extent()); })
                       && (output.rows == nil || (output.rows.width == places.width && output.rows.height == places.height)),
                 .reason = "every plane and the rows need a writable texture on this device at the size of the points"},
             {.holds = library().rows(output.rows, output.row_mask, MTLTextureUsageShaderWrite), .reason = "the row mask requires matching writable floating point array slices"},
-            {.holds = independent(outputs, supplied_, stages_.program->images, wanted.points.textures), .reason = "a plane overlaps another, the points or a material input"}});
+            {.holds = independent(outputs, inputs(), stages.program->images, wanted.points.textures), .reason = "a plane overlaps another, the points or a material input"}});
 }
 
 auto Sampler::fitting_slots(std::size_t objects) const -> std::size_t {
     const auto columns = std::size_t{relief_.levels.table.columns};
     const auto each = relief_.slot_bytes();
-    const auto tile = static_cast<double>(stages_.tile_texels()) * static_cast<double>(stages_.tile_bytes() + sizeof(material_texel) + sizeof(Material_point));
-    const auto beside = static_cast<double>(largest_ * sizeof(std::uint32_t)) + (crosses() ? overview_share * budget_ : 0.0) + static_cast<double>(started_.width * started_.height * sizeof(float));
+    const id<MTLTexture> _Nullable started = risen();
+    const auto tile = static_cast<double>(stages.tile_texels()) * static_cast<double>(stages.tile_bytes() + sizeof(material_texel) + sizeof(Material_point));
+    const auto beside = static_cast<double>(largest_ * sizeof(std::uint32_t) + started.width * started.height * sizeof(float)) + (crosses() ? overview_share * budget_ : 0.0);
     const auto room = static_cast<std::size_t>(std::max(budget_ - tile - beside, 0.0)) / std::max(each, 1UZ);
     const auto highest = std::size_t{grid_longest_side} / material_page_slot * columns;
     return each > 0U ? std::min({pieces(relief_.levels.table.count * objects, columns) * columns, room / columns * columns, highest}) : 0U;
@@ -432,196 +369,191 @@ auto Sampler::begin(const Request& wanted) -> std::expected<void, Failure> {
         known_.insert(known_.end(), held == known_.size() ? 1U : 0U, object);
         return held;
     };
+    const auto asked = surveys.wanted;
+    const auto plan_again = [this](int) {
+        relief_.plan(surveys, itself(surveys.held.size()));
+        stages.keep_before(0U);
+    };
     entries_.assign_range(points.objects | std::views::transform(identity));
-    const auto asked = surveys_.wanted;
-    surveys_.ask(wanted.output.measures());
-    std::ranges::for_each(asked != surveys_.wanted ? std::optional{itself(surveys_.held.size())} : std::nullopt, [this](const auto& same) {
-        relief_.plan(surveys_, same);
-        stages_.keep_before(0U);
-    });
     std::erase_if(overviews_, [this](const auto& entry) { return !std::ranges::contains(entries_, entry.first); });
+    surveys.ask(wanted.output.measures());
+    std::ranges::for_each(std::views::indices(asked != surveys.wanted ? 1 : 0), plan_again);
     largest_ = std::max(largest_, extent.width * extent.height);
-    const auto side = side_for(stages_, tile_share / surface_share * budget_, closing_parts);
+    const auto side = stages.fitting_side(tile_share * budget_, closing_parts);
     const auto rows = wanted.output.read();
-    const bool alike = std::exchange(read_, rows) == rows && side == stages_.side;
-    std::ranges::for_each(side != stages_.side ? std::optional{side} : std::nullopt, [this](std::uint32_t across) { stages_.resize(across); });
-    std::ranges::for_each(alike ? std::nullopt : std::optional{&delivery_}, &Delivery::forget);
+    const bool alike = std::exchange(read_, rows) == rows && side == stages.side;
+    std::ranges::for_each(side != stages.side ? std::optional{side} : std::nullopt, [this](std::uint32_t changed) { stages.resize(changed); });
+    std::ranges::for_each(std::views::indices(alike ? 0 : 1), [this](int) { delivery.forget(); });
     const auto slots = fitting_slots(known_.size());
-    std::ranges::for_each(slots != relief_.count() ? std::optional{slots} : std::nullopt, [this](std::size_t most) { relief_.reserve(most); });
+    std::ranges::for_each(slots != relief_.count() ? std::optional{slots} : std::nullopt, [this](std::size_t changed) { relief_.reserve(changed); });
     const bool held = points.contents != 0U && seen_.whole && seen_.stated.alike(points) && seen_.extent.width == extent.width && seen_.extent.height == extent.height;
     seen_ = held ? std::move(seen_) : Seen_points{};
     seen_.stated = points;
     seen_.extent = extent;
-    objects_ = recorder_.storing.copy(points.objects);
-    range_ = wanted.measures ? recorder_.storing.copy(std::array{unmeasured()}) : nil;
-    found_.reset();
-    auto made = preparing_tasks();
-    made.append_range(held ? std::vector<Forming_task>{} : reading_tasks(points));
-    made.push_back({.run = [this] { queue_.add(planned_tasks()); }, .work = work_of(static_cast<double>(largest_), count()), .expands = true, .waits = true});
-    queue_.restart(std::move(made));
+    objects_ = recorder->storing.copy(points.objects);
+    delivery.begin(wanted.output);
+    auto made = laying_tasks();
+    made.insert(made.end(), held ? 0U : 1U, Task{.run = [this] { read_points(); }, .undone = [this] { seen_.whole = false; }, .work = static_cast<double>(2U * extent.width * extent.height)});
+    made.push_back({.run = [this] { recorder->add(planned_tasks()); }, .work = work_over(static_cast<double>(largest_), count()), .expands = true});
+    recorder->restart(std::move(made));
     request_ = wanted;
     return relief_.slot_bytes() > 0U && slots < entries_.size()
                ? failure(Cause::out_of_memory, std::format("{} surfaces need relief of their own and the sampler may hold {:.0f} MB", entries_.size(), budget_ / 0x1p20))
-               : recorder_.storing.outcome;
+               : recorder->storing.outcome;
 }
 
 auto Sampler::write(const material_points& points, std::span<const material_plane> planes, const Request& wanted, Progress progress) -> std::expected<std::optional<Found_values>, Failure> {
-    const bool continues = !queue_.empty() && wanted == request_;
-    const auto begun = continues ? std::expected<void, Failure>{} : accepted(points, planes, wanted).and_then([&] { return contain([&] { return begin(wanted); }); });
+    const bool continues = !recorder->tasks.empty() && wanted == request_;
+    const auto undone = [this](const Failure& cause) -> std::expected<void, Failure> {
+        cause.cause == Cause::cancelled ? stages.revert() : forget();
+        return std::unexpected{cause};
+    };
+    const auto begun = continues ? std::expected<void, Failure>{} : accepted(points, planes, wanted).and_then([&] { return contain([&] { return begin(wanted); }).or_else(undone); });
     const auto refused = [this](const Failure& cause) -> std::expected<void, Failure> {
         release();
         return std::unexpected{cause};
     };
-    return begun.and_then([&] { return queue_.advance(*stages_.program, work_of(largest_piece, count()), progress); }).or_else(refused).transform([this] {
-        return std::exchange(found_, std::nullopt);
-    });
+    const auto finished = [&] {
+        stages.finish_keeping();
+        describe();
+        release();
+        return Found_values{.measure = delivery.measured(), .mean = mean_};
+    };
+    return begun.and_then([&] { return run(progress).or_else(undone); }).or_else(refused).transform([&] { return recorder->tasks.empty() ? std::optional{finished()} : std::nullopt; });
 }
 
 // --- [READING]
 
-auto Sampler::preparing_tasks() -> std::vector<Forming_task> {
-    const auto normals = environment_.normals();
-    std::vector<Forming_task> made(stages_.evaluations.prepared() ? 0U : 1U, stages_.evaluations.preparing(queue_));
-    made.insert(made.end(),
-        normals != nil && started_ == nil ? 1U : 0U,
-        Forming_task{.run = [this] { started_ = place(recorder_, environment_).relief; }, .undone = [this] { started_ = nil; }, .work = static_cast<double>(normals.width * normals.height)});
-    return made;
-}
-
-auto Sampler::reading_tasks(const Points& stated) -> std::vector<Forming_task> {
-    const auto extent = stated.extent();
-    const auto pass = [=, this, textures = std::vector<id<MTLTexture> _Nullable>(std::from_range, stated.textures)](std::string kernel, std::vector<Argument> arguments) {
-        arguments.push_back(
-            {.slot = 0U, .value = bytes(Material_batch{.first = 0U, .count = 0U, .objects = static_cast<std::uint32_t>(seen_.stated.objects.size()), .spacing = seen_.stated.spacing})});
-        arguments.push_back({.slot = 1U, .value = Range{.buffer = objects_}});
-        recorder_.enqueue({.kernel = {.name = std::move(kernel)}, .grid = extent, .textures = textures, .arguments = std::move(arguments)});
+auto Sampler::read_points() -> void {
+    const auto named = static_cast<std::uint32_t>(entries_.size());
+    const auto pass = [&](const char* kernel, id<MTLBuffer> counts, id<MTLBuffer> into, const Material_pages& table) {
+        const Material_batch batch{.first = 0U, .count = 0U, .objects = named, .spacing = seen_.stated.spacing};
+        recorder->enqueue(
+            {.kernel = {.name = kernel},
+                .grid = seen_.extent,
+                .textures = {std::from_range, seen_.stated.textures},
+                .arguments = {
+                    {.slot = 0U, .value = bytes(batch)},
+                    {.slot = 1U, .value = Range{.buffer = objects_}},
+                    {.slot = 2U, .value = Range{.buffer = counts}},
+                    {.slot = 3U, .value = Range{.buffer = into}},
+                    {.slot = material_pages_buffer, .value = bytes(table)}
+                }});
     };
-    const auto counts = std::make_shared<std::array<id<MTLBuffer> _Nullable, 2U>>();
-    const auto counted = [=, this] {
-        *counts = {recorder_.storing.copy(std::vector<std::uint32_t>(closing_runs * seen_.stated.objects.size())), recorder_.storing.copy(std::vector<std::uint32_t>(material_page_keys))};
-        auto table = relief_.levels.table;
-        table.bias = Page_levels::usual_bias;
-        pass("material_points_counted",
-            {{.slot = 2U, .value = Range{.buffer = counts->front()}}, {.slot = 3U, .value = Range{.buffer = counts->back()}}, {.slot = material_pages_buffer, .value = bytes(table)}});
-    };
-    const auto noted = [=, this] {
-        const auto numbers = [](id<MTLBuffer> buffer) static { return data::outcomes::borrowed(static_cast<const std::uint32_t*>(buffer.contents), buffer.length / sizeof(std::uint32_t)); };
-        const auto named = static_cast<std::uint32_t>(entries_.size());
-        const auto runs = std::views::enumerate(numbers(counts->front()) | std::views::take(closing_runs * named));
-        seen_.runs = std::ranges::fold_left(runs, std::vector<Run>{}, [=](std::vector<Run> held, const auto& entry) {
-            const auto index = static_cast<std::uint32_t>(std::get<0>(entry));
-            held.push_back({.object = index % named, .closing = index / named, .first = held.empty() ? 0U : held.back().end(), .count = std::get<1>(entry)});
-            return held;
-        });
-        auto keys = numbers(counts->back()) | std::views::filter([](std::uint32_t key) static { return key != 0U; }) | std::ranges::to<std::vector>();
-        std::ranges::sort(keys);
-        keys.erase(std::ranges::unique(keys).begin(), keys.end());
-        seen_.pages.assign_range(keys | std::views::transform([this](std::uint32_t key) {
-            auto page = relief_.levels.page_of(key);
-            page.object = entries_[page.object];
-            return page;
-        }));
-    };
-    const auto gathered = [=, this] {
-        const auto starts = seen_.runs | std::views::transform(&Run::first) | std::ranges::to<std::vector>();
-        seen_.targets = recorder_.storing.room<std::uint32_t>(seen_.runs.back().end());
-        pass("material_points_gathered",
-            {{.slot = 2U, .value = Range{.buffer = recorder_.storing.copy(starts)}},
-                {.slot = 3U, .value = Range{.buffer = seen_.targets}},
-                {.slot = material_pages_buffer, .value = bytes(relief_.levels.table)}});
-    };
-    const auto texels = static_cast<double>(extent.width * extent.height);
-    return {{.run = counted, .settled = noted, .work = texels}, {.run = gathered, .settled = [this] { seen_.whole = true; }, .work = texels, .waits = true}};
+    const id<MTLBuffer> counts = recorder->storing.copy(std::vector<std::uint32_t>(closing_runs * named));
+    const id<MTLBuffer> noted = recorder->storing.copy(std::vector<std::uint32_t>(material_page_keys));
+    auto unbiased = relief_.levels.table;
+    unbiased.bias = Page_levels::usual_bias;
+    pass("material_points_counted", counts, noted, unbiased);
+    const auto found = recorder->landed<std::uint32_t>(counts);
+    auto keys = recorder->landed<std::uint32_t>(noted) | std::views::filter([](std::uint32_t key) static { return key != 0U; }) | std::ranges::to<std::set>();
+    seen_.runs = std::ranges::fold_left(std::views::enumerate(found | std::views::take(closing_runs * named)), std::vector<Run>{}, [=](std::vector<Run> held, const auto& entry) {
+        const auto index = static_cast<std::uint32_t>(std::get<0>(entry));
+        held.push_back({.object = index % named, .closing = index / named, .first = after(held), .count = std::get<1>(entry)});
+        return held;
+    });
+    seen_.pages.assign_range(keys | std::views::transform([this](std::uint32_t key) {
+        auto page = relief_.levels.page_of(key);
+        page.object = entries_[page.object];
+        return page;
+    }));
+    seen_.targets = recorder->storing.room<std::uint32_t>(after(seen_.runs));
+    pass("material_points_gathered", recorder->storing.copy(seen_.runs | std::views::transform(&Run::first) | std::ranges::to<std::vector>()), seen_.targets, relief_.levels.table);
+    seen_.whole = true;
 }
 
 // --- [PREPARING]
 
-auto Sampler::planned_tasks() -> std::vector<Forming_task> {
+auto Sampler::planned_tasks() -> std::vector<Task> {
     relief_.choose(relief_.count() == 0U ? std::span<const Page>{} : std::span<const Page>{seen_.pages}, entries_, ++turn_);
-    std::vector<Forming_task> made{};
+    std::vector<Task> made{};
     const auto shown = seen_.runs | std::views::filter([](const Run& run) static { return run.count > 0U; }) | std::views::transform(&Run::object) | std::ranges::to<std::set<std::uint32_t>>();
-    const auto unseen = [this](std::uint32_t object) { return !overviews_.contains(entries_[object]) && (crosses() || seams_.pitch() < INFINITY); };
+    const auto unseen = [this](std::uint32_t object) { return !overviews_.contains(entries_[object]) && (crosses() || seams.pitch() < INFINITY); };
     std::ranges::for_each(shown | std::views::filter(unseen), [&](std::uint32_t object) { made.append_range(overview_tasks(object)); });
-    std::ranges::for_each(std::views::indices(surveys_.held.size()), [&](std::size_t index) { made.append_range(survey_tasks(index)); });
+    std::ranges::for_each(std::views::indices(surveys.held.size()), [&](std::size_t index) { made.append_range(page_tasks(index)); });
     made.append_range(point_tasks());
     return made;
 }
 
 auto Sampler::overview() const -> Domain {
     constexpr auto surveyed_bytes = 64.0;
-    const auto storm = surveys_.pitch();
-    const bool carries = storm <= 0.0F || std::ranges::any_of(surveys_.held, [this](const Relief_survey& survey) { return surveys_.crosses(survey) && !surveys_.requests_of(survey).weathering; });
-    const auto fitting = static_cast<float>(std::sqrt(domain_.all().texels() * surveyed_bytes / overview_room())) * domain_.bounds.placement.texel;
+    const auto storm = surveys.pitch();
+    const bool carries = storm <= 0.0F || std::ranges::any_of(surveys.held, [this](const Relief_survey& survey) { return surveys.crosses(survey) && !surveys.requests_of(survey).weathering; });
+    const auto fitting = static_cast<float>(std::sqrt(domain.all().texels() * surveyed_bytes / overview_room())) * domain.bounds.placement.texel;
     const auto wanted = std::max(carries ? 0.0F : storm, fitting);
-    return domain_.at_pitch(std::max({crosses() ? wanted : seams_.pitch(), domain_.bounds.placement.texel, coarsest_}));
+    return domain.at_pitch(std::max({crosses() ? wanted : seams.pitch(), domain.bounds.placement.texel, coarsest_}));
 }
 
-auto Sampler::overview_tasks(std::uint32_t entry) -> std::vector<Forming_task> {
+auto Sampler::overview_tasks(std::uint32_t entry) -> std::vector<Task> {
     constexpr auto least_side = std::int64_t{32};
-    auto over = overview();
-    over.owner = known_[entries_[entry]];
-    const bool surveyed = crosses();
-    const auto bake = std::make_shared<std::unique_ptr<Bake>>();
-    const auto open = [=, this] {
-        auto around = environment_;
-        around.raised = started_;
-        *bake = std::make_unique<Bake>(stages_.program, over, std::move(around), overview_room(), pace_, surveyed);
+    const auto named = entries_[entry];
+    const auto look = [&] {
+        auto over = overview();
+        over.owner = known_[named];
+        auto around = environment;
+        around.raised = risen();
+        return std::make_shared<Bake>(recorder, stages.program, over, std::move(around), overview_room(), crosses());
     };
-    const auto look = [=, this](Progress progress) -> std::expected<bool, Failure> {
-        const auto adopt = [&](const Bake* made) {
-            const auto shared = std::views::zip_transform(
-                [this](const Relief_survey& own, const Relief_survey& found) { return surveys_.crosses(own) ? found.around : std::nullopt; }, surveys_.held, made->surveys.held);
-            overviews_[entries_[entry]] = {.pitch = over.bounds.placement.texel, .held = shared | std::ranges::to<std::vector>(), .cuts = made->seams.cuts};
-            bake->reset();
-            return true;
-        };
-        const auto refused = [&](const Failure& cause) -> std::expected<bool, Failure> {
-            const bool coarser = std::min(over.extent.x, over.extent.y) >= 2 * least_side;
-            const auto retry = [&] {
-                coarsest_ = 2.0F * over.bounds.placement.texel;
-                coarser ? queue_.add(overview_tasks(entry)) : void(overviews_[entries_[entry]] = {.pitch = INFINITY});
-                return true;
-            };
-            return cause.cause == Cause::out_of_memory ? std::expected<bool, Failure>{retry()} : std::unexpected{cause};
-        };
-        auto& held = **bake;
-        const auto advanced = surveyed ? held.survey(held.domain.all(), progress).transform([&] { return held.finished(); }) : held.look(progress);
-        return advanced.transform([&](bool whole) { return whole && adopt(&held); }).or_else(refused);
+    const auto bake = data::outcomes::iterate(look(), [&](const std::shared_ptr<Bake>& held) {
+        const bool coarser = !held->fitted() && std::min(held->domain.extent.x, held->domain.extent.y) >= 2 * least_side;
+        coarsest_ = coarser ? 2.0F * held->domain.bounds.placement.texel : coarsest_;
+        return coarser ? std::optional{look()} : std::nullopt;
+    });
+    const auto adopt = [this, named, bake] {
+        const auto shared =
+            std::views::zip_transform([this](const Relief_survey& own, const Relief_survey& found) { return surveys.crosses(own) ? found.around : std::nullopt; }, surveys.held, bake->surveys.held);
+        overviews_[named] = {.pitch = bake->domain.bounds.placement.texel, .held = shared | std::ranges::to<std::vector>(), .cuts = bake->seams.cuts};
+        recorder->wait();
+        bake->rest();
     };
-    return {{.run = open}, {.alone = look, .work = work_of(over.all().texels(), count())}};
+    const auto looking = [&] {
+        auto made = bake->preparing_tasks();
+        std::ranges::for_each(
+            std::views::indices(surveys.held.size()) | std::views::filter([&](std::size_t index) { return surveys.crosses(surveys.held[index]) && !bake->surveys.whole(bake->surveys.held[index]); }),
+            [&](std::size_t index) { made.append_range(bake->survey_tasks(index, bake->domain.all())); });
+        made.push_back({.run = adopt, .undone = [this, named] { overviews_.erase(named); }});
+        return made;
+    };
+    const auto omitted = [&] {
+        overviews_[named] = {.pitch = INFINITY};
+        return std::vector<Task>{};
+    };
+    return bake->fitted() ? looking() : omitted();
 }
 
-auto Sampler::survey_tasks(std::size_t index) -> std::vector<Forming_task> {
-    const auto source = surveys_.held[index].source;
-    std::vector<Forming_task> made{};
+auto Sampler::page_tasks(std::size_t index) -> std::vector<Task> {
+    const auto source = surveys.held[index].source;
+    auto& maps = relief_.surveys[index].maps;
+    std::vector<Task> made{};
     const auto run_of = [this](const Page& page) { return std::pair{relief_.levels.closing(page), static_cast<std::uint32_t>(std::ranges::find(entries_, page.object) - entries_.begin())}; };
     const auto listed = [&](std::vector<Run> held, const Page& page) {
         const auto [closing, object] = run_of(page);
-        const Run next{.object = object, .closing = closing, .first = held.empty() ? 0U : held.back().end()};
-        held.insert(held.end(), joined(held, next) ? 0U : 1U, next);
-        held.back().count += page_texels;
-        return held;
-    };
-    const auto raised = [&](id<MTLBuffer> records, const Batch& batch) {
-        const auto raise = [=, this] {
-            const id<MTLBuffer> state = formed(records, batch, source, index);
-            recorder_.enqueue(stages_.at_points(
-                Recorder::pass({.name = "material_pages_raised"}, batch.tile, {relief_.surveys[index].maps.front().texture}, {{3U, state}}, domain_.region(batch.tile, stages_.side))));
-        };
-        return Forming_task{.run = raise, .work = work_of(batch.run.count, source)};
+        const Run next{.object = object, .closing = closing, .first = after(held), .count = page_texels};
+        return merged(std::move(held), next);
     };
     const auto prepared = [&](std::size_t map, const std::vector<Page>& pages) {
         const id<MTLBuffer> records = relief_.records(pages, entries_);
         const auto runs = map == 0U ? std::ranges::fold_left(pages, std::vector<Run>{}, listed) : std::vector<Run>{};
-        made.append_range(batches_of(runs, stages_.side) | std::views::transform([&](const Batch& batch) { return raised(records, batch); }));
-        const auto measure = [=, this, count = pages.size()] { relief_.measure(index, map, records, count); };
-        made.insert(made.end(), map != 0U ? 1U : 0U, Forming_task{.run = measure, .work = static_cast<double>(pages.size() * page_texels)});
-        made.push_back({.run = [] static {}, .settled = [=, this] { relief_.mark(relief_.surveys[index].maps[map], pages); }});
+        made.append_range(batches_of(runs, stages.side) | std::views::transform([&](const Batch& batch) {
+            const auto raise = [this, index, source, records, batch] {
+                const auto tile = laid(records, batch, index);
+                const id<MTLBuffer> state = seams.form(tile, source);
+                recorder->enqueue(tile.placed(Recorder::pass({.name = "material_pages_raised"}, tile, {relief_.surveys[index].maps.front().texture}, {{3U, state}}, domain.region(tile, stages.side))));
+            };
+            return Task{.run = raise, .work = work_over(batch.run.count, source)};
+        }));
+        made.push_back(
+            {.run =
+                    [this, index, map, records, count = map != 0U ? std::optional{pages.size()} : std::nullopt] {
+                        std::ranges::for_each(count, [&](std::size_t held) { relief_.measure(index, map, records, held); });
+                    },
+                .settled = [this, index, map, pages] { relief_.mark(relief_.surveys[index].maps[map], pages); },
+                .work = map != 0U ? static_cast<double>(pages.size() * page_texels) : 0.0});
     };
-    std::ranges::for_each(std::views::indices(relief_.surveys[index].maps.size()), [&](std::size_t map) {
-        auto pages = relief_.unprepared(relief_.surveys[index].maps[map]);
+    std::ranges::for_each(std::views::indices(maps.size()), [&](std::size_t map) {
+        auto pages = relief_.unprepared(maps[map]);
         std::ranges::stable_sort(pages, {}, run_of);
-        std::ranges::for_each(pages.empty() ? std::nullopt : std::optional{pages}, std::bind_front(prepared, map));
+        std::ranges::for_each(std::views::indices(pages.empty() ? 0 : 1), [&](int) { prepared(map, pages); });
     });
     return made;
 }
@@ -630,128 +562,92 @@ auto Sampler::survey_tasks(std::size_t index) -> std::vector<Forming_task> {
 
 auto Sampler::surround(std::uint32_t entry) -> void {
     const auto overview = overviews_.find(entries_[entry]);
-    seams_.cuts = overview != overviews_.end() ? overview->second.cuts : std::array<Tile_seam, 2U>{};
-    std::ranges::for_each(std::views::zip(surveys_.held, relief_.surveys, std::views::iota(0UZ)), [&](const auto& pair) {
-        const auto& [survey, pages, index] = pair;
-        const auto requests = surveys_.requests_of(survey);
-        const auto found = overview != overviews_.end() && index < overview->second.held.size() ? overview->second.held[index].value_or(Exposure_maps{}) : Exposure_maps{};
-        const Exposure_maps around{
-            .sky = pages.sky != 0U ? pages.maps[pages.sky].texture : nil,
-            .ground = found.ground,
-            .runoff = found.runoff,
-            .regions = found.regions,
-            .heights = requests.finest > 0.0F ? pages.maps.front().texture : nil,
-            .washed = found.washed,
-            .soil = found.soil,
-            .unworn = found.unworn != nil || found.ground == nil ? found.unworn : found.heights,
-            .finest = requests.finest,
-            .lane = found.lane,
-        };
-        const auto maps = std::array{around.sky, around.ground, around.runoff, around.regions, around.washed, around.soil};
-        const bool stated = requests.finest > 0.0F || std::ranges::any_of(maps, [](id<MTLTexture> _Nullable map) static { return map != nil; });
-        survey.around = stated ? std::optional{around} : std::nullopt;
-        survey.covered = domain_.all();
-        survey.mapped = domain_.all();
+    const bool looked = overview != overviews_.end();
+    seams.cuts = looked ? overview->second.cuts : std::array<Tile_seam, 2U>{};
+    std::ranges::for_each(std::views::zip(surveys.held, relief_.surveys, std::views::iota(0UZ)), [&](const auto& row) {
+        const auto& [survey, pages, index] = row;
+        const auto finest = surveys.requests_of(survey).finest;
+        auto around = looked && index < overview->second.held.size() ? overview->second.held[index].value_or(Exposure_maps{}) : Exposure_maps{};
+        around.unworn = around.unworn != nil || around.ground == nil ? around.unworn : around.heights;
+        around.sky = pages.sky != 0U ? pages.maps[pages.sky].texture : nil;
+        around.heights = finest > 0.0F ? pages.maps.front().texture : nil;
+        around.finest = finest;
+        const auto maps = std::array{around.sky, around.ground, around.runoff, around.regions, around.heights, around.washed, around.soil};
+        survey.around = std::ranges::any_of(maps, [](id<MTLTexture> _Nullable map) static { return map != nil; }) ? std::optional{around} : std::nullopt;
+        survey.covered = survey.mapped = domain.all();
         std::ranges::for_each(std::views::zip(survey.fields, pages.fields), [&](const auto& field) { std::get<0>(field).map = pages.maps[std::get<1>(field)].texture; });
     });
 }
 
-auto Sampler::formed(id<MTLBuffer> listed, const Batch& batch, std::size_t surface, std::optional<std::size_t> raised) -> id<MTLBuffer> {
+auto Sampler::laid(id<MTLBuffer> listed, const Batch& batch, std::optional<std::size_t> raised) -> Tile {
     const auto& [textures, objects, spacing, contents] = seen_.stated;
-    const id<MTLBuffer> made = stages_.scratch_buffer("points", sizeof(Material_point) * stages_.tile_texels());
     const Material_batch settings{.first = batch.run.first, .count = batch.run.count, .objects = static_cast<std::uint32_t>(objects.size()), .spacing = spacing};
-    auto points = relief_.arguments(raised ? 0.0F : relief_.levels.table.bias);
-    points.push_back({.slot = material_points_buffer, .value = Range{.buffer = made}});
+    Point_list points{.arguments = relief_.arguments(raised ? 0.0F : relief_.levels.table.bias), .closing = batch.run.closing};
+    points.arguments.push_back({.slot = material_points_buffer, .value = Range{.buffer = stages.scratch_buffer("points", sizeof(Material_point) * stages.tile_texels())}});
     auto listing = Recorder::pass({.name = raised ? "material_pages_listed" : "material_points_listed"},
         batch.tile,
         raised ? std::vector<id<MTLTexture> _Nullable>{} : std::vector<id<MTLTexture> _Nullable>(std::from_range, textures),
         {{1U, listed}, {3U, objects_}},
-        domain_.region(batch.tile, stages_.side));
+        domain.region(batch.tile, stages.side));
     listing.arguments.push_back({.slot = 0U, .value = bytes(settings)});
-    listing.arguments.append_range(points);
-    recorder_.enqueue(listing);
+    listing.arguments.append_range(points.arguments);
+    recorder->enqueue(listing);
     surround(batch.run.object);
-    std::ranges::for_each(raised, [this](std::size_t index) { surveys_.held[index].forget(); });
-    stages_.placement = Placement_maps{.relief = started_};
-    stages_.points = Stage_points{.arguments = std::move(points), .closing = batch.run.closing};
-    return seams_.form(batch.tile, surface);
+    std::ranges::for_each(raised, [this](std::size_t index) { surveys.held[index].forget(); });
+    auto tile = batch.tile;
+    tile.points = std::make_shared<const Point_list>(std::move(points));
+    return tile;
 }
 
-auto Sampler::point_tasks() -> std::vector<Forming_task> {
-    const auto points = seen_.runs.empty() ? 0U : seen_.runs.back().end();
-    const auto listed = [this](std::vector<Run> held, const Run& run) {
-        const bool follows = joined(held, run);
-        held.insert(held.end(), follows ? 0U : 1U, run);
-        held.back().count += follows ? run.count : 0U;
-        return held;
-    };
-    const auto batches = batches_of(std::ranges::fold_left(seen_.runs, std::vector<Run>{}, listed), stages_.side);
-    const auto held = static_cast<double>(relief_.count() * relief_.slot_bytes()) + (crosses() ? overview_share * budget_ : 0.0) + static_cast<double>(largest_ * sizeof(std::uint32_t));
+auto Sampler::point_tasks() -> std::vector<Task> {
+    const auto points = after(seen_.runs);
+    const auto runs = std::ranges::fold_left(seen_.runs, std::vector<Run>{}, [this](std::vector<Run> held, const Run& run) { return merged(std::move(held), run); });
+    const auto batches = batches_of(runs, stages.side);
+    const auto held = static_cast<double>(relief_.count() * relief_.slot_bytes() + largest_ * sizeof(std::uint32_t)) + (crosses() ? overview_share * budget_ : 0.0);
     const auto contents = seen_.stated.contents != 0U ? seen_.stated.contents : turn_ << 1U | 1U;
-    stages_.keep(
+    stages.keep(
         {.first = {.x = std::bit_cast<std::int64_t>(contents), .y = std::bit_cast<std::int32_t>(seen_.stated.spacing)}, .size = {.x = points, .y = 1}}, 1U, (1.0 - tile_share) * budget_ - held);
+    const auto grouped = std::ranges::fold_left(batches, 0UZ, [](std::size_t sum, const Batch& batch) static { return sum + pieces(batch.run.count, material_points_together); });
+    const id<MTLBuffer> _Nullable means = request_.averages && points > 0U ? recorder->storing.room<material_texel>(grouped, MTLResourceStorageModeShared) : nil;
     std::size_t groups{};
     auto made = batches | std::views::transform([&](const Batch& batch) {
-        const auto group = std::exchange(groups, groups + pieces(batch.run.count, material_points_together));
-        return Forming_task{
-            .run =
-                [=, this] {
-                    stages_.keeping = true;
-                    const id<MTLBuffer> state = formed(seen_.targets, batch, count());
-                    stages_.keeping = false;
-                    delivery_.write(request_.output, state, batch.tile, batch.tile, {});
-                    std::ranges::for_each(filled(range_), [&](id<MTLBuffer> range) { delivery_.note(batch.tile, state, range); });
-                    std::ranges::for_each(filled(joined_), [&](id<MTLBuffer> joined) { joining(joined, {{3U, state}}, {.first = static_cast<std::uint32_t>(group), .count = batch.run.count}); });
-                },
-            .work = work_of(batch.run.count, count())
+        const auto first = static_cast<std::uint32_t>(std::exchange(groups, groups + pieces(batch.run.count, material_points_together)));
+        const auto form = [this, batch, means, first] {
+            const auto tile = laid(seen_.targets, batch);
+            stages.keeping = true;
+            const id<MTLBuffer> state = seams.form(tile, count());
+            stages.keeping = false;
+            delivery.write(request_.output, state, tile);
+            std::ranges::for_each(filled(means), [&](id<MTLBuffer> into) { join(into, state, 3U, {.first = first, .count = batch.run.count}, tile); });
         };
+        return Task{.run = form, .settled = [this] { stages.settle(); }, .work = work_over(batch.run.count, count())};
     }) | std::ranges::to<std::vector>();
-    joined_ = request_.averages && points > 0U ? recorder_.storing.room<material_texel>(groups, MTLResourceStorageModeShared) : nil;
-    made.push_back(closing_task(groups, points));
+    made.push_back({.run = [this, means, grouped, points] { mean_ = means != nil ? averaged(means, grouped, points) : material_texel{}; }});
     return made;
 }
 
-auto Sampler::joining(id<MTLBuffer> into, std::map<std::size_t, id<MTLBuffer>> from, Material_batch settings) -> void {
-    const bool lists = from.contains(3U);
-    from.emplace(1U, into);
-    scheduling::Pass pass{
-        .kernel = {.name = "material_joined"},
-        .grid = MTLSizeMake(pieces(settings.count, material_points_together), 1U, 1U),
-        .arguments = from | std::views::transform([](const auto& held) static { return Argument{.slot = held.first, .value = Range{.buffer = held.second}}; }) | std::ranges::to<std::vector>(),
-        .weight = material_points_together,
-    };
-    pass.arguments.push_back({.slot = 0U, .value = bytes(settings)});
-    recorder_.enqueue(lists ? stages_.at_points(std::move(pass)) : pass);
+auto Sampler::join(id<MTLBuffer> into, id<MTLBuffer> from, std::size_t slot, Material_batch settings, const Tile& tile) -> void {
+    recorder->enqueue(tile.placed(
+        {.kernel = {.name = "material_joined"},
+            .grid = MTLSizeMake(pieces(settings.count, material_points_together), 1U, 1U),
+            .arguments = {{.slot = 0U, .value = bytes(settings)}, {.slot = 1U, .value = Range{.buffer = into}}, {.slot = slot, .value = Range{.buffer = from}}},
+            .weight = material_points_together}));
 }
 
-auto Sampler::closing_task(std::size_t groups, std::size_t points) -> Forming_task {
-    const auto mean = std::make_shared<id<MTLBuffer> _Nullable>();
-    const auto reduced = [groups, this](id<MTLBuffer> all) {
-        return data::outcomes::iterate(std::pair{all, groups}, [this](const std::pair<id<MTLBuffer>, std::size_t>& held) {
-            const auto [texels, count] = held;
-            const auto reduce = [&, left = pieces(count, material_points_together)] {
-                const id<MTLBuffer> into = recorder_.storing.room<material_texel>(left, MTLResourceStorageModeShared);
-                joining(into, {{4U, texels}}, {.count = static_cast<std::uint32_t>(count)});
-                return std::pair{into, left};
-            };
-            return count > 1U ? std::optional{reduce()} : std::nullopt;
-        }).first;
-    };
-    const auto settled = [=, this] {
-        const auto averaged = [&](id<MTLBuffer> held) {
-            auto texel = *static_cast<const material_texel*>(held.contents);
-            texel.coverage /= static_cast<float>(points);
-            return texel;
+auto Sampler::averaged(id<MTLBuffer> joined, std::size_t groups, std::size_t points) -> material_texel {
+    const auto [whole, _] = data::outcomes::iterate(std::pair{joined, groups}, [this](const std::pair<id<MTLBuffer>, std::size_t>& held) {
+        const auto& [texels, count] = held;
+        const auto reduced = [&, left = pieces(count, material_points_together)] {
+            const id<MTLBuffer> into = recorder->storing.room<material_texel>(left, MTLResourceStorageModeShared);
+            join(into, texels, 4U, {.count = static_cast<std::uint32_t>(count)}, {});
+            return std::pair{into, left};
         };
-        found_ = Found_values{
-            .measure = filled(range_).transform([](id<MTLBuffer> range) static { return measured(*static_cast<const Texel_range*>(range.contents)); }).value_or(material_measure{}),
-            .mean = filled(*mean).transform(averaged).value_or(material_texel{}),
-        };
-        stages_.finish_keeping();
-        describe();
-        release();
-    };
-    return {.run = [=, this] { *mean = filled(joined_).transform(reduced).value_or(nil); }, .settled = settled};
+        return count > 1U ? std::optional{reduced()} : std::nullopt;
+    });
+    const auto found = recorder->landed<material_texel>(whole);
+    auto mean = found.empty() ? material_texel{} : found.front();
+    mean.coverage /= static_cast<float>(points);
+    return mean;
 }
 
 // --- [SURFACES]
@@ -761,7 +657,7 @@ auto open_sampler(const Sampled_surface& surface, std::uint64_t memory, scheduli
     auto plain = surface;
     plain.domain.padding = 0U;
     std::unique_ptr<material_sampler, std::constant_wrapper<material_sampler_destroy>> sampler{new material_sampler{plain, static_cast<double>(memory > 0U ? memory : usual_memory), pace}};
-    const auto outcome = sampler->outcome();
+    const auto outcome = sampler->recorder->storing.outcome;
     return outcome.transform([&] { return std::move(sampler); });
 }
 
@@ -770,7 +666,7 @@ auto edit_sampler(material_sampler& sampler, const Sampled_surface& surface, boo
 }
 
 auto form_rows(material_sampler& sampler, const material_points& points, id<MTLTexture> rows, std::uint64_t row_mask, Progress progress) -> std::expected<void, Failure> {
-    return sampler.write(points, {}, {.points = points_of(points, sampler.domain().owner), .output = {.rows = rows, .row_mask = row_mask}}, progress).transform([](const auto&) static {});
+    return sampler.write(points, {}, {.points = points_of(points, sampler.domain.owner), .output = {.rows = rows, .row_mask = row_mask}}, progress).transform([](const auto&) static {});
 }
 
 // --- [INTERFACE]
@@ -803,7 +699,7 @@ extern "C" auto material_sampler_edit(material_sampler* sampler,
     return answered(data::outcomes::borrowed(error), contain([&] {
         const auto around = data::outcomes::borrowed(environment);
         const auto numbers = data::outcomes::borrowed(instance);
-        return validate_sampling(*program->state, sampler->domain().bounds, around.value_or(material_environment{}))
+        return validate_sampling(*program->state, sampler->domain.bounds, around.value_or(material_environment{}))
             .and_then([&] { return instanced(program->state, numbers); })
             .and_then([&](std::shared_ptr<const Program> stated) {
                 return sampler->edit(std::move(stated), owner_of(numbers), around.transform([](const material_environment& next) static { return Environment{next}; }));
@@ -825,12 +721,12 @@ extern "C" auto material_sampler_write(material_sampler* sampler,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         const auto stated = data::outcomes::borrowed(planes, plane_count);
-        const Request wanted{
-            .points = points_of(*points, sampler->domain().owner),
-            .output = Output::over(sampler->library(), {.planes = planes, .plane_count = plane_count, .rows = rows, .row_mask = row_mask}),
-            .measures = measure != nullptr,
+        Request wanted{
+            .points = points_of(*points, sampler->domain.owner),
+            .output = Output::over(*sampler->stages.program->library, {.planes = planes, .plane_count = plane_count, .rows = rows, .row_mask = row_mask}),
             .averages = mean != nullptr,
         };
+        wanted.output.ranged = measure != nullptr;
         return sampler->write(*points, stated, wanted, {.parts = parts, .cancelled = cancelled, .share = share}).transform([&](const std::optional<Found_values>& found) {
             std::ranges::for_each(found, [&](const Found_values& values) {
                 std::ranges::for_each(data::outcomes::borrowed(measure), [&](material_measure& into) { into = values.measure; });

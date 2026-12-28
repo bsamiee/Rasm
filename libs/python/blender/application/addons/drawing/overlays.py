@@ -55,14 +55,12 @@ class RedrawSignal:
         finally:
             self._followers.remove(refresh)
 
-    def fired(self, *, changed: bool = True, refresh_popup: bool = False) -> Outcome[None]:
-        """Asks for the redraws when `changed` holds, and with `refresh_popup` for a new layout of the popup the call came from."""
+    def fired(self, *, changed: bool = True) -> Outcome[None]:
+        """Asks for the redraws when `changed` holds."""
         if not changed:
             return Ok(None)
         if self.area is not None:
             self.area.redraw(region=self.region)
-        if refresh_popup and (popup := bpy.context.region_popup) is not None:
-            popup.tag_refresh_ui()
         return accumulated(refresh() for refresh in tuple(self._followers)).map(lambda _: None)
 
 

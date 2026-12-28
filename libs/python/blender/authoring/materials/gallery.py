@@ -41,12 +41,13 @@ from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
-from rasm.image_data.images import IMAGE_EXTENSIONS
+from rasm.materials.baking.surfaces import pack_session_images
 from rasm.materials.designs.definitions import LIBRARY, Offered
 from rasm.materials.designs.live import LIVE
 from rasm.materials.designs.materials import active_item, MaterialDesign
 from rasm.materials.designs.trees import DesignTree
 from rasm.materials.slots import assign_material
+from rasm.materials.texture_maps.imports import Photographs
 from rasm.rasters.files.buffers import applied, rgba, srgb_curve, unassociated
 from rasm.records.faults import combined, Outcome, present
 from rasm.records.progress import continued, portion
@@ -175,9 +176,9 @@ class MaterialGallery:
     _measured: Callable[..., Outcome[Appearance]] = field(default_factory=lambda: lru_cache(maxsize=1)(Appearance.of))
     _gathered: Callable[..., Outcome[MaterialSearch]] = field(default_factory=lambda: lru_cache(maxsize=1)(_searched))
 
-    def ask(self, question: Question, unit: float, looks: Path | None, /) -> None:
+    def ask(self, question: Question, unit: float, looks: Path | None, photographs: Photographs, /) -> None:
         """Looks for what a person asks, `unit` the meters of one unit of the scene."""
-        self.asked, self.width, self._course = question, question.width * unit, self._answered(question, unit, looks)
+        self.asked, self.width, self._course = question, question.width * unit, self._answered(question, unit, looks, photographs)
         self.addon.scheduler.repeat(self._advance)
 
     def forget(self) -> Self:
@@ -195,14 +196,14 @@ class MaterialGallery:
     def _advance(self) -> Outcome[float | None]:
         return Ok(None if next(self._course, None) is None else 0.0)
 
-    def _answered(self, question: Question, unit: float, looks: Path | None, /) -> Generator[float]:
+    def _answered(self, question: Question, unit: float, looks: Path | None, photographs: Photographs, /) -> Generator[float]:
         """Answers with the materials read so far, then again once those that changed since are read. A search by look has Blender render the previews nobody saw yet."""
         match LIBRARY[self.addon]():
             case Error(faults):
                 self.found, self.message = (), faults[0].message
                 _redrawn()
             case Ok(library):
-                yield from self._shown(library, question, unit, looks)
+                yield from self._shown(library, question, unit, looks, photographs)
                 if question.color is not None or question.photograph is not None:
                     seq.iter(lambda held: held.asset_generate_preview())(held for held in _surfaces() if held.preview is None or not all(held.preview.image_size))
                     yield 0.0
@@ -216,12 +217,13 @@ class MaterialGallery:
                         self.message = f"Reading your own materials, {number} of {len(unread)}"
                         _redrawn()
                         yield 0.0
-                    yield from self._shown(library, question, unit, looks)
+                    yield from self._shown(library, question, unit, looks, photographs)
 
-    def _shown(self, library: MaterialLibrary, question: Question, unit: float, looks: Path | None, /) -> Generator[float]:
+    def _shown(self, library: MaterialLibrary, question: Question, unit: float, looks: Path | None, photographs: Photographs, /) -> Generator[float]:
         """Finds the materials, a color taking the place of those in the photograph, and pictures a page of them."""
         photograph, tint = question.photograph, None if question.color is None else Appearance.of_colors({question.color: 1.0})
-        seen = Ok(None) if photograph is None else self._measured(library, photograph, width=question.photograph_width * unit)
+        file = Ok(None) if photograph is None else photographs.develop(self.addon, photograph)
+        seen = file.bind(lambda held: Ok(None) if held is None else self._measured(library, held, width=question.photograph_width * unit))
         like = seen.map(lambda held: held if tint is None else tint if held is None else msgspec.structs.replace(held, colors=tint.colors))
         search = self._gathered(self.addon, library, tuple(chain.from_iterable(self._own.values())), looks)
         answer = combined(search, like).bind(lambda search, like: search.find(question.text, like=like, comparison=question.comparison, least=0.5))
@@ -330,7 +332,7 @@ def _displayed(plane: Plane, /) -> Plane:
 # --- [PLACING]
 
 
-def place_material(context: bpy.types.Context, item: bpy.types.Object, source: Design | bpy.types.Material, /, *, name: str | None = None) -> Outcome[bpy.types.Material]:
+def place_material(item: bpy.types.Object, source: Design | bpy.types.Material, /, *, name: str | None = None) -> Outcome[bpy.types.Material]:
     """Gives the active slot of an object a design as a new material, or a material there is.
 
     A design another object wears goes on in a material of its own over the same tree, so that each object is
@@ -341,9 +343,9 @@ def place_material(context: bpy.types.Context, item: bpy.types.Object, source: D
     """
     match source:
         case Design():
-            return MaterialDesign.place(context, item, source, name=name).map(lambda held: held.material)
+            return MaterialDesign.place(item, source, name=name).map(lambda held: held.material)
         case material if material != item.active_material and material.users > material.use_fake_user and (tree := _tree(material)).is_ok():
-            return tree.bind(lambda shared: MaterialDesign.place(context, item, shared, like=material)).map(lambda held: held.material)
+            return tree.bind(lambda shared: MaterialDesign.place(item, shared, like=material)).map(lambda held: held.material)
         case material:
             with ExitStack() as scope:
                 return commit(assign_material(scope, item, material).map(lambda _: material), scope)
@@ -400,9 +402,9 @@ def place_found_material(call: Call[PictureChoice]) -> Outcome[OperatorResult]:
     def given(match: Match, item: bpy.types.Object, /) -> Outcome[OperatorResult]:
         items = item, *(other for other in context.selected_objects if other != item and hasattr(other.data, "materials"))
         source = match.entry.load() if isinstance(match.entry, OwnMaterial) else match.design()
-        first = source.bind(lambda held: place_material(context, item, held, name=_title(match)))
+        first = source.bind(lambda held: place_material(item, held, name=_title(match)))
         LIVE[call.addon].form(items if first.bind(_tree).is_ok() else ())
-        return first.bind(lambda material: Finished.of((first, *(place_material(context, other, material) for other in items[1:]))))
+        return first.bind(lambda material: Finished.of((first, *(place_material(other, material) for other in items[1:]))))
 
     return _pressed(call).bind(lambda match: active_item(context).bind(partial(given, match)) if match.layer is None else laid(match, match.layer))
 
@@ -426,13 +428,12 @@ def _replaced(call: Call[KeptMaterial], /) -> Outcome[str]:
 def keep_active_material(call: Call[KeptMaterial]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Keeps the active material in an asset library, for the next project and for whoever shares the library."""
     addon = call.addon
-    library, chosen = LIBRARY[addon]().to_option().to_optional(), LIVE[addon].store().bind(lambda _: _chosen(call))
+    library, chosen = LIBRARY[addon]().to_option().to_optional(), pack_session_images().bind(lambda _: _chosen(call))
     written = yield from continued(chosen, lambda held: keep_material(*held, namespace=addon.manifest.id, library=library))
     GALLERY[addon].forget()
     return written.map(lambda path: Finished.wrote((path,)))
 
 
-@Operator.of(invoke=OpenFiles(extensions=IMAGE_EXTENSIONS), icon="IMAGE_DATA", options=frozenset())
 def find_by_photograph(call: Call) -> Outcome[OperatorResult]:
     """Finds materials that look like a photograph."""
     asked = QUERY.read(call.addon, call.context).bind(lambda query: write(query, {"photograph": str(call.paths[0]), "show": True}))
@@ -447,26 +448,29 @@ def _redrawn() -> Outcome[None]:
     return Ok(None)
 
 
-def material_finder(looks: Path | None = None, /) -> Layout:
+def material_finder(looks: Path | None, photographs: Photographs, /) -> Layout:
     """Offers fields for words, a photograph or a color to look for, over what was found as pictures that go onto the object with one press.
 
     Args:
         looks: File of measured looks a photograph or color is compared with, as `MaterialSearch.of` takes it.
+        photographs: What develops the files of a phone or camera.
 
     Returns:
         Items for a panel. A photograph dropped on the properties of a material is looked for too.
     """
-    dropped = FileHandler(key="material_photograph", label="Find a Material", extensions=IMAGE_EXTENSIONS, importing=find_by_photograph, drop=frozenset({"PROPERTIES"}))
-    return Layout(partial(_drawn, looks), prerequisites=(PREVIEWS, LIBRARY, LIVE, GALLERY, QUERY, place_found_material, dropped))
+    extensions = photographs.extensions
+    finding = Operator.of(invoke=OpenFiles(extensions=extensions), icon="IMAGE_DATA", options=frozenset())(find_by_photograph)
+    dropped = FileHandler(key="material_photograph", label="Find a Material", extensions=extensions, importing=finding, drop=frozenset({"PROPERTIES"}))
+    return Layout(partial(_drawn, looks, photographs), prerequisites=(PREVIEWS, LIBRARY, LIVE, GALLERY, QUERY, place_found_material, dropped))
 
 
-def _drawn(looks: Path | None, layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon, /) -> None:
+def _drawn(looks: Path | None, photographs: Photographs, layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon, /) -> None:
     for query in addon.log.to_option(QUERY.read(addon, context)).to_list():
         gallery, question = GALLERY[addon], query.question
         if gallery.asked is not None and question.page > 1 and msgspec.structs.replace(gallery.asked, width=question.width, page=question.page) != question:
             query.page, question = 1, msgspec.structs.replace(question, page=1)
         if gallery.asked != question:
-            gallery.ask(question, length_scale(context.scene), looks)
+            gallery.ask(question, length_scale(context.scene), looks, photographs)
         layout.use_property_split = False
         layout.prop(query, "text", text="", icon="VIEWZOOM", placeholder="Old brick, wet slate, Flemish")
         layout.prop(query, "photograph", text="", placeholder="Photograph")
