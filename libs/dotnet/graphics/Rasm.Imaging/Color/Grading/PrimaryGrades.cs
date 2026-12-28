@@ -25,8 +25,12 @@ public sealed record PrimaryCorrection(
     [Description("Light added to black, which fades out toward 1")] public Vector3 Lift { get; init; }
     [Description("Share of the hue a power on each channel keeps")] public float PreserveHue { get; init; }
 
-    public bool IsIdentity => Lift == Vector3.Zero && Saturation is 1f && Vibrance is 0f && ClampBlack is float.NegativeInfinity && ClampWhite is float.PositiveInfinity
-        && Offset == Vector3.Zero && Scale == Vector3.One && Power == Vector3.One;
+    [Description("Light scaled and offset alone becomes one matrix, which joins the matrices around it")]
+    public Option<ColorTransform> Graded(Gamut working)
+        => Lift == Vector3.Zero && Saturation is 1f && Vibrance is 0f && ClampBlack is float.NegativeInfinity && ClampWhite is float.PositiveInfinity && Power == Vector3.One
+            ? Offset == Vector3.Zero && Scale == Vector3.One ? None
+                : new ColorTransform.Affine(Matrix4x4.CreateScale(Scale) * Matrix4x4.CreateTranslation((Offset - new Vector3(Anchor)) * Scale + new Vector3(Anchor)))
+            : new ColorTransform.Primary(this, working);
 }
 
 public sealed record GradingPrimary(
@@ -41,7 +45,7 @@ public sealed record GradingPrimary(
 
     public Option<ColorTransform> Graded(GradingStyle style, Gamut working) {
         float white = float.Max(PivotWhite, PivotBlack + LowerBound);
-        PrimaryCorrection correction = style.Switch(
+        return style.Switch(
             (Self: this, White: white),
             log: static state => state.Self.Corrected(
                 state.Self.Brightness.Sum * (6.25f / 1023f), 0.5f + state.Self.Pivot * 0.5f, state.Self.Contrast.Product(),
@@ -57,8 +61,7 @@ public sealed record GradingPrimary(
                     / Nonzero(new Vector3(state.White) / Nonzero(state.Self.Gain.Product()) + lift - new Vector3(state.Self.PivotBlack));
                 return state.Self.Corrected(
                     state.Self.Offset.Sum + lift, state.Self.PivotBlack, scale, state.Self.PivotBlack, state.White, Vector3.One / state.Self.Gamma.Product(LowerBound));
-            });
-        return correction.IsIdentity ? None : new ColorTransform.Primary(correction, working);
+            }).Graded(working);
     }
 
     private PrimaryCorrection Corrected(Vector3 offset, float anchor, Vector3 scale, float low, float high, Vector3 power)
@@ -114,34 +117,24 @@ public sealed record ColorWheels(GradingWheels Wheels) : IEffect<ColorWheels>, I
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Wheels.Graded(context.Working));
 }
 
-public sealed record ContrastGrade(
-    [property: Range(0.01f, 4f), Usual(0.5d, 2d)] float Amount = 1f,
+public sealed record PrimaryGrade(
+    [property: Range(0.01f, 4f), Usual(0.5d, 2d)] float Contrast = 1f,
     [property: Description("Stops from middle gray where contrast turns")][property: Range(-7f, 7f)] float Pivot = 0f,
     [property: Range(-1f, 1f)] float Vibrance = 0f,
-    [property: Range(0f, 4f)] float Saturation = 1f) : IEffect<ContrastGrade> {
-    public static ContrastGrade Default { get; } = new();
+    [property: Range(0f, 4f)] float Saturation = 1f,
+    [property: Description("Scene light that becomes black")][property: Range(-1f, 1f), Usual(-0.2d, 0.2d)] float Black = 0f,
+    [property: Description("Stops from black to scene light that becomes white")][property: Range(-8f, 8f)] float White = 0f) : IEffect<PrimaryGrade> {
+    public static PrimaryGrade Default { get; } = new();
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => EffectResult.Graded(input, (GradingPrimary.Neutral(GradingStyle.Linear) with {
-            Contrast = GradingRgbm.Unit with { Master = Amount },
+            Offset = GradingRgbm.Zero with { Master = -Black },
+            Exposure = GradingRgbm.Zero with { Master = -White },
+            Contrast = GradingRgbm.Unit with { Master = Contrast },
             Pivot = Pivot,
             Vibrance = Vibrance,
             Saturation = Saturation,
         }).Graded(GradingStyle.Linear, context.Working));
-}
-
-public sealed record Levels(
-    [property: Description("Scene light that becomes black")][property: Range(-1f, 1f), Usual(-0.2d, 0.2d)] float Black = 0f,
-    [property: Description("Stops from black to scene light that becomes white")][property: Range(-8f, 8f)] float White = 0f) : IEffect<Levels> {
-    public static Levels Default { get; } = new();
-
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => this == Default ? Option<EffectResult>.None
-            : from gain in Fault.Unless(float.IsFinite(Black), ImagingReason.Range, Black).Map(_ => float.Exp2(-White))
-              let offset = -Black * gain
-              from finite in Fault.Unless(float.IsNormal(gain) && float.IsFinite(offset), ImagingReason.Range, White)
-              select EffectResult.Graded(input,
-                  new ColorTransform.Affine(Matrix4x4.CreateScale(gain) * Matrix4x4.CreateTranslation(new Vector3(offset))));
 }
 
 public sealed record SceneExposure([property: Range(-SceneExposure.Reach, SceneExposure.Reach), Usual(-4d, 4d)] float Stops = 0f) : IEffect<SceneExposure> {

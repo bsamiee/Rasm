@@ -55,7 +55,7 @@ public sealed class EffectChoiceTests {
     [Fact]
     public void ASettingForAnotherKindCannotEditACompatibleNumericField() {
         Property<Effect, float> stops = Effect.Setting(static (SceneExposure effect) => effect.Stops);
-        Effect field = EffectSamples.Entry(new Levels(White: 1f));
+        Effect field = EffectSamples.Entry(new PrimaryGrade(White: 1f));
 
         Assert.True(stops.Read(field).IsNone);
         Assert.Equal(field.Kind.Key, Assert.IsType<string>(Expect.FailedReason(stops.Written(field, 0.5f), ImagingReason.Mismatch).Subject));

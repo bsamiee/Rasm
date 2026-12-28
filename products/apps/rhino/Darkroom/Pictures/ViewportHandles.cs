@@ -372,7 +372,7 @@ internal static class ViewportHandles {
     private static Widget Brackets(WidgetState<Workspace> workspace, GradedFrame frame)
         => workspace.Hovered.Bind(key => {
             Option<Effect> film = workspace.Value.Stack.Effects.Find(effect => key.Within(PanelInterface.KeyOf(effect.Id)));
-            bool track = LightPoint.IsJudgingKey(key) || key.Within(Effect.Setting(static (ContrastGrade grade) => grade.Amount).Key);
+            bool track = LightPoint.IsJudgingKey(key) || key.Within(Effect.Setting(static (PrimaryGrade grade) => grade.Contrast).Key);
             Option<UnitRect> strip = from effect in film
                                      where key.Within(new Key.Named(nameof(StripContent.Strengths)))
                                      from layout in workspace.Session.Bind(StripLayout.Of)

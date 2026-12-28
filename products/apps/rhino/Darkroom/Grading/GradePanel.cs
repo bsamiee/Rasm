@@ -35,7 +35,7 @@ namespace Darkroom.Grading;
 
 internal static class GradePanel {
     internal static Property<Workspace, float> Contrast { get; } =
-        LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade state) => state.Amount));
+        LightPoint.Base<PrimaryGrade, float>(Effect.Setting(static (PrimaryGrade state) => state.Contrast));
 
     private static readonly Limits s_graph = new(new StyleLength { Controls = 2f }, new StyleLength { Controls = 3f });
 
@@ -90,9 +90,9 @@ internal static class GradePanel {
                     Tone(LightPoint.Base<ToneZones, float>(Effect.Setting(static (ToneZones grade) => grade.Zones.Shadows.Master))
                         with { Name = Wording.Write(culture, "Picture.Shadows") }),
                     Tone(LightPoint.Tint with { Name = Wording.Write(culture, "Picture.Tint") }),
-                    Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Pivot))),
-                    Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Vibrance))),
-                    Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Saturation))),
+                    Tone(LightPoint.Base<PrimaryGrade, float>(Effect.Setting(static (PrimaryGrade grade) => grade.Pivot))),
+                    Tone(LightPoint.Base<PrimaryGrade, float>(Effect.Setting(static (PrimaryGrade grade) => grade.Vibrance))),
+                    Tone(LightPoint.Base<PrimaryGrade, float>(Effect.Setting(static (PrimaryGrade grade) => grade.Saturation))),
                 ]) { Key = new Key.Named("Tone"), Name = Wording.Write(culture, "Picture.ToneSettings"), Folded = true },
             ])],
         };
