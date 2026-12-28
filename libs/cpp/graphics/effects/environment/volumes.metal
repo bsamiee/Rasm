@@ -1,4 +1,4 @@
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/random/sequences.h"
 #include "volumes.h"
 

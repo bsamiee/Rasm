@@ -5,10 +5,10 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/dual.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/noise.h"
-#include "graphics/shading/pigment.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/color/pigment.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

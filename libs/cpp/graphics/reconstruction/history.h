@@ -2,7 +2,7 @@
 
 #include "accumulation.h"
 #include "graphics/shading/parameter.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/camera.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

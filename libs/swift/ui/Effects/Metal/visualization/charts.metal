@@ -2,12 +2,12 @@
 
 #include "graphics/effects/marks.h"
 #include "graphics/effects/visualization.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/fields.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/numerics/reduction.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #include "visualization.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

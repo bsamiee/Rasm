@@ -1,0 +1,435 @@
+#pragma once
+
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/geometry.h"
+#include "graphics/shading/surfaces/lobes.h"
+#include "graphics/shading/textures.h"
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
+#ifdef __METAL_VERSION__
+typedef metal::texture2d<float, metal::access::sample> metal_filtered_texture;
+#else
+typedef struct metal_filtered_texture {
+    uint64_t handle;
+} metal_filtered_texture;
+#endif
+
+enum { metal_most_lamps = 256 };
+
+typedef enum metal_light_shape : uint32_t { metal_light_shape_rectangle, metal_light_shape_ellipse, metal_light_shape_sphere, metal_light_shape_tube, metal_light_shape_distant } metal_light_shape;
+
+typedef struct metal_light {
+    metal_filtered_texture picture MEANING("Emission across the face a point sees, which multiplies the radiance. Null for an even one");
+    metal_filtered_texture profile MEANING("Intensity of a luminaire over its largest, the angle off the axis across from 0 to 180 degrees and the turn about it down. Null for the beam focus states");
+    metal_filtered_texture mask MEANING("Light a gobo in front of the lamp lets pass, whose edge goes on outside. Null for none. Distant lights take none");
+    metal_light_shape shape;
+    float focus PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Power of the cosine off the axis of a face. 0 shines evenly, as a softbox does") USUAL(0.0F, 16.0F);
+    packed_float3 center MEANING("Position in meters. Direction toward a distant light");
+    float angular_radius PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Half the angle a distant light covers. 0.00465 for the sun") USUAL(0.0F, 0.1F);
+    packed_float3 across MEANING("Half the width of a face in meters, half the length of a tube, or the radius of a sphere. Its direction is the right of the picture");
+    float mask_distance PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Way from the lamp to its mask") USUAL(0.05F, 5.0F);
+    packed_float3 up MEANING("Half the height of a face in meters, or the radius of a tube. A face shines along across × up");
+    float mask_reach PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Half the width of the mask over half the width of the face") USUAL(0.5F, 20.0F);
+    packed_float3 radiance MEANING("Light each point of the source sends into each direction, in W/(m² sr)");
+    float reserved;
+} metal_light;
+
+typedef struct metal_environment {
+    metal_filtered_texture radiance MEANING("Equal-area octahedral map with every level, the weight each texel is sampled by in alpha");
+    metal_filtered_texture filtered MEANING(
+        "The same map seen by rougher mirrors on each level, and by a diffuse surface on the last. Its outer texels lie on the rim of the map, so the rim closes without a seam");
+    metal_packed_quaternion turn MEANING("Rotation from the scene to the map");
+    packed_float3 gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the radiance of the map") USUAL(0.0F, 4.0F);
+    uint32_t reserved;
+} metal_environment;
+
+typedef struct metal_studio {
+    packed_float3 sky MEANING("Radiance from above, in W/(m² sr)");
+    float ground PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sky that comes from below");
+    packed_float3 horizon MEANING("Radiance of a glow along the horizon");
+    float horizon_height PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Sine of the angle the glow stands above level");
+    packed_float3 softbox MEANING("Radiance of an upright strip of light");
+    float softbox_side PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of its direction the strip stands to the right");
+    float horizon_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Sine over which the glow falls to a third") USUAL(0.02F, 0.5F);
+    float softbox_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of direction over which the strip falls to a third") USUAL(0.02F, 0.5F);
+} metal_studio;
+
+static_assert(sizeof(metal_studio) == 56U && alignof(metal_studio) == 4U);
+static_assert(sizeof(metal_filtered_texture) == 8U && alignof(metal_filtered_texture) == 8U);
+static_assert(sizeof(metal_light) == 96U && alignof(metal_light) == 8U);
+static_assert(__builtin_offsetof(metal_light, center) == 32U && __builtin_offsetof(metal_light, radiance) == 80U);
+static_assert(sizeof(metal_environment) == 48U && __builtin_offsetof(metal_environment, gain) == 32U);
+
+// --- [PRESETS]
+
+PRESET metal_studio metal_studio_photographic = {
+    .sky = {0.39F, 0.47F, 0.59F},
+    .ground = 0.25F,
+    .horizon = {0.56F, 0.42F, 0.3F},
+    .horizon_height = -0.18F,
+    .softbox = {0.85F, 0.85F, 0.85F},
+    .softbox_side = -0.37F,
+    .horizon_width = 0.12F,
+    .softbox_width = 0.11F
+};
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+#endif
+
+#ifdef __METAL_VERSION__
+namespace shading {
+
+// --- [LIGHT_SAMPLES]
+
+struct Light_sample {
+    float3 direction;
+    float3 radiance;
+    float distance;
+    float density;
+
+    static auto absent(const float3 direction) -> Light_sample { return {direction, float3(0.0F), INFINITY, 0.0F}; }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto filtered_radiance(const metal_filtered_texture map, const float2 at, const float level = 0.0F) -> float3 {
+    constexpr metal::sampler smooth(metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
+    return map.sample(smooth, at, metal::level(level)).rgb;
+}
+
+// --- [OCTAHEDRAL_MAP]
+
+static inline auto octahedral_position(const float3 direction) -> float2 {
+    const float3 size = metal::abs(direction);
+    const float radius = metal::length(direction.xy) / metal::sqrt(1.0F + size.z);
+    const float eighth = metal::atan(safe_div(metal::min(size.x, size.y), metal::max(size.x, size.y))) * (2.0F * M_1_PI_F);
+    const float turn = (size.x < size.y ? 1.0F - eighth : eighth) * radius;
+    const float2 above(radius - turn, turn);
+    return 0.5F * metal::copysign(direction.z < 0.0F ? 1.0F - above.yx : above, direction.xy) + 0.5F;
+}
+
+static inline auto octahedral_direction(const float2 position) -> float3 {
+    const float2 centered = 2.0F * position - 1.0F;
+    const float2 size = metal::abs(centered);
+    const float fold = 1.0F - size.x - size.y;
+    const float radius = 1.0F - metal::abs(fold);
+    const float turn = 0.25F * (safe_div(size.y - size.x, radius) + 1.0F);
+    const float squared = radius * radius;
+    return float3(metal::copysign(float2(metal::cospi(turn), metal::sinpi(turn)), centered) * radius * metal::sqrt(2.0F - squared), metal::copysign(1.0F - squared, fold));
+}
+
+static inline auto octahedral_wrapped(const float2 position) -> float2 {
+    const auto mirrored = [](const float along, const float beside) {
+        const float inside = metal::saturate(along);
+        return along == inside ? float2(along, beside) : float2(2.0F * inside - along, 1.0F - beside);
+    };
+    const float2 across = mirrored(position.x, position.y);
+    return mirrored(across.y, across.x).yx;
+}
+
+// --- [ENVIRONMENT]
+
+static inline auto studio_radiance(const metal_studio studio, const float3 direction, const float spread = 0.0F) -> float3 {
+    constexpr float2 sky_rise(-0.75F, 0.75F);
+    constexpr float2 softbox_rise(-0.45F, 0.3F);
+    const float sky = metal::mix(studio.ground, 1.0F, metal::smoothstep(sky_rise.x, sky_rise.y, direction.z));
+    const float upright = metal::smoothstep(softbox_rise.x, softbox_rise.y, direction.z);
+    const float2 away = metal::abs(direction.zx - float2(studio.horizon_height, studio.softbox_side));
+    const float2 glow = metal::exp(-away / metal::max(float2(studio.horizon_width, studio.softbox_width) + spread, FLT_MIN));
+    return sky * float3(studio.sky) + glow.x * float3(studio.horizon) + glow.y * upright * float3(studio.softbox);
+}
+
+struct Environment {
+    metal_environment held;
+
+    static constexpr constant float isotropic_share = 0.25F * M_1_PI_F;
+    static constexpr constant uint most_halvings = 14U;
+
+    auto inward(const float3 direction) const -> float3 { return rotated(float4(held.turn), direction); }
+
+    auto outward(const float3 direction) const -> float3 { return rotated(float4(held.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F), direction); }
+
+    // --- [FILTERED]
+
+    auto blurred(const float3 inside, const float solid_angle) const -> float3 {
+        const float covered = solid_angle * isotropic_share * float(held.radiance.get_width()) * float(held.radiance.get_height());
+        return filtered_radiance(held.radiance, octahedral_position(inside), 0.5F * metal::log2(metal::max(covered, 1.0F)));
+    }
+
+    auto radiance(const float3 direction, const float solid_angle = 0.0F) const -> float3 { return float3(held.gain) * blurred(inward(direction), solid_angle); }
+
+    auto filtered(const float3 direction, const uint level) const -> float3 {
+        const float rim = float(held.filtered.get_width(level) - 1U);
+        return float3(held.gain) * filtered_radiance(held.filtered, (octahedral_position(inward(direction)) * rim + 0.5F) / (rim + 1.0F), float(level));
+    }
+
+    auto reflected(const float3 direction, const float roughness) const -> float3 {
+        const uint roughest = held.filtered.get_num_mip_levels() - 2U;
+        const float level = float(roughest) * metal::saturate(roughness);
+        const uint sharper = uint(level);
+        return metal::mix(filtered(direction, sharper), filtered(direction, metal::min(sharper + 1U, roughest)), level - float(sharper));
+    }
+
+    auto reflected(const Mirror_lobe lobe) const -> float3 { return reflected(lobe.axis, metal::sqrt(lobe.alpha())); }
+
+    auto irradiance(const float3 normal) const -> float3 { return M_PI_F * filtered(normal, held.filtered.get_num_mip_levels() - 1U); }
+
+    // --- [SAMPLING]
+
+    auto shone(const float3 direction, const float2 at) const -> Light_sample {
+        const uint2 size = texture_extent(held.radiance);
+        const float lit = held.radiance.read(metal::min(uint2(at * float2(size)), size - 1U)).a;
+        const float mean = held.radiance.read(uint2(0U), held.radiance.get_num_mip_levels() - 1U).a;
+        return {direction, float3(held.gain) * filtered_radiance(held.radiance, at), INFINITY, safe_div(lit, mean) * isotropic_share};
+    }
+
+    auto found(const float3, const float3 direction) const -> Light_sample { return shone(direction, octahedral_position(inward(direction))); }
+
+    auto sample(const float3, const float2 random) const -> Light_sample {
+        struct Descent {
+            int2 cell;
+            float2 random;
+        };
+
+        const auto split = [](const float2 weight, const float draw) {
+            const float first = safe_div(weight.x, weight.x + weight.y, 0.5F);
+            return draw < first ? float2(draw / first, 0.0F) : float2((draw - first) / (1.0F - first), 1.0F);
+        };
+        const Steps<most_halvings> steps(held.radiance.get_num_mip_levels() - 1U);
+        const Descent reached = fold(steps, Descent{int2(0), random}, [&](const uint step, const Descent at) {
+            const uint level = steps.count - 1U - step;
+            const auto [north_west, north_east] = held.radiance.block_read<2, 1>(2 * at.cell, int2(0), level);
+            const auto [south_west, south_east] = held.radiance.block_read<2, 1>(2 * at.cell, int2(0, 1), level);
+            const float2 across = split(float2(north_west.a + south_west.a, north_east.a + south_east.a), at.random.x);
+            const float2 down = split(across.y > 0.0F ? float2(north_east.a, south_east.a) : float2(north_west.a, south_west.a), at.random.y);
+            return Descent{2 * at.cell + int2(float2(across.y, down.y)), float2(across.x, down.x)};
+        });
+        const float2 at = (float2(reached.cell) + reached.random) / float2(texture_extent(held.radiance));
+        return shone(outward(octahedral_direction(at)), at);
+    }
+};
+
+// --- [LIGHTS]
+
+struct Light {
+    metal_light held;
+
+    static constexpr constant uint disc_sides = 24U;
+
+    struct Face {
+        float3 middle;
+        float3 across;
+        float3 up;
+
+        auto at(const float2 place) const -> float3 { return middle + place.x * across + place.y * up; }
+
+        auto normal() const -> float3 { return metal::cross(across, up); }
+
+        auto placed(const float3 offset) const -> float2 {
+            const float3 axis = normal();
+            const float3 place = offset - middle;
+            const float2 projected(metal::dot(place, metal::cross(up, axis)), metal::dot(place, metal::cross(axis, across)));
+            return safe_div(projected, float2(metal::length_squared(axis)), float2(INFINITY));
+        }
+    };
+
+    auto distant() const -> bool { return held.shape == metal_light_shape_distant; }
+
+    auto flat() const -> bool { return held.shape == metal_light_shape_rectangle || held.shape == metal_light_shape_ellipse; }
+
+    auto round() const -> bool { return held.shape != metal_light_shape_rectangle && held.shape != metal_light_shape_tube; }
+
+    auto seen_from(const float3 point) const -> Face {
+        const float3 across(held.across);
+        const float3 up(held.up);
+        const float3 offset = distant() ? safe_normalize(float3(held.center)) : float3(held.center) - point;
+        const auto silhouette = [&] {
+            const bool tube = held.shape == metal_light_shape_tube;
+            const float3 axis = tube ? safe_normalize(across) : float3(0.0F);
+            const float3 reach = offset - metal::dot(offset, axis) * axis;
+            const float radius = distant() ? metal::sin(held.angular_radius) : metal::length(tube ? up : across);
+            const float share = metal::min(safe_div(radius * radius, metal::length_squared(reach), 1.0F), 1.0F);
+            const metal::float3x3 frame = basis(-reach, across) * (radius * metal::sqrt(1.0F - share));
+            return Face{offset - share * reach, tube ? across : frame[0], frame[1]};
+        };
+        return flat() ? Face{offset, across, up} : silhouette();
+    }
+
+    auto beamed(const Face face, const float3 toward, const float cosine) const -> float3 {
+        const auto measured = [&] {
+            constexpr metal::sampler around(metal::filter::linear, metal::s_address::clamp_to_edge, metal::t_address::repeat);
+            const float turn = metal::precise::atan2(metal::dot(toward, safe_normalize(face.up)), metal::dot(toward, safe_normalize(face.across))) / math_tau;
+            return held.profile.sample(around, float2(metal::acos(metal::min(cosine, 1.0F)) * M_1_PI_F, turn), metal::level(0.0F)).rgb;
+        };
+        return (held.focus > 0.0F ? metal::powr(cosine, held.focus) : 1.0F) * (metal::is_null_texture(held.profile) ? float3(1.0F) : measured());
+    }
+
+    auto masked(const Face face, const float3 offset, const float3 toward, const float cosine, const float covered) const -> float3 {
+        const auto crossing = [&] {
+            const float away = metal::min(held.mask_distance / metal::max(cosine, FLT_EPSILON), metal::length(offset));
+            const float2 at = face.placed(offset + away * toward) / metal::max(held.mask_reach, FLT_MIN);
+            const float blurred = covered * (1.0F - safe_div(away, metal::length(offset))) / metal::max(held.mask_reach, FLT_MIN) * float(held.mask.get_width());
+            return filtered_radiance(held.mask, float2(0.5F, -0.5F) * at + 0.5F, metal::log2(metal::max(blurred, 1.0F)));
+        };
+        return distant() || metal::is_null_texture(held.mask) ? float3(1.0F) : crossing();
+    }
+
+    auto emitted(const Face face, const float2 at, const float covered = 0.0F) const -> float3 {
+        const float3 offset = face.at(at);
+        const float3 toward = -safe_normalize(offset);
+        const float cosine = metal::max(metal::dot(safe_normalize(face.normal()), toward), 0.0F);
+        const auto pictured = [&] { return filtered_radiance(held.picture, float2(0.5F, -0.5F) * at + 0.5F, metal::log2(metal::max(covered * float(held.picture.get_width()), 1.0F))); };
+        return float3(held.radiance) * beamed(face, toward, cosine) * masked(face, offset, toward, cosine, covered) * (metal::is_null_texture(held.picture) ? float3(1.0F) : pictured());
+    }
+
+    auto shone(const Face face, const float2 at) const -> Light_sample {
+        const float3 offset = face.at(at);
+        const float3 area = (round() ? M_PI_F : 4.0F) * face.normal();
+        const float squared = metal::length_squared(offset);
+        const float distance = metal::sqrt(squared);
+        const float facing = -metal::dot(area, offset);
+        const auto lit = [&] { return Light_sample{offset / distance, emitted(face, at), distant() ? INFINITY : distance, squared * distance / facing}; };
+        return facing > 0.0F ? lit() : Light_sample::absent(safe_normalize(offset));
+    }
+
+    auto sample(const float3 point, const float2 random) const -> Light_sample {
+        return shone(seen_from(point), round() ? metal::sqrt(random.x) * bearing(math_tau * random.y) : 2.0F * random - 1.0F);
+    }
+
+    auto found(const float3 point, const float3 direction) const -> Light_sample {
+        const Face face = seen_from(point);
+        const float3 normal = face.normal();
+        const float distance = safe_div(metal::dot(face.middle, normal), metal::dot(direction, normal), -1.0F);
+        const float2 at = face.placed(distance * direction);
+        const bool covered = round() ? metal::length_squared(at) <= 1.0F : metal::all(metal::abs(at) <= 1.0F);
+        return distance > 0.0F && covered ? shone(face, at) : Light_sample::absent(direction);
+    }
+
+    auto filled(const Face face, const metal::float3x3 to_cosine) const -> float {
+        struct Outline {
+            float flux;
+            float3 leaving;
+            float3 entering;
+        };
+
+        const Steps<disc_sides> corners(round() ? disc_sides : 4U);
+        const float turn = math_tau / float(corners.count);
+        const float reach = round() ? metal::sqrt(turn / metal::sin(turn)) : M_SQRT2_F;
+        const auto corner = [&](const uint index) { return to_cosine * face.at(reach * bearing((float(index) + 0.5F) * turn)); };
+        const auto edge = [&](const float3 from, const float3 to) {
+            const float3 swept = metal::cross(from, to);
+            const float sine = metal::length(swept);
+            return sine > 0.0F ? swept.z / sine * metal::precise::atan2(sine, metal::dot(from, to)) : 0.0F;
+        };
+        const Outline outline = fold(corners, Outline{0.0F, float3(0.0F), float3(0.0F)}, [&](const uint index, const Outline sum) {
+            const float3 from = corner(index);
+            const float3 to = corner(index + 1U);
+            const float3 crossing = metal::mix(from, to, metal::saturate(safe_div(from.z, from.z - to.z)));
+            const bool2 above = float2(from.z, to.z) > 0.0F;
+            return Outline{
+                sum.flux + (metal::any(above) ? edge(above.x ? from : crossing, above.y ? to : crossing) : 0.0F),
+                above.x && !above.y ? crossing : sum.leaving,
+                !above.x && above.y ? crossing : sum.entering
+            };
+        });
+        return metal::saturate(-(outline.flux + edge(outline.leaving, outline.entering)) / math_tau);
+    }
+
+    auto gathered(const float3 point, const metal::float3x3 to_cosine) const -> float3 {
+        const Face face = seen_from(point);
+        const float share = filled(face, to_cosine);
+        return share > 0.0F ? share * emitted(face, float2(0.0F), 1.0F) : float3(0.0F);
+    }
+
+    template <typename Sparkle>
+    auto reflected(const float3 point, const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
+        const Face face = seen_from(point);
+        const float distance = metal::length(face.middle);
+        return sparkle(face.middle / distance, metal::sqrt(metal::length(face.normal())) / distance) * gathered(point, lobe.to_cosine());
+    }
+
+    auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * gathered(point, metal::transpose(basis(normal))); }
+};
+
+template <uint Most = metal_most_lamps>
+struct Lamps {
+    struct Choice {
+        Light_sample light;
+        float strength;
+    };
+
+    constant metal_light* held;
+    uint count;
+
+    // --- [PROBABILITIES]
+
+    auto strength(const uint lamp, const float3 point) const -> float {
+        const Light light{held[lamp]};
+        const float3 across(light.held.across);
+        const float3 up(light.held.up);
+        const float3 offset = float3(light.held.center) - float(!light.distant()) * point;
+        const float breadth = light.held.shape == metal_light_shape_tube ? metal::length(up) : metal::length(across);
+        const float size = light.distant() ? light.held.angular_radius * light.held.angular_radius : metal::length(across) * breadth;
+        const float3 heading = safe_normalize(offset);
+        const float seen = light.flat() ? metal::max(-metal::dot(metal::cross(across, up), heading), 0.0F) : size;
+        const float squared = light.distant() ? 1.0F : metal::max(metal::length_squared(offset), size);
+        return rec709_luma(float3(light.held.radiance)) * safe_div(seen, squared);
+    }
+
+    // --- [SAMPLING]
+
+    auto sample(const float3 point, const float3 random) const -> Choice {
+        struct Reservoir {
+            float total;
+            float held;
+            float draw;
+            uint lamp;
+        };
+
+        const Reservoir chosen = fold(Steps<Most>(count), Reservoir{0.0F, 0.0F, random.z, 0U}, [&](const uint lamp, const Reservoir kept) {
+            const float weight = strength(lamp, point);
+            const float total = kept.total + weight;
+            const float reached = kept.draw * total;
+            return reached < weight ? Reservoir{total, weight, reached / weight, lamp} : Reservoir{total, kept.held, safe_div(reached - weight, kept.total, kept.draw), kept.lamp};
+        });
+        const auto drawn = [&] { return Light{held[chosen.lamp]}.sample(point, random.xy); };
+        const Light_sample found = chosen.held > 0.0F ? drawn() : Light_sample::absent(float3(0.0F));
+        return {with<&Light_sample::density>(found, found.density * safe_div(chosen.held, chosen.total)), chosen.total};
+    }
+
+    template <typename Transmission>
+    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole, const Transmission through) const -> float3 {
+        return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) {
+            const Light_sample light = Light{held[lamp]}.found(point, direction);
+            const auto weighed = [&] {
+                const float weight = whole > 0.0F ? safe_div(density, density + light.density * strength(lamp, point) / whole) : 1.0F;
+                return weight * light.radiance * through(light.distance - interval.x);
+            };
+            return light.density > 0.0F && light.distance > interval.x && light.distance <= interval.y ? sum + weighed() : sum;
+        });
+    }
+
+    // --- [RADIANCE_EVALUATION]
+
+    template <typename Sparkle>
+    auto reflected(const float3 point, const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
+        return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) { return sum + Light{held[lamp]}.reflected(point, lobe, sparkle); });
+    }
+
+    auto irradiance(const float3 point, const float3 normal) const -> float3 {
+        return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) { return sum + Light{held[lamp]}.irradiance(point, normal); });
+    }
+};
+
+}
+#endif

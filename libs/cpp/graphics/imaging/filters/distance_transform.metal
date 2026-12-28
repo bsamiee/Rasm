@@ -1,5 +1,5 @@
 #include "distance_transform.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

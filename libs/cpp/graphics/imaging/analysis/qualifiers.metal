@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/color/grading.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/camera.h"
 #include "qualifiers.h"
 
 namespace {

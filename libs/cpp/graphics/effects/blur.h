@@ -9,7 +9,7 @@
 
 #include "coverage.h"
 #include "graphics/imaging/camera/lens.h"
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -145,11 +145,11 @@ static_assert(sizeof(shader_surface_blur) == 128U && alignof(shader_surface_blur
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/filter.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/motion_blur.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/spectra.h"
+#include "graphics/shading/color/spectra.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -34,9 +34,9 @@ typedef struct ROLE(substance, 0.2F) material_treated_metal {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/color.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/spectra.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/color/spectra.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

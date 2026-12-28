@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "coverage.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "paths.h"
 
 namespace {

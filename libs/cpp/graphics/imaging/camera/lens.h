@@ -3,11 +3,11 @@
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/spectra.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/color/spectra.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/optics.h"
+#include "graphics/shading/light/optics.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

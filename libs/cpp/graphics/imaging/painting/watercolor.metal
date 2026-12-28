@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/color.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/pigment.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/textures.h"
 #include "region_mask.h"
 #include "watercolor.h"
 

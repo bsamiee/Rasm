@@ -4,9 +4,9 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
-#include "color.h"
-#include "hash.h"
-#include "sampling.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/random/hash.h"
+#include "textures.h"
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)

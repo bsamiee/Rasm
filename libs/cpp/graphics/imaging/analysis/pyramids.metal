@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/instantiation.h"
 #include "pyramids.h"
 

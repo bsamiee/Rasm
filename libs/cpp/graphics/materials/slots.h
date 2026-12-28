@@ -4,9 +4,9 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/dual.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/surface_location.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

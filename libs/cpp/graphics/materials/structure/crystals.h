@@ -6,7 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "fractures.h"
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/fields/gradient_noise.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

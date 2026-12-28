@@ -55,9 +55,9 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/relief.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/pigment.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/boolean_model.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

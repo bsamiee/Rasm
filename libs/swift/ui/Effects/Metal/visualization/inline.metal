@@ -6,9 +6,9 @@
 #include "effect.h"
 #include "graphics/effects/marks.h"
 #include "graphics/effects/visualization.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/textures.h"
 #include "visualization.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -10,7 +10,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/layering.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/fields/boolean_model.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

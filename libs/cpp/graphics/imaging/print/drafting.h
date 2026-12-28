@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/lines.h"
+#include "graphics/shading/fields/lines.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

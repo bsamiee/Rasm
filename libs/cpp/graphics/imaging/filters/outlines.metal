@@ -2,13 +2,13 @@
 
 #include "distance_transform.h"
 #include "edges.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/instantiation.h"
-#include "graphics/shading/noise.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/textures.h"
 #include "outlines.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -3,7 +3,7 @@
 #ifdef __METAL_VERSION__
 
 #include "graphics/effects/image_pair.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/numerics/bessel.h"
 #include "planes.h"
 

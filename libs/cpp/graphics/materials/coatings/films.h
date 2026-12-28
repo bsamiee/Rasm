@@ -3,14 +3,14 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/weathering/fronts.h"
-#include "graphics/shading/pigment.h"
+#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/primitives.h"
 #include "strokes.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/weathering/handling.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/boolean_model.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

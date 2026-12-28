@@ -107,10 +107,10 @@ PRESET Display_primaries display_primaries_p3 = {.red = {0.68F, 0.32F}, .green =
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/color.h"
-#include "graphics/shading/dual.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/optics.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/light/optics.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

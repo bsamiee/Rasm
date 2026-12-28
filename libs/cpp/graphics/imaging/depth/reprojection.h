@@ -3,7 +3,7 @@
 #include "graphics/shading/motion_blur.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/camera.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

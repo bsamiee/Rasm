@@ -11,7 +11,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/structure/relief.h"
-#include "graphics/shading/discs.h"
+#include "graphics/shading/fields/discs.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

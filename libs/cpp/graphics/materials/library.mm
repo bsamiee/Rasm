@@ -5,7 +5,7 @@
 #include <limits>
 #include <unordered_set>
 
-#include "graphics/shading/noise.h"
+#include "graphics/shading/fields/noise.h"
 
 using graphics::scheduling::Cause;
 using graphics::scheduling::each;

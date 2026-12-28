@@ -1,12 +1,12 @@
 #pragma once
 
 #include "graphics/effects/simulation/domain.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/medium.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/light/media.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/transport.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/light/transport.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/simulation/combustion.h"
 #endif

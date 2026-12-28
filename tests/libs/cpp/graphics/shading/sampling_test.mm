@@ -22,7 +22,7 @@
 #include "dispatch.hpp"
 
 extern "C" {
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 }
 
 namespace {

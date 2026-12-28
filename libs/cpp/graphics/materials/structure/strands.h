@@ -5,11 +5,11 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/stage.h"
-#include "graphics/shading/dual.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/surface_location.h"
-#include "graphics/shading/surface_properties.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

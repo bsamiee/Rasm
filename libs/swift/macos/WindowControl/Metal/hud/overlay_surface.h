@@ -5,9 +5,9 @@
 #include "graphics/effects/glass.h"
 #include "graphics/effects/interface.h"
 #include "graphics/effects/marks.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/fields.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/random/sequences.h"
 #include "overlays.h"
 

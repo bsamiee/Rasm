@@ -5,7 +5,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/motion_blur.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -19,8 +19,8 @@
 #include "dispatch.hpp"
 
 extern "C" {
-#include "graphics/shading/fiber.h"
-#include "graphics/shading/surface_properties.h"
+#include "graphics/shading/surfaces/fiber.h"
+#include "graphics/shading/surfaces/properties.h"
 }
 
 namespace {

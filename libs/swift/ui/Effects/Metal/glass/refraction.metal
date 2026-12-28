@@ -3,10 +3,10 @@
 #include "graphics/effects/glass.h"
 #include "graphics/effects/interface.h"
 #include "graphics/imaging/warping/displacements.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

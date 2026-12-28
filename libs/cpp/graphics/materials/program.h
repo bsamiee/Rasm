@@ -7,9 +7,9 @@
 #ifdef __METAL_VERSION__
 #include "bake.h"
 #include "graphics/imaging/relief/domain.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/instantiation.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "stage.h"
 #endif
 

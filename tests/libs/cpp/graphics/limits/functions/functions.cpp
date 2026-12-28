@@ -3,8 +3,8 @@
 #include <metal_stdlib>
 
 #include "graphics/materials/lit_texel.h"
-#include "graphics/shading/noise.h"
-#include "graphics/shading/surface_properties.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/surfaces/properties.h"
 
 namespace functions {
 

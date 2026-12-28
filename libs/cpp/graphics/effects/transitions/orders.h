@@ -3,10 +3,10 @@
 #ifdef __METAL_VERSION__
 
 #include "graphics/effects/image_pair.h"
-#include "graphics/shading/cells.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/fields/noise.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

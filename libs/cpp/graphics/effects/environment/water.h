@@ -1,8 +1,8 @@
 #pragma once
 
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/camera.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/simulation/ocean.h"
 #include "sky.h"

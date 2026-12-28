@@ -8,11 +8,11 @@
 #include <cstdint>
 #include <functional>
 
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/shading/projections.h"
+#include "graphics/shading/camera.h"
 }
 
 namespace imaging {

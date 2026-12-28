@@ -16,8 +16,8 @@
 #include "dispatch.hpp"
 
 extern "C" {
-#include "graphics/shading/medium.h"
-#include "graphics/shading/transport.h"
+#include "graphics/shading/light/media.h"
+#include "graphics/shading/light/transport.h"
 }
 
 namespace {

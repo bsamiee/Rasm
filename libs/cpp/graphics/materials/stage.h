@@ -5,9 +5,9 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/relief/domain.h"
-#include "graphics/shading/dual.h"
-#include "graphics/shading/surface_location.h"
-#include "graphics/shading/surface_properties.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #include "texel.h"
 #endif
 

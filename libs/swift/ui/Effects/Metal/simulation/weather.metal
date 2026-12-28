@@ -3,9 +3,9 @@
 #include "coverage.h"
 #include "graphics/effects/environment/precipitation.h"
 #include "graphics/effects/ground_cover.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

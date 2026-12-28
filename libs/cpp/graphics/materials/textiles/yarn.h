@@ -80,8 +80,8 @@ typedef struct ROLE(finish, 0.05F) material_hairs {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/relief.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/microflake.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/surfaces/microflake.h"
 
 struct Cloth_layer {
     Surface_state state;

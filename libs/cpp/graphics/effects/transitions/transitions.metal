@@ -2,7 +2,7 @@
 #include "fracture.h"
 #include "graphics/effects/image_pair.h"
 #include "graphics/effects/transitions.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "melt.h"

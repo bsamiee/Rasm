@@ -21,7 +21,7 @@
 #include "dispatch.hpp"
 
 extern "C" {
-#include "graphics/shading/fields.h"
+#include "graphics/shading/fields/signed_distance.h"
 }
 
 namespace {

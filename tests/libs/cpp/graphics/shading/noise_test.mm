@@ -24,7 +24,7 @@
 #include "dispatch.hpp"
 
 extern "C" {
-#include "graphics/shading/noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "noise.metal"
 }
 

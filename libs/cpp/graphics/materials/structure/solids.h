@@ -7,10 +7,10 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/weathering/handling.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/diffuse.h"
-#include "graphics/shading/optics.h"
-#include "graphics/shading/pigment.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/surfaces/diffuse.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/color/pigment.h"
 #include "strands.h"
 #endif
 

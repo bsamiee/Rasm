@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/noise.h"
+#include "graphics/shading/fields/noise.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

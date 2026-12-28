@@ -149,8 +149,8 @@ typedef struct ROLE(substance, 1.0F) material_banded_stone {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/cells.h"
-#include "graphics/shading/diffuse.h"
+#include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/surfaces/diffuse.h"
 
 struct Banded_section {
     Surface_state stone;

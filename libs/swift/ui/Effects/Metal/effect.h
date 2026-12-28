@@ -6,8 +6,8 @@
 
 #include "coverage.h"
 #include "graphics/effects/coverage.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 #include "surface.h"

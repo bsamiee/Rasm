@@ -6,7 +6,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/fields/boolean_model.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
