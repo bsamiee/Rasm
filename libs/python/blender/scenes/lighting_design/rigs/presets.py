@@ -26,6 +26,7 @@ from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+CLEAR_HAZE: Final = 0.084
 FILL_SIZE: Final = math.radians(44.0)
 KEY_SIZE: Final = math.radians(17.0)
 SKY_COLOR: Final[Rgb] = (0.625, 1.0, 1.61)
@@ -95,20 +96,23 @@ class Matched(Case, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def daylight(elevation: Annotated[float, msgspec.Meta(gt=0.0, le=math.pi / 2.0)], *, azimuth: float = 0.0, haze: float = 0.0) -> Rig:
-    """Returns the rig of a sun at a height with the clear sky that comes with it, metered on level ground.
+def daylight(elevation: Annotated[float, msgspec.Meta(gt=0.0, le=math.pi / 2.0)], *, azimuth: float = 0.0, haze: Annotated[float, msgspec.Meta(ge=0.0)] = CLEAR_HAZE) -> Rig:
+    """Returns the rig of a sun at a height with the sky that comes with it, metered on level ground.
 
-    The sun brings `127.5 exp(-0.21 m) sin h` klx to level ground through an air mass `m`, and the sky `0.8 + 15.5 sqrt(sin h)` klx,
-    so the sky outshines a low sun. Through more air the sun loses blue and gains red, near white above 35 degrees.
+    On a clear day the sun brings `127.5 exp(-0.21 m) sin h` klx to level ground through an air mass `m`, and the sky
+    `0.8 + 15.5 sqrt(sin h)` klx, so the sky outshines a low sun. Haze takes `exp(-m)` from the sun for each unit of depth, and the
+    sky gains 0.78 of it. Through more air the sun loses blue and gains red, near white above 35 degrees.
 
     Args:
         elevation: Height of the sun above the horizon in radians.
         azimuth: Its angle from the camera's side toward the camera's right.
-        haze: Stops of light the sky has over a clear one.
+        haze: Optical depth of the dust and mist straight up: 0.02 on a high mountain, 0.15 on a summer day, 0.45 over a city.
     """
     height = math.sin(elevation)
     air = 1.0 / (height + 0.50572 * (math.degrees(elevation) + 6.07995) ** -1.6364)
-    sun, sky = 127_500.0 * math.exp(-0.21 * air) * height, (800.0 + 15_500.0 * math.sqrt(height)) * math.exp2(haze)
+    clear = 127_500.0 * math.exp(-0.21 * air) * height
+    sun = clear * math.exp((CLEAR_HAZE - haze) * air)
+    sky = 800.0 + 15_500.0 * math.sqrt(height) + 0.78 * (clear - sun)
     path = max(air - WHITE_AIR_MASS, 0.0)
     lamp = Light(emitter=Sun(), azimuth=azimuth, elevation=elevation, size=math.radians(0.53), stops=math.log2(sun / (sun + sky)), color=_even((math.exp(0.0495 * path), 1.0, math.exp(-0.15 * path))))
     return Rig(illuminance=sun + sky, meter=Angle(elevation=math.pi / 2.0), color_strength=1.0, lights=(lamp,), ambient=AmbientLight(color=_even(SKY_COLOR), stops=math.log2(sky / (sun + sky))))
@@ -183,4 +187,4 @@ RIGS: Final[Mapping[str, Rig | Matched]] = MappingProxyType(_named("imaging_stud
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RIGS", "Matched", "daylight"]
+__all__ = ["CLEAR_HAZE", "RIGS", "Matched", "daylight"]

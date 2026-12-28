@@ -11,7 +11,7 @@ import pytest
 
 from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Area, Card, Emitter, Light, LightRole, Point
 from rasm.lighting_design.rigs.placement import Fixture, LUMENS_PER_WATT, PlacedLight, PlacedRig, Rig
-from rasm.lighting_design.rigs.presets import daylight, Matched, RIGS
+from rasm.lighting_design.rigs.presets import CLEAR_HAZE, daylight, Matched, RIGS
 from rasm.rasters.analysis.lighting import Lighting, LightingReading, PaletteEntry
 from rasm.rasters.color.processors import luma
 from rasm.records.faults import Reason
@@ -105,15 +105,24 @@ def test_rig_turns_as_one_and_mirrors_its_first_lamp_into_a_view() -> None:
 # --- [DAYLIGHT]
 
 
+def _outdoors(degrees: float, config: PyOpenColorIO.Config, haze: float = CLEAR_HAZE) -> tuple[float, float]:
+    placed = settled(daylight(math.radians(degrees), haze=haze).place(1.0, config))
+    assert placed.background is not None
+    return LUMENS_PER_WATT * math.sin(math.radians(degrees)) * placed.lights[0].irradiance, LUMENS_PER_WATT * math.pi * placed.background.strength
+
+
 @pytest.mark.parametrize("degrees, sun, sky", [(5.0, 1_280.0, 5_380.0), (60.0, 86_700.0, 15_200.0)])
 def test_sun_and_sky_bring_level_ground_the_lux_of_a_clear_day(degrees: float, sun: float, sky: float, ocio_config: PyOpenColorIO.Config) -> None:
-    """IES states `127.5 exp(-0.21 m) sin h` klx for the sun and `0.8 + 15.5 sqrt(sin h)` for the sky, to which haze alone adds."""
-    height = math.sin(math.radians(degrees))
-    clear, hazed = (settled(daylight(math.radians(degrees), haze=haze).place(1.0, ocio_config)) for haze in (0.0, 1.0))
-    assert clear.background is not None
-    assert hazed.background is not None
-    assert [LUMENS_PER_WATT * height * placed.lights[0].irradiance for placed in (clear, hazed)] == pytest.approx([sun, sun], rel=0.01)
-    assert [LUMENS_PER_WATT * math.pi * background.strength for background in (clear.background, hazed.background)] == pytest.approx([sky, 2.0 * sky], rel=0.01)
+    """IES states `127.5 exp(-0.21 m) sin h` klx for the sun and `0.8 + 15.5 sqrt(sin h)` for the sky."""
+    assert _outdoors(degrees, ocio_config) == pytest.approx((sun, sky), rel=0.01)
+
+
+@pytest.mark.parametrize("haze, shift, dimmed", [(0.05, -0.4, 0.09), (0.15, 0.6, -0.17), (0.27, 1.4, -0.5), (0.45, 2.2, -0.95)])
+def test_haze_moves_light_from_the_sun_to_the_sky_as_photometers_read_it(haze: float, shift: float, dimmed: float, ocio_config: PyOpenColorIO.Config) -> None:
+    """Under a sun at 34 degrees, skies from clear to a hazy city gain on the sun by these stops, and the sun dims by these."""
+    (clear_sun, clear_sky), (sun, sky) = _outdoors(34.0, ocio_config), _outdoors(34.0, ocio_config, haze)
+    assert (math.log2(sky / sun * clear_sun / clear_sky), math.log2(sun / clear_sun)) == pytest.approx((shift, dimmed), abs=0.06)
+    assert sun + sky < clear_sun + clear_sky or haze < CLEAR_HAZE
 
 
 def test_low_sun_is_warm_and_the_sky_blue_at_the_same_lux() -> None:
