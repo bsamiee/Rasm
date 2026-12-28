@@ -413,7 +413,7 @@ file sealed class ObjectSnapshotStore(Seq<ObjectSnapshot> initial) {
             => Calls.Each(Entries, (entry, index) => entry.Restore(open, index)).Map(static _ => unit);
     }
 
-    private void Capture(RhinoReplaceObjectEventArgs args) {
+    private void Capture(ObjectReplacement args) {
         if (args.OldRhinoObject is not { } old || !ObjectSnapshot.IsLocal(old)) return;
         lock (_gate)
             if (_state.Disposed || _state.Entries.ContainsKey(old.Id)) return;

@@ -36,10 +36,8 @@ public closed record ObjectEvent {
     public sealed record DecalChanged(RhinoObject Owner, Option<uint> Crc, Option<uint> Previous) : ObjectEvent;
 
     private static readonly HostEvent<ObjectEvent> s_replaced = new(nameof(Replaced), static deliver => DocumentEvents.Paired(
-        DocumentEvents.ObjectReplacing.WithHeadless().Choose(static args =>
-            from deleted in Optional(args.OldRhinoObject)
-            from added in Optional(args.NewRhinoObject)
-            select (Key: (args.DocumentSerialNumber, added.RuntimeSerialNumber), Value: new Replaced(args.DocumentSerialNumber, ObjectRevision.Of(deleted), ObjectRevision.Of(added)))),
+        DocumentEvents.ObjectReplacing.WithHeadless().Choose(static change => Some((
+            Key: (change.DocumentSerialNumber, change.Added.RuntimeSerialNumber), Value: new Replaced(change.DocumentSerialNumber, change.Deleted, change.Added)))),
         (DocumentEvents.ObjectAdded.WithHeadless() + DocumentEvents.ObjectUndeleted.WithHeadless())
             .Choose(static change => change.Document.Map(serial => (serial, change.Revision.RuntimeSerialNumber))),
         static replaced => Some(replaced.DocumentSerial), nameof(Replaced)).Subscribe(deliver));

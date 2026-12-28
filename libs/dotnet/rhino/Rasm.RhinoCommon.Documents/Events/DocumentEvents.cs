@@ -23,15 +23,6 @@ public sealed record TransformedObjects(
     }
 }
 
-public sealed record ObjectTableChange(Option<uint> Document, ObjectRevision Revision, RhinoObject? TheObject) {
-    public Guid ObjectId => Revision.Id;
-
-    internal static ObjectTableChange Of(RhinoObjectEventArgs args) {
-        RhinoObject? found = args.TheObject;
-        return new(Conversions.Serial(found?.Document), new ObjectRevision(args.ObjectId, found?.RuntimeSerialNumber ?? 0u), found);
-    }
-}
-
 public sealed record ContentTableChange(RenderContentKind Kind, RhinoDoc.RenderContentTableEventArgs Change);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -158,9 +149,10 @@ public static class DocumentEvents {
 
     public static WatchedEvent<ObjectTableChange> ObjectPurged { get; } = Objects(static (watcher, h) => watcher.PurgeRhinoObject += h, static (watcher, h) => watcher.PurgeRhinoObject -= h);
 
-    public static WatchedEvent<RhinoReplaceObjectEventArgs> ObjectReplacing { get; } = Watched(
-        static watcher => HostEvent.Of<RhinoReplaceObjectEventArgs>(h => watcher.ReplaceRhinoObject += h, h => watcher.ReplaceRhinoObject -= h),
-        static args => Conversions.Present(args.DocumentSerialNumber));
+    public static WatchedEvent<ObjectReplacement> ObjectReplacing { get; } = Watched(
+        static watcher => HostEvent.Of(h => watcher.ReplaceRhinoObject += h, h => watcher.ReplaceRhinoObject -= h,
+            ObjectReplacement.Delivered(static args => new ObjectReplacement(args)), nameof(ObjectReplacing)),
+        static change => Conversions.Present(change.DocumentSerialNumber));
 
     public static WatchedEvent<ObjectEvent.Replaced> ObjectReplaced { get; } = ObjectEvent.Events.Of<ObjectEvent.Replaced>();
 
@@ -185,8 +177,10 @@ public static class DocumentEvents {
             static moved => moved.Document, nameof(ObjectsTransformed))
         .Documented(static moved => moved.Document);
 
-    public static DocumentEvent<RhinoModifyObjectAttributesEventArgs> AttributesChanged { get; } = Raised<RhinoModifyObjectAttributesEventArgs>(
-        static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h, static args => Conversions.Present(args.DocumentSerialNumber));
+    public static DocumentEvent<AttributesChange> AttributesChanged { get; } =
+        HostEvent.Of(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h,
+                AttributesChange.Delivered(static args => new AttributesChange(args)), nameof(AttributesChanged))
+            .Documented(static change => Conversions.Present(change.DocumentSerialNumber));
 
     public static WatchedEvent<ObjectEvent.SelectionChanged> SelectionChanged { get; } = ObjectEvent.Events.Of<ObjectEvent.SelectionChanged>();
 

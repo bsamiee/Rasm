@@ -8,17 +8,23 @@ namespace Rasm.RhinoCommon.Documents.Tests.Events;
 
 public sealed class DocumentEventsTests {
     [Fact]
-    public async Task AnObjectReportedByAnEventStaysReadableAfterItIsPurged()
+    public async Task ReportedObjectsKeepTheirIdentityAfterTheyArePurged()
         => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            (from reported in IO.lift(static () => Atom(Seq<ObjectTableChange>()))
-             from added in DocumentEvents.ObjectAdded.In(doc).Subscribe(change => ignore(reported.Swap(held => held.Add(change))))
+            (from added in IO.lift(static () => Atom(Seq<ObjectTableChange>()))
+             from replaced in IO.lift(static () => Atom(Seq<ObjectReplacement>()))
+             from additions in DocumentEvents.ObjectAdded.WithHeadless().Subscribe(change => ignore(added.Swap(held => held.Add(change))))
+             from replacements in DocumentEvents.ObjectReplacing.WithHeadless().Subscribe(change => ignore(replaced.Swap(held => held.Add(change))))
              from point in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-             let serial = doc.Objects.FindId(point).RuntimeSerialNumber
-             from purged in Calls.Accepted(() => doc.Objects.Purge(serial))
+             let first = doc.Objects.FindId(point).RuntimeSerialNumber
+             from moved in Calls.Accepted(() => doc.Objects.Replace(point, new Point3d(1, 0, 0)))
+             let second = doc.Objects.FindId(point).RuntimeSerialNumber
+             from purged in Calls.Accepted(() => doc.Objects.Purge(second) && doc.Objects.Purge(first))
              from observed in IO.lift(() => {
-                 ObjectTableChange change = Assert.Single(reported.Value);
-                 Assert.Equal((Some(doc.RuntimeSerialNumber), new ObjectRevision(point, serial)), (change.Document, change.Revision));
-                 Assert.Null(change.TheObject?.Geometry);
+                 Assert.Contains(new ObjectRevision(point, first), added.Value.Map(static change => change.Revision));
+                 ObjectReplacement change = Assert.Single(replaced.Value);
+                 Assert.Equal((doc.RuntimeSerialNumber, first, second), (change.DocumentSerialNumber, change.Deleted.RuntimeSerialNumber, change.Added.RuntimeSerialNumber));
+                 Assert.Null(change.OldRhinoObject);
+                 Assert.Null(change.NewRhinoObject);
              })
              select unit).Bracket()));
 

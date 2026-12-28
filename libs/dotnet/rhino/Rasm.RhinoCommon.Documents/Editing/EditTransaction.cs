@@ -162,7 +162,7 @@ public sealed class EditTransaction {
 
     private static IO<Unit> Watch(RhinoDoc doc, DocumentWrites writes)
         => (DocumentEvents.ObjectReplacing.In(doc).Choose(static args =>
-                    Some((args.ObjectId, Left: Some(args.NewRhinoObject.RuntimeSerialNumber), Prior: Optional(args.OldRhinoObject), Attributes: Option<ObjectAttributes>.None)))
+                    Some((args.ObjectId, Left: Some(args.Added.RuntimeSerialNumber), Prior: Optional(args.OldRhinoObject), Attributes: Option<ObjectAttributes>.None)))
                 + DocumentEvents.ObjectDeleted.In(doc).Choose(static args =>
                     Some((args.ObjectId, Left: Some(0u), Prior: Optional(args.TheObject), Attributes: Option<ObjectAttributes>.None)))
                 + DocumentEvents.ObjectAdded.In(doc).Choose(Appeared) + DocumentEvents.ObjectUndeleted.In(doc).Choose(Appeared)
