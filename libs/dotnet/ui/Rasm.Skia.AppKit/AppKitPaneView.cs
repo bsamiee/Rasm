@@ -187,17 +187,20 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
     private PlacedControls<NativeSlot> Slots()
         => new(
             (key, at, node) => IO.lift(() => _held.ToFin(Fault.Of(SkiaReason.Missing, key))).Bind(held => held.Host.Native(key, node)
-                .Transferring(made => IO.lift(() => {
+                .Transferring(made => IO.lift(NativeSlot () => {
                     NSView clip = new() { ClipsToBounds = true };
                     clip.AddSubview(made.View);
                     AddSubview(clip);
-                    NativeSlot slot = new(clip, made.View, Seq(IO.lift(clip.RemoveFromSuperview), IO.lift(made.View.RemoveFromSuperview), made.Removed, IO.lift(clip.Dispose)).RunEvery()
-                        .Catch((Error error) => IO.lift(Unit () => HostFaults.Recorded(nameof(NativeSlot.Removed), error, held.Host.Faulted))).As());
+                    NativeSlot slot = new(clip, made.View, Removal(clip, made, held.Host));
                     _ = Slotted(slot, at);
                     return slot;
                 }), static made => made.Removed)),
             static (slot, at) => IO.lift(() => Slotted(slot, at)),
             static slot => slot.Removed);
+
+    private static IO<Unit> Removal(NSView clip, (NSView View, IO<Unit> Removed) made, AppKitPaneHost host)
+        => Seq(IO.lift(clip.RemoveFromSuperview), IO.lift(made.View.RemoveFromSuperview), made.Removed, IO.lift(clip.Dispose)).RunEvery()
+            .Catch(error => IO.lift(() => HostFaults.Recorded(nameof(NativeSlot.Removed), error, host.Faulted))).As();
 
     private static Unit Slotted(NativeSlot slot, (SKRect Frame, SKRect Clip) at) {
         slot.Clip.Hidden = at.Clip.IsEmpty;
