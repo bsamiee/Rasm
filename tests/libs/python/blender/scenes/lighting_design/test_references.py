@@ -9,7 +9,6 @@ import msgspec
 import numpy
 import pytest
 
-from rasm.lighting_design.errors import LightingReason
 from rasm.lighting_design.references.photographs import lighting_of
 from rasm.lighting_design.references.presets import DISTRIBUTIONS, read_setup, ReferenceDistribution, REFERENCES, write_setup
 from rasm.lighting_design.references.setups import Blinds, Dapples, Gel, Highlight, ReferenceLighting, Rim
@@ -146,6 +145,16 @@ def test_uniform_base_and_zero_sharpness_glow_return_contiguous_float32_rgb(imag
     numpy.testing.assert_allclose(plane, numpy.broadcast_to(rgb, plane.shape), atol=1e-6)
 
 
+def test_reference_plane_samples_rectangular_pixel_centers_in_normalized_coordinates() -> None:
+    """Both extents contribute to the gradient through their own pixel centers."""
+    recipe = ReferenceLighting(tint=WHITE, gradient=(1.0, 2.0))
+    plane = settled(recipe.plane(4, height=2))
+    expected = numpy.array(((1.625, 1.875, 2.125, 2.375), (0.625, 0.875, 1.125, 1.375)), dtype=numpy.float32)
+    numpy.testing.assert_array_equal(plane, numpy.repeat(expected[..., None], 3, axis=-1))
+    samples = settled(recipe.sample(numpy.array([0.25, 0.625]), numpy.array([0.0, 1.0])))
+    numpy.testing.assert_array_equal(samples, numpy.array([[0.25] * 3, [2.625] * 3], dtype=numpy.float32))
+
+
 def test_centered_gaussian_highlight_is_radially_symmetric_and_matches_analytic_profile() -> None:
     """A centered highlight is invariant under both axis flips and matches level + intensity * exp(-4 * sharpness * r^2)."""
     image = ReferenceLighting(tint=WHITE, level=0.0, highlights=(Highlight(center=(0.0, 0.0), sharpness=2.0, intensity=1.5, gel=Gel(color=(1.0, 0.5, 0.25))),))
@@ -214,8 +223,8 @@ def test_rim_and_vignette_follow_radial_reach_boundaries() -> None:
     ],
 )
 def test_plane_floating_point_overflow_returns_overflow_fault(image: ReferenceLighting) -> None:
-    """Floating-point overflow during plane synthesis returns a `LightingReason.OVERFLOW` fault rather than raising or returning inf."""
-    assert len(refused(image.plane(8), LightingReason.OVERFLOW)) == 1
+    """Floating-point overflow during plane synthesis returns a fault rather than raising or returning inf."""
+    assert len(refused(image.plane(8), Reason.OUTSIDE)) == 1
 
 
 @pytest.mark.parametrize("name, entry", list(REFERENCES.items()))

@@ -12,7 +12,7 @@ from rasm.materials.forming.processes import Amount, Layer, Length, number, Proc
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.nodes.expressions.conditions import switch
 from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, positive, vector_math
-from rasm.nodes.geometry.attributes import POSITION, store_named_attribute
+from rasm.nodes.geometry.attributes import POSITION
 from rasm.nodes.groups.functions import node_group
 from rasm.nodes.interfaces.sockets import Fixed
 
@@ -242,7 +242,7 @@ def trace_distances(
         )
         return switch(nearest.at("Is Valid", bpy.types.NodeSocketBool), farthest, math("MINIMUM", farthest, nearest * meters_per_unit))
 
-    return store_named_attribute(geometry, attribute, combine_xyz(*map(distance, (primary, secondary, tertiary))))
+    return Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, geometry, None, attribute, combine_xyz(*map(distance, (primary, secondary, tertiary))))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

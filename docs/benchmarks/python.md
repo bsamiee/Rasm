@@ -82,7 +82,7 @@ Each row names the production change that turns its cases red and the metric tha
 - `bench_records_traversal` `test_reachable`: `reachable` testing visits against a sequence in place of a set, quadratic on the lattice (`wall_ns`)
 - `bench_fonts_builds`: `built` importing the original or compiling features more than once per build (`wall_ns`, `peak_bytes`)
 - `bench_fonts_checks`: check measuring outlines or pieces per glyph pair in place of once per glyph (`wall_ns`)
-- `bench_fonts_compiled`: warm `CompiledFont` building its HarfBuzz font, shape plan, or outline cache again (`wall_ns`, `alloc_count`)
+- `bench_fonts_opentype`: warm `OpenTypeFont` building its HarfBuzz font, shape plan, or outline cache again (`wall_ns`, `alloc_count`)
 - `bench_fonts_outlines`: `union`, `groups`, `offset` or `gap` running a boolean per glyph pair, or a restroke fit restarting per mark (`wall_ns`, `instructions`)
 - `bench_fonts_steps`: step or metrics pass shaping a line again in place of reading the cache (`wall_ns`, `instructions`)
 - `bench_cli_application` `test_version`: `--version` loading telemetry, results, or arrays at start, which also fails the case (`wall_ns`, `resident_peak_bytes`)

@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json.Serialization.Metadata;
 using CsCheck;
 using Nerdbank.MessagePack;
@@ -68,6 +69,15 @@ public sealed class CodecTests {
     public void MalformedJsonPatchesCannotBeSilentlyAppliedAsClearOrNoChange(string patch) {
         StoreCodec<Option<Option<int>>> codec = StoreCodec.Json<Option<Option<int>>>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
         _ = Expect.FailedReason(codec.Decode(new EncodedBytes(CodecKind.Json, System.Text.Encoding.UTF8.GetBytes(patch))), StorageReason.Unreadable);
+    }
+
+    [Fact]
+    public void AComplexNumberIsStoredAsItsTwoPartsAndRefusedWithoutBoth() {
+        StoreCodec<Complex> codec = StoreCodec.Json<Complex>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
+        EncodedBytes stored = codec.Encode(new Complex(-0.5, 2d)).ThrowIfFail();
+        Assert.Equal("[-0.5,2]", System.Text.Encoding.UTF8.GetString(stored.Bytes.Span));
+        Assert.Equal(new Complex(-0.5, 2d), codec.Decode(stored).ThrowIfFail());
+        _ = Expect.FailedReason(codec.Decode(new EncodedBytes(CodecKind.Json, "[1]"u8.ToArray())), StorageReason.Unreadable);
     }
 
     [Fact]

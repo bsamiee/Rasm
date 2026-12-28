@@ -164,7 +164,7 @@ def skipped_paths(struct: BpyStruct, incoming: tuple[Snapshot, ...] = ()) -> fro
                     pass
 
     live = frozenset(paths(struct, ""))
-    passed = {prefix for snapshot in incoming for path in (*snapshot.tree.nodes, *snapshot.values) for prefix in prefixes(path)}
+    passed = {prefix for snapshot in incoming for path in snapshot.values for prefix in prefixes(path)}
     return live.union(path for path in passed - live for member in Descriptor.resolve(type(struct), path, bpy.types.Property).to_option().to_list() if member.prop.is_skip_preset)
 
 

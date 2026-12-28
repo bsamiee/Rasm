@@ -14,6 +14,7 @@ using Rasm.Materials.Metal;
 using Rasm.Metal;
 using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage.Digests;
 using Rhino;
 
@@ -24,6 +25,14 @@ namespace Rasm.RhinoCommon.Render.Materials;
 public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
     private const long HeldTexels = 1L << 24;
     private static readonly MaterialExr s_kept = new() { Compression = ExrCompression.Uncompressed };
+
+    // --- [DESIGNS]
+
+    public Seq<string> Shaders(MaterialDesign design)
+        => design.Library.ToOption().Bind(static library => Optional(library as MetalMaterials)).Map(static library => library.ShaderLibraries).IfNone([]);
+
+    public IO<MaterialDesign> Open(string text, Seq<string> shaders, Option<string> origin)
+        => MetalMaterials.Default.Bind(standard => Scopes.Transfer(MetalMaterials.Open(standard.Device, shaderLibraries: shaders), library => IO.lift(() => library.Design(text, origin))));
 
     // --- [MAPS]
 

@@ -24,11 +24,10 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import path_from_id
 from rasm.datablocks.rna.values import storable_floats, Value
 from rasm.datablocks.rna.writes import write
-from rasm.datablocks.snapshots.records import Snapshot
 from rasm.lighting_design.rigs.emitters import AngularSize
-from rasm.lighting_design.solar import Site, Study, SunPaths, SunPosition
+from rasm.lighting_design.solar import Study, SunPaths, SunPosition
 from rasm.lights.emitters import effective_worlds, Lobe
-from rasm.lights.worlds.backdrops import angular_sky, SUN_SIZE
+from rasm.lights.environment import angular_sky, SUN_SIZE
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import NonNegative, Positive
@@ -45,6 +44,8 @@ SKY_BAND: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, 
 SKY_BAND_MESH: Final[Ownership[bpy.types.Mesh]] = Ownership(kind=bpy.types.Mesh, key="sun_sky_band", persistence=Persistence.USED)
 ANALEMMAS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="sun_analemmas", persistence=Persistence.USED)
 ANALEMMA_CURVE: Final[Ownership[bpy.types.Curve]] = Ownership(kind=bpy.types.Curve, key="sun_analemmas", persistence=Persistence.USED)
+SUN_OBJECTS: Final = (SUN, SKY_BAND, ANALEMMAS)
+SUN_DATA: Final = (SUN_LIGHT, SKY_BAND_MESH, ANALEMMA_CURVE)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -71,8 +72,6 @@ class SolarStudy(Study, frozen=True, kw_only=True):
     `irradiance` is watts per square meter on a surface facing the sun, `angle` its diameter, and `distance` the meters from the world's middle to the lamp and its paths.
     """
 
-    site: Site = Site()
-    refraction: bool = True
     irradiance: NonNegative = 139.3
     angle: AngularSize = SUN_SIZE.default
     color: Rgb = (1.0, 1.0, 1.0)
@@ -101,15 +100,13 @@ def channels(follower: SunFollower, /, *, all_models: bool = False) -> tuple[tup
     """Returns what a sun keys on a follower, by paths in its node tree."""
     match follower.node, path_from_id(follower.node).to_optional():
         case bpy.types.ShaderNodeTexSky(sky_type=model), str(path):
-
-            def component(position: SunPosition, *, axis: int) -> NDArray[numpy.float64]:
-                return position.vectors[:, axis]
-
             angles: tuple[tuple[str, Callable[[SunPosition], NDArray[numpy.float64]]], ...] = (
                 (f"{path}.sun_elevation", lambda position: position.elevation),
                 (f"{path}.sun_rotation", lambda position: -position.rotation),
             )
-            directions: tuple[tuple[str, Callable[[SunPosition], NDArray[numpy.float64]]], ...] = tuple((f"{path}.sun_direction[{axis}]", partial(component, axis=axis)) for axis in range(3))
+            directions: tuple[tuple[str, Callable[[SunPosition], NDArray[numpy.float64]]], ...] = tuple(
+                (f"{path}.sun_direction[{axis}]", lambda position, axis=axis: position.vectors[:, axis]) for axis in range(3)
+            )
             return (*angles, *directions) if all_models else (angles if angular_sky(model) else directions)
         case bpy.types.ShaderNodeTexEnvironment(), str(path):
             return ((f"{path}.texture_mapping.rotation[2]", lambda position: position.rotation - follower.heading),)
@@ -120,7 +117,9 @@ def channels(follower: SunFollower, /, *, all_models: bool = False) -> tuple[tup
 # --- [PLACEMENT]
 
 
-def place_sun(scene: bpy.types.Scene, study: SolarStudy, /, *, namespace: str, followers: Iterable[SunFollower] = (), scope: ExitStack | None = None) -> Outcome[bpy.types.Object]:
+def place_sun(
+    scene: bpy.types.Scene, study: SolarStudy, /, *, namespace: str, followers: Iterable[SunFollower] = (), draw_paths: bool = True, scope: ExitStack | None = None
+) -> Outcome[bpy.types.Object]:
     """Places the sun of a scene with its paths, or changes the one the namespace already placed.
 
     Args:
@@ -128,19 +127,12 @@ def place_sun(scene: bpy.types.Scene, study: SolarStudy, /, *, namespace: str, f
         study: Where, when and how strong the sun is.
         namespace: Name the sun's data-blocks are stored under.
         followers: Skies and images that turn with the sun. A sky that lights the scene and shows a sun disc takes the lamp's place.
+        draw_paths: Whether the paths are brought to the study too. They stay as they are drawn when not.
         scope: Removes what this call added when it closes.
 
     Returns:
         Lamp, facing the world's middle from the sun's side.
     """
-    with ExitStack() as rollback:
-        return commit(
-            move_sun(scene, study, namespace=namespace, followers=followers, scope=rollback).bind(lambda sun: place_paths(scene, study, namespace, scope=rollback).map(lambda _: sun)), rollback, scope
-        )
-
-
-def move_sun(scene: bpy.types.Scene, study: SolarStudy, /, *, namespace: str, followers: Iterable[SunFollower] = (), scope: ExitStack | None = None) -> Outcome[bpy.types.Object]:
-    """Keys the lamp of a scene's sun and what follows it, and leaves the paths as they are drawn."""
     name, held = f"{scene.name} Sun", tuple(followers)
     frames = range(scene.frame_start, scene.frame_start + study.frames)
     now = min(max(scene.frame_current - scene.frame_start, 0), study.frames - 1)
@@ -162,7 +154,7 @@ def move_sun(scene: bpy.types.Scene, study: SolarStudy, /, *, namespace: str, fo
         )
         return (
             write(sun, {"rotation_mode": "XYZ"})
-            .bind(lambda _: Snapshot.of(bpy.types.SunLight, {"angle": diameter, "color": study.color}).apply(light).outcome)
+            .bind(lambda _: write(light, {"angle": diameter, "color": study.color}))
             .bind(lambda _: curves.animate((owner, Animation(path=path, source=Keyframes(frames=frames, values=samples))) for owner, path, samples in values))
             .bind(lambda _: accumulated(write(owner, {path: float(samples[now])}) for owner, path, samples in values))
             .bind(lambda _: write(scene, {"frame_end": frames[-1]} if study.step else {}))
@@ -171,17 +163,18 @@ def move_sun(scene: bpy.types.Scene, study: SolarStudy, /, *, namespace: str, fo
 
     with ExitStack() as rollback:
         lamp = acquire_object((SUN, SUN_LIGHT), name, partial(bpy.data.lights.new, name, "SUN"), scene.collection, namespace, source=scene, scope=rollback)
-        return commit(combined(study.positions(study.site, refraction=study.refraction), lamp).bind(lambda position, pair: key(position, *pair)), rollback, scope)
+        placed = combined(study.positions(), lamp).bind(lambda position, pair: key(position, *pair))
+        return commit(placed.bind(lambda sun: place_paths(scene, study, namespace, scope=rollback).map(lambda _: sun)) if draw_paths else placed, rollback, scope)
 
 
 def remove_sun(scene: bpy.types.Scene, /, *, namespace: str, followers: Iterable[SunFollower] = ()) -> Outcome[int]:
     """Removes the sun of a scene with its paths and the keys of its followers, and returns the count of data-blocks that went."""
-    parts = tuple(item for row in (SUN, SKY_BAND, ANALEMMAS) for item, _ in row.blocks(namespace, source=scene))
+    parts = tuple(item for row in SUN_OBJECTS for item, _ in row.blocks(namespace, source=scene))
     return clear_solar_keys(item.node for item in followers).bind(lambda _: remove_parts(parts, namespace))
 
 
 def remove_parts(parts: tuple[bpy.types.Object, ...], namespace: str, /) -> Outcome[int]:
-    return remove_ids(parts).bind(lambda count: accumulated(row.remove(namespace, unused=True) for row in (SUN_LIGHT, SKY_BAND_MESH, ANALEMMA_CURVE)).map(lambda purged: count + sum(purged)))
+    return remove_ids(parts).bind(lambda count: accumulated(row.remove(namespace, unused=True) for row in SUN_DATA).map(lambda purged: count + sum(purged)))
 
 
 # --- [PATHS]
@@ -195,7 +188,7 @@ def place_paths(scene: bpy.types.Scene, study: SolarStudy, namespace: str, /, *,
 
     def place[D: bpy.types.ID](rows: tuple[Ownership[bpy.types.Object], Ownership[D]], name: str, data: Callable[[], D], draw: Callable[[D], Outcome[None]]) -> Outcome[None]:
         return acquire_object(rows, name, data, scene.collection, namespace, source=scene, scope=scope).bind(
-            lambda pair: draw(pair[1]).bind(lambda _: Snapshot.of(bpy.types.Object, CAMERA_ALONE).apply(pair[0]).outcome)
+            lambda pair: draw(pair[1]).bind(lambda _: write(pair[0], CAMERA_ALONE)).map(lambda _: None)
         )
 
     def draw_band(mesh: bpy.types.Mesh) -> Outcome[None]:
@@ -215,34 +208,18 @@ def place_paths(scene: bpy.types.Scene, study: SolarStudy, namespace: str, /, *,
 
 
 def write_splines(curve: bpy.types.Curve, bevel: float, loops: tuple[tuple[NDArray[numpy.float32], bool], ...], /) -> Outcome[None]:
+    """Gives a curve a poly spline for each loop, keeping those it has where every one has as many points."""
     splines = curve.splines
-    current = tuple(splines)
-    reusable = len(current) == len(loops) and all(spline.type == "POLY" and len(spline.points) == len(points) for spline, (points, _) in zip(current, loops, strict=True))
-    scratch = numpy.empty(max((points.size for points, _ in loops), default=0), numpy.float32) if reusable else None
-    coordinate = SPLINE_POINT.identifier
-
-    def reconciled(indexed: tuple[int, tuple[NDArray[numpy.float32], bool]]) -> None:
-        index, (points, cyclic) = indexed
-        values = points.ravel()
-        if scratch is None:
-            spline = splines.new("POLY")
-            spline.points.add(len(points) - 1)
-            live = None
-        else:
-            spline = current[index]
-            live = scratch[: values.size]
-            spline.points.foreach_get(coordinate, live)
-        if live is None or not numpy.array_equal(live.view(numpy.uint32), values.view(numpy.uint32)):
-            spline.points.foreach_set(coordinate, values)
-        if spline.use_cyclic_u != cyclic:
-            spline.use_cyclic_u = cyclic
-
-    if not reusable:
+    if [(spline.type, len(spline.points)) for spline in splines] != [("POLY", len(points)) for points, _ in loops]:
         splines.clear()
-    seq.iter(reconciled)(enumerate(loops))
-    return Snapshot.of(bpy.types.Curve, {"dimensions": "3D", "bevel_depth": bevel}).apply(curve).outcome
+        seq.iter(lambda loop: splines.new("POLY").points.add(len(loop[0]) - 1))(loops)
+    for spline, (points, cyclic) in zip(splines, loops, strict=True):
+        spline.points.foreach_set(SPLINE_POINT.identifier, points.ravel())
+        spline.use_cyclic_u = cyclic
+    curve.update_tag()
+    return write(curve, {"dimensions": "3D", "bevel_depth": bevel}).map(lambda _: None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SolarStudy", "SunFollower", "SunPathStyle", "move_sun", "place_sun", "remove_sun"]
+__all__ = ["SolarStudy", "SunFollower", "SunPathStyle", "place_sun", "remove_sun"]

@@ -120,10 +120,11 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Preset(msgspec.Struct, frozen=True, kw_only=True):
-    """A named setting of a record, by path in the record, those at 0 left out."""
+    """A named setting of a record, by path in the record, those at 0 left out. `follows` holds the numbers a field answers, each with its field."""
 
     name: str
     values: Mapping[str, tuple[float, ...]] = msgspec.field(default_factory=dict)
+    follows: Mapping[str, Mapping[str, object]] = msgspec.field(default_factory=dict)
 
 
 class Description(msgspec.Struct, frozen=True, kw_only=True, dict=True):

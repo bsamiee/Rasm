@@ -73,11 +73,6 @@ def scalar_value(value: object, /) -> Scalar:
             raise TypeError(other)
 
 
-def is_limit(owner: RnaOwner, prop: bpy.types.Property, /) -> bool:
-    """Whether a property bounds a sibling's value, as the limits of a node group input do its default."""
-    return isinstance(owner, bpy.types.NodeTreeInterfaceSocket) and prop.identifier in LIMITS
-
-
 def float_bounds(owner: RnaOwner, prop: bpy.types.FloatProperty, /) -> tuple[float, float]:
     """Uses socket storage limits for standard inputs and declared bounds for group inputs."""
     match owner, prop.identifier:
@@ -129,4 +124,4 @@ def parse_length(scene: bpy.types.Scene, source: str) -> Outcome[float]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DTYPES", "Scalar", "Value", "custom_read", "float_bounds", "is_stored", "length_scale", "parse_length", "storable_floats", "storable_text"]
+__all__ = ["DTYPES", "Scalar", "Value", "is_stored", "length_scale", "parse_length", "storable_floats", "storable_text"]

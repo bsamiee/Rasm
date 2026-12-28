@@ -17,8 +17,9 @@ from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.records.transactions import remove_on_exit, unwrap
-from rasm.render.capture.files import exr_format, save_render
+from rasm.render.capture.files import save_render
 from rasm.render.capture.frames import picture_hash
+from rasm.render.formats import OutputFormat
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -93,7 +94,7 @@ def slot_picture(scene: bpy.types.Scene, address: int, /) -> Outcome[ContentHash
     """Hashes the finished picture in a slot, as `CompletedRender.picture` states it."""
     settings = scene.render.image_settings
     try:
-        with selected(scene, address) as shown, TemporaryDirectory(dir=bpy.app.tempdir) as folder, exr_format(layered=scene.render.use_multiview).held(settings) as formatted:
+        with selected(scene, address) as shown, TemporaryDirectory(dir=bpy.app.tempdir) as folder, OutputFormat.lossless(layered=scene.render.use_multiview).held(settings) as formatted:
             return shown.bind(lambda _: formatted).bind(lambda _: save_render(scene, Path(folder, "picture.exr"))).bind(Multilayer.read).bind(picture_hash)
     except OSError as error:
         return Error(Fault.of(Reason.UNWRITABLE, bpy.app.tempdir, error))
@@ -106,4 +107,4 @@ def holds_picture(scene: bpy.types.Scene, slot: bpy.types.RenderSlot, picture: C
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["active_slot", "holds_picture", "shown_slot"]
+__all__ = ["active_slot", "holds_picture", "private_slot", "shown_slot"]

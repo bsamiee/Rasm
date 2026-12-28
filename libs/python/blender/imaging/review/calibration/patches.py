@@ -1,6 +1,5 @@
 """Color chart placement, sampling, and Image Editor overlays."""
 
-from enum import StrEnum
 from functools import partial
 from typing import Annotated, ClassVar, Final, Self
 
@@ -35,6 +34,7 @@ from rasm.rasters.frames import Homography, Quad
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.render.previews.fingerprints import REVISIONS
 from rasm.render.previews.queue import PreviewQueue
+from rasm.review.errors import ReviewReason
 from rasm.review.history import HISTORY
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -42,16 +42,6 @@ from rasm.review.history import HISTORY
 PATCHES: Final[Resource[LRUCache[tuple[int, int, int, float, str, DisplayView, ChartPlacement], tuple[Geometry, Geometry]]]] = bounded_cache(64)
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Need(StrEnum):
-    """Chart requirement, each value the report template of its fault over the subject lacking it."""
-
-    PLACED = "Requires {subject} chart corners bounding a convex quad in view"
-    SAMPLED = "Requires every {subject} patch sampled"
-    CHOSEN = "Requires {subject} image with sampled chart"
-    MATCHED = "Requires target on source chart {subject}"
-    LIT = "Requires lit neutral patch in {subject} and target"
 
 
 class PlacedChart(msgspec.Struct, frozen=True, kw_only=True):
@@ -114,7 +104,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
 
     def record(self, addon: Addon, image: bpy.types.Image) -> Outcome[PlacedChart]:
         """Returns an image's chart, sampled fault naming an image holding none."""
-        return self.charts.bound(addon).bind(lambda chart: self.kept(chart, image)).bind(lambda found: found.to_result_with(lambda: Fault.of(Need.SAMPLED, image.name)))
+        return self.charts.bound(addon).bind(lambda chart: self.kept(chart, image)).bind(lambda found: found.to_result_with(lambda: Fault.of(ReviewReason.SAMPLED, image.name)))
 
     def sampled(self, addon: Addon, _owner: object, image: bpy.types.Image) -> bool:
         """Returns whether an image holds a chart with every patch sampled, the poll of an image pointer choosing sampled charts."""

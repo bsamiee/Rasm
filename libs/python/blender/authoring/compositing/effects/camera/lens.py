@@ -16,6 +16,7 @@ import PyOpenColorIO
 from rasm.addons.operators.files import SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
@@ -235,7 +236,7 @@ class Shaped(msgspec.Struct, frozen=True, kw_only=True):
     rotation: Annotated[Input[float], msgspec.Meta(description="Turn about the center", extra={"unit": "rad"})] = 0.0
     roundness: Annotated[Input[Unit], msgspec.Meta(description="Corner radius of a box over its shorter half side")] = 0.0
     feather: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the fade over greater frame side")] = 0.2
-    color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear color outside")] = (0.0, 0.0, 0.0, 1.0)
+    color: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear color outside")] = (0.0, 0.0, 0.0, 1.0)
 
 
 class Vignette(CompositorRecord, frozen=True, kw_only=True):

@@ -20,6 +20,7 @@ from rasm.addons.settings.preferences import Preference
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.records.faults import Outcome
 from rasm.render.capture.results import RENDERS
+from rasm.render.execution.render import private_scenes
 from rasm.render.previews.fingerprints import REVISIONS
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -206,7 +207,7 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
         """Subscribes to changes in the native render and file lifecycle."""
 
         def on_scene(scene: bpy.types.Scene, *_updates: object) -> Outcome[None]:
-            if scene.session_uid not in RENDERS[addon].private:
+            if scene.session_uid not in private_scenes():
                 self.invalidate(addon, scene=scene)
             return Ok(None)
 

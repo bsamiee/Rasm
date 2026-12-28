@@ -28,7 +28,10 @@ public sealed record Deband(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Some(context.Replacement(new Finishing.Debanding(
-            input, (float)double.Min(Radius.Pixels(context.Canvas), int.Max(context.Extent.Width, context.Extent.Height)), Threshold, Dither)));
+            input, (float)double.Min(Radius.Pixels(context.Canvas), int.Max(context.Extent.Width, context.Extent.Height)), Threshold, Dither) {
+            Stored = context.Depth.Bind(static depth => depth.Levels).Map(static levels => 1f / levels.MaxCode).IfNone(1f / byte.MaxValue),
+            Curve = context.Signal is Transfer.Linear ? context.Display.Encoding.Transfer : new Transfer.Linear(), Working = context.Working,
+        }));
 }
 
 public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Amount = 1f) : IEffect<Defringe> {
@@ -133,7 +136,15 @@ public sealed record NoiseRemoval(
 }
 
 public closed record Finishing : ProceduralField {
-    public sealed record Debanding(Picture Picture, float Radius, float Threshold, float Dither) : Finishing;
+    public sealed record Debanding(Picture Picture, float Radius, float Threshold, float Dither) : Finishing {
+        [Description("One step of the code the picture is stored in, as a share of its whole range")]
+        public float Stored { get; init; } = 1f / byte.MaxValue;
+
+        [Description("Curve from the light of the picture to that code, linear for a picture that holds codes already")]
+        public Transfer Curve { get; init; } = new Transfer.Linear();
+        public Gamut Working { get; init; } = Gamut.StandardRgb;
+    }
+
     public sealed record Antialiasing(Picture Picture, Option<Picture> Protection, Vector3 Luminance, bool Encoded, float Threshold, int Search) : Finishing;
     public sealed record EncodeGain(Picture Standard, Picture Alternate, GainMap Map, Gamut Gamut) : Finishing;
     public sealed record DecodeGain(Picture Standard, Picture Gain, GainMap Map, float Weight) : Finishing;

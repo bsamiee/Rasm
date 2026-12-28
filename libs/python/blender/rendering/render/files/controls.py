@@ -6,7 +6,7 @@ import functools
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option
 from expression.collections import Block
 import msgspec
 import numpy
@@ -40,7 +40,7 @@ from rasm.records.names import label
 from rasm.render.files.nodes import render_layer
 from rasm.render.files.passes import FileSocket, FileSplit, PASS_FILES, PassFiles, reconcile_passes, sources, VectorSpace
 from rasm.render.paths.templates import OutputPath, Outputs, ScenePaths
-from rasm.render.view_layers.passes import CryptomatteKind, Derived, EMISSION, ENVIRONMENT, Family, LightSlot, lobe_group, named_entities, OCCLUSION, PassFlags, Recolor, Recoloring
+from rasm.render.view_layers.passes import CryptomatteKind, Derived, Family, LightSlot, lobe_group, named_entities, PassFlags, Recolor, Recoloring
 from rasm.render.view_layers.selection import colors, layer_listing, LAYER_TAG, LayerTag, rendered_layers, Role
 from rasm.render_jobs.outputs import Output
 
@@ -68,12 +68,7 @@ class PassFile(bpy.types.PropertyGroup):
     """File choice of the source the row names."""
 
     use_output: Annotated[bool, bpy.props.BoolProperty(name="File", description="Write the pass, skipped when off", default=True)]
-    output: Annotated[
-        str,
-        bpy.props.EnumProperty(
-            name="Output", description="Output class file holding pass", items=enum_items((member.name, label(member.name.lower()), "") for member in Output if member is not Output.PREVIEW)
-        ),
-    ]
+    output: Annotated[str, bpy.props.EnumProperty(name="Output", description="Output class file holding pass", items=enum_items(member for member in Output if member is not Output.PREVIEW))]
 
 
 class Routing(bpy.types.PropertyGroup):
@@ -164,19 +159,19 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
         """Returns pass presets over layer flags and routing, applied to every used layer."""
         flags = PassFlags.of()
         families = flags.families
-        selection = Some(tuple(flag for _, flag in flags.every))
+        selection = tuple(flag for _, flag in flags.every)
         eevee = frozenset().union(
             *(slots[LightSlot.DIRECT] | slots[LightSlot.COLOR] for family, slots in families.items() if family is not Family.VOLUME),
             families[Family.VOLUME][LightSlot.DIRECT] & frozenset(flag for owner, flag in flags.every if owner is bpy.types.ViewLayerEEVEE),
         )
-        common = frozenset({EMISSION, ENVIRONMENT})
+        common = frozenset({flags.emission, flags.environment})
         shadows = frozenset(flag for _, flag in flags.every if flag.prop.identifier in {"use_pass_transparent", "use_pass_shadow"})
         recipes = (
             ("Light Ray Rebuild", common | flags.lobes, (), (Derived.DIRECT_LIGHT, Derived.INDIRECT_LIGHT)),
             ("Material Rebuild", common | flags.lobes, tuple(Family), ()),
             ("Multipass Breakdown", common | flags.lobes, (), ()),
             ("EEVEE Material Rebuild", common | eevee, tuple(Family), ()),
-            ("EEVEE Multipass", common | eevee | shadows | {OCCLUSION}, (), ()),
+            ("EEVEE Multipass", common | eevee | shadows | {flags.occlusion}, (), ()),
         )
 
         def stock(enabled: frozenset[Descriptor], totals: tuple[Family, ...], derived: tuple[Derived, ...]) -> PassPreset:
@@ -189,7 +184,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
             return combined(Snapshot.capture(layer, selection), Snapshot.capture(self.routing.struct(layer))).map(lambda layer_flags, routing: PassPreset(flags=layer_flags, routing=routing))
 
         def same(current: PassPreset, value: PassPreset) -> bool:
-            return not current.flags.tree.updates_from(value.flags.tree) and not current.routing.tree.updates_from(value.routing.tree)
+            return all(held.values.get(path, setting) == setting for held, wanted in ((current.flags, value.flags), (current.routing, value.routing)) for path, setting in wanted.values.items())
 
         def applied(_addon: Addon, value: PassPreset, layer: bpy.types.ViewLayer) -> Outcome[object]:
             return combined(value.flags.apply(layer).outcome, value.routing.apply(self.routing.struct(layer)).outcome).outcome
@@ -292,9 +287,7 @@ def unlisted(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[FileSock
                 (node for node in KeyedTree.of(tree, addon.manifest.id).nodes.values() if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene and node.layer == layer.name), None
             )
             return (
-                lobe_group()
-                .bind(lambda lobe: sources(scene, layer, render_layer(scene, layer.name), source, routing.chosen(layer), lobe, PassFlags.of()))
-                .map(lambda found: tuple(socket for socket in found if socket.name not in taken))
+                sources(scene, layer, render_layer(scene, layer.name), source, routing.chosen(layer), PassFlags.of()).map(lambda found: tuple(socket for socket in found if socket.name not in taken))
                 if source is not None
                 else Ok(())
             )

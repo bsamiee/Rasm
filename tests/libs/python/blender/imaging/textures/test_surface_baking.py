@@ -119,7 +119,7 @@ def test_designs_share_an_image_they_both_show(library: MaterialLibrary, tmp_pat
     picture = numpy.random.default_rng(3).random((32, 32, 1), numpy.float32)
     varying = Varying({"stage": "field_picture", "picture": picture}, ((0.0, 0.2), (1.0, 0.6)))
     stages = {name: {"formed": [{"stage": "material_texture", "base": "photograph", "name": name, "roughness": varying}]} for name in ("panel", "door")}
-    paths = {name: settled(Design.read(library, stage).bind(lambda design, name=name: design.written(tmp_path / f"{name}.json"))) for name, stage in stages.items()}
+    paths = {name: settled(Design.read(library, stage).bind(lambda design, name=name: design.write(tmp_path / f"{name}.json"))) for name, stage in stages.items()}
     panel, door = (settled(Design.read(library, path).bind(Design.program)) for path in paths.values())
     assert len(tuple((tmp_path / "textures").iterdir())) == 1
     assert panel.pictures[0] is door.pictures[0]

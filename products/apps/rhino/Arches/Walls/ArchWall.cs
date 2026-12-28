@@ -64,6 +64,8 @@ internal sealed record CutWall(WallCuts Cuts, GeometryBase Whole) {
         Transformed = Some<Func<CutWall, Transform, Fin<CutWall>>>(static (wall, motion) => wall.Moved(motion)),
     };
 
+    public static DictionaryCodec<Seq<Placed<MasonryOpening>>> Openings { get; } = DictionaryCodec.Placed<MasonryOpening>(nameof(MasonryOpening), version: 1);
+
     public Transform Motion { get; private init; } = Transform.Identity;
 
     public static Option<CutWall> Of(RhinoObject wall)

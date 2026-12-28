@@ -22,7 +22,7 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.progress import run_steps
 from rasm.records.transactions import unwrap
-from rasm.textures.geometry import MeshAtlas, MeshBody, MeshPlacement, MeshScene, MeshShape, Openness, Space
+from rasm.textures.geometry import EVERY, MeshAtlas, MeshBody, MeshPlacement, MeshScene, MeshShape, Openness, Space
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import Window
 from rasm.textures.materials.programs import Atlas
@@ -42,7 +42,7 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
     - `corner`: UV under the lower left corner
     - `pitch`: Meters a texel spans on the median of the covered area
     - `positions`: Points in the chosen frame in meters, coverage in the fourth lane. It is below 0 where a texel past the border of a chart shows the surface go on
-    - `charts`: Chart numbers from 1, 0 where nothing lies
+    - `charts`: Number of the chart each texel lies on or past the border of, as the mesh states it, 0 where nothing lies
     - `slots`: Material slot of each texel counted from 1, 0 where nothing lies
     - `mesh`: Principal curvatures in 1/m and scene openness where a reach was supplied
     - `attributes`: What is painted on the mesh by name, each plane formed when it is first asked for. Colors are in linear Rec.709 with their alpha, and it is 0 where nothing lies
@@ -201,6 +201,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     _mesh: _Unwrapped
     _paint: _Paint
     _shape: MeshShape
+    _pairs: NDArray[numpy.uint32]
     _scene: MeshScene
     _sheltered: tuple[Openness, ContentHash] | None
     _identities: dict[int, ContentHash] = msgspec.field(default_factory=dict)
@@ -268,7 +269,11 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 _paint=_Paint.of(receiver, mesh, rows, groups),
                 _sheltered=None if reach is None else (Openness(reach=reach, error=error), _surroundings(((body, placed), *around))),
             )
-            return _scene(((body, placed), *around)).map(lambda held: made(_shape=held[0], _scene=held[1]))
+
+            def joined(shape: MeshShape, scene: MeshScene, /) -> Outcome[Self]:
+                return shape.edges().map(lambda held: made(_shape=shape, _scene=scene, _pairs=held[0]["faces"][held[0]["faces"][:, 1] != EVERY]))
+
+            return _scene(((body, placed), *around)).bind(lambda held: joined(*held))
 
         return bpy_call(receiver, measured).bind(identity)
 
@@ -307,7 +312,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             yield (window.top + window.height) / rows
 
         def described(atlas: MeshAtlas, /) -> Outcome[SurfaceDomain]:
-            if not charts.any():
+            if not (positions[..., 3] > 0.0).any():
                 return Error(Fault.of(Reason.ABSENT, self.receiver, member=f"faces on UDIM tile {tile}"))
             for plane in (charts, slots, positions, *(() if mesh is None else (mesh,))):
                 plane.setflags(write=False)
@@ -378,9 +383,12 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return self._identities[tile]
 
     def _there(self, tile: int, /) -> NDArray[numpy.bool_]:
-        """Finds the triangles that reach into a tile."""
+        """Finds the triangles that reach into a tile, and those beside them, which it shows past the borders of its charts."""
         local = self._mesh.coordinates - numpy.asarray(_corner(tile), numpy.float32)
-        return (local.min(axis=1) < 1.0).all(axis=1) & (local.max(axis=1) > 0.0).all(axis=1)
+        there = (local.min(axis=1) < 1.0).all(axis=1) & (local.max(axis=1) > 0.0).all(axis=1)
+        beside = numpy.zeros_like(there)
+        beside[self._pairs[there[self._pairs].any(axis=1)]] = True
+        return there | beside
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

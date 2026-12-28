@@ -205,7 +205,7 @@ def _highlights(light: Plane, power: Plane, moment: Plane, /) -> tuple[tuple[Pla
     most = taken.max(axis=-1, keepdims=True)
     single = (broad[0] - core[0] < 0.02) | (most < 1.0 / 256.0) | (taken.min(axis=-1, keepdims=True) > 255.0 / 256.0)
     parted = tuple(tuple(numpy.where(single, whole, part) for whole, part in zip(one, group, strict=True)) for group in (core, broad))
-    return parted[0], parted[1], numpy.where(single, 0.0, _beside(taken / numpy.maximum(most, _TINY), most))
+    return parted[0], parted[1], numpy.where(single, numpy.array((1.0, 1.0, 1.0, 0.0), numpy.float32), _beside(taken / numpy.maximum(most, _TINY), most))
 
 
 def _beside(color: Plane, weight: Plane, /) -> Plane:

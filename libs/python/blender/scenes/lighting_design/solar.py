@@ -1,4 +1,4 @@
-"""NREL sun positions, solar days, sun paths, and studies."""
+"""Where the sun stands over a site by NREL's algorithm: its positions, days, paths and studies."""
 
 import calendar
 import datetime
@@ -14,8 +14,7 @@ import numpy
 from numpy.typing import NDArray
 from pvlib import spa
 
-from rasm.lighting_design.errors import LightingReason
-from rasm.records.faults import Fault, Outcome
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Bearing, Count, Finite, Inclination
 from rasm.records.structs import ArrayRecord
 
@@ -67,7 +66,10 @@ class SunPosition(ArrayRecord, frozen=True, kw_only=True, eq=False):
     @classmethod
     def of(cls, site: Site, declination: NDArray[numpy.float64], hour: NDArray[numpy.float64]) -> Self:
         """Returns pole-safe positions, azimuth unwrapped along time axis."""
-        east, north, up = _horizontal(site.latitude, declination, hour)
+        sine, meridian = numpy.sin(declination), numpy.cos(declination) * numpy.cos(hour)
+        east = -numpy.cos(declination) * numpy.sin(hour)
+        north = math.cos(site.latitude) * sine - math.sin(site.latitude) * meridian
+        up = math.sin(site.latitude) * sine + math.cos(site.latitude) * meridian
         azimuth = numpy.arctan2(east, north)
         return cls(azimuth=_unwrapped(azimuth), elevation=numpy.arctan2(up, numpy.hypot(east, north)), north=site.north)
 
@@ -150,7 +152,7 @@ class SolarDay(msgspec.Struct, frozen=True, kw_only=True):
             elevation = SunPosition.at(site, transit[index : index + 1]).elevation.item()
             return cls(noon=noon, light=Polar.DAY if elevation > math.radians(-0.8333) else Polar.NIGHT)
 
-        return solved().map_error(partial(Fault.of, LightingReason.OVERFLOW, date, member="datetime range"))
+        return solved().map_error(partial(Fault.of, Reason.OUTSIDE, date, member="a day of the calendar"))
 
 
 class SunPaths(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -174,10 +176,7 @@ class SunPaths(ArrayRecord, frozen=True, kw_only=True, eq=False):
         rows = numpy.linspace(low, high, math.ceil((high - low) / spacing) + 1)[:, None]
         half_day = numpy.arccos(numpy.clip(-math.tan(site.latitude) * numpy.tan(rows), -1.0, 1.0))
         phases = numpy.linspace(-1.0, 1.0, max(1, math.ceil(math.tau / spacing)) + 1)
-        cosine, sine = math.cos(site.north), math.sin(site.north)
-        heading = numpy.array(((cosine, sine, 0.0), (-sine, cosine, 0.0), (0.0, 0.0, 1.0)))
-        analemmas, sky_band = (numpy.stack(_horizontal(site.latitude, delta, angle), axis=-1) @ heading for delta, angle in ((declination, hour), (rows, half_day * phases)))
-        return cls(analemmas=analemmas, sky_band=sky_band)
+        return cls(analemmas=SunPosition.of(site, declination, hour).vectors, sky_band=SunPosition.of(site, rows, half_day * phases).vectors)
 
     @property
     def faces(self) -> NDArray[numpy.int64]:
@@ -201,14 +200,17 @@ class SunPaths(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
 
 class Study(msgspec.Struct, frozen=True, kw_only=True):
-    """Moments from a naive local start, by whole days on the clock or by any other time that passes, one moment unless more are asked for."""
+    """Moments at a site from a naive local start, by whole days on its clock or by any other time that passes, one moment unless more are asked for. `refraction` shows the sun where the air bends it to."""
 
+    site: Site = Site()
     start: Annotated[datetime.datetime, msgspec.Meta(tz=False)]
     step: datetime.timedelta = datetime.timedelta()
     frames: Count = 1
+    refraction: bool = True
 
-    def moments(self, zone: zoneinfo.ZoneInfo) -> Outcome[tuple[datetime.datetime, ...]]:
-        """Returns study moments on the zone clock, `OVERFLOW` fault past its calendar."""
+    def moments(self) -> Outcome[tuple[datetime.datetime, ...]]:
+        """Returns the moments on the site's clock, with a fault past its calendar."""
+        zone = self.site.clock
         first = self.start.replace(tzinfo=zone)
 
         @catch(exception=OverflowError)
@@ -216,17 +218,16 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
             origin = first.astimezone(datetime.UTC) if self.step % _DAY else first
             return tuple((origin + frame * self.step).astimezone(zone) for frame in range(self.frames))
 
-        return stepped().map_error(partial(Fault.of, LightingReason.OVERFLOW, f"{first} + {self.frames} x {self.step}", member="datetime range"))
+        return stepped().map_error(partial(Fault.of, Reason.OUTSIDE, f"{first} + {self.frames} x {self.step}", member="moments of the calendar"))
 
-    def positions(self, site: Site, /, *, refraction: bool) -> Outcome[SunPosition]:
-        """Returns the sun position at each study moment on the site clock, apparent with `refraction`."""
+    def positions(self) -> Outcome[SunPosition]:
+        """Returns where the sun stands at each moment."""
 
         def positioned(moments: tuple[datetime.datetime, ...]) -> SunPosition:
-            seconds = numpy.fromiter(map(datetime.datetime.timestamp, moments), dtype=numpy.float64, count=len(moments))
-            position = SunPosition.at(site, seconds)
-            return position.apparent() if refraction else position
+            position = SunPosition.at(self.site, numpy.asarray([moment.timestamp() for moment in moments], dtype=numpy.float64))
+            return position.apparent() if self.refraction else position
 
-        return self.moments(site.clock).map(positioned)
+        return self.moments().map(positioned)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -234,13 +235,6 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
 
 def _unwrapped(azimuth: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
     return numpy.asarray(numpy.unwrap(numpy.atleast_1d(azimuth), axis=-1), dtype=numpy.float64).reshape(azimuth.shape)
-
-
-def _horizontal(latitude: float, declination: NDArray[numpy.float64], hour: NDArray[numpy.float64], /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64]]:
-    sine, cosine = numpy.sin(declination), numpy.cos(declination)
-    latitude_sine, latitude_cosine = math.sin(latitude), math.cos(latitude)
-    meridian = cosine * numpy.cos(hour)
-    return -cosine * numpy.sin(hour), latitude_cosine * sine - latitude_sine * meridian, latitude_sine * sine + latitude_cosine * meridian
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

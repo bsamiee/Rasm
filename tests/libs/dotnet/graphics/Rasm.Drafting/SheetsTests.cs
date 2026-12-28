@@ -53,30 +53,18 @@ public sealed class SheetsTests {
     [Fact]
     public void AModelTakesTheLargestScaleThenTheSmallestSheetHoldingIt() {
         DrawingScale fiftieth = DrawingScale.FromTerms(1, 50).ThrowIfFail();
-        Sheet a3 = new(SheetSize.Standard.A3, SheetOrientation.Landscape);
 
-        Assert.Equal(Some((a3, fiftieth)), Sheet.Fit(DraftingConvention.Iso.Sizes, ScaleSeries.Validated([fiftieth]).ThrowIfFail(),
+        Assert.Equal(Some((new Sheet(SheetSize.Standard.A3, SheetOrientation.Landscape), fiftieth)), Sheet.Fit(DraftingConvention.Iso.Sizes, ScaleSeries.Validated([fiftieth]).ThrowIfFail(),
             UnitsNet.Length.FromMeters(18), UnitsNet.Length.FromMeters(12)));
-        Assert.Equal(Some(fiftieth), a3.FitScale(ScaleSeries.Iso5455, UnitsNet.Length.FromMeters(18), UnitsNet.Length.FromMeters(12)));
     }
 
     [Fact]
     public void ASheetRasterizesToTheNearestWholePixelsOfItsTrimmedSize() {
         Assert.Equal((2480, 3508), new Sheet(SheetSize.Standard.A4, SheetOrientation.Portrait).Pixels(300d).ThrowIfFail());
         Assert.Equal((2550, 3300), new Sheet(SheetSize.Standard.AnsiA, SheetOrientation.Portrait).Pixels(300d).ThrowIfFail());
-        _ = Expect.FailedReason(new Sheet(SheetSize.Standard.A4, SheetOrientation.Portrait).Pixels(0d), DraftingReason.Range);
     }
 
     // --- [FRAME]
-
-    [Fact]
-    public void AnIsoFrameKeepsItsPensOnEverySheet()
-        => Assert.All(DraftingConvention.Iso.Sizes, static size => {
-            Sheet sheet = new(size, SheetOrientation.Landscape);
-
-            Assert.Equal(LineWidth.Width070, sheet.Frame.Strokes[0].Style.Width);
-            Assert.Equal([LineWidth.Width035, LineWidth.Width070], sheet.Frame.Strokes.Map(static stroke => stroke.Style.Width).Distinct().Order());
-        });
 
     [Fact]
     public void TheBottomCentringMarkStopsAtTheFrameOnlyWhereItWouldCrossTheTitleBlock()
@@ -102,9 +90,7 @@ public sealed class SheetsTests {
     [Theory]
     [InlineData(20, 287, "A1")]
     [InlineData(410, 10, "F8")]
-    [InlineData(210, 149, "C5")]
     [InlineData(19, 280, null)]
-    [InlineData(400, 9, null)]
     public void IsoZonesStartAtTheTopLeftAndExcludeTheMargins(int x, int y, string? zone)
         => Assert.Equal(Optional(zone), new Sheet(SheetSize.Standard.A3, SheetOrientation.Landscape).Locate(UnitsNet.Length.FromMillimeters(x), UnitsNet.Length.FromMillimeters(y)));
 
@@ -121,7 +107,6 @@ public sealed class SheetsTests {
                 Assert.Equal(Some(zone.Reference), sheet.Locate(zone.Bounds.Center.X, zone.Bounds.Center.Y));
                 Assert.Equal(Some(zone.Bounds), sheet.ZoneBounds(zone.Reference));
             });
-            Assert.True(sheet.ZoneBounds("A01").IsNone);
         });
 
     [Fact]

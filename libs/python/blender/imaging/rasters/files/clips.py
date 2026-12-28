@@ -3,7 +3,9 @@
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from contextlib import ExitStack
 from fractions import Fraction
-from itertools import chain, islice, pairwise
+from functools import partial
+from itertools import chain, islice, pairwise, starmap
+import math
 import pathlib
 from typing import ClassVar, Self
 
@@ -16,11 +18,13 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.rasters.files.buffers import applied
+from rasm.rasters.color.colorimetry import srgb_eotf, srgb_oetf
+from rasm.rasters.files.buffers import applied, reduced
 from rasm.rasters.files.exif import Camera
-from rasm.rasters.files.images import cicp_to_srgb, CicpCode
+from rasm.rasters.files.images import cicp_to_srgb, CicpCode, read_display
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -35,7 +39,7 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
     and whether codes span the full range. `camera` is that of a recording.
     """
 
-    suffixes: ClassVar[frozenset[str]] = frozenset({".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".mxf", ".webm", ".wmv"})
+    suffixes: ClassVar[frozenset[str]] = frozenset({".avi", ".gif", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".mxf", ".webm", ".wmv"})
     path: pathlib.Path
     size: tuple[int, int]
     rate: float | None
@@ -109,6 +113,23 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
         return _decoded(self.path, answered)
 
 
+class Part(msgspec.Struct, frozen=True, kw_only=True):
+    """What to show of a still, or of the numbered `picture` of a clip: a `region` by its left, top, width and height in upright pixels, the columns and rows it is averaged down to, and the light it is shown with for each of its own."""
+
+    path: pathlib.Path
+    picture: int = 0
+    region: tuple[float, float, float, float]
+    size: tuple[int, int]
+    gain: float = 1.0
+
+    def cut(self, codes: NDArray[numpy.uint8], corner: tuple[int, int] = (0, 0), /) -> Outcome[NDArray[numpy.uint8]]:
+        """Cuts it out of its picture, or out of a window of it with a `corner` at the top left."""
+        left, top, width, height = self.region
+        held = reduced(codes, (left - corner[0], top - corner[1], width, height), self.size)
+        levels = numpy.rint(255.0 * srgb_oetf(numpy.clip(self.gain * srgb_eotf(numpy.arange(256) / 255.0), 0.0, 1.0))).astype(numpy.uint8)
+        return held if self.gain == 1.0 else held.map(lambda shown: levels[shown])
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [WRITING]
@@ -152,6 +173,38 @@ def write_clips(paths: Sequence[pathlib.Path], size: tuple[int, int], rate: floa
 
 
 # --- [READING]
+
+
+def read_parts[T](parts: Iterable[Part], use: Callable[[int, NDArray[numpy.uint8]], Outcome[T]], /, *, clip: Callable[[pathlib.Path], Outcome[Clip]] = Clip.read) -> Outcome[tuple[T, ...]]:
+    """Hands over parts of stills and clips with their numbers, as eight-bit RGB codes for an sRGB display, holding one picture at a time and decoding each clip once.
+
+    Args:
+        parts: What to show, in any order.
+        use: Takes the number of a part and its codes.
+        clip: Reads the times of a clip, for a caller that keeps them.
+
+    Returns:
+        What came of each part in the order they were given, or the first fault.
+    """
+
+    def still(path: pathlib.Path, at: int, part: Part, /) -> Outcome[tuple[int, T]]:
+        left, top, width, height = part.region
+        x, y = math.floor(left), math.floor(top)
+        window = x, y, math.ceil(left + width - 1e-6) - x, math.ceil(top + height - 1e-6) - y
+        return read_display(path, window=window).bind(lambda codes: part.cut(codes, (x, y))).bind(partial(use, at)).map(lambda made: (at, made))
+
+    def seen(path: pathlib.Path, group: tuple[tuple[int, Part], ...], /) -> Outcome[tuple[tuple[int, T], ...]]:
+        if path.suffix.lower() not in Clip.suffixes:
+            return completed(still(path, at, part) for at, part in group)
+        numbered = grouped((part.picture, (at, part)) for at, part in group)
+
+        def each(number: int, codes: NDArray[numpy.uint8], /) -> Outcome[tuple[tuple[int, T], ...]]:
+            return completed(part.cut(codes).bind(partial(use, at)).map(lambda made, at=at: (at, made)) for at, part in numbered[number])
+
+        return clip(path).bind(lambda held: held.frames(sorted(numbered), each)).map(lambda rows: tuple(chain.from_iterable(rows)))
+
+    paths = grouped((part.path, (at, part)) for at, part in enumerate(parts))
+    return completed(starmap(seen, paths.items())).map(lambda groups: tuple(made for _, made in sorted(chain.from_iterable(groups), key=lambda row: row[0])))
 
 
 def _decoded[T](path: pathlib.Path, use: Callable[[], Outcome[T]], /) -> Outcome[T]:
@@ -213,4 +266,4 @@ def _displayed(frame: av.VideoFrame, pixel_shape: float, /) -> NDArray[numpy.uin
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Clip", "write_clips"]
+__all__ = ["Clip", "Part", "read_parts", "write_clips"]

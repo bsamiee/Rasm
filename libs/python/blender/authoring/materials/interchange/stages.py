@@ -5,13 +5,12 @@ from contextlib import ExitStack
 from contextvars import ContextVar
 from functools import cache, partial
 from importlib import import_module
-from itertools import count
 from typing import Final, Literal, override, Protocol
 
 import bpy
 from expression import Error, Ok
 from expression.collections import seq
-from MaterialX.PyMaterialXCore import createDocument, Document, Input, InterfaceElement, Node, NodeDef, NodeGraph, PortElement, SURFACE_SHADER_TYPE_STRING
+from MaterialX.PyMaterialXCore import createDocument, Document, Input, Node, NodeDef, NodeGraph, PortElement, SURFACE_SHADER_TYPE_STRING
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -19,14 +18,14 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.materials import install_material, material_document, material_plan, MaterialPlan, THICKNESS
-from rasm.materials.interchange.meshes import bound_meshes, BoundMeshes, mesh_charts
+from rasm.materials.interchange.meshes import bound_meshes, CANDELA, mesh_charts
 from rasm.materials.interchange.preview import author_preview
 from rasm.materials.interchange.trees import live_tree, LiveTree
 from rasm.materials.interchange.values import Frame, interchange_space, materialx_space, Scene
+from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.nodes.settings.images import FileImage
 from rasm.nodes.trees.editing import tree_of
-from rasm.records.faults import Fault, Faults, Outcome, Reason
-from rasm.records.iterables import reachable
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import data_library, read_document
 from rasm.textures.materialx.networks import Network, Operand
@@ -57,21 +56,11 @@ _TEXTURES: Final[ContextVar[Callable[[str], tuple[str, bool]]]] = ContextVar("ma
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class ExportContext(Protocol):
-    """What Blender gives a hook while it writes a stage, the images during one material and the rest after all of them."""
+class HookContext(Protocol):
+    """What Blender gives a hook, images while it writes or reads one material and the rest after all of them."""
 
     def export_texture(self, image: bpy.types.Image, /) -> str:
         """Writes an image beside the stage, returning its asset path."""
-
-    def get_stage(self) -> object:
-        """Returns the stage."""
-
-    def get_prim_map(self) -> Mapping[object, list[bpy.types.ID]]:
-        """Returns the data-blocks behind each prim path."""
-
-
-class ImportContext(Protocol):
-    """What Blender gives a hook while it reads a stage, the images during one material and the rest after all of them."""
 
     def import_texture(self, asset_path: str, /) -> tuple[str, bool]:
         """Copies an image out of its package, returning its new path and whether Blender packs it."""
@@ -80,7 +69,7 @@ class ImportContext(Protocol):
         """Returns the stage."""
 
     def get_prim_map(self) -> Mapping[object, list[bpy.types.ID]]:
-        """Returns the data-blocks Blender created by prim path."""
+        """Returns the data-blocks behind each prim path."""
 
 
 class PackagedImage(FileImage, frozen=True, kw_only=True):
@@ -102,7 +91,7 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
     meters = length_scale(scene.unit_settings)
     held: dict[object, tuple[LiveTree, Mapping[bpy.types.Image, str], str]] = {}
 
-    def on_material_export(context: ExportContext, material: bpy.types.Material, target: object, /) -> bool:
+    def on_material_export(context: HookContext, material: bpy.types.Material, target: object, /) -> bool:
         path = shade.Material.GetPath(target)
 
         def read(tree: bpy.types.ShaderNodeTree, /) -> None:
@@ -117,18 +106,20 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
                 report(str(path), Error(faults))
                 return False
 
-    def on_export(context: ExportContext, /) -> bool:
+    def on_export(context: HookContext, /) -> bool:
         stage = context.get_stage()
         meshes = bound_meshes(stage, context.get_prim_map(), renamed_uv=bool(settings["rename_uvmaps"]))
 
         def written(path: object, live: LiveTree, images: Mapping[bpy.types.Image, str], method: str, /) -> tuple[Fault, ...]:
             losses: list[Fault] = []
             worn, prim = meshes(path), usd.Stage.GetPrimAtPath(stage, path)
+            if (size := worn.world_scale()) is None and ("Displacement" in live.terminals or any(isinstance(node, bpy.types.ShaderNodeBump) for node in live.nodes.values())):
+                losses.extend(Fault.of(TextureReason.APPROXIMATED, prim.GetName(), "The objects that wear it differ in scale", member="the depth of its relief"))
             frame = Frame(
                 meters_per_unit=meters,
                 scene_meters=float(geom.GetStageMetersPerUnit(stage)),
                 white_luminance=1.0,
-                world_scale=_size(live, worn, prim.GetName(), losses.extend),
+                world_scale=size or 1.0,
                 charts=worn.names,
                 primary=worn.primary,
                 densities=worn.densities,
@@ -137,11 +128,11 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
                 tangents=worn.tangent_frame,
             )
             document = material_document(prim.GetName(), live, frame, losses.extend, method=method)
+            clear_material(prim)
             if settings["generate_preview_surface"]:
                 losses.extend(author_preview(prim, document, worn))
             if settings["generate_materialx_network"]:
                 author_document(prim, document)
-            prune_material(shade.Material(prim))
             kept = tuple(dict.fromkeys(losses))
             prim.SetCustomDataByKey(
                 _LOSSES,
@@ -156,30 +147,28 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
     return _hook("materialx_export", "MaterialX Export", on_material_export=on_material_export, on_export=on_export)
 
 
-def _size(live: LiveTree, worn: BoundMeshes, name: str, lost: Callable[[Faults], None], /) -> float:
-    """Size of the meshes in the world, one where they differ, which only relief notices."""
-    try:
-        return worn.world_scale()
-    except MaterialXError:
-        if "Displacement" in live.terminals or any(isinstance(node, bpy.types.ShaderNodeBump) for node in live.nodes.values()):
-            lost(Fault.of(TextureReason.APPROXIMATED, name, "The objects that wear it differ in scale", member="the depth of its relief"))
-        return 1.0
-
-
 def _hook(name: str, label: str, /, **members: Callable[..., bool]) -> type[bpy.types.USDHook]:
     return type(name, (bpy.types.USDHook,), {"bl_idname": name, "bl_label": label, **{member: staticmethod(function) for member, function in members.items()}})
 
 
+def clear_material(prim: object, /) -> None:
+    """Removes the networks another writer gave a material."""
+    seq.iter(prim.RemoveProperty)([output.GetFullName() for output in shade.Material(prim).GetOutputs()])
+    seq.iter(usd.Prim.GetStage(prim).RemovePrim)([child.GetPath() for child in prim.GetAllChildren()])
+
+
 def author_document(prim: object, document: Document, /) -> None:
-    """Authors the nodes of a document under a material prim in place of its MaterialX network, a definition of its own as a node graph."""
-    stage, material = usd.Prim.GetStage(prim), shade.Material(prim)
-    replaced = tuple(output.GetAttr().GetPath() for output in material.GetOutputs() if output.GetBaseName() and output.GetFullName().startswith(f"outputs:{_CONTEXT}:"))
-    seq.iter(prim.RemoveProperty)(path.name for path in replaced)
-    names = (path for index in count() for path in (usd.Prim.GetPath(prim).AppendChild(f"MaterialX_{index}" if index else "MaterialX"),))
-    folder = next(path for path in names if not stage.GetPrimAtPath(path))
+    """Authors the nodes of a document under a material prim, a definition of its own as a node graph."""
+    stage, material, folder = usd.Prim.GetStage(prim), shade.Material(prim), usd.Prim.GetPath(prim).AppendChild("MaterialX")
     usd.ColorSpaceAPI.Apply(prim).CreateColorSpaceNameAttr().Set(gf.ColorSpaceNames.LinearRec709)
     mtlx.MaterialXConfigAPI.Apply(prim).CreateConfigMtlxVersionAttr().Set(document.getVersionString())
     shade.NodeGraph.Define(stage, folder)
+
+    def wired(port: object, source: object, reading: PortElement, /) -> None:
+        name = reading.getOutputString() or "out"
+        kind = _TYPES.get(reading.getType(), sdf.ValueTypeNames.Token)
+        if not port.ConnectToSource(source.GetOutput(name) or source.CreateOutput(name, kind)):
+            raise MaterialXError(reading.getNamePath(), "refused shader connection")
 
     def nodes(graph: Document | NodeGraph, parent: object, interface: object | None, /) -> Callable[[str], object]:
         """Authors the nodes of one graph beneath a prim, each once."""
@@ -190,27 +179,19 @@ def author_document(prim: object, document: Document, /) -> None:
             definition = None if node is None else node.getNodeDef()
             if definition is None:
                 raise MaterialXError(name, "missing MaterialX node definition")
-            path, body = parent.AppendChild(name), definition.getImplementation() if definition.getAttribute("blender_node") else None
+            path, body = parent.AppendChild(name), definition.getImplementation() if definition.getDocument().getDataLibrary() is not None else None
             built = shade.NodeGraph.Define(stage, path) if isinstance(body, NodeGraph) else shade.Shader.Define(stage, path)
             for port in node.getInputs():
                 supplied(built.CreateInput(port.getName(), _TYPES.get(port.getType(), sdf.ValueTypeNames.Token)), port)
-            record = {name: held.getAttribute(name) for held in (definition, node) for name in held.getAttributeNames() if name.startswith("blender_")}
             if isinstance(body, NodeGraph):
-                record |= {f"socket_{port.getName()}": port.getAttribute("blender_socket") for port in definition.getActiveInputs()}
                 inside = nodes(body, path, built)
                 for output in body.getOutputs():
                     wired(built.CreateOutput(output.getName(), _TYPES[output.getType()]), inside(output.getNodeName()), output)
             else:
                 built.CreateIdAttr(definition.getName())
-            if record:
+            if record := {name: held.getAttribute(name) for held in (definition, node) for name in held.getAttributeNames() if name.startswith("blender_")}:
                 built.GetPrim().SetCustomDataByKey(_RECORD, record)
             return built
-
-        def wired(port: object, source: object, reading: PortElement, /) -> None:
-            name = reading.getOutputString() or "out"
-            kind = _TYPES.get(reading.getType(), sdf.ValueTypeNames.Token)
-            if not port.ConnectToSource(source.GetOutput(name) or source.CreateOutput(name, kind)):
-                raise MaterialXError(reading.getNamePath(), "refused shader connection")
 
         def supplied(port: object, reading: Input, /) -> None:
             if (name := reading.getInterfaceName()) and interface is not None:
@@ -224,40 +205,20 @@ def author_document(prim: object, document: Document, /) -> None:
                 port.GetAttr().SetColorSpace(space)
             if unit := reading.getUnit():
                 port.GetAttr().SetCustomDataByKey("unit", unit)
+            if reading.getName() == "emission_luminance":
+                port.GetAttr().SetCustomDataByKey(CANDELA, REFERENCE_WHITE)
 
         return authored
 
     authored = nodes(document, folder, None)
     for worn in document.getMaterialNodes():
         for port in worn.getInputs():
-            name, shader = port.getName().removesuffix("shader"), authored(port.getNodeName())
-            material.CreateOutput(f"{_CONTEXT}:{name}", sdf.ValueTypeNames.Token).ConnectToSource(shader.GetOutput("out") or shader.CreateOutput("out", sdf.ValueTypeNames.Token))
+            wired(material.CreateOutput(f"{_CONTEXT}:{port.getName().removesuffix('shader')}", sdf.ValueTypeNames.Token), authored(port.getNodeName()), port)
         if method := worn.getAttribute("blender_displacement_method"):
             prim.SetCustomDataByKey(_RECORD, {"blender_displacement_method": method})
     if (thickness := document.getOutput(THICKNESS)) is not None:
-        port = shade.NodeGraph(stage.GetPrimAtPath(folder)).CreateOutput(THICKNESS, sdf.ValueTypeNames.Float)
-        if name := thickness.getNodeName():
-            port.ConnectToSource(authored(name).CreateOutput("out", sdf.ValueTypeNames.Float))
-        else:
-            port.Set(thickness.getValue())
-        material.CreateOutput(f"{_RECORD}:{THICKNESS}", sdf.ValueTypeNames.Float).ConnectToSource(port)
-
-
-def prune_material(material: object, /) -> None:
-    """Removes the shaders no output of a material reaches."""
-    prim = shade.Material.GetPrim(material)
-    stage, path = prim.GetStage(), prim.GetPath()
-
-    def suppliers(attribute: object, /) -> tuple[object, ...]:
-        holder = usd.Attribute.GetPrim(attribute)
-        inputs = tuple(port.GetAttr() for port in shade.ConnectableAPI(holder).GetInputs()) if holder != prim else ()
-        return tuple(stage.GetAttributeAtPath(supplier) for port in (attribute, *inputs) for supplier in usd.Attribute.GetConnections(port) if supplier.HasPrefix(path))
-
-    outputs = tuple(port.GetAttr() for port in shade.Material.GetOutputs(material))
-    live = {parent for attribute in reachable(outputs, suppliers) for parent in usd.Attribute.GetPath(attribute).GetPrimPath().GetPrefixes()}
-    for child in reversed(tuple(usd.PrimRange(prim))):
-        if child.GetPath() not in live and (child.IsA(shade.Shader) or child.IsA(shade.NodeGraph)) and not child.GetChildren():
-            stage.RemovePrim(child.GetPath())
+        port = material.CreateOutput(f"{_RECORD}:{THICKNESS}", sdf.ValueTypeNames.Float)
+        wired(port, authored(name), thickness) if (name := thickness.getNodeName()) else port.Set(thickness.getValue())
 
 
 # --- [IMPORT]
@@ -280,21 +241,19 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
         prim = shade.Material.GetPrim(material)
 
         def read() -> Outcome[MaterialPlan]:
-            document, native = stage_document(material)
-            stage = prim.GetStage()
-            receiving = partial(
-                Scene, meters_per_unit=meters, scene_meters=(size := float(geom.GetStageMetersPerUnit(stage))), lengths=size if native else None, charts=charts(stage), white_luminance=1.0, load=loaded
-            )
+            (document, native, candela), stage = stage_document(material), prim.GetStage()
+            size = float(geom.GetStageMetersPerUnit(stage))
+            receiving = partial(Scene, meters_per_unit=meters, scene_meters=size, lengths=size if native else None, charts=charts(stage), white_luminance=REFERENCE_WHITE / candela, load=loaded)
             return material_plan(document, document.getMaterialNodes()[0], receiving)
 
         return bpy_call(prim.GetPath(), read).bind(lambda plan: plan)
 
     installed: dict[object, Outcome[tuple[Fault, ...]]] = {}
 
-    def poll(_context: ImportContext, material: object, /) -> bool:
+    def poll(_context: HookContext, material: object, /) -> bool:
         return planned(material).is_ok()
 
-    def install(context: ImportContext, material: bpy.types.Material, source: object, /) -> bool:
+    def install(context: HookContext, material: bpy.types.Material, source: object, /) -> bool:
         token = _TEXTURES.set(cache(context.import_texture))
         try:
             result = planned(source).bind(lambda plan: install_material(material, plan, addon.manifest.id).map(lambda _: (*told(source), *plan.losses)))
@@ -308,7 +267,7 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
         rows = msgspec.json.decode(shade.Material.GetPrim(source).GetCustomDataByKey(_LOSSES) or "[]", type=tuple[tuple[str, str, str, str], ...])
         return tuple(fault for name, subject, member, cause in rows if name in TextureReason.__members__ for fault in Fault.of(TextureReason[name], subject, cause, member=member))
 
-    def completed(context: ImportContext, /) -> bool:
+    def completed(context: HookContext, /) -> bool:
         stage = context.get_stage()
         created = {path for path, blocks in context.get_prim_map().items() if any(isinstance(block, bpy.types.Material) for block in blocks)}
 
@@ -324,11 +283,11 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
     return _hook(addon.name(bpy.types.USDHook, "materialx_import"), "MaterialX Import", material_import_poll=poll, on_material_import=install, on_import=completed)
 
 
-def stage_document(material: object, /) -> tuple[Document, bool]:
+def stage_document(material: object, /) -> tuple[Document, bool, float]:
     """Restates the MaterialX network of a composed material as a document, connections through plain node graphs made direct.
 
     Returns:
-        The document, and whether Blender's own exporter wrote it, which counts every length in scene units.
+        The document, whether Blender's own exporter wrote it, which counts every length in scene units, and the light in cd/m² its emission of 1 stands for, that of Blender where it states none.
 
     Raises:
         MaterialXError: The material has no such network, or one that varies in time or names a missing definition.
@@ -336,7 +295,7 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
     prim = shade.Material.GetPrim(material)
     document = createDocument()
     document.setDataLibrary(data_library())
-    native: list[bool] = []
+    native, candela = list[bool](), list[float]()
 
     def source(port: object, /) -> tuple[object, str] | object:
         """Follows an input or output to the shader or recorded graph that feeds it, or to the attribute that holds its value."""
@@ -358,7 +317,7 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
 
         @cache
         def placed(holder: object, /) -> Node:
-            definition = defined(document, holder)
+            definition = defined(holder)
             outputs = definition.getActiveOutputs()
             node = scope.addNode(definition.getNodeString(), scope.createValidChildName(holder.GetName()), outputs[0].getType() if len(outputs) == 1 else "multioutput")
             node.setNodeDefString(definition.getName())
@@ -366,10 +325,11 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
                 node.setAttribute(name, text)
             for port in definition.getActiveInputs():
                 if held := shade.ConnectableAPI(holder).GetInput(port.getName()):
-                    linked(network, node, port, held)
+                    linked(node, port, held)
+                    candela.extend(filter(None, (held.GetAttr().GetCustomDataByKey(CANDELA),)))
             return node
 
-        def linked(network: Network, node: InterfaceElement, port: Input, held: object, /) -> None:
+        def linked(node: Node, port: Input, held: object, /) -> None:
             infos, _ = held.GetConnectedSources()
             if interface is not None and infos and infos[0].source.GetPrim() == interface and infos[0].sourceType == shade.AttributeType.Input:
                 node.addInput(port.getName(), port.getType()).setInterfaceName(str(infos[0].sourceName))
@@ -377,7 +337,7 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
             match source(held):
                 case (holder, name):
                     made = network.connect(node, port, placed(holder))
-                    if len(defined(document, holder).getActiveOutputs()) > 1:
+                    if len(defined(holder).getActiveOutputs()) > 1:
                         made.setOutputString(name)
                 case attribute:
                     if (value := literal(attribute)) is None:
@@ -387,8 +347,7 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
                     if space := _space(attribute, shade.ConnectableAPI(usd.Attribute.GetPrim(attribute))):
                         made.setColorSpace(materialx_space(space))
             if unit := held.GetAttr().GetCustomDataByKey("unit"):
-                made.setUnitType("distance")
-                made.setUnit(unit)
+                network.measure(made, unit)
 
         return placed
 
@@ -407,19 +366,17 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
             case value:
                 return tuple(map(float, value))
 
-    def defined(held: Document, holder: object, /) -> NodeDef:
+    def defined(holder: object, /) -> NodeDef:
         """Finds the definition of a shader in the library or the file it names, or writes the one a recorded graph holds."""
         if holder.IsA(shade.NodeGraph):
             return recorded(holder)
         shader = shade.Shader(holder)
-        asset = shader.GetSourceAsset(_CONTEXT)
-        if asset and (identifier := shader.GetSourceAssetSubIdentifier(_CONTEXT)):
-            if held.getNodeDef(identifier) is None:
-                held.importLibrary(read_document(asset.resolvedPath))
-        else:
-            identifier = shader.GetShaderId()
-        if not identifier or (definition := held.getNodeDef(str(identifier))) is None:
-            raise MaterialXError(str(holder.GetPath()), "names no MaterialX definition", identifier)
+        asset, identifier = shader.GetSourceAsset(_CONTEXT), shader.GetSourceAssetSubIdentifier(_CONTEXT)
+        if asset and identifier and document.getNodeDef(identifier) is None:
+            document.importLibrary(read_document(asset.resolvedPath))
+        named = str(identifier if asset and identifier else shader.GetShaderId() or "")
+        if not named or (definition := document.getNodeDef(named)) is None:
+            raise MaterialXError(str(holder.GetPath()), "names no MaterialX definition", named)
         return definition
 
     @cache
@@ -430,11 +387,9 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
         name = document.createValidChildName(str(holder.GetName()))
         made = document.addNodeDef(f"ND_{name}", kinds[output.GetTypeName()], name)
         for key, text in record.items():
-            if not key.startswith("socket_"):
-                made.setAttribute(key, text)
+            made.setAttribute(key, text)
         for port in shader.GetInputs():
-            entry = made.addInput(port.GetBaseName(), kinds[port.GetTypeName()])
-            entry.setAttribute("blender_socket", record[f"socket_{port.GetBaseName()}"])
+            made.addInput(port.GetBaseName(), kinds[port.GetTypeName()])
         body = document.addNodeGraph(f"NG_{name}")
         body.setNodeDefString(made.getName())
         match source(output):
@@ -464,7 +419,7 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
             case attribute:
                 output.setValue(float(usd.Attribute.Get(attribute)))
     worn.setAttribute("blender_displacement_method", (prim.GetCustomDataByKey(_RECORD) or {}).get("blender_displacement_method", ""))
-    return document, any(native) and not prim.GetCustomDataByKey(_LOSSES)
+    return document, any(native) and not prim.GetCustomDataByKey(_LOSSES), float(candela[0]) if candela else REFERENCE_WHITE
 
 
 def _layer(attribute: object, /) -> object:

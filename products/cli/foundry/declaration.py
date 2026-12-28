@@ -10,7 +10,7 @@ lazy from expression import Ok
 
 from rasm.fonts.faces import Face, Genre, OrnamentFace, Proportions
 from rasm.records.fields import Name
-lazy from rasm.fonts.scripts.languages import ARABIC, Coverage, PERSIAN
+lazy from rasm.fonts.scripts.languages import Coverage
 lazy from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -49,16 +49,25 @@ class _Group(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
 
 
 class _Family(_Group, frozen=True, kw_only=True):
-    """Text family of one genre, whose faces state the proportions they change, and of the languages it sets."""
+    """Text family starting from a genre's proportions, a text Naskh's by default, whose faces state the ones they change, and of the languages it sets."""
 
-    genre: Genre
+    genre: Genre = Genre.TEXT_NASKH
     languages: tuple[Literal["fa", "ar"], ...] = ("fa", "ar")
 
     @cached_property
     def members(self) -> tuple[_Text, ...]:
-        """Every face of the family in declaration order."""
-        known = {language.tag: language for language in (PERSIAN, ARABIC)}
-        coverage = Coverage(languages=tuple(known[tag] for tag in self.languages))
+        """Every face of the family in declaration order, a Persian seven drawn as its turned eight over the original's own."""
+        default = Coverage()
+        coverage = copy.replace(
+            default,
+            languages=tuple(
+                copy.replace(language, composites=tuple(copy.replace(sign, redrawn=sign.code == 0x06F7) for sign in language.composites))
+                for tag in self.languages
+                for language in default.languages
+                if language.tag == tag
+            ),
+            excluded=default.excluded | {"Latin small capital N the originals hang a hamza sign on": frozenset({0x0274})},
+        )
         return tuple(copy.replace(face, coverage=coverage) for face in self._converted(_Text, self.genre.proportions))
 
 
@@ -99,8 +108,8 @@ class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
 
     @cached_property
     def faces(self) -> tuple[Faces, ...]:
-        """Every text and ornament face in declaration order."""
-        return tuple(*group.members for group in self.groups)
+        """Every text and ornament face in declaration order, its original by its path from the declaration."""
+        return tuple(copy.replace(face, original=f"{group.original}/{face.original}") for group in self.groups for face in group.members)
 
     def selected(self, *names: str) -> Outcome[tuple[Faces, ...]]:
         """Returns the faces of some families, families with their suffix, or PostScript names in declaration order, every face for no name.

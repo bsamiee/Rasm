@@ -232,7 +232,7 @@ def _escaped(text: str, /) -> str:
 
 
 def _stored(namespace: str, /) -> RecordProperty[OutputPath]:
-    return RecordProperty.of(namespace, "output_path", DECODER, enc_hook=Some(lambda value: value.as_posix() if isinstance(value, Path) else value))
+    return RecordProperty.of(namespace, "output_path", DECODER, enc_hook=lambda value: value.as_posix() if isinstance(value, Path) else value)
 
 
 def _root(folder: Path | str | None, variable: str | None, source: Path | None, /) -> Outcome[tuple[str, Path]]:

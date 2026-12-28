@@ -254,7 +254,7 @@ public sealed record VectorView(PixelExtent Extent) {
     [Description("Pixels of the sheet to pixels of the picture, perspective included")] public Matrix4x4 Projection { get; init; } = Matrix4x4.Identity;
     [Description("Pixels an outline may leave its curve by, the finest step at 0")] public float Flatness { get; init; }
     [Description("Amplitude of the noise that hides the steps of a gradient")] public float Dither { get; init; }
-    [Description("Pixels from an edge at which a distance ends")] public float Reach { get; init; }
+    [Description("Pixels from an edge at which a distance ends, more than 0 to read one. Edges as far beside the view count")] public float Reach { get; init; }
 
     public Matrix4x4 Placement(UnitsNet.Length unit)
         => new Matrix4x4(Matrix3x2.CreateScale((float)((unit / Pixel).ToDouble() * Scale))

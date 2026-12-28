@@ -4,12 +4,14 @@ from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from functools import cached_property, partial
+from pathlib import Path
 from typing import Annotated, Final, TYPE_CHECKING
 
 from bl_ui.properties_compositor import SCENE_MT_add_compositor_effect
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
+from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -18,15 +20,18 @@ from rasm.addons.layout.items import Content
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.files import FileHandler, OpenFiles
 from rasm.addons.operators.operator import Call, Operator, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
-from rasm.compositing.color.working_space import WORKING_SPACE
+from rasm.blend_files.assets.libraries import asset_libraries
+from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
+from rasm.compositing.color.working_space import unmanaged, WorkingSpace
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile
-from rasm.compositing.effects.entries import EXECUTING, placed_effects, PlacedEffect, Toward
+from rasm.compositing.effects.entries import is_staged, placed_effects, PlacedEffect, Toward
 from rasm.compositing.effects.graphs import FRAME_READS
 from rasm.compositing.operations.blending import Blend
 from rasm.compositing.stacks.layers import OWNERSHIP
@@ -34,8 +39,10 @@ from rasm.compositing.stacks.store import PlacedStack, SceneStacks
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
+from rasm.datablocks.rna.writes import write
+from rasm.nodes.trees.keys import GroupUser
 from rasm.nodes.trees.traversal import dependent_trees
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -91,6 +98,17 @@ class Shift(EffectForm):
     ]
 
 
+def _library_items(_owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+    return enum_items((library.name, library.name, str(library.folder)) for library in asset_libraries(context) if library.folder is not None)
+
+
+class Saving(bpy.types.PropertyGroup):
+    """Asset library and catalog an effect is saved to."""
+
+    library: Annotated[str, bpy.props.EnumProperty(name="Library", items=_library_items)]
+    catalog: Annotated[str, bpy.props.StringProperty(name="Catalog", default="Effects")]
+
+
 class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Offers a catalog's effects to an artist: the Add menu, the commands of an effect, file drops, and the updates that follow an edit of the scene."""
 
@@ -100,7 +118,8 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the effects of a scene."""
         return SceneEffects(scene, self.catalog, addon.manifest.id)
 
-    def _called(self, call: Call, /) -> Outcome[SceneEffects]:
+    def called(self, call: Call, /) -> Outcome[SceneEffects]:
+        """Returns the effects of the scene a command runs in."""
         return context_member(call.context, bpy.types.Scene).map(partial(self.on, call.addon))
 
     # --- [COMMANDS]
@@ -140,6 +159,11 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Command that gives an effect its first values back."""
         return Operator.of(EffectForm, icon="LOOP_BACK")(self.reset_effect)
 
+    @cached_property
+    def saving(self) -> Operator[Saving]:
+        """Command that saves the group of the active effect as an asset."""
+        return Operator.of(Saving, invoke=Popup[Saving].dialog(), options=frozenset())(save_effect)
+
     def add_effect(self, call: Call[Choice]) -> Outcome[OperatorResult]:
         """Add the chosen effect at its place in the processing order, in place of the one that holds the same rank."""
 
@@ -149,33 +173,33 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return Ok(Cancelled(reason=f"The scene has {effect.title} already"))
             return effect.seeded(effects.scene).bind(lambda record: effects.place(Entry(record))).map(lambda _: Finished())
 
-        return combined(self._called(call), self.catalog.find(call.properties.kind)).bind(added)
+        return combined(self.called(call), self.catalog.find(call.properties.kind)).bind(added)
 
     def open_effect(self, of: Callable[[str], CompositorRecord], call: Call) -> Outcome[OperatorResult]:
         """Add an effect for each chosen file."""
-        return self._called(call).bind(lambda effects: accumulated(effects.place(Entry(of(str(path)))) for path in call.paths)).map(lambda _: Finished())
+        return self.called(call).bind(lambda effects: accumulated(effects.place(Entry(of(str(path)))) for path in call.paths)).map(lambda _: Finished())
 
     def reset_effect(self, call: Call[EffectForm]) -> Outcome[OperatorResult]:
         """Reset effect to its first values, with no mask."""
         return (
             self
-            ._called(call)
+            .called(call)
             .bind(lambda effects: effects.find(call.properties.name).bind(lambda held: held.effect.seeded(effects.scene).bind(lambda record: held.write(Entry(record, blend=Blend())))))
             .map(lambda changed: Finished() if changed else Cancelled(reason=f"{call.properties.name} has its first values"))
         )
 
     def move_effect(self, call: Call[Shift]) -> Outcome[OperatorResult]:
         """Move effect up, down, or to processing order."""
-        moved = self._called(call).bind(lambda effects: effects.move(call.properties.name, Toward.__members__.get(call.properties.toward)))
+        moved = self.called(call).bind(lambda effects: effects.move(call.properties.name, Toward.__members__.get(call.properties.toward)))
         return moved.map(lambda changed: Finished() if changed else Cancelled(reason=f"{call.properties.name} is there already"))
 
     def duplicate_effect(self, call: Call[EffectForm]) -> Outcome[OperatorResult]:
         """Copy effect with its values, masks and keyframes."""
-        return self._called(call).bind(lambda effects: effects.duplicate(call.properties.name)).map(lambda _: Finished())
+        return self.called(call).bind(lambda effects: effects.duplicate(call.properties.name)).map(lambda _: Finished())
 
     def remove_effect(self, call: Call[EffectForm]) -> Outcome[OperatorResult]:
         """Remove compositor effect with its keyframes."""
-        return self._called(call).bind(lambda effects: effects.remove(call.properties.name)).map(lambda _: Finished())
+        return self.called(call).bind(lambda effects: effects.remove(call.properties.name)).map(lambda _: Finished())
 
     # --- [MENU]
 
@@ -198,10 +222,19 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [REGISTRATION]
 
-    @property
-    def prerequisites(self) -> Declarations:
-        """The scenes being rendered, which no update touches."""
-        return (EXECUTING,)
+    @cached_property
+    def coloring(self) -> WorkingSpace:
+        """Handler that converts the colors of effects as the working space of the file changes."""
+        return WorkingSpace(stays=self._unmanaged)
+
+    def _unmanaged(self, addon: Addon, scene: bpy.types.Scene, user: GroupUser) -> Outcome[frozenset[Identifier]]:
+        effects = self.on(addon, scene)
+        match self.catalog.running(user, effects.namespace):
+            case None:
+                stacks = accumulated(stack.structure() for stack in SceneStacks(effects).entries() if stack.owner == user)
+                return stacks.map(lambda found: frozenset(key for held in found for lead, (_, entry) in held.effects.items() for key in unmanaged(entry.record, lead)))
+            case effect:
+                return PlacedEffect(effect=effect, scene=scene, owner=user, namespace=effects.namespace).structure().map(lambda held: frozenset(unmanaged(held.record)))
 
     @contextmanager
     def declarations(self, addon: Addon, /) -> Generator[Declarations]:
@@ -210,7 +243,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         reads = dict.fromkeys((*FRAME_READS, *(read for effect in self.catalog.effects for part in effect.derives for read in part.reads)))
 
         def brought(scene: bpy.types.Scene, edited: frozenset[int] | None) -> Outcome[bool]:
-            if scene.session_uid in EXECUTING[addon]:
+            if is_staged(scene):
                 return Ok(False)
             effects = self.on(addon, scene)
 
@@ -235,7 +268,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def framed(scene: bpy.types.Scene, graph: bpy.types.Depsgraph) -> Outcome[None]:
             effects, evaluated = self.on(addon, scene), graph.scene_eval
-            if evaluated is None or scene.session_uid in EXECUTING[addon]:
+            if evaluated is None or is_staged(scene):
                 return Ok(None)
             return combined(effects.refresh(evaluated), accumulated(stack.refresh(evaluated) for stack in SceneStacks(effects).entries())).map(lambda *_: None)
 
@@ -258,7 +291,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return schedule((scene, *peers), groups)
 
             yield (
-                WORKING_SPACE,
+                self.coloring,
                 *(effect.ownership for effect in self.catalog.effects),
                 OWNERSHIP,
                 *(held for effect in self.catalog.effects for held in (*effect.registers, *declared_by(effect.rows))),
@@ -266,6 +299,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 self.duplicating,
                 self.removing,
                 self.resetting,
+                self.saving,
                 self.adding,
                 self.menu,
                 Append(target=SCENE_MT_add_compositor_effect, items=(Button(self.menu, icon=TREE_ICON),)),
@@ -281,6 +315,40 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def save_effect(call: Call[Saving]) -> Outcome[OperatorResult]:
+    """Save active effect to an asset library."""
+    chosen, addon = call.properties, call.addon
+
+    def active(scene: bpy.types.Scene) -> Outcome[bpy.types.NodeTree]:
+        running = option.of_optional(scene.compositor_effects.active).bind(lambda entry: option.of_optional(entry.node_group))
+        return running.to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member="active"))
+
+    def stored(metadata: AssetMetadata, group: bpy.types.NodeTree, folder: Path) -> Outcome[OperatorResult]:
+        name = group.name
+        published: list[Path] = []
+
+        def finished(result: Outcome[Path]) -> Outcome[object]:
+            def recorded(path: Path) -> None:
+                published.append(path)
+                addon.log.logger.info("Published compositor effect", effect=name, path=str(path))
+
+            return result.map(recorded)
+
+        return (
+            write(group, {"allow_usage_in_scene_compositor_effect": True})
+            .bind(lambda _: publish_assets(folder, bpy.path.clean_name(name), {group: metadata}, namespace=addon.manifest.id, keep_marked=True))
+            .bind(lambda job: addon.scheduler.run(job.then(finished)).map(lambda _: Finished(reports=(("INFO", f"{'Saved' if published else 'Publishing'} {name} to {job.target}"),))))
+        )
+
+    folder = next((library.folder for library in asset_libraries(call.context) if library.name == chosen.library), None)
+    metadata = catch(lambda: AssetMetadata(key="save_effect", catalog=chosen.catalog), exception=msgspec.ValidationError)()
+    return combined(
+        metadata.map_error(partial(Fault.of, Reason.INVALID, chosen.catalog)),
+        context_member(call.context, bpy.types.Scene).bind(active),
+        option.of_optional(folder).to_result_with(partial(Fault.of, Reason.ABSENT, "Asset libraries", member=chosen.library)),
+    ).bind(stored)
 
 
 def searchable(effect: CompositorEffect, target: OperatorType | OperatorCall, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon, /) -> None:

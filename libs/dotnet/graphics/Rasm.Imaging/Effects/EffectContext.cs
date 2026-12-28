@@ -8,6 +8,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Depth;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
@@ -105,9 +106,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal Fin<Camera> View => Camera.ToFin(Fault.Of(ImagingReason.Missing, nameof(Camera)));
 
-    internal Fin<(Camera Camera, Picture Positions)> Surface
-        => (View, Required(PlaneRole.Depth)).Apply(static (Camera Camera, Picture Positions) (camera, depth) =>
-            (camera, new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)))).As();
+    internal Fin<ViewSurface> Surface
+        => (View, Required(PlaneRole.Depth)).Apply((camera, depth) =>
+            new ViewSurface(camera, new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity))) { Normals = Guide(PlaneRole.Normal) }).As();
 
     public Fin<PixelFrame> Image(string path) => Images.Find(path).ToFin(Fault.Of(ImagingReason.Missing, path));
 

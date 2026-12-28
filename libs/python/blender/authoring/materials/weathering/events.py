@@ -11,8 +11,8 @@ import msgspec.structs
 from rasm.nodes.expressions.conditions import compare, switch
 from rasm.nodes.expressions.matrices import invert_matrix, transform_direction
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math
-from rasm.nodes.geometry.attributes import capture_attribute, evaluate_at_index, INDEX, named_attribute, store_named_attribute
-from rasm.nodes.geometry.meshes import EdgeFaces, next_edge_value, separate_geometry
+from rasm.nodes.geometry.attributes import capture_attribute, INDEX, named_attribute
+from rasm.nodes.geometry.meshes import EdgeFaces, next_edge_value
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -47,7 +47,9 @@ class Stored(msgspec.Struct, frozen=True, kw_only=True):
 
     def published(self, geometry: Expr, prefix: Input, domain: "rna_enums.AttributeDomainItems", /) -> Expr:
         """Stores the fields under a prefix on a geometry domain."""
-        return reduce(lambda held, field: store_named_attribute(held, prefixed(prefix, field[0]), field[1], domain=domain), msgspec.structs.asdict(self).items(), geometry)
+        return reduce(
+            lambda held, field: Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, held, None, prefixed(prefix, field[0]), field[1], domain=domain), msgspec.structs.asdict(self).items(), geometry
+        )
 
 
 # --- [LOADS]
@@ -87,7 +89,7 @@ class Packet(Load, frozen=True, kw_only=True):
     def arriving(cls, geometry: Input, prefix: Input, fate: Fate, /) -> tuple[Expr, Self]:
         """Selects the points of a geometry whose packets under a prefix met one fate, and reads those packets."""
         packet, cloud = cls.under(prefix), Expr.of(bpy.types.GeometryNodeSeparateComponents, geometry, socket="Point Cloud", socket_type=bpy.types.NodeSocketGeometry)
-        return separate_geometry(cloud, compare("EQUAL", packet.fate, fate.value)), packet
+        return Expr.of(bpy.types.GeometryNodeSeparateGeometry, cloud, compare("EQUAL", packet.fate, fate.value)), packet
 
 
 class Received(Stored, frozen=True, kw_only=True):
@@ -140,11 +142,11 @@ class Crossing(msgspec.Struct, frozen=True, kw_only=True):
 
     def facing(self, value: Input, /) -> Expr:
         """Reads a face field on the other side."""
-        return evaluate_at_index(value, "FACE", self.beside)
+        return Expr.of(bpy.types.GeometryNodeFieldAtIndex, value, self.beside, domain="FACE")
 
     def across(self, value: Input, /) -> Expr:
         """Reads a corner field as the face on the other side states it."""
-        return evaluate_at_index(value, "CORNER", self.opposite)
+        return Expr.of(bpy.types.GeometryNodeFieldAtIndex, value, self.opposite, domain="CORNER")
 
     def net(self, leaving: Expr, /) -> Expr:
         """Takes what enters over shared edges from what leaves, so whatever one face gives another receives."""

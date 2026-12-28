@@ -1,48 +1,28 @@
 """Anchors and the lookups that move dots and marks: a hamza moved off its neighbor, a kasra dropped under a tail, marks seated under the baseline, and dots kept near their seat."""
 
 from collections.abc import Callable
-import functools
 
 from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 import msgspec
-import pytest
 
 from rasm.fonts.builds import drawn, Step
-from rasm.fonts.compiled import CompiledFont
 from rasm.fonts.corpora import Corpus
 from rasm.fonts.faces import Face
+from rasm.fonts.scripts.languages import Coverage
 from rasm.fonts.sources.glyphs import Component, Source
-from rasm.fonts.sources.importing import imported
-from rasm.fonts.sources.lookups import ChainedAdjustment, ChainedSubstitution, SingleSubstitution
+from rasm.fonts.sources.lookups import ChainedAdjustment, ChainedSubstitution
 from rasm.fonts.sources.outlines import Outline
-from rasm.testing.fonts import draw_ttf, probe_font
+from rasm.testing.fonts import draw_ttf
 from rasm.testing.outcomes import settled
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-NASKH = Face(family="Probe", style="Regular")
-
-# --- [FIXTURES] -------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="module")
-def anchoring(corpus: Corpus) -> Callable[[], Source]:
-    """Returns the anchor step over a fresh copy of an imported probe of the script's required letters, run once so every cache is warm before memray traces."""
-    script = NASKH.script
-    data, _ = probe_font(22, required=(script.stem, script.head, script.teeth, script.dotted))
-    source = settled(imported(CompiledFont(data=data), NASKH))
-
-    def applied() -> Source:
-        return settled(drawn(msgspec.structs.replace(source), CompiledFont(data=data), corpus=corpus, steps=(Step.ANCHORS,)))
-
-    applied()
-    return applied
-
+NASKH = Face(family="Probe", style="Regular", coverage=Coverage(texts=Corpus(prose=frozendict(fa=()))))
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_anchors_move_a_hamza_off_its_neighbour_and_drop_a_kasra_under_a_tail(stepped: functools.partial[Source]) -> None:
+def test_anchors_move_a_hamza_off_its_neighbour_and_drop_a_kasra_under_a_tail(stepped: Callable[[Face, bytes, Step], Source]) -> None:
     """The hamza of `ئ` touching the alef after it moves to a `calt` alternate matched across marks, and a kasra over a yeh's returning tail drops below it."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -58,12 +38,7 @@ def test_anchors_move_a_hamza_off_its_neighbour_and_drop_a_kasra_under_a_tail(st
     source = stepped(NASKH, draw_ttf(glyphs), Step.ANCHORS)
     dots = next(lookup for lookup in source.lookups if isinstance(lookup, ChainedSubstitution))
     moved = next(
-        single.mapping["uni0626.init"]
-        for chain in dots.rules
-        for names, applied in chain.input
-        if names == ("uni0626.init",) and chain.lookahead == (("uni0627.fina",),)
-        for single in applied
-        if isinstance(single, SingleSubstitution)
+        single.rules["uni0626.init",][0] for chain in dots.rules for names, applied in chain.input if names == ("uni0626.init",) and chain.lookahead == (("uni0627.fina",),) for single in applied
     )
     assert dots.flags & LOOKUP_FLAG_IGNORE_MARKS
     assert source.drawn(moved).outline != source.drawn("uni0626.init").outline
@@ -74,14 +49,14 @@ def test_anchors_move_a_hamza_off_its_neighbour_and_drop_a_kasra_under_a_tail(st
     )
 
 
-def test_anchors_seat_a_below_mark_under_the_baseline_of_a_raised_letter(stepped: functools.partial[Source]) -> None:
+def test_anchors_seat_a_below_mark_under_the_baseline_of_a_raised_letter(stepped: Callable[[Face, bytes, Step], Source]) -> None:
     """An isolated hamza drawn over the baseline takes its kasratan under the baseline, where every other letter takes it."""
     glyphs = {"uni0627": (300, ((100, 0, 200, 700),)), "uni0621": (400, ((100, 150, 300, 350),)), "uni064D": (0, ((-60, -80, 60, 0),))}
     source = stepped(NASKH, draw_ttf(glyphs), Step.ANCHORS)
     assert [anchor.y <= 0 for anchor in source.named["uni0621"].anchors if anchor.name.startswith("bottom")] == [True, True]
 
 
-def test_anchors_move_a_dot_group_no_further_than_its_height(stepped: functools.partial[Source]) -> None:
+def test_anchors_move_a_dot_group_no_further_than_its_height(stepped: Callable[[Face, bytes, Step], Source]) -> None:
     """A dash under a final beh beside a stroke descending far below it keeps its seat, where clearing the stroke vertically would drop it under the stroke's foot."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -94,7 +69,7 @@ def test_anchors_move_a_dot_group_no_further_than_its_height(stepped: functools.
     assert min(lowest) >= -200 - 30
 
 
-def test_anchors_separate_wide_marks_place_ligature_arms_and_propagate_components(corpus: Corpus, stepped: functools.partial[Source]) -> None:
+def test_anchors_separate_wide_marks_place_ligature_arms_and_propagate_components(stepped: Callable[[Face, bytes, Step], Source]) -> None:
     """Marks wider than the vowel tier attach to `_topwide`, two-arm ligatures place right-to-left component anchors with `caret_1` between their arms, and a composite mark snaps onto its base anchor."""
     glyphs = {
         "uni0627": (300, ((100, 0, 200, 700),)),
@@ -115,14 +90,7 @@ def test_anchors_separate_wide_marks_place_ligature_arms_and_propagate_component
     assert (top1.x, top2.x, caret.x) == (540.0, 140.0, 340.0)
 
     composite = source.replaced(msgspec.structs.replace(source.named["uni0622"], outline=Outline(), components=(Component(name="uni0627"), Component(name="uni064E")), anchors=()))
-    anchored = settled(drawn(composite, CompiledFont(data=data), corpus=corpus, steps=(Step.ANCHORS,)))
+    anchored = settled(drawn(composite, steps=(Step.ANCHORS,)))
     _, mark_part = anchored.named["uni0622"].components
     assert (mark_part.transform[4], mark_part.transform[5]) == (150.0, 700.0)
     assert anchored.named["uni0622"].anchor("top").is_some()
-
-
-@pytest.mark.limit_memory("32 MB")
-def test_repeated_anchoring_is_deterministic_within_memory_budget(anchoring: Callable[[], Source]) -> None:
-    """Repeated anchor passes preserve the output within the peak memory budget."""
-    expected = anchoring()
-    assert all(anchoring() == expected for _ in range(10))

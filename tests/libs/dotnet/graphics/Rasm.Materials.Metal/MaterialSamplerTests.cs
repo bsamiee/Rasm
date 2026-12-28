@@ -5,7 +5,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.Metal.Textures;
-using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Materials.Metal.Tests;

@@ -7,6 +7,7 @@ import bpy
 from expression import Ok
 import msgspec
 
+from rasm.compositing.color.working_space import DisplayColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import dimensions, shorter, uv_mapped
@@ -80,9 +81,9 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
 
     rows: Annotated[Input[int], msgspec.Meta(ge=1, description="Rows of characters across the shorter frame side", extra={"usual": (16, 120)})] = 48
     coloring: Input[CharacterColoring] = CharacterColoring.PICTURE
-    ink: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Display color of the characters set in one color")] = (1.0, 1.0, 1.0, 1.0)
+    ink: Annotated[Input[DisplayColor], msgspec.Meta(description="Display color of the characters set in one color")] = (1.0, 1.0, 1.0, 1.0)
     saturation: Annotated[Input[Unit], msgspec.Meta(description="Strength of the random hues")] = 1.0
-    paper: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Display color behind the characters")] = (0.0, 0.0, 0.0, 1.0)
+    paper: Annotated[Input[DisplayColor], msgspec.Meta(description="Display color behind the characters")] = (0.0, 0.0, 0.0, 1.0)
     irregularity: Annotated[Input[Unit], msgspec.Meta(description="Random change of each cell's lightness before its character is chosen")] = 0.0
     seed: Input[Seed] = 0
     redraw: Clock = Clock(speed=0.0)

@@ -6,7 +6,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import identity, NOTHING, Ok, Option, option, Some
+from expression import identity, NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
 
@@ -21,7 +21,7 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import Metrics
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.evaluation.updates import UpdateKind, when_updated
-from rasm.datablocks.rna.conditions import AllOf, Equals
+from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.faults import accumulated, Fault, Outcome
@@ -121,9 +121,9 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
             if self.respect_overlays
             else NOTHING
         )
-        area = switch.map(lambda descriptor: msgspec.structs.replace(self.area, shows=AllOf(conditions=(*option.of_optional(self.area.shows).to_list(), Equals(descriptor=descriptor))))).default_value(
-            self.area
-        )
+        area = switch.map(
+            lambda descriptor: msgspec.structs.replace(self.area, shows=Equals(descriptor=descriptor) if self.area.shows is None else self.area.shows & Equals(descriptor=descriptor))
+        ).default_value(self.area)
         held, callback = msgspec.structs.replace(self, area=area).acquired(addon, region=self.region)
         handler = (
             scoped(

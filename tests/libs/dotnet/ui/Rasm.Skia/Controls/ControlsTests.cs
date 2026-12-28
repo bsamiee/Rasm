@@ -20,11 +20,6 @@ namespace Rasm.Skia.Tests.Controls;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ControlsTests(RasterFixture ui) {
-    private static readonly Key s_current = new Key.Named("current");
-
-    private static bool Shows(AccessibilityNode node, Key key)
-        => node.Key is Key.Path { Segments: var path }
-            && path.Last == Some(key) && !path.Init.Exists(segment => segment == key);
 
     // --- [NAVIGATION]
 
@@ -34,9 +29,10 @@ public sealed class ControlsTests(RasterFixture ui) {
         Key active = items[2];
         Tabs tabs = new(items.Map(static key => new Destination(key, new Item<Key>(key.Identifier))), new Bound<Key>(new Key.Named("tabs"), "Tabs", Some(active), static _ => unitIO));
 
-        Seq<AccessibilityNode> shown = ui.Open(tabs, new SKSize(90f, 80f)).Accessibility[RasterFixture.Pane].Flattened;
-        Assert.Contains(shown, node => Shows(node, active));
-        Assert.True(items.Exists(item => !shown.Exists(node => Shows(node, item))));
+        Seq<AccessibilityNode> shown = ui.Open(tabs, new SKSize(90f, 80f)).Accessibility[Pane].Flattened;
+        Seq<Key> kept = items.Filter(item => shown.Exists(node => node.Path.Last == Some(item)));
+        Assert.Contains(active, kept);
+        Assert.True(kept.Count < items.Count);
         Assert.Contains(shown, static node => node.Role == AccessibilityRole.PopUpButton);
     }
 
@@ -48,11 +44,11 @@ public sealed class ControlsTests(RasterFixture ui) {
         Steps flow = new([
             new(first, new Item<Key>("Check")),
             new(last, new Item<Key>("Finish")),
-        ], new Bound<Key>(s_current, "Current", Some(last), static _ => unitIO), Observe(finished)(unit)) {
+        ], new Bound<Key>(new Key.Named("current"), "Current", Some(last), static _ => unitIO), Observe(finished)(unit)) {
             Valid = key => key == first ? Fault.Of(SkiaReason.Missing, first) : unit,
         };
         Mount shown = ui.Open(flow, new SKSize(360f, 180f));
-        AccessibilityNode done = Assert.Single(shown.Accessibility[RasterFixture.Pane].Flattened,
+        AccessibilityNode done = Assert.Single(shown.Accessibility[Pane].Flattened,
             static node => node.Role == AccessibilityRole.Button && node.Phase.Has(StyleState.Primary));
 
         _ = Dispatch(shown, (new InputEvent.Perform(InputAction.Confirm, new EventTarget.Element(done.Key)), 1, None));

@@ -83,7 +83,7 @@ internal sealed class VectorRows {
                 c0 = new Vector3(placement.M11, placement.M12, placement.M14), c1 = new Vector3(placement.M21, placement.M22, placement.M24),
                 c2 = new Vector3(placement.M41, placement.M42, placement.M44),
             },
-            flatness = _view.Flatness, spread = _view.Reach, dither = _view.Dither,
+            flatness = _view.Flatness, spread = Source.Reading is VectorReading.Distance or VectorReading.MultichannelDistance ? _view.Reach : 0f, dither = _view.Dither,
         };
         (view.extent[0], view.extent[1]) = ((uint)_view.Extent.Width, (uint)_view.Extent.Height);
         shading_color_encoding encoding = _page.Stored;

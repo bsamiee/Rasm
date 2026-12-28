@@ -48,7 +48,7 @@ class Pair(msgspec.Struct, frozen=True, kw_only=True):
 def trials(matched: Iterable[tuple[Frame, Frame]], real: Iterable[Frame], draw: numpy.random.Generator, /, *, most: int, repeats: bool = True) -> tuple[Pair, ...]:
     """Mixes test pairs, their swaps and controls, without exposing their roles.
 
-    The controls are pairs of `real` pictures, and one reference picture beside its own spoiled copy, on either side
+    The controls are pairs of `real` pictures that show the same meters at the same size in one view and light, and one reference picture beside its own spoiled copy, on either side
     in turn, so a judge that answers by the side is sure to miss one of them.
 
     Args:
@@ -71,7 +71,8 @@ def trials(matched: Iterable[tuple[Frame, Frame]], real: Iterable[Frame], draw: 
     tests = tuple((Role.TEST, own.file, other.file, bool(draw.integers(2)), at) for at, (own, other) in enumerate(chosen))
     swaps = tuple((Role.SWAPPED, own, other, not turned, at) for _, own, other, turned, at in tests)
     originals = tuple(frame for frame in real if frame.channel is None)
-    alike = ((first, second) for first, second in combinations([originals[at] for at in draw.permutation(len(originals))], 2) if _level(first, second))
+    mixed = combinations([originals[at] for at in draw.permutation(len(originals))], 2)
+    alike = ((first, second) for first, second in mixed if first.names == second.names and not differences(first, second) and shared(first, second) == (first, second))
     controls = (
         *((Role.REFERENCE, first.file, second.file, bool(draw.integers(2)), -1) for first, second in islice(alike, 2)),
         *((Role.DEGRADED, other.file, other.file, turned, -1) for _, other in chosen[:1] if repeats for turned in (False, True)),
@@ -96,9 +97,3 @@ def degraded(codes: Codes, /) -> Codes:
     """Quantizes coarsely and samples every sixth pixel, a loss any judge who looks can see."""
     block = codes[::6, ::6] // 32 * 32 + 16
     return numpy.asarray(numpy.repeat(numpy.repeat(block, 6, 0), 6, 1)[: codes.shape[0], : codes.shape[1]], dtype=numpy.uint8)
-
-
-def _level(first: Frame, second: Frame, /) -> bool:
-    """Whether two pictures already show the same meters at the same size in one view and light."""
-    sizes = (((cut.columns, cut.rows), (frame.columns, frame.rows)) for frames in ((first, second),) for cut, frame in zip(shared(*frames), frames, strict=True))
-    return first.names == second.names and not differences(first, second) and all(cut == own for cut, own in sizes)

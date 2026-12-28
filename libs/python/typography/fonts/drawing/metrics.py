@@ -8,11 +8,9 @@ lazy from fontTools.misc import transform
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.unicodedata import script_extension
 
-lazy from rasm.fonts.compiled import CompiledFont
-lazy from rasm.fonts.corpora import Corpus
 lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face, OrnamentFace
-lazy from rasm.fonts.metrics import VerticalMetrics
+lazy from rasm.fonts.opentype import OpenTypeFont, VerticalMetrics
 lazy from rasm.fonts.sources.glyphs import Source
 lazy from rasm.fonts.sources.names import Form
 lazy from rasm.records.faults import Outcome
@@ -47,17 +45,17 @@ def heights(source: Source, face: Face | OrnamentFace, /) -> VerticalMetrics:
     )
 
 
-def measured(source: Source, face: Face | OrnamentFace, font: CompiledFont, corpus: Corpus, /) -> VerticalMetrics:
+def measured(source: Source, face: Face | OrnamentFace, font: OpenTypeFont, /) -> VerticalMetrics:
     """Measures the line and Windows metrics of a compiled source on its own text.
 
     Returns:
-        The line a text face's plain texts need, its marked texts fitted within the greatest line pitch and padded to the least with an odd unit above, or an ornament face's own line, and
+        The line a text face's plain texts need, its marked texts fitted within the greatest line height and padded to the least with an odd unit above, or an ornament face's own line, and
         Windows metrics over every glyph and every corpus and matrix run.
     """
-    vertical, languages = source.metrics, corpus.languages
-    top, foot = _reach(font, tuple((text, language) for text in (*corpus.lines, *corpus.matrix) for language in languages))
+    vertical, corpus = source.metrics, face.coverage.corpus
+    top, foot = _reach(font, tuple((text, language) for text in (*corpus.lines, *corpus.matrix) for language in corpus.languages))
     boxes = tuple(box for name in source.named if (box := source.bounds(name)))
-    ascender, descender = _line(source, face, font, corpus) if isinstance(face, Face) else (vertical.ascender, vertical.descender)
+    ascender, descender = _line(source, face, font) if isinstance(face, Face) else (vertical.ascender, vertical.descender)
     return copy.replace(
         vertical,
         ascender=ascender,
@@ -67,8 +65,8 @@ def measured(source: Source, face: Face | OrnamentFace, font: CompiledFont, corp
     )
 
 
-def _line(source: Source, face: Face, font: CompiledFont, corpus: Corpus, /) -> tuple[int, int]:
-    least, most = face.proportions.line_pitch
+def _line(source: Source, face: Face, font: OpenTypeFont, /) -> tuple[int, int]:
+    corpus, (least, most) = face.coverage.corpus, face.proportions.line_height
     plain = _reach(font, tuple((text, language) for language, texts in corpus.prose.items() for text in texts))
     marked = _reach(font, tuple((text, language) for text in (*corpus.marked, *corpus.quranic, *corpus.descending) for language in corpus.languages))
     low, high = math.ceil(least * source.upem), math.floor(most * source.upem)
@@ -79,21 +77,21 @@ def _line(source: Source, face: Face, font: CompiledFont, corpus: Corpus, /) -> 
     return top + pad + extra, foot - pad
 
 
-def _reach(font: CompiledFont, texts: tuple[tuple[str, str | None], ...], /) -> tuple[float, float]:
+def _reach(font: OpenTypeFont, texts: tuple[tuple[str, str | None], ...], /) -> tuple[float, float]:
     """Greatest height over and depth under the baseline of the texts a font holds every character of."""
-    return reduce(lambda held, box: (max(held[0], box.ymax), min(held[1], box.ymin)), (box for text, language in texts if (box := font.extent(text, language))), (0.0, 0.0))
+    return reduce(lambda held, box: (max(held[0], box.ymax), min(held[1], box.ymin)), (box for text, language in texts if (box := font.ink_bounds(text, language))), (0.0, 0.0))
 
 
-def scaled(source: Source, face: Face, original: CompiledFont, corpus: Corpus, /) -> Outcome[Source]:
-    """Scales the script's glyphs to the stem height, the marked texts spanning at most the greatest line pitch, and moves every glyph and line metric onto the face's units per em.
+def scaled(source: Source, face: Face, /) -> Outcome[Source]:
+    """Scales the script's glyphs to the stem height, the marked texts spanning at most the greatest line height, and moves every glyph and line metric onto the face's units per em.
 
     Returns:
         Ok(source), `ABSENT` for a face without a drawn stem.
     """
-    script, height, (_, pitch) = face.script, face.proportions.alef_height, face.proportions.line_pitch
-    span = max((box.height for line in corpus.marked if (box := measures.text_outline(original, line).bounds)), default=0.0)
+    script, height, (_, most) = face.script, face.proportions.alef_height, face.proportions.line_height
+    span = max((box.height for line in face.coverage.corpus.marked if (box := measures.text_outline(source.original, line).bounds)), default=0.0)
     metrics, unit = source.metrics, face.units_per_em / source.upem
-    return measures.placement(source, original, script.stem).map(
+    return measures.placement(source, script.stem).map(
         lambda placed: copy.replace(
             source,
             upem=face.units_per_em,
@@ -101,21 +99,11 @@ def scaled(source: Source, face: Face, original: CompiledFont, corpus: Corpus, /
                 source,
                 {
                     glyph.name.text: transform.Scale(factor * unit if glyph.name.codes and all(script.code in script_extension(chr(code)) for code in glyph.name.codes) else unit)
-                    for factor in (min(height * source.upem / placed[1].ymax if height is not None else 1.0, pitch * source.upem / (placed[2].xx * span) if span else math.inf),)
+                    for factor in (min(height * source.upem / placed[1].ymax if height is not None else 1.0, most * source.upem / (placed[2].xx * span) if span else math.inf),)
                     for glyph in source.glyphs
                 },
             ).glyphs,
-            metrics=copy.replace(
-                metrics,
-                ascender=otRound(metrics.ascender * unit),
-                descender=otRound(metrics.descender * unit),
-                line_gap=otRound(metrics.line_gap * unit),
-                win_ascent=otRound(metrics.win_ascent * unit),
-                win_descent=otRound(metrics.win_descent * unit),
-                x_height=otRound(metrics.x_height * unit),
-                cap_height=otRound(metrics.cap_height * unit),
-                caret_offset=otRound(metrics.caret_offset * unit),
-            ),
+            metrics=metrics.scaled(unit),
         )
     )
 

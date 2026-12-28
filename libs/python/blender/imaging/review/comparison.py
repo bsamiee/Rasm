@@ -315,7 +315,7 @@ class Comparable(Condition, frozen=True, kw_only=True, eq=False):
     addon: Addon
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return captured(self.tiles, self.addon, context).is_some()
 
     @property

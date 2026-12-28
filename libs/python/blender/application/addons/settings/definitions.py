@@ -9,11 +9,13 @@ from typing import Final, get_args, Literal, Never, ReadOnly, TypedDict, TypeGua
 
 import bpy
 from expression import Option, option, Some
+import numpy
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.ids.references import embedding_id, IdReference
-from rasm.datablocks.rna.enums import EnumRow
-from rasm.datablocks.rna.structs import BpyStruct
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.enums import enum_items, EnumRow
+from rasm.datablocks.rna.structs import BpyStruct, property_at
 from rasm.records.faults import Outcome
 from rasm.records.iterables import reachable
 
@@ -39,6 +41,31 @@ class PropertyCallbacks[T: BpyStruct = BpyStruct](TypedDict, total=False):
 
 CALLBACK_ARITIES: Final[Mapping[str, Literal[1, 2, 3, 4]]] = MappingProxyType({"get": 1, "set": 2, "update": 2, "poll": 2, "get_transform": 3, "search": 3, "set_transform": 4, "items": 2})
 
+TEXT_SUBTYPES: Final = frozenset({"FILE_PATH", "DIR_PATH", "FILE_NAME", "BYTE_STRING", "PASSWORD"})
+ARRAY_SUBTYPES: Final = frozenset([
+    "COLOR",
+    "TRANSLATION",
+    "DIRECTION",
+    "VELOCITY",
+    "ACCELERATION",
+    "MATRIX",
+    "EULER",
+    "QUATERNION",
+    "AXISANGLE",
+    "XYZ",
+    "XYZ_LENGTH",
+    "COLOR_GAMMA",
+    "COORDINATES",
+    "LAYER",
+    "LAYER_MEMBER",
+])
+NUMBERS: Final[Mapping[type[bpy.types.Property], tuple[bpy.props._PropertyDeferred, bpy.props._PropertyDeferred]]] = MappingProxyType({
+    bpy.types.FloatProperty: (bpy.props.FloatProperty(), bpy.props.FloatVectorProperty()),
+    bpy.types.IntProperty: (bpy.props.IntProperty(), bpy.props.IntVectorProperty()),
+    bpy.types.BoolProperty: (bpy.props.BoolProperty(), bpy.props.BoolVectorProperty()),
+})
+"""Definitions of a single number and of an array of them."""
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -55,6 +82,26 @@ def replaced_keywords(definition: bpy.props._PropertyDeferred, keywords: Mapping
             return fresh
         case other:
             raise TypeError(other)
+
+
+def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types.BoolProperty | bpy.types.StringProperty | bpy.types.EnumProperty, /) -> bpy.props._PropertyDeferred:
+    """Return the definition that repeats a property of Blender's own: its text, subtype, unit, limits, step, precision, default, shape and items."""
+    text = {"name": prop.name, "description": prop.description, "translation_context": prop.translation_context}
+    match prop:
+        case bpy.types.FloatProperty() | bpy.types.IntProperty() | bpy.types.BoolProperty():
+            shape = Descriptor.dimensions(prop)
+            subtype = {"subtype": prop.subtype if bool(shape) == (prop.subtype in ARRAY_SUBTYPES) else "NONE"}
+            default = {"size": shape, "default": numpy.resize(numpy.asarray(prop.default_array), shape).tolist()} if shape else {"default": prop.default}
+            limits = {} if isinstance(prop, bpy.types.BoolProperty) else {"min": prop.hard_min, "max": prop.hard_max, "soft_min": prop.soft_min, "soft_max": prop.soft_max, "step": prop.step}
+            unit = {"unit": prop.unit, "precision": prop.precision} if isinstance(prop, bpy.types.FloatProperty) else {}
+            return replaced_keywords(NUMBERS[type(prop)][bool(shape)], text | subtype | default | limits | unit)
+        case bpy.types.StringProperty():
+            raw = property_at(prop, "default")
+            held = raw.as_bytes() if prop.subtype == "BYTE_STRING" and isinstance(raw, bpy.types.bpy_prop) else prop.default
+            return replaced_keywords(bpy.props.StringProperty(default=held, maxlen=prop.length_max), text | ({"subtype": prop.subtype} if prop.subtype in TEXT_SUBTYPES else {}))
+        case bpy.types.EnumProperty():
+            flags = {"default": set(prop.default_flag), "options": {"ENUM_FLAG"}} if prop.is_enum_flag else {"default": prop.default}
+            return replaced_keywords(bpy.props.EnumProperty(items=enum_items(prop.enum_items)), text | flags)
 
 
 def annotated_subclass[T](form: type[T], name: str, annotations: Mapping[str, object], /) -> type[T]:
@@ -210,4 +257,4 @@ def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[IdReference[T],
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PropertyCallbacks", "Update", "property_definitions", "reconciling", "with_callbacks"]
+__all__ = ["PropertyCallbacks", "Update", "property_definitions", "reconciling", "redeclared", "with_callbacks"]

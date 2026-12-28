@@ -1,7 +1,6 @@
-"""Matrix and transform nodes."""
+"""Matrix and transform nodes beside the `@` operator, which multiplies matrices and applies one to a point."""
 
 from collections.abc import Mapping
-from functools import reduce
 
 import bpy
 
@@ -19,22 +18,12 @@ def combine_matrix(cells: Mapping[tuple[int, int], Input[float]], /) -> Expr:
 
 def separate_matrix(source: Expr, row: int, column: int, /) -> Expr:
     """Reads one matrix entry by 1-based `(row, column)`."""
-    return Expr.of(bpy.types.FunctionNodeSeparateMatrix, source, socket=f"Column {column} Row {row}")
-
-
-def multiply_matrices(first: Expr, /, *others: Expr) -> Expr:
-    """Matrix product of matrix terms, the last applied first."""
-    return reduce(lambda held, other: Expr.of(bpy.types.FunctionNodeMatrixMultiply, held, other, socket_type=bpy.types.NodeSocketMatrix), others, first)
+    return Expr.of(bpy.types.FunctionNodeSeparateMatrix, source, socket=f"Column {column} Row {row}", socket_type=bpy.types.NodeSocketFloat)
 
 
 def invert_matrix(source: Expr, /) -> Expr:
     """Inverse of a matrix term, its `Invertible` output beside."""
     return Expr.of(bpy.types.FunctionNodeInvertMatrix, source, socket="Matrix", socket_type=bpy.types.NodeSocketMatrix)
-
-
-def transform_point(value: Input, matrix: Expr, /) -> Expr:
-    """Applies a matrix to a point."""
-    return Expr.of(bpy.types.FunctionNodeTransformPoint, value, matrix, socket_type=bpy.types.NodeSocketVector)
 
 
 def transform_direction(value: Input, matrix: Expr, /) -> Expr:
@@ -55,4 +44,4 @@ def combine_transform(*, translation: Input | None = None, rotation: Input | Non
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["combine_matrix", "combine_transform", "invert_matrix", "multiply_matrices", "project_point", "separate_matrix", "transform_direction", "transform_point"]
+__all__ = ["combine_matrix", "combine_transform", "invert_matrix", "project_point", "separate_matrix", "transform_direction"]

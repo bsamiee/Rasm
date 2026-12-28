@@ -33,7 +33,7 @@ from rasm.records.hashes import ContentHash
 from rasm.render.capture.files import consume_capture, rewrite_exr, save_canonical, save_render, write_codes_file
 from rasm.render.capture.frames import CompletedRender, Consume, FrameCapture, picture_hash, source_file
 from rasm.render.capture.slots import active_slot, selected, shown_slot, slot_picture, slots_of
-from rasm.render.execution.render import rendering
+from rasm.render.execution.render import private_scenes, rendering
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.formats import EXR, OutputFormat
 from rasm.render.paths.templates import path_version
@@ -132,14 +132,12 @@ class Renders:
     Attributes:
         addon: Add-on whose finishers and readers take the renders.
         defer: Runs a step once Blender is free again, in an editor or the one open then, and closes its scope after.
-        private: Session ids of scenes whose renders are a step of another picture, which nothing reads.
         readers: Readers of each picture, in the order they registered.
         finishers: Operations on the files of each frame, in the order they registered.
     """
 
     addon: Addon
     defer: Callable[[Callable[[], Outcome[Option[str]]], ExitStack, CapturedContext | None], None]
-    private: set[int] = field(default_factory=set)
     readers: list[ResultRead] = field(default_factory=list)
     finishers: list[Finishing] = field(default_factory=list)
     _fresh: Iterator[int] = field(default_factory=partial(count, 1), init=False)
@@ -216,10 +214,6 @@ class Renders:
 
     # --- [DELIVERY]
 
-    def hidden(self, scene: bpy.types.Scene, /) -> AbstractContextManager[None]:
-        """Keeps a scene private for the scope, so nothing finishes or reads what it renders."""
-        return listed(self.private, scene)
-
     def delivery(
         self, scene: bpy.types.Scene, /, *, layers: tuple[str, ...] | None = None, queued: Queued | None = None, publish: Callable[[tuple[Written, ...]], Outcome[tuple[Written, ...]]] | None = None
     ) -> Callable[[int, tuple[Written, ...]], Outcome[None]]:
@@ -259,7 +253,7 @@ class Renders:
         return reduce(lambda done, row: done.bind(lambda _: row.windowed(scene, files, self.addon)), self.finishers, Ok(None))
 
     def _delivered(self, scene: bpy.types.Scene, files: tuple[Written, ...], request: _Request, /) -> Outcome[None]:
-        if scene.session_uid in self.private:
+        if scene.session_uid in private_scenes():
             return Ok(None)
         placed = self._finished(scene, files).bind(lambda _: Ok(files) if request.publish is None else request.publish(files))
         finished, kept = placed.map(lambda _: None), placed.default_value(files)
@@ -321,7 +315,7 @@ class Renders:
         return self
 
     def _heard(self, scene: bpy.types.Scene, /) -> bool:
-        return bool(self.readers) and scene.session_uid not in self.private and not rendering(scene)
+        return bool(self.readers) and scene.session_uid not in private_scenes() and not rendering(scene)
 
     def _observed(self, scene: bpy.types.Scene, slot: int, effects: tuple[bpy.types.SceneCompositorEffect, ...] | None, /) -> Outcome[None]:
         """Reads the picture in a slot, leaving out one removed since it was rendered."""
@@ -359,19 +353,6 @@ def _registered[T](rows: list[T], row: T) -> Generator[Declarations]:
         yield ()
     finally:
         rows.remove(row)
-
-
-@contextmanager
-def listed(scenes: set[int], scene: bpy.types.Scene, /) -> Generator[None]:
-    """Keeps a scene in a set for the scope, leaving one an outer scope already keeps there."""
-    key = scene.session_uid
-    outer = key in scenes
-    scenes.add(key)
-    try:
-        yield
-    finally:
-        if not outer:
-            scenes.discard(key)
 
 
 def render_effects(scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:

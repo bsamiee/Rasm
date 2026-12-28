@@ -1,14 +1,15 @@
 """Contours cleaned of stray points, slivers and spurs, counters opened, and each letter's dots redrawn as the face's one nuqta."""
 
-from functools import partial
 lazy import cmath
 lazy from collections.abc import Iterable
 lazy import copy
+lazy from functools import partial
 lazy from itertools import accumulate, combinations, groupby, pairwise, starmap
 lazy import math
 lazy from statistics import fmean
 lazy import unicodedata
 
+lazy from expression import Ok
 lazy from expression.collections import Block
 lazy from scipy.optimize import root_scalar
 
@@ -17,16 +18,17 @@ lazy from rasm.fonts.faces import Face, OrnamentFace, Proportions
 lazy from rasm.fonts.sources.glyphs import Glyph, Role, Source
 lazy from rasm.fonts.sources.names import Form, GlyphName
 lazy from rasm.fonts.sources.outlines import Outline, Point
+lazy from rasm.records.faults import Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def cleaned(source: Source, face: Face | OrnamentFace, /) -> Source:
+def cleaned(source: Source, face: Face | OrnamentFace, /) -> Outcome[Source]:
     """Cleans every drawn glyph, cuts spurs under the join, opens the counters that close first, and redraws each letter's single dots as the face's nuqta at least the dot gap off its body."""
     proportions, (counters, letter) = face.proportions, (face.script.counters, face.dotted) if isinstance(face, Face) else ((), None)
     widths = frozendict({source.key(code, form): width * source.upem for width in (proportions.counter_width,) if width is not None for code in counters for form in Form})
-    clean = partial(_cleaned, proportions, measures.join(source) if proportions.spurs_cut else None, measures.nuqta(source, letter), widths, source.upem)
-    return source.replaced(*(clean(glyph) for glyph in source.glyphs if glyph.outline))
+    clean = measures.naming(partial(_cleaned, proportions, measures.join(source) if proportions.spurs_cut else None, measures.nuqta(source, letter), widths, source.upem))
+    return Ok(source.replaced(*(clean(glyph) for glyph in source.glyphs if glyph.outline)))
 
 
 def _cleaned(proportions: Proportions, join: tuple[float, float] | None, nuqta: Outline, widths: frozendict[str, float], em: float, glyph: Glyph, /) -> Glyph:

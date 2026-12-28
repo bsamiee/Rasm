@@ -8,9 +8,8 @@ from rasm.addons.addon import Addon
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
-from rasm.nodes.trees.editing import new_group
-from rasm.nodes.trees.insertion import insert_group, insert_on_links, select_node
-from rasm.nodes.trees.links import new_link
+from rasm.nodes.trees.editing import new_group, select_node
+from rasm.nodes.trees.links import insert_on_links, new_link
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -31,7 +30,7 @@ def test_inserted_group_takes_over_every_reader_and_leaves_no_trace_once_undone(
     groups = tuple(bpy.data.node_groups)
 
     with ExitStack() as scope:
-        node = settled(insert_group(tree, group, addon.manifest.id, {"inlet": (0.25, 0.5, 0.75, 1.0)}, after=source, scope=scope))
+        node = settled(group.insert(tree, addon.manifest.id, {"inlet": (0.25, 0.5, 0.75, 1.0)}, after=source, scope=scope))
         settled(insert_on_links(source.outputs[0], node, scope=scope))
         settled(select_node(node, scope=scope))
         assert {link.to_node: (link.from_node, link.is_muted) for link in tree.links} == {node: (source, False), first: (node, False), second: (node, True)}

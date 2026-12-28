@@ -5,17 +5,16 @@ from functools import cache
 from pathlib import Path
 import sys
 from typing import Literal, override, Self
-lazy from collections import Counter
 lazy from collections.abc import Iterable
 lazy import copy
 lazy from functools import partial
 lazy from importlib import metadata, resources
-lazy from inspect import getfile
 lazy from itertools import starmap
+lazy import shutil
 lazy import time
 
 import msgspec
-lazy from anyio import amap, to_process, to_thread
+lazy from anyio import amap, to_process
 lazy from expression import Error, Ok
 lazy from expression.extra.result import catch
 lazy from fontTools.ufoLib.errors import UFOLibError
@@ -25,15 +24,16 @@ lazy from packaging.utils import canonicalize_name
 lazy import ufoLib2
 
 from rasm.fonts.checks import Finding
-from rasm.fonts.corpora import Corpus
-from rasm.fonts.metrics import VerticalMetrics
-from rasm.foundry.declaration import Faces, FontSet
+from rasm.fonts.opentype import VerticalMetrics
+from rasm.foundry.declaration import Faces
 from rasm.records.hashes import ContentHash
-lazy from rasm.fonts import checks, fontspector
 lazy from rasm.fonts.builds import Build, built
-lazy from rasm.fonts.checks import Check, checked, ShapingTests
-lazy from rasm.fonts.compiled import CompiledFont
-lazy from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+lazy from rasm.fonts.checks import checked, ShapingTests
+lazy from rasm.fonts.corpora import Corpus
+lazy from rasm.fonts.faces import Face
+lazy from rasm.fonts.opentype import OpenTypeFont
+lazy from rasm.foundry.declaration import FontSet
+lazy from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
 lazy from rasm.records.files import atomic_write, read_bytes, RecordFile
 lazy from rasm.records.hashes import content_hash, file_hash
 lazy from rasm.records.iterables import reachable
@@ -85,13 +85,13 @@ class _Verdict(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Project(msgspec.Struct, frozen=True, kw_only=True):
-    """Font set opened for one command: its folders, the selected faces, and the hashes of the code its fonts and findings come from, plain values each worker process receives whole."""
+    """Font set opened for one command: its faces with their texts, the selected ones, its folders, and the hashes of the code its fonts and findings come from, plain values each worker process receives whole."""
 
-    fonts: FontSet
-    root: Path
-    output: Path
+    faces: tuple[Faces, ...]
     selected: frozenset[str]
-    corpus: Corpus | None
+    root: Path
+    approvals: Path
+    output: Path
     making: ContentHash
     judging: ContentHash
 
@@ -102,25 +102,26 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
         Args:
             declaration: File declaring the set.
             names: Families or faces, none for the whole set.
-            output: Folder the set's sources, fonts and reports write to.
+            output: Folder the set's sources, fonts and findings write to.
 
         Returns:
             Ok(project), or the faults of the declaration, the texts, the names and the installed files together.
         """
         program, library = (name.rpartition(".")[0] for name in (__name__, built.__module__))
-        judges = {Path(getfile(module)) for module in (checks, fontspector)}
+        fontspector = shutil.which("fontspector")
+        inspecting: Outcome[ContentHash] = Ok(b"") if fontspector is None else file_hash(Path(fontspector))
 
         def held(fonts: FontSet, /) -> Outcome[Self]:
             texts: Outcome[Corpus | None] = Ok(None) if fonts.corpus is None else RecordFile(path=declaration.parent / fonts.corpus, decoder=msgspec.json.Decoder(Corpus)).read()
-            return combined(texts, fonts.selected(*names), _sources(library), _sources(program)).map(
-                lambda corpus, faces, drawing, running: cls(
-                    fonts=fonts,
-                    root=declaration.parent,
-                    output=output,
+            return combined(texts, fonts.selected(*names), _sources(library), _sources(program), inspecting).map(
+                lambda corpus, faces, drawing, running, inspector: cls(
+                    faces=tuple(copy.replace(face, coverage=copy.replace(face.coverage, texts=corpus)) for face in fonts.faces),
                     selected=frozenset(face.postscript for face in faces),
-                    corpus=corpus,
-                    making=content_hash(_Stamp, corpus, _versions(program), sys.version_info, running, tuple(held for path, held in drawing if path not in judges)),
-                    judging=content_hash(_Verdict, tuple(held for path, held in drawing if path in judges), fontspector.version().default_value("")),
+                    root=declaration.parent,
+                    approvals=declaration.parent / fonts.approvals,
+                    output=output,
+                    making=content_hash(_Stamp, _versions(program), sys.version_info, running, {name: digest for name, digest in drawing.items() if name != "checks.py"}),
+                    judging=content_hash(_Verdict, drawing["checks.py"], inspector),
                 )
             )
 
@@ -129,13 +130,10 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def families(self) -> tuple[tuple[Faces, ...], ...]:
         """Every family holding a selected face, whole, as its fonts share one line height."""
-        names = dict.fromkeys(face.typographic for face in self.fonts.faces if face.postscript in self.selected)
-        return tuple(tuple(face for face in self.fonts.faces if face.typographic == name) for name in names)
+        names = dict.fromkeys(face.typographic for face in self.faces if face.postscript in self.selected)
+        return tuple(tuple(face for face in self.faces if face.typographic == name) for name in names)
 
     # --- [FILES]
-
-    def _original(self, face: Faces, /) -> Path:
-        return self.root / next(group.original for group in self.fonts.groups if group.name == face.family) / face.original
 
     def _ufo(self, face: Faces, /) -> Path:
         return self.output / "source" / f"{face.postscript}.ufo"
@@ -146,11 +144,8 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
     def _stamp(self, face: Faces, /) -> RecordFile[_Stamp]:
         return RecordFile(path=self._font(face).with_suffix(".json"), decoder=msgspec.json.Decoder(_Stamp))
 
-    def _verdict(self, face: Faces, /) -> RecordFile[_Verdict]:
-        return RecordFile(path=self.output / "check" / f"{face.postscript}.json", decoder=msgspec.json.Decoder(_Verdict))
-
     def _approval(self, face: Faces, /) -> RecordFile[ShapingTests]:
-        return RecordFile(path=self.root / self.fonts.approvals / f"{face.postscript}.json", decoder=msgspec.json.Decoder(ShapingTests), encoder=lambda tests: tests.encoded)
+        return RecordFile(path=self.approvals / f"{face.postscript}.json", decoder=msgspec.json.Decoder(ShapingTests), encoder=lambda tests: tests.encoded)
 
     # --- [BUILDING]
 
@@ -162,15 +157,15 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
         """Keeps a font whose record names today's inputs and the stored bytes, else builds it."""
         started = time.monotonic()
 
-        def current(original: CompiledFont, /) -> Outcome[Built]:
+        def current(original: OpenTypeFont, /) -> Outcome[Built]:
             inputs = content_hash(_Stamp, self.making, original.data, face)
             match combined(self._stamp(face).read(), read_bytes(self._font(face))).outcome:
                 case Ok((stamp, data)) if (stamp.inputs, stamp.font) == (inputs, content_hash(Built, data)):
                     return Ok(Built(face=face, stamp=stamp))
                 case _:
-                    return built(original, face, corpus=self.corpus).bind(lambda done: self._written(face, done, inputs, done.font.metrics))
+                    return built(original, face).bind(lambda done: self._written(face, done, inputs, done.font.metrics))
 
-        return CompiledFont.read(self._original(face)).bind(current).map(lambda done: copy.replace(done, duration=timedelta(seconds=time.monotonic() - started)))
+        return OpenTypeFont.read(self.root / face.original).bind(current).map(lambda done: copy.replace(done, duration=timedelta(seconds=time.monotonic() - started)))
 
     def _written(self, face: Faces, done: Build, inputs: ContentHash, own: VerticalMetrics, /) -> Outcome[Built]:
         """Writes a build's UFO, then its font, then the record that makes them current."""
@@ -185,13 +180,13 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
     def _aligned(self, family: tuple[Built, ...], /) -> Outcome[tuple[Built, ...]]:
         """Rewrites each font of a family that holds another line than the family shares."""
         shared = tuple(done.stamp.own for done in family)
-        return accumulated(Ok(done) if done.stamp.metrics == metrics else self._remetered(done, metrics) for done in family for metrics in (done.stamp.own.aligned(shared),))
+        return accumulated(Ok(done) if done.stamp.metrics == metrics else self._realigned(done, metrics) for done in family for metrics in (done.stamp.own.aligned(shared),))
 
-    def _remetered(self, done: Built, metrics: VerticalMetrics, /) -> Outcome[Built]:
+    def _realigned(self, done: Built, metrics: VerticalMetrics, /) -> Outcome[Built]:
         ufo = self._ufo(done.face)
         return (
-            combined(catch(ufoLib2.Font.open, exception=UFOLibError)(ufo, lazy=False).map_error(partial(Fault.of, Reason.UNREADABLE, ufo)), CompiledFont.read(self._font(done.face)))
-            .map(lambda source, font: Build(ufo=source, font=font).remetered(metrics))
+            combined(catch(ufoLib2.Font.open, exception=UFOLibError)(ufo, lazy=False).map_error(partial(Fault.of, Reason.UNREADABLE, ufo)), OpenTypeFont.read(self._font(done.face)))
+            .map(lambda source, font: Build(ufo=source, font=font).with_metrics(metrics))
             .bind(lambda moved: self._written(done.face, moved, done.stamp.inputs, done.stamp.own))
             .map(lambda moved: copy.replace(done, stamp=moved.stamp))
         )
@@ -199,46 +194,38 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
     # --- [CHECKING]
 
     async def check(self, family: tuple[Faces, ...], /) -> Outcome[tuple[Built, ...]]:
-        """Builds a family and measures the selected fonts whose findings are not already recorded, after one Fontspector run over the family."""
-        return await (await self.build(family)).abind(self._judged)
+        """Builds a family and checks its selected fonts, each in a worker process."""
 
-    async def _judged(self, family: tuple[Built, ...], /) -> Outcome[tuple[Built, ...]]:
-        judged = tuple(done for done in family if done.face.postscript in self.selected)
-        context = tuple(done.stamp.font for done in family)
+        async def judged(builds: tuple[Built, ...], /) -> Outcome[tuple[Built, ...]]:
+            return accumulated(await amap(partial(to_process.run_sync, self._checked, builds), (done for done in builds if done.face.postscript in self.selected)))
 
-        def known(done: Built, approved: ShapingTests | None, /) -> tuple[Built, ShapingTests | None, _Verdict | None, ContentHash]:
-            identity = content_hash(_Verdict, self.judging, done.stamp.inputs, done.stamp.font, context, approved)
-            return done, approved, self._verdict(done.face).read().to_option().filter(lambda verdict: verdict.identity == identity).to_optional(), identity
+        return await (await self.build(family)).abind(judged)
 
-        async def judged_all(approved: tuple[ShapingTests | None, ...], /) -> Outcome[tuple[Built, ...]]:
-            rows = tuple(map(known, judged, approved, strict=True))
-            files = {self._font(done.face): done.face for done in family}
-            profile = Ok(frozendict[Path, tuple[Finding, ...]]()) if all(verdict for _, _, verdict, _ in rows) else await to_thread.run_sync(fontspector.inspected, files)
+    def _checked(self, family: tuple[Built, ...], done: Built, /) -> Outcome[Built]:
+        """Returns a font that passes, measured anew where the record beside its set names other fonts, code or approval, or `UNMET` naming each finding."""
+        record = RecordFile(path=self.output / "check" / f"{done.face.postscript}.json", decoder=msgspec.json.Decoder(_Verdict))
 
-            async def verdict(row: tuple[Built, ShapingTests | None, _Verdict | None, ContentHash], /) -> Outcome[Built]:
-                done, tests, held, identity = row
-                found = Ok(held) if held is not None else await profile.abind(lambda findings: to_process.run_sync(self._measured, done, tests, identity, findings[self._font(done.face)]))
-                return found.bind(partial(self._met, done))
+        def judged(approved: ShapingTests | None, /) -> Outcome[tuple[Finding, ...]]:
+            identity = content_hash(_Verdict, self.judging, done.stamp.inputs, tuple(member.stamp.font for member in family), approved)
+            match record.read():
+                case Ok(_Verdict(identity=held, findings=findings)) if held == identity:
+                    return Ok(findings)
+                case _:
+                    fonts = accumulated(OpenTypeFont.read(self._font(member.face)) for member in (done, *(member for member in family if member.face != done.face)))
+                    return (
+                        combined(fonts, OpenTypeFont.read(self.root / done.face.original))
+                        .bind(lambda held, original: checked(held[0], done.face, original=original, approved=approved, family=held[1:]))
+                        .bind(lambda findings: record.write(_Verdict(identity=identity, findings=findings)).map(lambda _: findings))
+                    )
 
-            return accumulated(await amap(verdict, rows))
+        def met(findings: tuple[Finding, ...], /) -> Outcome[Built]:
+            match tuple(Fault(reason=Reason.UNMET, subject=done.face.postscript, member=str(finding)) for finding in findings):
+                case (first, *rest):
+                    return Error((first, *rest))
+                case _:
+                    return Ok(done)
 
-        return await accumulated(self._approval(done.face).found().map(lambda found: found.to_optional()) for done in judged).abind(judged_all)
-
-    def _measured(self, done: Built, approved: ShapingTests | None, identity: ContentHash, external: tuple[Finding, ...], /) -> Outcome[_Verdict]:
-        """Runs the library's checks on a stored font and records every finding, a missing approval of shaping one of them."""
-        unapproved = Finding(check=Check.SHAPING, subject=self._approval(done.face).path.name, measured="absent", bound="approved")
-        return (
-            combined(CompiledFont.read(self._font(done.face)), CompiledFont.read(self._original(done.face)))
-            .bind(lambda font, original: checked(font, done.face, original=original, corpus=self.corpus, approved=approved))
-            .map(lambda found: _Verdict(identity=identity, findings=(*external, *((unapproved,) if approved is None and Check.SHAPING in Check.of(done.face) else ()), *found)))
-            .bind(lambda verdict: self._verdict(done.face).write(verdict).map(lambda _: verdict))
-        )
-
-    def _met(self, done: Built, verdict: _Verdict, /) -> Outcome[Built]:
-        """Returns the font, or `UNMET` with the checks it misses and the report holding each finding."""
-        counts = Counter(finding.check for finding in verdict.findings)
-        missed = ", ".join(f"{count} {check}" for check, count in counts.items())
-        return Error(Fault.of(Reason.UNMET, done.face.postscript, self._verdict(done.face).path, member=missed)) if counts else Ok(done)
+        return self._approval(done.face).found().bind(lambda found: judged(found.to_optional())).bind(met)
 
     # --- [RELEASING]
 
@@ -246,25 +233,25 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
         """Builds a family and records the shaping of its selected text faces as approved."""
         return (await self.build(family)).bind(
             lambda builds: accumulated(
-                CompiledFont.read(self._font(done.face)).bind(lambda font: self._approval(done.face).write(ShapingTests.of(font, self.corpus or done.face.coverage.corpus))).map(lambda _: done)
+                OpenTypeFont.read(self._font(done.face)).bind(lambda font: self._approval(done.face).write(ShapingTests.of(font, done.face.coverage.corpus))).map(lambda _: done)
                 for done in builds
-                if done.face.postscript in self.selected and Check.SHAPING in Check.of(done.face)
+                if done.face.postscript in self.selected and isinstance(done.face, Face)
             )
         )
 
     def publish(self, destination: Path, done: Built, /) -> Outcome[Built]:
         """Writes a checked font into a folder as TrueType and WOFF2."""
         path = destination / self._font(done.face).name
-        return CompiledFont.read(self._font(done.face)).bind(lambda font: accumulated(starmap(atomic_write, ((path, font.data), (path.with_suffix(".woff2"), font.woff2))))).map(lambda _: done)
+        return OpenTypeFont.read(self._font(done.face)).bind(lambda font: accumulated(starmap(atomic_write, ((path, font.data), (path.with_suffix(".woff2"), font.woff2))))).map(lambda _: done)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _sources(package: str, /) -> Outcome[tuple[tuple[Path, ContentHash], ...]]:
-    """Files of an installed package with their hashes, compiled bytecode left out."""
+def _sources(package: str, /) -> Outcome[dict[str, ContentHash]]:
+    """Hash of each file of an installed package by its path inside it, compiled bytecode left out."""
     with resources.as_file(resources.files(package)) as root:
-        return accumulated(file_hash(path).map(lambda held: (path, held)) for path in sorted(root.rglob("*")) if path.is_file() and "__pycache__" not in path.parts)
+        return keyed((str(path.relative_to(root)), file_hash(path)) for path in sorted(root.rglob("*")) if path.is_file() and "__pycache__" not in path.parts)
 
 
 @cache

@@ -1,4 +1,4 @@
-"""Setting and compositor entry locks on scenes, view layers, and effects."""
+"""Locks that keep settings of a scene, its view layers and its compositor effects from setups."""
 
 from collections.abc import Mapping
 from functools import cached_property, partial
@@ -15,13 +15,10 @@ from rasm.addons.layout.items import Content, Layout
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
-from rasm.addons.panels import Panel
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.render.compositor_effects import COLOR_INPUT, Enabled
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -93,7 +90,6 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 SETTING_LOCKS: Final = Locking(key="render_setup_locks")
-ENTRY_LOCKS: Final = Locking(key="entry_locks")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -114,35 +110,6 @@ def held_owner(holder: object) -> Option[tuple[bpy.types.Scene, str]]:
             return NOTHING
 
 
-def draw_entry_locks(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
-    """Draws the lock of each enable flag and visible input of a compositor entry, inputs named under their panel."""
-
-    def named(item: bpy.types.NodeTreeInterfaceSocket) -> str:
-        match item.parent:
-            case bpy.types.NodeTreeInterfacePanel(name=str(panel)) if panel:
-                return f"{panel} > {item.name}"
-            case _:
-                return item.name
-
-    match data:
-        case bpy.types.SceneCompositorEffect() as entry:
-            for keys in addon.log.to_option(KeyedTree.used_by(entry, addon.manifest.id)).to_list():
-                inputs = ((key, item) for (side, key), item in keys.resolved.items() if side in {"INPUT", "TOGGLE"} and isinstance(item, bpy.types.NodeTreeInterfaceSocket))
-                for name, key in (
-                    *((descriptor.prop.name, descriptor.path) for enabled in Enabled for descriptor in (enabled.descriptor,)),
-                    *((named(item), key) for key, item in inputs if key != COLOR_INPUT.key and not item.hide_in_modifier),
-                ):
-                    line = layout.row(align=True)
-                    line.label(text=name)
-                    ENTRY_LOCKS.draw_toggle(key, line, context, entry, addon)
-        case _:
-            pass
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-ENTRY_LOCK_PANEL: Final = Panel(key=ENTRY_LOCKS.key, items=(Layout(draw_entry_locks, prerequisites=(ENTRY_LOCKS.operator,)),), default_closed=True)
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ENTRY_LOCKS", "ENTRY_LOCK_PANEL", "SETTING_LOCKS", "LockRequest", "Locking", "Locks"]
+__all__ = ["Locking", "Locks"]

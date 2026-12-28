@@ -21,7 +21,8 @@ from rasm.records.files import remove_folder
 from rasm.render.capture.results import Queued, RENDERS
 from rasm.render.capture.slots import slots_of
 from rasm.render.capture.stored_passes import StoredPasses
-from rasm.render.execution.render import FrameFinished, render, RenderCall, rendered_scenes
+from rasm.render.execution.render import FrameFinished, RenderCall, rendered_scenes
+from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
 from rasm.render.execution.replay import PassSource
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.paths.templates import ScenePaths
@@ -51,7 +52,7 @@ class FrameRender(Protocol):
 # --- [COMMANDS]
 
 
-def work(namespace: str, /) -> None:
+def work(namespace: str, /, *, renderer: Renderer = NATIVE_RENDERER) -> None:
     """Renders the tasks a supervisor sends on standard input in a Blender with no extension, and ends it with status 1 on a fault.
 
     A script starts it for a queue of `render_queue` through `HostCommands(commands={RunCommand.WORK: ("--python-expr", "...")})`, with this call and its own namespace.
@@ -60,7 +61,7 @@ def work(namespace: str, /) -> None:
     def rendered(scene: bpy.types.Scene, call: RenderCall, /, *, alone: bool, publish: Publish | None) -> Outcome[tuple[Written, ...]]:
         del alone
         finished: FrameFinished | None = None if publish is None else lambda _frame, files: publish(files)
-        return render(scene, call, namespace=namespace, finished=finished)
+        return renderer.render(scene, call, namespace=namespace, finished=finished)
 
     done = receive_batch(partial(open_batch, namespace, rendered))
     sys.stderr.writelines(f"{fault.message}\n" for fault in done.swap().default_value(()))
@@ -92,7 +93,7 @@ def worked(dispatcher: Dispatcher, trailing: tuple[str, ...]) -> Outcome[int]:
 
 def _dispatched(dispatcher: Dispatcher, scene: bpy.types.Scene, call: RenderCall, /, *, alone: bool, publish: Publish | None) -> Outcome[tuple[Written, ...]]:
     delivery = RENDERS[dispatcher.addon].delivery(scene, layers=call.layers, queued=Queued.STILLS if alone else Queued.FRAMES, publish=publish)
-    return dispatcher.render.rendered(dispatcher.addon, scene, call, finished=delivery)
+    return dispatcher.render.render(scene, call, namespace=dispatcher.addon.manifest.id, finished=delivery)
 
 
 # --- [TASKS]

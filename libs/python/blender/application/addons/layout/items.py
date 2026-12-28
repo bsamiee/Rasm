@@ -128,11 +128,11 @@ class Layout:
         sublayout = self.sublayout or (_continued if style or members else None)
 
         def opened(draw: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon) -> None:
-            if visible is not None and not visible.holds(context, Some(data)):
+            if visible is not None and not visible.holds(context, data):
                 return
             inner = layout if sublayout is None else sublayout(layout)
             for name, value in style:
-                setattr(inner, name, value.holds(context, Some(data)) if isinstance(value, Condition) else value)
+                setattr(inner, name, value.holds(context, data) if isinstance(value, Condition) else value)
             for name, member in members:
                 match member(held, context, data):
                     case Some(str(text)):

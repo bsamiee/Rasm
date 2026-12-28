@@ -203,7 +203,7 @@ internal sealed record PaneTree {
         Seq<TouchShape> Within(LayoutNode layout)
             => layout.View.Behavior switch {
                 _ when !layout.Visible => [],
-                var behavior when layout.HasBackground || behavior.Interaction.IsSome || behavior.Drop.IsSome || !behavior.Menu.IsEmpty || layout.View is View.Opening
+                var behavior when layout.HasBackground || behavior.Interaction.IsSome || behavior.Lift.IsSome || behavior.Drop.IsSome || !behavior.Menu.IsEmpty || layout.View is View.Opening
                     => Frame(layout, TouchKinds(layout)),
                 _ => (layout.View.Hovers ? Frame(layout, Touches.None) : []) + layout.Children.Bind(Within),
             };

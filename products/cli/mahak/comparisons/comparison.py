@@ -3,7 +3,8 @@
 from collections.abc import Iterator, Mapping
 import copy
 from functools import cached_property, reduce
-from itertools import batched, chain
+from itertools import chain
+import math
 from pathlib import Path
 
 from expression import Error, Ok
@@ -11,17 +12,19 @@ import msgspec
 import numpy
 
 from rasm.mahak.comparisons.pairs import Pair, Role, trials
-from rasm.mahak.comparisons.pictures import luminance
-from rasm.mahak.rubric.attributes import CONTESTS, TRIALS
+from rasm.mahak.comparisons.pictures import visited
+from rasm.mahak.rubric.attributes import CONTESTS, FEWEST, TRIALS
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor, Evidence, Provenance
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.matching import Coverage, crops, cut_alike, details, matched, Matching, tracks, watched
-from rasm.mahak.views.shots import View, WHOLE
+from rasm.mahak.views.matching import Coverage, crops, cut_alike, matched, Matching, tracks, watched
+from rasm.mahak.views.shots import CROP, View, WHOLE
+from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -65,11 +68,6 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     # --- [IDENTITY]
 
     @property
-    def commit(self) -> str:
-        """Revision that made the candidate."""
-        return self.origins[Side.CANDIDATE].revision
-
-    @property
     def route(self) -> str:
         """Production route of each source recorded in the comparison."""
         return " / ".join(f"{side} {origin.route}" for side, origin in self.origins.items())
@@ -82,13 +80,32 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def coverage(self) -> Coverage:
         """What its matched pictures settle and lack."""
-        return Coverage.of(self.medium, self.matching, thickness=self.thickness)
+        return Coverage.of(self.medium, self.matching, self.called, thickness=self.thickness)
+
+    @cached_property
+    def called(self) -> Mapping[str, str]:
+        """What the file of each source is called, nothing for one still to be drawn."""
+        return {source: name for source, file in self.rasters.items() if (name := Path(file).name.partition(".")[0])}
+
+    @property
+    def beside(self) -> tuple[str, ...]:
+        """Which file stands beside which, or beside a drawing of its own."""
+        whole = {own.uncut: (own, other) for own, other in reversed(self.matching.pairs) if not own.crop}
+        return tuple(" beside ".join(self.called.get(frame.source, "a drawing") for frame in pair) for pair in reversed(whole.values()))
+
+    @property
+    def lacking(self) -> tuple[str, ...]:
+        """What it needs before a judge can complete a grade of it: what no picture settles, the samples a claim takes and the pictures it had to leave out."""
+        least, apart = FEWEST if self.real_reference else CONTESTS, ", unless each shows a piece of its own, as `#pieces` behind a folder says" if len(self.beside) > self.independent else ""
+        few = (f"{self.independent} of the {least} independent samples a claim takes{apart}",) if self.pairs and self.anchor is None and self.independent < least else ()
+        shown = self.coverage.lacking if Side.REFERENCE in self.origins else ("something real or made to stand beside, as `--reference` names it",)
+        return (*shown, *few, *filter(None, (self.missing,)), *self.omitted)
 
     @property
     def real_reference(self) -> bool:
-        """Whether the opposite side is identified as the real thing, straight off an instrument. A map set is a made one, whatever recorded it."""
+        """Whether the opposite side is the real thing, straight off an instrument. A map set is a made one, whatever recorded it."""
         reference = self.origins.get(Side.REFERENCE)
-        return reference is not None and reference.route.recorded and not reference.lacking
+        return reference is not None and reference.route.recorded
 
     # --- [FRAMES]
 
@@ -148,7 +165,7 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         doubled = len(frames) - len({frame.file for frame in frames})
         if doubled:
             return Error(Fault.of(Reason.INVALID, self.subject, f"{doubled} pictures share the view, light, place, setting and moment of another"))
-        beside = matched(frames)
+        beside = matched(frames, copy.replace(self, rasters=whole.rasters).called)
         singles = () if Side.REFERENCE in sides else tuple((frame,) for track in tracks(frames) for frame in watched(track))
         held = copy.replace(
             self,
@@ -159,7 +176,7 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             faults=whole.faults,
             motion=whole.motion,
             omitted=whole.omitted,
-            rasters={frame.source: str(path) for frame, path in whole.frames},
+            rasters=whole.rasters,
         )
         stated = copy.replace(held, subject="", word="", study="", home="", digest="", rasters={})
         return Ok(copy.replace(held, digest=self.digest or named(stated)).tried())
@@ -173,22 +190,25 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return copy.replace(self, controls=controls, pairs=pairs)
 
     def exposed(self) -> "Outcome[Comparison]":
-        """Shows each made picture as bright as the photograph beside it where neither side settles the exposure of both, as a camera would have.
+        """Shows each made picture as bright as the photograph beside it where neither side settles the exposure of both, as a camera would have, and a clip as bright as all of its pictures together.
 
         How bright the thing itself is stays open then. Media that bring a light of their own keep it.
 
         Returns:
             Comparison with the light each picture is shown with, or the fault of a picture that cannot be read.
         """
-        unlit = (pair for pair in reversed(self.matching.pairs) if self.medium.lit and not pair[0].crop and pair[0].channel is None and None in {pair[0].white, pair[1].white})
-        first = {pair[0].uncut: pair for pair in unlit}
+        unlit = tuple(pair for pair in self.matching.pairs if self.medium.lit and not pair[0].crop and pair[0].channel is None and None in {pair[0].white, pair[1].white})
 
-        def shown(levels: tuple[float, ...], /) -> "Comparison":
-            gains = {track: real / max(made, 1e-6) for track, (made, real) in zip(first, batched(levels, 2, strict=True), strict=True)}
+        linear = srgb_eotf(numpy.arange(256) / 255.0)
+
+        def shown(levels: tuple[tuple[float, ...], ...], /) -> "Comparison":
+            tracks = grouped((own.uncut, light) for (own, _), light in zip(unlit, zip(*levels, strict=True), strict=True))
+            gains = {track: sum(real for _, real in held) / max(sum(made for made, _ in held), 1e-6) for track, held in tracks.items()}
             pairs = tuple((copy.replace(own, gain=gains.get(own.uncut, 1.0)), other) for own, other in self.matching.pairs)
             return copy.replace(self, matching=copy.replace(self.matching, pairs=pairs))
 
-        return completed(luminance(frame, self.source(frame)) for pair in first.values() for frame in pair).map(shown)
+        sides = (((frame, self.source(frame)) for frame in side) for side in zip(*unlit, strict=True))
+        return completed(visited(side, lambda _, codes: Ok(float(linear[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1]))) for side in sides).map(shown) if unlit else Ok(self)
 
     # --- [ACCOUNT]
 
@@ -213,12 +233,15 @@ def named(*values: object) -> str:
 
 
 def _detailed[P: tuple[Frame, ...]](views: tuple[P, ...], seed: int, /) -> Iterator[P]:
-    """Yields each view with the crops a judge needs of it: none of a still shown whole at its own size, and none where they were drawn beside it."""
+    """Yields each view with the crops a judge needs of a still it sees reduced, unless they were drawn beside it: some at its own pixels, and in one more than ten times as wide two halfway between them and the whole."""
     drawn = {view[0].uncut for view in views if view[0].crop}
     for view in views:
-        first = view[0]
         yield view
-        yield from cut_alike(view, details(first.columns, first.rows, TRIALS, seed)) if first.plain and first.uncut not in drawn and max(first.columns, first.rows) > WHOLE else ()
+        columns, rows = view[0].columns, view[0].rows
+        least = min(columns, rows)
+        if view[0].plain and view[0].uncut not in drawn and max(columns, rows) > WHOLE and least >= CROP:
+            halfway = crops(columns, rows, 2, seed, size=math.isqrt(least * CROP)) if least > 10 * CROP else ()
+            yield from cut_alike(view, chain(halfway, crops(columns, rows, min(TRIALS, columns // CROP * (rows // CROP)), seed)))
 
 
 def _halves(comparison: Comparison, /) -> Iterator[Frame]:

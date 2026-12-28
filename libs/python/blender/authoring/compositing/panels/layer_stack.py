@@ -32,7 +32,7 @@ from rasm.addons.theme import CLEAR
 from rasm.compositing.effects.declaration import Entry
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.panels.effect_commands import EffectCommands
-from rasm.compositing.panels.effects import draw_inputs, node_editors
+from rasm.compositing.panels.effects import draw_inputs
 from rasm.compositing.panels.layer_commands import Edit, LayerCommands, selected_layer
 from rasm.compositing.stacks import documents
 from rasm.compositing.stacks.layers import LayerStack, OWNERSHIP, StackLayer, StackPlace, TITLE, unkeyed
@@ -350,7 +350,6 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         for panel in keys.item(layer.key, bpy.types.NodeTreeInterfacePanel).to_option().to_list():
             draw_inputs(layout, context, keys, stack.owner, panel.interface_items, header=header)
-        node_editors(layout, (node for key, node in keys.nodes.items() if key.startswith(f"{layer.key}_")))
 
     # --- [REGISTRATION]
 
@@ -366,4 +365,4 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LayerStackEditor", "StackLook"]
+__all__ = ()

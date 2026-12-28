@@ -1,17 +1,17 @@
 """Write Blender shader values as MaterialX nodes, and read them back as Blender expressions."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from functools import cache, partial, reduce
-from itertools import chain
 from math import cos, pi, radians, sin
 from types import MappingProxyType
-from typing import Final, Literal
+from typing import Final
 
 import bpy
-from expression import NOTHING, option
+from expression import NOTHING
 from MaterialX import PyMaterialXCore
 from MaterialX.PyMaterialXCore import (
     BSDF_TYPE_STRING,
+    createValidName,
     DISPLACEMENT_SHADER_TYPE_STRING,
     Document,
     EDF_TYPE_STRING,
@@ -34,31 +34,26 @@ from rasm.datablocks.rna.values import Value
 from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.interchange.nodes import COMPOSITES, CONTENTS, fractal, Operation, OPERATIONS, Port
-from rasm.materials.interchange.trees import LiveTree, OUTPUT_VALUE
+from rasm.materials.interchange.nodes import COMPOSITES, fractal, Operation, OPERATIONS
+from rasm.materials.interchange.trees import Link, LiveTree, OUTPUT_VALUE, plain_value, Record, recorded, remember, remembered, restored, SOCKET_KINDS, Term
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import bump, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture, MATERIALX_ADDRESS
 from rasm.materials.weathering.events import geometry_attribute
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
+from rasm.nodes.expressions.simplification import simplified
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, socket_type_of, vector_math, vector_rotate
 from rasm.nodes.settings.images import FileImage
 from rasm.rasters.color.processors import named_space, REC709_SCENE, space_processor
 from rasm.records.faults import Fault, Faults
 from rasm.records.hashes import content_hash
+from rasm.records.iterables import reachable
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import length_units, resolved_filename, search_path
 from rasm.textures.materialx.networks import component_count, component_index, graph_values, Network, Operand, selected_output, unwrap
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SOCKET_KINDS: Final[Mapping[type[bpy.types.NodeSocket], str]] = MappingProxyType({
-    bpy.types.NodeSocketFloat: "float",
-    bpy.types.NodeSocketInt: "float",
-    bpy.types.NodeSocketBool: "float",
-    bpy.types.NodeSocketVector: "vector3",
-    bpy.types.NodeSocketColor: "color3",
-})
 SLOPE_GAIN: Final = 16.0
 """Height per texture repeat that `heighttonormal` divides out."""
 CLOSURES: Final = frozenset((BSDF_TYPE_STRING, EDF_TYPE_STRING, VDF_TYPE_STRING, SURFACE_SHADER_TYPE_STRING, VOLUME_SHADER_TYPE_STRING, DISPLACEMENT_SHADER_TYPE_STRING))
@@ -73,6 +68,10 @@ _SPACES: Final[Mapping[str, str]] = MappingProxyType({
     "srgb_p3d65_scene": "srgb_displayp3",
     "lin_p3d65_scene": "lin_displayp3",
 })
+_HOLDING: Final = (bpy.types.ShaderNodeTexImage, bpy.types.ShaderNodeTexEnvironment, bpy.types.ShaderNodeTexIES, bpy.types.ShaderNodeScript)
+"""Nodes that show a file or a data-block, which their settings alone do not bring back."""
+_FLAT: Final = (bpy.types.ShaderNodeUVMap, bpy.types.ShaderNodeAttribute, bpy.types.ShaderNodeMapping)
+"""Nodes behind coordinates of two lanes, whose third is 0 already."""
 _GENERATED: Final = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector)
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -107,6 +106,11 @@ class Frame(Struct, frozen=True, kw_only=True):
     tangents: Callable[[str], tuple[str, str] | None] = lambda _: None
     baked: Callable[[bpy.types.NodeSocket, str], tuple[str, str] | None] = lambda _source, _kind: None
 
+    @property
+    def units(self) -> tuple[float, float]:
+        """What the numbers of a Blender node are counted in."""
+        return self.meters_per_unit, self.white_luminance
+
 
 class InexpressibleError(MaterialXError):
     """Value no MaterialX node states, naming the node and why."""
@@ -117,34 +121,19 @@ class InexpressibleError(MaterialXError):
 # --- [WRITING]
 
 
-def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callable[[Faults], None], /) -> Callable[[Input, str], Operand | None]:
-    """Returns a function that writes a term once and answers it as a MaterialX type, or nothing for an input left to its default.
+def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callable[[Faults], None], /) -> tuple[Callable[[Input, str], Operand | None], Callable[[Expr], Term]]:
+    """Returns a function that writes a term once and answers it as a MaterialX type, or nothing for an input left to its default, and one that names what was written.
 
     A value MaterialX cannot state is baked over the object where the frame can, else its input keeps the value typed on the socket. Either is reported.
     """
     defined: dict[str, NodeDef] = {}
+    written: dict[tuple[Expr, str], Term] = {}
 
     def refused(expr: Expr, cause: str, /) -> InexpressibleError:
         return InexpressibleError(live.places.get(expr.occurrence, rna_definition(expr.kind).name), cause)
 
-    @cache
-    def replaced(term: Expr, kind: str, cause: str, /) -> Operand | None:
-        tap = live.taps[term]
-        place = live.places[term.occurrence]
-        if (sampled := frame.baked(tap.source, kind)) is not None:
-            file, chart = sampled
-            lost(Fault.of(TextureReason.BAKED, place, cause, member=tap.source.name))
-            network = Network(document)
-            stored = {"float": "float", "color3": "color3"}.get(kind, "vector3")
-            image = network.node("image", stored, place, file=file, texcoord=chart_coordinates(network, chart), uaddressmode="clamp", vaddressmode="clamp")
-            if stored == "color3":
-                Network.stated(image, "file").setColorSpace("lin_rec709")
-            return image
-        lost(Fault.of(TextureReason.OMITTED, place, cause, member=f"its link to {tap.target.name}"))
-        return None if tap.target.hide_value else constant_operand(tuple(tap.target.default_value) if hasattr(tap.target.default_value, "__len__") else tap.target.default_value, kind)
-
-    def chart_coordinates(network: Network, name: str, /) -> Node:
-        return network.node("geompropvalue", "vector2", name, geomprop=name) if name else network.node("texcoord", "vector2")
+    def named(expr: Expr, /) -> Term:
+        return written.get((expr.occurrence, str(expr.socket)))
 
     def scoped(network: Network, parameters: Mapping[str, PyMaterialXCore.Input] | None = None, /) -> Callable[[Input, str], Operand | None]:
         """Writes into the document, or into the graph of a definition that reads its inputs."""
@@ -160,6 +149,9 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
                         if parameters is not None or term not in live.taps:
                             raise
                         held = replaced(term, kind, str(cause.args[-1]))
+                    else:
+                        if parameters is None and isinstance(held, Node):
+                            written[term.occurrence, str(term.socket)] = Link(held.getName())
                     return converted(network, held, kind) if held is not None else None
                 case _:
                     return constant_operand(term, kind)
@@ -167,12 +159,28 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
         def node(category: str, kind: str, name: str = "", /, **inputs: Operand | None) -> Node:
             return network.node(category, kind, name, **{key: held for key, held in inputs.items() if held is not None})
 
-        def coordinates(term: Input, /) -> Operand | None:
-            return value(term, "vector2") if term is not None else chart(frame.primary) if frame.primary else None
-
         @cache
         def chart(name: str, /) -> Node:
-            return chart_coordinates(network, name)
+            return node("geompropvalue", "vector2", name, geomprop=name) if name else node("texcoord", "vector2")
+
+        @cache
+        def replaced(term: Expr, kind: str, cause: str, /) -> Operand | None:
+            """Stands an image or the socket's own value in for a term, which a record keeps as the node it was unless that shows a file."""
+            tap, place = live.taps[term], live.places[term.occurrence]
+            sampled = frame.baked(tap.source, kind)
+            typed = None if sampled is not None or tap.target.hide_value else plain_value(tap.target.default_value)
+            held, stand = None if typed is None else constant_operand(typed, kind), typed
+            if sampled is not None:
+                file, name = sampled
+                held = node("image", kind if kind in {"float", "color3"} else "vector3", place, file=file, texcoord=chart(name), uaddressmode="clamp", vaddressmode="clamp")
+                stand = Link(held.getName())
+                if kind == "color3":
+                    Network.stated(held, "file").setColorSpace("lin_rec709")
+            loss = (TextureReason.OMITTED, f"its link to {tap.target.name}") if sampled is None else (TextureReason.BAKED, tap.source.name)
+            lost(Fault.of(loss[0], place, cause, member=loss[1]))
+            if term.kind in _HOLDING:
+                written[term.occurrence, str(term.socket)] = stand
+            return held
 
         def direction(name: str, /) -> Node:
             return node("transformvector", "vector3", name, **{"in": node("geompropvalue", "vector3", name, geomprop=name)}, fromspace="object", tospace="world")
@@ -191,12 +199,8 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
                 case bpy.types.ShaderNodeValue | bpy.types.ShaderNodeRGB:
                     kind = SOCKET_KINDS[expr.socket_type]
                     return node("constant", kind, label, value=constant_operand(settings[OUTPUT_VALUE], kind))
-                case bpy.types.ShaderNodeSeparateXYZ:
-                    return node("extract", "float", label, **{"in": value(row[0], "vector3")}, index="XYZ".index(str(expr.socket)))
-                case bpy.types.ShaderNodeSeparateColor if settings["mode"] in {"RGB", "HSV"}:
-                    color = value(row[0], "color3")
-                    channels = node("rgbtohsv", "color3", label, **{"in": color}) if settings["mode"] == "HSV" else color
-                    return node("extract", "float", label, **{"in": channels}, index=_CHANNELS.index(str(expr.socket)))
+                case bpy.types.ShaderNodeSeparateColor if settings["mode"] == "HSV":
+                    return node("extract", "float", label, **{"in": node("rgbtohsv", "color3", label, **{"in": value(row[0], "color3")})}, index=_CHANNELS.index(str(expr.socket)))
                 case bpy.types.ShaderNodeCombineColor if settings["mode"] == "HSV":
                     lanes = {f"in{index}": value(term, "float") for index, term in enumerate(row[:3], 1)}
                     return node("hsvtorgb", "color3", label, **{"in": node("combine3", "color3", label, **lanes)})
@@ -207,7 +211,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
                 case bpy.types.ShaderNodeTexImage:
                     return image(expr, terms.get("Vector"), label)
                 case bpy.types.ShaderNodeUVMap:
-                    return chart(frame.charts.get(str(settings["uv_map"]), str(settings["uv_map"])) or frame.primary)
+                    return chart(chart_property(expr))
                 case bpy.types.ShaderNodeTexCoord if expr.socket == "UV":
                     return chart(frame.primary)
                 case bpy.types.ShaderNodeTexCoord if expr.socket == "Generated":
@@ -216,26 +220,30 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
                     corner, size = frame.bounds
                     position = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector)
                     return value(vector_math("DIVIDE", vector_math("SUBTRACT", position, corner), size), "vector3")
-                case bpy.types.ShaderNodeAttribute if settings["attribute_type"] == "GEOMETRY" and settings["attribute_name"]:
-                    return attribute(str(settings["attribute_name"]), str(expr.socket), label)
-                case bpy.types.ShaderNodeVertexColor if settings["layer_name"]:
-                    return attribute(str(settings["layer_name"]), str(expr.socket), label)
+                case bpy.types.ShaderNodeAttribute | bpy.types.ShaderNodeVertexColor if settings.get("attribute_type", "GEOMETRY") == "GEOMETRY" and (
+                    name := str(settings.get("attribute_name") or settings.get("layer_name") or "")
+                ):
+                    held = node("geompropvalue", {"Alpha": "color4", "Fac": "float", "Factor": "float", "Vector": "vector3"}.get(str(expr.socket), "color3"), label, geomprop=name)
+                    return node("extract", "float", label, **{"in": held}, index=3) if expr.socket == "Alpha" else held
                 case bpy.types.ShaderNodeTangent if settings["direction_type"] == "UV_MAP":
-                    return tangent(expr, str(settings["uv_map"]), label)
+                    if (held := chart_property(expr)) == frame.primary:
+                        return node("tangent", "vector3", label, space="world")
+                    if (names := frame.tangents(held)) is None:
+                        raise refused(expr, f"The receiving mesh holds no tangents of {held}")
+                    return node("normalize", "vector3", label, **{"in": direction(names[0])})
                 case bpy.types.ShaderNodeVectorRotate if settings["rotation_type"] != "EULER_XYZ" and not settings["invert"] and terms.get("Center") in {None, (0.0, 0.0, 0.0)}:
                     mode = str(settings["rotation_type"])
                     axis = value(terms["Axis"], "vector3") if mode == "AXIS_ANGLE" else tuple(float(mode[0] == name) for name in "XYZ")
                     return node("rotate3d", "vector3", label, **{"in": value(terms["Vector"], "vector3")}, amount=value(product(terms["Angle"], -180.0 / pi), "float"), axis=axis)
                 case bpy.types.ShaderNodeTexNoise if _is_plain(expr):
                     point, scale, detail, roughness, lacunarity, _ = row
-                    flat = settings["noise_dimensions"] == "2D"
-                    at = vector_math("SCALE", _GENERATED if point is None else point, scale)
-                    where = {"texcoord": value(at, "vector2")} if flat else {"position": value(at, "vector3")}
-                    return node("fractal2d" if flat else "fractal3d", "float", label, octaves=int(detail) + 1, lacunarity=value(lacunarity, "float"), diminish=value(roughness, "float"), **where)
+                    category, where, lanes = ("fractal2d", "texcoord", "vector2") if settings["noise_dimensions"] == "2D" else ("fractal3d", "position", "vector3")
+                    at = value(vector_math("SCALE", _GENERATED if point is None else point, scale), lanes)
+                    return node(category, "float", label, octaves=int(detail) + 1, lacunarity=value(lacunarity, "float"), diminish=value(roughness, "float"), **{where: at})
                 case bpy.types.ShaderNodeNormalMap if settings["space"] == "TANGENT" and settings["convention"] == "OPENGL" and row[0] == 1.0:
-                    return normal_map(expr, row[1], label)
+                    return kept(node("normalmap", "vector3", label, **{"in": value(row[1], "vector3")}, **normal_frame(expr, label)), expr)
                 case bpy.types.ShaderNodeBump:
-                    return bump(expr, terms, label)
+                    return kept(bump(expr, terms, label), expr)
                 case _:
                     pass
             if (operation := next((held for held in OPERATIONS if held.matches(expr)), None)) is not None:
@@ -252,55 +260,39 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
             held = live.nodes[expr.occurrence]
             picture = held.image if isinstance(held, bpy.types.ShaderNodeTexImage) else None
             if picture is None:
-                return constant_operand((0.0, 0.0, 0.0, 1.0), "color3") if expr.socket == "Color" else 1.0
+                return (0.0, 0.0, 0.0) if expr.socket == "Color" else 1.0
             if expr.members["projection"] != "FLAT" or picture.source in {"SEQUENCE", "MOVIE", "VIEWER"} or (file := frame.image(picture)) is None:
                 raise refused(expr, f"MaterialX reads no {str(expr.members['projection']).lower()} projection of a {picture.source.lower()} image")
             space = unwrap(picture.name, image_colorspace(picture, PyOpenColorIO.GetCurrentConfig()))
-            address = MATERIALX_ADDRESS[str(expr.members["extension"])]
-            sampled = pixels(
-                file,
-                "" if space.isData() else space.getInteropID() or space.getName(),
-                address,
-                "cubic" if expr.members["interpolation"] == "Smart" else str(expr.members["interpolation"]).lower(),
-                at,
-                label,
-            )
-            return node("extract", "float", f"{label} alpha", **{"in": sampled}, index=3) if expr.socket == "Alpha" else sampled
+            address, blend = MATERIALX_ADDRESS[str(expr.members["extension"])], str(expr.members["interpolation"]).lower()
+            sampled = pixels(file, "" if space.isData() else space.getInteropID() or space.getName(), address, "cubic" if blend == "smart" else blend, at, label)
+            if expr.socket == "Alpha":
+                return node("extract", "float", f"{label} alpha", **{"in": sampled}, index=3)
+            if picture.depth != (32 if picture.is_float else 8):
+                return sampled
+            gray = node("convert", "color3", label, **{"in": node("extract", "float", label, **{"in": sampled}, index=0)})
+            remember(gray, Link(sampled.getName()), frame.units)
+            return gray
 
         @cache
         def pixels(file: str, space: str, address: str, interpolation: str, at: Input, label: str, /) -> Node:
-            made = node("image", "color4" if space else "vector4", label, file=file, texcoord=coordinates(at), uaddressmode=address, vaddressmode=address, filtertype=interpolation)
+            where = value(at, "vector2") if at is not None else chart(frame.primary) if frame.primary else None
+            made = node("image", "color4" if space else "vector4", label, file=file, texcoord=where, uaddressmode=address, vaddressmode=address, filtertype=interpolation)
             if space:
                 Network.stated(made, "file").setColorSpace(materialx_space(space))
             return made
 
-        def attribute(name: str, socket: str, label: str, /) -> Operand | None:
-            match socket:
-                case "Alpha":
-                    return node("extract", "float", label, **{"in": node("geompropvalue", "color4", label, geomprop=name)}, index=3)
-                case "Fac" | "Factor":
-                    return node("geompropvalue", "float", label, geomprop=name)
-                case "Vector":
-                    return node("geompropvalue", "vector3", label, geomprop=name)
-                case _:
-                    return node("geompropvalue", "color3", label, geomprop=name)
-
-        def tangent(expr: Expr, chart_name: str, label: str, /) -> Operand | None:
-            held = frame.charts.get(chart_name, chart_name)
-            if not chart_name or held == frame.primary:
-                return node("tangent", "vector3", label, space="world")
-            if (names := frame.tangents(held)) is None:
-                raise refused(expr, f"The receiving mesh holds no tangents of {chart_name}")
-            return node("normalize", "vector3", label, **{"in": direction(names[0])})
+        def chart_property(expr: Expr, /) -> str:
+            """Names the mesh property behind the UV map a node states, that of the drawn one where it states none."""
+            name = str(expr.members.get("uv_map") or "")
+            return frame.charts.get(name, name) or frame.primary
 
         def normal_frame(expr: Expr, label: str, /) -> dict[str, Operand]:
             """Connects the tangents of a UV map that is not drawn by default."""
-            name = str(expr.members.get("uv_map", ""))
-            held = frame.charts.get(name, name)
-            if not name or held == frame.primary:
+            if (held := chart_property(expr)) == frame.primary:
                 return {}
             if (names := frame.tangents(held)) is None:
-                lost(Fault.of(TextureReason.APPROXIMATED, label, "It turns with the default UV map instead", member=f"the tangents of {name}"))
+                lost(Fault.of(TextureReason.APPROXIMATED, label, "It turns with the default UV map instead", member=f"the tangents of {held}"))
                 return {}
             along, across = map(direction, names)
             unit = node("normalize", "vector3", label, **{"in": along})
@@ -308,9 +300,9 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
             hand = node("sign", "float", label, **{"in": node("dotproduct", "float", label, in1=cross, in2=across)})
             return {"tangent": unit, "bitangent": node("multiply", "vector3", label, in1=cross, in2=hand)}
 
-        def normal_map(expr: Expr, color: Input, label: str, /) -> Node:
-            made = node("normalmap", "vector3", label, **{"in": value(color, "vector3")}, **normal_frame(expr, label))
-            remember(made, expr.members, ("uv_map", "base"))
+        def kept(made: Node, expr: Expr, /) -> Node:
+            if parameters is None:
+                remember(made, recorded(expr, named), frame.units)
             return made
 
         def bump(expr: Expr, terms: Mapping[str, Input], label: str, /) -> Node:
@@ -321,75 +313,51 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, lost: Callabl
             strength = value(product(terms["Strength"], SLOPE_GAIN * density), "float")
             distance = value(product(terms["Distance"], -1.0 if expr.members["invert"] else 1.0), "float")
             height = node("heighttonormal", "vector3", label, **{"in": value(terms["Height"], "float"), "scale": strength, "texcoord": chart(frame.primary) if frame.primary else None})
-            height.setAttribute("blender_density", repr(density))
-            made = node("normalmap", "vector3", label, **{"in": height, "scale": distance, "normal": value(terms.get("Normal"), "vector3")})
-            made.setAttribute("blender_filter_width", str(terms["Filter Width"]))
-            return made
+            return node("normalmap", "vector3", label, **{"in": height, "scale": distance, "normal": value(terms.get("Normal"), "vector3")})
 
         def defined_node(expr: Expr, terms: Mapping[str, Input], label: str, /) -> Node:
             """Places a definition of this document for a node MaterialX states as several, which reads back as the node it was."""
-            composite = COMPOSITES.get(expr.kind)
-            title = rna_definition(expr.kind).name
+            composite, title = COMPOSITES.get(expr.kind), rna_definition(expr.kind).name
             if composite is None:
                 raise refused(expr, f"MaterialX has no node like {title}")
             given = {name: _GENERATED if term is None and name == "Vector" and "Tex" in expr.kind.__name__ else term for name, term in terms.items()}
             settled = {name: given[name] for name in composite.settled if name in given and not isinstance(given[name], Expr)}
             linked = {name: term for name, term in given.items() if name not in settled and term is not None}
-            shapes = {name: _shape_of(term) for name, term in linked.items()}
-            entries = {name: Expr(kind=bpy.types.NodeGroupInput, socket=name, socket_type=shape) for name, shape in shapes.items()}
-            content = expr.content.to_optional()
-            body = composite.body(Port(settings=expr.members, inputs={name: settled.get(name, entries.get(name)) for name in given}, content=content, socket=str(expr.socket)))
+            shapes = live.sockets.get(expr.occurrence, {})
+            entries = {name: Expr(kind=bpy.types.NodeGroupInput, socket=name, socket_type=shapes.get(name) or socket_type_of(term)) for name, term in linked.items()}
+            body = composite.body({name: settled.get(name, entries.get(name)) for name in given}, expr)
             if body is None:
                 raise refused(expr, f"MaterialX states no {title} with these settings")
-            kind = SOCKET_KINDS[expr.socket_type]
-            recorded = {
-                "blender_node": rna_definition(expr.kind).identifier,
-                "blender_socket": str(expr.socket),
-                "blender_members": _encoded(expr.members),
-                "blender_inputs": _encoded(settled),
-                **({"blender_content": _encoded(content)} if content is not None else {}),
-            }
-            name = f"{title.lower().replace(' ', '_').replace('/', '_')}_{content_hash(NodeDef, _encoded((recorded, sorted((name, SOCKET_KINDS[shape]) for name, shape in shapes.items()))).encode()).hex()[:8]}"
+            ports = {createValidName(name.lower()): name for name in entries}
+            record = recorded(expr, named, settled, ports)
+            identity = content_hash(NodeDef, record, sorted((name, SOCKET_KINDS[entry.socket_type]) for name, entry in entries.items())).hex()[:8]
+            name = f"{title.lower().replace(' ', '_').replace('/', '_')}_{identity}"
             if name not in defined:
-                defined[name] = definition(name, title, kind, recorded, {key: SOCKET_KINDS[shape] for key, shape in shapes.items()}, body)
-            ports = {port.getAttribute("blender_socket"): port for port in defined[name].getActiveInputs()}
-            made = network.graph.addNode(name, network.graph.createValidChildName(label or name), kind)
-            for key, term in linked.items():
-                if (held := value(term, ports[key].getType())) is not None:
-                    network.connect(made, ports[key], held)
+                defined[name] = definition(name, title, record, {port: SOCKET_KINDS[entries[held].socket_type] for port, held in ports.items()}, body)
+            made = network.graph.addNode(name, network.graph.createValidChildName(label or name), record.shape)
+            for port, held in ports.items():
+                if (stated := value(linked[held], defined[name].getActiveInput(port).getType())) is not None:
+                    network.connect(made, defined[name].getActiveInput(port), stated)
             return made
 
         return value
 
-    def definition(name: str, title: str, kind: str, recorded: Mapping[str, str], ports: Mapping[str, str], body: Input, /) -> NodeDef:
-        made = document.addNodeDef(f"ND_{name}", kind, name)
+    def definition(name: str, title: str, record: Record, ports: Mapping[str, str], body: Input, /) -> NodeDef:
+        made = document.addNodeDef(f"ND_{name}", record.shape, name)
         made.setAttribute("uiname", title)
-        for key, text in recorded.items():
-            made.setAttribute(key, text)
-        entries: dict[str, PyMaterialXCore.Input] = {}
-        for key, shape in ports.items():
-            port = made.addInput(made.createValidChildName(key.lower()), shape)
-            port.setValueString(", ".join(("0.0",) * component_count(shape)))
-            port.setAttribute("uiname", key)
-            port.setAttribute("blender_socket", key)
-            entries[key] = port
+        entries = {port: made.addInput(port, kind) for port, kind in ports.items()}
+        for port, entry in entries.items():
+            entry.setValueString(", ".join(("0.0",) * component_count(entry.getType())))
+            entry.setAttribute("uiname", record.ports[port])
         graph = document.addNodeGraph(f"NG_{name}")
         graph.setNodeDefString(made.getName())
         inside = Network(graph)
-        match scoped(inside, entries)(body, kind):
-            case Node() as result:
-                graph.addOutput("out", kind).setConnectedNode(result)
-            case result:
-                graph.addOutput("out", kind).setConnectedNode(inside.node("dot", kind, **{"in": result}))
+        held = scoped(inside, {record.ports[port]: entry for port, entry in entries.items()})(body, record.shape)
+        graph.addOutput("out", record.shape).setConnectedNode(held if isinstance(held, Node) else inside.node("dot", record.shape, **{"in": held}))
+        remember(made, record)
         return made
 
-    return scoped(Network(document))
-
-
-def remember(node: Node, members: Mapping[object, Value], names: tuple[str, ...], /) -> None:
-    """Keeps settings of the Blender node that the MaterialX node has no input for."""
-    if held := {name: members[name] for name in names if name in members}:
-        node.setAttribute("blender_members", _encoded(held))
+    return scoped(Network(document)), named
 
 
 def converted(network: Network, operand: Operand, kind: str, /) -> Operand:
@@ -410,26 +378,18 @@ def converted(network: Network, operand: Operand, kind: str, /) -> Operand:
             return network.node("convert", kind, **{"in": operand})
 
 
-def constant_operand(value: object, kind: str, /) -> Operand:
+def constant_operand(value: Value, kind: str, /) -> Operand:
     """Restates a socket's own value as a MaterialX type, colors in linear Rec.709."""
-    channels = tuple(map(float, value)) if isinstance(value, tuple) else None
+    lanes = tuple(map(float, value)) if isinstance(value, tuple) else (float(value),) * component_count(kind)
     match kind:
         case "boolean":
             return bool(value)
-        case "string" | "filename":
-            return str(value)
-        case "integer":
-            return int(numpy.mean(value))
-        case "float" if channels is None:
-            return float(value)
-        case "float" if len(channels) == 4:
-            return float(numpy.dot(channels[:3], luma()))
-        case "float":
-            return float(numpy.mean(channels))
+        case "float" | "integer":
+            number = sum(lane * share for lane, share in zip(lanes, luma(), strict=False)) if len(lanes) == 4 else sum(lanes) / len(lanes)
+            return int(number) if kind == "integer" else number
         case _:
-            width = component_count(kind)
-            lanes = (float(value),) * width if channels is None else (*channels, 0.0, 1.0)[:width]
-            return (*rec709(lanes[:3]), *lanes[3:]) if kind.startswith("color") else lanes
+            held = (*lanes, 0.0, 1.0)[: component_count(kind)]
+            return (*rec709(held[:3]), *held[3:]) if kind.startswith("color") else held
 
 
 @cache
@@ -468,20 +428,6 @@ def _is_plain(expr: Expr, /) -> bool:
     return settings["noise_type"] == "FBM" and settings["noise_dimensions"] in {"2D", "3D"} and not settings["normalize"] and distortion == 0.0 and isinstance(detail, float) and detail.is_integer()
 
 
-def _shape_of(term: Input, /) -> type[bpy.types.NodeSocket]:
-    match term:
-        case Expr(socket_type=shape):
-            return shape
-        case tuple():
-            return bpy.types.NodeSocketColor if len(term) == 4 else bpy.types.NodeSocketVector
-        case _:
-            return bpy.types.NodeSocketFloat
-
-
-def _encoded(value: object, /) -> str:
-    return msgspec.json.encode(value, enc_hook=lambda held: held.to_optional() if hasattr(held, "to_optional") else dict(held), order="deterministic").decode()
-
-
 # --- [READING]
 
 
@@ -492,60 +438,40 @@ class HeightField(Struct, frozen=True):
     strength: Input
 
 
-class Widths(Struct, frozen=True):
-    """Both widths of a highlight, still as the roughness and stretch they come from.
-
-    Attributes:
-        roughness: Geometric mean of both widths, as Blender's shaders state it.
-        stretch: Share of the wider width the squared narrower one lacks.
-    """
-
-    roughness: Input[float]
-    stretch: Input[float]
-
-
 class PortValue(Struct, frozen=True):
     """A value read from a document.
 
     Attributes:
-        value: Expression, literal, height waiting for its normal map, or widths of a highlight.
+        value: Expression, literal or height waiting for its normal map.
         components: Scalar components where the expression alone loses one.
-        coordinates: UV charts the value places, an empty name for the active one and `None` for any other origin.
-        samples: UV charts of the images the value reads.
         encoding: Color space of a file name.
         unit: MaterialX unit of distance.
     """
 
-    value: Input | HeightField | Widths
+    value: Input | HeightField
     components: tuple[Input[float], ...] = ()
-    coordinates: frozenset[str | None] = frozenset()
-    samples: frozenset[str | None] = frozenset()
     encoding: str = ""
     unit: str = ""
 
     @property
     def term(self) -> Input:
         """Expression or literal, refusing a height outside a normal map."""
-        match self.value:
-            case HeightField():
-                raise MaterialXError("heighttonormal", "Blender turns a height into a normal only at its normalmap")
-            case Widths():
-                return combine_xyz(*self.components)
-            case value:
-                return value
+        if isinstance(self.value, HeightField):
+            raise MaterialXError("heighttonormal", "Blender turns a height into a normal only at its normalmap")
+        return self.value
 
     def channel(self, index: int, /) -> Input[float]:
         """Reads one scalar component."""
-        match self.term, index:
-            case _, position if position < len(self.components):
-                return self.components[position]
-            case Expr(socket_type=bpy.types.NodeSocketColor) as term, position if position < 3:
-                return term[_CHANNELS[position]]
-            case Expr(socket_type=bpy.types.NodeSocketVector) as term, position if position < 3:
-                return term[("X", "Y", "Z")[position]]
-            case tuple(components), position if position < len(components):
-                return components[position]
-            case (Expr() | float() | int()) as term, 0:
+        match self.term:
+            case _ if index < len(self.components):
+                return self.components[index]
+            case Expr(socket_type=bpy.types.NodeSocketColor) as term if index < 3:
+                return term[_CHANNELS[index]]
+            case Expr(socket_type=bpy.types.NodeSocketVector) as term if index < 3:
+                return term[("X", "Y", "Z")[index]]
+            case tuple(components) if index < len(components):
+                return components[index]
+            case (Expr() | float() | int()) as term if index == 0:
                 return term
             case _:
                 raise MaterialXError("missing MaterialX component", index)
@@ -574,6 +500,11 @@ class Scene(Struct, frozen=True, kw_only=True):
     load: Callable[[str, ImageSettings], FileImage]
     lost: Callable[[Faults], None]
 
+    @property
+    def units(self) -> tuple[float, float]:
+        """What the numbers of a Blender node are counted in."""
+        return self.meters_per_unit, self.white_luminance
+
     def distance(self, value: PortValue, target: float, default: str = "", /) -> Input:
         """Restates an authored length, `target` being the meters in one unit of the result."""
         units = length_units()
@@ -591,8 +522,8 @@ class Scene(Struct, frozen=True, kw_only=True):
 type Inputs = Mapping[str, PortValue]
 
 
-def value_reader(scene: Scene, closure: Callable[[str, str, Inputs, Node], Input], /) -> Callable[[Document | NodeGraph], Callable[[PortElement], PortValue]]:
-    """Returns a reader of the values in a document, sending nodes that shade to `closure` with their category, output type and inputs."""
+def value_reader(document: Document, scene: Scene, closure: Callable[[str, str, Inputs, Node], Input], /) -> Callable[[PortElement], PortValue]:
+    """Returns a reader of the values in a document, a node kept from Blender as it was and any other that shades by `closure` from its category, output type and inputs."""
     search = search_path()
     config = PyOpenColorIO.GetCurrentConfig()
 
@@ -600,7 +531,7 @@ def value_reader(scene: Scene, closure: Callable[[str, str, Inputs, Node], Input
         kind, value = port.getType(), port.getValue()
         match value:
             case None if isinstance(port, PyMaterialXCore.Input) and port.getDefaultGeomPropString() == "UV0":
-                return PortValue(uv_frame("")[0], coordinates=frozenset(("",)))
+                return PortValue(uv_frame("")[0])
             case None | "" if kind in CLOSURES:
                 return PortValue(None)
             case None | bool() | int() | float():
@@ -626,8 +557,10 @@ def value_reader(scene: Scene, closure: Callable[[str, str, Inputs, Node], Input
                 scene.lost(Fault.of(TextureReason.OMITTED, place, ". ".join(map(str, cause.args)), member=f"what feeds {port.getName()}"))
                 return literal(port)
 
-        if original := declaration.getAttribute("blender_node"):
-            return restored(declaration, original, {name: read(port) for name, port in ports.items() if node.getInput(name) is not None})
+        if isinstance(record := remembered(declaration), Record):
+            return PortValue(restored(record, linked, {record.ports[name]: read(port).term for name, port in ports.items() if node.getInput(name) is not None}))
+        if (record := remembered(node, scene.units)) is not None:
+            return PortValue(linked(record.name) if isinstance(record, Link) else restored(record, linked))
         implementation = declaration.getImplementation()
         if declaration.getDocument().getDataLibrary() is not None and isinstance(implementation, NodeGraph):
             return expanded(implementation, output, {name: cache(partial(read, port)) for name, port in ports.items()})
@@ -638,7 +571,9 @@ def value_reader(scene: Scene, closure: Callable[[str, str, Inputs, Node], Input
         if (special := READERS.get(category)) is not None and (value := special(scene, node, kind, inputs)) is not None:
             return value
         try:
-            return calculated(category, output.getName(), kind, inputs, widths)
+            found = calculated(category, output.getName(), kind, inputs, widths)
+            inside = isinstance(node.getParent(), NodeGraph) and isinstance(found.value, Expr)
+            return msgspec.structs.replace(found, value=simplified(found.value)) if inside else found
         except MaterialXError:
             if not isinstance(implementation, NodeGraph):
                 raise
@@ -647,32 +582,14 @@ def value_reader(scene: Scene, closure: Callable[[str, str, Inputs, Node], Input
     def expanded(graph: NodeGraph, output: Output, inputs: Mapping[str, Callable[[], PortValue]], /) -> PortValue:
         return reader(graph, lambda name: inputs[name]())(selected_output(graph, output.getName()))
 
-    def reader(scope: Document | NodeGraph, interface: Callable[[str], PortValue] | None = None, /) -> Callable[[PortElement], PortValue]:
+    def reader(scope: Document | NodeGraph, interface: Callable[[str], PortValue] | None = None, /) -> Callable[[PortElement | Node], PortValue]:
         return graph_values(scope, translated, literal, interface=interface, connection=lambda port, value: msgspec.structs.replace(value, unit=port.getUnit()) if port.getUnit() else value)
 
-    return reader
+    def linked(name: str, /) -> Input:
+        return whole(document.getNode(name)).term
 
-
-def restored(declaration: NodeDef, original: str, inputs: Inputs, /) -> PortValue:
-    """Places the Blender node a definition was written from, with the inputs its instance states."""
-    kind = getattr(bpy.types, original)
-    settings = msgspec.json.decode(declaration.getAttribute("blender_members"))
-    settled = msgspec.json.decode(declaration.getAttribute("blender_inputs"))
-    sockets = {port.getName(): port.getAttribute("blender_socket") for port in declaration.getActiveInputs()}
-    content = declaration.getAttribute("blender_content")
-    shape = {name: held for held, name in SOCKET_KINDS.items() if held not in {bpy.types.NodeSocketInt, bpy.types.NodeSocketBool}}[declaration.getActiveOutputs()[0].getType()]
-    return PortValue(
-        Expr(
-            kind=kind,
-            members={name: tuple(value) if isinstance(value, list) else value for name, value in settings.items()},
-            inputs=(*((sockets[name], value.term) for name, value in inputs.items() if value.term is not None), *settled.items()),
-            content=option.of_optional(msgspec.json.decode(content, type=CONTENTS[kind], dec_hook=lambda _, held: option.of_optional(held)) if content else None),
-            socket=declaration.getAttribute("blender_socket"),
-            socket_type=shape,
-        ),
-        coordinates=frozenset((None,)),
-        samples=frozenset(chain.from_iterable(value.samples for value in inputs.values())),
-    )
+    whole = reader(document)
+    return whole
 
 
 # --- [TEXTURES]
@@ -698,9 +615,8 @@ def sampled_image(scene: Scene, node: Node, kind: str, inputs: Inputs, /) -> Por
         uv_frame("")[0] if coordinates.term is None else coordinates.term,
         members={"extension": ADDRESS_MODES[str(across)][0], "interpolation": IMAGE_INTERPOLATION[str(inputs["filtertype"].term)]},
     )
-    channels = (*(texture[name] for name in _CHANNELS), texture.at("Alpha"))
-    charts = frozenset(("",)) if coordinates.term is None else coordinates.coordinates or frozenset((None,))
-    return PortValue(texture if color else packed(channels[:width], color=False).value, channels[:width] if width != 3 or not color else (), coordinates=frozenset((None,)), samples=charts)
+    channels = (*(texture[name] for name in _CHANNELS), texture.at("Alpha"))[:width]
+    return PortValue(texture, channels) if width > 2 else packed(channels, color=False)
 
 
 def tiled_image(scene: Scene, node: Node, kind: str, inputs: Inputs, /) -> PortValue:
@@ -727,17 +643,15 @@ def placed_chart(coordinates: PortValue, /, *, scale: tuple[float, ...], locatio
         socket="Vector",
         socket_type=bpy.types.NodeSocketVector,
     )
-    return PortValue(mapping, coordinates=coordinates.coordinates or frozenset(("",)))
+    return PortValue(mapping)
 
 
 def widths(_scene: Scene, _node: Node, _kind: str, inputs: Inputs, /) -> PortValue:
-    """Keeps the roughness and stretch behind both widths of a highlight for the shader that reads them."""
+    """Reads both widths of a highlight, the same expression twice for a round one."""
     roughness, stretch = inputs["roughness"].term, inputs["anisotropy"].term
     square = product(roughness, roughness)
-    if stretch == 0.0:
-        return PortValue(Widths(roughness, 0.0), (square, square))
     aspect = arithmetic("SQRT", arithmetic("SUBTRACT", 1.0, stretch))
-    return PortValue(Widths(roughness, stretch), (arithmetic("DIVIDE", square, aspect), product(square, aspect)))
+    return packed((square, square) if stretch == 0.0 else (arithmetic("DIVIDE", square, aspect), product(square, aspect)), color=False)
 
 
 def placed_2d(_scene: Scene, _node: Node, _kind: str, inputs: Inputs, /) -> PortValue | None:
@@ -758,34 +672,26 @@ def attribute(scene: Scene, _node: Node, kind: str, inputs: Inputs, /) -> PortVa
     if not isinstance(name, str) or not name or not (0 < size < 4 or color):
         return None
     if kind == "vector2" and name in scene.charts:
-        return PortValue(uv_frame(name)[0], coordinates=frozenset((name,)))
+        return PortValue(uv_frame(name)[0])
     held = geometry_attribute(name, bpy.types.NodeSocketColor if color else bpy.types.NodeSocketFloat if size == 1 else bpy.types.NodeSocketVector)
     components = (*map(PortValue(held).channel, range(3)), held.at("Alpha", bpy.types.NodeSocketFloat)) if size == 4 else ()
-    return PortValue(held, components, coordinates=frozenset((None,)))
+    return PortValue(held, components)
 
 
 def noise(scene: Scene, node: Node, kind: str, inputs: Inputs, /) -> PortValue | None:
     """Places Noise Texture for the noises both hosts compute alike, and a noise of the same kind for the rest."""
-    category = node.getCategory()
-    flat = category.endswith("2d")
-    at = inputs["texcoord" if flat else "position"]
-    point = at.term if at.term is not None else uv_frame("")[0] if flat else Expr.of(bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector)
-    octaves = inputs["octaves"].term if "octaves" in inputs else 1
-    if not isinstance(octaves, int | float) or category[:-2] not in {"fractal", "noise"}:
+    terms, size, flat = {name: held.term for name, held in inputs.items()}, component_count(kind), "texcoord" in inputs
+    point, octaves, amplitude, pivot = terms["texcoord" if flat else "position"], terms.get("octaves", 1), inputs["amplitude"], terms.get("pivot", 0.0)
+    if not isinstance(octaves, int | float):
         return None
-    made = fractal(
-        point, max(int(octaves), 1), inputs["diminish"].term if "diminish" in inputs else 0.5, inputs["lacunarity"].term if "lacunarity" in inputs else 2.0, dimensions="2D" if flat else "3D"
-    )
-    pivot = inputs["pivot"].term if "pivot" in inputs else 0.0
-    if component_count(kind) > 1:
-        scene.lost(Fault.of(TextureReason.APPROXIMATED, node.getNamePath(), "Its channels after the first follow another pattern", member="the colors of its noise"))
-        made = made.at("Color", bpy.types.NodeSocketColor)
-        lanes = tuple(
-            arithmetic("ADD", product(made[channel], PortValue(inputs["amplitude"].value).channel(index if component_count(kind) == 3 and isinstance(inputs["amplitude"].term, tuple) else 0)), pivot)
-            for index, channel in enumerate(_CHANNELS)
-        )
-        return packed(lanes[: min(component_count(kind), 3)], color=kind.startswith("color"))
-    return PortValue(arithmetic("ADD", product(made, inputs["amplitude"].term), pivot), coordinates=frozenset((None,)))
+    at = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector) if point is None else point
+    made = fractal(at, max(int(octaves), 1), terms.get("diminish", 0.5), terms.get("lacunarity", 2.0), dimensions="2D" if flat else "3D")
+    if size == 1:
+        return PortValue(arithmetic("ADD", product(made, amplitude.term), pivot))
+    scene.lost(Fault.of(TextureReason.APPROXIMATED, node.getNamePath(), "Its channels after the first follow another pattern", member="the colors of its noise"))
+    colors, each = made.at("Color", bpy.types.NodeSocketColor), isinstance(amplitude.term, tuple)
+    lanes = (arithmetic("ADD", product(colors[channel], amplitude.channel(index if each else 0)), pivot) for index, channel in enumerate(_CHANNELS[:size]))
+    return packed(tuple(lanes), color=kind.startswith("color"))
 
 
 def position(scene: Scene, _node: Node, _kind: str, inputs: Inputs, /) -> PortValue | None:
@@ -793,36 +699,32 @@ def position(scene: Scene, _node: Node, _kind: str, inputs: Inputs, /) -> PortVa
     if inputs["space"].term != "world" or scene.scene_meters in {None, scene.meters_per_unit}:
         return None
     held = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Position", socket_type=bpy.types.NodeSocketVector)
-    return PortValue(vector_math("SCALE", held, scene.meters_per_unit / scene.scene_meters), coordinates=frozenset((None,)))
+    return PortValue(vector_math("SCALE", held, scene.meters_per_unit / scene.scene_meters))
 
 
 # --- [NORMALS]
 
 
-def height_field(scene: Scene, node: Node, _kind: str, inputs: Inputs, /) -> PortValue | None:
+def height_field(scene: Scene, _node: Node, _kind: str, inputs: Inputs, /) -> PortValue | None:
     """Keeps a height sampled over the drawn chart for the normal map that reads it."""
-    if (coordinates := inputs["texcoord"]).term is not None and coordinates.coordinates != frozenset(("",)):
+    if _uv_maps((inputs["texcoord"].term,)) != {""}:
         return None
-    density = float(node.getAttribute("blender_density") or scene.density)
-    return PortValue(HeightField(inputs["in"].term, product(inputs["scale"].term, 1.0 / (SLOPE_GAIN * density))))
+    return PortValue(HeightField(inputs["in"].term, product(inputs["scale"].term, 1.0 / (SLOPE_GAIN * scene.density))))
 
 
-def normal_vector(_scene: Scene, node: Node, _kind: str, inputs: Inputs, /) -> PortValue:
+def normal_vector(_scene: Scene, _node: Node, _kind: str, inputs: Inputs, /) -> PortValue:
     """Reads a bump, a tangent-space normal on the chart of its image, or a normal in a frame of its own."""
     sample, scale = inputs["in"], inputs["scale"]
     tangent, bitangent, normal = authored = tuple(inputs[axis].term for axis in ("tangent", "bitangent", "normal"))
-    unidentified = frozenset((None,))
     if isinstance(sample.value, HeightField):
-        width = node.getAttribute("blender_filter_width")
-        return PortValue(bump(sample.value.height, distance=scale.term, strength=sample.value.strength, normal=normal, filter_width=float(width) if width else None), coordinates=unidentified)
-    stated = msgspec.json.decode(node.getAttribute("blender_members") or "{}", type=dict[str, str])
-    charts = tuple(chart for chart in sample.samples if chart is not None)
-    chart = stated.get("uv_map") or (charts[0] if len(charts) == 1 else "")
+        return PortValue(bump(sample.value.height, distance=scale.term, strength=sample.value.strength, normal=normal))
+    charts = _uv_maps(held for held in _behind((sample.term,)) if held.kind is bpy.types.ShaderNodeTexImage)
+    chart = next(iter(charts)) if len(charts) == 1 else ""
     along, across = scale.channel(0), scale.channel(1) if isinstance(scale.term, tuple) or scale.components else scale.channel(0)
-    if stated or authored == (None, None, None):
+    if authored == (None, None, None):
         plain = along == across == 1.0
         encoded = sample.term if plain else vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", sample.term, (0.5, 0.5, 1.0)), combine_xyz(along, across, 1.0), (0.5, 0.5, 1.0))
-        return PortValue(tangent_normal(encoded, uv_map=chart, base=msgspec.convert(stated["base"], Literal["ORIGINAL", "DISPLACED"]) if "base" in stated else None), coordinates=unidentified)
+        return PortValue(tangent_normal(encoded, uv_map=chart))
     signed = PortValue(vector_math("MULTIPLY_ADD", sample.term, (2.0, 2.0, 2.0), (-1.0, -1.0, -1.0)))
     axes = (
         tangent if tangent is not None else frame_axis("tangent", chart),
@@ -830,7 +732,17 @@ def normal_vector(_scene: Scene, node: Node, _kind: str, inputs: Inputs, /) -> P
         normal if normal is not None else frame_axis("normal"),
     )
     turned = (vector_math("SCALE", axis, product(signed.channel(index), gain)) for index, (axis, gain) in enumerate(zip(axes, (along, across, 1.0), strict=True)))
-    return PortValue(vector_math("NORMALIZE", reduce(partial(vector_math, "ADD"), turned)), coordinates=unidentified)
+    return PortValue(vector_math("NORMALIZE", reduce(partial(vector_math, "ADD"), turned)))
+
+
+def _behind(terms: Iterable[Input], /) -> Iterable[Expr]:
+    """Finds every node some values come from."""
+    return reachable((term for term in terms if isinstance(term, Expr)), lambda held: (term for _, term in held.inputs if isinstance(term, Expr)))
+
+
+def _uv_maps(terms: Iterable[Input], /) -> frozenset[str]:
+    """Names the UV maps some values are laid on, the drawn one blank."""
+    return frozenset(str(held.members["uv_map"]) for held in _behind(terms) if held.kind is bpy.types.ShaderNodeUVMap)
 
 
 def frame_axis(axis: str, chart: str = "", /) -> Expr:
@@ -852,8 +764,6 @@ def packed(components: tuple[Input[float], ...], /, *, color: bool) -> PortValue
     match components:
         case (value,):
             return PortValue(value)
-        case (Expr(kind=bpy.types.ShaderNodeSeparateXYZ | bpy.types.ShaderNodeSeparateColor, inputs=((_, source),)) as first, Expr(), Expr()) if _is_whole(first, components):
-            return PortValue(source)
         case (x, y):
             return PortValue(combine_xyz(x, y), components)
         case (x, y, z) | (x, y, z, _):
@@ -862,24 +772,10 @@ def packed(components: tuple[Input[float], ...], /, *, color: bool) -> PortValue
             raise MaterialXError("unsupported MaterialX width", len(components))
 
 
-def _is_whole(first: Expr, components: tuple[Input[float], ...], /) -> bool:
-    """Whether three scalars are the lanes of one vector or RGB color, in order."""
-    names = ("X", "Y", "Z") if first.kind is bpy.types.ShaderNodeSeparateXYZ else _CHANNELS
-    source = first.inputs[0][1]
-    alike = all(isinstance(lane, Expr) and lane.kind is first.kind and lane.inputs[0][1] is source for lane in components)
-    return alike and first.members.get("mode", "RGB") == "RGB" and tuple(lane.socket for lane in components) == names and isinstance(source, Expr)
-
-
 def calculated(category: str, output: str, kind: str, inputs: Inputs, widths: Mapping[str, int], /) -> PortValue:
     """Places the Blender node that computes an operation, or one for each channel."""
     size, color = component_count(kind), kind.startswith("color")
     terms = {name: value.term for name, value in inputs.items()}
-    carriers = tuple(inputs[name] for name in _CARRIED.get(category, inputs) if name in inputs)
-    origins = {name: frozenset(chain.from_iterable(getattr(value, name) for value in carriers)) for name in ("coordinates", "samples")}
-
-    def carried(value: PortValue, /) -> PortValue:
-        return msgspec.structs.replace(value, **origins)
-
     channel = component_index(category, output, widths.get("in", 0), index=terms.get("index"))
     match category, terms:
         case "constant", _:
@@ -887,34 +783,40 @@ def calculated(category: str, output: str, kind: str, inputs: Inputs, widths: Ma
         case ("dot", _):
             return inputs["in"]
         case _, _ if channel is not None:
-            return carried(PortValue(inputs["in"].channel(channel)))
+            return PortValue(inputs["in"].channel(channel))
         case (("combine2" | "combine3" | "combine4"), _):
-            return carried(packed(tuple(value.channel(0) for value in inputs.values()), color=color))
+            return packed(tuple(terms.values()), color=color)
         case "switch", {"which": (int() | float()) as selection}:
             return inputs.get(f"in{int(selection) + 1}", inputs["in1"])
         case "convert", _ if widths["in"] == size == 1:
-            return carried(PortValue(bool(terms["in"]) if kind == "boolean" and not isinstance(terms["in"], Expr) else terms["in"]))
+            return PortValue(bool(terms["in"]) if kind == "boolean" and not isinstance(terms["in"], Expr) else terms["in"])
         case "convert", _:
-            source = inputs["in"]
-            lanes = (source.channel(0),) * size if widths["in"] == 1 else tuple(source.channel(index) if index < widths["in"] else float(index == 3) for index in range(size))
-            whole = size == 3 and widths["in"] >= 3 and not source.components
-            return carried(PortValue(source.term) if whole and isinstance(source.term, Expr) else packed(lanes, color=color))
+            source, width = inputs["in"], widths["in"]
+            if isinstance(source.term, Expr) and (size <= 3 <= width or (width == 2 and size == 3 and source.term.kind in _FLAT)):
+                return PortValue(source.term, source.components[:size] if size < width else ())
+            return packed((source.channel(0),) * size if width == 1 else tuple(source.channel(index) if index < width else float(index == 3) for index in range(size)), color=color)
+        case "dotproduct", {"in1": Expr() as whole, "in2": tuple() as weights} if any(numpy.allclose(weights[:3], usual, atol=1e-6) for usual in (luma(), (1.0 / 3.0,) * 3)):
+            return PortValue(whole, (vector_math("DOT_PRODUCT", whole, weights),))
         case "texcoord", {"index": 0}:
-            return PortValue(uv_frame("")[0], coordinates=frozenset(("",)))
+            return PortValue(uv_frame("")[0])
         case (("tangent" | "bitangent"), {"space": str(space), "index": 0}):
             held = frame_axis(category)
-            return PortValue(held if space == "world" else shading_vector(held, vector_type="VECTOR", to="OBJECT"), coordinates=frozenset((None,)))
+            return PortValue(held if space == "world" else shading_vector(held, vector_type="VECTOR", to="OBJECT"))
         case "viewdirection", {"space": "world"}:
-            return PortValue(vector_math("SCALE", Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Incoming", socket_type=bpy.types.NodeSocketVector), -1.0), coordinates=frozenset((None,)))
+            return PortValue(vector_math("SCALE", Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Incoming", socket_type=bpy.types.NodeSocketVector), -1.0))
         case (("rotate2d" | "rotate3d"), _):
             value, clockwise, *axis = terms.values()
-            return carried(PortValue(vector_rotate(value, product(clockwise, -pi / 180.0), *axis)))
+            return PortValue(vector_rotate(value, product(clockwise, -pi / 180.0), *axis))
+        case "luminance", _:
+            return PortValue(Expr.of(bpy.types.ShaderNodeRGBToBW, terms["in"], socket_type=bpy.types.NodeSocketFloat))
+        case (("ifequal" | "ifgreater" | "ifgreatereq"), {"value1": int() | float() as left, "value2": int() | float() as right}):
+            return inputs["in1" if (left == right and category != "ifgreater") or (left > right and category != "ifequal") else "in2"]
         case "rgbtohsv", _:
             source = Expr.of(bpy.types.ShaderNodeSeparateColor, terms["in"], members={"mode": "HSV"})
-            return carried(packed(tuple(source.at(name, bpy.types.NodeSocketFloat) for name in _CHANNELS), color=True))
+            return packed(tuple(source.at(name, bpy.types.NodeSocketFloat) for name in _CHANNELS), color=True)
         case "hsvtorgb", _:
             lanes = tuple(map(inputs["in"].channel, range(3)))
-            return carried(PortValue(Expr.of(bpy.types.ShaderNodeCombineColor, *lanes, members={"mode": "HSV"}, socket_type=bpy.types.NodeSocketColor)))
+            return PortValue(Expr.of(bpy.types.ShaderNodeCombineColor, *lanes, members={"mode": "HSV"}, socket_type=bpy.types.NodeSocketColor))
         case _:
             pass
     wide = "vector3" if kind in {"vector2", "color3"} else kind
@@ -927,18 +829,18 @@ def calculated(category: str, output: str, kind: str, inputs: Inputs, widths: Ma
         ) is not None:
             shape = {"float": bpy.types.NodeSocketFloat, "vector3": bpy.types.NodeSocketVector, "color3": bpy.types.NodeSocketColor}[returns]
             operands = tuple(terms[name][:3] if isinstance(terms[name], tuple) and returns == "vector3" else terms[name] for name in row.ports if name in terms)
-            return carried(PortValue(Expr.of(row.kind, *operands, *row.constants, members=row.members, socket=row.socket or 0, socket_type=shape)))
+            return PortValue(Expr.of(row.kind, *operands, *row.constants, members=row.members, socket=row.socket or 0, socket_type=shape))
     if size > 1:
         rows = ({name: PortValue(value.channel(index) if widths[name] > 1 else value.term) for name, value in inputs.items()} for index in range(size))
-        return carried(packed(tuple(calculated(category, output, "float", row, dict.fromkeys(row, 1)).channel(0) for row in rows), color=color))
+        return packed(tuple(calculated(category, output, "float", row, dict.fromkeys(row, 1)).channel(0) for row in rows), color=color)
     match category, tuple(terms.values()):
         case "invert", (value, amount):
-            return carried(PortValue(arithmetic("SUBTRACT", amount, value)))
+            return PortValue(arithmetic("SUBTRACT", amount, value))
         case (("ifequal" | "ifgreater" | "ifgreatereq"), (left, right, held, other)):
             condition = (
                 math("COMPARE", left, right, 0.0) if category == "ifequal" else math("GREATER_THAN", left, right) if category == "ifgreater" else math("SUBTRACT", 1.0, math("LESS_THAN", left, right))
             )
-            return carried(PortValue(mix(condition, other, held, socket_type=bpy.types.NodeSocketFloat, clamp_factor=False, clamp_result=False)))
+            return PortValue(mix(condition, other, held, socket_type=bpy.types.NodeSocketFloat, clamp_factor=False, clamp_result=False))
         case _:
             raise MaterialXError(category, kind, "Blender has no node like it")
 
@@ -952,14 +854,6 @@ def _answers(row: Operation, terms: Mapping[str, Input], widths: Mapping[str, in
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
-
-_CARRIED: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType({
-    "mix": ("fg", "bg"),
-    "rotate2d": ("in",),
-    "rotate3d": ("in",),
-    **dict.fromkeys(("ifequal", "ifgreater", "ifgreatereq"), ("in1", "in2")),
-})
-"""Inputs whose UV charts a result still follows."""
 
 READERS: Final[Mapping[str, Callable[[Scene, Node, str, Inputs], PortValue | None]]] = MappingProxyType({
     "fractal2d": noise,

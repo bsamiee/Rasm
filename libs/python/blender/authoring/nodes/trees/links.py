@@ -1,4 +1,4 @@
-"""Sockets and links of live trees: finding a socket, joining two, their order, the reroutes a link runs through, and their reconciliation."""
+"""Sockets and links of live trees: finding a socket, joining two, their order, the reroutes a link runs through, a node put on them, and their reconciliation."""
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack
@@ -12,6 +12,7 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.structs import owning_id
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.interfaces.items import matched_items
@@ -211,6 +212,53 @@ def set_links(tree: bpy.types.NodeTree, rows: Iterable[tuple[bpy.types.NodeSocke
         return commit(edit.map(lambda done: done[1]), rollback, scope)
 
 
+def insert_on_links(
+    source: bpy.types.NodeSocket, node: bpy.types.Node, /, *, inlet: bpy.types.NodeSocket | None = None, outlet: bpy.types.NodeSocket | None = None, gap: float = 80.0, scope: ExitStack | None = None
+) -> Outcome[bpy.types.Node]:
+    """Puts a node between an output and everything that reads it, as dropping it on those links does.
+
+    Every link keeps its mute flag and its place on a multi-input socket, and unframed nodes behind the source move aside.
+
+    Args:
+        source: Output whose readers then read the node.
+        node: Node to put there.
+        inlet: Input that takes the output, the first enabled one of its type by default.
+        outlet: Output the readers take, the first enabled one of that type by default.
+        gap: Space left behind the node.
+        scope: Puts links and positions back when it unwinds.
+
+    Returns:
+        The node.
+    """
+
+    def port(given: bpy.types.NodeSocket | None, sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, /) -> Outcome[bpy.types.NodeSocket]:
+        fitting = (socket for socket in sockets if socket.enabled and socket.type == source.type)
+        return option.of_optional(given or next(fitting, None)).to_result_with(partial(Fault.of, Reason.ABSENT, sockets, member=source.type))
+
+    def rewire(tree: bpy.types.NodeTree, entry: bpy.types.NodeSocket, leaving: bpy.types.NodeSocket, rollback: ExitStack, /) -> Outcome[bool]:
+        readers = tuple((leaving if origin == source and link.is_valid else origin, target, link.is_muted) for link in top_first(tree) for _, origin, _, target in (endpoints(link),))
+        address, hidden = SocketAddress.of(source), source.hide
+        rollback.callback(lambda: address.socket().bind(lambda socket: write(socket, {"hide": hidden})))
+        return set_links(tree, ((source, entry, False), *readers), scope=rollback)
+
+    def make_room(tree: bpy.types.NodeTree, rollback: ExitStack, /) -> Outcome[bool]:
+        lead = source.node
+        loose = () if lead is None or not links_of(source) else tuple(other for other in tree.nodes if other.parent is None and other not in {node, lead})
+        behind = tuple(other for other in loose if lead is not None and other.location_absolute.x > lead.location_absolute.x)
+        return applied_changes(write(other, {"location": (other.location.x + node.width + gap, other.location.y)}, scope=rollback).map(bool) for other in behind)
+
+    def inserted(rollback: ExitStack, tree: bpy.types.NodeTree, /) -> Outcome[bpy.types.Node]:
+        return (
+            combined(port(inlet, node.inputs), port(outlet, node.outputs))
+            .bind(lambda entry, leaving: make_room(tree, rollback).bind(lambda _: rewire(tree, entry, leaving, rollback)))
+            .map(lambda _: node)
+        )
+
+    with ExitStack() as rollback:
+        held = owning_id(node, bpy.types.NodeTree).to_result_with(partial(Fault.of, Reason.ABSENT, node, member=bpy.types.NodeTree))
+        return commit(held.bind(partial(inserted, rollback)), rollback, scope)
+
+
 # --- [SOCKETS]
 
 
@@ -233,17 +281,6 @@ def socket_index(sockets: Iterable[bpy.types.NodeSocket], aliases: Mapping[str, 
     }
 
 
-def set_defaults(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, values: Mapping[str, Value] | Mapping[str | int, Value], keyed: Mapping[str, str]) -> Outcome[None]:
-    """Writes defaults by identifier, declaration key, label, or enabled position."""
-    index = socket_index(sockets, keyed)
-    addressed = accumulated(
-        option.of_optional(index.get(address)).to_result_with(partial(Fault.of, Reason.ABSENT, sockets, member=address)).map(lambda socket, value=value: (socket, value))
-        for address, value in values.items()
-    )
-    with ExitStack() as rollback:
-        return commit(addressed.bind(lambda rows: applied_changes(write(socket, {"default_value": value}, scope=rollback).map(bool) for socket, value in rows)), rollback).map(lambda _: None)
-
-
 # --- [INTERFACES]
 
 
@@ -263,4 +300,4 @@ def interface_sockets(tree: bpy.types.NodeTree, side: Literal["INPUT", "OUTPUT"]
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SocketAddress", "endpoints", "interface_sockets", "links_of", "new_link", "set_defaults", "set_links", "socket_at", "socket_index", "top_first"]
+__all__ = ["SocketAddress", "endpoints", "insert_on_links", "interface_sockets", "links_of", "new_link", "set_links", "socket_at", "socket_index", "top_first"]

@@ -1,5 +1,4 @@
 using CsCheck;
-using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using Rasm.Drafting.Sheets;
@@ -91,13 +90,18 @@ public sealed class MaterialsTests {
         Assert.Equal((Some<HatchFill>(HatchFill.Tinted.Solid), UnitsNet.Length.FromMillimeters(0.7m)), (solid, clearance));
     }
 
-    [Fact]
-    public void ALegendShowsEachMaterialOnceWithItsNameBesideTheSwatch() {
-        DrawingMarks legend = SectionMaterial.Legend([SectionMaterial.Ncs.Brick, SectionMaterial.Ncs.Concrete, SectionMaterial.Ncs.Brick],
-            new StyleMetrics(SheetSize.Standard.ArchD, DrawingScale.FromTerms(1, 48).ThrowIfFail()));
+    // --- [PLANTS]
 
-        Assert.Equal(["brick, common/face", "concrete, cast in place"], legend.Labels.Map(static label => label.Text));
-        Assert.Equal(legend.Strokes.Map(static stroke => stroke.Points), legend.Fills.Map(static fill => fill.Outline));
-        Assert.True(legend.Fills[0].Outline[0].Y > legend.Fills[1].Outline[2].Y);
+    [Fact]
+    public void AnExistingTreeIsAThinCrownRoundItsTrunkAndAProposedOneAThickCrownRoundAThinCross() {
+        DrawingMarks Tree(PlantStatus status) => PlantSymbol.Iso11091.At(UnitsNet.Length.FromMeters(6), DrawingScale.FromTerms(1, 50).ThrowIfFail(),
+            status, LineGroup.Group050, UnitsNet.Length.FromMeters(0.4m)).ThrowIfFail();
+        (DrawingMarks existing, DrawingMarks proposed) = (Tree(PlantStatus.Existing), Tree(PlantStatus.Proposed));
+
+        Assert.Equal([(LineWidth.Width025, UnitsNet.Length.FromMeters(3)), (LineWidth.Width050, UnitsNet.Length.FromMeters(0.2m))],
+            existing.Strokes.Map(static stroke => (stroke.Style.Width, stroke.Points[0].X)));
+        Assert.Equal([LineWidth.Width050, LineWidth.Width025, LineWidth.Width025], proposed.Strokes.Map(static stroke => stroke.Style.Width));
+        Assert.All(proposed.Strokes[1].Points, static at => Assert.Equal(UnitsNet.Length.Zero, at.Y));
+        Assert.All(proposed.Strokes[2].Points, static at => Assert.Equal(UnitsNet.Length.Zero, at.X));
     }
 }
