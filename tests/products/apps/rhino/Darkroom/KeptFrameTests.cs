@@ -39,20 +39,20 @@ public sealed class KeptFrameTests(Studio studio) {
         QueuedRender keep = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Day") };
         QueuedRender remove = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Dusk") };
         (RhinoDoc doc, CameraView camera) = await studio.PhotographAsync(keep, remove);
-        StateSource<RenderQueue> queue = RenderQueue.Of(doc);
+        StateSource<ViewList> queue = ViewList.Of(doc);
         (Seq<Guid> remaining, Seq<Guid> restored, Seq<int> moments, Seq<CameraPose> survivors) = await RhinoHost.RunAsync((
             from enabled in Scopes.Changed(() => doc.UndoRecordingEnabled, value => doc.UndoRecordingEnabled = value, value: true)
-            from scheduled in queue.Write(new Commit<RenderQueue>("Queue both", current => current.Added(keep, remove)))
+            from scheduled in queue.Write(new Commit<ViewList>("Queue both", current => current.Added(keep, remove)))
             from pinned in KeptFrames.At(remove.Id, 0).Map(static found => Assert.Single(found.ToSeq()))
             from found in KeptFrames.Find(doc, pinned, KeptSize.Print)
             from print in use(IO.lift(found.ToFin(Error.New("No dusk print"))))
             from later in KeptFrames.Keep(remove.Id, 1, print, 32)
             from replaced in KeptFrames.Keep(remove.Id, 0, print, 32)
             from replacedAgain in KeptFrames.Keep(remove.Id, 0, print, 32)
-            from removed in queue.Write(new Commit<RenderQueue>("Remove Dusk", current => current.Removed(remove.Id)))
-            from afterRemoval in RenderQueue.Read(doc)
+            from removed in queue.Write(new Commit<ViewList>("Remove Dusk", current => current.Removed(remove.Id)))
+            from afterRemoval in ViewList.Read(doc)
             from undone in IO.lift(doc.Undo)
-            from afterUndo in RenderQueue.Read(doc)
+            from afterUndo in ViewList.Read(doc)
             from index in KeptFrames.Index(remove.Id)
             from poses in toSeq(KeptSize.Items).MapM(size =>
                 from saved in KeptFrames.Find(doc, pinned, size)

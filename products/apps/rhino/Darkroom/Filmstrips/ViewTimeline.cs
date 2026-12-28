@@ -167,11 +167,11 @@ internal static class ViewTimeline {
         });
         Seq<Option<NodaTime.Duration>> included = timings.Filter(static row => !row.Away).Map(static row => row.Time).Strict();
         string total = timeline.Duration.Map(time => Wording.FormatSpan(time, culture))
-            .IfNone(() => Wording.Write(culture, "Night.NoTime"));
+            .IfNone(() => Wording.Write(culture, "Queue.NoTime"));
         return Track(frames, new Axis.Linear(domain), bars) with {
             Chosen = Some(Bound.ReadOnly<Selection>(frames, "", new Selection.One(chosen))),
             Ends = overview ? Some((
-                Wording.Write(culture, "Views.Count", ("total", spans.Count), ("tonight", included.Count)), total)) : None,
+                Wording.Write(culture, "Views.Count", ("total", spans.Count), ("chosen", included.Count)), total)) : None,
         };
     }
 

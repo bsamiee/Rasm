@@ -300,7 +300,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                     ? shown.PinnedPrints.Find(shown.Moment).Match(
                         Some: kept => KeptFrames.Pair(entry, shown.Moment, Some(kept)),
                         None: () => empty)
-                    : RenderQueue.Contains(doc, entry).Bind(present => present ? KeptFrames.Pair(entry, shown.Moment) : empty);
+                    : ViewList.Contains(doc, entry).Bind(present => present ? KeptFrames.Pair(entry, shown.Moment) : empty);
             }).As()
             from selected in saved.Match(
                 Some: pair => pair.Current.Match(
@@ -358,7 +358,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         return new StateReading<PictureReading>(cache.Read(read),
             Source.merge(view.Changed, stacks.Changed, cache.Changed, arrived.Source, live.Changed,
                 model.Feed, cameras.Feed, projections.Feed, styles.Feed, KeptFrames.Changed.Signal().Feed, renderChanged.Feed,
-                RenderJob.Changed.Feed, RenderQueue.Marks.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Feed));
+                RenderJob.Changed.Feed, ViewList.Marks.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Feed));
     }
 
     private static HashMap<Key, Transform> Sheeted(RhinoDoc doc, Rectangle3d sheet)

@@ -299,7 +299,7 @@ internal static class GradePanel {
             new KeyPlan(workspace) {
                 Hover = hover,
                 Behavior = Behavior.None with {
-                    Interaction = new Interaction.Press(_ => Workspace.Write(workspace.Document, static view => view with { Wall = new WallState.Every(view.Wall.Seen) })),
+                    Interaction = new Interaction.Press(_ => Workspace.Write(workspace.Document, static view => view with { Sheet = new SheetState.Compare(view.Sheet.Seen) })),
                     Help = new View.Text(cameras),
                 },
                 Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = cameras },

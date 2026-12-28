@@ -23,8 +23,8 @@ namespace Darkroom.Queue.Planning;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Output) {
-    private static readonly DictionaryCodec<RenderQueue> s_codec = DictionaryCodec.Json<RenderQueue>(nameof(RenderQueue), 1);
+internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output) {
+    private static readonly DictionaryCodec<ViewList> s_codec = DictionaryCodec.Json<ViewList>("RenderQueue", 1);
     private static readonly Seq<NamedTable> s_named = [NamedViews.Table, Snapshots.Table];
 
     [JsonIgnore] internal Seq<(Option<Guid> Id, RenderView View)> Sources { get; init; }
@@ -35,7 +35,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     public int Priority { get; init; }
     public Option<LocalTime> Starts { get; init; }
 
-    public static RenderQueue Empty { get; } = new([], OutputCapture.Default);
+    public static ViewList Empty { get; } = new([], OutputCapture.Default);
 
     internal QueuedRender Draft(RenderView view) => QueuedRender.Of(view) with { Size = DocumentSize };
 
@@ -49,7 +49,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
 
     // --- [DOCUMENTS]
 
-    public static StateSource<RenderQueue> Of(RhinoDoc doc)
+    public static StateSource<ViewList> Of(RhinoDoc doc)
         => StateSource.Of(
             Read(doc),
             Marks.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Feed,
@@ -65,13 +65,13 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     internal static IO<bool> Contains(RhinoDoc doc, Guid entry)
         => RenderSettingsSource.Dictionary(doc).Load(s_codec).Map(held => held.Exists(queue => queue.Entries.Exists(row => row.Id == entry)));
 
-    public static IO<RenderQueue> Read(RhinoDoc doc)
+    public static IO<ViewList> Read(RhinoDoc doc)
         => from source in RenderSettingsSource.Read(doc, static settings =>
                RenderSettingsSource.Dictionary(new RenderSettingsSource.Detached(settings)).Load(s_codec)
                    .Map(held => (Queue: held.IfNone(Empty), Size: RenderSize.Of(settings)))).OnMainThread
            from named in NamedStates.Read(doc, s_named)
            from queue in IO.lift(() => {
-               RenderQueue stored = source.Queue;
+               ViewList stored = source.Queue;
                Seq<(Option<Guid> Id, RenderView View)> sources = Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model))
                    .Map(static view => (Id: Conversions.Present(view.ActiveViewport.Id), View: (RenderView)new RenderView.Specific(view.ActiveViewport.Name)))
                    .Strict() + named.Map(static entry => (entry.Id, View: entry.Table == NamedViews.Table
@@ -104,7 +104,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
            select added;
 
     internal static IO<QueuedRender> Add(RhinoDoc doc, QueuedRender entry)
-        => from added in Of(doc).Write(new Commit<RenderQueue>(Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), queue => queue.Added(entry)))
+        => from added in Of(doc).Write(new Commit<ViewList>(Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), queue => queue.Added(entry)))
            from current in Read(doc)
            select current.Equivalent(entry).IfNone(entry);
 
@@ -112,10 +112,10 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
 
     internal Option<QueuedRender> Equivalent(QueuedRender entry) => Entries.Find(held => held.Id == entry.Id || (held.RenderIdentity() with { Id = entry.Id, Active = entry.Active }) == entry.RenderIdentity());
 
-    public RenderQueue Added(params Seq<QueuedRender> entries)
+    public ViewList Added(params Seq<QueuedRender> entries)
         => entries.Fold(this, static (queue, entry) => queue.Equivalent(entry).IsSome ? queue : queue with { Entries = queue.Entries.Add(entry) });
 
-    public RenderQueue Duplicated(Guid id)
+    public ViewList Duplicated(Guid id)
         => Entries.Find(entry => entry.Id == id).Map(entry => {
             string name = Enumerable.InfiniteSequence(2, 1).Select(number => string.Create(CultureInfo.InvariantCulture, $"{entry.Label} {number}"))
                 .Prepend(Wording.Write(LocalText.Culture, "Views.Copy", ("view", entry.Label)))
@@ -124,10 +124,10 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
             return this with { Entries = Entries.Bind(held => held.Id == id ? Seq(held, copy) : Seq(held)) };
         }).IfNone(this);
 
-    public RenderQueue Replaced(QueuedRender entry)
+    public ViewList Replaced(QueuedRender entry)
         => this with { Entries = Entries.Map(held => held.Id == entry.Id ? entry : held) };
 
-    public RenderQueue Removed(params Seq<Guid> entries) {
+    public ViewList Removed(params Seq<Guid> entries) {
         HashSet<Guid> removed = toHashSet(entries);
         return this with { Entries = Entries.Filter(held => !removed.Contains(held.Id)) };
     }

@@ -21,7 +21,7 @@ internal closed record StripContent {
     internal sealed record Strengths(StripSource.Strengths Source) : StripContent;
     internal sealed record Views : StripContent;
     internal sealed record Levels : StripContent;
-    internal sealed record Night : StripContent;
+    internal sealed record Run : StripContent;
 }
 
 internal closed record StripSource {
@@ -55,7 +55,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
     internal static IO<Unit> Open(Workspace workspace, StripSource source, Option<Guid> look = default)
         => Workspace.Write(workspace.Document, view => {
             Workspace live = workspace with { View = view };
-            return (live.Walled ? live.ShutWall() : live).Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source).AtLook(live, look)))).View;
+            return (live.ShowsSheet ? live.CloseSheet() : live).Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source).AtLook(live, look)))).View;
         });
 
     private TestStrip AtLook(Workspace workspace, Option<Guid> look)

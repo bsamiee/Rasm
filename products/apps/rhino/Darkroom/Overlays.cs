@@ -204,12 +204,12 @@ internal static class Overlays {
     };
 
     public static Pane<Workspace> Files { get; } = Veiled(nameof(Files), ProofRows.Exploded,
-        static (workspace, session) => !workspace.Walled && session.Tool == PanelInterface.Files && ProofRows.HasProof(workspace, session));
+        static (workspace, session) => !workspace.ShowsSheet && session.Tool == PanelInterface.Files && ProofRows.HasProof(workspace, session));
 
-    public static Pane<Workspace> Wall { get; } = Veiled(nameof(Wall), new Group<Workspace>(),
-        static (workspace, _) => !workspace.View.PlacingCamera && workspace.Walled) with {
+    public static Pane<Workspace> Sheet { get; } = Veiled(nameof(Sheet), new Group<Workspace>(),
+        static (workspace, _) => !workspace.View.PlacingCamera && workspace.ShowsSheet) with {
         Groups = [],
-        Composed = Some<Func<Snapshot<Workspace>, SessionView, SolvedTheme, Seq<Group<Workspace>>>>(static (snapshot, session, theme) => [QueueSession.Wall(snapshot, session, theme)]),
+        Composed = Some<Func<Snapshot<Workspace>, SessionView, SolvedTheme, Seq<Group<Workspace>>>>(static (snapshot, session, theme) => [QueueSession.Sheet(snapshot, session, theme)]),
     };
 
     private static Pane<Workspace> Veiled(string name, Group<Workspace> content, Func<Workspace, SessionView, bool> visible)
@@ -227,7 +227,7 @@ internal static class Overlays {
         Tier = Tier.Card,
         Width = s_lens,
         Height = s_lens,
-        Shown = static (workspace, session) => workspace.View.Loupe && !workspace.Walled && !workspace.Walking && !session.Hidden && session.Panel != PanelState.Closed
+        Shown = static (workspace, session) => workspace.View.Loupe && !workspace.ShowsSheet && !workspace.Walking && !session.Hidden && session.Panel != PanelState.Closed
             && session.Tool != PanelInterface.Files,
     };
 
@@ -385,7 +385,7 @@ internal static class Overlays {
     }
 
     internal static WorkspaceView OpenTool<TTool>(Workspace workspace, TTool tool) where TTool : PictureTool
-        => (workspace.Walled ? workspace.ShutWall() : workspace).Tooled(workspace.View.Held<TTool>().IsSome ? None : Some<PictureTool>(tool)).View;
+        => (workspace.ShowsSheet ? workspace.CloseSheet() : workspace).Tooled(workspace.View.Held<TTool>().IsSome ? None : Some<PictureTool>(tool)).View;
 
     private static IO<Unit> ToggleBare(RhinoDoc doc) => FinishingPanel.Interface.Show(doc).Bind(static shown => shown.Session.Show(static state => state with { Hidden = !state.Hidden }));
 
@@ -413,7 +413,7 @@ internal static class Overlays {
                 ],
                 (false, true) => [
                     Said(Wording.Write(culture, "Pill.Stopped"), Wording.Write(culture, "Pill.StoppedHint")),
-                    Row.Run<Workspace>(Wording.Write(culture, "Pill.Continue"), static held => QueueRun.Act(held.Document, new RunAct.Now(held.Now))),
+                    Row.Run<Workspace>(Wording.Write(culture, "Pill.Continue"), static held => QueueRun.Act(held.Document, new RunAct.RenderView(held.Now))),
                     new Command<Workspace>.Run(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
                         .Map(frame => RenderRows.Keep(held, frame, culture))) { Name = Wording.Write(culture, "Pill.Keep") },
                 ],

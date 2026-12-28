@@ -22,7 +22,7 @@ public sealed class PanelTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender source = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Terrace") };
         Workspace after = await RhinoHost.RunAsync((
-            from queued in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Queue Terrace", queue => queue.Added(source)))
+            from queued in ViewList.Of(doc).Write(new Commit<ViewList>("Queue Terrace", queue => queue.Added(source)))
             from selected in Workspace.Write(doc, view => view with { Entry = Some(source.Id) })
             let state = Workspace.Of(doc)
             from shown in state.Read

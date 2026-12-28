@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Text.Json;
 using Rasm.RhinoCommon.Host;
 using Xunit;
 
@@ -55,21 +54,21 @@ public sealed class InstalledTests(ITestOutputHelper output) {
     }
 
     [Fact]
-    public async Task AnimatedQueueExportsReplayableFramePlanAndPreservesLinearBeauty() {
+    public async Task AnAnimatedQueueFolderRendersAgainOnAnotherMacWithoutTheSceneAndPreservesLinearBeauty() {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         using Desktop desktop = new();
         string[] phases = ["0.125", "0.375", "0.625", "0.875", "0.125"];
 
-        output.WriteLine(await desktop.RenderAsync("animated", job: null, cancellation));
-        (string job, string copy) = VerifyExport(desktop.Root);
-        string before = Desktop.Digest(copy);
+        output.WriteLine(await desktop.RenderAsync("animated", replay: false, cancellation));
+        Assert.Empty(Models(desktop.Root, Scene.QueueFolder));
+        _ = Assert.Single(Models(desktop.Root, Scene.ReplayFolder));
         string[] images = await VerifyFramesAsync(desktop.Root, "animated", "animated", phases, cancellation);
 
         System.Array.ForEach(images, File.Delete);
         File.Delete(Path.Combine(desktop.Root, "animated.3dm"));
 
-        output.WriteLine(await desktop.RenderAsync("job", job, cancellation));
-        Assert.Equal(before, Desktop.Digest(copy));
+        output.WriteLine(await desktop.RenderAsync("job", replay: true, cancellation));
+        Assert.Empty(Models(desktop.Root, Scene.ReplayFolder));
         string[] replayed = await VerifyFramesAsync(desktop.Root, "animated", "job", phases, cancellation);
         Assert.Equal(images, replayed, StringComparer.Ordinal);
     }
@@ -79,7 +78,7 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         using Desktop desktop = new();
 
-        output.WriteLine(await desktop.RenderAsync("frozen", job: null, cancellation));
+        output.WriteLine(await desktop.RenderAsync("frozen", replay: false, cancellation));
         await VerifyFramesAsync(desktop.Root, "frozen", "frozen", [.. Enumerable.Repeat("0.125", Scene.FrameCount)], cancellation);
     }
 
@@ -104,17 +103,5 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         });
     }
 
-    private static (string Job, string Copy) VerifyExport(string root) {
-        string job = Assert.Single(Directory.GetFiles(Path.Combine(root, "jobs"), "*.json", SearchOption.AllDirectories),
-            static path => !Path.GetFileNameWithoutExtension(path).Contains("schema", StringComparison.OrdinalIgnoreCase));
-        using FileStream contents = File.OpenRead(job);
-        using JsonDocument document = JsonDocument.Parse(contents);
-        JsonElement record = document.RootElement;
-        string copy = Assert.IsType<string>(record.GetProperty("Model").GetString());
-        string canonical = Scene.Canonical(job);
-        string model = Scene.Canonical(copy);
-        Assert.Equal(Path.GetDirectoryName(canonical), Path.GetDirectoryName(model));
-        _ = Assert.Single(record.GetProperty("Entries").EnumerateArray());
-        return (canonical, model);
-    }
+    private static string[] Models(string root, string folder) => Directory.GetFiles(Path.Combine(root, folder), "*.3dm", SearchOption.AllDirectories);
 }

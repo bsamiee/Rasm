@@ -13,6 +13,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.Queues;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
@@ -22,7 +23,6 @@ using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
-using Rasm.Storage.Records;
 using Rhino;
 
 namespace Darkroom.Queue;
@@ -33,10 +33,10 @@ internal static class QueueSession {
 
     // --- [NIGHT]
 
-    public static Items<Workspace, QueuedRender> NightEntries { get; } = ViewRows.Entries with {
-        Member = new Property<Workspace, Seq<QueuedRender>>(new Key.Named(nameof(NightEntries)), Wording.Write(LocalText.Culture, "Night.Title"),
+    public static Items<Workspace, QueuedRender> RunEntries { get; } = ViewRows.Entries with {
+        Member = new Property<Workspace, Seq<QueuedRender>>(new Key.Named(nameof(RunEntries)), Wording.Write(LocalText.Culture, "Queue.Title"),
             static workspace => Some(workspace.Run.Entries)),
-        Selected = new Field<Workspace, Option<Key>>(new Property<Workspace, Option<Key>>(new Key.Named("Rendering"), Wording.Write(LocalText.Culture, "Night.Title"),
+        Selected = new Field<Workspace, Option<Key>>(new Property<Workspace, Option<Key>>(new Key.Named("Rendering"), Wording.Write(LocalText.Culture, "Queue.Title"),
             static workspace => Some(workspace.Run.Rendering.Map(PanelInterface.KeyOf)))),
         Weight = Some<Func<Workspace, QueuedRender, float>>(static (_, entry) => entry.Frames),
         Face = static (workspace, entry) => SessionRow(workspace, entry),
@@ -48,7 +48,7 @@ internal static class QueueSession {
 
     internal static View.Flex Bar(Workspace workspace, QueuedRender entry, Sizing width, Fraction share, Option<Guid> chosen) {
         bool selected = chosen == Some(entry.Id);
-        bool failed = (workspace.Run.InProgress || workspace.MorningWall) && workspace.Run.Skipped(entry.Id).IsSome;
+        bool failed = (workspace.Run.InProgress || workspace.ShowsResults) && workspace.Run.Skipped(entry.Id).IsSome;
         ColorValue color = failed ? new ColorValue.Hue(HueRole.Failed) : PanelInterface.Inked(selected ? Fraction.MaxValue : Fraction.Create(0.55f));
         string name = Overlays.CameraName(workspace, Some(entry));
         string time = workspace.Run.Time(entry).Map(ViewRows.Span).IfNone(static () => Wording.Write(LocalText.Culture, "Views.NoTime"));
@@ -80,7 +80,7 @@ internal static class QueueSession {
         string caption = Wording.Write(LocalText.Culture, workspace.Run.InProgress ? "Run.Queue" : "Views.RenderTime");
         Option<string> measure = timeline.Duration.IsSome || timeline.Rows.IsEmpty ? None
             : Some(Wording.Write(LocalText.Culture, "Files.FrameCount", ("count", timeline.Rows.Sum(static row => (long)row.Work))));
-        Option<string> status = estimate || Conversions.Present(timeline.Finish.IsNone && !timeline.Rows.IsEmpty, Wording.Write(LocalText.Culture, "Night.NoEstimate"));
+        Option<string> status = estimate || Conversions.Present(timeline.Finish.IsNone && !timeline.Rows.IsEmpty, Wording.Write(LocalText.Culture, "Queue.NoEstimate"));
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Flex(PhysicalAxis.Horizontal, [
                 new View.Text(caption) { Role = TypeRole.Label, MaxLines = 1 }.Stretched(PhysicalAxis.Horizontal),
@@ -96,60 +96,61 @@ internal static class QueueSession {
 
     internal static View SessionPage(Workspace workspace, (PhysicalAxis Axis, float Height) layout, Form<Workspace> form) {
         RunReading run = workspace.Run;
-        bool morning = workspace.MorningWall;
-        bool scheduled = !morning && run.Work.Exists(static work => work.Status is WorkStatus.Ready);
+        bool results = workspace.ShowsResults;
+        bool scheduled = !results && run.Waiting;
         Instant now = DarkroomPlugIn.Now;
-        Seq<QueuedRender> entries = morning ? workspace.Proofs : run.Entries;
-        RunTimeline timeline = run.Timeline(entries, now, morning ? TimelinePhase.Morning : TimelinePhase.Run);
-        HashSet<Guid> available = morning ? toHashSet(workspace.MorningPrints.Map(static entry => entry.Id)) : [];
+        Seq<QueuedRender> entries = results ? workspace.Proofs : run.Entries;
+        RunTimeline timeline = run.Timeline(entries, now, results ? TimelinePhase.Finished : TimelinePhase.Run);
+        HashSet<Guid> available = results ? toHashSet(workspace.FinishedPrints.Map(static entry => entry.Id)) : [];
         HashSet<Guid> selected = available.Except(workspace.View.LeftOut);
-        int saved = entries.Count(entry => morning ? available.Contains(entry.Id)
+        int saved = entries.Count(entry => results ? available.Contains(entry.Id)
             : run.TakeOf(entry.Id).Exists(take => take.Frames.Count == entry.Frames && take.SkippedAt.IsNone));
-        string title = Wording.Write(LocalText.Culture, morning ? "Morning.Title" : run.Paused ? "Run.Paused" : scheduled ? "Run.Queued" : "Night.Title");
-        string summary = Wording.Write(LocalText.Culture, morning ? "Morning.Ready" : run.Delivering ? "Run.Publishing" : "Run.Saved",
+        string title = Wording.Write(LocalText.Culture, results ? "Results.Title" : run.Paused ? "Run.Paused" : scheduled ? "Run.Queued" : "Queue.Title");
+        string summary = Wording.Write(LocalText.Culture, results ? "Results.Ready" : run.Delivering ? "Run.Publishing" : "Run.Saved",
             ("done", saved), ("total", entries.Count));
         Option<NodaTime.Duration> elapsed = from first in timeline.Started from last in timeline.CompletedAt where last >= first select last - first;
-        Option<string> estimate = morning ? elapsed.Map(ViewRows.Span)
+        Option<string> estimate = results ? elapsed.Map(ViewRows.Span)
             : timeline.Remaining.Map(left => Wording.Write(LocalText.Culture, "Run.Left", ("span", ViewRows.Span(left))));
         HashMap<Guid, DeliverySize> sizes = workspace.Delivery.Plan.Map(plan => toHashMap(plan.Files.OfType<PlannedFile.Print>()
             .GroupBy(static file => file.View).Select(static group => (group.Key, DeliverySize.Of(toSeq(group)))))).IfNone([]);
         Seq<DeliverySize> quoted = toSeq(selected).Choose(sizes.Find).Strict();
-        Option<string> figure = morning ? Some(selected.IsEmpty ? Wording.Write(LocalText.Culture, "Morning.None")
+        Option<string> figure = results ? Some(selected.IsEmpty ? Wording.Write(LocalText.Culture, "Results.None")
             : quoted.Count == selected.Count ? FileRows.SizeText(Monoid.combine(quoted))
-            : Wording.Write(LocalText.Culture, "Morning.Selected", ("count", selected.Count)))
-            : run.Estimate.Filter(static estimate => estimate.Total > 0).Map(static estimate => (double)estimate.Completed / estimate.Total)
-                .Map(share => share.ToString("P0", LocalText.Culture));
+            : Wording.Write(LocalText.Culture, "Results.Selected", ("count", selected.Count)))
+            : run.Share.Map(static share => share.ToString("P0", LocalText.Culture));
         IO<Unit> Toggle(QueuedRender entry) => when(available.Contains(entry.Id), Workspace.Write(workspace.Document,
             view => view with { LeftOut = view.LeftOut.SymmetricExcept([entry.Id]) })).As();
-        View list = ViewRows.Listed(form, morning ? WallEntries : NightEntries, entry => SessionRow(workspace, entry, sizes.Find(entry.Id), timeline.Due.Find(entry.Id)),
-            PanelLayout.Thumbnails(70f, 48f), morning ? Option<Guid>.None : workspace.View.Entry || run.Rendering,
-            morning ? Toggle : entry => ViewRows.Select(workspace, entry), morning ? Some<Func<QueuedRender, IO<Unit>>>(entry => OpenPrint(workspace, entry)) : None);
+        View list = ViewRows.Listed(form, results ? SheetEntries : RunEntries, entry => SessionRow(workspace, entry, sizes.Find(entry.Id), timeline.Due.Find(entry.Id)),
+            PanelLayout.Thumbnails(70f, 48f), results ? Option<Guid>.None : workspace.View.Entry || run.Rendering,
+            results ? Toggle : entry => ViewRows.Select(workspace, entry), results ? Some<Func<QueuedRender, IO<Unit>>>(entry => OpenPrint(workspace, entry)) : None);
         bool clear = !selected.IsEmpty && selected.Count == available.Count;
-        View prints = morning ? PanelLayout.Section(Wording.Write(LocalText.Culture, "Files.Prints"), [list],
-            Some<View>(PanelLayout.Button(Wording.Write(LocalText.Culture, clear ? "Morning.Clear" : "Morning.All"),
+        View prints = results ? PanelLayout.Section(Wording.Write(LocalText.Culture, "Files.Prints"), [list],
+            Some<View>(PanelLayout.Button(Wording.Write(LocalText.Culture, clear ? "Results.Clear" : "Results.All"),
                 Conversions.Present(!available.IsEmpty, Workspace.Write(workspace.Document, view => view with {
                     LeftOut = clear ? view.LeftOut.Union(available) : view.LeftOut.Except(available),
                 }))))) : list;
-        View heading = new Heading(title) { Summary = summary, Actions = figure.Map<View>(value => new View.Text(value) { Role = morning ? TypeRole.Title : TypeRole.Figure }).ToSeq() };
-        Seq<View> controls = morning ? [
+        View heading = new Heading(title) { Summary = summary, Actions = figure.Map<View>(value => new View.Text(value) { Role = results ? TypeRole.Title : TypeRole.Figure }).ToSeq() };
+        Seq<View> controls = results ? [
             PanelLayout.Button(selected.IsEmpty ? Wording.Write(LocalText.Culture, "Files.Choose")
-                : Wording.Write(LocalText.Culture, "Morning.Deliver", ("count", selected.Count)),
+                : Wording.Write(LocalText.Culture, "Results.Deliver", ("count", selected.Count)),
                 Conversions.Present(!selected.IsEmpty, FinishingPanel.Page(workspace, PanelInterface.Files, view => view with { DeliveryRun = run.Work.Map(static work => work.Id) }))),
-            PanelLayout.Button(Wording.Write(LocalText.Culture, "Morning.Close"), Some(FinishingPanel.Page(workspace, PanelInterface.Views))),
+            PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Close"), Some(FinishingPanel.Page(workspace, PanelInterface.Views))),
         ] : [
             .. Conversions.Present(run.CanControlRenderer && !run.Delivering, PanelLayout.Button(Wording.Write(LocalText.Culture, run.Paused ? "Run.Resume" : "Run.Pause"),
-                Some(QueueRun.Act(workspace.Document, run.Paused ? new RunAct.Continue() : new RunAct.Pause())))).ToSeq(),
+                Some(QueueRun.Act(workspace.Document, run.Paused ? new RunAct.Resume() : new RunAct.Pause())))).ToSeq(),
+            .. Conversions.Present(run.CanResume && !run.Paused, PanelLayout.Button(Wording.Write(LocalText.Culture, "Run.Resume"),
+                Some(QueueRun.Act(workspace.Document, new RunAct.Resume())))).ToSeq(),
             PanelLayout.Button(Wording.Write(LocalText.Culture, "Run.Stop"), Some(QueueRun.Act(workspace.Document, new RunAct.Stop()))),
         ];
-        Option<string> hint = morning ? Conversions.Present(selected.IsEmpty, Wording.Write(LocalText.Culture,
-            available.IsEmpty ? "Morning.NoSaved" : "Morning.Choose")) : scheduled ? run.Summary(DarkroomPlugIn.Zone, now)
+        Option<string> hint = results ? Conversions.Present(selected.IsEmpty, Wording.Write(LocalText.Culture,
+            available.IsEmpty ? "Results.NoSaved" : "Results.Choose")) : scheduled ? run.Summary(DarkroomPlugIn.Zone, LocalText.Culture)
             : Conversions.Present(!run.Delivering, Wording.Write(LocalText.Culture,
                 !run.CanControlRenderer ? "Run.PauseThere" : run.Paused ? "Run.Held" : run.CanPause ? "Run.PauseHonest" : "Run.PauseRestart"));
         return PanelLayout.Stage(layout, heading, [
             new View.Flex(PhysicalAxis.Vertical, PanelLayout.Rule, Timeline(workspace, form.State, timeline, run.Rendering, estimate)) {
                 BoxSizing = new BoxSizing(layout.Axis == PhysicalAxis.Horizontal ? PanelInterface.Fixed(210f) : Sizing.Fill, Sizing.Content),
             },
-            prints, .. morning ? Seq<View>() : Seq(QueuePlanning.Schedule(workspace)),
+            prints, .. results ? Seq<View>() : Seq(QueuePlanning.Schedule(workspace)),
         ], controls, hint);
     }
 
@@ -157,97 +158,97 @@ internal static class QueueSession {
         Option<(Option<Instant> Start, Option<Instant> Finish)> due = default) {
         RunReading run = workspace.Run;
         Option<JobProgress> take = run.TakeOf(entry.Id);
-        bool morning = workspace.MorningWall;
-        bool available = morning && IsPrint(workspace, entry);
+        bool results = workspace.ShowsResults;
+        bool available = results && IsPrint(workspace, entry);
         int frames = take.Map(static progress => progress.Frames.Count).IfNone(0);
         bool active = run.Rendering == Some(entry.Id);
-        bool retrying = run.Retrying.Exists(ids => ids.Contains(entry.Id));
-        bool deferred = run.Running && !active && frames < entry.Frames && run.Skipped(entry.Id).IsNone
-            && run.Work.Bind(static work => work.Data.Failure).IfNone(run.Settings.Failure) is JobFailure.Last
-            && take.Exists(static progress => progress.PriorFailure.IsSome);
         Fin<EffectChain> grade = run.Grade(entry, workspace.Looks, workspace.Stack);
         Option<string> failure = run.Skipped(entry.Id)
-            || Conversions.Present(morning && !available && frames is not 0, Wording.Write(LocalText.Culture, "Morning.Missing"))
-            || (morning && available ? grade.Match(Succ: static _ => None,
+            || Conversions.Present(results && !available && frames is not 0, Wording.Write(LocalText.Culture, "Results.Missing"))
+            || (results && available ? grade.Match(Succ: static _ => None,
                 Fail: static error => Some(error.Message)) : None);
-        Option<string> savedAt = take.Bind(static progress => progress.FinishedAt).Map(at => Wording.Write(LocalText.Culture,
-            take.Exists(static held => held.PriorFailure.IsSome) ? "Morning.SecondTry" : "Run.RowSaved", ("clock", ViewRows.Clock(at))));
+        Option<string> savedAt = run.JobOf(entry.Id).Filter(static job => job.Job.State is JobState.Finished).Bind(static job => job.EndedAt).Map(at => Wording.Write(LocalText.Culture,
+            take.Exists(static held => held.PriorFailure.IsSome) ? "Results.SecondTry" : "Run.RowSaved", ("clock", ViewRows.Clock(at))));
         string PrintDetails() {
             string size = ViewRows.SizeOf(entry.Size, workspace.Picture.Prints.Find(entry.Id).Map(static kept => kept.Camera));
-            return savedAt.Map(time => Wording.Write(LocalText.Culture, "Morning.PrintDetails", ("size", size), ("clock", time))).IfNone(size);
+            return savedAt.Map(time => Wording.Write(LocalText.Culture, "Results.PrintDetails", ("size", size), ("clock", time))).IfNone(size);
         }
 
-        string retry = morning ? Wording.Write(LocalText.Culture, "Morning.Retry") : Wording.Write(LocalText.Culture, "Run.RetryLast");
+        string retry = results ? Wording.Write(LocalText.Culture, "Results.Retry") : Wording.Write(LocalText.Culture, "Run.RetryLast");
         return new Item<QueuedRender>(entry.Label) {
-            Omitted = morning && (!available || workspace.View.LeftOut.Contains(entry.Id)),
-            On = Conversions.Present(morning && available, Row.Of(static (QueuedRender held) => held.Active).Styled(control: ControlKind.Check) with {
+            Omitted = results && (!available || workspace.View.LeftOut.Contains(entry.Id)),
+            On = Conversions.Present(results && available, Row.Of(static (QueuedRender held) => held.Active).Styled(control: ControlKind.Check) with {
                 Name = entry.Label,
             }),
             Reading = available ? bytes.Filter(static amount => amount.Count > 0).Map(FileRows.SizeText)
                 : failure.Map(static _ => Wording.Write(LocalText.Culture, "Views.LeftOut"))
-                    || (!morning ? savedAt || due.Bind(static time => time.Finish)
+                    || (!results ? savedAt || due.Bind(static time => time.Finish)
                         .Map(at => Wording.Write(LocalText.Culture, "Run.RowAbout", ("clock", ViewRows.Clock(at)))) : None),
-            Note = Conversions.Present(retrying || deferred, Wording.Write(LocalText.Culture, "Run.RetryQueued"))
-                || failure.Map(reason => take.Bind(static held => held.SkippedAt)
+            Note = failure.Map(reason => take.Bind(static held => held.SkippedAt)
                         .Map(at => Wording.Write(LocalText.Culture, "Run.Reason", ("reason", reason), ("clock", ViewRows.Clock(at)))).IfNone(reason))
                 || Conversions.Present(available && frames < entry.Frames, Wording.Write(LocalText.Culture, "Run.Saved", ("done", frames), ("total", entry.Frames)))
-                || (morning ? Some(available ? PrintDetails() : Wording.Write(LocalText.Culture, "Morning.Unfinished"))
+                || (results ? Some(available ? PrintDetails() : Wording.Write(LocalText.Culture, "Results.Unfinished"))
                           : (active, entry.Frames) switch {
                               (true, > 1) => Some(Wording.Write(LocalText.Culture, "Run.RowFrame",
                                   ("current", run.Position.Map(static frame => (long)frame.To() + 1).IfNone(frames + 1L)), ("total", entry.Frames))),
                               (true, _) => run.CurrentRender.Map(held => Wording.Write(LocalText.Culture, "Run.Elapsed", ("span", ViewRows.Span(held.Elapsed)))),
-                              _ => due.Bind(static time => time.Start).Map(at => Wording.Write(LocalText.Culture, "Run.RowStarts", ("clock", ViewRows.Clock(at))))
+                              _ => run.Wait(entry.Id, DarkroomPlugIn.Zone, LocalText.Culture)
+                                  .Map(wait => due.Bind(static time => time.Start).Map(at => Wording.Write(LocalText.Culture, "Run.RowStarts", ("wait", wait), ("clock", ViewRows.Clock(at)))).IfNone(wait))
                                   || run.Time(entry).Filter(_ => frames == entry.Frames).Map(ViewRows.Span),
                           }),
             Progress = failure.Map<Progress>(static reason => new Progress.Failed(Error.New(reason))) || run.Of(entry.Id),
             Actions = [
-                .. Conversions.Present(morning && available, (Command<QueuedRender>)Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Morning.Open"),
+                .. Conversions.Present(results && available, (Command<QueuedRender>)Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Results.Open"),
                     held => OpenPrint(workspace, held))).ToSeq(),
-                .. Conversions.Present(!retrying && run.CanRetry(entry.Id), (Command<QueuedRender>)Row.Run<QueuedRender>(retry,
+                .. Conversions.Present(run.CanRetry(entry.Id), (Command<QueuedRender>)Row.Run<QueuedRender>(retry,
                     held => QueueRun.Act(workspace.Document, new RunAct.Retry(held.Id))) with { Emphasis = Emphasis.Primary }).ToSeq(),
+                .. Conversions.Present(!results && run.CanMove(entry.Id), (Command<QueuedRender>)Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Run.MoveToFront"),
+                    held => QueueRun.Act(workspace.Document, new RunAct.MoveToFront(held.Id)))).ToSeq(),
+                .. Conversions.Present(!results && run.CanCancel(entry.Id), (Command<QueuedRender>)Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Run.CancelView"),
+                    held => QueueRun.Act(workspace.Document, new RunAct.Cancel(held.Id)))).ToSeq(),
             ],
         }.Styled(picture: RunPicture(workspace, entry, take, grade));
     }
 
     internal static IO<Unit> Review(RhinoDoc doc)
         => from panel in FinishingPanel.Interface.Show(doc, expand: true)
-           from opened in panel.Session.Show(state => state with { Layout = state.Layout with { Tool = PanelInterface.Views } })
-           from wall in Workspace.Write(doc, static view => view with { Wall = new WallState.Morning(view.Wall.Seen) })
+           from opened in panel.Arrange(static layout => layout with { Tool = PanelInterface.Views })
+           from shown in Workspace.Write(doc, static view => view with { Sheet = new SheetState.Results(view.Sheet.Seen) })
            select unit;
 
     // --- [WALL]
 
-    public static Items<Workspace, QueuedRender> WallEntries { get; } = ViewRows.Entries
+    public static Items<Workspace, QueuedRender> SheetEntries { get; } = ViewRows.Entries
         .Styled(arrangement: new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(320f)), FillOdd = false, Spacing = Some(new StyleLength(20f)) }) with {
-        Member = new Property<Workspace, Seq<QueuedRender>>(new Key.Named("Prints"), Wording.Write(LocalText.Culture, "Morning.Title"), static workspace => Some(
-            workspace.MorningWall ? workspace.Proofs.Map(entry => IsPrint(workspace, entry) ? entry with { Active = !workspace.View.LeftOut.Contains(entry.Id) } : entry) : workspace.Queue.Entries)) {
-            Write = Some<Func<Workspace, Seq<QueuedRender>, Fin<Workspace>>>(static (workspace, prints) => workspace.MorningWall
-                ? workspace with { View = workspace.View.Kept(toHashSet(workspace.MorningPrints.Map(static entry => entry.Id)), prints) } : workspace),
+        Member = new Property<Workspace, Seq<QueuedRender>>(new Key.Named("Prints"), Wording.Write(LocalText.Culture, "Results.Title"), static workspace => Some(
+            workspace.ShowsResults ? workspace.Proofs.Map(entry => IsPrint(workspace, entry) ? entry with { Active = !workspace.View.LeftOut.Contains(entry.Id) } : entry) : workspace.Queue.Entries)) {
+            Write = Some<Func<Workspace, Seq<QueuedRender>, Fin<Workspace>>>(static (workspace, prints) => workspace.ShowsResults
+                ? workspace with { View = workspace.View.Kept(toHashSet(workspace.FinishedPrints.Map(static entry => entry.Id)), prints) } : workspace),
         },
         Selected = new Field<Workspace, Option<Key>>(new Property<Workspace, Option<Key>>(new Key.Named("PrintTarget"),
-            Wording.Write(LocalText.Culture, "Morning.Title"),
-            static workspace => Some(workspace.View.Wall is WallState.Every { Target: var target } ? target.Map(PanelInterface.KeyOf) : None)) {
-            Write = Some<Func<Workspace, Option<Key>, Fin<Workspace>>>(static (workspace, key) => key.Traverse(PanelInterface.IdOf).As().Map(id => workspace.MorningWall
-                ? id.Filter(key => workspace.MorningPrints.Exists(print => print.Id == key)).Fold(workspace, static (held,
+            Wording.Write(LocalText.Culture, "Results.Title"),
+            static workspace => Some(workspace.View.Sheet is SheetState.Compare { Target: var target } ? target.Map(PanelInterface.KeyOf) : None)) {
+            Write = Some<Func<Workspace, Option<Key>, Fin<Workspace>>>(static (workspace, key) => key.Traverse(PanelInterface.IdOf).As().Map(id => workspace.ShowsResults
+                ? id.Filter(key => workspace.FinishedPrints.Exists(print => print.Id == key)).Fold(workspace, static (held,
                     entry) => held with { View = held.View with { LeftOut = held.View.LeftOut.SymmetricExcept([entry]) } })
-                : workspace.View.Wall is WallState.Every every ? workspace with { View = workspace.View with { Wall = every with { Target = every.Target == id ? None : id } } } : workspace)),
+                : workspace.View.Sheet is SheetState.Compare every ? workspace with { View = workspace.View with { Sheet = every with { Target = every.Target == id ? None : id } } } : workspace)),
         }),
-        Face = WallRow,
+        Face = SheetRow,
         Added = None,
-        Activated = Some<Func<Workspace, QueuedRender, IO<Unit>>>(static (workspace, entry) => workspace.MorningWall
+        Activated = Some<Func<Workspace, QueuedRender, IO<Unit>>>(static (workspace, entry) => workspace.ShowsResults
             ? OpenPrint(workspace, entry) : ViewRows.Stand(workspace, entry) >> FinishingPanel.Page(workspace, PanelInterface.Picture)),
         Renamed = None,
         Ordered = false,
     };
 
-    public static Group<Workspace> Wall(Snapshot<Workspace> snapshot, SessionView session, SolvedTheme theme)
+    public static Group<Workspace> Sheet(Snapshot<Workspace> snapshot, SessionView session, SolvedTheme theme)
         => new(snapshot.Targets.Head.Map(workspace => {
-            int count = WallEntries.Member.Read(workspace).Map(static entries => entries.Count).IfNone(0);
+            int count = SheetEntries.Member.Read(workspace).Map(static entries => entries.Count).IfNone(0);
             float height = session.Stage.Active.Map(static region => region.Frame.Height).IfNone(session.Stage.Bounds.Height);
-            float available = float.Max(theme.Control, height - (workspace.MorningWall ? 88f : 148f));
+            float available = float.Max(theme.Control, height - (workspace.ShowsResults ? 88f : 148f));
             return Seq<Row<Workspace>>(
-                new Display<Workspace, View>((held, _) => Some(WallHeader(held))),
-                WallEntries.Styled(arrangement: new Arrangement.Gallery {
+                new Display<Workspace, View>((held, _) => Some(SheetHeader(held))),
+                SheetEntries.Styled(arrangement: new Arrangement.Gallery {
                     FillOdd = false,
                     Tile = new Sizing.Fixed(new StyleLength { Controls = 5f }),
                     Spacing = Some(new StyleLength(count > 20 ? 8f : 20f)),
@@ -256,21 +257,21 @@ internal static class QueueSession {
                 }));
         }).IfNone([]));
 
-    private static View WallHeader(Workspace workspace) {
-        string title = Wording.Write(LocalText.Culture, workspace.MorningWall ? "Morning.Title" : "Views.Compare");
-        string selected = Wording.Write(LocalText.Culture, "Morning.Selected", ("count", workspace.MorningPrints.Count(entry => !workspace.View.LeftOut.Contains(entry.Id))));
+    private static View SheetHeader(Workspace workspace) {
+        string title = Wording.Write(LocalText.Culture, workspace.ShowsResults ? "Results.Title" : "Views.Compare");
+        string selected = Wording.Write(LocalText.Culture, "Results.Selected", ("count", workspace.FinishedPrints.Count(entry => !workspace.View.LeftOut.Contains(entry.Id))));
         return new View.Flex(PhysicalAxis.Horizontal,
             new View.Text(title) { Role = TypeRole.Title },
-            (workspace.MorningWall ? (View)PanelLayout.Note(selected) : new View.Layers()).Stretched(PhysicalAxis.Horizontal),
-            PanelLayout.Button(Wording.Write(LocalText.Culture, "Morning.Close"), Some(Workspace.Write(workspace.Document, view => (workspace with { View = view }).ShutWall().View)))) {
+            (workspace.ShowsResults ? (View)PanelLayout.Note(selected) : new View.Layers()).Stretched(PhysicalAxis.Horizontal),
+            PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Close"), Some(Workspace.Write(workspace.Document, view => (workspace with { View = view }).CloseSheet().View)))) {
             Align = UnitPoint.Center,
         }.Stretched(PhysicalAxis.Horizontal);
     }
 
-    private static Item<QueuedRender> WallRow(Workspace workspace, QueuedRender entry)
-        => workspace.MorningWall ? SessionRow(workspace, entry) : ViewRows.Proof(workspace, entry) with {
-            Note = Conversions.Present(workspace.View.Wall is WallState.Every { Target: var target } && target == Some(entry.Id), Wording.Write(LocalText.Culture, "Wall.PickLook"))
-                || entry.Look.Map(id => workspace.Looks.FindStack(id).Map(look => Wording.Write(LocalText.Culture, "Wall.Wears",
+    private static Item<QueuedRender> SheetRow(Workspace workspace, QueuedRender entry)
+        => workspace.ShowsResults ? SessionRow(workspace, entry) : ViewRows.Proof(workspace, entry) with {
+            Note = Conversions.Present(workspace.View.Sheet is SheetState.Compare { Target: var target } && target == Some(entry.Id), Wording.Write(LocalText.Culture, "Sheet.PickLook"))
+                || entry.Look.Map(id => workspace.Looks.FindStack(id).Map(look => Wording.Write(LocalText.Culture, "Sheet.Wears",
                         ("look", look.DisplayName(LocalText.Culture))))
                     .IfNone(static () => Wording.Write(LocalText.Culture, "Views.UnavailableLook"))),
         };

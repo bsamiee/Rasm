@@ -87,13 +87,13 @@ internal static class FileRows {
         string verb = (delivery.Failure.IsSome, selected) switch {
             (true, _) => Wording.Write(LocalText.Culture, "Files.Retry"),
             (_, 0) => Wording.Write(LocalText.Culture, "Files.Deliver"),
-            _ => Wording.Write(LocalText.Culture, "Morning.Deliver", ("count", selected)),
+            _ => Wording.Write(LocalText.Culture, "Results.Deliver", ("count", selected)),
         };
         View button = delivery.Active.Map<View>(active => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Writing",
             ("current", int.Min(active.Total, active.Done + 1)), ("total", active.Total)), None))
             .IfNone(() => (empty, plan.IsNone, missing, delivery.Failure.IsSome) switch {
                 (true, _, _, _) or (_, _, true, false) => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Choose"), FinishingPanel.Page(workspace, PanelInterface.Views,
-                    view => workspace.Prints.IsEmpty ? view : view with { Wall = new WallState.Morning(view.Wall.Seen) })),
+                    view => workspace.Prints.IsEmpty ? view : view with { Sheet = new SheetState.Results(view.Sheet.Seen) })),
                 (_, true, _, true) or (_, _, true, true) => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Retry"), DeliveryReading.Refresh(workspace.Document)),
                 (_, true, _, _) => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Preparing"), None),
                 _ => (plan.Exists(delivery.AllWritten) ? Reveal : Deliver with { Name = verb }).Button(form.State),
@@ -171,7 +171,7 @@ internal static class FileRows {
             });
 
     private static IO<Unit> Change(Workspace workspace, string label, Func<OutputCapture, Fin<OutputCapture>> write)
-        => RenderQueue.Of(workspace.Document).Write(new Commit<RenderQueue>(Wording.Write(LocalText.Culture, label),
+        => ViewList.Of(workspace.Document).Write(new Commit<ViewList>(Wording.Write(LocalText.Culture, label),
             queue => write(queue.Output).Map(output => queue with { Output = output })));
 
     private static Command<Workspace>.Choose<OutputTarget> AddFormat { get; } = Row.Choose<Workspace, OutputTarget>(
@@ -214,7 +214,7 @@ internal static class FileRows {
         workspace.Delivery.Plan.Filter(workspace.Delivery.AllWritten).ToFin(Fault.Of(FinishingReason.Missing, nameof(DeliveryPlan)))
             .Map(plan => FileViewer.Reveal(plan.Files.Map(static file => file.Destination))));
 
-    public static Command<Workspace> Marked { get; } = Deliver with { Name = Wording.Write(LocalText.Culture, "Morning.DeliverTitle"), Emphasis = Emphasis.Standard };
+    public static Command<Workspace> Marked { get; } = Deliver with { Name = Wording.Write(LocalText.Culture, "Results.DeliverTitle"), Emphasis = Emphasis.Standard };
 
     public static Command<Workspace> Export { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Files.Export"), static workspace =>
         FinishingPanel.Interface.Ask(workspace.Document, new Question<OutputExport>(Wording.Write(LocalText.Culture, "Files.Export"),

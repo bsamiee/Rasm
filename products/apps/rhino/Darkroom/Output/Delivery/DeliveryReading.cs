@@ -144,7 +144,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
     internal static IO<Workspace> Displayed(Workspace workspace) {
         DeliverySession live = s_sessions.GetOrCreateValue(workspace.Document);
         return from context in live.Preview.ValueIO
-               let demanded = context.Page.Exists(page => page == PanelInterface.Files || workspace.MorningWall)
+               let demanded = context.Page.Exists(page => page == PanelInterface.Files || workspace.ShowsResults)
                from current in (demanded, workspace.Delivery.Active.IsSome) switch {
                    (false, _) =>
                        from cleared in live.Preview.SwapMaybeIO(state => Conversions.Present(
@@ -204,9 +204,9 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
     // --- [DELIVERY]
 
     public static IO<Unit> Deliver(RhinoDoc doc, DeliveryPlan plan)
-        => from queue in RenderQueue.Read(doc)
+        => from queue in ViewList.Read(doc)
            from source in plan.Run.Traverse(id => QueueRun.Reading.State(doc).Read.Bind(run => IO.lift(run.Work.Filter(work => work.Id == id)
-               .ToFin(Fault.Of(FinishingReason.Missing, id)).Map(static work => work.Data.Entries)))).As()
+               .ToFin(Fault.Of(FinishingReason.Missing, id)).Map(static work => work.Entries)))).As()
            from current in LookLibrary.ReadWithGrade(doc)
            from valid in DeliveryPlan.Verify(doc, plan, queue with { Entries = source.IfNone(queue.Entries) }, current.Looks, current.Grade.ActiveLook, current.Grade.Stack)
            from final in Publish(doc, plan)

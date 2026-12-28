@@ -123,8 +123,8 @@ internal sealed class PictureCache : IDisposable {
                 select unit).Scoped(Some(Lifetime));
 
     internal IO<Workspace> Standing(Workspace workspace)
-        => Displaying(workspace.Document) >> ((!workspace.Walking && !workspace.MorningWall) ? IO.pure(workspace) :
-            toSeq((workspace.MorningWall ? workspace.Run.AvailablePrints : workspace.Run.Kept).Values).MapM(static kept =>
+        => Displaying(workspace.Document) >> ((!workspace.Walking && !workspace.ShowsResults) ? IO.pure(workspace) :
+            toSeq((workspace.ShowsResults ? workspace.Run.AvailablePrints : workspace.Run.Kept).Values).MapM(static kept =>
                 KeptFrames.Metadata(kept, KeptSize.Picture).Map(held => held.Bind(static metadata => metadata.Camera)
                         .Map(camera => (kept.Entry, new KeptCamera(kept, camera))))
                     | @catch(static error => !error.Is(Errors.Cancelled),

@@ -15,10 +15,10 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.Queues;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Storage.Files;
-using Rasm.Storage.Records;
 using Rasm.Traversals;
 using Rhino;
 using SkiaSharp;
@@ -28,7 +28,7 @@ namespace Darkroom.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class MorningTests(Fixtures fixtures) {
+public sealed class ResultsTests(Fixtures fixtures) {
     [Fact]
     public void UncheckingAReadyPrintLeavesItOutWhileRecheckedAndMissingPrintsKeepTheirOwnChoice() {
         QueuedRender pool = QueuedRender.Of(new RenderView.Named("Pool")) with { Active = false };
@@ -43,7 +43,7 @@ public sealed class MorningTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task MorningRejectsAStalePrintByShotIdentityEvenAfterTheQueueChangesOrder() {
+    public async Task DeliveryTakesTheKeptViewsInTheListsOrderAndLeavesOutTheFailedAndTheUncheckedOnes() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender gate = QueuedRender.Of(new RenderView.Named("Gate"));
         QueuedRender roof = QueuedRender.Of(new RenderView.Named("Roof"));
@@ -51,63 +51,50 @@ public sealed class MorningTests(Fixtures fixtures) {
         QueuedRender pool = QueuedRender.Of(new RenderView.Named("Pool"));
         QueuedRender missing = QueuedRender.Of(new RenderView.Named("Lobby"));
         Instant end = Instant.FromUtc(2026, 12, 17, 4, 30);
-        JobProgress saved = new(gate.Id, [new FrameReceipt(None, None)]) { FinishedAt = Some(end) };
-        JobProgress retried = saved with { Job = pool.Id, Attempts = 2, PriorFailure = Some("Renderer busy") };
-        JobProgress failed = new(roof.Id) { PriorFailure = Some("Missing texture"), SkippedAt = Some(end) };
-        QueueProgress checkpoint = new(end - NodaTime.Duration.FromHours(4), new BatchProgress([
-            saved, failed, saved with { Take = court.Id }, retried, saved with { Take = missing.Id },
-        ]));
-        Workspace workspace = Studio.Room(doc);
-        WorkItem<QueueJob, QueueProgress> night = Studio.Work(WorkStatus.Completed, [gate, roof, court, pool, missing], Some(checkpoint));
-        RunReading morning = new(Some(night), Alive: false, None, new RenderFindings([]), [pool.Id, court.Id, gate.Id, missing.Id, roof.Id]) {
+        JobState finished = new JobState.Finished(end);
+        RunReading run = new(Some(Studio.Run((gate, finished, 1), (roof, new JobState.Failed(end, "Missing texture"), 0), (court, finished, 1), (pool, finished, 1), (missing, finished, 1))),
+            new RenderFindings([]), [pool.Id, court.Id, gate.Id, missing.Id, roof.Id]) {
             Kept = toHashMap(Seq(gate, roof, court, pool).Map(shot =>
                 (shot.Id, new KeptGeneration(shot.Id, SequenceNumber.MinValue, 1L, end.ToDateTimeUtc())))),
         };
-        Workspace reordered = workspace with {
-            Run = morning,
-            Queue = new RenderQueue([pool, court, gate, missing, roof], OutputCapture.Default),
+        Workspace workspace = Studio.Room(doc) with {
+            Run = run,
+            Queue = new ViewList([pool, court, gate, missing, roof], OutputCapture.Default),
             View = new WorkspaceView { LeftOut = [court.Id] },
         };
 
-        Assert.Equal(Some(failed), morning.TakeOf(roof.Id));
-        Assert.Equal(Some(retried), morning.TakeOf(pool.Id));
-        Assert.True(morning.TakeOf(Guid.NewGuid()).IsNone);
-        Assert.Equal(Seq(pool, gate), reordered.ShutWall().Deliverable);
-        RunReading refreshed = workspace.Run with { Work = Some(night), Kept = morning.Kept };
-        Assert.Equal(Seq(pool, gate), (reordered with { Run = refreshed }).ShutWall().Deliverable);
+        Assert.Equal(Some("Missing texture"), run.Skipped(roof.Id));
+        Assert.True(run.TakeOf(Guid.NewGuid()).IsNone);
+        Assert.Equal(Seq(pool, gate), workspace.CloseSheet().Deliverable);
     }
 
     [Fact]
-    public async Task OnlyANewFinishedNightReopensMorningAndFailedPrintsRemainVisible() {
+    public async Task OnlyANewFinishedRunOpensItsResultsAndAFailedViewStaysOnThem() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
-        WorkItem<QueueJob, QueueProgress> work = Studio.Work(WorkStatus.Completed, [shot]);
         Workspace workspace = Studio.Room(doc);
-        KeptGeneration print = new(shot.Id, SequenceNumber.MinValue, 1L, DateTime.UnixEpoch);
-        RunReading run = workspace.Run with { Work = Some(work), Kept = [(shot.Id, print)], RunPrints = [(shot.Id, print)] };
-        Workspace morning = workspace with { Run = run, Queue = workspace.Queue.Added(shot) };
-
         Instant end = Instant.FromUtc(2026, 12, 17, 4, 30);
-        JobProgress skipped = new(shot.Id) { SkippedAt = Some(end), PriorFailure = Some("Out of memory") };
-        RunReading failed = new(Some(work with { Checkpoint = Some(new QueueProgress(end, new BatchProgress([skipped]))) }),
-            Alive: false, None, new RenderFindings([]), [shot.Id]) { Kept = run.Kept };
-        Workspace empty = morning with { Run = failed };
-        Assert.True(empty.MorningWall);
-        Assert.Equal(shot, Assert.Single(Assert.Single(QueueSession.WallEntries.Member.Read(empty).ToSeq())));
-        Assert.Empty(empty.Deliverable);
-        Assert.False((morning with { Run = run with { Work = Some(work with { Status = WorkStatus.Cancelled }) } }).Walled);
-        Assert.True(morning.MorningWall);
-        Assert.Equal(shot, Assert.Single(morning.Deliverable));
-        Workspace closed = morning.ShutWall();
+        KeptGeneration print = new(shot.Id, SequenceNumber.MinValue, 1L, DateTime.UnixEpoch);
+        RunReading run = workspace.Run with { Work = Some(Studio.Run((shot, new JobState.Finished(end), 1))), Kept = [(shot.Id, print)], RunPrints = [(shot.Id, print)] };
+        Workspace results = workspace with { Run = run, Queue = workspace.Queue.Added(shot) };
+        Workspace failed = results with { Run = run with { Work = Some(Studio.Run((shot, new JobState.Failed(end, "Out of memory"), 0))), RunPrints = [] } };
+
+        Assert.True(failed.ShowsResults);
+        Assert.Equal(shot, Assert.Single(Assert.Single(QueueSession.SheetEntries.Member.Read(failed).ToSeq())));
+        Assert.Empty(failed.Deliverable);
+        Assert.False((results with { Run = run with { Work = Some(Studio.Run((shot, new JobState.Cancelled(end), 0))) } }).ShowsSheet);
+        Assert.True(results.ShowsResults);
+        Assert.Equal(shot, Assert.Single(results.Deliverable));
+        Workspace closed = results.CloseSheet();
         Workspace browsing = closed with {
             Run = workspace.Run,
-            View = closed.View with { Wall = new WallState.Every(closed.View.Wall.Seen, Some(shot.Id)) },
+            View = closed.View with { Sheet = new SheetState.Compare(closed.View.Sheet.Seen, Some(shot.Id)) },
         };
-        Assert.True(browsing.Walled);
-        Assert.False(browsing.MorningWall);
-        Workspace returned = browsing.ShutWall() with { Run = run };
-        Assert.False(returned.Walled);
-        Assert.True((returned with { Run = run with { Work = Some(work with { Id = WorkId.Create(Guid.NewGuid()) }) } }).MorningWall);
+        Assert.True(browsing.ShowsSheet);
+        Assert.False(browsing.ShowsResults);
+        Workspace returned = browsing.CloseSheet() with { Run = run };
+        Assert.False(returned.ShowsSheet);
+        Assert.True((returned with { Run = run with { Work = Some(Studio.Run((shot, new JobState.Finished(end), 1))) } }).ShowsResults);
     }
 
     [Fact]
@@ -121,7 +108,7 @@ public sealed class MorningTests(Fixtures fixtures) {
         Workspace workspace = Studio.Room(doc) with {
             Stack = document,
             Looks = new([.. StandardLooks.All, look, hover], hasStudioFolder: false),
-            Queue = new RenderQueue([view], OutputCapture.Default),
+            Queue = new ViewList([view], OutputCapture.Default),
             View = new WorkspaceView { Entry = Some(view.Id), Plain = true, Preview = Some<PicturePreview>(new PicturePreview.Chain(hover.Effects)) },
         };
         SessionView session = new(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, PanelInterface.Picture, Hidden: false);
@@ -138,7 +125,7 @@ public sealed class MorningTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task EscapeClosesEditorsToolWallAndFilmsRevealsTheHiddenPanelAndLeavesTheNightRunning() {
+    public async Task EscapeClosesEditorsToolSheetAndFilmsRevealsTheHiddenPanelAndLeavesTheRunGoing() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Workspace workspace = Studio.Room(doc);
         Guid first = Assert.Single(workspace.Stack.Effects.OfType<Effect<ImageFormation>>()).Id;
@@ -150,11 +137,11 @@ public sealed class MorningTests(Fixtures fixtures) {
             OutputProof = Some<OutputProof>(new OutputProof.Planned(file, new FileIdentity.Companion(new OutputExport.StMap(), None, None))),
             Naming = Some(LookDraft.Of("Mist", LookPlace.Document, workspace.Stack)),
             Tool = Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Looks()))),
-            Wall = new WallState.Every(None),
+            Sheet = new SheetState.Compare(None),
         };
         Workspace running = workspace with {
             Queue = workspace.Queue.Added(shot),
-            Run = workspace.Run with { Work = Some(Studio.Work(WorkStatus.Leased, [shot])), Alive = true },
+            Run = workspace.Run with { Work = Some(Studio.Run((shot, Studio.Rendering, 0))) },
         };
         Atom<WorkspaceView> current = Atom(view);
         Atom<bool> hidden = Atom(value: true);
@@ -169,11 +156,11 @@ public sealed class MorningTests(Fixtures fixtures) {
         Assert.Equal(view, current.Value);
         WorkspaceView unnamed = view with { Naming = None };
         WorkspaceView uninspected = unnamed with { OutputProof = None };
-        WorkspaceView wall = uninspected with { Tool = None };
-        WorkspaceView picture = wall with { Wall = new WallState.Closed(running.Run.Work.Map(static work => work.Id)) };
+        WorkspaceView sheet = uninspected with { Tool = None };
+        WorkspaceView picture = sheet with { Sheet = new SheetState.Closed(running.Run.Work.Map(static work => work.Id)) };
         Key look = PanelInterface.Picture;
         Seq<(Key Page, WorkspaceView View)> expected = [
-            (look, unnamed), (PanelInterface.Files, uninspected), (look, wall),
+            (look, unnamed), (PanelInterface.Files, uninspected), (look, sheet),
             (look, picture), (look, picture with { Open = [first] }), (look, picture with { Open = [] }),
         ];
         Seq<WorkspaceView> steps = await RhinoHost.RunAsync(expected.MapM(step =>

@@ -138,7 +138,7 @@ internal static class CameraNavigation {
     }
 
     private static IO<QueuedRender> ReadEntry(RhinoDoc doc, Guid entry)
-        => RenderQueue.Of(doc).Read.Bind(queue => IO.lift(queue.Head.Bind(held => held.Entries.Find(found => found.Id == entry))
+        => ViewList.Of(doc).Read.Bind(queue => IO.lift(queue.Head.Bind(held => held.Entries.Find(found => found.Id == entry))
             .ToFin(Fault.Of(RhinoReason.Missing, entry))));
 
     private static IO<Unit> Sought(RhinoDoc doc, QueuedRender entry, int frame)

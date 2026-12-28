@@ -114,7 +114,7 @@ internal static class PanelInterface {
         Start = Some(Picture),
         Panel = Some(Panel),
         Panes = [
-            Overlays.Files, Overlays.Wall, Overlays.Tiles, Overlays.Title,
+            Overlays.Files, Overlays.Sheet, Overlays.Tiles, Overlays.Title,
             Overlays.Words, Overlays.Corner, Overlays.Loupe, Filmstrip.Pane, Overlays.Focus,
         ],
         Switcher = new Arrangement.Tabs(),
@@ -178,11 +178,11 @@ internal static class PanelInterface {
         View body = form.State.Targets.Head.Map(workspace => ViewportStyleEditor.Body(workspace, layout, form).IfNone(() => page.Key switch {
             var key when key == Views => QueuePlanning.Body(workspace, layout, form),
             var key when key == Files => FileRows.Body(workspace, layout, form),
-            _ when workspace.RenderingPreview => RenderPanel(workspace, form.State, look ? new Form<Workspace>(form.State, new Group<Workspace>(RenderRows.Rendering(workspace, culture))) { Pictures = form.Pictures } : form),
+            _ when workspace.RenderingPreview => RenderPanel(workspace, form.State, look ? new Form<Workspace>(form.State, new Group<Workspace>(RenderRows.Rendering(workspace, culture))) : form),
             _ when !look => RenderPanel(workspace, form.State, new View.Flex(PhysicalAxis.Vertical,
                 workspace.Picture.Frame.IsSome ? form : EmptyPicture(workspace, form.State, look: false),
                 Row.Run<Workspace>(Wording.Write(culture, "Picture.Materials"), workspace => OpenMaterials(workspace.Document, culture)).Button(form.State),
-                new Form<Workspace>(form.State, SceneLightRows.Lights) { Pictures = form.Pictures }) { Gap = Gap.Group }),
+                new Form<Workspace>(form.State, SceneLightRows.Lights)) { Gap = Gap.Group }),
             _ when finding && workspace.View.Naming.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
             _ when workspace.Picture.Frame.IsNone => RenderPanel(workspace, form.State, EmptyPicture(workspace, form.State, look: true)),
             _ when layers => new EffectLayers(workspace, form).Grown(),
@@ -314,7 +314,7 @@ internal static class PanelInterface {
                     }),
                     (s_render, clear with {
                         Text = ink,
-                        Face = new() { Weight = SKFontStyleWeight.Medium },
+                        Face = new() { Weight = (int)SKFontStyleWeight.Medium },
                         Shape = new Shape.Rounded(),
                         Strokes = Seq(new Stroke(Inked(Fraction.Create(0.31f)))),
                         Lengths = [(LengthProperty.Radius, new StyleLength(4f)), (LengthProperty.Stroke, new StyleLength(1f))],
@@ -353,7 +353,7 @@ public sealed class FinishingPanel(RhinoDoc document) : DefinedPanel<FinishingPa
     internal static IO<Unit> Page(Workspace workspace, Key page, Func<WorkspaceView, WorkspaceView>? change = null)
         => from shown in Interface.Show(workspace.Document, expand: true)
            from closed in Workspace.Write(workspace.Document, view => {
-               WorkspaceView closed = (workspace with { View = view }).ShutWall().View;
+               WorkspaceView closed = (workspace with { View = view }).CloseSheet().View;
                return change is null ? closed : change(closed);
            })
            from opened in shown.Arrange(layout => layout with { Tool = page })

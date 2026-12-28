@@ -26,6 +26,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
@@ -48,8 +49,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Effect<SceneExposure> light = EffectSamples.Entry(SceneExposure.Default);
         EffectChain Grade(float stops) => EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(light with { State = new SceneExposure(stops) })).ThrowIfFail();
 
-        (Option<(string Filename, ReadOnlyMemory<byte> Picture)> low, Option<(string Filename, ReadOnlyMemory<byte> Picture)> missing,
-            Option<(string Filename, ReadOnlyMemory<byte> Picture)> high) = await RhinoHost.RunAsync((
+        (Option<PushAttachment> low, Option<PushAttachment> missing, Option<PushAttachment> high) = await RhinoHost.RunAsync((
             from kept in KeptFrames.At(shot.Id, 0).Map(static found => Assert.Single(found.ToSeq()))
             from lower in KeptFrames.PhonePicture(doc, kept, Grade(-4))
             from next in IO.lift(SequenceNumber.From(1))
@@ -58,11 +58,11 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             select (lower, absent, higher)).OnMainThread);
 
         Assert.True(missing.IsNone);
-        using SKData bytes = SKData.CreateCopy(Assert.Single(high.ToSeq()).Picture.Span);
+        using SKData bytes = SKData.CreateCopy(Assert.Single(high.ToSeq()).Content.Span);
         using SKCodec codec = SKCodec.Create(bytes);
         Assert.Equal(SKEncodedImageFormat.Jpeg, codec.EncodedFormat);
         using SKBitmap bright = SKBitmap.Decode(codec);
-        using SKBitmap dark = SKBitmap.Decode(Assert.Single(low.ToSeq()).Picture.Span);
+        using SKBitmap dark = SKBitmap.Decode(Assert.Single(low.ToSeq()).Content.Span);
         Assert.Equal((dark.Width, dark.Height), (bright.Width, bright.Height));
         Assert.True(bright.Pixels.Average(static c => c.Green) > dark.Pixels.Average(static c => c.Green));
     }
@@ -188,7 +188,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             Assert.Single(await RhinoHost.RunAsync(capture.Delivered(doc, LookLibrary.Empty, None, EffectCatalog.Standard.Initial, [shot]).OnMainThread));
         FilePath file = Assert.Single(written.ThrowIfFail());
         (Point3d away, Point3d held, Point3d location, FilePath inspectedPath, Seq<string> layers, Option<OutputProof> closed) = await RhinoHost.RunAsync((
-            from changed in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Switch to JPEG",
+            from changed in ViewList.Of(doc).Write(new Commit<ViewList>("Switch to JPEG",
                 queue => queue with { Output = capture with { Targets = [new OutputTarget.Jpeg()] } }))
             from viewport in Calls.Of(() => doc.Views.ActiveView).Map(static active => active.ActiveViewport)
             from orbit in IO.lift(() => viewport.SetCameraLocations(new Point3d(1, 2, 3), new Point3d(-12, 20, 8)))
@@ -276,13 +276,13 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             ExportLut = true, ExportStMap = true,
         };
         Workspace workspace = Studio.Room(doc);
-        RenderQueue queue = new([chosen, other], capture);
+        ViewList queue = new([chosen, other], capture);
         StateSource<DeliveryReading> delivery = DeliveryReading.Of(doc);
         (DeliveryPlan plan, DeliveryReading report, Seq<(int Done, int Total)> progress) = await RhinoHost.RunAsync((
             from active in Calls.Of(() => doc.Views.ActiveView)
             from moved in IO.lift(() => active.ActiveViewport.SetCameraLocations(Point3d.Origin, new Point3d(-8, 16, 5)))
             from journal in atomIO(Seq<(int Done, int Total)>())
-            from scheduled in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Prepare both views", _ => queue))
+            from scheduled in ViewList.Of(doc).Write(new Commit<ViewList>("Prepare both views", _ => queue))
             from graded in StackEffect.Of<GradeEffect>(doc).Write(new Commit<EffectChain>("Apply the grade", _ => workspace.Stack))
             from index in KeptFrames.ReadIndex([chosen.Id, other.Id])
             from planned in DeliveryPlan.Of(workspace with {
@@ -341,9 +341,9 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         FolderPath root = FolderPath.From(folder.FullName).ThrowIfFail();
         OutputCapture capture = OutputCapture.Default with { Folder = new OutputFolder.Absolute(root), Stem = new Stem.Literal(NamePart.Create("Floor")) };
         Workspace workspace = Studio.Room(doc);
-        RenderQueue queue = new([missing, ready], capture);
+        ViewList queue = new([missing, ready], capture);
         (DeliveryPlan plan, Fin<Unit> sent, DeliveryReading report) = await RhinoHost.RunAsync((
-            from scheduled in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Prepare floors", _ => queue))
+            from scheduled in ViewList.Of(doc).Write(new Commit<ViewList>("Prepare floors", _ => queue))
             from index in KeptFrames.ReadIndex([missing.Id, ready.Id])
             from planned in DeliveryPlan.Of(workspace with { Queue = queue, Run = workspace.Run with { Kept = index.Kept } })
             from lost in KeptFrames.Drop([missing.Id])

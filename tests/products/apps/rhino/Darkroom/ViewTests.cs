@@ -5,14 +5,15 @@ using Darkroom.Pictures;
 using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
+using NodaTime;
 using Rasm.Imaging.Masks;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.Queues;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
-using Rasm.Storage.Records;
 using Rhino;
 using Rhino.Display;
 using SkiaSharp;
@@ -30,7 +31,7 @@ public sealed class ViewTests(Fixtures fixtures) {
             QueuedRender.Of(new RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"View {n}")))).Strict();
         QueuedRender selected = shots[79];
         Workspace workspace = Studio.Room(doc) with {
-            Queue = RenderQueue.Empty with { Entries = shots },
+            Queue = ViewList.Empty with { Entries = shots },
             View = new WorkspaceView { Entry = Some(selected.Id) },
         };
         Seq<QueuedRender> rows = Assert.Single(ViewRows.Entries.Member.Read(workspace).ToSeq());
@@ -55,21 +56,21 @@ public sealed class ViewTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task BrowsingLooksTakesPriorityOverTheNightTimelineAndMorningHidesBoth() {
+    public async Task BrowsingLooksTakesPriorityOverTheRunTimelineAndItsResultsHideBoth() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
         Workspace workspace = Studio.Room(doc);
         SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, PanelInterface.Views, Hidden: false);
-        RunReading run = workspace.Run with { Work = Some(Studio.Work(WorkStatus.Leased, [shot])), Alive = true };
-        Workspace night = workspace with { Queue = workspace.Queue.Added(shot), Run = run };
-        Workspace wall = night with { View = new WorkspaceView { Wall = new WallState.Every(None, Some(shot.Id)) } };
-        Workspace morning = night with { Run = run with { Work = Some(Studio.Work(WorkStatus.Completed, [shot])), Alive = false } };
+        RunReading run = workspace.Run with { Work = Some(Studio.Run((shot, Studio.Rendering, 0))) };
+        Workspace rendering = workspace with { Queue = workspace.Queue.Added(shot), Run = run };
+        Workspace sheet = rendering with { View = new WorkspaceView { Sheet = new SheetState.Compare(None, Some(shot.Id)) } };
+        Workspace results = rendering with { Run = run with { Work = Some(Studio.Run((shot, new JobState.Finished(Instant.FromUnixTimeSeconds(60)), 1))) } };
 
-        Assert.IsType<StripContent.Night>(Assert.Single(night.Strip(views).ToSeq()));
-        Assert.IsType<StripContent.Looks>(Assert.Single(wall.Strip(views).ToSeq()));
-        Assert.True(morning.Strip(views).IsNone);
-        Assert.True(Overlays.Wall.Shown(morning, views));
-        Assert.False(Overlays.Wall.Shown(morning, views with { Panel = PanelState.Closed }));
+        Assert.IsType<StripContent.Run>(Assert.Single(rendering.Strip(views).ToSeq()));
+        Assert.IsType<StripContent.Looks>(Assert.Single(sheet.Strip(views).ToSeq()));
+        Assert.True(results.Strip(views).IsNone);
+        Assert.True(Overlays.Sheet.Shown(results, views));
+        Assert.False(Overlays.Sheet.Shown(results, views with { Panel = PanelState.Closed }));
     }
 
     [Fact]
@@ -102,7 +103,7 @@ public sealed class ViewTests(Fixtures fixtures) {
         RenderView.Named left = new("West");
         QueuedRender west = QueuedRender.Of(left);
         QueuedRender east = QueuedRender.Of(new RenderView.Active());
-        RenderQueue queue = RenderQueue.Empty.Added(west, east);
+        ViewList queue = ViewList.Empty.Added(west, east);
         ((double low, double high, double near) frustum, KeyPlanSnapshot map, Option<KeyPlanSnapshot> held) = await RhinoHost.RunAsync((
             from bounds in IO.lift(() => {
                 _ = doc.Objects.AddSphere(new Sphere(Point3d.Origin, 3));

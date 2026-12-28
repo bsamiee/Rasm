@@ -55,7 +55,7 @@ internal static class RenderRows {
 
     internal static Command<Workspace>.Run RenderAction(Workspace workspace, CultureInfo culture)
         => Row.Run<Workspace>(Wording.Write(culture, workspace.Picture.Frame.IsSome ? "Picture.Again" : "Picture.RenderEmpty"),
-            static state => QueueRun.Act(state.Document, new RunAct.Now(state.Now))).Styled(icon: Overlays.IconFor("Render")) with {
+            static state => QueueRun.Act(state.Document, new RunAct.RenderView(state.Now))).Styled(icon: Overlays.IconFor("Render")) with {
             Shown = static state => state.CanRender,
         };
 
@@ -116,8 +116,8 @@ internal static class RenderRows {
     internal static IO<Unit> Keep(Workspace workspace, GradedFrame frame, CultureInfo culture)
         => from draft in IO.lift(() => workspace.Now)
            let entry = workspace.Queue.Equivalent(draft).IfNone(() => draft with { Active = false })
-           from saved in KeptFrames.Keep(entry.Id, workspace.View.Moment, frame, workspace.Run.Settings.KeptSide, frame.Stamp)
-           from added in unless(workspace.Queue.Entries.Exists(held => held.Id == entry.Id), RenderQueue.Of(workspace.Document).Write(new Commit<RenderQueue>(
+           from saved in KeptFrames.Keep(entry.Id, workspace.View.Moment, frame, workspace.Run.Settings.PreviewSide, frame.Stamp)
+           from added in unless(workspace.Queue.Entries.Exists(held => held.Id == entry.Id), ViewList.Of(workspace.Document).Write(new Commit<ViewList>(
                Wording.Write(culture, "Undo.View.Added", ("view", entry.Label)),
                queue => queue.Added(entry)))).As()
            from shown in Workspace.Write(workspace.Document, view => view with {
@@ -143,8 +143,8 @@ internal static class RenderRows {
         return [
             Overlays.Said(Wording.Write(culture, "Pill.ChangesTitle", ("count", workspace.Picture.Changes.Count))),
             .. patch.Map<Row<Workspace>>(plan => Row.Run<Workspace>(Wording.Write(culture, "Pill.Patch"), held =>
-                QueueRun.Act(held.Document, new RunAct.Patch(held.Now, plan.Source, plan.Region)))).ToSeq(),
-            Row.Run<Workspace>(All(), static held => QueueRun.Act(held.Document, new RunAct.Now(held.Now with { Region = new RenderRegion.Full() }))),
+                QueueRun.Act(held.Document, new RunAct.Repair(held.Now, plan.Source, plan.Region)))).ToSeq(),
+            Row.Run<Workspace>(All(), static held => QueueRun.Act(held.Document, new RunAct.RenderView(held.Now with { Region = new RenderRegion.Full() }))),
             Row.Change<Workspace>(Wording.Write(culture, "Pill.Leave"), static held => held.Tooled(None)),
         ];
     }

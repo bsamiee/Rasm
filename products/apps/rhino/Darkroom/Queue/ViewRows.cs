@@ -118,12 +118,12 @@ internal static class ViewRows {
                                current => current with { Look = id }))),
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Duplicate"), held =>
                     from added in Edited(workspace.Document, Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", held.Label)), queue => queue.Duplicated(held.Id))
-                    from queue in RenderQueue.Read(workspace.Document)
+                    from queue in ViewList.Read(workspace.Document)
                     from selected in queue.Entries.At(queue.Entries.TakeWhile(entry => entry.Id != held.Id).Count + 1).Map(copy => Select(workspace, copy)).IfNone(unitIO)
                     select unit),
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Remove"),
                     held => Edited(workspace.Document, Wording.Write(LocalText.Culture, "Undo.View.Removed", ("view", held.Label)), queue => queue.Removed(held.Id))),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.RenderAgain"), held => QueueRun.Act(workspace.Document, new RunAct.Now(held))),
+                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.RenderAgain"), held => QueueRun.Act(workspace.Document, new RunAct.RenderView(held))),
             ],
         };
 
@@ -195,7 +195,7 @@ internal static class ViewRows {
         => Edited(doc, commit, queue => queue.Entries.Find(entry => entry.Id == id)
             .ToFin(Fault.Of(FinishingReason.Missing, id)).Bind(change).Map(queue.Replaced));
 
-    internal static IO<Unit> Edited(RhinoDoc doc, string commit, Func<RenderQueue, Fin<RenderQueue>> change) => RenderQueue.Of(doc).Write(new Commit<RenderQueue>(commit, change));
+    internal static IO<Unit> Edited(RhinoDoc doc, string commit, Func<ViewList, Fin<ViewList>> change) => ViewList.Of(doc).Write(new Commit<ViewList>(commit, change));
 
     internal static CollectionView<QueuedRender> Listed(Form<Workspace> form, Items<Workspace, QueuedRender> rows,
         Func<QueuedRender, Item<QueuedRender>> face, Arrangement.List layout, Option<Guid> selected, Func<QueuedRender, IO<Unit>> select, Option<Func<QueuedRender, IO<Unit>>> open = default) {
@@ -243,7 +243,7 @@ internal static class ViewRows {
         (Wording.Write(LocalText.Culture, "Camera.AddMotion"), None, CameraMotion.Add(workspace, None)),
         .. workspace.Queue.Offered.Map(view => (CameraRows.Source(view), Option<string>.None,
             from id in QueuedRender.Identify(workspace.Document, view)
-            from entry in RenderQueue.Add(workspace.Document, QueuedRender.Of(view) with { SourceId = id })
+            from entry in ViewList.Add(workspace.Document, QueuedRender.Of(view) with { SourceId = id })
             from selected in Select(workspace, entry)
             select unit)),
         .. native.Map(sequence => (Wording.Write(LocalText.Culture, sequence.Kind switch {
@@ -256,7 +256,7 @@ internal static class ViewRows {
         }), Some(sequence.Kind is AnimationKind.Sun { Window: var window }
             ? Wording.Write(LocalText.Culture, "AddView.SunRange", ("start", window.Start.ToString("g", LocalText.Culture)), ("end", window.End.ToString("g", LocalText.Culture)))
             : Wording.Write(LocalText.Culture, "AddView.Frames", ("count", sequence.Frames))),
-            RenderQueue.AddedAnimation(workspace.Document, sequence, QueuedRender.Of(new RenderView.Active())).Bind(entry => Select(workspace, entry)))).ToSeq(),
+            ViewList.AddedAnimation(workspace.Document, sequence, QueuedRender.Of(new RenderView.Active())).Bind(entry => Select(workspace, entry)))).ToSeq(),
     ];
 
     private static IO<(ViewportTarget Source, Point3d Point)> PickedCameraPoint(RhinoDoc doc, string prompt, Option<Point3d> start = default,
@@ -300,9 +300,9 @@ internal static class ViewRows {
     internal static IO<Unit> Stand(Workspace workspace, QueuedRender entry, Option<int> frame = default, bool showViewport = false)
         => CameraNavigation.Navigate(workspace.Document,
             from state in Workspace.ViewOf(workspace.Document).Read
-            from queue in RenderQueue.Of(workspace.Document).Read
+            from queue in ViewList.Of(workspace.Document).Read
             let view = state.Head.IfNone(workspace.View)
-            let historical = !showViewport && (workspace.Walking || workspace.Walled || workspace.Run.Running || workspace.Run.Paused)
+            let historical = !showViewport && (workspace.Walking || workspace.ShowsSheet || workspace.Run.Running || workspace.Run.Paused)
             let queued = queue.Head.Bind(held => held.Entries.Find(found => found.Id == entry.Id))
             let run = workspace.Run.Entries.Find(found => found.Id == entry.Id)
             from current in IO.lift((historical ? run || queued : queued || run).ToFin(Fault.Of(FinishingReason.Missing, entry.Id)))

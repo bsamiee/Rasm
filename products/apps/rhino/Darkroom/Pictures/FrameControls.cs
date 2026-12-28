@@ -109,7 +109,7 @@ internal static class FrameControls {
 
     private static IO<Unit> Sized(Workspace workspace, RenderSize size, CultureInfo culture)
         => unless(workspace.Now.Size == size, workspace.Chosen.Match(
-            Some: entry => RenderQueue.Of(workspace.Document).Write(new Commit<RenderQueue>(
+            Some: entry => ViewList.Of(workspace.Document).Write(new Commit<ViewList>(
                 Wording.Write(culture, "Undo.View.Size", ("view", entry.Label), ("size", size switch {
                     RenderSize.Fixed { Pixels: var pixels } => Wording.Write(culture, "Views.PixelSize", ("w", pixels.Width), ("h", pixels.Height)),
                     RenderSize.Viewport => Wording.Write(culture, "Frame.ViewportSize"),

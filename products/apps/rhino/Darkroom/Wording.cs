@@ -64,12 +64,12 @@ internal static class Wording {
             LookEdit.Deleted { Look: var id } => Write(culture, "Undo.Look.Deleted", ("name", Name(looks, id, culture))),
         };
 
-    public static string Undo(RenderQueue before, RenderQueue after, Option<EffectChain> stack, string fallback) {
+    public static string Undo(ViewList before, ViewList after, Option<EffectChain> stack, string fallback) {
         CultureInfo culture = LocalText.Culture;
         return before.Output != after.Output
             ? OutputUndo(before.Output.Primary, after.Output.Primary, stack.IfNone(EffectChain.Empty), fallback, culture)
             : before.Starts != after.Starts
-                ? Write(culture, "Undo.Night.Start", ("start", StartText(after.Starts, culture)))
+                ? Write(culture, "Undo.Queue.Start", ("start", StartText(after.Starts, culture)))
                 : (after.Entries.Find(entry => !before.Entries.Exists(kept => kept.Id == entry.Id))
                         .Map(entry => Write(culture, "Undo.View.Added", ("view", entry.Label)))
                     || before.Entries.Find(entry => !after.Entries.Exists(kept => kept.Id == entry.Id))
@@ -80,7 +80,7 @@ internal static class Wording {
     }
 
     public static string StartText(Option<LocalTime> at, CultureInfo culture)
-        => at.Map(time => Write(culture, "Night.Start.At", ("clock", time.ToString("t", culture)))).IfNone(() => Write(culture, "Night.Start.Now"));
+        => at.Map(time => Write(culture, "Queue.Start.At", ("clock", time.ToString("t", culture)))).IfNone(() => Write(culture, "Queue.Start.Now"));
 
     public static string AppliedLook(string name, CultureInfo culture) => Write(culture, "Undo.Look.Applied", ("name", name));
 

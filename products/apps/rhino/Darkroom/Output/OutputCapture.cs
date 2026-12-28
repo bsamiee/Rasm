@@ -108,10 +108,10 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
                 error => IO.pure((Print: print, Written: Fin.Fail<Seq<FilePath>>(error)))));
 
     public static CommandDefinition Command { get; } = new("DarkroomOutput", static run =>
-        from queue in RenderQueue.Read(run.Document)
+        from queue in ViewList.Read(run.Document)
         from capture in (Stages.Edit(new OutputEdit(queue.Output, 0), Wording.Write(LocalText.Culture, "Files.Targets"), static edit => edit.Capture)
             with { PropertiesAt = Some(OutputEdit.Properties), Rows = [.. OutputEdit.Commands(run.Document)] }).Ask(run.Document)
-        from written in RenderQueue.Of(run.Document).Write(new Commit<RenderQueue>(nameof(RenderQueue.Output), held => held with { Output = capture }))
+        from written in ViewList.Of(run.Document).Write(new Commit<ViewList>(nameof(ViewList.Output), held => held with { Output = capture }))
         select written);
 }
 

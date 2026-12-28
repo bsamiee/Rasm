@@ -120,7 +120,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
     }
 
     internal sealed record Selection(OutputCapture Capture, Seq<QueuedRender> Prints, LookLibrary Looks, Option<Guid> ActiveLook, EffectChain Stack,
-        Option<HashMap<Guid, HashMap<int, KeptGeneration>>> Pinned, HashMap<Guid, EncodedBytes> Grades, Option<WorkId> Run) {
+        Option<HashMap<Guid, HashMap<int, KeptGeneration>>> Pinned, HashMap<Guid, EncodedBytes> Grades, Option<Guid> Run) {
         internal HashMap<FileIdentity, (FolderPath Folder, OutputTarget Output, FileReceipt Receipt)> Published { get; init; }
         internal HashMap<Guid, OutputVersion> Versions { get; init; }
 
@@ -152,7 +152,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
     internal required LocalDate Date { get; init; }
     internal required Seq<(NamePart Stem, OutputName Name)> Names { get; init; }
     internal int Unmapped { get; init; }
-    internal Option<WorkId> Run { get; init; }
+    internal Option<Guid> Run { get; init; }
     internal Option<Host> PrintHost { get; init; }
 
     internal DeliverySize Size => DeliverySize.Of(Files);
@@ -250,7 +250,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
                 file.Receipt.Map(_ => (index, file.Destination))).Somes()))
             .Map(paths => this with { Files = Files.Zip(paths).Map(static row => row.First with { Destination = row.Second }).Strict() });
 
-    internal static IO<Unit> Verify(RhinoDoc doc, DeliveryPlan plan, RenderQueue queue, LookLibrary looks, Option<Guid> activeLook, EffectChain stack) {
+    internal static IO<Unit> Verify(RhinoDoc doc, DeliveryPlan plan, ViewList queue, LookLibrary looks, Option<Guid> activeLook, EffectChain stack) {
         Seq<Guid> views = plan.Files.Choose(static file => file.Frame.Map(static frame => frame.Entry)).Distinct().Strict();
         HashMap<Guid, QueuedRender> planned = toHashMap(queue.Entries.Map(static entry => (entry.Id, entry)));
         Seq<QueuedRender> entries = views.Choose(planned.Find).Strict();
