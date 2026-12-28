@@ -160,7 +160,7 @@ private:
         return formed(chain, {.surface = ground.surface, .place = ground.place, .spanned = spanned});
     }
 
-    auto break_at(Placed at) -> const Found_break& {
+    auto break_at(Placed at) -> Found_break {
         const auto find = [&] {
             Formed_chain chain{.shows = at.spanned <= 0.0F && loses(at.surface - 1U)};
             form_to(chain, inputs_of(chain, at));
