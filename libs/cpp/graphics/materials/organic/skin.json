@@ -10,26 +10,16 @@
         "crocodile": { "base": "crocodile_belly", "heading": 1.5708, "spine": -0.25, "nape": 0.05, "neck": 0.15, "limbs": [0.22, 0.85], "reach": 0.08, "gathering": 0.35 }
     },
     "material_roughness": { "grain": { "amplitude": 0.000254, "wavelength": 0.006, "hurst": 0.7, "ductility": 1.0 }, "fold": { "amplitude": 0.00196, "wavelength": 0.03, "hurst": 0.8, "ductility": 1.0 } },
+    "material_patches": {
+        "folded": { "share": 0.33, "size": 0.0453, "finest": 0.0226, "hurst": 0.5, "border": 0.00188, "stretch": 3.75 },
+        "rolls": { "share": 0.4, "size": 0.0707, "finest": 0.0354, "hurst": 0.5, "border": 0.00472, "stretch": 2.4 },
+        "reticulated": { "share": 0.72, "size": 0.0665, "finest": 0.0332, "hurst": 0.5, "border": 0.00789, "stretch": 3.83 }
+    },
     "material_creases": {
         "folded": {
             "source": "Wrinkles inside a bend lie 1 mm apart or less where pores are open and are graded best under 0.5 mm, US7552605 and US10297018. Length, width and depth estimated",
             "base": "drawn",
-            "lines": {
-                "attitude": { "strike": 1.3 },
-                "spacing": 0.005,
-                "length": 0.03,
-                "turn": 0.3,
-                "spread": 0.7,
-                "bend": 0.5,
-                "share": 0.85,
-                "aperture": 0.0005,
-                "aperture_spread": 0.45,
-                "scaling": 0.6,
-                "sheets": 3,
-                "ratio": 0.5,
-                "seed": 4,
-                "bands": { "share": 0.33, "size": 0.0453, "finest": 0.0226, "hurst": 0.5, "border": 0.00188, "stretch": 3.75 }
-            },
+            "lines": { "attitude": { "strike": 1.3 }, "spacing": 0.005, "length": 0.03, "turn": 0.3, "spread": 0.7, "bend": 0.5, "share": 0.85, "aperture": 0.0005, "aperture_spread": 0.45, "scaling": 0.6, "sheets": 3, "ratio": 0.5, "seed": 4, "bands": "folded" },
             "steepness": 0.45,
             "strain": 1.0
         },
@@ -56,22 +46,7 @@
         "neck_wrinkles": { "base": "drawn", "lines": { "attitude": { "strike": 1.5708 }, "spacing": 0.03, "length": 0.16, "turn": 0.12, "spread": 0.6, "bend": 0.5, "share": 0.85, "aperture": 0.005, "aperture_spread": 0.4, "seed": 11 }, "steepness": 0.22, "fullness": 1.4, "strain": 0.15 },
         "rolls": {
             "base": "drawn",
-            "lines": {
-                "attitude": { "strike": 1.3 },
-                "spacing": 0.011,
-                "length": 0.07,
-                "turn": 0.1,
-                "spread": 0.4,
-                "bend": 0.5,
-                "share": 0.95,
-                "aperture": 0.006,
-                "aperture_spread": 0.3,
-                "scaling": 0.3,
-                "sheets": 1,
-                "taper": 0.5,
-                "seed": 12,
-                "bands": { "share": 0.4, "size": 0.0707, "finest": 0.0354, "hurst": 0.5, "border": 0.00472, "stretch": 2.4 }
-            },
+            "lines": { "attitude": { "strike": 1.3 }, "spacing": 0.011, "length": 0.07, "turn": 0.1, "spread": 0.4, "bend": 0.5, "share": 0.95, "aperture": 0.006, "aperture_spread": 0.3, "scaling": 0.3, "sheets": 1, "taper": 0.5, "seed": 12, "bands": "rolls" },
             "steepness": 0.08,
             "fullness": 2.0,
             "strain": 0.4
@@ -96,8 +71,8 @@
             "fibers": "corium"
         },
         "calf": { "source": "Grain layer of a young, thin skin, estimated", "base": "cattle", "depth": 0.00012 },
-        "reptile": { "source": "Skin under the horn of a scale, estimated", "base": "cattle", "body": { "color": [0.55, 0.41, 0.27] }, "depth": 0.00015, "reach": 0.006, "fuzz": 0.2 },
-        "ray": { "source": "White of the ground crowns of a sword grip, Met 27598. Thickness of the enamel estimated", "body": { "color": [0.8, 0.78, 0.73], "free_path": [0.00032, 0.00024, 0.00016], "roughness": 0.12, "ior": 1.62 }, "depth": 0.00002, "spread": 0.2, "reach": 0.001 }
+        "reptile": { "source": "Loose fibers over woven bundles in saltwater crocodile leather, PMC12214126. Depth of the border between them, color and fuzz estimated", "base": "cattle", "body": { "color": [0.6, 0.53, 0.43] }, "depth": 0.0002, "reach": 0.006, "fuzz": 0.2 },
+        "ray": { "source": "White of the ground crowns of a sword grip, Met 27598. Thickness of the enamel estimated", "body": { "color": [0.8, 0.78, 0.73], "free_path": [0.00032, 0.00024, 0.00016], "roughness": 0.12, "ior": 1.62 }, "depth": 2e-5, "spread": 0.2, "reach": 0.001 }
     },
     "material_marking_pattern": {
         "python": { "lines": { "walls": "fold", "spacing": 0.12, "length": 0.17, "turn": 0.7, "spread": 0.5, "bend": 0.6, "share": 1.0, "aperture": 0.001, "division": 0.8, "seed": 5, "shortest": 0.7, "finest": 0.071 }, "band": 0.018, "rim_width": 0.0045, "scatter": 0.0018 },
@@ -122,8 +97,8 @@
                 "branch_angle": 0.54,
                 "branch_length": 0.38,
                 "seed": 9,
-                "bands": { "share": 0.72, "size": 0.0665, "finest": 0.0332, "hurst": 0.5, "border": 0.00789, "stretch": 3.83 },
-                "finest": 0.041
+                "finest": 0.041,
+                "bands": "reticulated"
             },
             "band": 0.009,
             "rim_width": 0.003,
@@ -132,7 +107,8 @@
         "leopard": { "patches": { "pitch": [0.045, 0.038], "irregularity": 0.4 }, "share": 0.55, "raggedness": 0.35, "border": 0.006, "breaking": 0.8, "scatter": 0.0006, "seed": 3 },
         "holstein": { "patches": { "pitch": [0.42, 0.36], "irregularity": 1.0 }, "share": 0.45, "raggedness": 0.6, "scatter": 0.002, "seed": 4 },
         "tabby": { "stripe": 0.024, "share": 0.42, "breaking": 0.25, "scatter": 0.0015, "seed": 5 },
-        "tiger": { "stripe": 0.075, "share": 0.34, "breaking": 0.12, "scatter": 0.002, "seed": 6 }
+        "tiger": { "stripe": 0.075, "share": 0.34, "breaking": 0.12, "scatter": 0.002, "seed": 6 },
+        "crocodile": { "patches": { "pitch": [0.045, 0.03], "irregularity": 1.0 }, "share": 0.35, "raggedness": 0.5, "scatter": 0.0008, "seed": 7 }
     },
-    "material_marking": { "python": { "pattern": "python", "color": [0.035, 0.025, 0.018], "strength": 0.92, "rim": [0.5, 0.3, 0.09], "rim_strength": 0.75 }, "reticulated": { "base": "python", "pattern": "reticulated" } }
+    "material_marking": { "python": { "pattern": "python", "color": [0.035, 0.025, 0.018], "strength": 0.92, "rim": [0.5, 0.3, 0.09], "rim_strength": 0.75 }, "reticulated": { "base": "python", "pattern": "reticulated" }, "crocodile": { "pattern": "crocodile", "color": [0.035, 0.032, 0.02], "strength": 0.85 } }
 }

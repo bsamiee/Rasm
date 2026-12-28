@@ -55,9 +55,9 @@ typedef struct SUBJECT(pattern) material_nap_parting {
 
 typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the fibers lean toward, on an animal from the way to its tail");
+    float lean PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle of the fibers from upright") USUAL(0.1F, 1.4F);
     material_guide turn PARAMETER(
         parameter_unit_radian, -6.2832F, 6.2832F, "Turn out of that direction a hand or a comb gave the fibers, half a turn where they were stroked against their lie. None where it follows no field");
-    float lean PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle of the fibers from upright") USUAL(0.1F, 1.4F);
     float flow PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a place the fibers run alike in") USUAL(0.03F, 0.5F);
     float sway PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Standard deviation of their direction between such places") USUAL(0.0F, 0.6F);
     float turning PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of one tuft or lock away from the lie around it") USUAL(0.0F, 0.6F);
@@ -119,12 +119,12 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
 
 typedef struct SUBJECT(form) material_tufts {
     simd_float2 pitch PARAMETER(parameter_unit_meter, 0.00002F, 0.1F, "Distance between tufts across and along the rows") USUAL(0.0004F, 0.02F);
-    float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of every second row, in tufts");
-    float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a tuft strays from its place, in tufts") USUAL(0.0F, 0.6F);
-    uint32_t strands PARAMETER(parameter_unit_one, 1, material_tuft_strands, "Locks of fiber each end of a tuft opens into, 1 for a yarn that stays closed") USUAL(1, 200);
     simd_float2 spread PARAMETER(
         parameter_unit_one, 0.0F, 4.0F, "Ground the strands of a tuft open over across and along the rows, in its share of it: bare between tufts below 1, crossing their neighbors above 1")
         USUAL(0.5F, 1.5F);
+    float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of every second row, in tufts");
+    float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a tuft strays from its place, in tufts") USUAL(0.0F, 0.6F);
+    uint32_t strands PARAMETER(parameter_unit_one, 1, material_tuft_strands, "Locks of fiber each end of a tuft opens into, 1 for a yarn that stays closed") USUAL(1, 200);
     float gathering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the strands of a tuft draw together at the foot, standing side by side at 0 and from one hole at 1");
     float bunched PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the tips of a tuft draw together into points, as wet or dirty pile does") USUAL(0.0F, 0.6F);
     float disorder PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of one strand's lean about its tuft's, as a slope") USUAL(0.02F, 0.5F);

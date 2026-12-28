@@ -189,8 +189,8 @@ struct Material_host {
         const Raster_place seat = raster_place(texel.pixel, site, region);
         const bool opens = property == uint(material_property_sky);
         const auto over = [&] {
-            const auto held = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
-            return collected<4>([&](const uint lane) { return seat.seen(held[lane]) * (opens && lane == 1U ? -1.0F : 1.0F); });
+            const auto found = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
+            return collected<4>([&](const uint lane) { return seat.seen(found[lane]) * (opens && lane == 1U ? -1.0F : 1.0F); });
         };
         const auto relief = metal::is_null_texture(map) ? held_lanes(opens ? float4(0.0F, 0.0F, 1.0F, 1.0F) : float4(0.0F)) : material_has_points() ? pages().seen(map, within(site, region)) : over();
         const Supplies known{supplies, seat, region};

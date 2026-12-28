@@ -54,7 +54,7 @@ internal import Synchronization
             let video = changed(frame.context.looped(frame.context.time))
             let drawn = try video.drives.map { field throws(RenderingError) in try graph.picture(of: field, over: textures, format: .rgba16Float, in: frame) }
             let beside: [imaging_video_role: (any MTLTexture)?] = [
-                .later: try graph.texture(laying: video.later, as: encoding, over: textures, in: frame), 
+                .later: try graph.texture(laying: video.later, as: encoding, over: textures, in: frame),
                 .tile: try textures.leveled(graph.texture(of: video.tile, as: encoding, over: textures, in: frame), into: &graph),
                 .wall: try graph.texture(laying: video.wall, as: encoding, atAnySize: true, over: textures, in: frame)
             ]

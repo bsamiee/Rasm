@@ -84,7 +84,7 @@ inline auto material_shell_growth::grown(const Surface_location at) const -> Sur
 
 // --- [LUSTER]
 
-inline auto material_nacre::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_nacre::operator()(const Surface_state held) const -> Surface_state {
     constexpr float faintest = 0.2F;
     constexpr float oblique = 0.5F;
     const float3 across = layers.attitude()[0] * surface_axes(held.stock);
@@ -109,7 +109,7 @@ inline auto material_nacre::operator()(const Surface_state held) const -> Surfac
 
 // --- [WALL]
 
-inline auto material_shell::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_shell::operator()(const Surface_state held) const -> Surface_state {
     struct Lines {
         Dual<2> crest = 0.0F;
         float dark = 0.0F;

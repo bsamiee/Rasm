@@ -17,7 +17,7 @@
             },
             "stages": [
                 {
-                    "stage": "material_layer",
+                    "stage": "material_mixture",
                     "name": "lost",
                     "share": {
                         "field": "bed",
@@ -27,9 +27,11 @@
                         ],
                         "blend": "linear"
                     },
-                    "thickness": { "field": "depth" },
-                    "leveling": 1.0,
-                    "with": [{ "stage": "material_plaster", "base": "keyed_scratch_coat", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": { "field": "gypsum" } } } } } } }]
+                    "contrast": 1.0,
+                    "with": [
+                        { "stage": "material_plaster", "base": "keyed_scratch_coat", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": "gypsum" } } } } } },
+                        { "stage": "material_displacement", "source": "The bed is 10 mm of gypsum, so its foot lies that much deeper than its face", "height": { "field": { "stage": "field_combination", "operation": "difference", "first": "depth", "other": 0.01, "share": 1.0 } } }
+                    ]
                 }
             ]
         },
@@ -66,11 +68,7 @@
             "width": 1.2,
             "synonyms": ["leaking gutter", "blown brick", "spalled brick", "frost-damaged brick"],
             "source": "National Park Service, Preservation Brief 2: water stays in brick beside mortar harder and less permeable than it is, and frost takes the face. Laid over a pointed wall, which decides by its mortar and its fire how much goes. Winters of 40 frosts and a wall soaked through are estimates. Wet follows where the water runs, and the wall is dry on the day it is seen",
-            "fields": {
-                "winters": { "stage": "field_value", "value": 40.0, "least": 0.0, "most": 200.0, "unit": "year" },
-                "frosts": { "stage": "field_value", "value": 40.0, "least": 0.0, "most": 366.0 },
-                "wet": { "stage": "field_value", "value": 1.0 }
-            },
+            "fields": { "winters": { "stage": "field_value", "value": 40.0, "least": 0.0, "most": 200.0, "unit": "year" }, "frosts": { "stage": "field_value", "value": 40.0, "least": 0.0, "most": 366.0 }, "wet": { "stage": "field_value", "value": 1.0 } },
             "stages": [
                 { "stage": "material_adjustment", "property": "moisture", "operation": "greatest", "value": [1.0, 1.0, 1.0, 1.0], "share": "wet" },
                 { "stage": "material_frost_damage", "base": "soft_brick", "frosts": "frosts", "years": "winters" },

@@ -104,7 +104,7 @@ constexpr constant float3 brightener_light(0.05F, 0.0F, 1.0F);
 
 // --- [MOLD]
 
-inline auto material_mold::relief(const material_interlacing laid, const Surface_location at, const Pattern_period period) -> Dual<2> {
+[[gnu::always_inline]] inline auto material_mold::relief(const material_interlacing laid, const Surface_location at, const Pattern_period period) -> Dual<2> {
     constexpr float distant = 64.0F;
     const auto settled = [&] {
         const float span = distant * fold(Steps<field_rows_limit>(laid.ways.count), 0.0F, [&](const uint way, const float widest) { return metal::max(widest, laid.ways.first[way].pitch); });
@@ -113,7 +113,7 @@ inline auto material_mold::relief(const material_interlacing laid, const Surface
     return laid.ways.count > 0U ? laid(at, period).height - settled() : Dual<2>();
 }
 
-inline auto material_mold::rim(const Surface_location at, const uint field) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_mold::rim(const Surface_location at, const uint field) const -> Dual<2> {
     constexpr float raggedness = 0.3F;
     constexpr float tongue = 6.0F;
     constexpr float torn = 0.75F;
@@ -124,7 +124,7 @@ inline auto material_mold::rim(const Surface_location at, const uint field) cons
 
 // --- [FORMATION]
 
-inline auto material_paper::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_paper::operator()(const Surface_state held) const -> Surface_state {
     constexpr float cellulose_density = 1500.0F;
     const Surface_location at = held.stock;
     const paper_grade grade = pulp.grade;
@@ -190,7 +190,7 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
 
 // --- [COATING]
 
-inline auto material_paper_coating::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_paper_coating::operator()(const Surface_state held) const -> Surface_state {
     constexpr float farthest = 32.0F;
     const auto coated = [&] {
         const float depth = weight / density;

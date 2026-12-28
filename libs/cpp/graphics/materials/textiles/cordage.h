@@ -251,7 +251,8 @@ struct Cordage {
     bool worn;
     uint seed;
 
-    static auto of(const material_cord_rows cords, const material_cord_run_rows turns, const material_strand_wear wear, const Surface_state held, const float2 crown, const uint seed) -> Cordage {
+    [[gnu::always_inline]] static auto of(
+        const material_cord_rows cords, const material_cord_run_rows turns, const material_strand_wear wear, const Surface_state held, const float2 crown, const uint seed) -> Cordage {
         const Surface_location at = held.stock;
         const Dual<2> depth = max(held.surroundings.worn, 0.0F) + wear.depth(at);
         return {cords, turns, wear, at, held.period.on(at).length, crown, plane_field(at, depth), depth.value > 0.0F || wear.depth.stated() || wear.breaks.stated(), seed};
@@ -272,7 +273,7 @@ struct Cordage {
         return named - 1U < cords.count ? covered(cords.first[named - 1U]) : 0.0F;
     }
 
-    MEANING("The stretch cut out of the strand along these two coordinates, which reaches this far to either side") auto cut(
+    MEANING("The stretch cut out of the strand along these two coordinates, which reaches this far to either side") [[gnu::always_inline]] auto cut(
         const material_strand_stretch_rows stretches, const Dual<2> along, const Dual<2> across, const float beside, const float2 point) const -> Cut_stretch {
         return fold(Steps<field_rows_limit>(stretches.count), Cut_stretch{}, [&](const uint index, const Cut_stretch held) {
             const material_strand_stretch stretch = stretches.first[index];
@@ -367,7 +368,7 @@ struct Net_knot {
 
 // --- [STACKING]
 
-static inline auto stacked(const Cloth_sample first, const Cloth_sample second, const metal::float2x2 footprint) -> Cloth_sample {
+[[gnu::always_inline]] static inline auto stacked(const Cloth_sample first, const Cloth_sample second, const metal::float2x2 footprint) -> Cloth_sample {
     const auto met = [&] {
         const Cloth_sample a = first.resolved();
         const Cloth_sample b = second.resolved();
@@ -423,8 +424,7 @@ inline auto Cordage::missing(const material_strand_break breaking, const float t
     const Surface_location cloth = at;
     const float2 aside(-path.heading.y, path.heading.x);
     const auto counted = [&] { return (repeating(yarn.dyeing.steps(1.0F), Pattern_period(float2(path.round, 0.0F))).inverse * float2(along.value, path.number + 0.5F)).x; };
-    const float turns = yarn.dyeing.stretches.count > 0U ? counted() : 0.0F;
-    return yarn.dyeing(own, turns, cloth, point - aside * path.across.value, metal::float2x2(heading, aside * path.pitch), path.number, span, seed);
+    return yarn.dyeing(own, yarn.dyeing.stretches.count > 0U ? counted() : 0.0F, cloth, point - aside * path.across.value, metal::float2x2(heading, aside * path.pitch), path.number, span, seed);
 }
 
 // --- [CORDS]
@@ -475,7 +475,7 @@ inline auto material_cord::formed() const -> Cord_form {
 
 inline auto material_cord::dyed(const float2 range) const -> float3 { return order_color(order, float3(strand.color), dyes, range); }
 
-inline auto material_cord::whole(const Cord_form form) const -> material_yarn {
+[[gnu::always_inline]] inline auto material_cord::whole(const Cord_form form) const -> material_yarn {
     const float whole_diameter = 2.0F * form.rise;
     return laid() ? with<&material_yarn::color, &material_yarn::diameter, &material_yarn::plies, &material_yarn::ply_twist>(
                         strand, packed_float3(dyed(float2(0.0F, float(strands)))), whole_diameter, metal::min(strands, uint(material_yarn_plies)), 1.0F / turn)
@@ -537,11 +537,10 @@ inline auto material_cord::strand_at(const Cord_form form, const float2 place) c
     const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
     const float first = cut.strands > 0U ? strand_at(form, cut.place) : 0.0F;
     const auto concerned = [&](const float number) { return cut.strands == 0U || (number >= 0.0F && wrapped(number - first, float(strands)) < float(cut.strands)); };
-    const auto dyed_at = [&](const material_yarn yarn, const float3 own, const float2 heading) {
-        return work.dyed(yarn, own, path, path.along, heading, point, pixel * metal::length(path.along.slope));
-    };
+    const auto dyed_at = [&](const material_yarn yarn, const float3 own, const float2 heading)
+                             __attribute__((always_inline)) { return work.dyed(yarn, own, path, path.along, heading, point, pixel * metal::length(path.along.slope)); };
 
-    const auto alone = [&](const material_yarn yarn, const float squash, const float number, const Strand_crown crown) {
+    const auto alone = [&](const material_yarn yarn, const float squash, const float number, const Strand_crown crown) __attribute__((always_inline)) {
         const float radius = 0.5F * yarn.diameter;
         const float pressed = metal::sqrt(squash);
         const Yarn_path own{
@@ -563,7 +562,7 @@ inline auto material_cord::strand_at(const Cord_form form, const float2 place) c
         const float sharpest = metal::asin(sharpness);
         const float rate = math_tau / turn;
 
-        const auto course = [&](const Dual<2> t, const float number, const float side) -> Yarn_crest {
+        const auto course = [&](const Dual<2> t, const float number, const float side) __attribute__((always_inline)) -> Yarn_crest {
             const Dual<2> phase = t * (1.0F / turn) + number / whole_circuit;
             const Dual<2> place = phase * (2.0F * whole_circuit);
             const float whole = metal::floor(place.value);
@@ -726,18 +725,18 @@ template <typename Placed>
         const auto drawn = [&](const uint index, const Cloth_sample stack) {
             const uint start = index * window;
             const uint length = metal::min(window, spans - start);
-            const auto corners = collected<window + 3U>([&](const uint at) -> float3 { return placed(course.point(start + metal::min(at, length + 2U))); });
-            const float4 box = fold(Steps<window + 3U>(), float4(INFINITY, INFINITY, -INFINITY, -INFINITY), [&](const uint at, const float4 held) {
-                return float4(metal::min(held.xy, corners[at].xy), metal::max(held.zw, corners[at].xy));
+            const auto corners = collected<window + 3U>([&](const uint corner) -> float3 { return placed(course.point(start + metal::min(corner, length + 2U))); });
+            const float4 box = fold(Steps<window + 3U>(), float4(INFINITY, INFINITY, -INFINITY, -INFINITY), [&](const uint corner, const float4 held) {
+                return float4(metal::min(held.xy, corners[corner].xy), metal::max(held.zw, corners[corner].xy));
             });
             const auto curve = [&](const Dual<2> t) -> Yarn_crest {
                 const uint first = metal::min(uint(metal::max(t.value - float(start), 0.0F)), length - 1U);
                 const float f = t.value - float(start + first);
                 const metal::float4x3 near(corners[first], corners[first + 1U], corners[first + 2U], corners[first + 3U]);
-                const metal::float3x3 at = near * Cubic_bspline{}(f);
+                const metal::float3x3 bent = near * Cubic_bspline{}(f);
                 const float3 jerk = near * float4(-1.0F, 3.0F, -3.0F, 1.0F);
-                const auto lane = [&](const int axis) { return t.mapped(at[0][axis], at[1][axis], at[2][axis]); };
-                const auto change = [&](const int axis) { return t.mapped(at[1][axis], at[2][axis], jerk[axis]); };
+                const auto lane = [&](const int axis) { return t.mapped(bent[0][axis], bent[1][axis], bent[2][axis]); };
+                const auto change = [&](const int axis) { return t.mapped(bent[1][axis], bent[2][axis], jerk[axis]); };
                 return {lane(0), lane(1), lane(2), 0.5F * yarn.diameter, change(0), change(1), change(2)};
             };
             const auto followed = [&] {
@@ -781,7 +780,7 @@ inline auto material_plaiting::spacings() const -> metal::array<Pattern_steps, 1
     return {{{cell[0], cell[1], 0.0F}}};
 }
 
-inline auto material_plaiting::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_plaiting::operator()(const Surface_state held) const -> Surface_state {
     constexpr uint beside = 6U;
     constexpr float loosest = 1.3F;
     constexpr float finest_step = 0x1p-20F;
@@ -881,7 +880,7 @@ inline auto material_plaiting::operator()(const Surface_state held) const -> Sur
 
 // --- [NETTING]
 
-inline auto material_netting::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_netting::operator()(const Surface_state held) const -> Surface_state {
     constexpr uint kinds = 3U;
     constexpr uint falls = 3U;
     constexpr float swing = 0.35F;

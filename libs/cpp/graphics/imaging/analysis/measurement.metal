@@ -15,6 +15,12 @@
 #include "measurement.hpp"
 #include "sorting.h"
 
+struct Palette_sums {
+    uint words[palette_lanes][2];
+};
+
+static_assert(sizeof(Palette_sums) == palette_lanes * sizeof(ulong));
+
 namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -165,7 +171,7 @@ struct Measured_picture {
         return present(held) && share > 0.0F && metal::isfinite(share) ? Measured_pixel{held, share} : Measured_pixel{float4(0.0F), 0.0F};
     }
 
-    auto at(const uint2 place) const -> Measured_pixel { return bounds().holds(place) ? operator()(place) : Measured_pixel{float4(0.0F), 0.0F}; }
+    auto at(const uint2 pixel) const -> Measured_pixel { return bounds().holds(pixel) ? operator()(pixel) : Measured_pixel{float4(0.0F), 0.0F}; }
 };
 
 struct Measured_part {
@@ -281,14 +287,6 @@ struct Share_search {
         return partition_point(0U, turn.count, [&](const uint at) { return found[at].key < digits; });
     }
 };
-
-// --- [PALETTES]
-
-struct Palette_sums {
-    uint words[palette_lanes][2];
-};
-
-static_assert(sizeof(Palette_sums) == palette_lanes * sizeof(ulong));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

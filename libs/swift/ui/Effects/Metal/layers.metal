@@ -5,8 +5,7 @@
 #include "graphics/effects/layers/body.h"
 #include "graphics/effects/layers/finishes.h"
 #include "graphics/effects/layers/indirect_light.h"
-#include "graphics/effects/layers/ink.h"
-#include "graphics/effects/layers/tube.h"
+#include "graphics/effects/layers/lines.h"
 #include "view.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

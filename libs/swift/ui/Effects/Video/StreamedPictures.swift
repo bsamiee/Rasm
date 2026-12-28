@@ -96,18 +96,18 @@ extension EffectTextures {
     ) throws(RenderingError) -> (picture: any MTLTexture, last: SimulationStep) {
         let run = try session.evolve(
             owner, for: key, over: [picture.width, picture.height], clock: clock, to: frame.context.time, retakes: true, decidedBy: past, into: &graph,
-            making: { allocator throws(RenderingError) -> (any MTLTexture)? in
-                switch role {
-                case .some: nil
-                case nil: try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Streamed")
+            make: { allocator throws(RenderingError) in
+                let shown = try (role == nil ? 0..<2 : 0..<0).map { _ throws(RenderingError) in
+                    try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Streamed")
                 }
-            }, opening: { shown, stream throws(RenderingError) in try plan(.first, shown ?? picture, stream, nil) { _ throws(RenderingError) in picture } },
-            plan: { step, shown, stream, graph throws(RenderingError) in
+                return (shown: shown, stream: try allocator.stream { stream throws(RenderingError) in try plan(.first, shown.first ?? picture, stream, nil) { _ throws(RenderingError) in picture } })
+            },
+            step: { state, step, graph throws(RenderingError) in
                 let moment = frame.at(step.time)
-                return try plan(step, shown.after ?? picture, stream, read(moment, &graph)) { source throws(RenderingError) in try graph.standing(for: source, in: self, of: moment) }
+                let shown = role == nil ? step.states(in: state.shown).after : picture
+                return [.plan(try plan(step, shown, state.stream, read(moment, &graph)) { source throws(RenderingError) in try graph.standing(for: source, in: self, of: moment) })]
             })
-        let kept = try role.map { role throws(RenderingError) in try run.states(of: role) }
-        let shown = run.share > 0 ? kept?.after ?? run.pair.after : kept?.before ?? run.pair.before
-        return (shown ?? picture, run.last)
+        let shown = try role.map { role throws(RenderingError) in try run.state.stream.textures(of: role, at: run.last) } ?? run.last.states(in: run.state.shown)
+        return (run.share > 0 ? shown.after : shown.before, run.last)
     }
 }

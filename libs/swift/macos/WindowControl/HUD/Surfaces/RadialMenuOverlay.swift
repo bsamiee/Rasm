@@ -2,6 +2,7 @@ internal import AppKit
 public import CoreGraphics
 internal import Desktop
 public import Effects
+internal import EffectsLayout
 internal import Encoding
 internal import Foundation
 public import Interface
@@ -75,38 +76,38 @@ public enum RadialMenuPart: Equatable, Sendable {
     }
 
     func canvasSize(for metrics: RadialMetrics, looks: OverlayLooks = .standard, pixelLength: CGFloat) -> CGSize {
-        let ring = SurfaceRegion.ring(center: .zero, radii: 0...CGFloat(metrics.outerRadius))
+        let ring = effect_layer_region.ring(center: .zero, radii: 0...CGFloat(metrics.outerRadius))
         let parts: [RadialMenuPart] = [.ring, .slot(0, isLit: false), .slot(0, isLit: true), .cover, .hub, .center]
-        let thrown = parts.flatMap { part in looks.menu(part, self) }.map { style in RegionGroup(ring, style: style).spread() }.max() ?? 0
+        let thrown = parts.flatMap { part in looks.menu(part, self) }.map { layer in RegionGroup(ring, layer: layer).spread() }.max() ?? 0
         let diameter = 2 * (CGFloat(metrics.outerRadius) + thrown + 2 * pixelLength)
         return CGSize(width: max(diameter, size.width), height: max(diameter, size.height))
     }
 
-    public func standardLook(of part: RadialMenuPart) -> [RegionStyle] {
+    public func standardLook(of part: RadialMenuPart) -> [LayerBody] {
         let light = lighting ?? OverlayLighting()
         let width = borderWidth ?? 1
-        let mark = { (strength: Float) in [RegionStyle(styles: [.fill(.theme(\.primaryInk), opacity: strength)])] }
+        let mark = { (strength: Float) in [LayerBody(surface: nil, styles: [.fill(.theme(\.primaryInk), opacity: strength)])] }
         return switch part {
-        case .ring: [RegionStyle(styles: [.fill(.theme(\.selection)), .stroke(.wash(toward: light.angle), color: .theme(\.accent))])]
+        case .ring: [LayerBody(surface: nil, styles: [.fill(.theme(\.selection)), .stroke(.wash(toward: light.angle), color: .theme(\.accent))])]
         case .slot(_, isLit: false): []
-        case .slot(_, isLit: true): [RegionStyle(styles: [.fill(.theme(\.accent), opacity: 1 + hdrBoost)])]
+        case .slot(_, isLit: true): [LayerBody(surface: nil, styles: [.fill(.theme(\.accent), opacity: 1 + hdrBoost)])]
         case .step: mark(stepStrength)
         case .tick: mark(tickStrength)
         case .waves(let count, let heading):
             [
-                RegionStyle(styles: [
+                LayerBody(surface: nil, styles: [
                     .stroke(.waves(count, toward: heading, softness: rippleWidth, cyclesPerSecond: Double(rippleCyclesPerSecond)), color: .theme(\.primaryInk), opacity: rippleAmplitude)
                 ])
             ]
         case .pointer: mark(pointerStrength)
         case .cover:
             [
-                RegionStyle(
+                LayerBody(
                     surface: light.glass(thickness: Float(thickness) / 4, strength: rimIntensity),
                     styles: [.stroke(.lit(from: light.angle, shade: light.shade(or: 0.5), thickness: width, side: -1), opacity: rimIntensity)])
             ]
-        case .hub: [RegionStyle(styles: [.stroke(RegionLine(thickness: width))])]
-        case .center: [RegionStyle(styles: [.fill(.theme(\.accent))])]
+        case .hub: [LayerBody(surface: nil, styles: [.stroke(RegionLine(thickness: width))])]
+        case .center: [LayerBody(surface: nil, styles: [.fill(.theme(\.accent))])]
         }
     }
 }
@@ -337,7 +338,7 @@ enum RadialIcon: Equatable {
 
 private struct PlacedPart {
     let part: RadialMenuPart
-    let regions: [SurfaceRegion]
+    let regions: [effect_layer_region]
 }
 
 private struct RadialShape {
@@ -345,12 +346,13 @@ private struct RadialShape {
     let outer: CGFloat
     let corner: CGFloat
 
-    func band(_ radii: ClosedRange<CGFloat>, arc: SurfaceRegion.Arc? = nil, rounding: CGFloat = 0) -> SurfaceRegion {
+    func band(_ radii: ClosedRange<CGFloat>, arc: (middle: Angle, width: Angle)? = nil, rounding: CGFloat = 0) -> effect_layer_region {
         let half = radii.upperBound
         let share = min(max(2 * corner / outer - 1, 0), 1)
-        var band = SurfaceRegion(CGRect(x: center.x - half, y: center.y - half, width: 2 * half, height: 2 * half), radius: corner * half / outer, smoothness: 1 - share * share * (3 - 2 * share))
-        (band.hole, band.arc, band.rounding) = (half > 0 ? radii.lowerBound / half : 0, arc, rounding)
-        return band
+        let (frame, radius) = (CGRect(x: center.x - half, y: center.y - half, width: 2 * half, height: 2 * half), corner * half / outer)
+        return effect_layer_region(
+            frame, radii: .init(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius), smoothness: 1 - share * share * (3 - 2 * share),
+            hole: half > 0 ? radii.lowerBound / half : 0, arc: arc, rounding: rounding)
     }
 }
 
@@ -367,9 +369,9 @@ extension RadialState {
         let parted = configuration.slotGap > 0 || configuration.slotRounding > 0
         let flows = parted && configuration.slotFlow > 0
         let gap = 360 * Double(configuration.slotGap) / (.pi * Double(outer + inner))
-        let arc = { (slot: Int, gap: Double) -> SurfaceRegion.Arc in
+        let arc = { (slot: Int, gap: Double) -> (middle: Angle, width: Angle) in
             let sector = metrics.sector(at: slot, count: slotCount)
-            return .init(middle: .degrees(sector.angle - 90), width: .degrees(max(2 * sector.halfWidth - gap, 0)))
+            return (.degrees(sector.angle - 90), .degrees(max(2 * sector.halfWidth - gap, 0)))
         }
         let sector = { (slot: Int, radii: ClosedRange<CGFloat>) in shape.band(radii, arc: arc(slot, flows ? 0 : gap), rounding: flows ? 0 : configuration.slotRounding) }
         let slots = Array(0..<slotCount)
@@ -392,21 +394,21 @@ extension RadialState {
             let ripples = moves && configuration.rippleAmplitude > 0 && configuration.rippleWidth > 0 && configuration.rippleCyclesPerSecond > 0
             let waves = ripples ? [PlacedPart(part: .waves(2 * metrics.outerRadius / metrics.ringStepWidth, toward: arc(slot, 0).middle), regions: [whole])] : []
             let place = CGPoint(x: center.x + accumulatedDelta.dx, y: center.y + accumulatedDelta.dy)
-            let dot = SurfaceRegion.ring(center: place, radii: 0...(2 * (configuration.borderWidth ?? pixelLength)))
+            let dot = effect_layer_region.ring(center: place, radii: 0...(2 * (configuration.borderWidth ?? pixelLength)))
             let pointer = (near...outer).contains(hypot(accumulatedDelta.dx, accumulatedDelta.dy)) ? [PlacedPart(part: .pointer, regions: [dot])] : []
             return [[PlacedPart(part: .slot(slot, isLit: true), regions: [whole])], inUse, ticks, waves, pointer].flatMap(\.self)
         }
-        let disc = { (radius: Double) in SurfaceRegion.ring(center: center, radii: 0...CGFloat(radius)) }
+        let disc = { (radius: Double) in effect_layer_region.ring(center: center, radii: 0...CGFloat(radius)) }
         let middle = isChosen && currentSlot == nil ? [PlacedPart(part: .center, regions: [disc(metrics.commitRadius)])] : []
         let hub = metrics.deadzoneRadius > 0 ? [PlacedPart(part: .hub, regions: [disc(metrics.deadzoneRadius)])] : []
         let styled = { (placed: PlacedPart) in
-            looks.menu(placed.part, configuration).map { style in RegionGroup(placed.regions, flow: placed.regions.count > 1 ? configuration.slotFlow : 0, style: style) }
+            looks.menu(placed.part, configuration).map { layer in RegionGroup(placed.regions, flow: placed.regions.count > 1 ? configuration.slotFlow : 0, layer: layer) }
         }
         let marks = (resting + (chosen ?? [])).flatMap(styled)
-        let held = flows && !marks.isEmpty ? [RegionGroup(ring, flow: configuration.slotFlow, style: RegionStyle()).holding(marks)] : marks
+        let held = flows && !marks.isEmpty ? [RegionGroup(ring, flow: configuration.slotFlow, layer: LayerBody(surface: nil)).holding(marks)] : marks
         let beneath = styled(PlacedPart(part: .ring, regions: ring)) + held
         let covers = styled(PlacedPart(part: .cover, regions: ring))
-        let covered = covers.firstIndex { cover in cover.style.surface != nil }.map { glass in covers.enumerated().map { index, cover in index == glass ? cover.holding(beneath) : cover } }
+        let covered = covers.firstIndex { cover in cover.layer.surface != nil }.map { glass in covers.enumerated().map { index, cover in index == glass ? cover.holding(beneath) : cover } }
         return (covered ?? beneath + covers) + (middle + hub).flatMap(styled)
     }
 }

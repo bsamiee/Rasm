@@ -108,14 +108,14 @@ shading_white_converted(const packed_float3 xyz, const packed_float3 from, const
 // --- [PRIMARIES]
 
 static inline metal_packed_float3x3 shading_inverted(const metal_packed_float3x3 matrix) {
-    const packed_float3 a = matrix.c0;
-    const packed_float3 b = matrix.c1;
-    const packed_float3 c = matrix.c2;
-    const float scale = 1.0F / (a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x));
+    const packed_float3 u = matrix.c0;
+    const packed_float3 v = matrix.c1;
+    const packed_float3 w = matrix.c2;
+    const float scale = 1.0F / (u.x * (v.y * w.z - v.z * w.y) + u.y * (v.z * w.x - v.x * w.z) + u.z * (v.x * w.y - v.y * w.x));
     const metal_packed_float3x3 inverse = {
-        .c0 = {scale * (b.y * c.z - b.z * c.y), scale * (c.y * a.z - c.z * a.y), scale * (a.y * b.z - a.z * b.y)},
-        .c1 = {scale * (b.z * c.x - b.x * c.z), scale * (c.z * a.x - c.x * a.z), scale * (a.z * b.x - a.x * b.z)},
-        .c2 = {scale * (b.x * c.y - b.y * c.x), scale * (c.x * a.y - c.y * a.x), scale * (a.x * b.y - a.y * b.x)}
+        .c0 = {scale * (v.y * w.z - v.z * w.y), scale * (w.y * u.z - w.z * u.y), scale * (u.y * v.z - u.z * v.y)},
+        .c1 = {scale * (v.z * w.x - v.x * w.z), scale * (w.z * u.x - w.x * u.z), scale * (u.z * v.x - u.x * v.z)},
+        .c2 = {scale * (v.x * w.y - v.y * w.x), scale * (w.x * u.y - w.y * u.x), scale * (u.x * v.y - u.y * v.x)}
     };
     return inverse;
 }

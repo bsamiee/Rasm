@@ -1,20 +1,31 @@
 #pragma once
 
+#ifdef __OBJC__
+#include <Foundation/Foundation.h>
+#import <IOSurface/IOSurfaceObjC.h>
+#endif
 #include <Metal/Metal.h>
 #include <objc/objc.h>
 
+#include <algorithm>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
+#include <format>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/traversal.hpp"
 #include "outcome.hpp"
 #include "queue.h"
 
@@ -27,9 +38,60 @@ namespace graphics::scheduling {
 struct Memory {
     id<MTLDevice> device;
     scheduling_memory host{};
+    std::function<void()> trim{[] static {}};
 
-    auto room(std::uint64_t bytes) const -> std::uint64_t;
+    auto room(std::uint64_t bytes) const -> std::uint64_t {
+        return host.room != nullptr ? host.room(host.context, bytes) : std::saturating_sub<std::uint64_t>(device.recommendedMaxWorkingSetSize, device.currentAllocatedSize);
+    }
+
+    template <typename Object>
+    auto allocate(std::uint64_t length, std::invocable auto make) const -> std::expected<Object, Failure> {
+        const auto fits = [&] { return length <= room(length); };
+        const auto trimmed = [&] {
+            trim();
+            return fits();
+        };
+        return required<Object>(length > 0U && (fits() || trimmed()) ? make() : nil, std::format("{} bytes do not fit in memory", length), Cause::out_of_memory);
+    }
 };
+
+#ifdef __OBJC__
+struct Placement {
+    id<MTLAllocation> allocation;
+    id<MTLAllocation> root;
+    NSRange heaped{};
+    NSRange mapped{};
+    IOSurfaceID surface{};
+
+    static auto of(id<MTLAllocation> resource) -> Placement {
+        const auto root = data::outcomes::iterate(resource, [](id<MTLAllocation> held) static -> std::optional<id<MTLAllocation>> {
+            const id<MTLTexture> texture = [held respondsToSelector:@selector(parentTexture)] ? static_cast<id<MTLTexture>>(held) : nil;
+            const id<MTLResource> parent = texture.parentTexture;
+            const id<MTLResource> backing = parent != nil ? parent : texture.buffer;
+            return backing != nil ? std::optional<id<MTLAllocation>>{backing} : std::nullopt;
+        });
+        const id<MTLResource> placed = [root respondsToSelector:@selector(heap)] ? static_cast<id<MTLResource>>(root) : nil;
+        const id<MTLHeap> heap = placed.heap;
+        const id<MTLBuffer> buffer = [root conformsToProtocol:@protocol(MTLBuffer)] ? static_cast<id<MTLBuffer>>(root) : nil;
+        const id<MTLTexture> texture = [root respondsToSelector:@selector(iosurface)] ? static_cast<id<MTLTexture>>(root) : nil;
+        const auto surface = (__bridge IOSurface*)texture.iosurface;
+        return {
+            .allocation = heap != nil ? static_cast<id<MTLAllocation>>(heap) : root,
+            .root = root,
+            .heaped = heap != nil && heap.type == MTLHeapTypePlacement ? NSMakeRange(placed.heapOffset, placed.allocatedSize) : NSRange{},
+            .mapped = buffer != nil && buffer.storageMode == MTLStorageModeShared ? NSMakeRange(std::bit_cast<std::uintptr_t>(buffer.contents), buffer.length) : NSRange{},
+            .surface = surface.surfaceID
+        };
+    }
+
+    auto identity() const -> std::uintptr_t { return surface != 0U ? surface : std::bit_cast<std::uintptr_t>((__bridge const void*)allocation); }
+
+    auto overlaps(const Placement& other) const -> bool {
+        return root == other.root || (surface != 0U && surface == other.surface) || (allocation == other.allocation && NSIntersectionRange(heaped, other.heaped).length != 0U)
+               || NSIntersectionRange(mapped, other.mapped).length != 0U;
+    }
+};
+#endif
 
 struct Shape {
     MTLPixelFormat format;
@@ -76,6 +138,8 @@ auto buffer_of(id<MTLResource> _Nullable resource) -> id<MTLBuffer> _Nullable;
 
 auto grants(id<MTLTexture> texture, MTLTextureUsage usage) -> bool;
 
+auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool;
+
 auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> id<MTLTexture> _Nullable;
 
 struct Storing {
@@ -104,6 +168,39 @@ struct Storing {
         return std::ranges::empty(items) ? room<std::ranges::range_value_t<Items>>(0U, MTLResourceStorageModeShared) : kept([&] { return buffer(memory, std::as_bytes(std::span{items})); });
     }
 };
+
+// --- [OBJECTIVE_C]
+
+#ifdef __OBJC__
+inline auto describe(const Shape& shape, MTLResourceOptions options) -> MTLTextureDescriptor* {
+    MTLTextureDescriptor* const made = [MTLTextureDescriptor new];
+    const auto flat = shape.slices > 0U ? MTLTextureType2DArray : MTLTextureType2D;
+    made.textureType = shape.type.value_or(shape.extent.depth > 1U ? MTLTextureType3D : flat);
+    made.pixelFormat = shape.format;
+    made.width = shape.extent.width;
+    made.height = shape.extent.height;
+    made.depth = shape.extent.depth;
+    made.arrayLength = std::max(shape.slices, 1UZ);
+    made.mipmapLevelCount = shape.levels;
+    made.usage = shape.usage;
+    made.resourceOptions = options;
+    return made;
+}
+
+inline auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions options) -> std::expected<id<MTLTexture>, Failure> {
+    const auto device = memory.device;
+    MTLTextureDescriptor* const descriptor = describe(shape, options);
+    return memory.allocate<id<MTLTexture>>([device heapTextureSizeAndAlignWithDescriptor:descriptor].size, [&] { return [device newTextureWithDescriptor:descriptor]; });
+}
+
+inline auto grants(id<MTLTexture> texture, MTLTextureUsage usage) -> bool { return texture.usage == MTLTextureUsageUnknown || (texture.usage & usage) == usage; }
+
+inline auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool {
+    const auto left = filled(first).transform(Placement::of);
+    const auto right = filled(second).transform(Placement::of);
+    return left && right && left->overlaps(*right);
+}
+#endif
 
 }
 

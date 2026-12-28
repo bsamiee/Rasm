@@ -108,15 +108,15 @@ typedef struct SUBJECT(form) material_coating {
     material_film film;
     material_pigmentation pigments;
     material_flakes flakes MEANING("Metal or mica floating at the top of the coat");
+    float crossing PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the tool from one coat to the next") USUAL(0.0F, 1.5708F);
     material_application strokes MEANING("Tool that laid it, its marks no deeper than the wet film");
     material_guide load MEANING("Share of the stated thickness laid here, all of it where it follows nothing and states nothing");
     material_runs runs;
     material_wrinkles wrinkles;
+    material_blisters blisters;
     material_shrinkage cracks MEANING("Cracks it opened as it dried, cooled or aged, farther apart the thicker all coats lie. Its depth is how far they reach in, 0 for all the way through. Its curl "
                                       "also rolls a broken edge back to show the underside, once the breadth that came loose before it broke turns past upright");
-    material_blisters blisters;
     material_detachment loss;
-    float crossing PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the tool from one coat to the next") USUAL(0.0F, 1.5708F);
     uint32_t seed SEED("Draw of the film");
 #ifdef __METAL_VERSION__
     auto flowing(const float doublings) const -> material_coating;

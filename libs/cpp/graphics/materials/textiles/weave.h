@@ -256,7 +256,7 @@ inline auto material_weave::spacings() const -> metal::array<Pattern_steps, 3> {
 }
 
 template <bool Embedded>
-inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer {
+[[gnu::always_inline]] inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer {
     constexpr uint middle = 2U;
     constexpr uint window = 2U * middle + 1U;
     constexpr uint neighbors = 3U;
@@ -356,7 +356,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const float2 rest = 1.0F - metal::min(pressed / pitch.yx * steepness * metal::rsqrt(1.0F + steepness * steepness), 0.7F);
 
     const Dual<2> worn = plane_field(held.stock, max(held.surroundings.worn, 0.0F));
-    const auto rubbed = [&](const material_yarn yarn, const float2 at) {
+    const auto rubbed = [&](const material_yarn yarn, const float2 at) __attribute__((always_inline)) {
         return with<&material_yarn::abrasion>(yarn, yarn.abrasion + metal::max(worn.value + metal::dot(worn.slope, at - held.stock.point.xy), 0.0F));
     };
     const auto dyed_at = [&](const uint side, const thread Loom_yarn& strand, const float along, const float span, const float inside) {
@@ -536,7 +536,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const Dual<2> fallen = lean * arch;
             const Dual<2> shoved = crowding + fallen / sqrt(1.0F + squared(fallen * (1.0F / strand.wound.pitch)));
 
-            const auto section = [&](const Dual<2> distance, const Dual<2> off, const Dual<2> height, const float2 heading) {
+            const auto section = [&](const Dual<2> distance, const Dual<2> off, const Dual<2> height, const float2 heading) __attribute__((always_inline)) {
                 const Yarn_path path{
                     .along = distance,
                     .across = off,
@@ -631,6 +631,6 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     return hairs.brushed<material_strand_visits / (Embedded ? 2U : 1U)>(drawn_out.x + drawn_out.y > 0.0F ? teaseled() : cloth, opacity);
 }
 
-inline auto material_weave::operator()(const Surface_state held) const -> Surface_state { return woven<false>(held).state; }
+[[gnu::always_inline]] inline auto material_weave::operator()(const Surface_state held) const -> Surface_state { return woven<false>(held).state; }
 
 #endif

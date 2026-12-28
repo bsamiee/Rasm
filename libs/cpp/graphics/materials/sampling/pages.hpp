@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string>
@@ -69,15 +70,29 @@ struct Survey_pages {
     std::vector<std::size_t> fields{};
 };
 
+struct Page_slot {
+    std::optional<Page> held{};
+    std::uint64_t used MEANING("Call that last read it"){};
+};
+
 struct Relief_pages {
     Relief_pages(Recorder& into, const material_domain& domain)
         : recorder{into}, levels{domain} {}
 
+    Relief_pages(const Relief_pages&) = delete;
+
     Recorder& recorder;
     Page_levels levels;
     std::vector<Survey_pages> surveys{};
+    std::vector<Page_slot> slots{};
+    std::map<Page, std::uint32_t> places MEANING("Slot of each page a slot holds"){};
+    std::set<Page> needed MEANING("Pages the points of this call read, and all that measure them"){};
+    id<MTLBuffer> _Nullable listed{};
+    id<MTLBuffer> _Nullable numbers{};
 
-    auto count() const -> std::size_t { return slots_.size(); }
+    auto maps(this auto& self) { return self.surveys | std::views::transform(&Survey_pages::maps) | std::views::join; }
+
+    auto count() const -> std::size_t { return slots.size(); }
 
     auto slot_bytes() const -> std::size_t;
 
@@ -100,19 +115,8 @@ struct Relief_pages {
     auto forget() -> void;
 
 private:
-    struct Slot {
-        std::optional<Page> held{};
-        std::uint64_t used{};
-    };
-
     auto allocate() -> void;
     auto list(std::span<const std::uint32_t> objects) -> void;
-
-    std::vector<Slot> slots_{};
-    std::map<Page, std::uint32_t> places_{};
-    std::set<Page> needed_{};
-    id<MTLBuffer> _Nullable listed_{};
-    id<MTLBuffer> _Nullable numbers_{};
 };
 
 }

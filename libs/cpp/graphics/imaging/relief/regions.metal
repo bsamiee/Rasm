@@ -74,11 +74,11 @@ struct Region_seat {
 
     auto meshed() const -> bool { return !metal::is_null_texture(positions); }
 
-    MEANING("Square meters one unit of weight stands for") auto cell() const -> float { return domain->texel_size.x * domain->texel_size.y / (meshed() ? 16.0F : 1.0F); }
+    MEANING("Square meters one unit of weight stands for") auto cell() const -> float { return domain->texel_size.x * domain->texel_size.y / (meshed() ? 256.0F : 1.0F); }
 
     MEANING("Meters from one whole number of a place to the next") auto pitch() const -> float2 {
         constexpr float finest = 6.0F;
-        constexpr float free_bits = 28.0F;
+        constexpr float free_bits = 27.0F;
         const float halvings = metal::min(finest, free_bits - 2.0F * metal::ceil(metal::log2(float(metal::max(extent.x, extent.y)))));
         return meshed() ? float2(metal::sqrt(domain->texel_size.x * domain->texel_size.y) * metal::exp2(-halvings)) : float2(domain->texel_size);
     }
@@ -95,7 +95,7 @@ struct Region_seat {
         return metal::select(float2(domain->texel_size), found, found > 0.0F);
     }
 
-    auto weight(const Surface_location at) const -> long { return long(metal::clamp(metal::rint(metal::length(metal::cross(at.dx, at.dy)) / cell()), 1.0F, float(USHRT_MAX))); }
+    auto weight(const Surface_location at) const -> long { return long(metal::clamp(metal::rint(metal::length(metal::cross(at.dx, at.dy)) / cell()), 1.0F, 0x1p20F)); }
 };
 
 struct Region_link {
@@ -586,7 +586,7 @@ inline auto gram_determinant(const long3 moments) -> float {
             sum(3U) + middle.x * (weight * middle.x - 2 * sums.x), sum(4U) + middle.x * (weight * middle.y - sums.y) - middle.y * sums.x, sum(5U) + middle.y * (weight * middle.y - 2 * sums.y));
         const float2 pitch = seat.pitch();
         const float2 texel(domain->texel_size);
-        const float2 texel_variance = texel * texel / (12.0F * pitch * pitch);
+        const float2 texel_variance = (texel * texel / (pitch * pitch) - float(seat.meshed())) / 12.0F;
         const float3 spread = float3(centered) / float(weight) - float3(share.x * share, share.y * share.y) + float3(texel_variance.x, 0.0F, texel_variance.y);
         const float3 covariance = spread * float3(pitch.x * pitch, pitch.y * pitch.y);
         const float drift = metal::dot(float3(centered), float3(share.y * share.y, -2.0F * share.x * share.y, share.x * share.x));

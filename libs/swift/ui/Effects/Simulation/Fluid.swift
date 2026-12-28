@@ -22,7 +22,9 @@ public import SimulationLayout
     private struct Flown {
         let grid: SimulationSpace.Grid
         let design: FluidDesign
-        let run: SteppedPlan<StepNote<FluidDesign>>
+        let stream: Pass.Plan.Stream
+        let last: SimulationStep
+        let share: Double
     }
 
     public var sources: [SimulationRow<simulation_fluid_source>]
@@ -84,9 +86,9 @@ public import SimulationLayout
         let flown = try flown(from: textures, in: frame, into: &graph)
         var (role, volume) = unsafe flown.design.volume(of: reading)
         unsafe (volume.place.basis, volume.extent, volume.time) = (.frame, packed_float3(SIMD3(1, 1, flown.grid.size.z)), 0)
-        let states = try flown.run.states(of: role)
+        let states = try flown.stream.textures(of: role, at: flown.last)
         func shown(_ texture: any MTLTexture) -> Field { unsafe Field(volume, .picture(.texture(texture), at: \.picture)) }
-        return flown.run.share < 1 ? shown(states.before).combined(.over, with: shown(states.after), share: Float(flown.run.share)) : shown(states.after)
+        return flown.share < 1 ? shown(states.before).combined(.over, with: shown(states.after), share: Float(flown.share)) : shown(states.after)
     }
 
     // --- [DRAWING]
@@ -99,10 +101,10 @@ public import SimulationLayout
             let stated: [(quantity: simulation_quantity, role: simulation_fluid_role?, member: KeyPath<effect_volume, field_picture>)] = unsafe [
                 (.smoke, nil, \.density), (.temperature, .burning, \.temperature), (.burning, .burning, \.burning), (.color, .color, \.color)
             ]
-            let shown = unsafe stated.filter { row in unsafe row.role.map { role in flown.run.holds(role) } ?? true }
+            let shown = unsafe stated.filter { row in unsafe row.role.map { role in flown.stream.states(of: role, at: flown.last.index).current != nil } ?? true }
             let grids = try unsafe shown.map { row throws(RenderingError) in
                 let (role, volume) = unsafe flown.design.volume(of: row.quantity)
-                return unsafe (member: row.member, volume: volume, texture: try flown.run.states(of: role).after)
+                return unsafe (member: row.member, volume: volume, texture: try flown.stream.textures(of: role, at: flown.last).after)
             }
             let matter = unsafe grids.reduce(look.record) { record, grid in unsafe record.setting(grid.member, to: grid.volume) }
             let form = unsafe matter.stated(as: effect_volume.self)
@@ -130,17 +132,21 @@ public import SimulationLayout
         let steady = try design()
         let run = try textures.session.shared.instance(id).evolve(
             Self.self, for: space.sides, over: grid.extent, keeping: try steady.plan(on: Pass.Plan.Stream()).kept.map(Int.init(truncatingIfNeeded:)), clock: clock, to: frame.context.time,
-            into: &graph, making: { _ in StepNote<FluidDesign>() }, opening: { _, stream throws(RenderingError) in try steady.plan(on: stream) },
-            plan: { step, notes, stream, graph throws(RenderingError) in
+            into: &graph,
+            make: { allocator throws(RenderingError) in
+                (stream: try allocator.stream { stream throws(RenderingError) in try steady.plan(on: stream) }, designs: [StepNote<FluidDesign>(), StepNote<FluidDesign>()])
+            },
+            step: { state, step, graph throws(RenderingError) in
                 let shown = frame.context.looped(step)
-                notes.after.keep(steady.at(shown), at: step.index)
+                step.states(in: state.designs).after.keep(steady.at(shown), at: step.index)
                 let across = SIMD2(grid.cells.x, grid.cells.y)
                 let sides = (across &* max(1, refinement)).replacing(with: 1, where: across .== 1)
                 let laid = try graph.lay(framed, cells: sides, over: extent, at: step, showing: content, of: textures, in: frame)
                 let moving = try laid.isEmpty ? steady : design(laying: laid)
-                return try moving.at(shown).plan(on: stream, showing: graph.commandQueue.device)
+                return [.plan(try moving.at(shown).plan(on: state.stream, showing: graph.commandQueue.device))]
             })
-        return Flown(grid: grid, design: run.pair.after.value(at: run.last.index) ?? steady.at(frame.context.looped(run.last)), run: run)
+        let kept = run.last.states(in: run.state.designs).after.value(at: run.last.index)
+        return Flown(grid: grid, design: kept ?? steady.at(frame.context.looped(run.last)), stream: run.state.stream, last: run.last, share: run.share)
     }
 }
 

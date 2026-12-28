@@ -40,8 +40,8 @@ internal import simd
     @Test(arguments: [SIMD2(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)].enumerated().map { slot, way in (slot, way) }) func theMenuColorsTheChosenSlotAlone(slot: Int, way: SIMD2<Int>) async throws {
         let looks = OverlayLooks(menu: { part, _ in
             switch part {
-            case .ring: [RegionStyle(styles: [.fill(.stated(.blue))])]
-            case .slot(_, isLit: true): [RegionStyle(styles: [.fill(.stated(.red))])]
+            case .ring: [LayerBody(surface: nil, styles: [.fill(.stated(.blue))])]
+            case .slot(_, isLit: true): [LayerBody(surface: nil, styles: [.fill(.stated(.red))])]
             default: []
             }
         })
@@ -57,7 +57,7 @@ internal import simd
     }
 
     @Test func radialStepHighlightsOnlyTheActiveRing() async throws {
-        let looks = OverlayLooks(menu: { part, _ in part == .step(1) ? [RegionStyle(styles: [.fill(.stated(.green))])] : [] })
+        let looks = OverlayLooks(menu: { part, _ in part == .step(1) ? [LayerBody(surface: nil, styles: [.fill(.stated(.green))])] : [] })
         let metrics = RadialMetrics(outerRadius: 28, innerRadius: 6, deadzoneRadius: 5, commitRadius: 5, ringStepWidth: 8)
         let state = RadialState(origin: .zero, slotCount: 4, currentSlot: 0, ringIndex: 1, maxVisitedRing: 2)
         let image = try await drawn(state.groups(in: CGSize(width: 64, height: 64), metrics: metrics, RadialMenuConfiguration(cornerRadius: 28, thickness: 22), looks: looks))
@@ -70,8 +70,8 @@ internal import simd
         let preview = ZonePreviewSnapshot(displayID: 1, canvasBounds: bounds, zoneRects: [bounds], activeIndices: [0], guide: target)
         let looks = OverlayLooks(zone: { part, _ in
             switch part {
-            case .zone: [RegionStyle(styles: [.fill(.stated(.red))])]
-            case .drop(_, isChosen: true): [RegionStyle(styles: [.fill(.stated(.green))])]
+            case .zone: [LayerBody(surface: nil, styles: [.fill(.stated(.red))])]
+            case .drop(_, isChosen: true): [LayerBody(surface: nil, styles: [.fill(.stated(.green))])]
             case .drop(_, isChosen: false): []
             }
         })
@@ -140,7 +140,7 @@ internal import simd
         let window = WindowSnapshot(
             id: 1, pid: 100, bundleID: "com.example.Editor", appName: "Editor", title: "Document", frame: CGRect(x: 12, y: 20, width: 40, height: 24), displayID: 1, spaceID: 1, cornerRadii: .uniform(4))
         let styles = configuration.standardLook(of: window).map { style in isStill ? style.still : style }
-        return try await drawn(styles.map { style in RegionGroup(SurfaceRegion(window.frame, radius: 4), style: style) }, at: time)
+        return try await drawn(styles.map { layer in RegionGroup(frame: window.frame, layer: layer.with { layer in layer.outline = .rounded(.even(4)) }) }, at: time)
     }
 
     @Test(arguments: [(0, false, true), (0.25, false, false), (0.5, false, true), (0.25, true, true)] as [(Double, Bool, Bool)]) func aGradientTurnsWithTimeUnlessItHoldsStill(

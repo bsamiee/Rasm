@@ -15,6 +15,7 @@ namespace video {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float sync_level = -0.4F;
+constexpr constant float dark_clip = 2.0F / 3.0F;
 constexpr constant float carrier_depth = 0.625F;
 constexpr constant float burst_level = 0.2F;
 constexpr constant float2 burst_span(5.3e-6F, 7.8e-6F);
@@ -442,7 +443,7 @@ struct Head_pass {
     const auto lift = [=](const float after) { return float4(after > 0.5F ? (quick - decay) * metal::powr(quick, after - 1.0F) : 1.0F); };
     const Filter filter{0, tape.emphasis > 0.0F ? int(metal::min(-video_settling / metal::log(quick), float(video_reach_limit))) : 0, lift};
     const float boosted = at(filter, 0.0F, [&](const int column) { return float4(at.read(column).x); }).x;
-    const float luma = tape.clip > 0.0F ? metal::clamp(boosted, 1.0F + sync_level - tape.clip, tape.clip) : boosted;
+    const float luma = tape.clip > 0.0F ? metal::clamp(boosted, sync_level - dark_clip * (tape.clip - 1.0F), tape.clip) : boosted;
     const float rate = tape.dropouts + tape.driven_dropouts * metal::saturate(driving);
     const uint state = rate > 0.0F && tape.dropout_length > 0.0F ? dropout(clock, tape, rate, at.column, at.line) : 0U;
     const float strength = (state & 1U) != 0U ? 0.0F : Head_pass::of(clock, tape.transport, at.line, driving).strength;

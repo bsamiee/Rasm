@@ -185,7 +185,7 @@ struct Healing {
     Dual<2> open MEANING("Share of the wood nothing has grown over yet") = 0.0F;
     Dual<2> rise = 0.0F;
 
-    auto joined(const Healing other) const -> Healing { return {max(cover, other.cover), max(cork, other.cork), max(open, other.open), rise + other.rise}; }
+    [[gnu::always_inline]] auto joined(const Healing other) const -> Healing { return {max(cover, other.cover), max(cork, other.cork), max(open, other.open), rise + other.rise}; }
 };
 
 struct Healed_bark {
@@ -235,7 +235,7 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
     return {cover, cover, closed < breadth ? shape_coverage(closed - inside) : Dual<2>(), exp(-squared(across - 0.5F)) * (lip * reach) - fall * sunk};
 }
 
-static inline auto lengthened(const material_spots shoot, const float thick) -> material_spots {
+[[gnu::always_inline]] static inline auto lengthened(const material_spots shoot, const float thick) -> material_spots {
     constexpr float measured = 0.0125F;
     constexpr float2 rates(0.6F, 0.45F);
     const float2 wider = metal::powr(float2(thick / measured), rates);
@@ -481,7 +481,7 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
     const Surface_state bed = held.with<&Surface_state::stock>(seated);
     const float pulled = string.coverage() * unit_draws(uint2(string.element)).x;
     const float depth = metal::exp(variety * parting.share * triangular_quantile(unit_draws(int4(as_type<int>(plate), 0, 0, 0), seed).x));
-    const auto toned = [&](const metal_surface_properties surface, const float shade, const Band_spectrum further, const float roughness) {
+    const auto toned = [&](const metal_surface_properties surface, const float shade, const Band_spectrum further, const float roughness) __attribute__((always_inline)) {
         const Band_spectrum own = Pigment::from(Band_spectrum::reflecting(surface.base.rgb, surface.metamerism)).absorption;
         const Band_spectrum seen = Pigment{own.mapped(further, [&](const float4 had, const float4 more) { return shade * metal::max(had + more, 0.0F); }), 1.0F}.opaque();
         return with<&metal_surface_properties::base, &metal_surface_properties::metamerism, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(

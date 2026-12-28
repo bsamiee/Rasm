@@ -173,7 +173,7 @@ struct Wood_cut {
     return round ? rounded() : flat;
 }
 
-inline auto material_sawing::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_sawing::operator()(const Surface_state held) const -> Surface_state {
     const Wood_cut sawn = cut(held);
     const Surface_state flat = held.with<&Surface_state::stock, &Surface_state::element>(sawn.location(), sawn.log);
     const auto rounded = [&] {

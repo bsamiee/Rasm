@@ -46,7 +46,7 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto glowing(const metal_surface_properties printed, const Ink_fluorescence glow, const float share) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto glowing(const metal_surface_properties printed, const Ink_fluorescence glow, const float share) -> metal_surface_properties {
     constexpr uint samples = sizeof(glow.excitation.values) / sizeof(float);
     constexpr float half_height = 2.3548F;
     const auto lit = [&] {
@@ -63,7 +63,7 @@ static inline auto glowing(const metal_surface_properties printed, const Ink_flu
     return share * glow.efficiency * glow.excitation.interval * glow.emission.interval > 0.0F ? lit() : printed;
 }
 
-static inline auto metallized(const metal_surface_properties printed, const Ink_metal leaf, const float share) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto metallized(const metal_surface_properties printed, const Ink_metal leaf, const float share) -> metal_surface_properties {
     const auto flaked = [&] {
         const float3 facing = metal::max(flakes_reflectance(leaf, 1.0F).color(), 0.0F);
         const float3 along = metal::max(flakes_reflectance(leaf, least_binder_cosine).color(), 0.0F);
@@ -77,7 +77,7 @@ static inline auto metallized(const metal_surface_properties printed, const Ink_
     return share * leaf.cover > 0.0F ? flaked() : printed;
 }
 
-inline auto material_impression::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_impression::operator()(const Surface_state held) const -> Surface_state {
     const Ink_layer film = filmed(ink_layer(ink, thickness), 1.0F, load);
     const float3 turned = metal::saturate(film.reflected.color());
     const float3 passed = metal::max(metal::min(metal::sqrt(metal::max((film.passed * film.passed).color(), 0.0F)), 1.0F - turned), FLT_MIN);
@@ -103,7 +103,7 @@ inline auto material_impression::operator()(const Surface_state held) const -> S
     return held.with<&Surface_state::surface>(metallized(glowing(printed, ink.fluorescence, seen), ink.metal, seen)).raised(met * rise);
 }
 
-inline auto material_printed_sheet::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_printed_sheet::operator()(const Surface_state held) const -> Surface_state {
     const auto printed = printed_surface(color.rgb, mirrored, passed, emission);
     const auto rubbed = [&](const float bared) {
         const float3 bare(paper);

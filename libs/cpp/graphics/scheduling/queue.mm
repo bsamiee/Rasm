@@ -478,13 +478,13 @@ auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::exp
             return library_of(device, shaders).and_then(add);
         }).and_then([&] {
               return each(opening.libraries, add);
-          }).transform([&] { return std::make_shared<Queue>(std::make_shared<State>(queue, std::move(pipelines), opening.memory), opening.kept); });
+          }).transform([&] { return std::make_shared<Queue>(std::make_shared<State>(queue, std::move(pipelines), opening.memory), opening.limit(device)); });
     });
 }
 
 auto Queue::device() const -> id<MTLDevice> { return state_->queue.device; }
 
-auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory}; }
+auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory, .trim = trim()}; }
 
 auto Queue::usage() const -> scheduling_usage {
     const std::unique_lock held{state_->lock};
@@ -634,10 +634,15 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
         };
         return drawn_into ? state_->pipelines->ready(kernels) : begin();
     };
+    const auto open = [&]() -> bool {
+        const auto buffer = static_cast<id<MTLCommandBuffer>>(commands.current);
+        return buffer.device == state_->queue.device && buffer.status <= MTLCommandBufferStatusEnqueued;
+    };
     const auto outcome = contain([&] {
         const auto refit = commands.attachments != nullptr ? fitted(steps, *commands.attachments, earlier_pass) : std::vector<Step>{};
         const std::span<const Step> stated = commands.attachments != nullptr ? std::span<const Step>{refit} : steps;
-        return valid({{.holds = drawn_into == (commands.attachments != nullptr), .reason = "a render encoder, and it alone, comes with the formats of its pass"},
+        return valid({{.holds = !buffered || open(), .reason = "a lent command buffer is still open for encoding, on the device of the queue"},
+                         {.holds = drawn_into == (commands.attachments != nullptr), .reason = "a render encoder, and it alone, comes with the formats of its pass"},
                          {.holds = commands.attachments == nullptr || commands.attachments->color_formats[0] != 0U, .reason = "draws go into the first color attachment, which has no format"}})
             .and_then([&] { return compiled(kernels_of(stated)); })
             .and_then([&] { return state_->works(stated); })

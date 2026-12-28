@@ -24,6 +24,7 @@
 #include "design.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
+#include "graphics/scheduling/transients.hpp"
 #include "loss.h"
 #include "records.hpp"
 #include "spacings.h"

@@ -131,7 +131,7 @@
         "stage_curtain": { "base": "drawn_curtain", "scene": { "timing": { "seconds": 1.6 } }, "curtain": { "folds": 14.0, "sway": 0.2, "leaves": 2 } },
         "melting_paint": { "scene": { "timing": { "seconds": 1.6 }, "stock": { "base": "card", "thickness": 0.02, "roughness": 0.2 }, "light": { "base": "key", "shadow": 0.6 } }, "geometry": "melt", "melt": { "run": 0.17, "unevenness": 1.4, "stretch": 0.45 } },
         "dock": { "scene": { "timing": { "seconds": 0.5 }, "camera": { "dissolve": { "leaving": [0.85, 1.0] } } }, "geometry": "genie", "genie": { "into": [0.46, 1.0, 0.08, 0.0], "near": [0.0, 1.0], "far": [0.0, 1.0] } },
-        "motion_morph": { "scene": { "timing": { "seconds": 0.8 } }, "geometry": "morph", "morph": { "consistency": 0.015, "strength": 1.0, "longest": 0.4 } },
+        "motion_morph": { "scene": { "timing": { "seconds": 0.8 }, "fronts": [{ "duration": 1.0 }], "flow": { "carried": 1.0, "consistency": 0.015, "longest": 0.4 } } },
         "breaking_pane": {
             "scene": { "frame": { "side": 1.0, "taps": 16 }, "timing": { "shutter": { "seconds": 0.028, "opening": 0.3, "closing": 0.3 }, "seconds": 1.4 }, "camera": { "perspective": 0.45 }, "stock": "glass", "light": { "base": "key", "shadow": 0.6 } },
             "geometry": "shatter",

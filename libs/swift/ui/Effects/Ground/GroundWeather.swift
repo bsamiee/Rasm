@@ -39,7 +39,7 @@ public import ShadingLayout
         let views = try scene.views(of: target)
         let (seen, shelter) = (try scene.pictures(over: textures, in: frame, into: &graph), try storm.sheltered(by: textures, in: frame, into: &graph))
         let laid: [effect_ground_weather_role: any MTLTexture] = try graph.textures(
-            laying: [.normals: normals?.holding(.data), .sky: openness?.holding(.data), .sunlight: sunlight?.holding(.data)], over: textures, in: frame)
+            of: [.normals: normals?.holding(.data), .sky: openness?.holding(.data), .sunlight: sunlight?.holding(.data)], over: textures, in: frame)
         let given: [effect_ground_weather_role: (any MTLTexture)?] = [
             .scene: dry, .depth: seen.depth, .whole: seen.whole, .whole_depth: seen.wholeDepth, .cover: share.picture, .shelter: shelter.depth, .surroundings: seen.surroundings
         ]

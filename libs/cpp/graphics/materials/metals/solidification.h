@@ -112,7 +112,7 @@ struct Meniscus_shape {
         surface, float4(metal::min(color * kept, metal::max(color, 1.0F)), surface.conductor.a), metal::max(surface.roughness, roughness));
 }
 
-static inline auto twinned(const Crystallite crystal, const float3 fall, const float3 up, const float pitch, const Surface_location at) -> Dual<2> {
+[[gnu::always_inline]] static inline auto twinned(const Crystallite crystal, const float3 fall, const float3 up, const float pitch, const Surface_location at) -> Dual<2> {
     const float3 axis = metal::abs(up.x) < metal::abs(up.y) ? float3(1.0F, 0.0F, 0.0F) : float3(0.0F, 1.0F, 0.0F);
     const float3 trace = axis - metal::dot(axis, up) * up;
     const float across = metal::dot(fall, trace) / metal::length_squared(trace);
@@ -121,7 +121,7 @@ static inline auto twinned(const Crystallite crystal, const float3 fall, const f
     return along(crystal.along_axis(fall - across * trace), at) + (band.place - 0.5F) * (pitch * turned * band.resolved) + hidden(along(crystal.along_axis(trace), at), across * across, band.resolved);
 }
 
-static inline auto low_flank(const Crystallite crystal, const material_crystal_habit habit, const float3 up, const float share, const Surface_location at) -> float {
+[[gnu::always_inline]] static inline auto low_flank(const Crystallite crystal, const material_crystal_habit habit, const float3 up, const float share, const Surface_location at) -> float {
     constexpr float variation = 0.6F;
     const float half_angle = habit.half_angle();
     const float2 fork = bearing(half_angle);
@@ -143,7 +143,7 @@ static inline auto low_flank(const Crystallite crystal, const material_crystal_h
     return own == (lowest.x - lowest.y > widest) ? float(own) : bordered();
 }
 
-static inline auto grooved(const Crystallite crystal, const float size, const float depth, const float width, const Surface_location at) -> Crystal_face {
+[[gnu::always_inline]] static inline auto grooved(const Crystallite crystal, const float size, const float depth, const float width, const Surface_location at) -> Crystal_face {
     const auto wall = crowned(1.0F);
     const float scale = 2.0F / width;
     const auto single = [&]() -> Crystal_face {

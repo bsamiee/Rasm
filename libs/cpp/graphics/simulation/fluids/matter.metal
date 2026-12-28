@@ -347,7 +347,7 @@ struct Standing {
             const Load held = loaded(uint3(donor));
             const float share = drained.read(uint3(donor)).r / filled(uint3(donor), step.part);
             const auto sharpened = [&] {
-                const auto beside = [&](const int3 step) { return fine.beside(donor, step, held, [&](const int3 near) { return transport.opened(near) ? loaded(uint3(near)) : held; }); };
+                const auto beside = [&](const int3 offset) { return fine.beside(donor, offset, held, [&](const int3 near) { return transport.opened(near) ? loaded(uint3(near)) : held; }); };
                 return held.bent(beside(-axis_unit(axis)), beside(axis_unit(axis)), direction * 0.5F * step.numbers.fluid.sharpness * (1.0F - share));
             };
             const bool sharp = advection > 0.0F && step.numbers.fluid.sharpness > 0.0F && share < 1.0F;

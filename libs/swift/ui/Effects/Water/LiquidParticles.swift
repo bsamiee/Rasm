@@ -70,22 +70,22 @@ public import ShadingLayout
                 EffectLibrary.pass("effect_poured_density", textures: [grid.density], buffers: [.buffer(grid.masses), at(0)])
             ]
         }
-        let (particles, last, share) = try session.evolve(
+        let poured = try session.evolve(
             Self.self, for: (count, seed, spawn), clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in try allocator.buffer(of: SIMD4<Float>.self, count: count, label: "Liquid.Particles") },
             step: { particles, step, graph throws(RenderingError) in
                 switch step.index {
-                case 0: try EffectLibrary.encode([EffectLibrary.pass("effect_poured_seed", buffers: [.buffer(particles), at(0)], grid: points)], into: &graph, label: "Effects.LiquidParticles")
+                case 0: return [EffectLibrary.pass("effect_poured_seed", buffers: [.buffer(particles), at(0)], grid: points)]
                 default:
                     let clearance = try graph.picture(of: walls, over: textures, format: .r16Float, in: frame.at(step.time))
                     let seconds = min(Float(step.seconds) / Float(substeps), stated.cell / stated.liquid.fastest)
                     let moved = EffectLibrary.pass("effect_poured_move", textures: [grid.density, clearance], buffers: [.buffer(particles), at(seconds)], grid: points)
-                    try EffectLibrary.encode(Array(repeating: gathered(particles) + [moved], count: substeps).flatMap(\.self), into: &graph, label: "Effects.LiquidParticles")
+                    return Array(repeating: gathered(particles) + [moved], count: substeps).flatMap(\.self)
                 }
             })
         let contour = try graph.effectTexture(like: destination, format: .r16Float, label: "Liquid.Outline")
         let outline = EffectLibrary.pass("effect_poured_outline", textures: [contour, grid.density], buffers: [at(0)])
-        try EffectLibrary.encode(gathered(particles, before: Float((1 - share) * last.seconds)) + [outline], into: &graph, label: "Effects.LiquidParticles")
+        try EffectLibrary.encode(gathered(poured.state, before: Float((1 - poured.share) * poured.last.seconds)) + [outline], into: &graph, label: "Effects.LiquidParticles")
         try body.with { body in body.outline = body.outline.drawn(by: .texture(contour)) }.encode(textures, in: frame.inClip, into: &graph)
     }
 }

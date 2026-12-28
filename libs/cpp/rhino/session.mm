@@ -282,10 +282,6 @@ extern "C" rhino_status rhino_pipeline_register(rhino_session* session, const rh
     return entry<&Session::viewport>(session, borrowed(handle), std::bind_back(viewport::register_pipeline, callbacks), borrowed(pipeline));
 }
 
-extern "C" rhino_status rhino_frame_start_add(rhino_session* session, rhino_frame_start_callbacks callbacks, rhino_handle* handle) noexcept {
-    return entry<&Session::viewport>(session, borrowed(handle), std::bind_back(viewport::add_frame_start, callbacks));
-}
-
 extern "C" rhino_status rhino_viewport_settings_add(rhino_session* session, const rhino_viewport_settings* settings, rhino_handle* handle) noexcept {
     return entry<&Session::viewport>(session, borrowed(handle), viewport::apply_settings, borrowed(settings));
 }

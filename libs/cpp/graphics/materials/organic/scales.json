@@ -1,10 +1,10 @@
 {
-    "material_constituent": { "horn": { "color": [0.3, 0.16, 0.07], "roughness": 0.22, "ior": 1.55 }, "hinge": { "color": [0.5, 0.34, 0.2], "roughness": 0.55, "ior": 1.5 } },
+    "material_constituent": { "reptile_crust": { "source": "Tanned with chromium, white and without its horn or pigment before the dye, PMC12214126. Levels estimated", "color": [0.62, 0.57, 0.49], "roughness": 0.4, "ior": 1.5 }, "hinge": { "base": "reptile_crust", "color": [0.56, 0.5, 0.41], "roughness": 0.55 } },
     "material_scales": { "crocodile_belly": { "rows": { "pitch": [0.019, 0.014], "shuffle": 1.0, "irregularity": 0.2, "division": 1.15, "squareness": 0.75 }, "valley": 0.0013, "depth": 0.0005, "fullness": 1.3, "corner": 0.6, "skin": 0.00018, "tilt": 0.015, "dome": 0.00025, "between": 0.9 } },
     "material_scaled_skin": {
-        "saffiano": { "source": "Plate of crossed lines, its scales squares", "plate": "horn", "hinge": "hinge", "anatomy": { "heading": 0.7854 }, "scales": { "rows": { "pitch": [0.0011, 0.0011], "irregularity": 0.05, "squareness": 0.8 }, "valley": 0.00022, "depth": 8e-5, "fullness": 1.4, "tilt": 0.02 }, "seed": 2 },
+        "saffiano": { "source": "Crossed lines, its scales squares", "plate": "reptile_crust", "hinge": "hinge", "anatomy": { "heading": 0.7854 }, "scales": { "rows": { "pitch": [0.0011, 0.0011], "irregularity": 0.05, "squareness": 0.8 }, "valley": 0.00022, "depth": 8e-5, "fullness": 1.4, "tilt": 0.02 }, "seed": 2 },
         "crocodile_belly": {
-            "plate": "horn",
+            "plate": "reptile_crust",
             "corium": "reptile",
             "hinge": "hinge",
             "anatomy": "crocodile_belly",
@@ -18,11 +18,12 @@
             "variety": 0.06,
             "seed": 1,
             "flexing": 0.3,
-            "source": "27 to 37 transverse belly rows with a mean of 31.2 on saltwater crocodiles, researchrepository.murdoch.edu.au/id/eprint/54383. Scales 18.4 mm long on the belly and 11.3 on the flank at 1.2 m, Webb et al. 2012, Herpetological Conservation and Biology 7(1):16. Heights authored",
-            "synonyms": ["alligator", "caiman"]
+            "source": "27 to 37 transverse belly rows with a mean of 31.2 on saltwater crocodiles, researchrepository.murdoch.edu.au/id/eprint/54383. Scales 18.4 mm long on the belly and 11.3 on the flank at 1.2 m, Webb et al. 2012, Herpetological Conservation and Biology 7(1):16. Leather 1.05 to 1.15 mm thick in gloss and 1.22 to 1.41 in matte, PMC12214126. Heights authored",
+            "uptake": 0.6
         },
+        "alligator": { "synonyms": ["caiman"], "source": "No pit on the scales of its body, which tells its leather from that of a crocodile, doi 10.1002/(SICI)1097-4687(199609)229:3<315. The rest that of a crocodile", "base": "crocodile_belly", "organ_share": 0.0 },
         "crocodile_side": {
-            "synonyms": ["crocodile flank", "caiman side"],
+            "synonyms": ["crocodile flank"],
             "source": "Bag of the Rijksmuseum, BK-1986-45, 57 um a pixel: scales of 4.3 by 4.6 mm on the belly, round ones of 1.5 to 2.6 on the flank with a granule of 0.5 to 0.9 in every gap and a dot in the middle, pale creases 0.25 wide. Heights authored",
             "base": "crocodile_belly",
             "anatomy": { "spine": 0.0, "breadth": 0.02, "transition": 0.012, "flank": -0.55, "girth": 0.055, "underside": 0.0, "bow": 0.0 },
@@ -31,6 +32,19 @@
             "organ": 0.00015,
             "organ_place": [0.0, 0.1],
             "seed": 7
+        },
+        "living_crocodile": {
+            "synonyms": ["crocodile before the tanner"],
+            "source": "Horn of 20 to 160 um on belly scales, PMC11109146, its pigment in the living skin that lime takes away with it. Colors and blotches estimated",
+            "base": "crocodile_side",
+            "plate": { "color": [0.26, 0.22, 0.11], "roughness": 0.3, "ior": 1.55 },
+            "hinge": { "color": [0.36, 0.3, 0.17] },
+            "corium": { "body": { "color": [0.6, 0.36, 0.28], "roughness": 0.35 }, "depth": 9e-5, "spread": 0.39, "fuzz": 0.0, "fibers": { "density": 0.0 } },
+            "marking": "crocodile",
+            "flexing": 0.0,
+            "uptake": 1.0,
+            "haze": 0.3,
+            "haze_spread": 0.4
         },
         "crocodile_back": {
             "synonyms": ["hornback"],
@@ -58,8 +72,9 @@
             "rim": 0.25,
             "variety": 0.12,
             "seed": 3,
-            "source": "Smooth dorsal scales twice as long as wide, CITES guide to snake skins, 69 to 79 rows at midbody of a reticulated python. Sizes authored",
-            "marking": "python"
+            "source": "Smooth dorsal scales twice as long as wide, CITES guide to snake skins, 69 to 79 rows at midbody of a reticulated python. Sizes authored. Its marking lies below the horn, so leather keeps it",
+            "marking": "python",
+            "uptake": 0.6
         },
         "reticulated_python": {
             "base": "python",
@@ -67,7 +82,7 @@
             "marking": "reticulated"
         },
         "lizard": {
-            "plate": "horn",
+            "plate": "reptile_crust",
             "corium": "reptile",
             "hinge": "hinge",
             "anatomy": { "heading": 0.08, "spine": 0.1, "breadth": 0.04, "transition": 0.1, "flank": -0.3, "softness": 0.7, "drift": 0.005, "region": 0.2 },
@@ -76,19 +91,22 @@
             "rim": 0.25,
             "variety": 0.1,
             "seed": 4,
-            "source": "Sizes authored, with a granule in each gap as on a monitor"
+            "source": "Sizes authored, with a granule in each gap as on a monitor",
+            "uptake": 0.6
         },
         "stingray": {
             "synonyms": ["ray skin", "samegawa", "galuchat"],
-            "source": "Beads of a sword grip, Met 27598: 1.9 to 2.4 mm across, the largest 2.9, small ones of 0.8 to 1.1 between, ground flat and white over 0.6 of their width with an amber rim. Heights and colors authored",
-            "plate": { "color": [0.5, 0.31, 0.13], "free_path": [0.00032, 0.00024, 0.00016], "roughness": 0.18, "ior": 1.62 },
+            "source": "Beads of a sword grip, Met 27598: 1.9 to 2.4 mm across, the largest 2.9, small ones of 0.8 to 1.1 between, each with a white crown of half its width in a ring of amber. Colors by its picture, heights authored",
+            "plate": { "color": [0.62, 0.44, 0.22], "free_path": [0.00032, 0.00024, 0.00016], "roughness": 0.18, "ior": 1.62 },
             "corium": "ray",
-            "hinge": { "color": [0.02, 0.02, 0.022], "roughness": 0.6, "ior": 1.5 },
+            "hinge": { "color": [0.24, 0.15, 0.07], "roughness": 0.6, "ior": 1.5 },
             "anatomy": { "heading": 0.1, "breadth": 0.02, "transition": 0.1, "flank": -0.6, "nape": 0.0, "softness": 0.7, "drift": 0.002, "region": 0.1 },
-            "scales": { "rows": { "pitch": [0.0022, 0.002], "stagger": 0.5, "irregularity": 0.55, "division": 1.0 }, "valley": 0.0004, "depth": 0.0005, "fullness": 1.0, "corner": 1.0, "dome": 0.00035, "grinding": 0.17, "spread": 0.28, "pearl": 1.0, "crown": [0.012, 0.007], "skin": 0.0001, "between": 0.95 },
+            "scales": { "rows": { "pitch": [0.0022, 0.002], "stagger": 0.5, "irregularity": 0.55, "division": 1.0 }, "valley": 0.0004, "depth": 0.0005, "fullness": 1.0, "corner": 1.0, "dome": 0.00035, "grinding": 0.16, "spread": 0.28, "pearl": 0.5, "crown": [0.012, 0.007], "skin": 0.0001, "between": 0.95 },
             "variety": 0.08,
-            "seed": 5
+            "seed": 5,
+            "uptake": 1.0
         },
+        "lacquered_ray": { "synonyms": ["black ray skin"], "source": "Black lacquer filled in between the beads and ground level with them. Heights and colors estimated", "base": "stingray", "hinge": { "color": [0.02, 0.02, 0.022] }, "scales": { "depth": 0.00025, "grinding": 0.4, "leveling": 1.0 } },
         "shagreen": {
             "synonyms": ["sharkskin", "chagrin"],
             "source": "Beads of a box of the 1700s, Met 204736: one size, 0.78 mm apart in rows at 40 to 45 degrees both ways. Heights and colors authored",

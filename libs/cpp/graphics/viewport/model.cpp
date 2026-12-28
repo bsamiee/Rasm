@@ -38,8 +38,8 @@ using scheduling::within_limits;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Drawn {
-    const char* vertex;
-    const char* fragment;
+    const char* vertex{};
+    const char* fragment{};
     std::array<std::uint32_t, 2> grid{3U, 1U};
     std::uint32_t first{};
     scheduling_access shown{scheduling_access_read};
@@ -49,7 +49,7 @@ struct Drawn {
 };
 
 struct Target {
-    Resource picture;
+    Resource picture{};
     bool held{};
 };
 
@@ -62,8 +62,6 @@ struct Bound {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto written = scheduling_access_written;
-constexpr auto updated = scheduling_access_updated;
 constexpr auto whole = "viewport_fullscreen_vertex";
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -149,35 +147,41 @@ auto surfaced(const viewport_model& model, const scheduling_request& request) ->
     auto faces = batched(model,
         {.vertex = "viewport_surface_vertex",
             .fragment = "viewport_surface_fragment",
-            .shown = updated,
-            .depth = updated,
+            .shown = scheduling_access_updated,
+            .depth = scheduling_access_updated,
             .comparison = std::is_eq(model.section.camera.depth.empty <=> 0.0F) ? scheduling_comparison_greater : scheduling_comparison_less},
         viewport_batch_flags_faces,
         3U);
     const auto cleared = planes > 0U || faces.empty();
-    std::ranges::for_each(faces | std::views::take(cleared ? 0 : 1), [](Drawn& first) static { first.shown = first.held = first.depth = written; });
-    std::vector steps(cleared ? 1U : 0U, Drawn{.vertex = whole, .fragment = "viewport_section_open", .shown = written, .held = written, .depth = written});
-    steps.append_range(batched(model, {.vertex = "viewport_section_count_vertex", .fragment = "viewport_section_count", .held = updated}, viewport_batch_flags_solids, 3U, std::min(planes, 1U)));
+    std::ranges::for_each(faces | std::views::take(cleared ? 0 : 1), [](Drawn& first) static { first.shown = first.held = first.depth = scheduling_access_written; });
+    std::vector steps(
+        cleared ? 1U : 0U, Drawn{.vertex = whole, .fragment = "viewport_section_open", .shown = scheduling_access_written, .held = scheduling_access_written, .depth = scheduling_access_written});
     steps.append_range(
-        batched(model, {.vertex = "viewport_section_curve_vertex", .fragment = "viewport_section_curve", .held = updated}, viewport_batch_flags_curves, viewport_section_curve_vertices, planes));
-    steps.append_range(std::vector(cleared ? 1U : 0U, Drawn{.vertex = whole, .fragment = "viewport_section_fill", .shown = updated, .depth = updated}));
+        batched(model, {.vertex = "viewport_section_count_vertex", .fragment = "viewport_section_count", .held = scheduling_access_updated}, viewport_batch_flags_solids, 3U, std::min(planes, 1U)));
+    steps.append_range(batched(model,
+        {.vertex = "viewport_section_curve_vertex", .fragment = "viewport_section_curve", .held = scheduling_access_updated},
+        viewport_batch_flags_curves,
+        viewport_section_curve_vertices,
+        planes));
+    steps.append_range(std::vector(cleared ? 1U : 0U, Drawn{.vertex = whole, .fragment = "viewport_section_fill", .shown = scheduling_access_updated, .depth = scheduling_access_updated}));
     steps.append_range(faces);
     return drawn(std::move(plan), model, bound, steps);
 }
 
 auto layered(const viewport_model& model, const viewport_layers& layers, const scheduling_request& request) -> Plan {
     constexpr std::array formats{scheduling_format_rgba32_uint, scheduling_format_rgba32_uint, scheduling_format_rgba32_float, scheduling_format_rgba32_float, scheduling_format_r32_float};
+    const auto colors = borrowed(static_cast<const float*>(__builtin_assume_aligned(model.colors, alignof(float))), 4UZ * layers.colors);
     Plan plan{request, viewport_model_role_picture};
     Bound bound{
         .targets = {{.picture = plan.result(viewport_model_role_picture, plan.picture(scheduling_format_any))}},
         .textures = {plan.supplied(viewport_model_role_scene), plan.supplied(viewport_model_role_nearest)},
-        .records = {Record{layers}, scheduling::listed(borrowed(model.colors, layers.colors), packed_float4{1, 1, 1, 1})}
+        .records = {Record{layers}, scheduling::listed(colors, std::array{1.0F, 1.0F, 1.0F, 1.0F})}
     };
     bound.targets.append_range(formats | std::views::transform([&](scheduling_format format) { return Target{.picture = plan.scratch(plan.picture(format)), .held = true}; }));
 
-    auto steps = batched(model, {.vertex = "viewport_surface_vertex", .fragment = "viewport_layers_gather", .held = updated}, viewport_batch_flags_faces, 3U);
-    std::ranges::for_each(steps | std::views::take(1), [](Drawn& first) static { first.held = written; });
-    steps.append_range(std::vector(steps.empty() ? 0U : 1U, Drawn{.vertex = whole, .fragment = "viewport_layers_resolve", .shown = updated}));
+    auto steps = batched(model, {.vertex = "viewport_surface_vertex", .fragment = "viewport_layers_gather", .held = scheduling_access_updated}, viewport_batch_flags_faces, 3U);
+    std::ranges::for_each(steps | std::views::take(1), [](Drawn& first) static { first.held = scheduling_access_written; });
+    steps.append_range(std::vector(steps.empty() ? 0U : 1U, Drawn{.vertex = whole, .fragment = "viewport_layers_resolve", .shown = scheduling_access_updated}));
     return drawn(std::move(plan), model, bound, steps);
 }
 

@@ -31,9 +31,9 @@ struct Layer_site {
     static auto of(const Layer_parameters layer) -> Layer_site {
         const float2 picture = float2(texture_extent(layer.picture));
         const auto by_frame = [&] {
-            const metal::float3x2 frame = transform(layer.frame);
-            const float texel = metal::length(float2(metal::length(frame[0]), metal::length(frame[1]))) * M_SQRT1_2_F;
-            return Layer_site{frame, picture, float2(layer.crop_middle), float2(layer.crop_size) * picture, texel, true};
+            const metal::float3x2 stated = transform(layer.frame);
+            const float width = metal::length(float2(metal::length(stated[0]), metal::length(stated[1]))) * M_SQRT1_2_F;
+            return Layer_site{stated, picture, float2(layer.crop_middle), float2(layer.crop_size) * picture, width, true};
         };
         return layer.placed != 0U ? by_frame() : Layer_site{metal::float3x2(float2(1.0F, 0.0F), float2(0.0F, 1.0F), -0.5F * picture), picture, float2(0.5F), picture, 1.0F, false};
     }

@@ -10,8 +10,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "indicators.h"
-#include "ink.h"
-#include "tube.h"
+#include "lines.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -51,10 +50,6 @@ static inline auto held(const Site, const Placed_layer layer, const float2 at) -
     const auto beyond = [&](const metal_wrap_mode_code wrap) { return wrap == metal_wrap_mode_code_black ? metal_wrap_mode_code_clamp : wrap; };
     const float2 shown = metal::select(float2(1.0F), layer.covers(at), bool2(layer.across == metal_wrap_mode_code_black, layer.down == metal_wrap_mode_code_black));
     return layer.share > 0.0F ? layer.share * shown.x * shown.y * layer.read(at, beyond(layer.across), beyond(layer.down)) : float4(0.0F);
-}
-
-[[gnu::always_inline]] static inline auto softened(const Layer_site<Placed_layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
-    return at.layer.share > 0.0F ? blurs::gathered(at.clamped_linear(), place, spread, at.site.reads, at.site.draw()) : float4(0.0F);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -110,7 +105,7 @@ INSTANTIATE_EFFECT(effect_spotlight);
     const device auto* const record = reinterpret_cast<const device effect_layer_body*>(bodies + group.body);
     const effect_layer_body body = *record;
     const Site site{group.rectangle, in.point, canvas.pixel, canvas.encoding, image, float4(0.0F), colors + group.first_color, step_after<effect_layer_body>(record)};
-    const auto held = [&] { return edge_of(body.outline, site, site.items<effect_layer_region>(), body.regions).contour.area(float2(site.pixel)); };
+    const auto held = [&] { return edge_of(body.outline.over(site.items<effect_layer_region>(), body.regions, site.extent()), site).contour.area(float2(site.pixel)); };
     const Placed_layer layer{picture, group.rectangle, metal::is_null_texture(picture) ? 0.0F : held(), canvas.pixel, group.across, group.down};
     return group.opacity * stored(site, drawn(body, layered(site, layer)));
 }

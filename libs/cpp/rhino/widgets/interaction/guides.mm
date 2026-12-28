@@ -192,10 +192,10 @@ auto guide_of(const Reader& reader, std::span<const Motion_start> starts, const 
         const auto drawn = decode_optional(stated.draw_bounds,
             [&motions](const ON_BoundingBox& bounds) { return filled(bounds, values::Rhino_error::invalid, [&motions](ON_BoundingBox& held) { return held.Transform(motions); }); });
         return build_from(
-            [&](Constraint shape, std::optional<ON_BoundingBox> bounds) {
+            [&](Constraint carried, std::optional<ON_BoundingBox> bounds) {
                 const auto base = points(drag.base);
                 return Guide{
-                    .constraint = std::move(shape),
+                    .constraint = std::move(carried),
                     .base = base.empty() ? std::nullopt : std::optional{base.front()},
                     .base_object = stated.base_object,
                     .distance = drag.distance.count == 0U ? std::nullopt : std::optional{evaluate(world, rows.scalars[drag.distance.first])},

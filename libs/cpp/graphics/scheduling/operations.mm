@@ -42,7 +42,6 @@ namespace {
 
 constexpr auto plan_bytes = 1UZ << 15U;
 constexpr auto most_plans = 8UZ;
-constexpr auto kept_share = 8U;
 constexpr MTLTextureUsage every_usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget | MTLTextureUsageShaderAtomic;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -382,6 +381,11 @@ public:
             return kept;
         };
         return found != entries_.end() ? taken() : std::nullopt;
+    }
+
+    auto clear() -> void {
+        const std::unique_lock held{lock_};
+        entries_.clear();
     }
 
     auto keep(std::uint64_t key, Transients made) -> void {
@@ -894,8 +898,12 @@ auto Queue::Lowering::timed(const Queue& queue) const -> std::expected<double, F
 
 // --- [EXECUTION]
 
-Queue::Queue(std::shared_ptr<State> state, std::optional<std::uint64_t> kept)
-    : state_{std::move(state)}, cache_{std::make_shared<Cache>(kept.value_or(device().recommendedMaxWorkingSetSize / kept_share))} {}
+Queue::Queue(std::shared_ptr<State> state, std::uint64_t kept)
+    : state_{std::move(state)}, cache_{std::make_shared<Cache>(kept)} {}
+
+auto Queue::trim() const -> std::function<void()> {
+    return [cache = cache_] { cache->clear(); };
+}
 
 auto Queue::lowered(std::span<const Operation> operations, bool ahead, bool lent) const -> std::expected<std::shared_ptr<Lowering>, Failure> {
     auto lowering = std::make_shared<Lowering>(*this, ahead, lent);

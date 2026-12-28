@@ -14,7 +14,10 @@
 
 namespace {
 
+using graphics::vector::conic;
+using graphics::vector::cubic;
 using graphics::vector::Cubic;
+using graphics::vector::line;
 using graphics::vector::met;
 using graphics::vector::Projective;
 
@@ -108,15 +111,15 @@ struct Outline_pen {
         case vector_verb_move:
             return std::nullopt;
         case vector_verb_line:
-            return vector_line(at, points[0]);
+            return line(at, points[0]);
         case vector_verb_quadratic:
-            return vector_quadratic(at, points[0], points[1]);
+            return conic(at, points[0], points[1]);
         case vector_verb_cubic:
-            return vector_cubic(at, points[0], points[1], points[2]);
+            return cubic(at, points[0], points[1], points[2]);
         case vector_verb_conic:
-            return vector_conic(at, points[0], points[1], weights[0]);
+            return conic(at, points[0], points[1], weights[0]);
         case vector_verb_close:
-            return resting || !met(simd_double(at), simd_double(start)) ? std::optional{vector_line(at, start)} : std::nullopt;
+            return resting || !met(simd_double(at), simd_double(start)) ? std::optional{line(at, start)} : std::nullopt;
         }
         return std::nullopt;
     }

@@ -1,7 +1,5 @@
 #include "encoding.hpp"
 
-#import <IOSurface/IOSurfaceObjC.h>
-
 #include <algorithm>
 #include <cmath>
 #include <concepts>
@@ -83,30 +81,6 @@ struct Groups {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ACCESSES]
-
-auto storage_of(id<MTLAllocation> resource, bool written, std::size_t step) -> Storage {
-    const auto root = data::outcomes::iterate(resource, [](id<MTLAllocation> held) static -> std::optional<id<MTLAllocation>> {
-        const id<MTLTexture> texture = [held respondsToSelector:@selector(parentTexture)] ? static_cast<id<MTLTexture>>(held) : nil;
-        const id<MTLResource> parent = texture.parentTexture;
-        const id<MTLResource> backing = parent != nil ? parent : texture.buffer;
-        return backing != nil ? std::optional<id<MTLAllocation>>{backing} : std::nullopt;
-    });
-    const id<MTLResource> placed = [root respondsToSelector:@selector(heap)] ? static_cast<id<MTLResource>>(root) : nil;
-    const id<MTLHeap> heap = placed.heap;
-    const id<MTLBuffer> buffer = [root conformsToProtocol:@protocol(MTLBuffer)] ? static_cast<id<MTLBuffer>>(root) : nil;
-    const id<MTLTexture> texture = [root respondsToSelector:@selector(iosurface)] ? static_cast<id<MTLTexture>>(root) : nil;
-    const auto surface = (__bridge IOSurface*)texture.iosurface;
-    return Storage{
-        .resource = resource,
-        .allocation = heap != nil ? static_cast<id<MTLAllocation>>(heap) : root,
-        .root = root,
-        .placement = heap != nil && heap.type == MTLHeapTypePlacement ? NSMakeRange(placed.heapOffset, placed.allocatedSize) : NSRange{},
-        .mapped = buffer != nil && buffer.storageMode == MTLStorageModeShared ? NSMakeRange(std::bit_cast<std::uintptr_t>(buffer.contents), buffer.length) : NSRange{},
-        .step = step,
-        .surface = surface.surfaceID,
-        .written = written
-    };
-}
 
 auto read_only(id<MTLAllocation> resource) -> Access { return {.resource = resource, .written = false}; }
 
@@ -864,14 +838,8 @@ auto History::follow(std::span<const Storage> accesses) -> Conflict {
     return conflict;
 }
 
-auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool {
-    const auto left = filled(first);
-    const auto right = filled(second);
-    return left && right && storage_of(*left, false, 0U).overlaps(storage_of(*right, false, 0U));
-}
-
 auto storages(std::span<const Access> accesses, std::size_t step) -> std::vector<Storage> {
-    return accesses | std::views::transform([step](const Access& access) { return storage_of(access.resource, access.written, step); }) | std::ranges::to<std::vector>();
+    return accesses | std::views::transform([step](const Access& access) { return Storage{Placement::of(access.resource), access.resource, step, access.written}; }) | std::ranges::to<std::vector>();
 }
 
 // --- [COMMAND_SLOTS]

@@ -70,12 +70,13 @@ internal import SwiftUI
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let box = box(over: frame.bounds.size.extent)
         let limit = min(Int(UInt32.max), graph.commandQueue.device.maxBufferLength / MemoryLayout<effect_ribbon_station>.stride)
-        try RenderingError.require(stations > 1 && count > 0 && box.side > 0 && box.size.z >= 0 && (life.map { life in life.lowerBound > 0 } ?? true), .parameters)
+        let lasts: Bool = life.map { life in life.lowerBound > 0 } ?? true
+        try RenderingError.require(stations > 1 && count > 0 && box.side > 0 && box.size.z >= 0 && lasts, .parameters)
         try RenderingError.require(count <= limit / stations, .capacity(count, limit: limit / stations))
         let space = frame.context.working(for: textures.destination)
         try textures.lit(in: space.displayEncoding, of: frame, label: "Effects.Ribbons", into: &graph) { light, picture, graph throws(RenderingError) in
-            let (history, last, share) = try flown(through: box, of: textures, in: frame, into: &graph)
-            let strands = try drawn(history, at: last, share: Float(share), through: box, into: picture, over: light != nil, as: space, in: frame)
+            let flight = try flown(through: box, of: textures, in: frame, into: &graph)
+            let strands = try drawn(flight.state, at: flight.last, share: Float(flight.share), through: box, into: picture, over: light != nil, as: space, in: frame)
             let under = try light.map { light throws(RenderingError) in try ImagePresentation.copy(light, into: picture) } ?? []
             try graph.encode(under + [strands])
         }
@@ -123,9 +124,7 @@ internal import SwiftUI
 
     // --- [STEPS]
 
-    private func flown(
-        through box: Box, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
-    ) throws(RenderingError) -> (history: any MTLBuffer, last: SimulationStep, share: Double) {
+    private func flown(through box: Box, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Evolved<any MTLBuffer> {
         let content = try textures.content(for: [box.field] + (starts?.followed ?? []), in: frame, into: &graph)
         let spacing = (Double(box.size.x) * Double(box.size.y) / Double(count)).squareRoot() / Double(box.side)
         let placed = starts ?? Scatter(spacing: spacing, size: Varying(spacing / 2), density: 1, seed: seed)
@@ -134,7 +133,7 @@ internal import SwiftUI
             make: { allocator throws(RenderingError) in try allocator.buffer(of: effect_ribbon_station.self, count: count * stations, label: "Effects.Ribbons") },
             step: { history, step, graph throws(RenderingError) in
                 switch step.index {
-                case 0: ()
+                case 0: return []
                 default:
                     let flow = try box.field.map { field throws(RenderingError) in
                         let sides = pointwiseMax(SIMD3<Int>(box.size / box.side * Float(max(cells, 1)), rounding: .toNearestOrAwayFromZero), .one)
@@ -150,10 +149,9 @@ internal import SwiftUI
                         corner: packed_float3(box.corner), size: packed_float3(box.size), ending: life.map { life in SIMD2(Float(1 / life.upperBound), Float(1 / life.lowerBound)) } ?? .zero,
                         swirls: Float(box.swirls), speed: Float(pace), interval: Float(step.seconds), stations: UInt32(stations), count: UInt32(count), seed: seed
                     ).held
-                    let advance = EffectLibrary.pass(
-                        "effect_ribbons_step", textures: [flow], buffers: [.buffer(history), .value(Self.head(after: step.index - 1, keeping: stations)), .value(flight)] + births,
-                        constants: [0: .bool(box.camera != nil)], grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
-                    try EffectLibrary.encode([advance], into: &graph, label: "Effects.Ribbons")
+                    let buffers: [Pass.Argument] = [.buffer(history), .value(Self.head(after: step.index - 1, keeping: stations)), .value(flight)] + births
+                    let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
+                    return [EffectLibrary.pass("effect_ribbons_step", textures: [flow], buffers: buffers, constants: [0: .bool(box.camera != nil)], grid: points)]
                 }
             })
     }

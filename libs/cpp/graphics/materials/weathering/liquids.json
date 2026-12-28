@@ -39,7 +39,46 @@
         "water": { "source": "Fade, crest and stray of tide lines on Library of Congress maps 2012585020, 97689769 and 2015585060, public domain. Share dissolved estimated", "color": [1.0, 1.0, 1.0], "spacing": 0.3, "size": 0.09, "washing": 0.3, "rim": 0.0023, "inset": 0.0002, "raggedness": 0.045, "seed": 8 },
         "water_spots": { "source": "One quick wetting leaves a line of 0.5 mm (nps.gov, 3D Analysis and Visualization of Tideline Changes)", "base": "water", "spacing": 0.09, "size": 0.012, "rim": 0.0005 },
         "tide_line": { "synonyms": ["flooded paper"], "source": "The same maps: absorption over scattering of 0.18, 0.40 and 1 in red, green and blue, and 8 to 45% of the crest left inside. Its dose is an estimate", "base": "water", "color": [0.554, 0.42, 0.268], "strength": 0.2, "tide": 0.8 },
-        "rewetted": { "base": "water", "rewettings": 2, "shrinking": 0.7 }
+        "rewetted": { "base": "water", "rewettings": 2, "shrinking": 0.7 },
+        "hard_water": {
+            "synonyms": ["white line of lime", "lime ring", "waterline"],
+            "source": "A millimeter of water with 0.3 kg of hardness in a cubic meter leaves 0.2 um of lime, most of it carried to the edge. Width of the line estimated",
+            "base": "water",
+            "washing": 0.0,
+            "rim": 0.003,
+            "strength": 0.06,
+            "tide": 1.0,
+            "matter": "limescale",
+            "thickness": 2.2e-6
+        },
+        "salt_rim": {
+            "synonyms": ["road salt line", "brine line", "winter salt on a floor"],
+            "source": "An estimate: a millimeter of melted snow with 50 kg of salt in a cubic meter leaves 23 um of it solid, half of that in the rim",
+            "base": "water",
+            "spacing": 1.0,
+            "size": 0.25,
+            "washing": 0.0,
+            "rim": 0.012,
+            "raggedness": 0.12,
+            "strength": 0.1,
+            "tide": 1.0,
+            "matter": "salt",
+            "thickness": 0.0004
+        },
+        "old_oil": {
+            "synonyms": ["oil soaked into concrete", "oil spot on a floor"],
+            "source": "Index of mineral oil. Color, spread and what the pores still hold are estimates",
+            "color": [0.17, 0.12, 0.075],
+            "spacing": 0.7,
+            "size": 0.12,
+            "strength": 0.8,
+            "tide": 0.0,
+            "rim": 0.02,
+            "raggedness": 0.2,
+            "wet": 0.75,
+            "ior": 1.47,
+            "seed": 14
+        }
     },
     "material_leaks": {
         "rust": {

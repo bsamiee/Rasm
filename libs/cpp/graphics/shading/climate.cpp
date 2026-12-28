@@ -9,6 +9,8 @@
 #include <numbers>
 #include <ranges>
 
+#include "weather.h"
+
 namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -103,7 +105,8 @@ auto month_of(const shading_climate& climate, std::size_t month) -> Sums {
     const auto sunset = std::acos(std::clamp(-std::tan(latitude) * std::tan(declination), -1.0, 1.0));
     const auto rise = std::sin(latitude) * std::sin(declination);
     const auto reach = std::cos(latitude) * std::cos(declination);
-    const auto above = solar * day_seconds / std::numbers::pi * (1.0 + 0.033 * std::cos(turn)) * (sunset * rise + reach * std::sin(sunset));
+    const auto nearness = 1.0 + std::copysign(0.033, double{climate.latitude}) * std::cos(turn);
+    const auto above = solar * day_seconds / std::numbers::pi * nearness * (sunset * rise + reach * std::sin(sunset));
     const auto hours = 24.0 / std::numbers::pi * sunset;
     const auto shining = hours > 0.0 ? std::clamp(double{climate.sunshine} / months * (1.0 + double{climate.sunshine_season} * bright) / (month_days * hours), 0.0, 1.0) : 0.0;
     const auto clearness = 0.25 + 0.5 * shining;
@@ -182,7 +185,7 @@ auto shading_climate_year_of(const shading_climate* const climate) noexcept -> s
     };
 }
 
-auto shading_climate_storm_of(const shading_climate* const climate, float season, std::uint32_t seed) noexcept -> shading_weather_spell {
+auto shading_climate_storm_of(const shading_climate* const climate, float season, float north, std::uint32_t seed) noexcept -> shading_weather_spell {
     constexpr auto melting = 274.15F;
     constexpr auto hours = 8766.0F;
     const auto year = shading_climate_year_of(climate);
@@ -190,7 +193,7 @@ auto shading_climate_storm_of(const shading_climate* const climate, float season
     const auto depth = climate->rain_days > 0.0F ? climate->rain / climate->rain_days : 0.0F;
     return {
         .wind =
-            {.velocity = {-climate->rain_wind * std::cos(climate->rain_bearing), 0.0F, -climate->rain_wind * std::sin(climate->rain_bearing)},
+            {.velocity = shading_weather_wind_from(climate->rain_wind, climate->rain_bearing, north),
                 .roughness = climate->roughness,
                 .gustiness = 0.2F,
                 .gust_length = 20.0F,

@@ -109,7 +109,7 @@ static_assert(sizeof(Night_sight) == 96U && alignof(Night_sight) == 4U);
 // --- [CURVES]
 
 static inline Tone_curve_rational_parameters tone_curve_hable(
-    const Tone_curve_parameters tone_curve, const float a, const float b, const float c, const float d, const float e, const float f, const float white) {
+    const Tone_curve_parameters tone_curve, const float shoulder, const float linear, const float angle, const float toe, const float toe_rise, const float toe_run, const float white) {
     const Tone_curve_rational_parameters curve = {
         .statistic = {},
         .tone_curve = tone_curve,
@@ -117,8 +117,8 @@ static inline Tone_curve_rational_parameters tone_curve_hable(
         .white = white,
         .role = tone_curve_white_scaled,
         .ceiling = __FLT_MAX__,
-        .numerator = {a * (1.0F - e / f), b * (c - e / f)},
-        .denominator = {a, b, d * f},
+        .numerator = {shoulder * (1.0F - toe_rise / toe_run), linear * (angle - toe_rise / toe_run)},
+        .denominator = {shoulder, linear, toe * toe_run},
     };
     return curve;
 }

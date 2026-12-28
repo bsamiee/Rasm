@@ -163,7 +163,7 @@ struct Melt_front {
         const Dual<2> relief = mix(Dual<2>(0.25F), stall, seen) + hidden(front, M_PI_F * M_PI_F / 6.0F, seen.value);
         return so.with<&Surface_state::surface>(dulled(so.surface, dulling, metal::mix(0.125F, stall.value * stall.value, seen.value))).raised(relief * ripple);
     };
-    const auto welded = [&](const Surface_state so, const Dual<2> line) {
+    const auto welded = [&](const Surface_state so, const Dual<2> line) __attribute__((always_inline)) {
         const float lost = weld_loss * line.value;
         const auto turned = with<&metal_surface_properties::conductor>(so.surface, float4(so.surface.conductor.rgb, so.surface.conductor.a * (1.0F - lost)));
         return so.with<&Surface_state::surface, &Surface_state::flakes>(dulled(turned, 0.25F * weld_loss, line.value), so.flakes.thinned(1.0F - lost)).raised(line * -weld_depth);

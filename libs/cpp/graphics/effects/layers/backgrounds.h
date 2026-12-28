@@ -93,7 +93,7 @@ typedef struct SUBJECT(pattern) effect_background_ornament {
     float decay PARAMETER(parameter_unit_second, 0.0001F, INFINITY, "Time in which a lit piece falls to a third") USUAL(0.05F, 3.0F);
     float speed PARAMETER(parameter_unit_drawing, 0.0001F, INFINITY, "Points a wave crosses a second") USUAL(50.0F, 2000.0F);
     uint32_t facets PARAMETER(parameter_unit_one, 0, 64, "Sides of the ring a wave spreads in, 0 for a round one");
-    uint32_t waves PARAMETER(parameter_unit_one, 0, effect_background_most_waves, "effect_background_wave rows after the record, before the rows shading_ornament_build makes");
+    uint32_t waves PARAMETER(parameter_unit_one, 0, effect_background_most_waves, "effect_background_wave rows after the record, before the rows field_ornament_made makes");
 } effect_background_ornament;
 
 // --- [SCENES]

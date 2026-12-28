@@ -1,9 +1,9 @@
 {
     "Sheet_stiffness": {
-        "copy_paper": { "source": "Caliper of 80 g/m2 copy paper. Softness fitted to the scan ambientCG Paper003 (CC0)", "thickness": 0.000106, "relaxation": 0.012, "softness": 0.45, "crossing": 0.003 },
+        "copy_paper": { "source": "Caliper of 80 g/m2 copy paper. Softness estimated", "thickness": 0.000106, "relaxation": 0.012, "softness": 0.45, "crossing": 0.003 },
         "tissue": { "thickness": 4e-5, "relaxation": 0.005, "softness": 0.35, "crossing": 0.002 },
         "kraft": { "thickness": 0.00012, "relaxation": 0.014, "softness": 0.5, "crossing": 0.004 },
-        "aluminum_foil": { "source": "Household foil of 16 um. Softness fitted to the scan ambientCG Foil003 (CC0)", "thickness": 1.6e-5, "relaxation": 0.004, "softness": 0.25, "crossing": 0.0008 },
+        "aluminum_foil": { "source": "Household foil of 16 um. Softness estimated", "thickness": 1.6e-5, "relaxation": 0.004, "softness": 0.25, "crossing": 0.0008 },
         "polyester_film": { "source": "Film of 12.7 um, as crushed by Gottesman and others, arXiv 1807.00899", "thickness": 1.27e-5, "relaxation": 0.008, "softness": 0.3, "crossing": 0.0008 },
         "woven_polyethylene": { "thickness": 0.00018, "relaxation": 0.03, "softness": 0.8, "crossing": 0.005 },
         "linen": { "thickness": 0.0003, "relaxation": 0.02, "softness": 0.9, "crossing": 0.004 },
@@ -23,7 +23,7 @@
         },
         "handled_paper": { "source": "Long folds of a map of 1891, Library of Congress 95682120 (public domain), up to 1.5 mm away within 2 percent, the color of the sheet assumed", "base": "paper", "whitening": 0.12, "grime": [0.56, 0.42, 0.29], "gathered": 0.87, "spread": 0.00055 },
         "kraft": { "core": [0.52, 0.36, 0.22], "baring": 0.6, "whitening": 0.25, "roughness": 0.88, "tuft": 0.0007, "nap": 4e-5, "spread": 0.0005 },
-        "foil": { "baring": 0.0, "roughness": 0.22, "tuft": 0.0001 },
+        "foil": { "source": "Estimated, the metal keeping its own color where it breaks", "baring": 0.0, "roughness": 0.22, "tuft": 0.0001 },
         "film": { "core": [0.9, 0.9, 0.9], "baring": 0.0, "whitening": 1.1, "roughness": 0.35, "tuft": 0.0001, "spread": 0.0004 },
         "cloth": { "core": [0.72, 0.68, 0.6], "baring": 0.3, "roughness": 0.85, "tuft": 0.0005, "nap": 2e-5 },
         "browned_paper": { "source": "Fold shadows of a map of 1862, Library of Congress 2003630414 (public domain), up to 6 mm away within 2 percent by the same matter, the color of the sheet assumed", "base": "handled_paper", "gathered": 2.0, "spread": 0.0023 }
@@ -39,8 +39,8 @@
         "pressed_creases": { "length": 0.24, "length_spread": 0.6, "width": 0.006, "width_spread": 0.35, "depth": -0.00085, "depth_spread": 0.4, "curvature_spread": 0.24, "orientation": 1.5708, "orientation_spread": 0.14, "density": 0.18, "taper": 0.35, "displaced": 0.78, "asymmetry": 0.62, "seed": 6 }
     },
     "Sheet_crushing": {
-        "crushed": { "source": "Slopes, facets and smooth places of ambientCG Paper003 (CC0), taken as 210 mm wide. Ridges end and meet as in Blair and Kudrolli, arXiv cond-mat/0412678", "size": 0.055, "ratio": 0.62, "count": 6, "slope": 0.085, "evenness": 0.15, "patch": 0.1, "width": 0.0002, "wear": 0.12, "seed": 1 },
-        "crushed_foil": { "source": "Slope and facets of ambientCG Foil003 (CC0), taken as 210 mm wide", "size": 0.045, "ratio": 0.62, "count": 8, "slope": 0.28, "evenness": 0.7, "patch": 0.12, "width": 8e-5, "seed": 2 },
+        "crushed": { "source": "Slopes, facets and smooth places estimated for a sheet 210 mm wide. Ridges end and meet as in Blair and Kudrolli, arXiv cond-mat/0412678", "size": 0.055, "ratio": 0.62, "count": 6, "slope": 0.085, "evenness": 0.15, "patch": 0.1, "width": 0.0002, "wear": 0.12, "seed": 1 },
+        "crushed_foil": { "source": "Slope and facets estimated for a sheet 210 mm wide", "size": 0.045, "ratio": 0.62, "count": 8, "slope": 0.28, "evenness": 0.7, "patch": 0.12, "width": 8e-5, "seed": 2 },
         "kneaded": { "base": "crushed", "size": 0.09, "ratio": 0.6, "slope": 0.2, "evenness": 0.35, "patch": 0.16, "width": 0.0004, "wear": 0.18, "seed": 5 },
         "lightly_kneaded": { "base": "kneaded", "size": 0.12, "ratio": 0.58, "count": 4, "slope": 0.05, "evenness": 0.1, "patch": 0.2, "width": 0.0005, "wear": 0.1, "seed": 6 },
         "rustled": { "size": 0.04, "ratio": 0.62, "count": 7, "slope": 0.24, "evenness": 0.5, "patch": 0.09, "width": 0.0002, "wear": 0.04, "seed": 7 },
@@ -172,7 +172,7 @@
     },
     "material_tearing": {
         "torn_copy": {
-            "source": "Tear of the liner in ambientCG Cardboard001 (CC0) at half its size, as copy paper is about half as thick. Hurst exponent 0.77 to 0.80 for office paper, arXiv cond-mat/0509120. Fibers reach a quarter to a third of their length past the edge, Niskanen and others, BioResources",
+            "source": "Reach and bevel estimated at half those of a torn liner, as copy paper is about half as thick. Hurst exponent 0.77 to 0.80 for office paper, arXiv cond-mat/0509120. Fibers reach a quarter to a third of their length past the edge, Niskanen and others, BioResources",
             "outline": { "field": { "stage": "field_ramp", "start": [0.0, 0.1, 0.0], "end": [0.0, 0.0, 0.0] } },
             "grain": 1.5708,
             "fingering": 3.2,
@@ -191,7 +191,7 @@
         "deckle_torn": { "source": "Wet-torn rag paper with a long feathered edge. An estimate", "base": "torn_copy", "fingering": 1.2, "stray": 0.0016, "reach": 0.03, "bevel": 0.0045, "pull": 1.0, "fringe": 0.0028, "fibers": { "base": "torn_fibers", "length": 0.004, "density": 1.4 }, "seed": 3 },
         "label_torn_off": { "source": "Estimated", "share": 0.45, "size": 0.03, "grain": 0.2, "fingering": 3.0, "stray": 0.0004, "reach": 0.006, "bevel": 0.0009, "pull": 1.0, "depth": 0.55, "fibers": { "base": "torn_fibers", "density": 0.3 }, "face": "paper", "seed": 4, "hurst": 0.78 },
         "liner_torn_off": {
-            "source": "Outline of the torn liner in ambientCG Cardboard001 (CC0), fingers along the fibers",
+            "source": "Estimated for the liner of a box, its fingers along the fibers",
             "share": 0.45,
             "size": 0.09,
             "grain": 1.5708,

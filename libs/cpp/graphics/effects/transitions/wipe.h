@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 
 #include "exposure.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
@@ -36,6 +37,12 @@ struct Even_noise {
 
 // --- [OUTLINES]
 
+template <typename Gauge>
+static inline auto corner_range(const Gauge gauge) -> float2 {
+    const float4 ends(gauge(float2(1.0F, 1.0F)), gauge(float2(-1.0F, 1.0F)), gauge(float2(1.0F, -1.0F)), gauge(float2(-1.0F, -1.0F)));
+    return float2(metal::min(metal::min3(ends.x, ends.y, ends.z), ends.w), metal::max(metal::max3(ends.x, ends.y, ends.z), ends.w));
+}
+
 struct Turn_span {
     float start;
     float reach = math_tau;
@@ -47,10 +54,8 @@ struct Turn_span {
             return metal::all(arm == 0.0F) ? 0.0F : metal::precise::atan2(origin.y * arm.x - origin.x * arm.y, -metal::dot(origin, arm));
         };
         const auto outside = [&] {
-            const float4 ends(beside(float2(1.0F, 1.0F)), beside(float2(-1.0F, 1.0F)), beside(float2(1.0F, -1.0F)), beside(float2(-1.0F, -1.0F)));
-            const float first = metal::min(metal::min3(ends.x, ends.y, ends.z), ends.w) - margin;
-            const float last = metal::max(metal::max3(ends.x, ends.y, ends.z), ends.w) + margin;
-            return Turn_span{metal::precise::atan2(-origin.y, -origin.x) + first, last - first};
+            const float2 ends = corner_range(beside) + float2(-margin, margin);
+            return Turn_span{metal::precise::atan2(-origin.y, -origin.x) + ends.x, ends.y - ends.x};
         };
         return metal::all(metal::abs(origin) < half_size) ? Turn_span{angle} : outside();
     }
@@ -75,9 +80,8 @@ struct Outline {
     }
 
     auto range(const float2 half_size, const float2 origin) const -> float2 {
-        const auto gauge = [&](const float2 corner) { return (*this)(half_size * corner - origin); };
-        const float4 ends(gauge(float2(1.0F, 1.0F)), gauge(float2(-1.0F, 1.0F)), gauge(float2(1.0F, -1.0F)), gauge(float2(-1.0F, -1.0F)));
-        return float2(metal::min(metal::min3(ends.x, ends.y, ends.z), metal::min(ends.w, 0.0F)), metal::max(metal::max3(ends.x, ends.y, ends.z), ends.w));
+        const float2 ends = corner_range([&](const float2 corner) { return (*this)(half_size * corner - origin); });
+        return float2(metal::min(ends.x, 0.0F), ends.y);
     }
 };
 
@@ -218,7 +222,10 @@ struct Wipe_field {
     }
 
     auto guided(const float shape, const float2 uv) const -> float {
-        const float level = metal::saturate(wipe.influence > 0.0F ? metal::mix(shape, pictures.guided(float2(wipe.light), metal::saturate(uv)), wipe.influence) : shape);
+        const float2 light(wipe.light);
+        const auto lit = [&] { return (srgb_encoded(float3(luminance(pictures.first(metal::saturate(uv))))).x - light.x) / (light.y - light.x); };
+        const auto stated = [&] { return metal::mix(shape, metal::saturate(light.x != light.y ? lit() : pictures.guided(metal::saturate(uv))), wipe.influence); };
+        const float level = metal::saturate(wipe.influence > 0.0F ? stated() : shape);
         const auto repeated = [&] {
             const float last = metal::ceil(wipe.repeats) - 1.0F;
             const float course = level * wipe.repeats;

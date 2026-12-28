@@ -575,9 +575,9 @@ template <typename Entry>
 auto change_list(std::vector<Entry>& held, const glz::generic::object_t& changes, const std::string& place, const std::string& inserted, std::size_t most, auto name, const Entry& fresh, auto read)
     -> std::expected<void, Refusal> {
     return each(changes, [&](const auto& row) -> std::expected<void, Refusal> {
-        const auto at = joined(place, row.first);
         const auto named = std::ranges::find(held, row.first, name);
         const auto index = named != held.end() ? std::optional{static_cast<std::size_t>(named - held.begin())} : index_of(row.first);
+        const auto at = index ? indexed(place, *index) : joined(place, row.first);
         const bool inside = index && *index < held.size();
         const bool grows = index && *index <= held.size() && (*index == held.size() || inserted == at);
         const auto spot = held.begin() + static_cast<std::ptrdiff_t>(std::min(index.value_or(0U), held.size()));
@@ -866,7 +866,7 @@ struct Record_decoder {
                 const auto& item = (*row)[index];
                 const std::string name{text_in(item, "name")};
                 const auto same = std::ranges::find_if(before, [&](const Record& entry) { return !name.empty() && entry.name == name; });
-                const auto at = is_name(name) ? joined(place, name) : indexed(place, index);
+                const auto at = indexed(place, index);
                 auto entry = same != before.end() ? *same : blank(part);
                 return record(entry, item, at, stands(entry, index)).transform([&] { held.push_back(std::move(entry)); });
             });
@@ -883,7 +883,8 @@ struct Record_decoder {
         const auto distinct = [&] {
             const auto named = held | std::views::transform(&Record::name) | std::views::filter([](const std::string& name) static { return !name.empty(); }) | std::ranges::to<std::vector>();
             const auto twice = std::ranges::find_if(named, [&](const std::string& name) { return std::ranges::count(named, name) > 1; });
-            return twice == named.end() ? accepted() : refused(material_refusal_repeated, joined(place, *twice), std::format("is named {} twice", quoted(*twice)));
+            const auto first = [&] { return static_cast<std::size_t>(std::ranges::find(held, *twice, &Record::name) - held.begin()); };
+            return twice == named.end() ? accepted() : refused(material_refusal_repeated, indexed(place, first()), std::format("is named {}, as another entry is", quoted(*twice)));
         };
         const bool named = !decoder.listed && (decoder.catalog.get().lists.contains(parameter.name) || std::ranges::any_of(part.parameters, is_title));
         const auto name = [&] {
@@ -1082,7 +1083,7 @@ struct Writer {
             const auto number = [&] {
                 return parameter.kind == material_parameter_kind_surface ? numbering.get().surface(held.name, place) : parameter.kind == material_parameter_kind_word ? spoken() : entry();
             };
-            return limited ? number().transform([&](std::uint32_t found) { write(0U, found); }) : accepted();
+            return (limited ? number() : std::expected<std::uint32_t, Refusal>{number().value_or(0U)}).transform([&](std::uint32_t found) { write(0U, found); });
         };
         const auto lane = [&](std::uint32_t index) {
             return (limited ? allowed(parameter, held.lanes[index], parameter.lanes > 1U ? indexed(place, index) : place) : accepted()).transform([&] { write(index, held.lanes[index]); });
@@ -1166,11 +1167,11 @@ struct Writer {
                     const auto& [entry, one] = item;
                     const auto number = static_cast<std::size_t>(entry);
                     const auto start = number * part->size;
-                    const auto named = !is_list(parameter) ? spot : is_name(one.name) ? joined(spot, one.name) : indexed(spot, number);
+                    const auto numbered = is_list(parameter) ? indexed(spot, number) : spot;
                     const Row own_row{.list = static_cast<std::uint32_t>(own.offset) + 1U, .index = static_cast<std::uint32_t>(number), .start = start};
                     auto inside = !list ? row : at.list == 0U ? own_row : Row{};
                     inside.flags = row.flags | parameter.flags;
-                    return record(one, named, {.list = target, .offset = list ? start : own.offset + start}, inside, &scope);
+                    return record(one, numbered, {.list = target, .offset = list ? start : own.offset + start}, inside, &scope);
                 });
             };
             const auto field = [&](const Source& from, const std::string& stated) {
@@ -1594,16 +1595,16 @@ auto Importer::step(const material_node& node, const std::string& place) const -
                         one.lanes[lane] =
                             with_scalar(parameter.scalar, [&]<typename Number> { return static_cast<double>(got<Number>(own.subspan((std::size_t{index} * parameter.lanes + lane) * word))); });
                     });
-                    const auto number = static_cast<std::uint32_t>(one.lanes[0]);
+                    const auto number = [&] { return static_cast<std::uint32_t>(one.lanes[0]); };
                     const bool entry = parameter.kind == material_parameter_kind_entry;
                     const auto listed = [&](const material_entry& held) {
                         const auto name = text(held.name);
-                        return (entry ? number == 0U : !name.empty() && number == word_number(name)) ? name : std::string{};
+                        return (entry ? number() == 0U : !name.empty() && number() == word_number(name)) ? name : std::string{};
                     };
                     const auto told = [&] { return entry_at(is_list(parameter) ? indexed(at, index) : at).transform(listed).value_or(std::string{}); };
-                    one.name = entry || parameter.kind == material_parameter_kind_word                       ? told()
-                               : parameter.kind == material_parameter_kind_surface && number > 0U && surface ? surface(number)
-                                                                                                             : std::string{};
+                    one.name = entry || parameter.kind == material_parameter_kind_word                         ? told()
+                               : parameter.kind == material_parameter_kind_surface && number() > 0U && surface ? surface(number())
+                                                                                                               : std::string{};
                     one.lanes[0] = one.name.empty() ? one.lanes[0] : 0.0;
                     return one;
                 }) | std::ranges::to<std::vector>());
