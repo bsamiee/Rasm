@@ -548,13 +548,80 @@
             {
                 "stage": "material_hide",
                 "base": "calf",
-                "grain": { "rows": { "pitch": [0.0006, 0.00054] } },
-                "folds": { "base": "folded", "steepness": 0.6, "lines": { "attitude": { "strike": 1.5 }, "turn": 0.25, "spacing": 0.01, "length": 0.06, "bands": { "share": 0.45 } } },
-                "follicles": [{ "base": "cattle", "members": 1, "radius": 0.00006, "groups": { "pitch": [0.0009, 0.0008] } }]
+                "grain": {
+                    "rows": {
+                        "pitch": [
+                            0.00104,
+                            0.00078
+                        ]
+                    },
+                    "steepness": 0.94,
+                    "width": 0.47,
+                    "patching": 0.26
+                },
+                "folds": {
+                    "base": "folded",
+                    "steepness": 0.6,
+                    "lines": {
+                        "attitude": {
+                            "strike": 1.5
+                        },
+                        "turn": 0.25,
+                        "spacing": 0.01,
+                        "length": 0.06,
+                        "bands": {
+                            "share": 0.45
+                        },
+                        "aperture": 0.0007
+                    }
+                },
+                "follicles": [
+                    {
+                        "base": "cattle",
+                        "members": 1,
+                        "radius": 0.00006,
+                        "groups": {
+                            "pitch": [
+                                0.0009,
+                                0.0008
+                            ]
+                        }
+                    }
+                ],
+                "plating": 0.172
             },
-            { "stage": "material_dye", "base": "cognac", "color": [0.021, 0.006, 0.004], "depth": 1, "absorption": 0.25, "mottling": 0.033, "reach": 0.012, "flexing": 0.45 },
-            { "stage": "material_oiling", "base": "fatliquor" },
-            { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 0.00002, "leveling": 0.0001, "roughness": 0.55 } }] }
+            {
+                "stage": "material_dye",
+                "base": "cognac",
+                "color": [
+                    0.019,
+                    0.005,
+                    0.004
+                ],
+                "depth": 1,
+                "absorption": 0.25,
+                "mottling": 0.119,
+                "reach": 0.0012,
+                "flexing": 0.45
+            },
+            {
+                "stage": "material_oiling",
+                "base": "fatliquor"
+            },
+            {
+                "stage": "material_paint",
+                "coats": [
+                    {
+                        "name": "finish",
+                        "film": {
+                            "base": "patent",
+                            "thickness": 0.00002,
+                            "leveling": 0.000021,
+                            "roughness": 0.55
+                        }
+                    }
+                ]
+            }
         ]
     },
     {
@@ -580,9 +647,35 @@
         "reference": "Rough Suede Leather_9257_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_hide", "base": "calf" },
-            { "stage": "material_buffing", "base": "suede" },
-            { "stage": "material_dye", "base": "walnut", "color": [0.296, 0.107, 0.0745], "depth": 1, "absorption": 0, "mottling": 0.11, "reach": 0.004 }
+            {
+                "stage": "material_hide",
+                "base": "calf"
+            },
+            {
+                "stage": "material_buffing",
+                "base": "suede",
+                "nap": {
+                    "length": 0.000295,
+                    "clump": 0.00068
+                },
+                "fibers": {
+                    "depth": 0.000033,
+                    "width": 0.000086
+                }
+            },
+            {
+                "stage": "material_dye",
+                "base": "walnut",
+                "color": [
+                    0.274,
+                    0.107,
+                    0.073
+                ],
+                "depth": 1,
+                "absorption": 0,
+                "mottling": 0.227,
+                "reach": 0.00085
+            }
         ]
     }
 ]

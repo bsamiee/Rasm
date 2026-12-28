@@ -8,11 +8,53 @@
                 "stage": "material_plaiting",
                 "base": "rattan",
                 "cords": {
-                    "upright": { "strand": { "color": [0.106, 0.058, 0.034], "shade": 0.145, "unevenness": 0.046, "reach": 0.093, "drift": 10, "diameter": 0.00198 }, "compression": 0.41 },
-                    "cross": { "strand": { "color": [0.09, 0.048, 0.028], "shade": 0.145, "unevenness": 0.046, "reach": 0.077, "drift": 10, "diameter": 0.00198 }, "compression": 0.41 }
+                    "upright": {
+                        "strand": {
+                            "color": [
+                                0.122,
+                                0.076,
+                                0.052
+                            ],
+                            "shade": 0.145,
+                            "unevenness": 0.027,
+                            "reach": 0.093,
+                            "drift": 10,
+                            "diameter": 0.00311
+                        },
+                        "compression": 0.838
+                    },
+                    "cross": {
+                        "strand": {
+                            "color": [
+                                0.09,
+                                0.048,
+                                0.028
+                            ],
+                            "shade": 0.145,
+                            "unevenness": 0.027,
+                            "reach": 0.077,
+                            "drift": 10,
+                            "diameter": 0.00311
+                        },
+                        "compression": 0.838
+                    }
                 },
-                "ways": { "uprights": { "pitch": 0.0076, "direction": 0.7854 }, "crosses": { "pitch": 0.0076, "direction": -0.7854 } },
-                "crossings": { "twill": { "over": 1, "under": 1 } }
+                "ways": {
+                    "uprights": {
+                        "pitch": 0.0076,
+                        "direction": 0.7854
+                    },
+                    "crosses": {
+                        "pitch": 0.0076,
+                        "direction": -0.7854
+                    }
+                },
+                "crossings": {
+                    "twill": {
+                        "over": 2,
+                        "under": 2
+                    }
+                }
             }
         ]
     },
