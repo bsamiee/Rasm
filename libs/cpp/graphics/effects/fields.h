@@ -72,8 +72,8 @@ struct Effect_fields {
         return fields_answered<Most>(chain, effect_field_types, located(place), *this, first, size);
     }
 
-    [[gnu::always_inline]] auto scattered(const device uchar* const chain, const float2 center, const float2 scale, const uint first) const {
-        return Scatter_fields{static_cast<const device void*>(chain), effect_field_types, *this, located(center), metal::float2x3(float3(scale.x, 0.0F, 0.0F), float3(0.0F, scale.y, 0.0F)), first};
+    [[gnu::always_inline]] auto scattered(const device uchar* const chain, const float2 center, const metal::float2x2 axes, const uint first) const {
+        return Scatter_fields{static_cast<const device void*>(chain), effect_field_types, *this, located(center), metal::float2x3(float3(axes[0], 0.0F), float3(axes[1], 0.0F)), first};
     }
 };
 

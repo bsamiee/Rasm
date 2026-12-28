@@ -268,7 +268,11 @@ struct Effect_elements {
         return read.template rows<Most>(at, first, size);
     }
 
-    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const float2 scale) const { return read.scatter(first, center, scale); }
+    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const metal::float2x2 axes) const { return read.scatter(first, center, axes); }
+
+    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const float2 scale) const {
+        return scatter(first, center, metal::float2x2(float2(scale.x, 0.0F), float2(0.0F, scale.y)));
+    }
 };
 
 template <typename Read>
@@ -299,9 +303,9 @@ struct Followed_effect {
         }
     }
 
-    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const float2 scale) const {
+    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const metal::float2x2 axes) const {
         if constexpr (Varied) {
-            return fields.scattered(chain, center, scale, sizeof(effect_placement) + first);
+            return fields.scattered(chain, center, axes, sizeof(effect_placement) + first);
         } else {
             return Scatter_plain{};
         }
