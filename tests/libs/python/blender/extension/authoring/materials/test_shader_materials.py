@@ -33,8 +33,8 @@ from rasm.nodes.groups.functions import node_group
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.progress import run_steps
+from rasm.testing.listings import material_listing
 from rasm.testing.outcomes import settled
-from rasm.testing.shaders import material_listing
 from rasm.textures.materials.listing import Listing
 from rasm.textures.materials.maps import MaterialMaps, Window
 

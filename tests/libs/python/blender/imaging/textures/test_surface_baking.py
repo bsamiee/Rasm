@@ -11,8 +11,8 @@ import pytest
 
 from rasm.bindings.errors import NativeFailure
 from rasm.records.faults import Outcome, Reason
+from rasm.testing.listings import material_library
 from rasm.testing.outcomes import refused, settled
-from rasm.testing.shaders import material_library
 from rasm.textures.materials.designs import Design, Varying
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.maps import Window
@@ -100,6 +100,19 @@ def test_steps_of_an_object_meet_and_leave_its_gutters_as_one_window_does(librar
     assert whole.uv_map == "UVMap"
     for name in ("color", "height"):
         numpy.testing.assert_array_equal(window[name][6:-6], whole[name][606:794], err_msg=name)
+
+
+def test_an_edited_design_reads_as_a_fresh_one_over_the_texels_of_the_last(library: MaterialLibrary) -> None:
+    """Change one control between two readings of a tile, and find the earlier surface as it was."""
+    tile = Tile(256, width=0.3)
+    design = settled(Design.read(library, {"formed": [{"stage": "material_plaster"}]}))
+    raster = settled(design.program().bind(lambda program: program.raster(tile)))
+    before = settled(raster.maps("height"))["height"]
+    program = settled(design.edited({"formed[0].coats[0].struck": 2.0}).bind(Design.program))
+    assert raster.edited is not None
+    edited = settled(raster.edited(program))
+    numpy.testing.assert_array_equal(settled(edited.maps("height"))["height"], settled(settled(program.raster(tile)).maps("height"))["height"])
+    numpy.testing.assert_array_equal(settled(raster.maps("height"))["height"], before)
 
 
 def test_designs_share_an_image_they_both_show(library: MaterialLibrary, tmp_path: Path) -> None:

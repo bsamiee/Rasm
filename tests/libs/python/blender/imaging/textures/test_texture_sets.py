@@ -11,8 +11,8 @@ import pytest
 
 from rasm.rasters.analysis.texture import height_slope
 from rasm.records.progress import run_steps
+from rasm.testing.listings import material_listing
 from rasm.testing.outcomes import settled
-from rasm.testing.shaders import material_listing
 from rasm.textures.materials.channels import MapKind
 from rasm.textures.materials.listing import Listing
 from rasm.textures.materials.maps import MaterialMaps, Window

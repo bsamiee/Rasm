@@ -7,8 +7,8 @@ import numpy
 import pytest
 
 from rasm.records.faults import Outcome, Reason
+from rasm.testing.listings import material_listing
 from rasm.testing.outcomes import refused, settled
-from rasm.testing.shaders import material_listing
 from rasm.textures.materials.listing import Channel, Listing, Plane
 from rasm.textures.materials.maps import Window
 from rasm.textures.materials.programs import Atlas, Raster

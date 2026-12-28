@@ -11,8 +11,8 @@ from rasm.materials.baking.objects import ObjectBake
 from rasm.materials.baking.positions import UnwrappedObject
 from rasm.materials.baking.surfaces import BakeSettings, install_maps
 from rasm.records.progress import run_steps
+from rasm.testing.listings import material_listing
 from rasm.testing.outcomes import settled
-from rasm.testing.shaders import material_listing
 from rasm.textures.materials.listing import Listing
 from rasm.textures.materials.maps import MaterialFile, MaterialMaps
 

@@ -1,13 +1,16 @@
-"""Listings of native declarations written as C, for suites of what binds a native library."""
+"""Listings of native libraries: one a case writes as C, and that of the material shaders with the library built from them."""
 
 from collections.abc import Mapping
+from pathlib import Path
 import re
+import subprocess
 from typing import Final
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _DECLARATION: Final = re.compile(r"(?P<type>\w+)\s*(?P<pointer>\**)\s*(?P<name>\w+)(?:\[(?P<count>\d+)\])?")
 _SCALARS: Final = {"float": "float32", "double": "float64", "uint32_t": "uint32", "uint64_t": "uint64"}
+_ROOT = next(folder for folder in Path(__file__).resolve().parents if (folder / "nx.json").exists())
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -50,6 +53,20 @@ def listed(records: Mapping[str, str], functions: Mapping[str, str], cases: Mapp
     }
 
 
+def material_listing(target: Path, /) -> Path:
+    """Lists every material stage and property from its declarations, with no shader compiled."""
+    include = _ROOT / "libs/cpp"
+    enter = ("env", "-u", "LD_LIBRARY_PATH", "flakenv", "exec", "--dev-shell", "default", "--")
+    subprocess.run((*enter, include / "graphics/shading/listing/listing.sh", target, include, "graphics/materials", "graphics/shading"), check=True)
+    return target
+
+
+def material_library() -> tuple[Path, Path] | None:
+    """Finds the native library built last and the shaders beside it."""
+    built = max(_ROOT.glob(".artifacts/cmake/*/rasm-materials/*.metallib"), key=lambda path: path.stat().st_mtime, default=None)
+    return None if built is None else (built.with_name(f"lib{built.stem}.dylib"), built)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["listed"]
+__all__ = ["listed", "material_library", "material_listing"]

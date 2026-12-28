@@ -13,8 +13,8 @@ from rasm.blender_host.plugin import BlendFile
 from rasm.materials.designs.definitions import shared_definitions
 from rasm.materials.designs.nodes import ControlSocket, GroupNode, StageNode
 from rasm.materials.designs.trees import DesignTree
+from rasm.testing.listings import material_library, material_listing
 from rasm.testing.outcomes import settled
-from rasm.testing.shaders import material_library, material_listing
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Listing, Role, Stage
