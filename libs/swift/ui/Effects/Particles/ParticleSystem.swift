@@ -58,7 +58,7 @@ private struct ParticleState: Sendable {
 }
 
 private struct ParticleDesign: Sendable {
-    struct Step: RecordOverRows {
+    struct Step: @unsafe RecordOverRows {
         let design: ParticleDesign
         let moment: SimulationStep
 
@@ -79,7 +79,7 @@ private struct ParticleDesign: Sendable {
         }
     }
 
-    struct Drawing: RecordOverRows {
+    struct Drawing: @unsafe RecordOverRows {
         let design: ParticleDesign
         let sight: simulation_particle_sight
         let time: Double

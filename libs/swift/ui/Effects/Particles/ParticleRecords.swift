@@ -143,7 +143,7 @@ extension simulation_particle_shape_source: ShapedRecord {
     public static var kind: simulation_particle_origin { .shape }
 }
 extension simulation_particle_grid_source: ShapedRecord {
-    public static let plain = Self.coarseSand
+    public static let plain = Self.coarse_sand
     public static var kind: simulation_particle_origin { .grid }
 }
 extension simulation_particle_child_source: RowRecord { public static var kind: simulation_particle_origin { .child } }
