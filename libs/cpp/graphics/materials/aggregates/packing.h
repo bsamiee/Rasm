@@ -99,9 +99,7 @@ typedef struct material_exposure {
     float hold_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest departure of a particle from it");
     float loosening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Further buried share over which a particle is kept but loose");
 #ifdef __METAL_VERSION__
-    auto section(const Surface_location form, const float3 outward) const -> Surface_location { return {form.point - outward * cut, form.dx, form.dy}; }
-
-    auto section(const Surface_location form) const -> Surface_location { return section(form, form.normal()); }
+    auto section(const Surface_location form) const -> Surface_location { return form.moved(form.normal(), -cut); }
 #endif
 } material_exposure;
 
@@ -127,7 +125,7 @@ typedef struct material_packing {
     uint32_t seed MEANING("Draw of the stock");
 #ifdef __METAL_VERSION__
     template <bool Pores = false, typename Finish>
-    auto operator()(const Surface_location cast_face, const Particle_exposure wash, const Bedding bedding, const Finish finish) const;
+    auto operator()(const Surface_location cast_face, const Particle_exposure wash, const Finish finish) const;
 
     auto pores(const Surface_location at) const -> struct Aggregate_sample;
 
@@ -142,6 +140,9 @@ typedef struct material_particle_kind {
     float clarity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that passes through");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance over which passing light takes that color") USUAL(0.002F, 0.05F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of tone between particles") USUAL(0.05F, 0.5F);
+    float roughness_variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of roughness between particles, as one takes a polish its neighbor does not")
+        USUAL(0.0F, 0.6F);
+    float hardness_variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of hardness between particles") USUAL(0.0F, 0.15F);
     float clouding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share the figure takes as clouds");
     float veining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of a vein over the distance between veins");
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between clouds and between veins, 0 for a particle of one tone") USUAL(0.002F, 0.05F);
@@ -157,7 +158,6 @@ typedef struct material_aggregate_part {
     material_particle_kind kind;
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the particles in the coarsest grade, against those of the other parts");
     float fining PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Change of the logarithm of that share with each finer grade") USUAL(-1.0F, 1.0F);
-    uint32_t reserved[2];
 } material_aggregate_part;
 
 typedef struct material_aggregate {
@@ -169,9 +169,11 @@ typedef struct material_aggregate {
 
     auto operator()(const struct Particle_bed bed, const Particle_exposure exposure) const -> Surface_state;
 
-    auto surface(const struct Aggregate_sample found, const material_particle_kind stone) const -> struct Particle_mineral;
+    auto surface(const struct Aggregate_sample& found, const material_particle_kind& stone) const -> struct Particle_mineral;
 
-    auto mean(const Dual_vector<material_packing_grades, 2> share, const float4 weights) const -> struct Particle_mineral;
+    auto mean(const Dual_vector<material_packing_grades, 2>& share, const float4 weights) const -> struct Particle_mineral;
+
+    auto hardness(const float matrix) const -> float;
 
     auto weight(const uint index) const -> float4;
 
@@ -179,7 +181,7 @@ typedef struct material_aggregate {
 
     auto mineral(const uint element, const uint grade = 0U) const -> uint;
 
-    auto mineral(const struct Aggregate_sample found, const float4 weights) const -> uint;
+    auto mineral(const uint element, const uint grade, const float4 weights) const -> uint;
 #endif
 } material_aggregate;
 
@@ -253,14 +255,15 @@ struct Aggregate_sample {
     Dual<2> vacancy;
     Dual<2> relief;
     Surface_location stock;
+    float breadth = INFINITY;
     float3 origin = 0.0F;
-    metal::float3x3 bend;
     Dual_vector<material_packing_grades, 2> unresolved;
     Dual<2> fines;
     float loosened;
     uint grade;
     uint element;
     Dual<2> crown;
+    Dual<2> hollow MEANING("Depth of the socket or empty body below the matter around it");
     Dual<2> prominence;
 
     auto occupied_share() const -> Dual<2> { return mix(fines, 1.0F, share + vacancy); }
@@ -278,6 +281,7 @@ struct Particle_mineral {
     metal_surface_properties surface;
     Dual<2> relief;
     Dual<2> abrasion;
+    Dual<2> hardness MEANING("Mohs over 10, 0 where its substance states none");
 };
 
 struct Symmetric_variation {
@@ -709,7 +713,7 @@ inline auto Particle_window::through(const material_packing& stock, const State 
 // --- [EXPOSURE]
 
 template <bool Pores, typename Finish>
-inline auto material_packing::operator()(const Surface_location cast_face, const Particle_exposure wash, const Bedding bedding, const Finish finish) const {
+[[gnu::always_inline]] inline auto material_packing::operator()(const Surface_location cast_face, const Particle_exposure wash, const Finish finish) const {
     struct Hit {
         Particle_site site;
         float distance = INFINITY;
@@ -735,13 +739,12 @@ inline auto material_packing::operator()(const Surface_location cast_face, const
     const material_exposure exposure = wash.settings;
     const Dual<2> level = wash.level;
     const Dual<2> depth = wash.depth;
-    const float3 normal = bedding.normal;
-    const Surface_location at = exposure.section(cast_face, normal);
+    const Surface_location at = exposure.section(cast_face);
+    const float3 normal = at.normal();
     const float3 area = metal::cross(at.dx, at.dy);
-    const metal::float3x3 deformation = bedding.bend;
-    const Dual<2> pixel = at.footprint(deformation);
+    const Dual<2> pixel = at.footprint(metal::float3x3(0.0F));
     const Dual<2> half_pixel = 0.5F * pixel;
-    const auto location = [&](const Dual<2>& elevation) { return Surface_location{at.point + normal * elevation.value, at.dx + normal * elevation.slope.x, at.dy + normal * elevation.slope.y}; };
+    const auto location = [&](const Dual<2>& elevation) { return at.moved(normal, elevation); };
     const Surface_location cut = location(level);
     const Dual<2> opened = max(depth, 0.0F);
     const Dual<2> washed = !Pores && opened.value > coat() * grading.sieves[0].opening ? opened : Dual<2>();
@@ -821,20 +824,11 @@ inline auto material_packing::operator()(const Surface_location cast_face, const
 
     const auto placement = [&](const Particle_site site, const Particle_shape& form) {
         const float above = metal::dot(site.center, normal);
-        const float3 change = -normal * deformation;
-        const Dual<2> offset(above, -at.differential(normal), metal::float2x2(change.xy, change.yz));
+        const Dual<2> offset = with<&Dual<2>::value>(at.along(-normal), above);
         const Dual<2> plane = site.setback > 0.0F ? level + offset.mapped(site.setback, 1.0F) : level;
         return Placement{plane, (offset - plane).mapped(above, 1.0F), form.height};
     };
-    const auto bent = [&](const Dual<2>& elevation) {
-        const auto& change = elevation.curvature;
-        return deformation + metal::float3x3(normal * change[0][0], normal * change[0][1], normal * change[1][1]);
-    };
-    const auto on_face = [&](const Dual<3>& field, const Dual<2>& elevation) {
-        const Dual<2> face = along(field, location(elevation));
-        const float3 change = field.slope * bent(elevation);
-        return with<&Dual<2>::curvature>(face, face.curvature + metal::float2x2(change.xy, change.yz));
-    };
+    const auto on_face = [&](const Dual<3>& field, const Dual<2>& elevation) { return along(field, location(elevation)); };
     const auto crossing = [&](const Dual<3>& skin, const Dual<2>& plane, const float below, const Dual<2> inset) {
         const float rate = safe_div(-1.0F, metal::dot(skin.slope, normal));
         const float2 rise = (location(plane - below).differential(skin.slope) - inset.slope) * rate;
@@ -1043,15 +1037,16 @@ inline auto material_packing::operator()(const Surface_location cast_face, const
             .share = cover.share * bond.kept,
             .vacancy = vacancy,
             .relief = relief_at_face,
-            .stock = metal::transpose(form.frame) * Surface_location{normal * top.value - site.center, surface.dx, surface.dy},
+            .stock = metal::transpose(form.frame) * with<&Surface_location::point>(surface, normal * top.value - site.center),
+            .breadth = 2.0F * site.breadth,
             .origin = apart * form.frame,
-            .bend = metal::transpose(form.frame) * bent(elevation),
             .unresolved = fines,
             .fines = fraction,
             .loosened = bond.loose.value,
             .grade = site.grade,
             .element = site.depths.w,
             .crown = top,
+            .hollow = vacancy.value > 0.0F ? max(binder - bottom, 0.0F) : Dual<2>(),
             .prominence = crossing_faces ? [&] {
                 const auto rise = Particle_cover<Dual<2>>::over(max(outline, gap) + crack, span_at_face, visible, bond.loose, crack, fillets[site.grade], opened);
                 return (bond.kept * (mix(rise.climb, face - binder, rise.share) - rise.groove)).without_unresolved_variance();
@@ -1096,8 +1091,8 @@ inline auto material_packing::operator()(const Surface_location cast_face, const
     }
 }
 
-inline auto material_packing::pores(const Surface_location at) const -> Aggregate_sample {
-    return operator()<true>(at, {.settings = {.cut = grading.sieves[0].opening, .hold = 1.0F}}, {at.normal()}, nullptr);
+[[gnu::always_inline]] inline auto material_packing::pores(const Surface_location at) const -> Aggregate_sample {
+    return operator()<true>(at, {.settings = {.cut = grading.sieves[0].opening, .hold = 1.0F}}, nullptr);
 }
 
 // --- [MINERAL_COMPOSITION]
@@ -1114,10 +1109,10 @@ static inline auto granular_field(const material_fracture_walls walls, const Sur
 }
 
 inline auto Aggregate_sample::textured(const material_fracture_walls face) const -> Dual<2> {
-    return share.value > 0.0F && face.amplitude * face.reach > 0.0F ? granular_field(face, stock, bend, element, origin)(0) : Dual<2>();
+    return share.value > 0.0F && face.amplitude * face.reach > 0.0F ? granular_field(face, stock, metal::float3x3(0.0F), element, origin)(0) : Dual<2>();
 }
 
-static inline auto mixed(const material_particle_kind first, const material_particle_kind second, const float share) -> material_particle_kind {
+[[gnu::always_inline]] static inline auto mixed(const material_particle_kind& first, const material_particle_kind& second, const float share) -> material_particle_kind {
     const float clarity = metal::mix(first.clarity, second.clarity, share);
     const float through = safe_div(share * second.clarity, clarity);
     return {
@@ -1128,8 +1123,9 @@ static inline auto mixed(const material_particle_kind first, const material_part
     };
 }
 
-inline auto material_particle_kind::surface() const -> metal_surface_properties {
-    return with<&metal_surface_properties::transmission, &metal_surface_properties::transmission_depth>(body.surface(), float4(float3(clear), clarity), depth);
+[[gnu::always_inline]] inline auto material_particle_kind::surface() const -> metal_surface_properties {
+    return with<&metal_surface_properties::transmission, &metal_surface_properties::scattering, &metal_surface_properties::transmission_depth>(
+        body.surface(), float4(float3(clear), clarity), float4(0.0F), depth);
 }
 
 inline auto material_aggregate::weight(const uint index) const -> float4 { return parts[index].share * metal::exp(parts[index].fining * float4(0.0F, 1.0F, 2.0F, 3.0F)); }
@@ -1138,21 +1134,31 @@ inline auto material_aggregate::weight() const -> float4 {
     return fold(Steps<material_particle_kinds>(), float4(0.0F), [&](const uint index, const float4 sum) { return sum + weight(index); });
 }
 
-inline auto material_aggregate::mineral(const uint element, const uint grade) const -> uint { return mineral(Aggregate_sample{.grade = grade, .element = element}, weight()); }
-
-inline auto material_aggregate::mineral(const Aggregate_sample found, const float4 weights) const -> uint {
-    const float rank = unit_draws(found.element, packing.seed, 4U).x;
-    return weighted_index(Steps<material_particle_kinds>(), rank, weights[found.grade], [&](const uint index) { return weight(index)[found.grade]; });
+inline auto material_aggregate::hardness(const float matrix) const -> float {
+    const float4 held = safe_div(packing.grading.shares(), weight());
+    const float2 total = fold(Steps<material_particle_kinds>(), float2(0.0F), [&](const uint index, const float2 sum) {
+        const float firm = parts[index].kind.body.hardness;
+        return sum + metal::dot(weight(index), held) * float2(firm > 0.0F ? firm : matrix, 1.0F);
+    });
+    return total.y > 0.0F ? metal::mix(matrix, total.x / total.y, packing.volume) : matrix;
 }
 
-inline auto material_aggregate::surface(const Aggregate_sample found, const material_particle_kind stone) const -> Particle_mineral {
+inline auto material_aggregate::mineral(const uint element, const uint grade) const -> uint { return mineral(element, grade, weight()); }
+
+inline auto material_aggregate::mineral(const uint element, const uint grade, const float4 weights) const -> uint {
+    const float rank = unit_draws(element, packing.seed, 4U).x;
+    return weighted_index(Steps<material_particle_kinds>(), rank, weights[grade], [&](const uint index) { return weight(index)[grade]; });
+}
+
+[[gnu::always_inline]] inline auto material_aggregate::surface(const Aggregate_sample& found, const material_particle_kind& stone) const -> Particle_mineral {
     constexpr material_fracture_walls pattern{.amplitude = 1.0F, .reach = 1.0F, .hurst = 0.7F, .ductility = 0.6F};
     constexpr float2 plates(0.6F, 1.4F);
     const uint4 words = pcg(uint4(found.element, 5U, 6U, 7U));
     const float4 draw = unit_draws(words);
+    const float2 standard = normal_quantile(unit_draws(pcg(words)).xy);
     const auto figured = [&] {
         const float3 frequency = 1.0F / (stone.pitch * float3(metal::max(stone.stretch, 1.0F), 1.0F, 1.0F));
-        const auto field = granular_field(pattern, found.stock * frequency, Dual<3>::diagonal(frequency) * found.bend, words.y, found.origin * frequency);
+        const auto field = granular_field(pattern, found.stock * frequency, metal::float3x3(0.0F), words.y, found.origin * frequency);
         const float width = stone.veining * draw.y;
         const Dual<2> vein = width > 0.0F ? band_coverage(field(0), width * max(0.5F + field(2), 0.0F)) : Dual<2>();
         return max(saturate(2.0F * stone.clouding * draw.z + 2.0F * metal::sqrt(stone.clouding * (1.0F - stone.clouding)) * field(1)), vein);
@@ -1161,65 +1167,102 @@ inline auto material_aggregate::surface(const Aggregate_sample found, const mate
     const auto drawn = with<&material_particle_kind::body>(stone, share.value > 0.0F ? mixed<Mixing::intimate>(stone.body, stone.figure, share.value) : stone.body);
     const auto plain = drawn.surface();
     const auto made = recolored(plain, plain.base.rgb * lognormal(stone.variety, normal_quantile(draw.w)));
-    const auto face = with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness>(made, float(stone.nacre > 0.0F), stone.nacre * metal::mix(plates.x, plates.y, draw.y));
-    return {face, mix(stone.body.relief, stone.figure.relief, share), stone.abrasion};
+    const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness>(
+        made, metal::saturate(made.roughness * lognormal(stone.roughness_variety, standard.x)), float(stone.nacre > 0.0F), stone.nacre * metal::mix(plates.x, plates.y, draw.y));
+    const float firm = stone.body.hardness;
+    const Dual<2> hardness = min(mix(firm, stone.figure.hardness > 0.0F ? stone.figure.hardness : firm, share) * lognormal(stone.hardness_variety, standard.y), 1.0F);
+    return {face, mix(stone.body.relief, stone.figure.relief, share), stone.abrasion, firm > 0.0F ? hardness : Dual<2>()};
 }
 
-inline auto material_aggregate::mean(const Dual_vector<material_packing_grades, 2> share, const float4 weights) const -> Particle_mineral {
+[[gnu::always_inline]] inline auto material_aggregate::mean(const Dual_vector<material_packing_grades, 2>& share, const float4 weights) const -> Particle_mineral {
     struct Sum {
         material_particle_kind kind;
         Dual<2> relief;
         Dual<2> abrasion;
+        Dual<2> hardness;
+        float square;
         Dual<2> weight;
+        Dual<2> firm;
     };
 
-    const Sum total = fold(Steps<material_particle_kinds>(), Sum{}, [&](const uint index, const Sum held) {
+    const Sum total = fold(Steps<material_particle_kinds>(), Sum{}, [&](const uint index, const thread Sum& held) {
         const material_particle_kind stone = parts[index].kind;
         const Dual<2> part = dot(share, safe_div(weight(index), weights));
         const Dual<2> sum = held.weight + part;
         const float figured = stone.pitch > 0.0F ? stone.clouding : 0.0F;
         const auto plain = with<&material_particle_kind::body>(stone, mixed(stone.body, stone.figure, figured));
-        return Sum{mixed(held.kind, plain, safe_div(part.value, sum.value)), held.relief + part * plain.body.relief, held.abrasion + part * stone.abrasion, sum};
+        const Dual<2> stated = stone.body.hardness > 0.0F ? part : Dual<2>();
+        const float firm = stone.figure.hardness > 0.0F ? plain.body.hardness : stone.body.hardness;
+        return Sum{
+            mixed(held.kind, plain, safe_div(part.value, sum.value)),
+            held.relief + part * plain.body.relief,
+            held.abrasion + part * stone.abrasion,
+            held.hardness + stated * firm,
+            held.square + stated.value * firm * firm,
+            sum,
+            held.firm + stated
+        };
     });
-    return {total.kind.surface(), safe_div(total.relief, total.weight), safe_div(total.abrasion, total.weight)};
+    const Dual<2> hardness = safe_div(total.hardness, total.firm);
+    const float varied = metal::fdim(safe_div(total.square, total.firm.value), hardness.value * hardness.value);
+    return {total.kind.surface(), safe_div(total.relief, total.weight), safe_div(total.abrasion, total.weight), with<&Dual<2>::variance>(hardness, varied)};
 }
 
 // --- [AGGREGATE_SURFACE]
 
 template <typename Finish>
-inline auto material_aggregate::operator()(const Particle_bed bed, const Particle_exposure exposure, const Finish finish) const -> Surface_state {
-    const Surface_state binder = bed.state;
+[[gnu::always_inline]] inline auto material_aggregate::operator()(const Particle_bed bed, const Particle_exposure exposure, const Finish finish) const -> Surface_state {
+    const thread Surface_state& binder = bed.state;
     const Surface_location at = binder.stock;
     const float4 weights = weight();
     const material_packing poured = with<&material_packing::volume>(packing, metal::any(weights > 0.0F) ? packing.volume : 0.0F);
-    const auto finished = [&](const Surface_state& host, const Particle_mineral& stone, const Aggregate_sample& place, const Dual<2> share, const uint constituent) {
-        const Particle_finish work = finish(stone, place);
-        const Surface_state face = host.replaced(work.surface, share, constituent).with<&Surface_state::wear>(metal::max(host.wear, work.wear * share.value));
-        const uint element = host.element != 0U && place.element != 0U ? branch(host.element, place.element) : place.element;
-        const Surface_state shown = place.share.value > 0.0F && host.dominated_by(work.surface, share.value)
-                                        ? face.with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge>(place.stock, element, place.edge)
-                                        : face;
-        return with<&Particle_bed::state, &Particle_bed::grains>(bed, shown, (work.relief + stone.relief) * share);
+    const float body_hardness = poured.volume > 0.0F ? hardness(binder.body_hardness > 0.0F ? binder.body_hardness : binder.hardness.value) : binder.body_hardness;
+
+    struct Laid {
+        Surface_state state;
+        Dual<2> grains;
     };
-    const auto rendered = [&](const Aggregate_sample& found) {
-        const auto sanded = [&] { return finished(binder, mean(found.unresolved, weights), Aggregate_sample{.stock = at}, found.fines * (1.0F - exposure.hold), 1U); };
-        const Particle_bed filled = found.fines.value > 0.0F ? sanded() : with<&Particle_bed::grains>(bed, Dual<2>());
+
+    const auto finished = [&](const thread Surface_state& host, const thread Particle_mineral& stone, const thread Aggregate_sample& place, const Dual<2> share, const uint constituent) {
+        const Particle_finish work = finish(stone, place);
+        const bool named = place.share.value > 0.0F && host.dominated_by(work.surface, share.value);
+        const Dual<2> area = with<&Dual<2>::variance>(share, share.value * (1.0F - share.value));
+        const Surface_state face = host.replaced(work.surface, share, constituent)
+                                       .with<&Surface_state::wear, &Surface_state::hardness>(
+                                           metal::max(host.wear, work.wear * share.value), stone.hardness.value > 0.0F ? mix(host.hardness, stone.hardness, area) : host.hardness);
+        const uint element = host.element != 0U && place.element != 0U ? branch(host.element, place.element) : place.element;
+        const Surface_state shown = named ? face.with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent_edge, &Surface_state::constituent_breadth>(
+                                                place.stock, element, place.edge, place.edge, place.breadth)
+                                          : face;
+        return Laid{shown, (work.relief + stone.relief) * share};
+    };
+    const auto rendered = [&](const thread Aggregate_sample& found) {
+        const auto sanded = [&] {
+            const Laid laid = finished(binder, mean(found.unresolved, weights), Aggregate_sample{.stock = at}, found.fines * (1.0F - exposure.hold), 1U);
+            const float4 fine = found.unresolved.value();
+            const float breadth = safe_div(metal::dot(fine, float4(1.0F)), metal::dot(fine, safe_div(float4(1.0F), packing.grading.diameters())), INFINITY);
+            const Surface_state state = laid.state.constituent == 1U ? laid.state.with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth>(Dual<2>(), breadth) : laid.state;
+            return Laid{state, laid.grains};
+        };
+        const Laid filled = found.fines.value > 0.0F ? sanded() : Laid{binder, Dual<2>()};
         const auto stony = [&] {
-            const uint index = mineral(found, weights);
+            const uint index = mineral(found.element, found.grade, weights);
             const material_particle_kind stone = parts[index].kind;
             return finished(filled.state, surface(found, stone), found, found.share, 2U + index);
         };
-        const Particle_bed face = found.share.value > 0.0F ? stony() : with<&Particle_bed::grains>(filled, Dual<2>());
+        const auto bordered = [&] { return Laid{filled.state.with<&Surface_state::constituent_edge>(max(filled.state.constituent_edge, -found.edge)), Dual<2>()}; };
+        const Laid face = found.share.value > 0.0F ? stony() : found.edge.value < FLT_MAX ? bordered() : Laid{filled.state, Dual<2>()};
         const Dual<2> paste = bed.grains * (1.0F - found.fines) + filled.grains;
         const Dual<2> exposed = 1.0F - (found.share + found.vacancy);
         const Dual<2> pores = mix(binder.pores, exposure.hold, found.fines) * exposed + found.vacancy;
-        return face.state.with<&Surface_state::pores>(pores).raised(found.relief + paste * exposed + face.grains);
+        const Dual<2> pore_depth = found.vacancy.value > 0.0F ? safe_div(binder.pore_depth * (pores - found.vacancy) + found.hollow * found.vacancy, pores) : binder.pore_depth;
+        return face.state.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::body_hardness>(pores, pore_depth, body_hardness).raised(found.relief + paste * exposed + face.grains);
     };
-    return poured(at, exposure, bed.bedding, rendered);
+    return poured(at, exposure, rendered);
 }
 
-inline auto material_aggregate::operator()(const Particle_bed bed, const Particle_exposure exposure) const -> Surface_state {
-    return (*this)(bed, exposure, [](const Particle_mineral& stone, const Aggregate_sample&) { return Particle_finish{.surface = stone.surface}; });
+[[gnu::always_inline]] inline auto material_aggregate::operator()(const Particle_bed bed, const Particle_exposure exposure) const -> Surface_state {
+    return (*this)(bed, exposure, [](const thread Particle_mineral& stone, const thread Aggregate_sample&) { return Particle_finish{.surface = stone.surface}; });
 }
 
 #endif
