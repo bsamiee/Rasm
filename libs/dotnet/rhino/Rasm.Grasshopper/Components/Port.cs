@@ -216,11 +216,13 @@ public sealed record Port<T> : Port where T : notnull {
     private static BarControl Barred(BarItem row) => new(new Bar(row) { Style = BarStyle.Default.WithoutCategories() });
 
     private static Action<TShown> Answering<TShown>(TShown current, Func<TShown, TShown> accept, Action<TShown> show) where TShown : notnull {
-        Atom<TShown> shown = Atom(current);
+        Lock changing = new();
         return offered => {
-            TShown prior = shown.Value;
-            _ = Conversions.Present(!EqualityComparer<TShown>.Default.Equals(prior, offered), offered).Map(accept)
-                .Iter(accepted => show(shown.Swap(held => EqualityComparer<TShown>.Default.Equals(held, prior) ? accepted : held)));
+            lock (changing) {
+                TShown prior = current;
+                _ = Conversions.Present(!EqualityComparer<TShown>.Default.Equals(prior, offered), offered).Map(accept)
+                    .Iter(accepted => show(current = EqualityComparer<TShown>.Default.Equals(current, prior) ? accepted : current));
+            }
         };
     }
 
