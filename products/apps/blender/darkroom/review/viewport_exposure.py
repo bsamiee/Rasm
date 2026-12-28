@@ -46,7 +46,7 @@ from rasm.rasters.analysis.metering import Meter, neutral_levels
 from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.rasters.color.processors import luma, processor
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Rectangle
+from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, converted_value, Outcome, typed
 from rasm.records.fields import Identifier
 from rasm.render.capture.results import INTERMEDIATES
