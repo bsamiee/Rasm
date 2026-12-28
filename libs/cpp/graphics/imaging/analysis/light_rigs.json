@@ -11,7 +11,7 @@
     "imaging_studio_sky": {
         "none": { "level": 0, "horizon": 1, "temperature": 0, "gel": "neutral" },
         "even": { "base": "none", "level": 1 },
-        "overcast": { "base": "even", "source": "Mean of 276 overcast skies in Berlin, SKYSPECTRA, Zenodo 8147546, measured spectral radiance of 145 sky patches. The standard overcast sky of the CIE takes a third", "horizon": 0.45 }
+        "overcast": { "base": "even", "source": "Mean of 276 overcast skies in Berlin, SKYSPECTRA, Zenodo 8147546, measured spectral radiance of 145 sky patches. The gradation of the CIE general sky fitted to them stays within 1.2 percent. The standard overcast sky of the CIE takes a third", "horizon": 0.49 }
     },
     "imaging_studio_rig": {
         "three_point": {
