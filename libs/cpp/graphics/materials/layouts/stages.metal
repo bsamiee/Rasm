@@ -356,6 +356,26 @@ static inline auto outlines_listed(const material_units& laid,
     const Surface_location seen{float3(grid.tile.stated * middle, 0.0F), float3(0.0F), float3(0.0F)};
     const Unit_layout<Unit_distortion> layout{seen, seen, grid, laid, int2(0, 1), start, {}, wall, 0.0F, object, rows.instance};
     const float2 scale(metal::length(grid.tile.laid[0]), metal::length(grid.tile.laid[1]));
+    const auto listed = [&](const Unit_place& place, const Unit_frame frame_of, const uint own, const uint all, const auto corner) {
+        const float2 middle_of = start + grid.tile.laid * frame_of.middle;
+        const auto written = [&] {
+            const Unit_frame on_wall{middle_of, frame_of.half_extent * scale, safe_normalize(grid.tile.laid * frame_of.axis), frame_of.joint, frame_of.kind};
+            const auto placed = [&](const uint index) {
+                const float3 found = corner(index);
+                return float3(start + grid.tile.laid * found.xy, found.z);
+            };
+            rows.outlined(search,
+                {frame_of.joint, start, grid.tile.laid[0], grid.tile.laid[1], grid.tile.period, 2.0F * frame_of.half_extent, frame_of.axis, own, 0U, 0.0F},
+                laid.drawn(place, wall, object, rows.instance, grid, middle_of),
+                with<&Unit_place::projection>(place, row_at(laid.bond.kinds, place.kind).projection),
+                on_wall,
+                0U,
+                own,
+                all,
+                placed);
+        };
+        frame.holds(middle_of) ? written() : void();
+    };
     const auto visited = [&](const uint held, const auto& unit) __attribute__((always_inline)) {
         const Unit_frame framed = layout.fitted(unit);
         const material_unit_kind kind = row_at(laid.bond.kinds, unit.outline.row.kind);
@@ -367,26 +387,6 @@ static inline auto outlines_listed(const material_units& laid,
             },
             count,
             laid.joint);
-        const auto listed = [&](const Unit_place& place, const Unit_frame frame_of, const uint own, const uint all, const auto corner) {
-            const float2 middle_of = start + grid.tile.laid * frame_of.middle;
-            const auto written = [&] {
-                const Unit_frame on_wall{middle_of, frame_of.half_extent * scale, safe_normalize(grid.tile.laid * frame_of.axis), frame_of.joint, frame_of.kind};
-                const auto placed = [&](const uint index) {
-                    const float3 found = corner(index);
-                    return float3(start + grid.tile.laid * found.xy, found.z);
-                };
-                rows.outlined(search,
-                    {frame_of.joint, start, grid.tile.laid[0], grid.tile.laid[1], grid.tile.period, 2.0F * frame_of.half_extent, frame_of.axis, own, 0U, 0.0F},
-                    laid.drawn(place, wall, object, rows.instance, grid, middle_of),
-                    with<&Unit_place::projection>(place, row_at(laid.bond.kinds, place.kind).projection),
-                    on_wall,
-                    0U,
-                    own,
-                    all,
-                    placed);
-            };
-            frame.holds(middle_of) ? written() : void();
-        };
         const auto ringed = [&] {
             const float2 foot = unit.place(unit.outline.place(float4(unit.outline.row.foot)));
             const float farthest = metal::distance(foot, framed.middle) + metal::length(unit.half_box);
@@ -418,7 +418,12 @@ static inline auto outlines_listed(const material_units& laid,
         return held + 1U;
     };
     const float reach = fold(Steps<field_rows_limit>(laid.bond.sizes.count), 0.0F, [&](const uint index, const float held) { return metal::max(held, metal::length(laid.sides(index + 1U).xy)); });
-    layout.outlines(middle, metal::length(frame.cell) + reach, 0U, visited);
+    const auto fitted = [&](const uint held, const Unit_place& place, const Unit_frame frame_of, const Fitted_stone& stone, const material_vacancy vacancy) {
+        const auto edge = inset_corners([&](const uint index) { return stone.corner(index); }, stone.sides, laid.joint);
+        vacancy == material_vacancy_none ? listed(place, frame_of, stone.sides, stone.sides, edge) : void();
+        return held + 1U;
+    };
+    material_interlocking(laid.bond.tiling) ? layout.stones(layout.spanned(grid.tile.stated, 0.5F * frame.cell), 0U, fitted) : layout.outlines(middle, metal::length(frame.cell) + reach, 0U, visited);
 }
 
 static inline auto zones_listed(const material_units& laid,
@@ -542,7 +547,7 @@ static inline auto repeat_of(const material_units& laid) -> float2 {
     const float along = metal::abs(steps.along.x);
     const uint times = fold(Steps<most>(), 1U, [](const uint, const uint held) { return held + 1U; }, [&](const uint held) { return unlike(safe_div(up.x, along), held); });
     const float2 repeat = steps.along.y == 0.0F && laid.angle == 0.0F ? float2(along, metal::abs(up.y) * float(times)) : float2(0.0F);
-    return metal::select(float2(0.0F), repeat, repeat < float(most) * laid.pitch());
+    return material_interlocking(laid.bond.tiling) ? float2(0.0F) : metal::select(float2(0.0F), repeat, repeat < float(most) * laid.pitch());
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -576,7 +581,7 @@ MATERIAL_LOSS(material_lost_units);
         return metal::max3(held, box.z - box.x, box.w - box.y);
     };
     const float outlined = fold(Steps<field_rows_limit>(laid.bond.tiling.outlines.count), 0.0F, reached) + metal::max(laid.joint.x, laid.joint.y);
-    const float3 largest(laid.coursed() ? side : metal::max(side, outlined));
+    const float3 largest(material_interlocking(laid.bond.tiling) ? 2.0F * metal::max(laid.pitch().x, laid.pitch().y) : laid.coursed() ? side : metal::max(side, outlined));
     const auto smaller = [&](const uint index, const float2 held) {
         const material_tile_outline row = laid.bond.tiling.outlines.first[index];
         return row.inside != 0U ? metal::min(held, laid.sides(row.size).xy + laid.joint) : held;

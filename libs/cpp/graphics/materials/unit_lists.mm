@@ -90,7 +90,7 @@ struct Layout_record {
 
     auto divided() const -> bool {
         const auto units = got<material_units>(made.at(at));
-        return units.size.x > 0.0F && units.size.y > 0.0F && (units.bond.divisions.count > 0U || units.bond.tiling.outlines.count > 0U);
+        return units.size.x > 0.0F && units.size.y > 0.0F && (units.bond.divisions.count > 0U || units.bond.tiling.outlines.count > 0U || material_interlocking(units.bond.tiling));
     }
 };
 

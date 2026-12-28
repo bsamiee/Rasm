@@ -41,7 +41,7 @@ auto fit_bonds(Recorder& recorder, const Domain& domain, const Definition& defin
         };
         const auto coursed = [&] {
             const auto bond = got<material_bond>(record.at(part.at).subspan(offsetof(material_units, bond)));
-            return bond.tiling.outlines.count == 0U && bond.divisions.count > 0U;
+            return bond.tiling.outlines.count == 0U && !material_interlocking(bond.tiling) && bond.divisions.count > 0U;
         };
         return part.definition->name == "material_units" && coursed() && std::ranges::none_of(controls, varies);
     };

@@ -129,7 +129,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     template <typename Distort = struct Unit_distortion>
     auto laid(const Surface_state& held, const Distort distorted = {}) const -> Surface_state;
 
-    auto coursed() const -> bool { return bond.tiling.outlines.count == 0U && bond.divisions.count > 0U; }
+    auto coursed() const -> bool { return bond.tiling.outlines.count == 0U && !material_interlocking(bond.tiling) && bond.divisions.count > 0U; }
 
     MEANING("What a unit of that kind is worked to, by its own row or by what is stated for all") template <auto Own, auto All>
     auto worked(const uint kind) const {
@@ -145,7 +145,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
                + fold(Steps<field_rows_limit>(works.count), strayed(tolerance), [&](const uint index, const float held) { return metal::max(held, strayed(works.first[index].tolerance)); });
     }
 
-    auto divided() const -> bool { return metal::all(size > 0.0F) && (coursed() || bond.tiling.outlines.count > 0U); }
+    auto divided() const -> bool { return metal::all(size > 0.0F) && (coursed() || bond.tiling.outlines.count > 0U || material_interlocking(bond.tiling)); }
 
     auto gaps() const -> float2 { return fit.pitch.x > 0.0F ? float2(fit.joint) : coursed() ? float2(bond.between(1U, joint).width) : joint; }
 
@@ -378,6 +378,65 @@ MEANING("Whether a place counted from the middle of a unit turned about its heig
     const float turn, const float along, const float half_extent) -> bool {
     return along * metal::copysign(1.0F, turn) + half_extent * metal::cos(2.0F * turn) >= 0.0F;
 }
+
+// --- [INTERLOCKING STONE]
+
+struct Stone_joint {
+    metal::array<float2, 4> ends MEANING("Ends of the four arriving joints, from the right counterclockwise. Two meetings of three stones, or a pinning between all four");
+    bool pinned;
+
+    static auto cut(const Unit_module& grid, const material_bond& bond, const int2 place, const uint seed, const float2 gap) -> Stone_joint {
+        const int2 home = grid.tile.wrapped(place);
+        const float4 draw = unit_draws(home, seed);
+        const float4 spread = unit_draws(home, branch(seed, 1U));
+        const float2 loose = float2(bond.tiling.scatter) * float2(1.0F, 1.0F - bond.tiling.coursing);
+        const float2 middle = (float2(place) + loose * (draw.xy - 0.5F)) * grid.pitch;
+        const float2 room = loose * grid.pitch * 0.5F;
+        const float2 width = room * (1.0F + spread.xy);
+        const bool inserted = draw.z < bond.pinnings && metal::all(width > 2.0F * gap);
+        const float2 along = 0.5F * width * float2(1.0F, spread.z - 0.5F);
+        const float2 up = 0.5F * width * float2(spread.w - 0.5F, 1.0F);
+        const float sense = draw.w < 0.5F ? -1.0F : 1.0F;
+        const float2 split = 0.5F * width * float2(1.0F, sense);
+        const float2 right = inserted ? along : split;
+        const float2 top = inserted ? up : sense * split;
+        return {{{middle + right, middle + top, middle - right, middle - top}}, inserted};
+    }
+};
+
+struct Fitted_stone {
+    metal::array<float2, 8> points;
+    uint sides = 0U;
+
+    auto corner(const uint index) const -> float3 { return float3(points[index % sides], 0.0F); }
+
+    auto frame(const float2 gap, const uint kind) const -> Unit_frame {
+        const float4 box = fold(Steps<8U>(sides), float4(points[0], points[0]), [&](const uint index, const float4 held) {
+            return float4(metal::min(held.xy, points[index]), metal::max(held.zw, points[index]));
+        });
+        return {0.5F * (box.xy + box.zw), metal::max(0.5F * (box.zw - box.xy - gap), finest_relief), float2(1.0F, 0.0F), gap, kind};
+    }
+
+    [[gnu::noinline]] static auto cut(const Unit_module& grid, const material_bond& bond, const int2 cell, const uint seed, const float2 gap, const bool pinning) -> Fitted_stone {
+        const auto joint = [&](const int2 place) { return Stone_joint::cut(grid, bond, place, seed, gap); };
+        const auto packed = [&] {
+            const Stone_joint center = joint(cell);
+            return Fitted_stone{{{center.ends[0], center.ends[1], center.ends[2], center.ends[3]}}, center.pinned ? 4U : 0U};
+        };
+        const auto fitted = [&](const uint index, const Fitted_stone& held) {
+            const Stone_joint node = joint(cell + int2(int(index == 1U || index == 2U), int(index >= 2U)));
+            const float2 before = node.ends[(index + 1U) % 4U];
+            const float2 after = node.ends[index];
+            const uint last = held.sides + uint(metal::any(before != after));
+            Fitted_stone next = held;
+            next.points[held.sides] = before;
+            next.points[last] = after;
+            next.sides = last + 1U;
+            return next;
+        };
+        return pinning ? packed() : fold(Steps<4U>(), Fitted_stone{}, fitted);
+    }
+};
 
 template <typename Distort>
 struct Unit_layout {
@@ -801,6 +860,29 @@ public:
         return metal::any(most > 0.0F) ? moved() : place;
     }
 
+    template <typename State, typename Visit>
+    [[gnu::always_inline]] auto stones(const float2 reach, const State initial, const Visit visit) const -> State {
+        const float2 span = 0.5F * grid.pitch + reach;
+        const int2 first = int2(metal::floor((at.point.xy - span) / grid.pitch));
+        const uint2 across = uint2(int2(metal::floor((at.point.xy + span) / grid.pitch)) - first + 1);
+        const uint kinds = units.bond.pinnings > 0.0F ? 2U : 1U;
+        return fold(Steps<field_rows_limit>(across.x * across.y * kinds), initial, [&](const uint index, const State& held) __attribute__((always_inline)) {
+            const uint number = index / kinds;
+            const int2 cell = first + int2(int(number % across.x), int(number / across.x));
+            const uint piece = index % kinds;
+            const Fitted_stone stone = Fitted_stone::cut(grid, units.bond, cell, units.seed ^ object, units.joint, piece != 0U);
+            const auto laid = [&]() __attribute__((always_inline)) {
+                const uint entry = metal::min(piece + 1U, units.bond.kinds.count);
+                const material_unit_kind kind = row_at(units.bond.kinds, entry);
+                const Unit_place unit{.address = int3(grid.tile.wrapped(cell), int(piece)), .key = 0U, .kind = entry, .projection = kind.projection};
+                const Unit_frame frame = stone.frame(units.joint, kind.name);
+                const float2 outside = metal::abs(frame.middle - at.point.xy) - frame.half_extent;
+                return metal::all(outside <= reach + 0.5F * frame.joint) ? visit(held, unit, frame, stone, kind.vacancy) : held;
+            };
+            return stone.sides > 0U ? laid() : held;
+        });
+    }
+
     struct Outline_copy {
         Tile_outline outline;
         Pattern_copy copy;
@@ -959,7 +1041,15 @@ public:
                            : with<&Tiling::tiles>(before,
                                  occupied && laid.outline.row.ring > 0.0F ? rounds(held, laid, max(trim, inset(edge(), 1.0F))) : held.met(kind.vacancy, whole, [&] { return inset(edge(), -1.0F); }));
             };
-            return outlines(grid.tile.laid * at.point.xy, margin, Tiling{}, met);
+            const auto fitted_piece = [&](const Laid_units& before, const Unit_place& unit, const Unit_frame frame, const Fitted_stone& stone, const material_vacancy vacancy) __attribute__((always_inline)) {
+                const auto corner = [&](const uint index) { return stone.corner(index); };
+                const auto opened = [&] {
+                    const Dual<2> rim = Closed_outline::traced(Steps<8U>(stone.sides), corner, at.point.xy).distance(at);
+                    return rim - 0.5F * length(border_normal(at, rim) * units.joint);
+                };
+                return before.met(vacancy, [&]() __attribute__((always_inline)) { return contact(unit, frame, trim, stone.sides, corner); }, opened);
+            };
+            return material_interlocking(units.bond.tiling) ? Tiling{.tiles = stones(float2(margin), Laid_units{}, fitted_piece)} : outlines(grid.tile.laid * at.point.xy, margin, Tiling{}, met);
         });
     }
 
@@ -1036,7 +1126,7 @@ inline auto material_units::steps() const -> shading_pattern_steps {
         return grid_steps(repeats, angle);
     };
     const Tile_outline scale{{}, pitch()};
-    return coursed() ? lifted() : shading_pattern_steps{scale.place(float4(bond.tiling.along)), scale.place(float4(bond.tiling.up)), angle};
+    return coursed() ? lifted() : material_interlocking(bond.tiling) ? grid_steps(pitch(), angle) : shading_pattern_steps{scale.place(float4(bond.tiling.along)), scale.place(float4(bond.tiling.up)), angle};
 }
 
 inline auto material_units::fitted(const Pattern_period period) const -> material_bond_fit {
@@ -1446,7 +1536,7 @@ template <typename Distort>
             const float3 footprints = unit.laid.within.span() * 0.5F / float3(unit.laid.half_extent);
             const float seen = pair.first.distance < FLT_MAX ? frequency_clamp(metal::max3(footprints.x, footprints.y, footprints.z)) : 1.0F;
             const auto merged = [&] {
-                const float open = coursed() || arches.pair.first.distance < FLT_MAX ? unit.open : 1.0F - (1.0F - base.openness()) * (filled ? 1.0F - unit.open : 1.0F);
+                const float open = coursed() || material_interlocking(bond.tiling) || arches.pair.first.distance < FLT_MAX ? unit.open : 1.0F - (1.0F - base.openness()) * (filled ? 1.0F - unit.open : 1.0F);
                 const Dual<2> mean = -sqrt(unit.edge.slope_energy().without_unresolved_variance()) * metal::sin(metal::asin(1.0F - 2.0F * open) / 3.0F);
                 return mix(mean, unit.edge, seen) + unresolved_slopes(unit.edge, 1.0F, seen);
             };
