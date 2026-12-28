@@ -116,6 +116,7 @@
     "Solved.LeftOut": "Left out: {reason}",
     "Solved.Omitted": "{effect} is left out: {reason}",
     "Solved.NoRoom": "this Mac has too little free memory for it. Fewer cells need less",
+    "Solved.NoFire": "its embers need a fire that is solved. Turn on Solved, or take the embers out",
     "Solved.Level": "The water lies level. Turn on Solved for waves",
     "Picture.RenderChannels": "Render with channels",
     "Picture.ReturnToCamera": "Return to the render camera to inspect the picture in the viewport.",
