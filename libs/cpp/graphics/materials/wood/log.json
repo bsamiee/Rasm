@@ -23,7 +23,10 @@
         "padauk": { "base": "oak", "wood": "padauk", "stem": "tropical" },
         "pine": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 400 },
         "southern_pine": { "base": "pine", "wood": "southern_pine" },
-        "spruce": { "base": "pine", "wood": "spruce" },
+        "select_pine": { "base": "pine", "synonyms": ["clear pine", "joinery pine"], "stem": "select_conifer" },
+        "common_pine": { "base": "pine", "stem": "common_conifer" },
+        "knotty_pine": { "base": "pine", "stem": "knotty_conifer" },
+        "spruce": { "base": "pine", "wood": "spruce", "stem": "spruce" },
         "larch": { "base": "pine", "wood": "larch" },
         "cedar": { "base": "pine", "wood": "cedar" }
     },
@@ -635,6 +638,14 @@
             "sweep": 0.008,
             "sweep_span": 0.9
         },
+        "select_conifer": {
+            "source": "Grade 0 of EN 1611-1: at most two knots on the worst meter of a face, the largest 10% of its width and 10 mm, 24 mm on a board of 145. Fitted to a board cut 0.1 m from the pith, whose mean meter holds 0.7",
+            "base": "conifer",
+            "branches": { "limbs": [{ "name": "whorls", "count": 1, "size": 0.053, "spread": 1.2 }] }
+        },
+        "common_conifer": { "source": "Grade 1 of the same standard: at most four, the largest 34 mm on that board, whose mean meter holds 2", "base": "conifer", "branches": { "limbs": [{ "name": "whorls", "count": 3, "size": 0.061, "spread": 1.5 }] } },
+        "knotty_conifer": { "source": "Grade 2 of the same standard: at most six, the largest 49 mm on that board, whose mean meter holds 3.6", "base": "conifer", "branches": { "limbs": [{ "name": "whorls", "count": 5, "size": 0.071, "spread": 1.8, "shed": 0.3 }] } },
+        "spruce": { "source": "Pin knots of 5 to 6 mm between the whorls, which pine lacks. How many is an estimate", "base": "conifer", "branches": { "limbs": [{ "name": "whorls" }, { "name": "pins", "base": "pin", "spacing": 0.12, "stagger": 0.5, "count": 2, "spread": 0.6 }] } },
         "pole": { "years": "northern", "swells": { "amplitude": 0.005, "wavelength": 0.276, "hinge": 0.805, "persistence": 0.184, "roughness": 0.5, "octaves": 4 }, "radius": 0.17, "taper": 0.008, "eccentricity": 0.08, "sweep": 0.006, "sweep_span": 0.9 },
         "limby": {
             "base": "broadleaf",

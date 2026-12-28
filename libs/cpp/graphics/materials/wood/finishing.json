@@ -21,8 +21,8 @@
             "clean_angle": 0.12,
             "seed": 42
         },
-        "sanded": { "tools": ["sandpaper"], "seed": 32 },
-        "orbital_sanded": { "tools": ["random_orbit"], "seed": 33 },
+        "sanded": { "source": "Bare wood sanded to 180 to 320 shows 0.45 of the flash it has under a clear film, chatometry.com/supersurfacing, which is what this dust leaves of a cut fiber", "tools": ["sandpaper"], "dust": 0.015, "seed": 32 },
+        "orbital_sanded": { "base": "sanded", "tools": ["random_orbit"], "seed": 33 },
         "bandsawn": { "tools": [{ "cut": { "flank": 1.0, "feed": 0.0022, "nose": 0.0038, "runout": 8e-5, "proud": 0.0001, "interval": 14 }, "lay": { "direction": 1.53 }, "share": 1.0, "removal": 0.00034, "bridging": 0.2 }], "proud": 4e-5, "fuzz": 0.35, "seed": 34 },
         "circular_sawn": { "tools": [{ "cut": { "flank": 1.0, "feed": 0.0045, "nose": 0.0072, "runout": 0.0001, "proud": 0.00015, "interval": 9 }, "lay": { "sweep": 0.45 }, "share": 1.0, "removal": 0.0006, "bridging": 0.2 }], "proud": 5e-5, "fuzz": 0.35, "seed": 35 },
         "brushed": {

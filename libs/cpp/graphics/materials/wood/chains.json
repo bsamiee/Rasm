@@ -494,6 +494,43 @@
                 { "stage": "material_greying", "base": "silver" }
             ]
         },
+        "slatted_screen": {
+            "synonyms": ["louver screen", "slat wall", "batten screen"],
+            "width": 0.6,
+            "stages": [
+                { "stage": "material_units", "base": "slats" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "larch" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_greying", "base": "fresh" }
+            ]
+        },
+        "garden_trellis": {
+            "synonyms": ["lattice fence", "wooden lattice"],
+            "source": "Upright laths nailed over level ones, air between them",
+            "width": 1.0,
+            "stages": [
+                {
+                    "stage": "material_layer",
+                    "share": 1.0,
+                    "thickness": 0.008,
+                    "leveling": 1.0,
+                    "on": [
+                        { "stage": "material_units", "base": "laths", "angle": 0.0, "seed": 64 },
+                        { "stage": "material_sawing", "base": "plain" },
+                        { "stage": "material_log", "base": "larch" },
+                        { "stage": "material_tooling", "base": "bandsawn" }
+                    ],
+                    "with": [
+                        { "stage": "material_units", "base": "laths" },
+                        { "stage": "material_sawing", "base": "plain" },
+                        { "stage": "material_log", "base": "larch" },
+                        { "stage": "material_tooling", "base": "bandsawn" }
+                    ]
+                },
+                { "stage": "material_greying", "base": "silver" }
+            ]
+        },
         "larch_deck": { "synonyms": ["brown-oiled decking"], "width": 1.0, "stages": [{ "chain": "sawn_larch_cladding" }, { "stage": "material_greying", "base": "fresh" }, { "stage": "material_oiling", "base": "brown" }, { "stage": "material_pointing", "base": "cladding_dirt" }] },
         "ebonized_larch_cladding": {
             "synonyms": ["black-stained cladding"],

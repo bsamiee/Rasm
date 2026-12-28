@@ -34,8 +34,10 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_tooling {
     float clean_angle PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Dive it still cuts clean, wider behind a cap iron. At twice that splits are as deep as stated") USUAL(0.05F, 0.4F);
     float proud PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height the densest wood stands over the softest where damp or an edge raised it, until a tool levels it") USUAL(0.0F, 0.001F);
     float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way to a matte face without its flash that loose fibers take it, all of the way in a split") USUAL(0.0F, 0.4F);
+    float dust PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Share of the face under dust of its own wood, as a sander leaves it, which spreads the light that leaves the fibers until an oil or a film wets it")
+        USUAL(0.0F, 0.05F);
     uint32_t seed SEED("Draw of the marks");
-    uint32_t reserved;
 #ifdef __METAL_VERSION__
     auto worked(const Surface_state held) const -> struct Tooled_wood;
 #endif
@@ -156,7 +158,7 @@ struct Weathered_wood {
     const Surface_state cut = own.marks.left(held);
     const float whole = metal::min(1.0F - fuzz, 1.0F - own.split.share.value);
     const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::haze>(
-        cut.surface, mixed_roughness(cut.surface.roughness, 1.0F, 1.0F - whole), cut.surface.anisotropy * whole, float4(cut.surface.haze.rgb, cut.surface.haze.a * whole));
+        cut.surface, mixed_roughness(cut.surface.roughness, 1.0F, 1.0F - whole * (1.0F - dust)), cut.surface.anisotropy * whole, float4(cut.surface.haze.rgb, cut.surface.haze.a * whole));
     const Surface_state left = cut.with<&Surface_state::surface, &Surface_state::leveled>(face, held.leveled.field() - own.marks.crest);
     return own.split.share.value > 0.0F ? own.wood.split(own.split).in(left) : left;
 }
