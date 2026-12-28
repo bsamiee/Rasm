@@ -3,7 +3,7 @@
 from collections.abc import Hashable, Mapping
 from functools import cached_property, partialmethod
 from types import MappingProxyType
-from typing import Annotated, Final, Literal, TYPE_CHECKING, TypeIs
+from typing import Annotated, Final, final, Literal, TYPE_CHECKING, TypeIs
 
 import bpy
 import msgspec
@@ -35,6 +35,7 @@ else:
     type Input[T = Value] = Annotated[T, Expr]
 
 
+@final
 class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Value a graph computes: an output of one node over its inputs, read in arithmetic, by component, or in place of any value a node takes."""
 

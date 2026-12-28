@@ -4,10 +4,9 @@ from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
 from itertools import starmap
-from operator import contains
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final, Self
+from typing import Final, Self, TypeIs
 
 import bpy
 from expression import Error, Ok
@@ -92,7 +91,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         own, active = tuple(slot.material for slot in item.material_slots), item.active_material_index or 0
 
         def wanted(slot: int, material: bpy.types.Material, /) -> bool:
-            return slots is None or (contains(slots, slot) if isinstance(slots, Collection) else slots(material))
+            return slots is None or (slots(material) if _is_test(slots) else slot in slots)
 
         filled = own if any(own) else rendered_materials(context, item).default_value(())
         ranked = sorted(((slot, held) for slot, held in enumerate(filled) if held is not None), key=lambda row: (not wanted(*row), MaterialDesign.held(row[1]) is None, row[0] != active, row[0]))
@@ -323,6 +322,11 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _is_test(slots: Collection[int] | Callable[[bpy.types.Material], bool], /) -> TypeIs[Callable[[bpy.types.Material], bool]]:
+    """Whether slots are chosen by what they wear."""
+    return callable(slots)
 
 
 def _origin(material: bpy.types.Material, /) -> bpy.types.ID:

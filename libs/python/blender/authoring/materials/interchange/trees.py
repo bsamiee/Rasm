@@ -296,7 +296,7 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
     return LiveTree({name: held for name, held in read.items() if isinstance(held, Expr) or (name == "Thickness" and held not in {None, 0.0})}, nodes, taps)
 
 
-def carried(value: Plain, shape: type[bpy.types.NodeSocket], label: str = "", /) -> Expr:
+def carried(value: Value, shape: type[bpy.types.NodeSocket], label: str = "", /) -> Expr:
     """Holds a number, vector or color on a node of its own, which several others can read."""
     named = {"label": label} if label else {}
     if shape is bpy.types.NodeSocketVector:

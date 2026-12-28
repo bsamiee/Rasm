@@ -6,7 +6,7 @@ from contextlib import ExitStack
 from functools import cache, partial
 from itertools import chain
 from types import MappingProxyType
-from typing import Literal, TYPE_CHECKING
+from typing import Literal, TYPE_CHECKING, TypeIs
 
 import bpy
 from expression import Error, identity, Ok, Some
@@ -290,13 +290,10 @@ def _routed(
     /,
 ) -> Outcome[None]:
     """Puts what a pass samples in place of every surface, unshaded, until the scope closes."""
-    match item.source:
-        case str():
-            return Ok(None)
-        case Mapping() | None as held:
-            shared, stated = None, held
-        case field:
-            shared, stated = field_tree(scope, {RESULT: field}), None
+    source = item.source
+    if isinstance(source, str):
+        return Ok(None)
+    shared, stated = (None, source) if source is None or _is_by_material(source) else (field_tree(scope, {RESULT: source}), None)
 
     def found(material: bpy.types.Material | None, tree: bpy.types.ShaderNodeTree, /) -> Outcome[Signal | bpy.types.ShaderNodeTree]:
         if stated is not None:
@@ -330,6 +327,10 @@ def _rendered(
 
 
 # --- [SOURCES]
+
+
+def _is_by_material(source: Input[float | tuple[float, ...]] | Mapping[bpy.types.Material, Signal], /) -> TypeIs[Mapping[bpy.types.Material, Signal]]:
+    return isinstance(source, Mapping)
 
 
 def field_tree(scope: ExitStack, outputs: Mapping[str, Input], inputs: tuple[Socket, ...] = (), /) -> Outcome[bpy.types.ShaderNodeTree]:
