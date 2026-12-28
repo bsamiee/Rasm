@@ -25,12 +25,14 @@ CALCULATIONS: Final[Mapping[object, numpy.ufunc]] = MappingProxyType({
     "ARCTAN2": numpy.arctan2,
     "CEIL": numpy.ceil,
     "COSINE": numpy.cos,
+    "DARKEN": numpy.minimum,
     "DIVIDE": numpy.divide,
     "DOT_PRODUCT": numpy.vecdot,
     "EXPONENT": numpy.exp,
     "FLOOR": numpy.floor,
     "GREATER_THAN": numpy.greater,
     "LESS_THAN": numpy.less,
+    "LIGHTEN": numpy.maximum,
     "MAXIMUM": numpy.maximum,
     "MINIMUM": numpy.minimum,
     "MULTIPLY": numpy.multiply,
@@ -148,11 +150,11 @@ def shorter(expr: Expr, operands: Inputs, /, *, shader: bool) -> Input:
         case bpy.types.ShaderNodeMix, "MIX", (int() | float() as factor, int() | float() | tuple() as a, int() | float() | tuple() as b) if 0.0 <= factor <= 1.0:
             first, second = map(components, (a, b))
             return constant(first + factor * (second - first), shape)
-        case bpy.types.ShaderNodeMix, "MIX" | "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE", (factor, a, b) if uniform(factor) == 0.0 and spare(b, shader=shader):
+        case bpy.types.ShaderNodeMix, "MIX" | "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE" | "LIGHTEN" | "DARKEN", (factor, a, b) if uniform(factor) == 0.0 and spare(b, shader=shader):
             return a
         case bpy.types.ShaderNodeMix, "MIX", (factor, a, b) if uniform(factor) == 1.0 and spare(a, shader=shader):
             return b
-        case bpy.types.ShaderNodeMix, "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE" as blend, (factor, a, b) if uniform(factor) == 1.0:
+        case bpy.types.ShaderNodeMix, "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE" | "LIGHTEN" | "DARKEN" as blend, (factor, a, b) if uniform(factor) == 1.0:
             found = computed(blend, shape, a, b, shader=shader)
             return found if shader or found is a else None
         case bpy.types.ShaderNodeMix, "MULTIPLY" | "DIVIDE", (factor, a, b) if uniform(a) == 0.0 and spare(factor, shader=shader) and spare(b, shader=shader):

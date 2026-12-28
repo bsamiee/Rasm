@@ -285,17 +285,18 @@ def import_materialx(
     def titled(node: Node, /) -> str:
         return node.getAttribute(ValueElement.UI_NAME_ATTRIBUTE) or node.getName()
 
-    def selected(document: Document, /) -> Outcome[Node]:
+    def selected(document: Document, /) -> Outcome[tuple[Document, Node]]:
+        """Finds the material asked for, beside the document it is in, as a node of MaterialX keeps none alive."""
         materials = tuple(node for node in document.getMaterialNodes() if node.getCategory() == SURFACE_MATERIAL_NODE_STRING) or tuple(document.getMaterialNodes())
         match tuple(node for node in materials if material_path is None or material_path.lstrip("/") in {titled(node), node.getNamePath(), f"MaterialX/Materials/{node.getName()}"}):
             case (node,):
-                return Ok(node)
+                return Ok((document, node))
             case found:
                 return Error(Fault.of(Reason.OUTSIDE, path, tuple(map(titled, found or materials)), member=material_path or "one MaterialX material"))
 
-    def planned(node: Node, /) -> Outcome[tuple[str, MaterialPlan]]:
+    def planned(found: tuple[Document, Node], /) -> Outcome[tuple[str, MaterialPlan]]:
         scene = Scene(meters_per_unit=meters, white_luminance=white_luminance, receiver=worn, load=image_file)
-        return material_plan(node.getDocument(), node, scene).map(lambda plan: (titled(node), plan))
+        return material_plan(*found, scene).map(lambda plan: (titled(found[1]), plan))
 
     def installed(named: tuple[str, MaterialPlan], /) -> Outcome[ImportedMaterial]:
         name, plan = named

@@ -41,7 +41,7 @@ from rasm.nodes.groups.graphs import End, Graph, Link, Node
 from rasm.nodes.trees.chains import Chain
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import completed, Fault, keyed, Outcome, present, Reason, typed
+from rasm.records.faults import completed, Fault, keyed, named, Outcome, present, Reason, typed
 from rasm.records.iterables import reachable
 from rasm.records.transactions import commit, unwrap
 from rasm.textures.materials.designs import Design, Step
@@ -322,14 +322,15 @@ class DesignTree(StagedTree):
         return tuple(filter(None, dict.fromkeys((_CHAIN.nodes(self), *map(_CHAIN.run, joined)))))
 
     def add(self, stage: str, base: str = "", /, *, after: StageNode | GroupNode | None = None) -> StageNode:
-        """Adds a stage at the end of the shown surface or after another step, or a field beside the rest, with the fields its preset follows."""
+        """Adds a stage at the end of the shown surface or after another step, or a field beside the rest, with the fields its preset follows. A name nobody lists, or a listing that cannot be read, raises that fault with the tree as it was."""
+        listed = unwrap(self.listing().bind(lambda listing: named("listing", stage, listing.stages)))
         made = self.nodes.new(StageNode.bl_idname)
         if not isinstance(made, StageNode):
             raise TypeError(made)
         with writing():
             made.stage, made.base = stage, base
         made.refresh()
-        if made.role is not Role.FIELD:
+        if listed.role is not Role.FIELD:
             return self._inserted(made, after)
         beside, (x, y) = self.wiring.followed((made,)), made.location_absolute
         others = tuple(node.location_absolute for node in self.nodes if node not in beside)

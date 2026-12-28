@@ -93,7 +93,7 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
             target = self.end(tree) if after is None and before is None else port(before, output=False)
             source = port(after, output=True) if after is not None else next((out for out, entry, _ in rows if entry == target), None)
             if (target if after is None else source) is None:
-                return Error(Fault.of(Reason.ABSENT, after or before or tree, member="a socket that carries the value"))
+                return Error(Fault.of(Reason.ABSENT, after or before or tree, member="socket that carries the value"))
             led = frozenset(entry for out, entry, _ in rows if out == source and (self.follows(entry) if target is None else entry == target))
             if after is not None and target is not None and not led:
                 return Error(Fault.of(Reason.OUTSIDE, before, after, member="the value of the node before it"))
@@ -133,7 +133,7 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
     def _ends(self, node: bpy.types.Node, /) -> Outcome[tuple[bpy.types.NodeTree, bpy.types.NodeSocket, bpy.types.NodeSocket]]:
         """Tree of a node and the sockets a value enters and leaves it by."""
         tree = present(node, bpy.types.NodeTree, owning_id(node, bpy.types.NodeTree))
-        inlet, outlet = (present(node, f"an {side} that carries the value", self.socket(node, output=output)) for output, side in ((False, "input"), (True, "output")))
+        inlet, outlet = (present(node, f"{side} that carries the value", self.socket(node, output=output)) for output, side in ((False, "input"), (True, "output")))
         return combined(tree, inlet, outlet).outcome
 
     def _arranged(

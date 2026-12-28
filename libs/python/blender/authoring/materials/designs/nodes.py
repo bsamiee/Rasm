@@ -61,7 +61,7 @@ class MaterialDesignSource(bpy.types.PropertyGroup):
     item: Annotated[bpy.types.ID | None, bpy.props.PointerProperty(type=bpy.types.ID, update=lambda _row, _context: None)]
 
 
-class StagedTree(bpy.types.NodeTree):
+class StagedTree(Listed, bpy.types.NodeTree):
     """Node tree of stages, fields and shared designs."""
 
     reads: Annotated[PropertyCollection[MaterialDesignSource], bpy.props.CollectionProperty(type=MaterialDesignSource, options={"HIDDEN"})]
