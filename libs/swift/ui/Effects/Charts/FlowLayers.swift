@@ -104,9 +104,9 @@ extension FlowField {
         nonisolated(unsafe) let trails = unsafe trails
         let reading = Dictionary(uniqueKeysWithValues: factors + [(.vectors, .texture(vectors.texture))]).mapValues(Optional.some)
         return Pass.Plan(size: size, reading: reading, writing: writing, library: .bundle(EffectLibrary.bundle)) { request, storage, bytes, refusal in
-            unsafe knots.withUnsafeBufferPointer { knots in
+            knots.withUnsafeBufferPointer { knots in
                 let drawing = unsafe chart_flow_drawing(flow: flow, width: width, height: height, trails: trails, knots: knots.baseAddress, knot_count: knots.count)
-                return unsafe withUnsafePointer(to: drawing) { drawing in unsafe chart_flow_plan(drawing, request, storage, bytes, refusal) }
+                return withUnsafePointer(to: drawing) { drawing in unsafe chart_flow_plan(drawing, request, storage, bytes, refusal) }
             }
         }
     }

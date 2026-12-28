@@ -384,7 +384,7 @@ extension ColorStep: Codable {
             }
         var stated = encoder.container(keyedBy: CodingKeys.self)
         func keep<Record: ColorStepRecord & BitwiseCopyable>(_: Record.Type) throws(any Error) {
-            try stated.encode(body.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) }, forKey: .record)
+            try stated.encode(unsafe body.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) }, forKey: .record)
             try stated.encode(Data(body.bytes.dropFirst(RecordArena.aligned(MemoryLayout<Record>.size))), forKey: .tables)
         }
         try stated.encode(code.function, forKey: .function)

@@ -12,7 +12,7 @@ internal struct HeldRecord<Record: BitwiseCopyable>: Sendable {
     init(_ record: Record) { bytes = withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) } }
 
     var record: Record {
-        get { bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } }
+        get { unsafe bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } }
         set { self = Self(newValue) }
     }
 }
@@ -95,7 +95,7 @@ internal struct SkyTextures: Sendable {
 extension Clouds.Deck: @unsafe FieldFollower {
     public func formed(by levels: [shading_weather_level], deriving derived: effect_cloud_derived_flags = .all) -> Self {
         var deck = self
-        deck.form = unsafe levels.withUnsafeBufferPointer { levels in
+        unsafe deck.form = levels.withUnsafeBufferPointer { levels in
             unsafe levels.baseAddress.map { first in unsafe withUnsafePointer(to: form) { form in unsafe effect_cloud_formed(form, first, levels.count, derived) } } ?? form
         }
         return deck
@@ -146,6 +146,6 @@ extension Clouds {
         unsafe (stated.decks, stated.following) = (arena.list(records).map { first in unsafe UnsafePointer(first) }, arena.list(follows).map { first in unsafe UnsafePointer(first) })
         unsafe (stated.count, stated.frame, stated.interval) = (UInt32(clamping: decks.count), stated.frame &+ UInt32(truncatingIfNeeded: steps), Float(interval))
         unsafe (stated.lamps, stated.lamp_count) = (arena.list(lamps).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: lamps.count))
-        return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: stated.held, read) }
+        return withExtendedLifetime(arena) { unsafe withUnsafePointer(to: stated.held, read) }
     }
 }

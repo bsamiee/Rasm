@@ -146,14 +146,14 @@ struct ModelDrawing {
             reading: bodies.merging(reading.mapValues { texture in texture.map { texture in .texture(texture) } }) { bodies, _ in bodies },
             writing: writing.compactMapValues { texture in texture.map { texture in .texture(texture) } }, library: SurfacePicture.library
         ) { [record, rows, shown] request, storage, size, refusal in
-            unsafe shown.withUnsafeBufferPointer { shown in
-                unsafe batches.withUnsafeBufferPointer { batches in
-                    unsafe layers.withUnsafeBufferPointer { layers in
-                        unsafe colors.withUnsafeBufferPointer { colors in
+            shown.withUnsafeBufferPointer { shown in
+                batches.withUnsafeBufferPointer { batches in
+                    layers.withUnsafeBufferPointer { layers in
+                        colors.withUnsafeBufferPointer { colors in
                             let model = unsafe viewport_model(
                                 section: record, bodies: UInt32(rows), shown: shown.baseAddress, batches: batches.baseAddress, layers: layers.isEmpty ? nil : layers.baseAddress,
                                 colors: colors.baseAddress, shown_count: UInt32(shown.count), batch_count: UInt32(batches.count))
-                            return unsafe withUnsafePointer(to: model) { model in unsafe viewport_model_plan(model, request, storage, size, refusal) }
+                            return withUnsafePointer(to: model) { model in unsafe viewport_model_plan(model, request, storage, size, refusal) }
                         }
                     }
                 }

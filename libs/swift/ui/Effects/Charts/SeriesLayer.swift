@@ -102,10 +102,10 @@ extension ChartPage {
                 size: SIMD2(1, 1), writing: held.mapValues { buffer in .buffer(buffer) }, stream: stream, library: .bundle(EffectLibrary.bundle),
                 reaching: columns.flatMap { columns in columns.across.buffers + columns.up.buffers }
             ) { [geometry] request, storage, size, refusal in
-                unsafe series.withUnsafeBufferPointer { series in
-                    unsafe ribbons.withUnsafeBufferPointer { ribbons in
+                series.withUnsafeBufferPointer { series in
+                    ribbons.withUnsafeBufferPointer { ribbons in
                         let drawing = unsafe chart_series_drawing(frame: geometry, buckets: plan, count: UInt32(series.count), series: series.baseAddress, lines: ribbons.baseAddress)
-                        return unsafe withUnsafePointer(to: drawing) { drawing in unsafe chart_series_plan(drawing, request, storage, size, refusal) }
+                        return withUnsafePointer(to: drawing) { drawing in unsafe chart_series_plan(drawing, request, storage, size, refusal) }
                     }
                 }
             })

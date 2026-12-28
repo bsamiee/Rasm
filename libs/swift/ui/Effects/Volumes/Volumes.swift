@@ -34,7 +34,7 @@ public import ShadingLayout
             unsafe (record.place.origin, record.drift) = (origin.map { packed_float3($0) } ?? record.place.origin, packed_float3(SIMD3(record.drift.x, record.drift.y, record.drift.z) + travel))
             unsafe (record.turnover, record.flame.climb, record.flame.churn) = (record.turnover + turning * Float(time), record.flame.climb + travel.y, record.flame.churn + turning * Float(time))
             let place = unsafe MemoryLayout<field_picture_slot>.offset(of: \.slot) ?? 0
-            unsafe withUnsafeMutableBytes(of: &record) { bytes in
+            withUnsafeMutableBytes(of: &record) { bytes in
                 grids.enumerated().forEach { index, grid in unsafe bytes.storeBytes(of: UInt32(first + index + 1), toByteOffset: grid.offset + place, as: UInt32.self) }
             }
             return unsafe record
@@ -115,7 +115,7 @@ public import ShadingLayout
             unsafe (scene.lamps, scene.lamp_count) = (arena.list(lights).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: lights.count))
             unsafe (scene.masks, scene.mask_count) = (arena.list(windows).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: windows.count))
             unsafe (scene.shades, scene.shade_count) = (arena.list(views).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: views.count))
-            return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: scene.held) { scene in unsafe effect_volume_plan(scene, request, storage, bytes, refusal) } }
+            return withExtendedLifetime(arena) { unsafe withUnsafePointer(to: scene.held) { scene in unsafe effect_volume_plan(scene, request, storage, bytes, refusal) } }
         }
     }
 }

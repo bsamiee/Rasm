@@ -22,9 +22,9 @@ public struct LightReadings: Sendable {
     public func light(under lighting: imaging_lighting) -> imaging_light? {
         var light = imaging_light()
         let (rows, faces) = (ImageGPU.texels(of: table), facings.map(ImageGPU.texels))
-        unsafe rows.withUnsafeBytes { rows in
-            unsafe (faces ?? []).withUnsafeBytes { faces in
-                unsafe withUnsafePointer(to: lighting) { lighting in
+        rows.withUnsafeBytes { rows in
+            (faces ?? []).withUnsafeBytes { faces in
+                withUnsafePointer(to: lighting) { lighting in
                     let (rows, faces) = unsafe (rows.assumingMemoryBound(to: Float.self), faces.assumingMemoryBound(to: Float.self))
                     unsafe imaging_light_read(lighting, rows.baseAddress.unsafelyUnwrapped, faces.isEmpty ? nil : faces.baseAddress, &light)
                 }

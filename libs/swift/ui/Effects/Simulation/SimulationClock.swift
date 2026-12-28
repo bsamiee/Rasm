@@ -25,7 +25,7 @@ internal struct SimulationMemory: Sendable {
         case let pictures?:
             let counted: (UInt64) -> UInt32 = { tick in UInt32(clamping: pictures(clock.step(at: Double(tick))) ?? 0) }
             return Double(
-                unsafe withUnsafePointer(to: counted) { counted in
+                withUnsafePointer(to: counted) { counted in
                     unsafe scheduling_first_frame(
                         UInt64(target), UInt64(held), { counted, tick, _ in unsafe counted?.assumingMemoryBound(to: ((UInt64) -> UInt32).self).pointee(tick) ?? 0 },
                         UnsafeMutableRawPointer(mutating: counted))

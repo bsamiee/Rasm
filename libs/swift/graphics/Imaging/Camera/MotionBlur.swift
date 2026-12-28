@@ -69,7 +69,7 @@ extension imaging_motion_blur {
         record.poses = UInt32(clamping: poses.count)
         let reading = measures.merging([.scene: scene]) { _, light in light }.mapValues { texture in texture.map { Pass.Plan.Resource.texture($0) } }
         return Pass.Plan(reading: reading, writing: [.picture: .texture(picture)], library: .imaging) { [record] request, storage, size, refusal in
-            unsafe poses.withUnsafeBufferPointer { poses in
+            poses.withUnsafeBufferPointer { poses in
                 unsafe withUnsafePointer(to: imaging_motion_blur_scene(blur: record, poses: poses.baseAddress, origin: origin, whole: whole)) { scene in unsafe imaging_motion_blur_plan(scene, request, storage, size, refusal) }
             }
         }

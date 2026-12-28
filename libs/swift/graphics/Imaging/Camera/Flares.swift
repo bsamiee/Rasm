@@ -49,13 +49,13 @@ public struct ImageFlare: Equatable, Sendable {
             .coverage: coverage.map { .texture($0) }
         ]
         return Pass.Plan(reading: reading, writing: [.light: .texture(light)], library: .imaging) { request, storage, size, refusal in
-            unsafe lamps.withUnsafeBufferPointer { lamps in
-                unsafe elements.withUnsafeBufferPointer { elements in
+            lamps.withUnsafeBufferPointer { lamps in
+                elements.withUnsafeBufferPointer { elements in
                     let scene = unsafe imaging_flare_scene(
                         flare: flare, lamps: .init(first: lamps.baseAddress, count: UInt32(clamping: lamps.count), offset: 0),
                         elements: .init(first: elements.baseAddress, count: UInt32(clamping: elements.count), offset: 0), glass: glass, ghosts: ghosts, shafts: shafts, size: 1, threshold: threshold,
                         knee: knee, halvings: UInt32(clamping: halvings), origin: origin, whole: whole)
-                    return unsafe withUnsafePointer(to: scene) { scene in unsafe imaging_flare_plan(scene, request, storage, size, refusal) }
+                    return withUnsafePointer(to: scene) { scene in unsafe imaging_flare_plan(scene, request, storage, size, refusal) }
                 }
             }
         }

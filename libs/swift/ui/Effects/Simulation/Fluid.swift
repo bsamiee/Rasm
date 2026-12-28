@@ -21,7 +21,7 @@ public struct Shaped<Record: ShapedRecord & BitwiseCopyable>: Equatable, Sendabl
 
     public init(in region: CGRect, _ stated: Record = .plain, _ members: FieldMember<Record>...) { (record, self.region) = (AuthoredRecord(stated, members), region.standardized) }
 
-    internal var stated: Record { record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } }
+    internal var stated: Record { unsafe record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } }
 
     fileprivate func placed(over size: SIMD3<Float>) -> (type: UInt32, record: AuthoredRecord) {
         (
@@ -317,12 +317,12 @@ private struct FluidDesign: Sendable {
                 bodies: simulation_body_rows(first: arena.list(standing.rows).map { first in unsafe UnsafePointer(first) }, count: UInt32(standing.rows.count), offset: 0),
                 follows: simulation_fields(
                     fields: nodes.fields.first, field_count: nodes.fields.count, controls: arena.list(controls).map { first in unsafe UnsafePointer(first) }, control_count: controls.count))
-            return unsafe withExtendedLifetime(arena) {
-                unsafe withUnsafePointer(to: scene) { scene in
+            return withExtendedLifetime(arena) {
+                withUnsafePointer(to: scene) { scene in
                     let step = unsafe simulation_fluid_step(
                         scene: scene, domain: domain, cells: (UInt32(cells.x), UInt32(cells.y), UInt32(cells.z)), refinement: division.refinement, steps: division.steps, parts: division.parts,
                         cycles: division.cycles, even: division.isEven ? 1 : 0, air: former, reserved: 0, time: moment.time - moment.seconds, interval: moment.seconds)
-                    return unsafe withUnsafePointer(to: step) { step in unsafe read(step, nodes) }
+                    return withUnsafePointer(to: step) { step in unsafe read(step, nodes) }
                 }
             }
         }

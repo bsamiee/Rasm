@@ -91,7 +91,7 @@ public import ShadingLayout
                 process: process, plates: .init(first: arena.list(plates.map(\.record)), count: UInt32(clamping: plates.count), offset: 0), impression: UInt32(clamping: impression),
                 columns: UInt32(clamping: drawn?.width ?? 1), rows: UInt32(clamping: drawn?.height ?? 1), exposed_rows: UInt32(clamping: exposedRows), head: head ?? Print_head(),
                 setter: arena.list([setter].compactMap(\.self)), lamp: lamp, light: light, sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion)
-            return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: proof) { proof in unsafe imaging_print_plan(proof, request, storage, size, refusal) } }
+            return withExtendedLifetime(arena) { withUnsafePointer(to: proof) { proof in unsafe imaging_print_plan(proof, request, storage, size, refusal) } }
         }
     }
 
@@ -151,7 +151,7 @@ extension Imaging_scan {
             let scanned = unsafe Scanned_picture(
                 scan: self, keys: .init(first: arena.list(keys), count: UInt32(clamping: keys.count), offset: 0), copier: arena.list([copier].compactMap(\.self)),
                 copies: copier == nil ? 0 : UInt32(clamping: copies), columns: UInt32(clamping: sheet.width), rows: UInt32(clamping: sheet.height))
-            return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: scanned) { scanned in unsafe imaging_scan_plan(scanned, request, storage, size, refusal) } }
+            return withExtendedLifetime(arena) { withUnsafePointer(to: scanned) { scanned in unsafe imaging_scan_plan(scanned, request, storage, size, refusal) } }
         }
     }
 }

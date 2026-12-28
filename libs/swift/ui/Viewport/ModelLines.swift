@@ -353,8 +353,8 @@ final class ModelInk: Sendable {
             SurfaceRole(viewport_drawing_role.paths): .buffer(rows.paths), SurfaceRole(viewport_drawing_role.ribbons): .buffer(rows.ribbons), SurfaceRole(viewport_drawing_role.counts): rows.written
         ]
         return Pass.Plan(reading: seen, writing: written, library: SurfacePicture.library) { [settings, pens, levels] request, storage, size, refusal in
-            unsafe pens.withUnsafeBufferPointer { pens in
-                unsafe levels.withUnsafeBufferPointer { levels in
+            pens.withUnsafeBufferPointer { pens in
+                levels.withUnsafeBufferPointer { levels in
                     unsafe pens.baseAddress.map { pens in
                         unsafe withUnsafePointer(to: viewport_drawing(lines: settings, pens: pens, levels: levels.baseAddress)) { drawing in
                             unsafe viewport_drawing_plan(drawing, request, storage, size, refusal)

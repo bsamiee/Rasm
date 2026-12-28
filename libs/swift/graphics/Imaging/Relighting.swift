@@ -31,7 +31,7 @@ extension Relighting {
             .scene: .texture(scene), .depth: .texture(depth), .normals: normals.map { .texture($0) }, .albedo: albedo.map { .texture($0) }, .light: light.map { .texture($0) }
         ]
         return Pass.Plan(reading: reading, writing: [.picture: .texture(picture)], library: .imaging) { [record] request, storage, size, refusal in
-            unsafe lamps.withUnsafeBufferPointer { lamps in
+            lamps.withUnsafeBufferPointer { lamps in
                 unsafe withUnsafePointer(to: Relit_scene(relighting: record, present: present, lamps: lamps.baseAddress)) { scene in
                     unsafe imaging_relight_plan(scene, request, storage, size, refusal)
                 }

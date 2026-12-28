@@ -143,7 +143,7 @@ public struct SurfaceMesh: Sendable {
         try RenderingError.require(room < Int(UInt32.max), .capacity(room, limit: Int(UInt32.max)))
         let ends = lines.flatMap { line in [line.x, line.y] }
         var (sides, marks, counts) = ([UInt32](repeating: 0, count: corners.count), [UInt32](repeating: 0, count: room), viewport_edge_counts())
-        func found<Element>(_ column: [Element], _ body: (UnsafePointer<Element>?) -> Void) { unsafe column.withUnsafeBufferPointer { held in unsafe body(held.isEmpty ? nil : held.baseAddress) } }
+        func found<Element>(_ column: [Element], _ body: (UnsafePointer<Element>?) -> Void) { column.withUnsafeBufferPointer { held in unsafe body(held.isEmpty ? nil : held.baseAddress) } }
         let edges = unsafe [viewport_edge](unsafeUninitializedCapacity: room) { edges, count in
             unsafe found(places) { places in
                 unsafe found(corners) { corners in
@@ -156,7 +156,7 @@ public struct SurfaceMesh: Sendable {
                                         let mesh = unsafe viewport_mesh(
                                             positions: positions, triangles: corners, lines: ends, normals: normals, slots: slots, parts: parts, vertex_count: UInt32(vertices),
                                             triangle_count: UInt32(triangles), line_count: UInt32(lines.count), by_vertex: [])
-                                        counts = unsafe withUnsafePointer(to: mesh) { mesh in unsafe viewport_edges_write(mesh, edges, &sides, &marks) }
+                                        counts = withUnsafePointer(to: mesh) { mesh in unsafe viewport_edges_write(mesh, edges, &sides, &marks) }
                                     case (nil, _), (_, nil): ()
                                     }
                                 }

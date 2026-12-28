@@ -101,10 +101,10 @@ public import SwiftUI
                 let planned = { (finish: UnsafePointer<effect_layer_finish>?) in
                     let drawing = unsafe effect_layer_drawing(
                         layer: layers[0], finish: finish, margin: margin, pixel: rows.pixel, encoding: rows.encoding, reads: reads, across: edges.across, down: edges.down)
-                    return unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) }
+                    return withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) }
                 }
                 let held = unsafe finish?.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_layer_finish.self) }
-                return unsafe held.map { held in unsafe withUnsafePointer(to: held) { place in unsafe planned(place) } } ?? planned(nil)
+                return unsafe held.map { held in withUnsafePointer(to: held) { place in unsafe planned(place) } } ?? planned(nil)
             }
         }
     }

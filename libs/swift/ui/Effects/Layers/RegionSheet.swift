@@ -78,7 +78,7 @@ private struct RowList<Row: BitwiseCopyable & Sendable>: Sendable {
     func count(at index: Int) -> UInt32 { UInt32(starts[index + 1] - starts[index]) }
 
     @unsafe func withPlaces<Value>(_ body: ([UnsafePointer<Row>?]) -> Value) -> Value {
-        unsafe rows.withUnsafeBufferPointer { held in unsafe body(starts.map { start in unsafe held.baseAddress.map { first in unsafe first + start } }) }
+        rows.withUnsafeBufferPointer { held in unsafe body(starts.map { start in unsafe held.baseAddress.map { first in unsafe first + start } }) }
     }
 }
 
@@ -134,11 +134,11 @@ internal struct SheetRows: Sendable {
 
     @unsafe func withSheet<Value>(isCleared: Bool, _ body: (UnsafePointer<effect_layer_sheet>) -> Value) -> Value {
         unsafe withLayers { layers in
-            unsafe layers.withUnsafeBufferPointer { layers in
+            layers.withUnsafeBufferPointer { layers in
                 let placed = unsafe groups.indices.compactMap { index in unsafe layers.baseAddress.map { first in unsafe self.placed(at: index, drawing: first + index) } }
-                return unsafe placed.withUnsafeBufferPointer { placed in
+                return placed.withUnsafeBufferPointer { placed in
                     let sheet = unsafe effect_layer_sheet(groups: placed.baseAddress, group_count: placed.count, pixel: pixel, encoding: encoding, cleared: isCleared ? 1 : 0, reserved: 0)
-                    return unsafe withUnsafePointer(to: sheet, body)
+                    return withUnsafePointer(to: sheet, body)
                 }
             }
         }

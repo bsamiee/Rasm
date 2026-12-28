@@ -123,7 +123,7 @@ extension PNG {
 extension Data {
     fileprivate static func chunk(_ type: String, _ content: Data) -> Data {
         let body = Data(type.utf8) + content
-        let check = body.withUnsafeBytes { bytes in unsafe crc32(0, bytes.bindMemory(to: Bytef.self).baseAddress, uInt(body.count)) }
+        let check = unsafe body.withUnsafeBytes { bytes in unsafe crc32(0, bytes.bindMemory(to: Bytef.self).baseAddress, uInt(body.count)) }
         return UInt32(content.count).stored + body + UInt32(truncatingIfNeeded: check).stored
     }
 

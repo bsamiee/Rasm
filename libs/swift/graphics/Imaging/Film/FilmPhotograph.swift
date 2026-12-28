@@ -81,8 +81,8 @@ public import ShadingLayout
                 process: process, gauge: gauge, exposure: exposure, seconds: seconds, first: first, starting: starting, stop: arena.list([stop].compactMap(\.self)), burn: arena.list([burn].compactMap(\.self)),
                 before: before, origin: origin, straight: straight ? 1 : 0, width: frame.x, height: frame.y, finish: finish, camera: camera.record(in: arena), print: print.record(in: arena),
                 print_gauge: printGauge, taking: taking.record(in: arena), showing: showing.record(in: arena), leaks: arena.list(leaks), leak_count: leaks.count)
-            return unsafe withExtendedLifetime(arena) {
-                unsafe withUnsafePointer(to: photograph) { photograph in unsafe imaging_film_plan(photograph, request, storage, bytes, refusal) }
+            return withExtendedLifetime(arena) {
+                withUnsafePointer(to: photograph) { photograph in unsafe imaging_film_plan(photograph, request, storage, bytes, refusal) }
             }
         }
     }

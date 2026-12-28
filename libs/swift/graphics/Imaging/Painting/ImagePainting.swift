@@ -26,7 +26,7 @@ public import ShadingLayout
             let work = unsafe imaging_paint_work(
                 sheet: sheet, light: light, depth: depth, before: UInt32(clamping: medium), interval: interval, motion: field, media: arena.list(media), medium_count: UInt32(media.count),
                 steps: arena.list(steps), step_count: UInt32(steps.count))
-            return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: work) { work in unsafe imaging_paint_plan(work, request, storage, size, refusal) } }
+            return withExtendedLifetime(arena) { withUnsafePointer(to: work) { work in unsafe imaging_paint_plan(work, request, storage, size, refusal) } }
         }
     }
 }

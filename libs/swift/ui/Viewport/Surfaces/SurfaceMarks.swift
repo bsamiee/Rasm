@@ -93,11 +93,11 @@ extension SurfaceMarks {
             ? nil
             : Pass.Plan(reading: surface.reading([SurfaceRole(viewport_mark_role.tone): light]), writing: [SurfaceRole(viewport_mark_role.picture): .texture(ink)], library: SurfacePicture.library) {
                 [marks] request, storage, size, refusal in
-                unsafe drawn.withUnsafeBufferPointer { rows in
-                    unsafe sheets.withUnsafeBufferPointer { sheets in
+                drawn.withUnsafeBufferPointer { rows in
+                    sheets.withUnsafeBufferPointer { sheets in
                         let marking = unsafe viewport_marking(
                             marks: marks, rows: rows.baseAddress.unsafelyUnwrapped, sheets: sheets.baseAddress, scene: scene, visible: visible, sheet_count: UInt32(sheets.count), reserved: 0)
-                        return unsafe withUnsafePointer(to: marking) { marking in unsafe viewport_mark_plan(marking, request, storage, size, refusal) }
+                        return withUnsafePointer(to: marking) { marking in unsafe viewport_mark_plan(marking, request, storage, size, refusal) }
                     }
                 }
             }

@@ -175,7 +175,7 @@ extension SurfacePicture {
             SurfaceRole(viewport_tone_role.tint): tint
         ])
         let plan = Pass.Plan(reading: inputs, writing: [SurfaceRole(viewport_tone_role.picture): .texture(picture)], library: Self.library) { [table, colors] request, storage, size, refusal in
-            unsafe colors.withUnsafeBufferPointer { colors in
+            colors.withUnsafeBufferPointer { colors in
                 unsafe withUnsafePointer(to: viewport_toning(table: table, colors: colors.baseAddress)) { toning in unsafe viewport_tone_plan(toning, request, storage, size, refusal) }
             }
         }

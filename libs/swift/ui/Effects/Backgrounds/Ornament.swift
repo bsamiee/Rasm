@@ -22,7 +22,7 @@ internal import simd
 
         public func setting<Value: BitwiseCopyable>(_ member: KeyPath<field_ornament, Value>, to value: Value) -> Self { unsafe Self(Field(field.record.setting(member, to: value))) }
 
-        public var strap: shading_ornament_strap { field.record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: field_ornament.self).strap } }
+        public var strap: shading_ornament_strap { unsafe field.record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: field_ornament.self).strap } }
     }
 
     @MemberwiseInit(.public) public struct Pulse: Equatable, Sendable {
@@ -72,7 +72,7 @@ internal import simd
         }
         let rows = pattern.rows
         let laid = CGAffineTransform(scaleX: side, y: -side).concatenating(transform).concatenating(CGAffineTransform(translationX: origin.x * extent.width, y: origin.y * extent.height)).inverted()
-        let (near, repeats) = rows.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_ornament_rows.self) }.nearest(SIMD2(laid.tx, laid.ty))
+        let (near, repeats) = unsafe rows.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_ornament_rows.self) }.nearest(SIMD2(laid.tx, laid.ty))
         var strap = pattern.strap
         strap.phase += Float(frame.context.cycle(beadsPerSecond))
         let record = effect_background_ornament(

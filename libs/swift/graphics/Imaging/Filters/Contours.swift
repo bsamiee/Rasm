@@ -102,11 +102,11 @@ extension ImageContours {
                 let rows = unsafe lines.indices.map { index in
                     unsafe imaging_contour_stroke(line: lines[index], marks: counts[index], fields: places[index].map { start in unsafe bytes.baseAddress.unsafelyUnwrapped + start })
                 }
-                return unsafe rows.withUnsafeBufferPointer { rows in
-                    unsafe guides.withUnsafeBufferPointer { guides in
+                return rows.withUnsafeBufferPointer { rows in
+                    guides.withUnsafeBufferPointer { guides in
                         let contours = unsafe imaging_contours(
                             strokes: rows.baseAddress.unsafelyUnwrapped, stroke_count: rows.count, marks: guides.baseAddress.unsafelyUnwrapped, mark_count: guides.count, sheet: sheet)
-                        return unsafe withUnsafePointer(to: contours) { contours in unsafe imaging_contours_plan(contours, request, storage, size, refusal) }
+                        return withUnsafePointer(to: contours) { contours in unsafe imaging_contours_plan(contours, request, storage, size, refusal) }
                     }
                 }
             }

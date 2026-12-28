@@ -68,7 +68,7 @@ public import ShadingLayout
             way.map(\.held).withUnsafeBufferPointer { places in
                 var aurora = unsafe record(seen: view, at: time, encoding: encoding).held
                 unsafe aurora.way = places.baseAddress
-                return unsafe withUnsafePointer(to: aurora) { aurora in unsafe effect_aurora_plan(aurora, request, storage, bytes, refusal) }
+                return withUnsafePointer(to: aurora) { aurora in unsafe effect_aurora_plan(aurora, request, storage, bytes, refusal) }
             }
         }
     }

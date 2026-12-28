@@ -34,7 +34,7 @@ extension imaging_canvas {
             unsafe record.chain.withUnsafeBytes { chain in
                 let drawn = unsafe imaging_field_picture(
                     canvas: self, window: window, across: across, down: down, holds: texel, lane: lane, levels: levels, fields: chain.baseAddress.unsafelyUnwrapped)
-                return unsafe withUnsafePointer(to: drawn) { drawn in unsafe imaging_field_plan(drawn, request, storage, size, refusal) }
+                return withUnsafePointer(to: drawn) { drawn in unsafe imaging_field_plan(drawn, request, storage, size, refusal) }
             }
         }
     }

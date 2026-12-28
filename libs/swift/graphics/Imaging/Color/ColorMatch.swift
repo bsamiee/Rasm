@@ -37,8 +37,8 @@ public import Rendering
         let making = returningTables ? Set(tables.filter { _, table in table == nil }.compactMap(\.0)) : []
         let rows = regions.map { region in imaging_match_region(change: region.change, references: UInt32(region.references.count), anchors: UInt32(region.anchors.count)) }
         return Pass.Plan(reading: reading, writing: [.picture: .texture(picture)], making: making, library: .imaging) { [fit, anchors = regions.flatMap(\.anchors)] request, storage, size, refusal in
-            unsafe rows.withUnsafeBufferPointer { rows in
-                unsafe anchors.withUnsafeBufferPointer { anchors in
+            rows.withUnsafeBufferPointer { rows in
+                anchors.withUnsafeBufferPointer { anchors in
                     unsafe withUnsafePointer(to: imaging_match(fit: fit, regions: rows.baseAddress, region_count: rows.count, anchors: anchors.baseAddress, anchor_count: anchors.count)) { match in
                         unsafe imaging_match_plan(match, request, storage, size, refusal)
                     }

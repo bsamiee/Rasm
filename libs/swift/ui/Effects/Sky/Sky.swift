@@ -85,7 +85,7 @@ internal import simd
 
     public init(over place: effect_sky_place, at night: Night? = Night(), in scene: EffectScene = EffectScene()) {
         var turned = night ?? Night()
-        let stated = unsafe withUnsafePointer(to: place) { place in unsafe withUnsafeMutablePointer(to: &turned.form) { form in unsafe effect_sky_scene_read(place, night.map { _ in unsafe form }) } }
+        let stated = withUnsafePointer(to: place) { place in unsafe withUnsafeMutablePointer(to: &turned.form) { form in unsafe effect_sky_scene_read(place, night.map { _ in unsafe form }) } }
         let bodies = withUnsafeBytes(of: stated.bodies) { rows in unsafe rows.bindMemory(to: effect_sky_body.self).prefix(Int(stated.count)).map { Body($0) } }
         self.init(through: stated.air, bodies: bodies, night: night.map { _ in turned }, samples: Int(stated.samples), exposure: stated.exposure, in: scene)
     }
@@ -155,7 +155,7 @@ internal import simd
         let arena = RecordArena()
         let painted = unsafe zip(fogs, veils).map { fog, bound in unsafe fog.record(bound, in: arena) }
         unsafe (scene.fogs, scene.fog_count) = (arena.list(painted).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: painted.count))
-        return unsafe withExtendedLifetime(arena) {
+        return withExtendedLifetime(arena) {
             unsafe withUnsafePointer(to: stars.held) { stars in
                 unsafe scene.night = night.map { _ in unsafe stars }
                 switch (clouds, above) {
