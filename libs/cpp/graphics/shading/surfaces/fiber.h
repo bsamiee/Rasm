@@ -97,7 +97,8 @@ struct Fiber {
         const float3 forward = mean[1] * metal::exp(-0.5F * lobes.turning);
         const float3 extinction = 1.0F - forward;
         const auto passed = [&](const float3 way) { return metal::exp(-count(way) * extinction); };
-        return lobes.lit(around, passed, metal::saturate(safe_div(mean[0] - forward, extinction)));
+        const float3 albedo = metal::select(metal::saturate(safe_div(mean[0] - forward, extinction)), float3(1.0F), absorption == 0.0F);
+        return lobes.lit(around, passed, albedo);
     }
 
 private:
@@ -202,13 +203,15 @@ private:
             struct Look {
                 float3 radiance;
                 float3 through;
+                float3 incident;
             };
 
             const float nearer = metal::precise::tanh(0.5F * M_PI_F / logistic_width());
             const float front = 0.5F + 0.5F * nearer * nearer;
             const auto look = [&](const Look& sum, const Mirror_lobe& lobe, const float3 share) {
-                const float3 through = share * passed(lobe.axis);
-                return Look{sum.radiance + contribution(through, [&] { return around.arriving(lobe); }), sum.through + through};
+                const float3 through = passed(lobe.axis);
+                const float3 light = contribution(share, [&] { return around.arriving(lobe); });
+                return Look{sum.radiance + light * through, sum.through + share * through, sum.incident + light};
             };
             const auto side = [&](const float sign) { return Mirror_lobe::lambertian(sign * normal()); };
             const float3 ring = 0.5F * (shares * float4(float3(1.0F - front), 1.0F));
@@ -224,17 +227,18 @@ private:
             };
             const Look diffuse = metal::any(scattered > 0.0F) ? cone() : Look{};
             const float3 escape = 1.0F - albedo + albedo * diffuse.through;
-            const float3 returned = safe_div(scattered, escape);
-            const float spread = safe_div(variances[0], luminance(escape));
+            const float3 returned = scattered * safe_div(diffuse.radiance, escape, diffuse.incident);
+            const float spread = variances[0] / metal::max(luminance(escape), FLT_EPSILON);
             const auto response = [&](const Directions_run run) {
-                const float sine = metal::clamp(metal::dot(run.middle, frame[0]), -1.0F, 1.0F);
-                return passed(run.middle) * (evaluate(run) + returned * (along(sine, spread)[1] / math_tau));
+                const float3 through = passed(run.middle);
+                const float density = along(metal::dot(run.middle, frame[0]), spread)[1] / math_tau;
+                return through * evaluate(run) + scattered * density * safe_div(through, escape, float3(1.0F));
             };
             const float fineness = 1.0F / (3.0F * metal::min3(variances[1], turning, 1.0F / 24.0F));
             const float3 shone = around.gathered(Axial_response{frame[0], metal::sqrt(variances[1]), fineness, response, metamerism});
             const auto excited = [&](const Mirror_lobe lobe) { return passed(lobe.axis).b * around.received(lobe, cosine_response(float3(0.0F)), glow).glow; };
             const auto glowing = [&] { return 0.5F * (1.0F - shares[0]) * (excited(side(1.0F)) + excited(side(-1.0F))); };
-            return {direct.radiance + returned * diffuse.radiance + shone + (glow.yield > 0.0F ? glowing() : float3(0.0F)), float3(0.0F)};
+            return {direct.radiance + returned + shone + (glow.yield > 0.0F ? glowing() : float3(0.0F)), float3(0.0F)};
         }
 
     private:
@@ -245,7 +249,8 @@ private:
             return angle - math_tau * metal::rint(angle / math_tau);
         }
 
-        MEANING("Share of each lobe by the sine along the fiber, over light whose sine has that variance") auto along(const float sine, const float spread = 0.0F) const -> float4 {
+        MEANING("Share of each lobe by the sine along the fiber, over light whose sine has that variance") auto along(const float projection, const float spread = 0.0F) const -> float4 {
+            const float sine = metal::clamp(projection, -1.0F, 1.0F);
             const float4 variance = variances + spread;
             const float4 across = cosines * metal::sqrt((1.0F - sine) * (1.0F + sine)) / variance;
             return metal::exp(across - (sines * sine + 1.0F) / variance) * scaled_bessel(across) / (variance * -expm1(-2.0F / variance));
