@@ -89,8 +89,6 @@ public readonly record struct MaterialCost(
 
 [Description("Least and greatest value of each property that was asked for, over the covered texels of a domain")]
 public sealed class MaterialMeasure {
-    internal static Seq<MaterialProperty> Stored { get; } = material_texel.Stored.Map(static channel => channel.Property).Strict();
-
     private readonly material_measure _found;
 
     public Seq<MaterialProperty> Properties { get; }
@@ -237,7 +235,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
 
     // --- [FORMING]
 
-    private static Seq<MaterialProperty> Asked(Seq<MaterialProperty> properties) => properties.IsEmpty ? MaterialMeasure.Stored : properties.Distinct().Strict();
+    private static Seq<MaterialProperty> Asked(Seq<MaterialProperty> properties) => properties.IsEmpty ? material_texel.Properties : properties.Distinct().Strict();
 
     [Description("Finds which properties vary and between which values, so that nobody stores the rest. All stored ones where none is named")]
     public IO<MaterialMeasure> Measure(Seq<MaterialProperty> properties = default, Option<IProgress<double>> progress = default) => _session.InTurn(Measured(Asked(properties), progress));
@@ -346,7 +344,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
         Stream stream, Seq<MaterialProperty> properties = default, MaterialExr? format = null, Option<MapPlacement> placement = default, Option<Rectangle> window = default,
         Option<IProgress<double>> progress = default)
         => _session.InTurn(from measure in Measured(properties.IsEmpty
-                               ? MaterialMeasure.Stored + toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Derived).Map(static channel => channel.Property) : Asked(properties),
+                               ? material_texel.Properties + toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Derived).Map(static channel => channel.Property) : Asked(properties),
                                Part(progress, 0d, MeasureShare))
                            let stored = measure.Varying.IsEmpty ? measure.Properties.Take(1).Strict() : measure.Varying
                            let area = window.IfNone(Whole)

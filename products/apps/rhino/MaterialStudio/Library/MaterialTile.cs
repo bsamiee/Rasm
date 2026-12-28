@@ -26,7 +26,7 @@ namespace MaterialStudio.Library;
 internal sealed record MaterialTile(Key Key, string Name, string Source, object Content) {
     private const int LookPixels = 512;
 
-    internal static Seq<MaterialTile> Stock { get; } = MaterialListing.Current.Materials.Filter(static material => material.Role == Some(material_role.substance)).Map(Of).Strict();
+    internal static Seq<MaterialTile> Stock { get; } = MaterialListing.Current.Materials.Filter(static material => material.Role == Some(MaterialRole.Substance)).Map(Of).Strict();
 
     public Seq<string> Terms { get; init; }
     public Option<MaterialEntry> Entry { get; init; }

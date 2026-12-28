@@ -7,6 +7,7 @@ using Darkroom.Queue;
 using Rasm.Editing;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -105,7 +106,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
     [Fact]
     public async Task RenderingOneViewKeepsItWithoutStartingARunOrWritingToTheDeliveryFolder() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Png());
+        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Flat(ImageFormat.Png));
         QueuedRender entry = Assert.Single(await fixtures.TakeAsync(Studio.Prints(Studio.Shot("Draft") with { Size = new RenderSize.Fixed(new Size(96, 64)) })));
 
         (Guid sphere, RunReading run, Option<DocumentStamp> stamp) = await RhinoHost.RunAsync((
@@ -126,7 +127,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
     [Fact]
     public async Task AnUnattendedJobReopensItsOwnModelAndDeliversOnlyTheEnabledViewsWithTheirAssignedLooks() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Png());
+        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Flat(ImageFormat.Png));
         EffectChain bright = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(EffectSamples.Entry(new SceneExposure(1f)))).ThrowIfFail();
         Look.Stack look = new(Guid.NewGuid(), "Evening", RenderSettingsSource.Stored, bright);
         ViewList views = new([Studio.Shot("Roof") with { Look = Some(look.Id) }, Studio.Shot("Off") with { Active = false }, Studio.Shot("Court")],
@@ -154,7 +155,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
     [Fact]
     public async Task AStoppedSunStudyReopensAtTheFirstMissingMinuteWithoutReplacingItsFirstPrint() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Png());
+        (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Flat(ImageFormat.Png));
         QueuedRender draft = Assert.Single(await fixtures.TakeAsync(Studio.Prints(Studio.Shot("Noon") with { Size = new RenderSize.Fixed(new Size(64, 48)) })));
         RenderQueue queue = RenderQueue.In(folder);
         ConcurrentQueue<QueuedJob> saved = new();

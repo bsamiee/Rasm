@@ -220,8 +220,8 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     public static ContentDefinition<MaterialFinish> Definition { get; } = new(
         "Procedural", "A surface built and weathered at physical scale",
         new IconResource.Embedded(typeof(DesignMaterial).Assembly, "material.svg"),
-        new MaterialFinish(MaterialListing.Current.Materials.Find(static material => material.Role == Some(material_role.substance))
-            .ToFin(Fault.Of(ImagingReason.Missing, material_role.substance)).Bind(static material => material.Open()).ThrowIfFail())) {
+        new MaterialFinish(MaterialListing.Current.Materials.Find(static material => material.Role == Some(MaterialRole.Substance))
+            .ToFin(Fault.Of(ImagingReason.Missing, MaterialRole.Substance)).Bind(static material => material.Open()).ThrowIfFail())) {
         Context = Some<Func<MaterialFinish, MaterialFinish, MaterialFinish>>(static (held, finish) =>
             held.Reading.Previous.Exists(previous => ReferenceEquals(previous, finish.Design)) ? held
                 : held with { Reading = (Some(finish.Design), Sources(finish), None) }),

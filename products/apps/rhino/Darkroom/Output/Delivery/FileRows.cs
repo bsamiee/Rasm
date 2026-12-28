@@ -163,11 +163,10 @@ internal static class FileRows {
             PanelLayout.Line(Word("Files.Color"), new View.Text(Word(target switch {
                 OutputTarget.Dng => "Files.Color.Raw",
                 OutputTarget.GainMap => "Files.Color.GainMap",
-                OutputTarget.Heic or OutputTarget.Avif when target.HighRange => "Files.Color.Hdr",
+                OutputTarget.Flat when target.HighRange => "Files.Color.Hdr",
                 OutputTarget.Layered layered when layered.Depth.Levels.IsNone => "Files.Color.LinearLayers",
                 OutputTarget.Layered => "Files.Color.IntegerLayers",
-                OutputTarget.Png or OutputTarget.Tiff or OutputTarget.Exr or OutputTarget.Jpeg or OutputTarget.Heic or OutputTarget.Avif or OutputTarget.Bmp or OutputTarget.Targa
-                    => target.BitDepth.Levels.IsNone ? "Files.Color.Linear" : "Files.Color.Display",
+                OutputTarget.Flat or OutputTarget.Exr => target.BitDepth.Levels.IsNone ? "Files.Color.Linear" : "Files.Color.Display",
             })) { Role = TypeRole.Note }),
             .. PanelLayout.Settings(target, target.Settings, PanelInterface.KeyOf(target.Recipe), Wording.Catalog.Scoped("Files.Setting"), format,
                 Conversions.Present<Func<string, Func<OutputTarget, Fin<OutputTarget>>, IO<Unit>>>(!busy, Update)),

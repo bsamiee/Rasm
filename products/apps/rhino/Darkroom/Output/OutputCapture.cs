@@ -10,6 +10,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
@@ -39,7 +40,7 @@ internal sealed partial class NameField {
 internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Folder, Stem Stem, bool Overwrite) {
     public Seq<OutputTarget> Targets { get; init => field = Identified(value); } = Identified(Targets);
 
-    public static OutputCapture Default { get; } = new([new OutputTarget.Png()], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
+    public static OutputCapture Default { get; } = new([new OutputTarget.Flat(ImageFormat.Png)], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
     public Seq<NameField> Naming { get; init; } = [NameField.View];
     [Description("Writes the files of each view as it renders, with nobody there to deliver them")]
     public bool Delivers { get; init; }
@@ -130,7 +131,11 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
     ];
 
     private static Item<OutputTarget> Worded(OutputEdit edit, OutputTarget target)
-        => target is OutputTarget.GainMap { Container: var container } ? new(Item.Of(container).Name + nameof(OutputTarget.GainMap)) : Item.Of(target);
+        => target switch {
+            OutputTarget.Flat { Kind: var kind } => new(Item.Of(kind).Name),
+            OutputTarget.GainMap { Container: var container } => new(Item.Of(container).Name + nameof(OutputTarget.GainMap)),
+            OutputTarget.Exr or OutputTarget.Dng or OutputTarget.Layered => Item.Of(target),
+        };
 
     public static Seq<Command<OutputEdit>> Commands(RhinoDoc doc)
         => [

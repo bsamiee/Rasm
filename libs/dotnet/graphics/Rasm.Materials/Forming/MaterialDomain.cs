@@ -79,13 +79,13 @@ public sealed record MaterialSupply(SurfaceTexture Texture,
     public Option<UnitsNet.Length> Radius { get; init; }
 
     [Description("Finished for the surface as its maker leaves it, in place of measuring it: a scanned color lies on what the stages laid, and a height is the face itself. Object for the object alone, from which the first stage goes on: a height starts the relief, and its sky and convexity are joined with those of the relief")]
-    public material_supply_basis Basis { get; init; }
+    public MaterialSupplyBasis Basis { get; init; }
 
     public MaterialSupply(SurfaceTexture texture, MaterialProperty property) : this(texture, MaterialPlane.Every(property)) { }
 
     [Description("What was measured on an object, in a texture that holds its values")]
     public MaterialSupply(SurfaceTexture texture, MeasuredPlane plane) : this(texture, plane.Property)
-        => (Radius, Basis) = (Some(UnitsNet.Length.FromMeters(plane.Radius)), material_supply_basis.@object);
+        => (Radius, Basis) = (Some(UnitsNet.Length.FromMeters(plane.Radius)), MaterialSupplyBasis.Object);
 
     internal unsafe material_supply Parameters(MaterialLibrary library, PinnedMemory pins) {
         material_supply supply = new() {

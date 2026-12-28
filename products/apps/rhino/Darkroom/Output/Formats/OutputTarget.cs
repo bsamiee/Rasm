@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text.Json;
 using Darkroom.Grading;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -37,8 +38,6 @@ internal closed record OutputTarget {
                 select made).IfNone(Into);
     }
 
-    private static readonly Seq<Key> s_unlisted = [new Key.Named(nameof(Recipe)), new Key.Named(nameof(Omitted))];
-
     public Guid Recipe { get; init; }
     public HashSet<LayerKey> Omitted { get; init; }
 
@@ -51,13 +50,29 @@ internal closed record OutputTarget {
 
     // --- [FORMATS]
 
-    internal sealed record Png(bool Alpha = false) : OutputTarget, IDomains<Png> {
-        public static Seq<DomainRule<Png>> Domains { get; } = [DomainRule.Of(static (Png target) => target.Depth, static target => target.OfferedDepths)];
-        public OutputDepth Depth { get; init; } = OutputDepth.UInt8;
-    }
+    [Description("One picture in a file that holds nothing else. What the format leaves no choice of is not asked")]
+    internal sealed record Flat(ImageFormat Kind) : OutputTarget, IDomains<Flat> {
+        public static Seq<DomainRule<Flat>> Domains { get; } = [
+            DomainRule.Of(static (Flat target) => target.Depth, static target => target.OfferedDepths),
+            DomainRule.Of(static (Flat target) => target.Quality, static _ => ImageFormat.Qualities),
+            DomainRule.Of(static (Flat target) => target.Color, static _ => Seq(JpegColor.Ratio444, JpegColor.Ratio422, JpegColor.Ratio420, JpegColor.Luminance)),
+        ];
 
-    internal sealed record Tiff(OutputDepth Depth, bool Alpha = false) : OutputTarget, IDomains<Tiff> {
-        public static Seq<DomainRule<Tiff>> Domains { get; } = [DomainRule.Of(static (Tiff target) => target.Depth, static target => target.OfferedDepths)];
+        public OutputDepth Depth { get; init; } = Kind == ImageFormat.Avif ? OutputDepth.UInt10 : OutputDepth.UInt8;
+        public bool Alpha { get; init; }
+        public int Quality { get; init; } = Kind == ImageFormat.Avif ? 90 : 95;
+        public JpegColor Color { get; init; } = JpegColor.Ratio420;
+        public bool RunLength { get; init; }
+
+        internal Seq<string> Fixed
+            => [
+                nameof(Kind),
+                .. Conversions.Present(Kind.Depths.Count is 1, nameof(Depth)).ToSeq(),
+                .. Conversions.Present(!Kind.Holds.HasFlag(ImageFacts.Alpha), nameof(Alpha)).ToSeq(),
+                .. Conversions.Present(!Kind.Lossy, nameof(Quality)).ToSeq(),
+                .. Conversions.Present(Kind != ImageFormat.Jpeg, nameof(Color)).ToSeq(),
+                .. Conversions.Present(Kind != ImageFormat.Targa, nameof(RunLength)).ToSeq(),
+            ];
     }
 
     internal sealed record Exr(OutputDepth Depth, bool Alpha = false) : OutputTarget, IDomains<Exr> {
@@ -84,57 +99,29 @@ internal closed record OutputTarget {
         public LayeredMode Mode { get; init; } = LayeredMode.ByEffect;
     }
 
-    internal sealed record Jpeg(int Quality = 95) : OutputTarget, IDomains<Jpeg> {
-        public static Seq<DomainRule<Jpeg>> Domains { get; } = [DomainRule.Of(static (Jpeg target) => target.Quality, static _ => ImageFormat.Qualities)];
-    }
-
-    internal sealed record Heic(int Quality = 95) : OutputTarget, IDomains<Heic> {
-        public static Seq<DomainRule<Heic>> Domains { get; } = [
-            DomainRule.Of(static (Heic target) => target.Quality, static _ => ImageFormat.Qualities),
-            DomainRule.Of(static (Heic target) => target.Depth, static target => target.OfferedDepths),
-        ];
-
-        public OutputDepth Depth { get; init; } = OutputDepth.UInt8;
-    }
-
-    internal sealed record Avif(bool Alpha = false, int Quality = 90) : OutputTarget, IDomains<Avif> {
-        public static Seq<DomainRule<Avif>> Domains { get; } = [
-            DomainRule.Of(static (Avif target) => target.Quality, static _ => ImageFormat.Qualities),
-            DomainRule.Of(static (Avif target) => target.Depth, static target => target.OfferedDepths),
-        ];
-
-        public OutputDepth Depth { get; init; } = OutputDepth.UInt10;
-    }
-
     internal sealed record GainMap(ImageFormat Container, int Quality = 90) : OutputTarget, IDomains<GainMap> {
         public static Seq<DomainRule<GainMap>> Domains { get; } = [DomainRule.Of(static (GainMap target) => target.Quality, static _ => ImageFormat.Qualities)];
     }
 
-    internal sealed record Bmp(bool Alpha = false) : OutputTarget;
-    internal sealed record Targa(bool Alpha = false, bool RunLength = false) : OutputTarget;
-
     public static Seq<OutputTarget> Offered { get; } =
-        [new Png(), new Tiff(OutputDepth.UInt8), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8), new Jpeg(), new Heic(), new Avif(),
-            new GainMap(ImageFormat.Heic), new GainMap(ImageFormat.Jpeg), new Bmp(), new Targa()];
+        [new Flat(ImageFormat.Png), new Flat(ImageFormat.Tiff), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8),
+            new Flat(ImageFormat.Jpeg), new Flat(ImageFormat.Heic), new Flat(ImageFormat.Avif),
+            new GainMap(ImageFormat.Heic), new GainMap(ImageFormat.Jpeg), new Flat(ImageFormat.Bmp), new Flat(ImageFormat.Targa)];
 
     public OutputTarget Format()
         => Offered.Find(kind => (kind, this) switch {
+            (Flat first, Flat second) => first.Kind == second.Kind,
             (GainMap first, GainMap second) => first.Container == second.Container,
             _ => kind.GetType() == GetType(),
         }).IfNone(this);
 
     private ImageFormat FileFormat
         => this switch {
-            Png => ImageFormat.Png,
-            Tiff or Layered => ImageFormat.Tiff,
+            Flat { Kind: var kind } => kind,
+            Layered => ImageFormat.Tiff,
             Exr => ImageFormat.Exr,
             Dng => ImageFormat.Dng,
-            Jpeg => ImageFormat.Jpeg,
-            Heic => ImageFormat.Heic,
-            Avif => ImageFormat.Avif,
             GainMap { Container: var container } => container,
-            Bmp => ImageFormat.Bmp,
-            Targa => ImageFormat.Targa,
         };
 
     public Fin<FileExtension> Extension => FileExtension.From(FileFormat.Extension);
@@ -144,38 +131,35 @@ internal closed record OutputTarget {
             Layered => Wording.Write(culture, "Files.Format.Layered"),
             GainMap { Container: var container } => Wording.Write(culture,
                 container == ImageFormat.Heic ? "Files.Format.HeicGainMap" : "Files.Format.JpegGainMap"),
-            Targa => nameof(Targa),
-            Png or Tiff or Exr or Dng or Jpeg or Heic or Avif or Bmp => GetType().Name.ToUpperInvariant(),
+            Flat { Kind: var kind } when kind == ImageFormat.Targa => Item.Of(kind).Name,
+            Flat or Exr or Dng => Item.Of(FileFormat).Name.ToUpperInvariant(),
         };
 
     // --- [EDITS]
 
     [Description("What a person sets on this format. The panel, the commands and a macro read it here")]
     internal Seq<Property<OutputTarget>> Settings
-        => Property.Derived(this).Filter(setting => setting.Settable && !s_unlisted.Contains(setting.Key) && setting.Key != this switch {
-            Exr { HasLayers: false } => (Key)new Key.Named(nameof(Exr.Mattes)),
-            Exr { ExtraLayers: false } => new Key.Named(nameof(Exr.ExtraLayers)),
-            GainMap => new Key.Named(nameof(GainMap.Container)),
-            Png or Tiff or Exr or Dng or Layered or Jpeg or Heic or Avif or Bmp or Targa => new Key.Path([]),
-        });
+        => Property.Derived(this).Filter(setting => setting.Settable && !(this switch {
+            Flat flat => flat.Fixed,
+            Exr { HasLayers: false } => [nameof(Exr.Mattes)],
+            Exr { ExtraLayers: false } => [nameof(Exr.ExtraLayers)],
+            GainMap => [nameof(GainMap.Container)],
+            Exr or Dng or Layered => [],
+        } + Seq(nameof(Recipe), nameof(Omitted))).Exists(name => setting.Key == new Key.Named(name)));
 
     public Seq<OutputDepth> OfferedDepths
         => this switch {
-            Tiff => FileFormat.Depths.Filter(static depth => depth != OutputDepth.Bit).Strict(),
             Layered => PictureFile.Document.Depths,
             GainMap => [OutputDepth.UInt16],
-            Png or Exr or Dng or Jpeg or Heic or Avif or Bmp or Targa => FileFormat.Depths,
+            Flat or Exr or Dng => FileFormat.Depths.Filter(static depth => depth != OutputDepth.Bit).Strict(),
         };
 
     public OutputDepth BitDepth
         => this switch {
-            Png { Depth: var depth } => depth,
-            Tiff { Depth: var depth } => depth,
+            Flat { Depth: var depth } => depth,
             Exr { Depth: var depth } => depth,
             Layered { Depth: var depth } => depth,
-            Heic { Depth: var depth } => depth,
-            Avif { Depth: var depth } => depth,
-            Dng or Jpeg or GainMap or Bmp or Targa => OfferedDepths[0],
+            Dng or GainMap => OfferedDepths[0],
         };
 
     [Description("Another format with every setting both have, as far as the other one takes its value")]
@@ -184,7 +168,7 @@ internal closed record OutputTarget {
             : kind.Settings.Fold(kind, (made, setting) => setting.Open(new Carried(setting, this, made))) with { Recipe = Recipe };
 
     [Description("Whether the file holds light brighter than paper white, as a display of high range shows it")]
-    internal bool HighRange => this is GainMap || (this is Heic or Avif && BitDepth != OutputDepth.UInt8);
+    internal bool HighRange => this is GainMap || (this is Flat { Kind.Lossy: true } && BitDepth != OutputDepth.UInt8);
 
     internal bool UsesGrade => this is not Dng && (this is not Layered layered || layered.Mode != LayeredMode.MattesOnly);
 
@@ -208,7 +192,7 @@ internal closed record OutputTarget {
                         inverse: layered.Mode != LayeredMode.MattesOnly, position: layered.Position && layered.Mode != LayeredMode.MattesOnly)
                     .Filter(key => layered.Mode != LayeredMode.MattesOnly
                         || key is LayerKey.Matte or LayerKey.Channel { Source: RenderChannel.Standard { Channel: RenderWindow.StandardChannels.DistanceFromCamera } }),
-            Png or Tiff or Dng or Jpeg or Heic or Avif or GainMap or Bmp or Targa => Seq<LayerKey>(new LayerKey.Beauty()),
+            Flat or Dng or GainMap => Seq<LayerKey>(new LayerKey.Beauty()),
         };
 
     public Seq<LayerKey> IncludedLayers(EffectChain stack, Option<Seq<RenderChannel>> channels = default)
@@ -258,7 +242,7 @@ internal closed record OutputTarget {
                 LayerKey.Stage or LayerKey.Effect => color,
             }),
             Layered => color * (1 + layers.Count),
-            Png or Tiff or Exr or Dng or Jpeg or Heic or Avif or GainMap or Bmp or Targa => color,
+            Flat or Exr or Dng or GainMap => color,
         };
         return long.CreateSaturating(((Int128)extent.Width * extent.Height * bits + 7) / 8);
     }
@@ -283,7 +267,7 @@ internal closed record OutputTarget {
 
     internal static IO<PrintResolution> Resolution(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => IO.lift(() => PrintResolution.Of(settings)));
 
-    private bool Transparent => this is Layered or Png { Alpha: true } or Tiff { Alpha: true } or Exr { Alpha: true } or Avif { Alpha: true } or Bmp { Alpha: true } or Targa { Alpha: true };
+    private bool Transparent => this is Layered or Flat { Alpha: true } or Exr { Alpha: true };
 
     private IO<Unit> Write(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, FileMetadata metadata, Stream stream) {
         return this switch {
@@ -292,14 +276,10 @@ internal closed record OutputTarget {
             Dng => IO.lift(print.Camera.Imaging).Bind(camera => Picture(pixels => new PictureFile.Dng(pixels, metadata.Software.IfNone(nameof(DarkroomPlugIn)), None,
                 camera.Focus.Map(static focus => focus.FocalLength), camera.Focus.Map(static focus => focus.FNumber)))),
             GainMap map => Picture(pixels => new PictureFile.GainMap(pixels, map.Container) { Quality = map.Quality }),
-            Jpeg { Quality: var quality } => Picture(pixels => Stored(pixels) with { Quality = quality }),
-            Heic { Quality: var quality } => Picture(pixels => Stored(pixels) with { Quality = quality }),
-            Avif { Quality: var quality } => Picture(pixels => Stored(pixels) with { Quality = quality }),
-            Targa { RunLength: var packed } => Picture(pixels => Stored(pixels) with { RunLength = packed }),
-            Png or Tiff or Bmp => Picture(Stored),
+            Flat flat => Picture(pixels => new PictureFile.Raster(pixels, flat.Kind, flat.Depth) {
+                Alpha = flat.Alpha, Quality = flat.Quality, Color = flat.Color, RunLength = flat.RunLength,
+            }),
         };
-
-        PictureFile.Raster Stored(PixelStream pixels) => new(pixels, FileFormat, BitDepth) { Alpha = Transparent };
 
         IO<Unit> Picture(Func<PixelStream, PictureFile> file)
             => Rendered(print, stack, width).Bind(drawn => file(drawn.Pixels).Write(metadata with { Mastered = drawn.Graded }, stream));
@@ -323,10 +303,9 @@ internal closed record OutputTarget {
     private IO<(PixelStream Pixels, Option<DisplayDevice> Graded)> Rendered(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width) {
         EffectChain grade = UsesGrade ? stack : EffectChain.Empty;
         Option<DisplayDevice> display = this switch {
-            GainMap => Some(DisplayDevice.Rec2100PqHdr),
-            Heic or Avif when HighRange => Some(DisplayDevice.Rec2100PqHdr),
-            Heic or Targa => Some(DisplayDevice.Srgb),
-            Png or Tiff or Exr or Dng or Layered or Jpeg or Avif or Bmp => None,
+            GainMap or Flat when HighRange => Some(DisplayDevice.Rec2100PqHdr),
+            Flat { Kind: var kind } when kind == ImageFormat.Heic || kind == ImageFormat.Targa => Some(DisplayDevice.Srgb),
+            Flat or Exr or Dng or Layered or GainMap => None,
         };
         bool formed = BitDepth.Levels.IsSome;
         return Drawn(print, formed ? grade : grade.Through(EffectStage.SceneLight), width, BitDepth, graph =>

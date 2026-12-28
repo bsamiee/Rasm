@@ -43,7 +43,7 @@ public sealed record MaterialValues {
 
     // --- [STATEMENTS]
 
-    public Seq<MaterialProperty> Properties => material_texel.Stored.Map(static channel => channel.Property).Filter(Includes).Strict();
+    public Seq<MaterialProperty> Properties => material_texel.Properties.Filter(Includes).Strict();
 
     [Description("Whether a property is known to be the same everywhere, for a derived one through every source of it")]
     public bool Includes(MaterialProperty property) => property.Sources.ForAll(source => source.Floats.All(Lanes.Contains));

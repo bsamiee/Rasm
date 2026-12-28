@@ -33,7 +33,7 @@ public sealed record MaterialChannel(
 [Description("What a library can lay by itself: a body, a finish or a wear over one, or several layers laid as one. A caller states materials of their own in the same form")]
 public sealed record ListedMaterial([property: Description("Tells it from every other of its library. A file or an order can keep it")] string Name, string Title) {
     [Description("What it does in a design, none for a material of the caller")]
-    public Option<material_role> Role { get; init; }
+    public Option<MaterialRole> Role { get; init; }
 
     [Description("What it is one of, as Fired clay, none for several layers")]
     public Option<string> Kind { get; init; }
@@ -58,9 +58,9 @@ public sealed record ListedMaterial([property: Description("Tells it from every 
 
     [Description("Where a design takes it over the body it has, none for a body of its own")]
     public Option<StageList> List => Role.Bind(static role => role switch {
-        material_role.finish => Some(StageList.Formed),
-        material_role.wear => Some(StageList.Weathered),
-        material_role.part or material_role.substance or material_role.join or material_role.field => None,
+        MaterialRole.Finish => Some(StageList.Formed),
+        MaterialRole.Wear => Some(StageList.Weathered),
+        MaterialRole.Part or MaterialRole.Substance or MaterialRole.Join or MaterialRole.Field => None,
     });
 
     [Description("The material as a design to edit, save and form")]
@@ -74,7 +74,7 @@ public sealed record MaterialPreset<TRecord> where TRecord : unmanaged {
     public string Name { get; }
 
     public string Title => Stated.Title;
-    public string Family => Stated.Family;
+    public Option<string> Family => Stated.Family;
 
     [Description("Where its numbers come from")]
     public Option<string> Source => Stated.Source;
@@ -316,13 +316,13 @@ internal sealed record MaterialPlace(MaterialParameter Parameter, int Offset) {
 internal sealed record MaterialPreset {
     public string Name { get; init; } = "";
     public string Title { get; init; } = "";
-    public string Family { get; init; } = "";
+    public Option<string> Family { get; init; }
     public Option<string> Source { get; init; }
     public Seq<string> Synonyms { get; init; }
     public Option<PictureAppearance> Appearance { get; init; }
 
     [Description("What a chain does in a design, none for the preset of a record, which does what the record does")]
-    public Option<material_role> Role { get; init; }
+    public Option<MaterialRole> Role { get; init; }
 
     [Description("Lanes by place. A place left out is 0")]
     public ImmutableDictionary<string, ImmutableArray<double>> Values { get; init; } = [];
@@ -336,10 +336,10 @@ internal sealed record MaterialPreset {
 [Description("Stage, field or join, or a part they are made of")]
 internal sealed record MaterialRecord(string Name, string Title, int Size) {
     [Description("None for a part, which no design lays by itself")]
-    public Option<material_role> Role { get; init; }
+    public Option<MaterialRole> Role { get; init; }
 
     public string Meaning { get; init; } = "";
-    public string Family { get; init; } = "";
+    public Option<string> Family { get; init; }
     public Option<parameter_subject> Subject { get; init; }
     public Seq<string> Synonyms { get; init; }
 
@@ -370,8 +370,8 @@ internal sealed record MaterialLooks {
     public ImmutableDictionary<string, Look> Chains { get; init; } = [];
 
     [Description("Colors a finish or wear has of its own, none for one that shows the ground alone, as a clear glaze does")]
-    internal Option<PictureAppearance> Own(Option<material_role> role, PictureAppearance look)
-        => (Ground, role.Exists(static held => held is material_role.finish or material_role.wear)) switch {
+    internal Option<PictureAppearance> Own(Option<MaterialRole> role, PictureAppearance look)
+        => (Ground, role.Exists(static held => held is MaterialRole.Finish or MaterialRole.Wear)) switch {
             ([_, _, _], true) when Palette.Of(MaterialParameter.Color.From(toArray(Ground))).Colors[0].Oklab is var under
                 => Palette.Of(look.Palette.Colors.Filter(color => ShadingTypes.shading_oklab_difference(color.Oklab, under) >= Alike)
                     .Map(static color => (color.Color, (double)color.Share))).ToOption().Map(palette => look with { Palette = palette }),
@@ -403,6 +403,9 @@ public sealed record MaterialListing {
     }
 
     private MaterialLooks Looks { get; init; } = new();
+
+    [Description("Changes with anything the library states, so what was made from it can tell whether it is of this one")]
+    public string Digest { get; init; } = "";
 
     // --- [READING]
 
@@ -439,15 +442,15 @@ public sealed record MaterialListing {
 
     [Description("Every body, finish and wear, what forms a body first")]
     public Seq<ListedMaterial> Materials
-        => toSeq((Stages(static role => role is material_role.substance or material_role.finish or material_role.wear, static (_, stage) => Formed(stage))
+        => toSeq((Stages(static role => role is MaterialRole.Substance or MaterialRole.Finish or MaterialRole.Wear, static (_, stage) => Formed(stage))
                 + toSeq(Chains).Map(chain => Listed(chain.Value, chain.Key, chain.Value.Role, (None, chain.Value.Family), Formed(new JsonObject { ["chain"] = chain.Key }), Looks.Chains.GetValueOrDefault(chain.Key))))
-            .OrderBy(static material => material.Role != Some(material_role.substance))).Strict();
+            .OrderBy(static material => material.Role != Some(MaterialRole.Substance))).Strict();
 
     [Description("Every field that controls can follow, each a design that holds it alone, to be laid with the fields of another")]
     public Seq<ListedMaterial> Fields
-        => Stages(static role => role is material_role.field, static (preset, stage) => new JsonObject { ["formed"] = new JsonArray(), ["fields"] = new JsonObject { [preset.Name.Replace('_', ' ')] = stage } });
+        => Stages(static role => role is MaterialRole.Field, static (preset, stage) => new JsonObject { ["formed"] = new JsonArray(), ["fields"] = new JsonObject { [preset.Name.Replace('_', ' ')] = stage } });
 
-    private Seq<ListedMaterial> Stages(Func<material_role, bool> fits, Func<MaterialPreset, JsonObject, JsonObject> laid)
+    private Seq<ListedMaterial> Stages(Func<MaterialRole, bool> fits, Func<MaterialPreset, JsonObject, JsonObject> laid)
         => (from record in Records
             from role in record.Role.Filter(fits).ToSeq()
             from preset in record.Presets
@@ -456,7 +459,7 @@ public sealed record MaterialListing {
 
     private static JsonObject Formed(JsonObject stage) => new() { ["formed"] = new JsonArray(stage) };
 
-    private ListedMaterial Listed(MaterialPreset stated, string name, Option<material_role> role, (Option<string> Kind, string Family) held, JsonObject design, MaterialLooks.Look? look)
+    private ListedMaterial Listed(MaterialPreset stated, string name, Option<MaterialRole> role, (Option<string> Kind, Option<string> Family) held, JsonObject design, MaterialLooks.Look? look)
         => new(name, stated.Title) {
             Role = role, Kind = held.Kind, Family = held.Family, Source = stated.Source, Terms = stated.Synonyms, Design = design.ToJsonString(),
             Appearance = look is null ? stated.Appearance : Looks.Own(role, look.Appearance),
