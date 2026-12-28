@@ -461,6 +461,13 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
     output[index] = packed_float4(pigment_mix(float4(held.from).xyz, float4(held.to).xyz, held.amount), 1.0F);
 }
 
+[[kernel]] void rain_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* coats [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    constexpr float porosity = 0.3F;
+    constexpr float water = 1.333F;
+    const metal_surface_properties lacquered = with<&metal_surface_properties::coat>(dielectric_surface(float3(0.2F), 0.5F), float4(coats[index]));
+    output[index] = packed_float4(wetted(lacquered, porosity, 1.0F, water).coat);
+}
+
 [[kernel]] void film_probe(device packed_float4* output [[buffer(0)]], const device shading_film_input* films [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const device shading_film_input& film = films[index];
     const float solids = film.colorants[0].share + film.colorants[1].share;
