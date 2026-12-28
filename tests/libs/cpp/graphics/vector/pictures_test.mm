@@ -21,7 +21,7 @@
 #include <vector>
 
 #include "graphics/shading/color/blending.h"
-#include "graphics/vector/pictures/picture.h"
+#include "graphics/vector/picture.h"
 #include "metal/compute_harness.hpp"
 #include "testing/tolerance.hpp"
 

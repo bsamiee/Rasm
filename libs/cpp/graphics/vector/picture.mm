@@ -10,12 +10,12 @@
 #include <memory>
 #include <utility>
 
+#include "contours.h"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/vector/contours.h"
-#include "graphics/vector/pictures/interface_digest.h"
+#include "graphics/vector/interface_digest.h"
 
 #pragma clang assume_nonnull begin
 

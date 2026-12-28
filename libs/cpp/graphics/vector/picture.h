@@ -6,8 +6,8 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/vector/paints.h"
-#include "graphics/vector/paths.h"
+#include "paints.h"
+#include "paths.h"
 
 #ifdef __cplusplus
 extern "C" {
