@@ -127,7 +127,7 @@ private struct RegionStrand: Equatable, Sendable {
         let middle = CGPoint(x: region.midX, y: region.midY)
         let way = cyclesPerSecond < 0 ? -wave.drift : wave.drift
         let start = wave.drift * line.phase - wave.offset
-        let animate = { (keyPath: String, value: Any?, layer: CALayer) in
+        let animate = { [self] (keyPath: String, value: Any?, layer: CALayer) in
             let motion = CABasicAnimation(keyPath: keyPath)
             motion.byValue = value
             play(value == nil ? nil : motion, on: layer, at: drawing.frameRate, since: epoch)
