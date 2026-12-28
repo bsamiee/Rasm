@@ -27,7 +27,7 @@ public sealed class SqliteQueueTests(Fixtures fixtures) : LocalQueueTests {
         Maintenance maintenance = new(FinishedWork: NodaTime.Duration.Zero);
         Clock.Advance(TimeSpan.FromTicks(1));
         _ = await store.Run(maintenance.Run()).RunAsync(token);
-        Assert.Equal(new WriteOutcome<Guid>.Deduplicated(first.Value), await store.Run(enqueue).RunAsync(token));
+        Assert.Equal(new WriteOutcome<Guid>(first.Value, Deduplicated: true), await store.Run(enqueue).RunAsync(token));
         Clock.Advance(TimeSpan.FromTicks(1));
         _ = await store.Run(maintenance.Run()).RunAsync(token);
         Assert.Empty(await store.Run(Work.Inspect("pay", Number, Number)).RunAsync(token));
