@@ -17,6 +17,8 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Films {
+    private enum SeedUse : uint { Wear = 3, Marks, Gate, Flicker, Grain }
+
     // --- [RECORDS]
 
     internal static Fin<Work> Table(ProceduralField.FilmTable table) {
@@ -62,18 +64,18 @@ internal static class Films {
 
     internal static Parameters Damaged(PositionalOperation.PictureDamage damage)
         => Marked(new Picture_damage {
-            damage = Damage(damage.Wear, damage.Frame, damage.Extent, damage.Origin, film_stage_code.print), stock = damage.Stock.Code(),
-        }, damage.Wear, damage.Frame, film_stage_code.print);
+            damage = Damage(damage.Wear, damage.Frame, damage.Extent, damage.Origin, film_stage_code.print, damage.Seed), stock = damage.Stock.Code(),
+        }, damage.Wear, film_stage_code.print, damage.Seed);
 
     private static Film_format Format(FilmFrame frame, PixelExtent extent, film_stage_code stage) => new() { pixel = (float)(frame.Width / extent.Width).Micrometers, stage = stage };
 
     private static Vector2 Size(FilmFrame frame, PixelExtent extent) => new Vector2(1f, (float)extent.Height / extent.Width) * (float)frame.Width.Micrometers;
 
-    private static Film_damage Damage(FilmWear wear, FilmFrame frame, PixelExtent extent, Point origin, film_stage_code stage)
-        => wear.Parameters(Format(frame, extent, stage), origin.Parameters(), Size(frame, extent), (float)frame.Pitch.Micrometers, (uint)frame.Index, HashSeed.Of<FilmWear>(frame.Seed).Parameters(),
+    private static Film_damage Damage(FilmWear wear, FilmFrame frame, PixelExtent extent, Point origin, film_stage_code stage, HashSeed seed)
+        => wear.Parameters(Format(frame, extent, stage), origin.Parameters(), Size(frame, extent), (float)frame.Pitch.Micrometers, (uint)frame.Index, seed.Use((uint)SeedUse.Wear).Parameters(),
             (uint)wear.Marks.Count);
 
-    private static Parameters Marked<T>(T record, FilmWear wear, FilmFrame frame, film_stage_code stage) where T : unmanaged
+    private static Parameters Marked<T>(T record, FilmWear wear, film_stage_code stage, HashSeed seed) where T : unmanaged
         => Parameters.Of(record, payload: MemoryMarshal.AsBytes([.. wear.Marks.Map((marks, at) => {
             (film_place_code place, Vector2 position, uint single) = marks.Place switch {
                 FilmPlace.Strip => (film_place_code.strip, Vector2.Zero, 0u),
@@ -81,7 +83,7 @@ internal static class Films {
                 FilmPlace.Single held => (film_place_code.frame, new Vector2((float)held.Across.Micrometers, (float)held.Along.Micrometers), (uint)held.Frame),
             };
             return (marks with { Density = marks.Density * wear.Amount }).Parameters(place, position, single,
-                HashSeed.Of<FilmMarks>(marks.Seed ^ frame.Seed, (uint)(wear.Marks.Count * (int)stage + at)).Parameters());
+                (seed with { Seed = marks.Seed ^ seed.Seed }).Use((uint)SeedUse.Marks, (uint)(wear.Marks.Count * (int)stage + at)).Parameters());
         })]));
 
     // --- [PHOTOGRAPHS]
@@ -89,7 +91,7 @@ internal static class Films {
     internal static IO<Unit> Gated(Target target, ImageFilter.FilmGate shown)
         => target.Scope.Dispatch(shown.Gate.Parameters(Format(shown.Frame, shown.Extent, film_stage_code.print), shown.Origin.Parameters(), Size(shown.Frame, shown.Extent),
             new Vector2((float)shown.Gate.Across.Micrometers, (float)shown.Gate.Along.Micrometers), shown.Frame.Index / shown.Frame.Rate * shown.Gate.Rate, (uint)shown.Frame.Index,
-            HashSeed.Of<FilmGate>(shown.Frame.Seed).Parameters()), target.Destination, [target.Source], workUnits: 16L);
+            shown.Seed.Use((uint)SeedUse.Gate).Parameters()), target.Destination, [target.Source], workUnits: 16L);
 
     internal static IO<Unit> Photographed(Target target, ImageFilter.Film film)
         => target.Scope.Image(film.Table).Bind(table => new Roll(target, film, table).Projected());
@@ -100,7 +102,7 @@ internal static class Films {
         private film_stage_code Shown => Film.Printed ? film_stage_code.print : film_stage_code.camera;
 
         internal IO<Unit> Projected()
-            => (from stops in IO.pure(Film.Frame.Flicker * HashSeed.Of<FilmFrame>(Film.Frame.Seed, (uint)Film.Frame.Index).Swing)
+            => (from stops in IO.pure(Film.Frame.Flicker * Film.Seed.Use((uint)SeedUse.Flicker, (uint)Film.Frame.Index).Swing)
                 from light in Plane(stops > 0f ? MPSImageFeatureChannelFormat.Float32 : MPSImageFeatureChannelFormat.Float16)
                 from exposed in Exposed(stops, light)
                 from projected in (Stage(film_stage_code.camera, Film.Frame.CameraGrain, Film.Frame.CameraWear)
@@ -131,7 +133,7 @@ internal static class Films {
             => Seq<Func<MPSImage, MPSImage, IO<Unit>>>((light, dyes) => Developed(light, dyes, stage))
                 + (grain == Vector3.Zero ? [] : Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, grained) => Grained(dyes, grained, grain, stage)))
                 + wear.ToSeq().Map<Func<MPSImage, MPSImage, IO<Unit>>>(held => (dyes, worn) => IO.lift(Worn(held)).Bind(units => Run(
-                    Marked(Damage(held, Film.Frame, Film.Extent, Film.Origin, stage), held, Film.Frame, stage).Called(PixelKernel.DefaultEntry<Film_damage>(), units), worn, dyes)));
+                    Marked(Damage(held, Film.Frame, Film.Extent, Film.Origin, stage, Film.Seed), held, stage, Film.Seed).Called(PixelKernel.DefaultEntry<Film_damage>(), units), worn, dyes)));
 
         private IO<Unit> Developed(MPSImage light, MPSImage dyes, film_stage_code stage)
             => (from soft in Plane(light.FeatureChannelFormat)
@@ -149,7 +151,7 @@ internal static class Films {
             => (from crystals in Seq(0, 1, 2).MapM(_ => Plane())
                 from drawn in Run(KernelPrograms.Kernel(new Film_grain {
                     format = Format(Film.Frame, Film.Extent, stage), origin = Film.Origin.Parameters(), amount = amount,
-                    seed = HashSeed.Of<FilmFrame>(Film.Frame.Seed, 2u * (uint)Film.Frame.Index + (uint)stage).Parameters(),
+                    seed = Film.Seed.Use((uint)SeedUse.Grain, 2u * (uint)Film.Frame.Index + (uint)stage).Parameters(),
                 }, 16L), crystals, dyes)
                 from clouds in Seq(0, 1, 2).MapM(_ => Plane())
                 from spread in Run(Formatted("film_clouds", stage, 9L), clouds, [.. crystals])

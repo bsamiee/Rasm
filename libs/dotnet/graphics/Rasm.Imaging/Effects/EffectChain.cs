@@ -69,7 +69,7 @@ public sealed record EffectChain {
     public Fin<(EffectEdit.Insert Edit, EffectChain Stack)> TryInsert(Effect effect, IEnumerable<Guid> candidates) {
         FrozenSet<Guid> occupied = (Effects.Map(static held => held.Id) + Unread.Map(static held => held.Id)).ToFrozenSet();
         return from id in toSeq(candidates).Find(candidate => candidate != Guid.Empty && !occupied.Contains(candidate))
-                   .ToFin(Fault.Of(ImagingReason.Repeated, effect.Kind.Id))
+                   .ToFin(Fault.Of(ImagingReason.Repeated, effect.Kind.Key))
                let edit = new EffectEdit.Insert(effect with { Id = id })
                from applied in Applied(edit)
                select (edit, applied);

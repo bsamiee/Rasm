@@ -142,7 +142,7 @@ public sealed record Sky : IEffect<Sky>, IDomains<Sky> {
            from depth in context.Required(GuideRole.Depth)
            let upright = camera with { ViewToWorld = camera.ViewToWorld * s_upright }
            let air = Air(float.Max(camera.ViewToWorld.Translation.Z, 0f))
-           let cover = Clouds.Map(clouds => Layer(clouds, Clock.At(context).Time.TotalSeconds, camera.ViewToWorld.Translation, context.Stream))
+           let cover = Clouds.Map(clouds => Layer(clouds, Clock.At(context).Time.TotalSeconds, camera.ViewToWorld.Translation))
            let cells = Clouds.Map(static clouds => clouds.Cells).IfNone(0)
            from open in Coverage.Sky.Masks(input, context)
            from solid in new Coverage(new CoverageLayer(CoverageSource.Sky.Default) { Inverted = true }).Masks(input, context)
@@ -155,6 +155,7 @@ public sealed record Sky : IEffect<Sky>, IDomains<Sky> {
                : behind
            select Some<EffectResult>(cover.Map(deck => Decked(far, deck, air, upright, depth, cells, context)).IfNone(far));
 
+    private static readonly uint s_clouds = HashSeed.Named("cloud-cover");
     private static readonly Matrix4x4 s_upright = new(1f, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f);
 
     private shader_sky_air Air(float height)
@@ -168,10 +169,10 @@ public sealed record Sky : IEffect<Sky>, IDomains<Sky> {
             altitude = (float)Altitude.Meters + height, solar_radius = (float)SolarRadius.Radians, samples = (uint)Samples,
         };
 
-    private static metal_cloud_layer Layer(CloudCover cover, double seconds, Vector3 eye, uint stream)
+    private static metal_cloud_layer Layer(CloudCover cover, double seconds, Vector3 eye)
         => new() {
             cloud = cover.Form, march = new metal_march_parameters { samples = (uint)cover.Samples, octaves = (uint)cover.Scatterings, growth = 1.5f, cutoff = 0.005f },
             travel = new Vector2((float)(cover.Wind.X * seconds) - eye.X, eye.Y - (float)(cover.Wind.Y * seconds)), diameter = (float)cover.Drop.Meters, reach = (float)cover.Reach.Meters,
-            shadow_steps = 24u, near_steps = 4u, shadow_growth = 2f, seed = new metal_seed_parameters { seed = cover.Seed, stream = stream },
+            shadow_steps = 24u, near_steps = 4u, shadow_growth = 2f, seed = new metal_seed_parameters { seed = cover.Seed, stream = s_clouds },
         };
 }

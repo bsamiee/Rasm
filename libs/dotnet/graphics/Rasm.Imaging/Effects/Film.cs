@@ -43,7 +43,7 @@ public sealed record FilmGrain(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         (PixelExtent extent, Point origin) = context.Window.IfNone((context.Extent, default));
-        HashSeed seed = HashSeed.Of<FilmGrain>(Seed, Clock.At(context).Period);
+        HashSeed seed = context.Seeded(Seed, Clock.At(context).Period);
         return from valid in FilmLimits.Admitted(this)
                from scores in Scan.Traverse(scan => context.Image(scan).Bind(frame => GrainNoise.NormalScores(
                    Picture.Of(frame.As(new PixelContent.Values())), frame.Extent, extent.Width * (ScanWidth / FrameWidth)))).As()
@@ -69,7 +69,7 @@ public sealed record FilmPhotograph(FilmProcess Process, FilmFrame Frame) : IEff
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         (PixelExtent extent, Point origin) = context.Window.IfNone((context.Extent, default));
-        return Process.Developed(context.Decoded(input), extent, Frame.At(Clock.At(context).Held), context.Working, origin).Map(picture => Some<EffectResult>(context.Encoded(picture)));
+        return Process.Developed(context.Decoded(input), extent, Frame.At(Clock.At(context).Held), context.Working, origin, stream: context.Stream).Map(picture => Some<EffectResult>(context.Encoded(picture)));
     }
 
     public EffectContext After(float mix, EffectContext context) => context with { DisplayReferred = true };
@@ -106,9 +106,9 @@ public sealed record SensorNoise(
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from valid in Fault.Unless(Iso > 0, ImagingReason.Range, Iso)
            let sample = Clock.At(context)
-           from hot in context.Scattered<SensorNoise>(input, HotPixels with { Seed = Seed ^ HotPixels.Seed }, sample.Time)
+           from hot in context.Scattered(input, HotPixels with { Seed = Seed ^ HotPixels.Seed }, sample.Time)
            from pass in GrainNoise.Photon(input, Shot, Read, Chroma, context.Exposure - double.Log2((double)Iso / Default.Iso), context.Working,
-               HashSeed.Of<SensorNoise>(Seed, sample.Period), Size, Row, hot, HotResponse, context.Window)
+               context.Seeded(Seed, sample.Period), Size, Row, hot, HotResponse, context.Window)
            select Some<EffectResult>(pass);
 }
 
@@ -134,7 +134,7 @@ public sealed record FilmFlicker(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Some<EffectResult>(new Picture.Positional(input, new PositionalOperation.FlickerGain(new Picture.Generated(
-            s_lamp, new ProceduralField.FlickerStops(Depth, (float)(Clock.At(context).Held.TotalSeconds * Rate), Flutter, HashSeed.Of<FilmFlicker>(Seed))))));
+            s_lamp, new ProceduralField.FlickerStops(Depth, (float)(Clock.At(context).Held.TotalSeconds * Rate), Flutter, context.Seeded(Seed))))));
 }
 
 public sealed record FilmDamage(FilmWear Wear, FilmStock Stock, FilmFrame Frame) : IEffect<FilmDamage> {
@@ -155,6 +155,6 @@ public sealed record FilmDamage(FilmWear Wear, FilmStock Stock, FilmFrame Frame)
         (PixelExtent extent, Point origin) = context.Window.IfNone((context.Extent, default));
         return from frame in Frame.At(Clock.At(context).Held).Admitted()
                from wear in Worn.Traverse(static held => held.Admitted()).As()
-               select Some<EffectResult>(context.Encoded(frame.Shown(context.Decoded(input), wear, Stock, extent, origin)));
+               select Some<EffectResult>(context.Encoded(frame.Shown(context.Decoded(input), wear, Stock, extent, origin, context.Stream)));
     }
 }

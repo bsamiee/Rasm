@@ -21,7 +21,7 @@ public sealed class PopulationsTests {
         Picture dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
         Fin<long> Visits(float members)
-            => from points in context.Populated<Flakes>(dark, Flakes.Default.Elements, Clustering.At(UnitPoint.Center, ShortSideLength.Create(0.3f), members), NodaTime.Duration.Zero)
+            => from points in context.Populated(dark, Flakes.Default.Elements, Clustering.At(UnitPoint.Center, ShortSideLength.Create(0.3f), members), NodaTime.Duration.Zero)
                from colors in context.Ramp(Flakes.Default.Colors)
                from visits in Populations.Visits(new ProceduralField.PopulationLayer(points, Matrix3x2.CreateScale(1f / extent.ShortSide), Matrix3x2.Identity, colors, context.Encoding))
                select visits;

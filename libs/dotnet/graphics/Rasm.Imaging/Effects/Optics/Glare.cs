@@ -17,7 +17,7 @@ namespace Rasm.Imaging.Effects.Optics;
 public sealed record LensDirt(float Coverage = 0.2f, int Seed = 0) {
     public ShortSideLength Scale { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.05f));
 
-    public Picture Soil(PixelExtent extent) => new Picture.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, HashSeed.Of<LensDirt>(Seed)));
+    public Picture Soil(PixelExtent extent, HashSeed seed) => new Picture.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, seed));
 }
 
 public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float DirtGain = 1f) : IEffect<Bloom>, IDomains<Bloom> {
@@ -65,7 +65,7 @@ public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float 
                 OutermostWeight = levels is 1 ? 1f : (float)(1d + octaves - levels),
                 OutlierSuppressionLevels = OutlierSuppressionLevels,
             })
-            select Dirt.Fold<Picture>(glow, (light, dirt) => Glare.Dirt(light, dirt.Soil(size), DirtGain))));
+            select Dirt.Fold<Picture>(glow, (light, dirt) => Glare.Dirt(light, dirt.Soil(size, context.Seeded(dirt.Seed)), DirtGain))));
     }
 }
 

@@ -46,13 +46,13 @@ public closed record ImageFilter {
         float CatEye = 0f, float Swirl = 0f, float Highlights = 0f, Option<Picture> Depth = default) : ImageFilter {
         public WrapMode Border { get; init; } = WrapMode.Clamp;
     }
-    public sealed record Film(Picture Table, Tone.FilmFrame Frame, PixelExtent Extent) : ImageFilter {
+    public sealed record Film(Picture Table, Tone.FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
         public bool Printed { get; init; }
         public Point Origin { get; init; }
         public Tone.FilmExposureSource Exposure { get; init; } = new Tone.FilmExposureSource.Scene();
         public ColorEncoding Output { get; init; } = ColorMetadata.LinearSrgb.Encoding;
     }
-    public sealed record FilmGate(Tone.FilmGate Gate, Tone.FilmFrame Frame, PixelExtent Extent) : ImageFilter {
+    public sealed record FilmGate(Tone.FilmGate Gate, Tone.FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
         public Point Origin { get; init; }
     }
     public sealed record LocalTone(Seq<float> Gains, Gamut Working) : ImageFilter {

@@ -40,5 +40,7 @@ public sealed record Turbulence(int Seed = 0) : Displacement(WrapMode.Clamp), IE
 
     private protected override Option<EffectClock> Moving => Noise.Animated ? Some(Clock) : None;
 
+    private protected override int Variation => Seed;
+
     private protected override Fin<Unit> Admitted => Noise.Validated().Map(static _ => unit);
 }

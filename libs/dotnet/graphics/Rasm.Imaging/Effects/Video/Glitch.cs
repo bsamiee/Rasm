@@ -117,7 +117,7 @@ public sealed record Glitch(
                   && float.IsFinite(LumaCorruption) && float.IsFinite(ChromaCorruption) && float.IsFinite(RedSplit) && float.IsFinite(BlueSplit),
                   ImagingReason.Range, (TearPeriod, CorruptionStops, RedSplit, BlueSplit))
               let sample = Clock.At(context)
-              from blocks in context.Scattered<Glitch>(input, Blocks with { Seed = Seed ^ Blocks.Seed }, sample.Time, period: sample.Period)
+              from blocks in context.Scattered(input, Blocks with { Seed = Seed ^ Blocks.Seed }, sample.Time, draw: sample.Period)
               let transfer = VideoStandard.Encoding(context)
               let codes = transfer is Transfer.Linear ? input : new Picture.Point(context.Decoded(input), transfer.Encode)
               let damaged = context.Field(new ProceduralField.DamagedSignal(

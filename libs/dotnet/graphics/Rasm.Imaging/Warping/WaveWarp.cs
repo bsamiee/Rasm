@@ -46,6 +46,8 @@ public sealed record WaveWarp([property: Range(1, int.MaxValue)] int Count = 5, 
 
     private protected override Option<EffectClock> Moving => Rate is 0f ? None : Some(Clock);
 
+    private protected override int Variation => Seed;
+
     private protected override Fin<Unit> Admitted
         => Fault.Unless(
             Count >= 1 && float.IsNormal(MinWavelength) && float.IsNormal(MaxWavelength) && Decay is >= 0f and < float.PositiveInfinity

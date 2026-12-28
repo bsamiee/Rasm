@@ -104,7 +104,7 @@ internal static class StandardLooks {
 
     public static Seq<Look.Single> Singles { get; } = toSeq(EffectCatalog.Standard.Kinds.DistinctBy(static kind => (kind.StateType, kind.Stage)))
         .Bind(static kind => kind.Looks.Map(look => new Look.Single(
-            ContentKeys.Of(nameof(StandardLooks), hash => ContentKeys.Id(hash, kind.Id).Text(look.Key)).Id, look.Name, LookPlace.Included, look.Effect))).Strict();
+            ContentKeys.Of(nameof(StandardLooks), hash => hash.Text(kind.Key).Text(look.Key)).Id, look.Name, LookPlace.Included, look.Effect))).Strict();
 
     private static Seq<Look.Stack> Variations { get; } = Stacks.Bind(static basis =>
         basis.Name switch {
@@ -155,6 +155,6 @@ internal static class StandardLooks {
 
     private static Effect<T> Stock<T>(T state, float mix = 1f, EffectStage? stage = null) where T : class, IEffect<T> {
         EffectKind<T> kind = EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Single(kind => stage is null || kind.Stage == stage);
-        return new Effect<T>(kind.Id, kind, state) { Mix = mix, Where = kind.Where, Exposure = kind.Exposure.IfNone(0f) };
+        return kind.First with { State = state, Mix = mix };
     }
 }

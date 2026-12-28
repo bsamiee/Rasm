@@ -55,7 +55,7 @@ public sealed class PictureTests {
     [Fact]
     public void TheColorOnlyGraphKeepsTheExposureAKindAddsToItsPicture() {
         PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
-        EffectKind<SceneExposure> brighter = EffectKind.Of<SceneExposure>(Guid.NewGuid(), EffectStage.SceneLight, EffectFamily.Grading) with { Exposure = 1f };
+        EffectKind<SceneExposure> brighter = EffectKind.Of<SceneExposure>("brighter", EffectStage.SceneLight, EffectFamily.Grading) with { Exposure = 1f };
         Effect grade = EffectSamples.Entry(brighter, new SceneExposure(1f));
         EffectGraph graph = EffectChain.Validated([grade]).ThrowIfFail()
             .Graph(new Picture.Frame(), new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb), EffectFiles.Create()).Run();

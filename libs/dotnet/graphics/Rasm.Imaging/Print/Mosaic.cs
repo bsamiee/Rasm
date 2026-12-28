@@ -68,7 +68,7 @@ public closed record Mosaic : IEffect<Mosaic>, IDomains<Mosaic> {
                    NoiseDimensions.Two, NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.F1, cellular.Exponent,
                    cellular.Randomness, 0f, out VoronoiNoise? sites, out Fault<ImagingReason>? fault)
                    ? new Tiling.MosaicSites(
-                       input, (float)pitch, new NoiseBasis.Voronoi(sites), HashSeed.Of<Tiling.MosaicSites>(cellular.Seed, cellular.Clock.At(context).Period),
+                       input, (float)pitch, new NoiseBasis.Voronoi(sites), context.Seeded(cellular.Seed, cellular.Clock.At(context).Period),
                        grout, bevel, light, GroutColor, context.Encoding)
                    : fault,
            }

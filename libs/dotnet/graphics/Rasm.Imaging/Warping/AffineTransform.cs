@@ -69,12 +69,13 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
     private Func<double, WarpSample> Path(Pose motion, Matrix3x2 placed, Shake shake, EffectContext context) {
         float start = (float)shake.Clock.At(context).Held.TotalSeconds;
         float exposure = (float)Shutter.Exposure.TotalSeconds;
+        HashSeed seed = context.Seeded(shake.Seed);
         return light => {
             float share = (float)light - 0.5f + Shutter.Phase;
             Matrix3x2 moved = motion.Partial(share).Inverse;
             CoordinateMap map = shake.Still
                 ? new CoordinateMap.Planar(moved * placed, Sampler)
-                : new CoordinateMap.Shaken(shake, start + exposure * share, moved, placed, Sampler);
+                : new CoordinateMap.Shaken(shake, seed, start + exposure * share, moved, placed, Sampler);
             return new WarpSample(map, new Vector4(Shutter.Opened((float)light)));
         };
     }

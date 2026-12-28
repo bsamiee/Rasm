@@ -67,7 +67,7 @@ public sealed record GlyphCells(
                ImagingReason.Range, (FollowEdges, Saturation, Jitter))
            from glyphs in Tiling.Glyphs.Validated(Characters, Size.Pixels(context.Canvas), Font)
            select Some(context.Replacement(new Tiling.GlyphTiles(
-               input, glyphs, Coloring, Saturation, Jitter, Text, Background, context.Encoding, HashSeed.Of<GlyphCells>(Seed, Clock.At(context).Period)) {
+               input, glyphs, Coloring, Saturation, Jitter, Text, Background, context.Encoding, context.Seeded(Seed, Clock.At(context).Period)) {
                FollowEdges = FollowEdges, Aspect = Aspect.Map(static aspect => (float)aspect),
            }));
 }

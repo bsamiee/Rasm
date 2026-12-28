@@ -314,7 +314,7 @@ public sealed record ParticleField(
                     Size = Elements.Size with { Value = size },
                     Density = Elements.Density.Map(density => (float)(1d - double.Pow(1d - density, rain.Count))),
                 }
-                from elements in context.Scattered<ParticleField>(input, scatter, Clock.At(context).Held, reach: 0f)
+                from elements in context.Scattered(input, scatter, Clock.At(context).Held, reach: 0f)
                 from emission in Emission.Glow(context.Working, radiance: 4f * Cooling)
                 let extent = new Vector2(context.Extent.Width, context.Extent.Height) / context.Extent.ShortSide
                 let emitter = Emitter.Map(at => new Vector4((at.Vector - Vector2.One / 2f) * extent, EmitterRadius,
