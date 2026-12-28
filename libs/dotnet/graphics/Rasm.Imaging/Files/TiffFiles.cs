@@ -197,7 +197,7 @@ internal static class TiffFiles {
             : None;
 
     private static Fin<Option<PixelReader>> Pixels(Tiff tiff, string path, ImageReading reading, Option<int> plate = default)
-        => from layout in TiffLayout.Of(tiff, path, reading.Values || plate.IsSome, plate)
+        => from layout in TiffLayout.Of(tiff, path, reading.Values && plate.IsNone, plate)
            let format = (SampleFormat)tiff.Field(TiffTag.SAMPLEFORMAT)
            let bits = tiff.Field(TiffTag.BITSPERSAMPLE)
            from decode in Optional(Decoder(format, bits)).ToFin(Fault.Of(ImagingReason.Unsupported, (path, format, bits)))
