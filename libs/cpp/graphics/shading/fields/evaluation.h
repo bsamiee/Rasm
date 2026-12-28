@@ -337,4 +337,7 @@ struct Scatter_fields {
     }
 };
 
+template <typename Types, typename Host>
+Scatter_fields(const device void*, Types, Host, Field_site, metal::float2x3, uint) -> Scatter_fields<Types, Host>;
+
 #endif

@@ -267,6 +267,8 @@ struct Effect_elements {
     [[gnu::always_inline]] auto rows(const float2 at, const uint first = 0U, const uint size = ~0U) const -> Field_answers<Most> {
         return read.template rows<Most>(at, first, size);
     }
+
+    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const float2 scale) const { return read.scatter(first, center, scale); }
 };
 
 template <typename Read>
@@ -294,6 +296,14 @@ struct Followed_effect {
             return fields.template answered<Most>(chain, place, sizeof(effect_placement) + (sizeof(Effect) + row - 1U) / row * row + first, size);
         } else {
             return {};
+        }
+    }
+
+    [[gnu::always_inline]] auto scatter(const uint first, const float2 center, const float2 scale) const {
+        if constexpr (Varied) {
+            return fields.scattered(chain, center, scale, sizeof(effect_placement) + first);
+        } else {
+            return Scatter_plain{};
         }
     }
 };

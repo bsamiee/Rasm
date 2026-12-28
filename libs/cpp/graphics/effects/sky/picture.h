@@ -47,7 +47,7 @@ typedef enum __attribute__((enum_extensibility(open))) effect_sky_role : uint32_
         + effect_sky_most_bodies,
     effect_sky_role_clouds MEANING("The clouds behind the air in front of them, premultiplied and linear"),
     effect_sky_role_cloud_textures
-    MEANING("First of the eight textures that decks and the fields they follow name by number, counted from 1, which the caller gives. The 34 roles past them hold what the clouds prepare")
+    MEANING("First of the eight textures that decks, fogs and the fields they follow name by number, counted from 1, which the caller gives. The 34 roles past them hold what the clouds prepare")
 } effect_sky_role;
 
 #ifndef __METAL_VERSION__

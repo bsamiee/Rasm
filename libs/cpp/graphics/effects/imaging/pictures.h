@@ -355,7 +355,7 @@ template <typename Layer, typename Element>
     const Glitch glitch = with<&Glitch::light>(record, Light_weights{packed_float3(luminance_weights(gamut_of(site.encoding)))});
     const float2 extent = site.extent() / site.pixel;
     const float2 point = site.centered() / site.pixel;
-    const auto read = element_scatter<&Glitch::blocks>(elements, site.middle(), site.pixel * glitch.scale(extent));
+    const auto read = elements.scatter(__builtin_offsetof(Glitch, blocks), site.middle(), site.pixel * glitch.scale(extent));
     const auto field = shading::Motion_reader::over(site.image.texture, glitch.motion, extent);
     const auto drag = [&](const float2 place) { return field(place + 0.5F * extent, 1.0F); };
     const auto tap = [&](const float2 place) {

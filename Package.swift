@@ -423,7 +423,7 @@ let layouts: [Target] = [
             "painting/mosaics.metal", "painting/paint.json", "painting/paint.metal", "painting/stippling.metal", "painting/watercolor.metal", "patterns/density.metal", "patterns/noise.metal",
             "patterns/ornament.metal", "patterns/ramps.metal", "patterns/shapes.metal", "presentation.metal", "print/copying.json", "print/copying.metal", "print/halftones.json",
             "print/halftones.metal", "print/inks.json", "print/inks.metal", "print/paper.json", "print/paper.metal", "print/processes.json", "print/processes.metal", "print/proof.json",
-            "print/tearing.json", "procedural/atmosphere.metal", "relief/erosion.metal", "relief/heights.metal", "relief/outlines.metal", "relief/regions.metal",
+            "print/tearing.json", "relief/erosion.metal", "relief/heights.metal", "relief/outlines.metal", "relief/regions.metal",
             "relief/sky_view.metal", "relief/transport.metal", "relighting.metal", "video/codecs.json", "video/codecs.metal", "video/displays.json", "video/displays.metal", "video/glitch.metal",
             "video/signals.json", "video/signals.metal", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal"
         ],
