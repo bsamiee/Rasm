@@ -19,7 +19,7 @@ namespace Rasm.Metal.Pipelines;
 internal static class QuantizationKernels {
     private const long SamplesPerColor = 64;
 
-    private static readonly ConditionalWeakTable<DitherPattern.Ordered, Fin<PixelFrame>> s_screens = [];
+    private static readonly ConditionalWeakTable<DitherPattern.Ordered, Fin<Picture>> s_screens = [];
 
     // --- [STEPS]
 
@@ -28,7 +28,7 @@ internal static class QuantizationKernels {
             dither = Thresholds(uniform.Pattern, uniform.Period, uniform.First) with {
                 cell = uniform.Cell,
                 thresholds = uniform.Amount is 0f ? default : uniform.Pattern switch {
-                    DitherPattern.Ordered ordered => bind(Screen(ordered)),
+                    DitherPattern.Ordered ordered => bind(Screen(ordered).ThrowIfFail()),
                     DitherPattern.Noise { Values: var values } => values.Map(mask => bind(new Picture.Retained(mask))).IfNone(default(metal_table_texture)),
                     DitherPattern.Diffusion => default,
                 },
@@ -71,7 +71,7 @@ internal static class QuantizationKernels {
 
         Fin<PlannedOperation> Passed(Quantized rounding, DitherPattern pattern)
             => (pattern switch {
-                DitherPattern.Ordered ordered => Screen(ordered).Map(static screen => Some(Picture.Of(screen))),
+                DitherPattern.Ordered ordered => Screen(ordered).Map(Some),
                 DitherPattern.Noise { Values: var values } => values,
                 DitherPattern.Diffusion => Option<Picture>.None,
             }).Map(thresholds => PlannedOperation.Of(nameof(Planners.imaging_dither_plan), new imaging_dither {
@@ -100,6 +100,6 @@ internal static class QuantizationKernels {
             DitherPattern.Diffusion => default,
         }) with { period = period, cell = 1f, origin = first.Parameters() };
 
-    private static Fin<PixelFrame> Screen(DitherPattern.Ordered pattern)
-        => s_screens.GetValue(pattern, static held => PixelFrame.Row([.. held.Thresholds.ToArray().Cast<float>().Select(Vector4.CreateScalar)], new PixelContent.Values(), held.Thresholds.Width));
+    private static Fin<Picture> Screen(DitherPattern.Ordered pattern)
+        => s_screens.GetValue(pattern, static held => Picture.Table([.. held.Thresholds.ToArray().Cast<float>().Select(Vector4.CreateScalar)], held.Thresholds.Width));
 }

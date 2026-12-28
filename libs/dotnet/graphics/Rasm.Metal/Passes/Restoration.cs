@@ -22,17 +22,17 @@ internal static class Restoration {
     // --- [FINISHING]
 
     internal static Work Debanded(Finishing.Debanding deband)
-        => KernelRecord.Dispatch(KernelRecord.Of(new imaging_debanding {
+        => new Work.Kernel(KernelRecord.Of(new imaging_debanding {
             deband = new() { radius = deband.Radius, threshold = deband.Threshold, dither = deband.Dither, step = deband.Stored }, output = deband.Curve.Parameters(deband.Working),
             origin = deband.Origin.Parameters(),
-        }).Called(ShaderFunction.ImagingDeband), deband.Picture);
+        }).Called(ShaderFunction.ImagingDeband), [deband.Picture]);
 
     internal static Work Encoded(Finishing.EncodeGain encode) => Mapped(Gains(encode.Map, encode.Gamut.Luminance), encode.Standard, encode.Alternate);
 
     internal static Work Decoded(Finishing.DecodeGain decode) => Mapped(Gains(decode.Map, Vector3.One) with { weight = decode.Weight, applied = 1u }, decode.Standard, decode.Gain);
 
     private static Work.Kernel Mapped(imaging_gain_map map, Picture standard, Picture other)
-        => KernelRecord.Dispatch(KernelRecord.Of(map).Called(ShaderFunction.ImagingGainMapped), standard, other);
+        => new(KernelRecord.Of(map).Called(ShaderFunction.ImagingGainMapped), [standard, other]);
 
     private static imaging_gain_map Gains(GainMap map, Vector3 luminance) {
         Vector3 Lanes(Vector3 values) => map.PerChannel ? values : new Vector3(values.X);

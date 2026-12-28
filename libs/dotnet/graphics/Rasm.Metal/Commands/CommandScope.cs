@@ -8,7 +8,6 @@ using Metal;
 using MetalPerformanceShaders;
 using ObjCRuntime;
 using Rasm.Imaging;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
@@ -18,7 +17,6 @@ using Rasm.Metal.Reconstruction;
 using Rasm.Metal.Textures;
 using Rasm.Storage.Digests;
 using Rasm.Traversals;
-using TinyEXR;
 
 namespace Rasm.Metal.Commands;
 
@@ -81,14 +79,14 @@ internal sealed class CommandScope {
             BufferRange or Seq<RunOutput> => IO.fail<MPSImage>(Fault.Of(ImagingReason.Unsupported, pass.GetType())),
         });
 
-    [Description("Texture behind a picture in the format it has, for reads that take no image")]
-    internal IO<IMTLTexture> Texture(KernelResource read) => IO.lift(() => Stands(read));
+    [Description("Texture behind a picture or a volume in the format it has, for reads that take no image")]
+    internal IO<IMTLTexture> Texture(KernelResource read) => read is KernelVolume volume ? Volume(volume) : IO.lift(() => Stands(read));
 
     [Description("The same at once, for an operation that is stated by the size or format of what it reads")]
     internal Fin<IMTLTexture> Stands(KernelResource read)
         => read switch {
             Picture.Image { Source: PixelSource.Held held } => held.Resource.Texture(Stream.Resources),
-            Picture.Image { Source: PixelSource.Frame table } when _graph.Digest(read).IsFail => Table(table.Data, table.Data.Digest, Renderer.Textures.Leased),
+            Picture.Image { Source: PixelSource.Frame table } when _graph.Digest(read).IsFail => Table(table.Data),
             _ => Found(read).Bind(found => found.Made switch {
                 MPSImage image => Fin.Succ(image.Texture),
                 IMTLTexture texture => Fin.Succ(texture),
@@ -245,9 +243,9 @@ internal sealed class CommandScope {
                 Option<IMTLTexture> texture => IO.pure(Textured(texture)),
                 KernelBuffer rows => rows switch {
                     BufferRange range => IO.pure(Placed(Some<IMTLResource>(range.Buffer)) with { Offset = range.Offset }),
-                    BoundRecord<KernelSource> { Handles.IsEmpty: true, Bytes: var bytes } => IO.lift(() => Renderer.Textures.Leased<byte>(bytes.Span).Map(Stream.Resources.Hold))
+                    BoundRecord { Handles.IsEmpty: true, Bytes: var bytes } => IO.lift(() => Renderer.Textures.Leased<byte>(bytes.Span).Map(Stream.Resources.Hold))
                         .Map(lease => Placed(Some<IMTLResource>(lease.Buffer))),
-                    BoundRecord<KernelSource> => IO.fail<PlannedResource>(Fault.Of(ImagingReason.Unsupported, (role, nameof(KernelRows.Stated)))),
+                    BoundRecord => IO.fail<PlannedResource>(Fault.Of(ImagingReason.Unsupported, (role, nameof(KernelRows.Stated)))),
                 },
             }),
             PictureCopies copies => Copied(copies).Map(Textured),
@@ -319,10 +317,10 @@ internal sealed class CommandScope {
                 None: () => Transform(node, chain.Source, Fin.Succ, (read, destination) => Stitched(chain, read, destination, identity)))).Map(static image => new Made(image)),
             Work.Layers layers => Operated(node, layers.Backdrop, _ => Passes.Layers.Stated(layers.Backdrop, layers.Laid)),
             Work.Kernel kernel =>
-                (from reads in kernel.Reads.MapM(Handle)
-                 from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Sized(reads.Head.Map(static read => read.Texture)))
+                (from reads in kernel.Reads.MapM(Texture)
+                 from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Sized(reads.Head))
                  from image in Produced(node, extent, destination => Handles(kernel.Record, kernel.Record.Buffers).Bind(handles =>
-                     kernel.Record.Encode(Stream, Some(destination.Texture).Cons(reads.Map(static read => Some(read.Texture))), Bound(handles))))
+                     kernel.Record.Encode(Stream, Some(destination.Texture).Cons(reads.Map(static read => Some(read))), handles)))
                  select new Made(image)).Bracket(),
             Work.Run run => Ran(node, run).Bracket(),
             Work.Planned { Stated.Outputs: var outputs, Plan: var plan } => Planned(node, plan, outputs).Bracket(),
@@ -358,7 +356,7 @@ internal sealed class CommandScope {
         IO<Unit> Issued(Seq<KernelArgument> written)
             => from read in run.Stated.Reads.MapM(Argument)
                from handles in Handles(run.Record, read.Choose(static argument => argument is KernelBuffer rows ? Some(rows) : None).Strict())
-               from issued in run.Record.Encode(Stream, written, read, Bound(handles))
+               from issued in run.Record.Encode(Stream, written, read, handles)
                select issued;
 
         IO<RunOutput> Stored(KernelOutput output)
@@ -367,7 +365,7 @@ internal sealed class CommandScope {
                     .Map(lease => new RunOutput(Stream.Resources.Hold(lease))))),
                 KernelOutput.Volume volume => IO.lift(() => {
                     using MTLTextureDescriptor shape = new() {
-                        TextureType = MTLTextureType.k3D, PixelFormat = volume.Channels switch { 1 => MTLPixelFormat.R32Float, 2 => MTLPixelFormat.RG32Float, _ => MTLPixelFormat.RGBA32Float },
+                        TextureType = MTLTextureType.k3D, PixelFormat = TexturePool.Floats(volume.Channels),
                         Width = (nuint)volume.Extent.Width, Height = (nuint)volume.Extent.Height, Depth = (nuint)volume.Depth,
                         StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
                     };
@@ -447,7 +445,7 @@ internal sealed class CommandScope {
                                            select new RunOutput(target),
             KernelBuffer rows => from source in rows switch {
                 BufferRange range => IO.pure((range.Buffer, range.Offset, Length: range.Buffer.Length - range.Offset)),
-                BoundRecord<KernelSource> { Bytes: var bytes } => IO.lift(() => Renderer.Textures.Leased<byte>(bytes.Span).Map(Stream.Resources.Hold))
+                BoundRecord { Bytes: var bytes } => IO.lift(() => Renderer.Textures.Leased<byte>(bytes.Span).Map(Stream.Resources.Hold))
                     .Map(lease => (lease.Buffer, Offset: (nuint)0, Length: (nuint)bytes.Length)),
             }
                                  from target in Rented(source.Length)
@@ -457,15 +455,14 @@ internal sealed class CommandScope {
 
     internal IO<KernelArgument> Argument(KernelResource read)
         => read switch {
-            Picture pass => Texture(pass).Map(static texture => new KernelArgument(Some(texture))),
-            KernelVolume volume => Volume(volume).Map(static texture => new KernelArgument(Some(texture))),
+            Picture or KernelVolume => Texture(read).Map(static texture => new KernelArgument(Some(texture))),
             KernelRows rows => Rows(rows).Map(static buffer => new KernelArgument(buffer)),
             _ => IO.pure(new KernelArgument(Option<IMTLTexture>.None)),
         };
 
-    internal IO<IMTLTexture> Volume(KernelVolume volume)
+    private IO<IMTLTexture> Volume(KernelVolume volume)
         => volume switch {
-            KernelVolume.Written => Texture(volume),
+            KernelVolume.Written => IO.lift(() => Stands(volume)),
             KernelVolume.Held held => IO.lift(() => held.Resource.Texture(Stream.Resources)),
             KernelVolume.Deferred when Stream.Purpose is CommandPurpose.Lent => IO.fail<IMTLTexture>(Fault.Of(MetalReason.Unsupported, nameof(KernelVolume.Deferred))),
             KernelVolume.Deferred deferred => Stream.Resources.Opened(deferred),
@@ -473,7 +470,7 @@ internal sealed class CommandScope {
 
     internal IO<KernelBuffer> Rows(KernelRows rows)
         => rows switch {
-            KernelRows.Stated stated => IO.lift(KernelRecord.Sources(stated.Record)).Map(static record => new KernelBuffer(record)),
+            KernelRows.Stated stated => IO.pure(new KernelBuffer(stated.Record)),
             KernelRows.Held held => IO.lift(() => held.Resource.Buffer(Stream.Resources)).Map(buffer => new KernelBuffer(new BufferRange(buffer, (nuint)held.Offset))),
             KernelRows.Written => IO.lift(() => Found(rows).Bind(static found => found.Made is BufferRange range ? Fin.Succ(new KernelBuffer(range)) : Fault.Of(MetalReason.Missing, nameof(KernelRows)))),
         };
@@ -600,30 +597,16 @@ internal sealed class CommandScope {
         }).Map(lease => Filled(key, lease))));
     }
 
-    private Fin<IMTLTexture> Table<T>(T table, UInt128 digest, Func<T, Fin<TextureLease>> uploaded) {
-        TextureKey key = new(typeof(T), digest);
-        return Known(key).Match(Some: static texture => Fin.Succ(texture), None: () => uploaded(table).Map(lease => Filled(key, lease)));
+    private Fin<IMTLTexture> Table(PixelFrame table) {
+        TextureKey key = new(typeof(PixelFrame), table.Digest);
+        return Known(key).Match(Some: Fin.Succ, None: () => Renderer.Textures.Leased(table).Map(lease => Filled(key, lease)));
     }
-
-    private IO<(IMTLTexture Texture, Option<MPSImage> Image)> Handle(KernelSource source)
-        => source switch {
-            Picture pass => IO.lift(() => Found(pass)).Bind(found => found.Made is MPSImage image ? IO.pure((image.Texture, Some(image))) : Texture(pass).Map(static texture => (texture, Option<MPSImage>.None))),
-            MPSImage image => IO.pure((image.Texture, Some(image))),
-            PixelFrame table => IO.lift(() => Table(table, table.Digest, Renderer.Textures.Leased)).Map(Lone),
-            Fin<PixelFrame> table => IO.lift(() => table.Bind(held => Table(held, held.Digest, Renderer.Textures.Leased))).Map(Lone),
-            Lut3D lattice => IO.lift(() => Table(lattice, TextureCache.Digest(lattice), Renderer.Textures.Leased)).Map(Lone),
-            Lut1D curve => IO.lift(() => Table(curve, TextureCache.Digest(curve), Renderer.Textures.Leased)).Map(Lone),
-            KernelVolume volume => Volume(volume).Map(Lone),
-        };
-
-    private static (IMTLTexture Texture, Option<MPSImage> Image) Lone(IMTLTexture texture) => (texture, None);
 
     // --- [ENCODING]
 
-    internal IO<Unit> Dispatch(KernelRecord record, MPSImage destination, Seq<Option<MPSImage>> reads) => Dispatch(record, Some(destination).Cons(reads));
-
-    internal IO<Unit> Dispatch(KernelRecord record, Seq<Option<MPSImage>> slots)
-        => Reading([record], slots.Choose(identity).Strict(), handles => record.Encode(Stream, slots.Map(static slot => slot.Map(static image => image.Texture)), handles[0]));
+    internal IO<Unit> Dispatch(KernelRecord record, MPSImage destination, Seq<Option<MPSImage>> reads)
+        => Reading(record, reads.Choose(identity).Strict(), handles =>
+            record.Encode(Stream, Some(destination.Texture).Cons(reads.Map(static read => read.Map(static image => image.Texture))), handles));
 
     internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent) => Copy(destination, [(source, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty)]);
 
@@ -638,21 +621,22 @@ internal sealed class CommandScope {
         IO<Unit> compiled = drawn
             ? use(Stream.Drawing(record.Called(ShaderFunction.ImagingColorProgramDrawn), destination.PixelFormat)).Map(static _ => unit).Bracket()
             : use(Stream.Kernel(record)).Map(static _ => unit).Bracket();
-        return compiled.Bind(_ => Reading([record], [source], handles => issue(drawn
-            ? record.Draw(Stream, destination.Texture, source.Texture, handles[0])
-            : record.Encode(Stream, [Some(destination.Texture), Some(source.Texture)], handles[0]))));
+        return compiled.Bind(_ => Reading(record, [source], handles => issue(drawn
+            ? record.Draw(Stream, destination.Texture, source.Texture, handles)
+            : record.Encode(Stream, [Some(destination.Texture), Some(source.Texture)], handles))));
     }
 
-    private IO<Seq<(int Buffer, int Offset, IMTLTexture Texture, Option<MPSImage> Image)>> Handles(KernelRecord record, Seq<KernelBuffer> rows)
-        => record.Stated(rows).Map(static (buffer, index) => buffer is BoundRecord<KernelSource> held ? held.Handles.Map(handle => (Buffer: index, handle.Offset, handle.Source)) : []).Bind(identity)
-            .MapM(handle => Handle(handle.Source).Map(found => (handle.Buffer, handle.Offset, found.Texture, found.Image)));
+    private IO<Seq<(int Buffer, int Offset, IMTLTexture Texture)>> Handles(KernelRecord record, Seq<KernelBuffer> rows)
+        => Bound(record, rows).MapM(handle => Texture(handle.Source).Map(texture => (handle.Buffer, handle.Offset, Texture: texture)));
 
-    private static Seq<(int Buffer, int Offset, IMTLTexture Texture)> Bound(Seq<(int Buffer, int Offset, IMTLTexture Texture, Option<MPSImage> Image)> handles)
-        => handles.Map(static handle => (handle.Buffer, handle.Offset, handle.Texture)).Strict();
+    private static Seq<(int Buffer, int Offset, KernelResource Source)> Bound(KernelRecord record, Seq<KernelBuffer> rows)
+        => record.Stated(rows).Map(static (buffer, index) => buffer is BoundRecord held ? held.Handles.Map(handle => (Buffer: index, handle.Offset, handle.Source)) : []).Bind(identity);
 
-    private IO<Unit> Reading(Seq<KernelRecord> steps, Seq<MPSImage> inputs, Func<Seq<Seq<(int Buffer, int Offset, IMTLTexture Texture)>>, IO<Unit>> encode)
-        => from handles in steps.MapM(step => Handles(step, step.Buffers))
-           from issued in encode(handles.Map(Bound))
-           from _ in IO.lift(() => (inputs + handles.Bind(static held => held.Choose(static handle => handle.Image))).Distinct().Iter(image => Read(image)))
+    [Description("Encodes a kernel over images, which count as read once it is issued, with those its record binds")]
+    private IO<Unit> Reading(KernelRecord record, Seq<MPSImage> inputs, Func<Seq<(int Buffer, int Offset, IMTLTexture Texture)>, IO<Unit>> encode)
+        => from handles in Handles(record, record.Buffers)
+           from issued in encode(handles)
+           from _ in IO.lift(() => (inputs + Bound(record, record.Buffers).Choose(handle => Found(handle.Source).ToOption().Bind(static found => found.Made is MPSImage image ? Some(image) : None)))
+               .Distinct().Iter(image => Read(image)))
            select issued;
 }

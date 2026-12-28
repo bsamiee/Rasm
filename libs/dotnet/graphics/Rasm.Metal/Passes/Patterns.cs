@@ -39,7 +39,7 @@ internal static class Patterns {
                grain = new effect_background_grain { strength = layer.Grain / (byte.MaxValue * float.Sqrt(12f)), seed = layer.Seed.Hashed },
                mixing = effect_background_mixing.oklab, falloff = layer.Falloff, points = (uint)layer.Points.Count,
            }, new FieldGraph(), DrawnEffect.Inks([.. layer.Points.Map(static point => point.Light)]), layer.Window.Map(held => (extent, held.Extent, held.Origin)),
-               [BoundRecord.Stacked(layer.Points.Map(static point => BoundRecord.Of<effect_background_point, KernelSource>(new effect_background_point { position = point.At })))])
+               [BoundRecord.Stacked(layer.Points.Map(static point => BoundRecord.Of(new effect_background_point { position = point.At })))])
            select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear.Opaque, new ImageFilter.Scale(extent, Resampling.Linear))]);
 
     [Description("A lit setup, whose lamps stand in a table beside its record")]

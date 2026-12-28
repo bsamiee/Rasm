@@ -9,9 +9,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Foundation;
 using Metal;
-using MetalPerformanceShaders;
 using Rasm.Imaging;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
@@ -27,12 +25,10 @@ namespace Rasm.Metal.Pictures;
 
 // --- [ARGUMENTS]
 
-internal readonly union KernelSource(Picture, MPSImage, PixelFrame, Fin<PixelFrame>, Lut3D, Lut1D, KernelVolume);
-
 internal readonly record struct BufferRange(IMTLBuffer Buffer, nuint Offset = 0);
 
-internal readonly union KernelBuffer(BoundRecord<KernelSource>, BufferRange) {
-    internal bool IsEmpty => this is BoundRecord<KernelSource> { Bytes.IsEmpty: true };
+internal readonly union KernelBuffer(BoundRecord, BufferRange) {
+    internal bool IsEmpty => this is BoundRecord { Bytes.IsEmpty: true };
 }
 
 internal readonly union KernelArgument(Option<IMTLTexture>, KernelBuffer);
@@ -50,7 +46,7 @@ internal sealed record ArgumentSlots(Action<nint, nuint, nuint> Bytes, Action<IM
 
 // --- [KERNELS]
 
-internal sealed record KernelRecord(Assembly Library, string Function, BoundRecord<KernelSource> Record) {
+internal sealed record KernelRecord(Assembly Library, string Function, BoundRecord Record) {
     private const int InlineBytes = 4096;
     private const string StepPrefix = "imaging_";
 
@@ -77,22 +73,14 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
 
     // --- [RECORDS]
 
-    internal static KernelRecord Of<T>(T record) where T : unmanaged => new(Shaders, PixelKernel.Named(typeof(T)), BoundRecord.Of<T, KernelSource>(record));
+    internal static KernelRecord Of<T>(T record) where T : unmanaged => new(Shaders, PixelKernel.Named(typeof(T)), BoundRecord.Of<T>(record));
 
-    internal static KernelRecord Of<T>(Func<Func<KernelSource, metal_table_texture>, T> record) where T : unmanaged
-        => new(Shaders, PixelKernel.Named(typeof(T)), BoundRecord.Of<T, KernelSource>(bind => record(source => bind(source))));
+    internal static KernelRecord Of<T>(Func<Func<KernelResource, metal_table_texture>, T> record) where T : unmanaged
+        => new(Shaders, PixelKernel.Named(typeof(T)), BoundRecord.Of<T>(bind => record(source => bind(source))));
 
-    internal static Fin<KernelRecord> Of(PixelKernel kernel)
-        => Sources(kernel.Record).Map(record => new KernelRecord(kernel.Library == typeof(PixelKernel).Assembly ? Shaders : kernel.Library, kernel.Entry, record) { Constants = kernel.Constants });
+    internal static KernelRecord Of(PixelKernel kernel) => new(kernel.Library == typeof(PixelKernel).Assembly ? Shaders : kernel.Library, kernel.Entry, kernel.Record) { Constants = kernel.Constants };
 
-    internal static Fin<BoundRecord<KernelSource>> Sources(BoundRecord<KernelResource> record)
-        => record.Handles.Traverse(static handle => (handle.Source switch {
-            Picture picture => Fin.Succ<KernelSource>(picture),
-            KernelVolume volume => Fin.Succ<KernelSource>(volume),
-            var other => Fault.Of(ImagingReason.Unsupported, other.GetType()),
-        }).Map(source => (handle.Offset, Source: source))).As().Map(handles => new BoundRecord<KernelSource>(record.Bytes, handles.Strict()));
-
-    internal static KernelBuffer Rows<T>(params ReadOnlySpan<T> rows) where T : unmanaged => new BoundRecord<KernelSource>(MemoryMarshal.AsBytes(rows).ToArray(), []);
+    internal static KernelBuffer Rows<T>(params ReadOnlySpan<T> rows) where T : unmanaged => new BoundRecord(MemoryMarshal.AsBytes(rows).ToArray(), []);
 
     [Description("Works over a shape, whose header stands in the record and whose steps stand behind it")]
     internal static Fin<KernelRecord> Shaped(DistanceField field, Matrix3x2 frame, Func<metal_field_program_parameters, KernelRecord> record)
@@ -102,7 +90,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
     internal static Fin<DistanceProgram> Plain(DistanceField field, Matrix3x2 frame)
         => DistanceProgram.Of(field, frame).Bind(static shape => Fault.Unless(shape.Distances.IsNone, ImagingReason.Unsupported, nameof(DistanceField.Traced)).Map(_ => shape));
 
-    internal static Seq<BoundRecord<KernelSource>> Walked(DistanceProgram shape) => shape.Steps.Map(static step => BoundRecord.Of<metal_field_instruction_parameters, KernelSource>(step)).Strict();
+    internal static Seq<BoundRecord> Walked(DistanceProgram shape) => shape.Steps.Map(static step => BoundRecord.Of(step)).Strict();
 
     [Description("Steps run as one program. In a window of a larger picture each counts its place from the first pixel of that picture")]
     internal static KernelRecord Stitched(Seq<KernelRecord> steps, Option<(PixelExtent Extent, Point Origin)> window = default)
@@ -114,12 +102,6 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
     internal static PixelKernel Kernel(ShaderFunction function) => new(Shaders, s_names[function]);
 
     internal static PixelKernel Kernel<T>(T record, ShaderFunction function) where T : unmanaged => PixelKernel.Of(record) with { Library = Shaders, Entry = s_names[function] };
-
-    internal static Work.Kernel Dispatch(KernelRecord record, params Seq<KernelSource> reads) => new(record, reads);
-
-    internal static Work.Kernel Dispatch<T>(T record, params Seq<KernelSource> reads) where T : unmanaged => new(Of(record), reads);
-
-    internal static Work.Kernel Dispatch<T>(Func<Func<KernelSource, metal_table_texture>, T> record, params Seq<KernelSource> reads) where T : unmanaged => new(Of(record), reads);
 
     internal KernelRecord Called(ShaderFunction function) => this with { Library = Shaders, Function = s_names[function] };
 
@@ -155,10 +137,10 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
     internal Seq<KernelBuffer> Stated(Seq<KernelBuffer> rows) => Record.Bytes.IsEmpty ? rows : new KernelBuffer(Record).Cons(rows).Strict();
 
     private Seq<KernelBuffer> Arguments(Seq<KernelBuffer> rows, Seq<(int Buffer, int Offset, IMTLTexture Texture)> handles) {
-        return Stated(rows).Map((buffer, index) => buffer is BoundRecord<KernelSource> record && handles.Exists(handle => handle.Buffer == index)
+        return Stated(rows).Map((buffer, index) => buffer is BoundRecord record && handles.Exists(handle => handle.Buffer == index)
             ? Written(record, record.Bytes.ToArray(), handles.Filter(handle => handle.Buffer == index)) : buffer).Strict();
 
-        static KernelBuffer Written(BoundRecord<KernelSource> record, byte[] bytes, Seq<(int Buffer, int Offset, IMTLTexture Texture)> handles) {
+        static KernelBuffer Written(BoundRecord record, byte[] bytes, Seq<(int Buffer, int Offset, IMTLTexture Texture)> handles) {
             handles.Iter(handle => BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(handle.Offset), handle.Texture.GpuResourceId.Impl));
             return record with { Bytes = bytes };
         }
@@ -219,8 +201,8 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
 
     private static IO<Action<ArgumentSlots>> Argument(IMTLDevice device, KernelBuffer held, nuint slot)
         => held switch {
-            BoundRecord<KernelSource> { Bytes: { Length: <= InlineBytes } bytes } => IO.pure<Action<ArgumentSlots>>(slots => slots.Inline(bytes.Span, slot)),
-            BoundRecord<KernelSource> { Bytes: var bytes } => use(IO.lift(() => Shared(device, bytes.Span))).Map<Action<ArgumentSlots>>(buffer => slots => slots.Buffer(buffer, 0, slot)),
+            BoundRecord { Bytes: { Length: <= InlineBytes } bytes } => IO.pure<Action<ArgumentSlots>>(slots => slots.Inline(bytes.Span, slot)),
+            BoundRecord { Bytes: var bytes } => use(IO.lift(() => Shared(device, bytes.Span))).Map<Action<ArgumentSlots>>(buffer => slots => slots.Buffer(buffer, 0, slot)),
             BufferRange range => IO.pure<Action<ArgumentSlots>>(slots => slots.Buffer(range.Buffer, range.Offset, slot)),
         };
 
@@ -250,7 +232,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
     // --- [GRID]
 
     private WorkKey Work(Seq<IMTLTexture> images) {
-        XxHash128 settings = Constants.Fold(Stated(Buffers).Fold(new XxHash128(), static (held, buffer) => buffer is BoundRecord<KernelSource> record ? held.Bytes(record.Bytes.Span) : held),
+        XxHash128 settings = Constants.Fold(Stated(Buffers).Fold(new XxHash128(), static (held, buffer) => buffer is BoundRecord record ? held.Bytes(record.Bytes.Span) : held),
             static (held, constant) => held.Integer(constant.Index).Integer(constant.Value));
         return new(Name, images.Tail.Fold(settings, (held, image) =>
             held.Integer((ulong)(16 * image.Width / images[0].Width)).Integer((ulong)(16 * image.Height / images[0].Height))).GetCurrentHashAsUInt128());

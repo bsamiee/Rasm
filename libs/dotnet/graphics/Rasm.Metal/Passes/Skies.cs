@@ -161,7 +161,7 @@ internal static class Starfields {
 
     internal static Fin<Work> Encode(ProceduralField.Starfield field, PixelExtent extent)
         => from fits in DrawnEffect.Fits(nameof(Planners.effect_star_field_fits), bind => Record(field, extent, bind) with { crowding = Populations.Crowded(field.Stars, field.Settings.Crowding) }, extent)
-           from drawn in DrawnEffect.Of(ShaderFunction.EffectStarField, ShaderFunction.EffectStarFieldVaried, bind => Record(field, extent, plane => bind(plane)), Followed(field, extent),
+           from drawn in DrawnEffect.Of(ShaderFunction.EffectStarField, ShaderFunction.EffectStarFieldVaried, bind => Record(field, extent, bind), Followed(field, extent),
                DrawnEffect.Inks([.. field.StarColors.Samples, .. field.NebulaColors.Samples]))
            select (Work)new Work.Kernel(drawn, []);
 

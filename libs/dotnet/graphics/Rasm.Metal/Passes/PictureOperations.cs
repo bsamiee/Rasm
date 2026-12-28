@@ -33,19 +33,19 @@ internal static class PictureOperations {
             ImageFilter.AdaptiveSharpen sharpen => Fault.Unless(
                     sharpen.Amount is >= 0f and < float.PositiveInfinity && sharpen.Radius is >= 0f and < float.PositiveInfinity
                     && sharpen.Onset >= 0f && sharpen.Ceiling >= sharpen.Onset && float.IsFinite(sharpen.Ceiling), ImagingReason.Range, sharpen)
-                .Map(Work (_) => KernelRecord.Dispatch(KernelRecord.Of(sharpen.Parameters(sharpen.Working.Weights)).Called(ShaderFunction.ImagingSharpen), pass.Input)),
+                .Map(Work (_) => new Work.Kernel(KernelRecord.Of(sharpen.Parameters(sharpen.Working.Weights)).Called(ShaderFunction.ImagingSharpen), [pass.Input])),
             ImageFilter.EdgeMatte { Matte: var matte } edge => Fault.Unless(edge.Reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, edge.Reach)
-                .Map(Work (_) => KernelRecord.Dispatch(KernelRecord.Of(new Edge_matte {
+                .Map(Work (_) => new Work.Kernel(KernelRecord.Of(new Edge_matte {
                     matte = new Threshold_matte {
                         foreground = matte.Foreground, background = matte.Background, threshold = matte.Threshold, softness = matte.Softness, luminance = matte.Working.Luminance,
                     },
                     reach = edge.Reach,
-                }).Called(ShaderFunction.ImagingEdgeMatte), pass.Input)),
+                }).Called(ShaderFunction.ImagingEdgeMatte), [pass.Input])),
             ImageFilter.FringeRemoval fringes => Fault.Unless(fringes.Radius is > 0f and < float.PositiveInfinity && fringes.Contrast is > 0f and < float.PositiveInfinity
                     && fringes.Amount is >= 0f and <= 1f && float.IsFinite(fringes.Hue) && fringes.HueWidth is > 0f and <= 0.5f, ImagingReason.Range, fringes)
-                .Map(Work (_) => KernelRecord.Dispatch(KernelRecord.Of(fringes.Parameters(fringes.Working.Weights)).Called(ShaderFunction.ImagingFringesRemoved), pass.Input)),
+                .Map(Work (_) => new Work.Kernel(KernelRecord.Of(fringes.Parameters(fringes.Working.Weights)).Called(ShaderFunction.ImagingFringesRemoved), [pass.Input])),
             ImageFilter.FlickerRemoval flicker => Fault.Unless(flicker.Amount is >= 0f and <= 1f && flicker.Limit is >= 0f and < float.PositiveInfinity, ImagingReason.Range, flicker)
-                .Map(Work (_) => KernelRecord.Dispatch(KernelRecord.Of(flicker.Parameters()).Called(ShaderFunction.ImagingFlickerRemoved), pass.Input, flicker.Levels, flicker.Steady)),
+                .Map(Work (_) => new Work.Kernel(KernelRecord.Of(flicker.Parameters()).Called(ShaderFunction.ImagingFlickerRemoved), [pass.Input, flicker.Levels, flicker.Steady])),
             ImageFilter.Residual residual => Work.Transform(pass.Input, residual, static (scope, held, source, destination) =>
                 from reference in scope.Image(held.Reference)
                 from estimate in scope.Image(held.Estimate)

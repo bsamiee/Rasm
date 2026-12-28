@@ -23,7 +23,6 @@ using Rasm.Metal.Pipelines;
 using Rasm.Metal.Reconstruction;
 using Rasm.Metal.Textures;
 using Rasm.Storage.Digests;
-using TinyEXR;
 
 namespace Rasm.Metal.Pictures;
 
@@ -42,7 +41,7 @@ internal closed record Work {
     public sealed record Cached(IMTLTexture Texture) : Work;
     public sealed record FusedChain(Picture Source, Seq<KernelRecord> Steps, Option<(PixelExtent Extent, Point Origin)> Window = default) : Work;
     public sealed record Layers(Picture Backdrop, Seq<LaidPicture> Laid) : Work;
-    public sealed record Kernel(KernelRecord Record, Seq<KernelSource> Reads, Option<PixelExtent> Extent = default) : Work;
+    public sealed record Kernel(KernelRecord Record, Seq<KernelResource> Reads, Option<PixelExtent> Extent = default) : Work;
     public sealed record Run(KernelRun Stated, KernelRecord Record) : Work;
     public sealed record Planned(KernelRun Stated, KernelPlan Plan) : Work;
     public sealed record Output(UInt128 Run, int Index, bool Textured) : Work;
@@ -187,7 +186,7 @@ internal sealed class PictureGraph {
     private static Seq<KernelResource> Read(KernelRun run)
         => run.Reads + run.Reads.Bind(static read => Rowed(read)) + (run.Work is PixelKernel { Record: var record } ? Handled(record) : []);
 
-    private static Seq<KernelResource> Handled(BoundRecord<KernelResource> record) => record.Handles.Map(static handle => handle.Source);
+    private static Seq<KernelResource> Handled(BoundRecord record) => record.Handles.Map(static handle => handle.Source);
 
     private static Seq<KernelResource> Rowed(KernelResource read) => read is KernelRows.Stated rows ? Handled(rows.Record) : [];
 
@@ -226,7 +225,7 @@ internal sealed class PictureGraph {
             Work.Layers layers => Walked(layers.Backdrop).Bind(backdrop =>
                 new PictureDigest(self.Identity, HashRead, Content).Appended((new XxHash128().Integer(3).Integer(backdrop), Seq(backdrop)), layers.Laid)),
             Work.Kernel kernel => HashRecord((new XxHash128().Integer(2).Integer(kernel.Reads.Count).Optional(kernel.Extent, static (written, extent) => written.Integer(extent.Width).Integer(extent.Height)), []), kernel.Record)
-                .Bind(record => kernel.Reads.FoldM(record, HashSource).As()),
+                .Bind(record => kernel.Reads.FoldM(record, HashRead).As()),
             Work.Run run => HashRecord((new XxHash128().Integer(4).Integer(run.Stated.Reads.Count).Integer(run.Stated.Outputs.Count), []), run.Record)
                 .Bind(record => run.Stated.Reads.FoldM(record, HashRead).As())
                 .Bind(read => run.Stated.Outputs.FoldM(read, HashOutput).As()),
@@ -246,27 +245,18 @@ internal sealed class PictureGraph {
                 .Rows(record.Constants, static (written, constant) => written.Integer(constant.Index).Integer(constant.Value))
                 .Optional(record.Grid, static (written, grid) => written.Integer(grid.Width).Integer(grid.Height).Integer(grid.Depth).Flag(grid.Grouped).Flag(grid.Tiled)), held.Edges),
             (written, buffer) => buffer switch {
-                BoundRecord<KernelSource> rows => rows.Handles.FoldM((written.Digest.Bytes(rows.Bytes.Span).Integer(rows.Handles.Count), written.Edges),
-                    (read, handle) => HashSource((read.Digest.Integer(handle.Offset), read.Edges), handle.Source)).As(),
+                BoundRecord rows => HashBound(written, rows),
                 BufferRange => Fault.Of(ImagingReason.Unsupported, (record.Name, nameof(BufferRange))),
             }).As();
 
-    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashSource((XxHash128 Digest, Seq<UInt128> Edges) held, KernelSource source)
-        => source switch {
-            Picture pass => HashRead(held, pass),
-            KernelVolume volume => HashRead(held, volume),
-            PixelFrame table => (held.Digest.Integer(1).Integer(table.Digest), held.Edges),
-            Fin<PixelFrame> table => table.Bind(value => HashSource(held, value)),
-            Lut3D lattice => (held.Digest.Integer(2).Integer(TextureCache.Digest(lattice)), held.Edges),
-            Lut1D curve => (held.Digest.Integer(3).Integer(TextureCache.Digest(curve)), held.Edges),
-            MPSImage => Fault.Of(ImagingReason.Unsupported, nameof(MPSImage)),
-        };
+    private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashBound((XxHash128 Digest, Seq<UInt128> Edges) held, BoundRecord record)
+        => record.Handles.FoldM((held.Digest.Bytes(record.Bytes.Span).Integer(record.Handles.Count), held.Edges), (written, handle) => handle.Source is Picture or KernelVolume
+            ? HashRead((written.Digest.Integer(handle.Offset), written.Edges), handle.Source) : Fault.Of(ImagingReason.Unsupported, handle.Source.GetType())).As();
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashRead((XxHash128 Digest, Seq<UInt128> Edges) held, KernelResource read)
         => read switch {
             Picture or KernelRows.Written or KernelVolume.Written => Walked(read).Map(edge => (held.Digest.Integer(0).Integer(edge), held.Edges.Add(edge))),
-            KernelRows.Stated rows => rows.Record.Handles.FoldM((held.Digest.Integer(4).Integer(rows.Stride).Bytes(rows.Record.Bytes.Span), held.Edges),
-                (written, handle) => HashRead((written.Digest.Integer(handle.Offset), written.Edges), handle.Source)).As(),
+            KernelRows.Stated rows => HashBound((held.Digest.Integer(4).Integer(rows.Stride), held.Edges), rows.Record),
             KernelRows.Held rows => (held.Digest.Integer(5).Integer(rows.Resource.Identity).Integer(rows.Offset).Integer(rows.Count).Integer(rows.Stride), held.Edges),
             KernelVolume.Held volume => (held.Digest.Integer(6).Integer(volume.Resource.Identity), held.Edges),
             KernelVolume.Deferred volume => (held.Digest.Integer(8).Integer(volume.Key), held.Edges),
@@ -392,13 +382,12 @@ internal sealed class PictureGraph {
     private Fin<UInt128> Ran(KernelRun run)
         => run.Work switch { PixelKernel kernel => Ran(run, kernel), KernelPlan plan => Lower(run, new Work.Planned(run, plan)) };
 
-    private Fin<UInt128> Ran(KernelRun run, PixelKernel kernel)
-        => from record in KernelRecord.Of(kernel).Map(record => record with { Grid = run.Grid, GroupBytes = run.GroupBytes })
-           from step in run is {
-               Outputs: [KernelOutput.Picture { Extent.IsNone: true, Channels: 4 }], Grid.IsNone: true, GroupBytes: 0,
-           } && kernel is { Reads: [Picture input], Constants.IsEmpty: true } ? _stitched(kernel).Map(joins => joins ? Some(input) : None) : Option<Picture>.None
-           from digest in Lower(run, step.Match<Work>(Some: read => new Work.FusedChain(read, [record]), None: () => new Work.Run(run, record)))
-           select digest;
+    private Fin<UInt128> Ran(KernelRun run, PixelKernel kernel) {
+        KernelRecord record = KernelRecord.Of(kernel) with { Grid = run.Grid, GroupBytes = run.GroupBytes };
+        Work alone = new Work.Run(run, record);
+        return (run is { Outputs: [KernelOutput.Picture { Extent.IsNone: true, Channels: 4 }], Grid.IsNone: true, GroupBytes: 0 } && kernel is { Reads: [Picture input], Constants.IsEmpty: true }
+            ? _stitched(kernel).Map(joins => joins ? new Work.FusedChain(input, [record]) : alone) : alone).Bind(work => Lower(run, work));
+    }
 
     private Fin<UInt128> Lowering(Picture pass)
         => pass switch {
@@ -463,7 +452,7 @@ internal sealed class PictureGraph {
 
     private static Fin<Work> Generated(Picture.Generated generated)
         => (generated.Field switch {
-            ProceduralField.DepthVeil veil => KernelRecord.Dispatch(KernelRecord.Of(new Depth_veil { density = veil.Density }).Called(ShaderFunction.ImagingDepthVeil), veil.Distances),
+            ProceduralField.DepthVeil veil => new Work.Kernel(KernelRecord.Of(new Depth_veil { density = veil.Density }).Called(ShaderFunction.ImagingDepthVeil), [veil.Distances]),
             ProceduralField.DepthMeters depth => new Work.FusedChain(depth.Distances, [KernelRecord.Of(new shading_camera_depth { scale = depth.Meters }).Called(ShaderFunction.ImagingDepth)]),
             ProceduralField.UnitNormals normals => new Work.FusedChain(normals.Sums, [new KernelRecord(ShaderFunction.ImagingNormals)]),
             Reprojection.Velocity moved => Work.Operation(moved, moved.Depth, static (held, _, _) => AccumulatedPicture.Moved(held)),
