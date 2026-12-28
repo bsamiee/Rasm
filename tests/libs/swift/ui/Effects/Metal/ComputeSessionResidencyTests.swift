@@ -79,16 +79,22 @@ extension ComputeEffectSession {
         await #expect(throws: RenderingError.unmet(.sameRing)) { _ = try await other.submit { graph throws(RenderingError) in _ = try session.texture(for: First.self, side: 24, in: graph) } }
     }
 
-    @Test(.timeLimit(.minutes(1))) func anEffectCanAskForTheResourcesOfAnotherWhileItMakesItsOwn() async throws {
-        let ring = try FrameRing(device: GPU.current.device, depth: .double)
-        let session = ComputeEffectSession(ring: ring)
-        let sides = try await ring.encodingWithoutCommit { graph throws(RenderingError) in
-            try session.resources(of: First.self, for: 16, in: graph) { allocator throws(RenderingError) in
-                let inner = try session.texture(for: Second.self, side: 8, in: graph)
-                return try (inner.width, allocator.texture(width: 16, height: 16, pixelFormat: .r16Float, label: "Tests.Outer").width)
+    @Test func anEffectCanAskForTheResourcesOfAnotherWhileItMakesItsOwn() async {
+        await #expect(processExitsWith: .success) {
+            try await GPU.provide(.metal4) { gpu in
+                try await Watchdog(limit: .seconds(60)).run("Nested effect allocation") {
+                    let ring = try FrameRing(device: gpu.device, depth: .double)
+                    let session = ComputeEffectSession(ring: ring)
+                    let sides = try await ring.encodingWithoutCommit { graph throws(RenderingError) in
+                        try session.resources(of: First.self, for: 16, in: graph) { allocator throws(RenderingError) in
+                            let inner = try session.texture(for: Second.self, side: 8, in: graph)
+                            return try (inner.width, allocator.texture(width: 16, height: 16, pixelFormat: .r16Float, label: "Tests.Outer").width)
+                        }
+                    }
+                    #expect(sides.0 == 8)
+                    #expect(sides.1 == 16)
+                }
             }
         }
-        #expect(sides.0 == 8)
-        #expect(sides.1 == 16)
     }
 }
