@@ -106,13 +106,14 @@ MEANING("Pixels a sprite covers in full where it is sharp") static inline float 
     const float whole = side < 0.0F ? -side : side;
     switch (sprite.shape) {
     case effect_sprite_shape_disc:
-        return 3.14159265F * whole * (1.0F - sprite.softness * (1.0F - sprite.softness / 3.0F));
     case effect_sprite_shape_sphere:
+        return 3.14159265F * whole * (1.0F - sprite.softness * (1.0F - 0.3F * sprite.softness));
     case effect_sprite_shape_outline:
         return 3.14159265F * whole;
     case effect_sprite_shape_gaussian:
         return 6.28318531F / 9.0F * whole;
     case effect_sprite_shape_sheet:
+        return 4.0F * whole * (1.0F - 0.5F * sprite.softness) * (1.0F - 0.5F * sprite.softness);
     case effect_sprite_shape_picture:
         break;
     }
