@@ -203,6 +203,7 @@
           "System.Drawing.Common": "[10.0.16, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
+          "UltimateOrb.Private.IgnoresAccessChecksTo": "[1.0.1, )",
           "UnitsNet": "[6.0.0-pre021, )"
         }
       },
@@ -405,6 +406,12 @@
         "requested": "[11.0.0-beta02, )",
         "resolved": "11.0.0-beta02",
         "contentHash": "b2Q3shtd8W6ke0gHK3ntSSEE2sxDH6XmHJnfWSTyD6XKfdHKhpg74WJJVSjGEVIOgCkrn2qu9qxLHcPEWULnqQ=="
+      },
+      "UltimateOrb.Private.IgnoresAccessChecksTo": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.1, )",
+        "resolved": "1.0.1",
+        "contentHash": "y/rddyiMp\u002BnNE\u002BvbdG2Lv6p1fP4taSDbZY61Sao3/QyXpoT/zCdZ6Lolu0f4TYrGBpf2BtkjHcnerbhfv7XXrA=="
       },
       "UnitsNet": {
         "type": "CentralTransitive",

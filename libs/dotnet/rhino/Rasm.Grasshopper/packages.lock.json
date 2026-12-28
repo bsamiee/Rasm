@@ -32,6 +32,12 @@
         "resolved": "3.0.0",
         "contentHash": "yLHfG3/Prj2GatdunYyvGD\u002BCmUFdhEypmPjyFw2z1/p\u002BsCPDbopJrGV9MfYVT/RrhvMgPgfB7Q9KKLOhlth6nQ=="
       },
+      "Krafs.Publicizer": {
+        "type": "Direct",
+        "requested": "[2.3.2, )",
+        "resolved": "2.3.2",
+        "contentHash": "SPk1Bv/k8yX3L0PLNSxeYg\u002BtLB3o9Iyd9wEBb9tFEYHqMu\u002B/x9N8kjEbwW55B7RGEu\u002Bcm7ly/7hwRmCnVCjgVw=="
+      },
       "LanguageExt.Core": {
         "type": "Direct",
         "requested": "[5.0.0-beta-78.p1adbc611, )",
@@ -175,6 +181,12 @@
           "Thinktecture.Runtime.Extensions.Refactorings": "11.0.0-beta02",
           "Thinktecture.Runtime.Extensions.SourceGenerator": "11.0.0-beta02"
         }
+      },
+      "UltimateOrb.Private.IgnoresAccessChecksTo": {
+        "type": "Direct",
+        "requested": "[1.0.1, )",
+        "resolved": "1.0.1",
+        "contentHash": "y/rddyiMp\u002BnNE\u002BvbdG2Lv6p1fP4taSDbZY61Sao3/QyXpoT/zCdZ6Lolu0f4TYrGBpf2BtkjHcnerbhfv7XXrA=="
       },
       "UnitsNet": {
         "type": "Direct",
@@ -327,6 +339,7 @@
           "System.Drawing.Common": "[10.0.16, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
+          "UltimateOrb.Private.IgnoresAccessChecksTo": "[1.0.1, )",
           "UnitsNet": "[6.0.0-pre021, )"
         }
       },
@@ -357,6 +370,7 @@
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UUIDNext": "[4.2.4, )",
+          "UltimateOrb.Private.IgnoresAccessChecksTo": "[1.0.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "ini-parser-netstandard": "[2.5.3, )"
@@ -404,6 +418,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "QuikGraph": "[2.5.0, )",
           "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Drafting": "[0.1.0, )",
           "Rasm.Editing": "[0.1.0, )",
           "Rasm.Geometry": "[0.1.0, )",
           "Rasm.Geometry.Meshes": "[0.1.0, )",
@@ -415,7 +430,8 @@
           "SuperLinq": "[6.5.0, )",
           "System.Drawing.Common": "[10.0.16, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
-          "UltimateOrb.Private.IgnoresAccessChecksTo": "[1.0.1, )"
+          "UltimateOrb.Private.IgnoresAccessChecksTo": "[1.0.1, )",
+          "UnitsNet": "[6.0.0-pre021, )"
         }
       },
       "rasm.rhinocommon.plugins": {
@@ -1047,12 +1063,6 @@
         "requested": "[11.0.0-beta02, )",
         "resolved": "11.0.0-beta02",
         "contentHash": "b2Q3shtd8W6ke0gHK3ntSSEE2sxDH6XmHJnfWSTyD6XKfdHKhpg74WJJVSjGEVIOgCkrn2qu9qxLHcPEWULnqQ=="
-      },
-      "UltimateOrb.Private.IgnoresAccessChecksTo": {
-        "type": "CentralTransitive",
-        "requested": "[1.0.1, )",
-        "resolved": "1.0.1",
-        "contentHash": "y/rddyiMp\u002BnNE\u002BvbdG2Lv6p1fP4taSDbZY61Sao3/QyXpoT/zCdZ6Lolu0f4TYrGBpf2BtkjHcnerbhfv7XXrA=="
       },
       "UnitsNet.Serialization.SystemTextJson": {
         "type": "CentralTransitive",
