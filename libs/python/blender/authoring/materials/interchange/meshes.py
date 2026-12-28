@@ -12,38 +12,47 @@ from msgspec import Struct
 import numpy
 from numpy.typing import NDArray
 
-from rasm.materials.interchange.bindings import geom, sdf, shade, TYPES, usd
-from rasm.materials.interchange.exports.fields import Coordinates, float_values
+from rasm.materials.interchange.fields import Coordinates, float_values
+from rasm.materials.interchange.materials import uv_densities
 from rasm.textures.errors import MaterialXError
 
-tf, vt = map(import_module, ("pxr.Tf", "pxr.Vt"))
+geom, sdf, shade, tf, usd, vt = map(import_module, ("pxr.UsdGeom", "pxr.Sdf", "pxr.UsdShade", "pxr.Tf", "pxr.Usd", "pxr.Vt"))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class MeshCharts(Struct, frozen=True):
-    """Named UV primvars and active render chart candidates on one USD mesh."""
+    """Named UV primvars, their density, the drawn ones and the bounds of one USD mesh."""
 
     path: object
     names: frozenset[tuple[str, str]]
     primary: frozenset[str]
-
-
-class UvCharts(Struct, frozen=True):
-    """Shared chart names and the active render primvar when the meshes agree."""
-
-    names: Mapping[str, str] = MappingProxyType({})
-    primary: str = ""
+    densities: Mapping[str, float]
+    bounds: frozenset[tuple[tuple[float, float, float], tuple[float, float, float]]]
 
 
 class BoundMeshes(Struct, frozen=True):
-    """Meshes bound to one material directly or through a face subset."""
+    """Meshes bound to one material directly or through a face subset.
+
+    Attributes:
+        stage: Stage of the meshes.
+        material: Path of the material.
+        tangents: Authors the tangents of a chart on a mesh.
+        paths: Meshes the material is on.
+        names: Primvar of each UV map every mesh has.
+        primary: Drawn UV primvar, empty where the meshes differ.
+        densities: Repeats of each primvar along one unit of the first mesh that has it.
+        bounds: Corner and size of the box generated coordinates span, where the meshes share one.
+    """
 
     stage: object
     material: object
     tangents: Callable[[object, str], tuple[str, str]]
     paths: tuple[object, ...] = ()
-    charts: UvCharts = UvCharts()
+    names: Mapping[str, str] = MappingProxyType({})
+    primary: str = ""
+    densities: Mapping[str, float] = MappingProxyType({})
+    bounds: tuple[tuple[float, float, float], tuple[float, float, float]] | None = None
 
     def unit_square(self, chart: str, /) -> Coordinates:
         """Maps the chart's range, widened to hold the unit square, onto the unit square."""
@@ -123,7 +132,7 @@ def bound_meshes(stage: object, prim_map: Mapping[object, Iterable[bpy.types.ID]
     @cache
     def charts_at(prim: object, /) -> MeshCharts:
         blocks = (block.data if isinstance(block, bpy.types.Object) else block for block in prim_map.get(usd.Prim.GetPath(prim), ()))
-        return mesh_charts(prim, tuple(block for block in blocks if isinstance(block, bpy.types.Mesh)), renamed_uv=renamed_uv)
+        return drawn_charts(prim, tuple(block for block in blocks if isinstance(block, bpy.types.Mesh)), renamed_uv=renamed_uv)
 
     for prim, material in zip(sites.values(), materials, strict=True):
         if material:
@@ -138,14 +147,39 @@ def bound_meshes(stage: object, prim_map: Mapping[object, Iterable[bpy.types.ID]
             case meshes:
                 primary = frozenset[str]().union(*(charts.primary for charts in meshes))
                 shared = frozenset.intersection(*(charts.names for charts in meshes))
-                return BoundMeshes(stage, material, tangents, tuple(dict.fromkeys(charts.path for charts in meshes)), UvCharts(dict(shared), next(iter(primary)) if len(primary) == 1 else ""))
+                densities = {name: density for charts in reversed(meshes) for name, density in charts.densities.items()}
+                bounds = frozenset[tuple[tuple[float, float, float], tuple[float, float, float]]]().union(*(charts.bounds for charts in meshes))
+                return BoundMeshes(
+                    stage,
+                    material,
+                    tangents,
+                    tuple(dict.fromkeys(charts.path for charts in meshes)),
+                    dict(shared),
+                    next(iter(primary)) if len(primary) == 1 else "",
+                    densities,
+                    next(iter(bounds)) if len(bounds) == 1 else None,
+                )
 
     return grouped
 
 
-def mesh_charts(prim: object, meshes: tuple[bpy.types.Mesh, ...], /, *, renamed_uv: bool) -> MeshCharts:
+def uv_names(prim: object, /) -> frozenset[str]:
+    """Names the UV primvars a mesh can interpolate."""
+    return frozenset(
+        uv.GetPrimvarName()
+        for uv in geom.PrimvarsAPI(prim).FindPrimvarsWithInheritance()
+        if uv.GetTypeName() in {sdf.ValueTypeNames.TexCoord2fArray, sdf.ValueTypeNames.Float2Array} and uv.GetInterpolation() in {geom.Tokens.vertex, geom.Tokens.faceVarying, geom.Tokens.varying}
+    )
+
+
+def mesh_charts(stage: object, /) -> frozenset[str]:
+    """Names every UV primvar of the meshes of a stage."""
+    return frozenset(name for prim in usd.Stage.Traverse(stage) if prim.IsA(geom.Mesh) for name in uv_names(prim))
+
+
+def drawn_charts(prim: object, meshes: tuple[bpy.types.Mesh, ...], /, *, renamed_uv: bool) -> MeshCharts:
     """Pairs the UV maps of a mesh prim's Blender meshes with its primvars."""
-    names = {var.GetPrimvarName() for var in geom.PrimvarsAPI(prim).FindPrimvarsWithInheritance() if var.GetTypeName() in {TYPES.TexCoord2fArray, TYPES.Float2Array}}
+    names = uv_names(prim)
     active = {uv.name for mesh in meshes if (uv := mesh.uv_layers.active_render) is not None}
     renamed = renamed_uv and "st" in names
 
@@ -154,7 +188,10 @@ def mesh_charts(prim: object, meshes: tuple[bpy.types.Mesh, ...], /, *, renamed_
 
     charts = {uv.name: name for mesh in meshes for uv in mesh.uv_layers for name in (primvar(uv.name),) if name in names}
     primary = {"st"} if renamed else {name for chart, name in charts.items() if chart in active} or (names if len(names) == 1 else {""})
-    return MeshCharts(usd.Prim.GetPath(prim), frozenset(({name: name for name in names} | charts).items()), frozenset(primary))
+    densities = {charts[chart]: density for mesh in meshes for chart, density in uv_densities(mesh).items() if chart in charts}
+    spans = ((numpy.asarray(mesh.texspace_location, numpy.float64), numpy.asarray(mesh.texspace_size, numpy.float64)) for mesh in meshes)
+    bounds = frozenset((float_values(center - size), float_values(2.0 * size)) for center, size in spans)
+    return MeshCharts(usd.Prim.GetPath(prim), frozenset(({name: name for name in names} | charts).items()), frozenset(primary), densities, bounds)
 
 
 # --- [TANGENTS]
@@ -180,7 +217,7 @@ def author_tangents(prim: object, chart: str, /) -> tuple[str, str]:
         raise MaterialXError(path, chart, "unavailable UV tangent basis")
     pairs = ((f"{chart}_tangent_{index}", f"{chart}_bitangent_{index}") for index in count())
     names = next(pair for pair in pairs if not any(map(primvars.HasPrimvar, pair)))
-    ports = tuple(primvars.CreatePrimvar(name, TYPES.Vector3fArray, geom.Tokens.faceVarying) for name in names)
+    ports = tuple(primvars.CreatePrimvar(name, sdf.ValueTypeNames.Vector3fArray, geom.Tokens.faceVarying) for name in names)
     attributes = (mesh.GetFaceVertexIndicesAttr(), mesh.GetFaceVertexCountsAttr(), mesh.GetPointsAttr(), mesh.GetNormalsAttr())
 
     def author(time: object, /) -> None:

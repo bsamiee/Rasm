@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from functools import cache
+from importlib import import_module
 from itertools import count
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -15,14 +16,15 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.materials.interchange.bindings import COLORS, sdf, shade, TYPES, usd
-from rasm.materials.interchange.exports.fields import constant_field, Coordinates, Expression, Field, field_textures, float_values, Sample, Texture
+from rasm.materials.interchange.fields import constant_field, Coordinates, Expression, Field, field_textures, float_values, Sample, Texture
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.formats import Deflate, Storage
 from rasm.rasters.files.images import ImageFile, opened, read_file
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.graph import unwrap
+
+sdf, shade = map(import_module, ("pxr.Sdf", "pxr.UsdShade"))
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -132,21 +134,19 @@ def unclipped(field: Field, files: TextureFiles, /) -> Field:
 # --- [RENDERING]
 
 
-def field_rasterizer(stage: object, /, *, config: PyOpenColorIO.Config | None = None) -> Callable[[Field, object, Callable[[str], Coordinates]], Field]:
+def field_rasterizer(stage: object, /, *, config: PyOpenColorIO.Config | None = None) -> Callable[..., Field]:
     """Returns a function reducing a field to a constant or to one texture sample Preview Surface can read.
 
-    The function takes a field, the USD type of its input, and the frame covering a UV chart's range. It renders a field no
+    The function takes a field, the channels of its input, the frame covering a UV chart's range, and whether it holds color. It renders a field no
     file holds to `textures/preview_<n>.exr` beside the stage's root layer, one file per UDIM tile.
     """
     config = PyOpenColorIO.GetCurrentConfig() if config is None else config
-    layer = usd.Stage.GetRootLayer(stage)
+    layer = stage.GetRootLayer()
     directory, names = Path(layer.realPath).parent, count()
     storage = Storage(compression=Some(Deflate()))
     files = texture_files(layer, config)
 
-    def rasterize(field: Field, kind: object, domain: Callable[[str], Coordinates], /) -> Field:
-        color = kind in COLORS
-        width = 3 if color or kind in {TYPES.Float3, TYPES.Normal3f} else 1
+    def rasterize(field: Field, width: int, domain: Callable[[str], Coordinates], /, *, color: bool) -> Field:
         match unclipped(field, files):
             case float() | tuple() as constant:
                 return constant
