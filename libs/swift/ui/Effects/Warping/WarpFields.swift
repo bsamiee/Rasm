@@ -309,14 +309,7 @@ extension Warp {
 extension motion_field {
     internal func laid(_ texels: [SIMD4<Float>], columns: Int, over extent: SIMD2<Float>, _ taken: (_ way: SIMD2<Float>, _ trust: Float) -> SIMD2<Float>) -> [SIMD4<Float>] {
         let size = SIMD2(Float(columns), Float(texels.count / columns))
-        let widths = extent / size
-        let scale: SIMD2<Float> =
-            switch fit {
-            case .stretched: .one
-            case .contained: widths / widths.min()
-            case .covering: widths / widths.max()
-            }
-        let covered: SIMD2<Float> = size * scale
+        let covered = size * picture_fitted_scale(fit, extent, size)
         return texels.indices.map { index in
             let cell = SIMD2(Float(index % columns), Float(index / columns))
             let from: SIMD2<Float> = ((cell + 0.5) / size - 0.5) * covered + 0.5 * size

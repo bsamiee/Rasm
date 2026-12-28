@@ -73,7 +73,7 @@ struct Motion_reader {
 
     static auto over(const metal::texture2d<float> picture, const motion_field field, const float2 extent) -> Motion_reader {
         const float2 size = metal::is_null_texture(picture) ? extent : float2(texture_extent(picture));
-        const float2 scale = fitted_scale(field.fit, extent, size) * size / extent;
+        const float2 scale = float2(picture_fitted_scale(field.fit, packed_float2(extent), packed_float2(size))) * size / extent;
         return {picture, field, scale, 0.5F * (size - scale * extent)};
     }
 

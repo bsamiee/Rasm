@@ -1,10 +1,9 @@
 #pragma once
 
+#include "parameter.h"
 #include "primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
-#else
-#include "parameter.h"
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -29,7 +28,11 @@ typedef enum __attribute__((enum_extensibility(closed))) metal_sampling_code : u
 
 typedef enum __attribute__((enum_extensibility(closed))) metal_sampling_limit : uint32_t { metal_sampling_limit_reach = 8U } metal_sampling_limit;
 
-typedef enum __attribute__((enum_extensibility(closed))) picture_fit : uint32_t { picture_fit_stretched, picture_fit_contained, picture_fit_covering } picture_fit;
+typedef enum __attribute__((enum_extensibility(closed))) picture_fit : uint32_t {
+    picture_fit_stretched MEANING("The whole picture, drawn out to the shape"),
+    picture_fit_contained MEANING("The whole picture in its own proportions, with room left beside it"),
+    picture_fit_covering MEANING("The shape filled in the proportions of the picture, whose sides are cut")
+} picture_fit;
 
 #ifndef __METAL_VERSION__
 
@@ -66,10 +69,23 @@ static_assert(sizeof(texture_memory) == 48U && alignof(texture_memory) == 8U);
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
-}
 #endif
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Shares of a picture that a shape so large spans across and down, 1 where it spans just the whole") static inline packed_float2 picture_fitted_scale(
+    const picture_fit fit, const packed_float2 extent, const packed_float2 size) {
+    const packed_float2 widths = {extent.x / size.x, extent.y / size.y};
+    const float least = widths.x < widths.y ? widths.x : widths.y;
+    const float most = widths.x < widths.y ? widths.y : widths.x;
+    const float held = fit == picture_fit_contained ? least : most;
+    const packed_float2 whole = {1.0F, 1.0F};
+    const packed_float2 scale = {widths.x / held, widths.y / held};
+    return fit == picture_fit_stretched ? whole : scale;
+}
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif
 
 #ifdef __METAL_VERSION__
@@ -192,11 +208,6 @@ static inline auto wrapped_point(const metal_wrap_mode_code across, const metal_
 inline auto Texture_filter::wrapped(const float2 point, const float2 size) const -> float3 {
     const bool nearest = sampling == metal_sampling_code_nearest;
     return wrapped_point(across, down, nearest ? metal::floor(point) : point, size, float2(nearest ? 0.5F : 0.0F));
-}
-
-static inline auto fitted_scale(const picture_fit fit, const float2 extent, const float2 size) -> float2 {
-    const float2 widths = extent / size;
-    return fit == picture_fit_stretched ? float2(1.0F) : widths / (fit == picture_fit_contained ? metal::min(widths.x, widths.y) : metal::max(widths.x, widths.y));
 }
 
 // --- [READS]
