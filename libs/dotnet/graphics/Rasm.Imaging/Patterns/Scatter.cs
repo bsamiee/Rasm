@@ -7,7 +7,6 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Imaging.Patterns;
@@ -149,34 +148,6 @@ public sealed record PointScatter(Scatter Places, VaryingNumber Density, Varying
     public bool Uniform
         => !Density.IsVarying && !Size.IsVarying && !Gain.IsVarying && !Attractor.IsVarying && Sites.IsNone && Stream.IsNone
             && Places is { Sizes: not Distribution.Tabulated, Lights: not Distribution.Tabulated };
-
-    [Description("Largest radius an element of a level takes")]
-    public double Largest(int level) {
-        double rarest = double.ScaleB(1d, -2 * Places.Levels);
-        return Size.Magnitude * double.Exp2(float.Abs(Places.SizeVariation)) * Places.Sizes.Largest(Places.SizeByRank switch {
-            >= 1f => Above(level + 1),
-            <= -1f => 1d - Above(level),
-            _ => 0d,
-        });
-
-        double Above(int depth) => (double.ScaleB(1d, -2 * depth) - rarest) / (1d - rarest);
-    }
-
-    [Description("Most places one pixel looks at, where elements of a level show as far from their place as its reach")]
-    public long Visits(Func<int, double> reach) {
-        double margin = (double)float.Abs(Places.Attraction) + Places.Launch + Places.Fall.Length() + Places.Wander;
-        int first = Zoom.IsSome ? -1 : 0;
-        return Places.Layers * toSeq(Range(first, Places.Levels - first)).Sum(level => Walked((margin + reach(int.Max(level, 0))) / double.ScaleB(Places.Spacing, level)));
-
-        static long Walked(double cells) {
-            long side = (long)double.Clamp(double.Floor(2d * cells) + 2d, 1d, ShadingTypes.metal_scatter_cells);
-            return side * side;
-        }
-    }
-
-    public long Cells => Visits(Largest);
-
-    public bool Fits(Func<double, double> reach) => Visits(level => reach(Largest(level))) <= ShadingTypes.metal_scatter_visits;
 }
 
 public sealed record ClusterShape {

@@ -78,12 +78,12 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
 
     public Step<TOwner> Save<TOwner>(T value) where TOwner : CommonObject
         => Step.Write<TOwner>(owner => IO.lift(() => Write(owner, Some(value)))) with {
-            Holds = Some<Func<TOwner, bool>>(owner => Read(owner).Exists(held => held == Some(value))),
+            Holds = owner => Read(owner).Exists(held => held == Some(value)),
         };
 
     public Step<TOwner> Edit<TOwner>(Func<Option<T>, Fin<Option<T>>> change) where TOwner : CommonObject
         => Step.Write<TOwner>(owner => IO.lift(() => Read(owner).Bind(change).Bind(next => Write(owner, next)))) with {
-            Holds = Some<Func<TOwner, bool>>(owner => Read(owner).Exists(held => change(held).Exists(next => next == held))),
+            Holds = owner => Read(owner).Exists(held => change(held).Exists(next => next == held)),
         };
 
     private Fin<Unit> Write(CommonObject owner, Option<T> value)

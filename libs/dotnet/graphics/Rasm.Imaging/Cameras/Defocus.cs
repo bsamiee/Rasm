@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
@@ -104,12 +103,8 @@ internal static class Bokeh {
     [Description("A picture through a lens whose blur a share holds back, unchanged where nothing blurs")]
     internal static Picture Through(this Picture input, ImageFilter.Defocused lens, VaryingNumber radius, Func<Option<Picture>, Option<Picture>>? shared = null, double headroom = 1d) {
         float widest = radius.Magnitude;
-        Option<Picture> share = radius.IsVarying
-            ? radius.Coverage.Map(Picture (coverage) => new Picture.Point(
-                coverage.Opaque, new ColorTransform.Range(Some((0f, radius.Least * radius.Value / widest)), Some((1f, radius.Value / widest)))))
-            : None;
         return widest is 0f || lens.Pupil.Iris.Obstruction is 1f
-            ? input : new Picture.Filtered(input, lens with { Radius = headroom * widest, Share = shared is null ? share : shared(share) });
+            ? input : new Picture.Filtered(input, lens with { Radius = headroom * widest, Share = shared is null ? radius.Shares : shared(radius.Shares) });
     }
 
     internal static Fin<Option<Picture>> Depth(

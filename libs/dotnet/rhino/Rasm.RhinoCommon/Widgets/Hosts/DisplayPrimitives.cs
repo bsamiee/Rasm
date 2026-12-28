@@ -235,7 +235,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 kind = rhino_primitive_kind.picture,
                 data = new() {
                     picture = new() {
-                        camera = camera.Pose.Frame, across = sheet.X, up = sheet.Y, depth = camera.TargetDepth,
+                        camera = camera.Frame, across = sheet.X, up = sheet.Y, depth = camera.TargetDepth,
                         crop_across = new Interval((float)crop.Low.X, (float)crop.High.X), crop_down = new Interval((float)crop.Low.Y, (float)crop.High.Y),
                         edge_from = new Vector2d(from.X, from.Y), edge_to = new Vector2d(to.X, to.Y),
                         width = (uint)camera.Pixels.Width, height = (uint)camera.Pixels.Height,
@@ -247,7 +247,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                             PictureProjection.Standing => rhino_picture_projection.standing,
                             PictureProjection.Worn => rhino_picture_projection.worn,
                         },
-                        parallel = camera.Pose.Lens is CameraLens.Parallel, snaps_to_pixels = picture is { SnapCropToPixels: true, FrameGroup.IsNone: true },
+                        parallel = camera.Lens is CameraLens.Parallel, snaps_to_pixels = picture is { SnapCropToPixels: true, FrameGroup.IsNone: true },
                     }
                 },
             }), picture))();

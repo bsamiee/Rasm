@@ -45,7 +45,7 @@ internal static class QuantizationKernels {
         DitherPattern pattern = palette.Strength is 0f ? Dither.Off : palette.Pattern;
         return (from entries in palette.Colors.Match(Left: count => Reduced(scope, input, count), Right: lights => scope.Image(lights))
                 let colors = (long)entries.Width * (long)entries.Height
-                from held in IO.lift(Fault.Unless(colors <= (long)(pattern is DitherPattern.Diffusion ? Palette_limit.cached : Palette_limit.entries), ImagingReason.Range, colors))
+                from held in IO.lift(Fault.Unless(colors <= (long)Palette_limit.entries, ImagingReason.Range, colors))
                 from written in Planned(scope, Rounding(palette, pattern), pattern, input, Some(entries), destination)
                 select written).Bracket();
     }

@@ -101,25 +101,56 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
         };
     }
 
-    private Option<VideoRaster> Interlaced => Path.Map(static path => path.Standard.Raster).Filter(static raster => raster.Scan is not VideoScanMode.Progressive);
+    private Option<VideoRaster> Raster => Path.Map(static path => path.Standard.Raster).Filter(static raster => raster.Lines > 0);
+
+    private Option<VideoRaster> Interlaced => Raster.Filter(static raster => raster.Scan is not VideoScanMode.Progressive);
+
+    [Description("Pictures its stream takes in a second of the shot: one for each frame of the signal, and of the shot where no signal leads to the display")]
+    private double Rate(Shot shot) => Raster.Map(raster => double.Abs(Clock.Pace) / ((float)raster.Line.TotalSeconds * (double)raster.Lines)).IfNone(shot.Rate);
 
     public EffectNeeds Needs
-        => Drives.Fold(new EffectNeeds { Images = Wall.ToSeq() + Tile.ToSeq(), Shot = Interlaced.IsSome }, static (needs, clip) => needs + EffectNeeds.FromSettings(clip))
-            + (Path.IsSome || Display.Exists(static display => display.Cells.Dither > 0f) || View.Exists(static view => view.Shutter > NodaTime.Duration.Zero) ? Clock.Needs : EffectNeeds.None);
+        => Drives.Fold(Clock.Needs with { Images = Wall.ToSeq() + Tile.ToSeq(), Shot = Interlaced.IsSome || Clock.Needs.Time }, static (needs, clip) => needs + EffectNeeds.FromSettings(clip));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        ColorEncoding light = ColorEncoding.LinearSrgb;
         return from room in Fault.Unless(Drives.Count <= 4, ImagingReason.Range, Drives.Count)
-               from drives in Drives.Traverse(Playing).As()
+               from frame in context.Time.Bind(_ => context.Shot).Filter(shot => Clock.Pace is not 0f && !shot.Unstated && context.Number >= 0).Match(
+                   Some: shot => Streamed(Rate(shot)),
+                   None: () => Frame(input, context).Map(static StreamFrame (alone) => alone))
+               let shown = context.Field(frame).Converted(ColorEncoding.LinearSrgb, context.Encoding)
+               select Some<EffectResult>(Display.IsSome ? shown : input.Recolored(shown));
+
+        Fin<StreamFrame> Streamed(double rate) {
+            int last = context.Time.Map(now => int.Max(PictureSequence.At(now, rate), 0)).IfNone(0);
+            return StreamFrame.Keys(context, Drives, last + 1, Moment).Bind(keys => {
+                return Built(last).Map(StreamFrame (frame) => View.Exists(static view => view.Shutter > NodaTime.Duration.Zero) ? frame with { Since = Clock.At(context).Held - frame.Held } : frame);
+
+                Fin<PlayedFrame> Built(int number)
+                    => from held in context.Ahead(context.Numbered(Moment(number)), None).BindFail(error => number == last ? (State: (IEffect)this, Input: input, Context: context) : error)
+                       let state = (PlayedVideo)held.State
+                       from frame in state.Frame(held.Input, held.Context with { Time = Some(Moment(number)) })
+                       select frame with {
+                           Number = number,
+                           Key = keys[number],
+                           Earlier = earlier => Built(earlier).Map(StreamFrame (before) => before),
+                           Interval = Some(NodaTime.Duration.FromSeconds(double.Abs(state.Clock.Pace) / rate)),
+                           Runs = true,
+                       };
+            });
+
+            NodaTime.Duration Moment(int number) => NodaTime.Duration.FromSeconds(number / rate);
+        }
+    }
+
+    private Fin<PlayedFrame> Frame(Picture input, EffectContext context) {
+        ColorEncoding light = ColorEncoding.LinearSrgb;
+        (NodaTime.Duration time, NodaTime.Duration held, _) = Clock.At(context);
+        return from drives in Drives.Traverse(Playing).As()
                from wall in Wall.Traverse(Opened).As()
                from tile in Tile.Traverse(Opened).As()
-               let shown = context.Field(new PlayedFrame(
-                   this with { Display = Display.Map(display => Fitted ? Shaped(display) : display) }, input.Converted(context.Encoding, light)) {
-                   Time = Clock.At(context).Held,
-                   Interval = Clock.Pace is 0f ? None : context.Time.Bind(_ => context.Shot).Map(shot => NodaTime.Duration.FromSeconds(double.Abs(Clock.Pace) / shot.Rate)),
+               select new PlayedFrame(this with { Display = Display.Map(display => Fitted ? Shaped(display) : display) }, input.Converted(context.Encoding, light)) {
+                   Time = time, Held = held, Runs = Clock.Pace is not 0f && context.Time.IsSome,
                    Later = Following(context, light), Drives = drives, Wall = wall, Tile = tile,
-               }).Converted(light, context.Encoding)
-               select Some<EffectResult>(Display.IsSome ? shown : input.Recolored(shown));
+               };
 
         Display Shaped(Display display)
             => display with { Screen = display.Screen with { Face = display.Screen.Face with { SizeWidth = display.Screen.Face.SizeHeight * context.Extent.Width / context.Extent.Height } } };
@@ -136,19 +167,19 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
     private Option<Picture> Following(EffectContext context, ColorEncoding light)
         => from raster in Interlaced
            from now in context.Time
-           let then = now + raster.Line * (0.5d * raster.Lines)
+           let then = now + raster.Line * (0.5d * raster.Lines / (Clock.Pace is 0f ? 1d : double.Abs(Clock.Pace)))
            where context.Numbered(then) != context.Number
            from next in context.At(then).ToOption()
            select next.Input.Converted(next.Context.Encoding, light);
 }
 
-[Description("A picture on its way through a video, in linear Rec.709, with what plays beside it")]
-public sealed record PlayedFrame(PlayedVideo Settings, Picture Picture) : ProceduralField {
-    [Description("Time since the clip began and the display was switched on")]
-    public NodaTime.Duration Time { get; init; }
+[Description("A picture on its way through a video, in linear Rec.709, with what plays beside it. Phosphor, slow cells, the locks of the set and links that feed on the display go on from the one before")]
+public sealed record PlayedFrame(PlayedVideo Settings, Picture Picture) : StreamFrame(Picture) {
+    [Description("Time since the clip began and the display was switched on, as noise and faults see it")]
+    public NodaTime.Duration Held { get; init; }
 
-    [Description("Time since the frame before, which phosphor, slow cells and links that feed on the display go on from. None starts each picture anew")]
-    public Option<NodaTime.Duration> Interval { get; init; }
+    [Description("Time from there to the moment a camera films it, which moves the bar its shutter leaves on a tube")]
+    public NodaTime.Duration Since { get; init; }
 
     [Description("Picture a field later, for interlaced scan")]
     public Option<Picture> Later { get; init; }

@@ -26,79 +26,13 @@ namespace Rasm.RhinoCommon.Viewport.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PlanCamera(Key Key, CameraView Camera, Vector2 Position, Vector2 Direction, Seq<Vector2> Field, GradientShape Fade);
+[Description("Draws cameras on a view from above: where each stands, which way it looks and how much it sees, with their paths, marks, a scale and a north")]
+public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Key, CameraView Camera)> Cameras) : View.Component {
+    private sealed record Placement(Key Key, CameraView Camera, Vector2 Position, Vector2 Direction, Seq<Vector2> Field, GradientShape Fade);
 
-public sealed class PlanProjection {
-    private readonly Transform _normalized;
-
-    private PlanProjection(CameraView camera, Transform normalized) => (Camera, _normalized) = (camera, normalized);
-
-    public CameraView Camera { get; }
-
-    public Point2d Project(Point3d point) => new(_normalized * point);
-
-    public Fin<(Seq<Point2d> Outline, Point2d Near, Point2d Far)> Project(CameraFrustum frustum)
-        => frustum.Project(Project).Map(outline => (outline, Project(frustum.Near.Center), Project(frustum.Far.Center)));
-
-    public Fin<Point3d> Locate(Point2d normalized, Plane level)
-        => from sight in Camera.Sight(normalized)
-           from along in Fault.Unless(Intersection.LinePlane(sight, level, out double crossing), RhinoReason.Missing, (normalized, level)).Map(_ => crossing)
-           select sight.PointAt(along);
-
-    public Vector2 Place(Point3d point, Size extent) => Placed(Project(point), extent);
-
-    public PlanCamera Place(Key key, CameraView camera, Size extent) {
-        CameraView shown = camera.In(Camera.Unit);
-        Vector2 position = Place(shown.Pose.Frame.Origin, extent);
-        Vector2 direction = Place(shown.Pose.Target, extent) - position;
-        return (from frustum in shown.Frustum(new Interval(0d, shown.TargetDepth))
-                from field in Project(frustum)
-                let outline = field.Outline.Map(corner => Placed(corner, extent)).Strict()
-                select new PlanCamera(key, camera, position, direction, outline, Faded(outline, Placed(field.Near, extent), Placed(field.Far, extent))))
-            .IfFail(_ => new PlanCamera(key, camera, position, direction, [], new GradientShape.Radial(UnitPoint.Center)));
-    }
-
-    private static Vector2 Placed(Point2d normalized, Size extent) => new((float)(normalized.X * extent.Width), (float)(normalized.Y * extent.Height));
-
-    private static GradientShape Faded(Seq<Vector2> outline, Vector2 near, Vector2 far) {
-        Vector2 low = new(outline.Min(static at => at.X), outline.Min(static at => at.Y));
-        Vector2 high = new(outline.Max(static at => at.X), outline.Max(static at => at.Y));
-        Vector2 size = high - low;
-        UnitPoint from = Within(near);
-        UnitPoint to = Within(far);
-        return outline.Count < 3 || from == to || Vector2.DistanceSquared(near, far) < 1f
-            ? new GradientShape.Radial(from) : new GradientShape.Axial(new UnitLine(from, to));
-
-        UnitPoint Within(Vector2 at) => UnitPoint.Clamped(new(size.X is > 0f ? (at.X - low.X) / size.X : 0.5f, size.Y is > 0f ? (at.Y - low.Y) / size.Y : 0.5f));
-    }
-
-    public static Fin<PlanProjection> Fit(Plane orientation, BoundingBox bounds, Size pixels, LengthUnit units, double minimumSpan, double border = CameraPlan.Border)
-        => from valid in Fault.Unless(orientation.IsValid && bounds.IsValid && pixels is { Width: > 0, Height: > 0 }
-                && minimumSpan is > 0d and < double.PositiveInfinity && border is >= 1d and < double.PositiveInfinity,
-                RhinoReason.Invalid, (orientation, bounds, pixels, minimumSpan, border))
-           let basis = orientation with { Origin = bounds.Center }
-           let local = new Box(basis, bounds.GetCorners())
-           let aspect = (double)pixels.Width / pixels.Height
-           let height = border * double.Max(minimumSpan, double.Max(local.Y.Length, local.X.Length / aspect))
-           let width = height * aspect
-           let clearance = double.Max(width, height)
-           let origin = local.PointAt(0.5d, 0.5d, 1d) + clearance * basis.ZAxis
-           let window = new FrustumWindow(-width / 2d, width / 2d, -height / 2d, height / 2d, clearance / 2d, local.Z.Length + clearance * 2d)
-           from finite in Fault.Unless(local.IsValid && origin.IsValid && window.IsValid, RhinoReason.Invalid, bounds)
-           let pose = new CameraPose(basis with { Origin = origin }, local.Center, new CameraLens.Parallel(window.Radius))
-           let camera = new CameraView(pose, window, pixels, units)
-           from normalized in camera.Map(CoordinateSystem.World, CoordinateSystem.Screen, normalizeScreen: true)
-           select new PlanProjection(camera, normalized);
-}
-
-public sealed record PlanTrace(Seq<Point3d> Points, bool Aim = false);
-
-public sealed record PlanMark(Key Key, Point3d At);
-
-public sealed record CameraPlan(PlanProjection Projection, Size Extent, params Seq<PlanCamera> Cameras) : View.Component {
     private const float Directed = 1f / 8f;
 
-    [Description("Border of a projection that keeps the direction of every camera on the plan")]
+    [Description("Border of a plan that keeps the direction of every camera on it")]
     public const double Border = 1d / (1d - 2d * Directed);
 
     private const float Reach = 8f;
@@ -121,12 +55,15 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
 
     public Option<ImageSource> Model { get; init; }
 
-    public Seq<PlanTrace> Traces { get; init; }
+    [Description("Paths over the plan. The one of an aim is dashed")]
+    public Seq<(Seq<Point3d> Points, bool Aim)> Traces { get; init; }
 
-    public Seq<PlanMark> Marks { get; init; }
+    public Seq<(Key Key, Point3d At)> Marks { get; init; }
 
+    [Description("Points of a path a person drags over the plan, each at the height it has")]
     public Option<Bound<Seq<Point3d>>> Stations { get; init; }
 
+    [Description("Draws all a camera sees up to its target, in place of its direction alone")]
     public bool Fields { get; init; }
 
     public bool Interactive { get; init; } = true;
@@ -143,32 +80,79 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
 
     public Option<View> Corner { get; init; }
 
+    // --- [PROJECTION]
+
+    [Description("The view straight down on a space, along the axes of a plane")]
+    public static Fin<CameraView> Above(Plane orientation, BoundingBox bounds, Size pixels, LengthUnit units, double minimumSpan, double border = Border)
+        => from valid in Fault.Unless(orientation.IsValid && bounds.IsValid && pixels is { Width: > 0, Height: > 0 }
+                && minimumSpan is > 0d and < double.PositiveInfinity && border is >= 1d and < double.PositiveInfinity,
+                RhinoReason.Invalid, (orientation, bounds, pixels, minimumSpan, border))
+           let basis = orientation with { Origin = bounds.Center }
+           let local = new Box(basis, bounds.GetCorners())
+           let aspect = (double)pixels.Width / pixels.Height
+           let height = border * double.Max(minimumSpan, double.Max(local.Y.Length, local.X.Length / aspect))
+           let width = height * aspect
+           let clearance = double.Max(width, height)
+           let origin = local.PointAt(0.5d, 0.5d, 1d) + clearance * basis.ZAxis
+           let window = new FrustumWindow(-width / 2d, width / 2d, -height / 2d, height / 2d, clearance / 2d, local.Z.Length + clearance * 2d)
+           from finite in Fault.Unless(local.IsValid && origin.IsValid && window.IsValid, RhinoReason.Invalid, bounds)
+           select new CameraView(basis with { Origin = origin }, local.Center, new CameraLens.Parallel(window.ShorterHalf), window, pixels, units);
+
+    private Transform Drawn
+        => Transform.Scale(Plane.WorldXY, Extent.Width, Extent.Height, 1d)
+            * Plan.Map(CoordinateSystem.World, CoordinateSystem.Screen, normalizeScreen: true).ThrowIfFail();
+
+    private static Vector2 At(Transform drawn, Point3d point) => At(new Point2d(drawn * point));
+
+    private static Vector2 At(Point2d point) => new((float)point.X, (float)point.Y);
+
+    private Placement Placed(Transform drawn, Key key, CameraView camera) {
+        CameraView shown = camera.In(Plan.Unit);
+        double depth = shown.TargetDepth;
+        Vector2 position = At(drawn, shown.Frame.Origin);
+        Seq<Vector2> field = shown.Outline(new Interval(0d, depth), point => new Point2d(drawn * point)).IfFail([]).Map(At).Strict();
+        return new Placement(key, camera, position, At(drawn, shown.Target) - position, field, Faded(field, At(drawn, shown.SheetAt(0d).Center), At(drawn, shown.SheetAt(depth).Center)));
+    }
+
+    private static GradientShape Faded(Seq<Vector2> outline, Vector2 near, Vector2 far) {
+        Vector2 low = new(outline.Map(static at => at.X).Min(near.X), outline.Map(static at => at.Y).Min(near.Y));
+        Vector2 size = new Vector2(outline.Map(static at => at.X).Max(near.X), outline.Map(static at => at.Y).Max(near.Y)) - low;
+        UnitPoint from = Within(near);
+        UnitPoint to = Within(far);
+        return outline.Count < 3 || from == to || Vector2.DistanceSquared(near, far) < 1f
+            ? new GradientShape.Radial(from) : new GradientShape.Axial(new UnitLine(from, to));
+
+        UnitPoint Within(Vector2 at) => UnitPoint.Clamped(new(size.X is > 0f ? (at.X - low.X) / size.X : 0.5f, size.Y is > 0f ? (at.Y - low.Y) / size.Y : 0.5f));
+    }
+
     // --- [DRAWING]
 
     public override View Build(BuildContext context) {
         PlotPlane plane = new PlotPlane.Cartesian(AxisRange.Validated(0f, Extent.Width).ThrowIfFail(),
             AxisRange.Validated(Extent.Height, 0f).ThrowIfFail());
         TimingCurve timing = context.Theme.Timing.Tone;
-        Seq<(PlanMark Mark, Vector2 At)> marks = Marks.Map(mark => (mark, Projection.Place(mark.At, Extent))).Strict();
+        Transform drawn = Drawn;
+        Seq<Placement> placed = Cameras.Map(row => Placed(drawn, row.Key, row.Camera)).Strict();
+        Seq<(Key Key, Vector2 At)> marks = Marks.Map(mark => (mark.Key, At(drawn, mark.At))).Strict();
         Seq<View> fields = Fields
-            ? Grouped(Cameras.Filter(static camera => camera.Field.Count >= 2), static camera => (camera.Position, camera.Field), (camera, group) =>
+            ? Grouped(placed.Filter(static camera => camera.Field.Count >= 2), static camera => (camera.Position, camera.Field), (camera, group) =>
                 Inked(new Figure.Path(camera.Field) { Closed = camera.Field.Count >= 3 }, new Key.Named(nameof(Fields)).Under(camera.Key), camera.Key,
                     s_field, Covered(camera, timing), (Behaving(camera.Key, group.Map(static peer => peer.Key)).Behavior, AccessibilityProperties.Empty)))
-            : Cameras.Bind(Direction);
-        Seq<View> traces = Traces.Map<View>(trace => Linework(trace.Points.Map(point => Projection.Place(point, Extent)).Strict(), trace.Aim ? 0.42f : 0.76f, trace.Aim ? s_dash : []));
-        Seq<View> keyed = marks.Map<View>(row => Inked(new Figure.Points([row.At]) { Marker = Some(s_diamond) }, row.Mark.Key, row.Mark.Key, s_mark,
+            : placed.Bind(Direction);
+        Seq<View> traces = Traces.Map<View>(trace => Linework(trace.Points.Map(point => At(drawn, point)).Strict(), trace.Aim ? 0.42f : 0.76f, trace.Aim ? s_dash : []));
+        Seq<View> keyed = marks.Map<View>(row => Inked(new Figure.Points([row.At]) { Marker = Some(s_diamond) }, row.Key, row.Key, s_mark,
             Pointed(timing) with { Fills = Seq<Paint>(new Paint.Solid(Gray(0.58f))) },
-            Behaving(row.Mark.Key, marks.Filter(peer => Near(peer.At, row.At)).Map(static peer => peer.Mark.Key))));
-        Seq<View> cameras = Grouped(Cameras, static camera => Vector2.Round(camera.Position / 2f), (camera, _) =>
+            Behaving(row.Key, marks.Filter(peer => Near(peer.At, row.At)).Map(static peer => peer.Key))));
+        Seq<View> cameras = Grouped(placed, static camera => Vector2.Round(camera.Position / 2f), (camera, _) =>
             Inked(new Figure.Points([camera.Position]) { Marker = Some(s_ring) }, camera.Key, camera.Key, s_camera, Pointed(timing),
-                Behaving(camera.Key, Cameras.Filter(peer => Near(peer.Position, camera.Position)).Map(static peer => peer.Key))));
+                Behaving(camera.Key, placed.Filter(peer => Near(peer.Position, camera.Position)).Map(static peer => peer.Key))));
         return new Layers([
             .. Model.Map<View>(static image => new Image(image).Grown()).ToSeq(),
             new Plotted(plane, (fields + traces + keyed + cameras).Map<Positioned>(static view => view) + Legend()) { Width = Sizing.Fill, Height = Sizing.Fill },
-            .. Stations.Map<View>(stations => new Interaction.Drag<Seq<Vector2>>(OnPlan(stations), Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(plane).Grown()).ToSeq(),
+            .. Stations.Map<View>(stations => new Interaction.Drag<Seq<Vector2>>(OnPlan(stations, drawn), Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(plane).Grown()).ToSeq(),
         ]).Grown();
 
-        Seq<View> Grouped<T>(Seq<PlanCamera> shown, Func<PlanCamera, T> key, Func<PlanCamera, Seq<PlanCamera>, View> draw)
+        Seq<View> Grouped<T>(Seq<Placement> shown, Func<Placement, T> key, Func<Placement, Seq<Placement>, View> draw)
             => toSeq(from grouped in shown.GroupBy(key)
                      let peers = toSeq(grouped).Strict()
                      let front = (peers.Find(peer => IsHovered(peer.Key)) || peers.Find(peer => Chosen.Contains(peer.Key))).IfNone(() => peers[0])
@@ -194,7 +178,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
             Accessibility = details.Accessibility,
         };
 
-    private Seq<View> Direction(PlanCamera camera) {
+    private Seq<View> Direction(Placement camera) {
         float length = camera.Direction.Length();
         return length > 0f && float.IsFinite(length) ? Lines(camera.Direction / length) : [];
 
@@ -204,7 +188,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
             Vector2 eye = camera.Position;
             Vector2 tip = eye + direction * reach;
             float alpha = Chosen.Contains(camera.Key) || IsHovered(camera.Key) ? 0.76f : 0.42f;
-            return camera.Camera.HorizontalFieldOfView.Match(
+            return new CameraMeasure.FieldOfView(CameraMeasureAxis.Horizontal).Of(camera.Camera).Match(
                 Some: angle => {
                     (float sine, float cosine) = float.SinCos((float)angle / 2f);
                     Vector2 center = eye + direction * (reach * cosine);
@@ -224,7 +208,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
         const float Inset = 10f;
         const float Tick = 3f;
         float baseline = Extent.Height - Inset;
-        double width = Projection.Camera.Window.Width;
+        double width = Plan.Window.Width;
         return North.Map(north => Seq(
                 new Positioned(new Vector2(Inset, Inset / 2f), Note(north)) { Align = UnitPoint.Top },
                 Line(new(Inset - Tick, Inset * 2.5f), new(Inset, Inset * 2f), new(Inset + Tick, Inset * 2.5f)),
@@ -245,15 +229,17 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
 
     // --- [STATIONS]
 
-    private Bound<Seq<Vector2>> OnPlan(Bound<Seq<Point3d>> stations) {
+    private Bound<Seq<Vector2>> OnPlan(Bound<Seq<Point3d>> stations, Transform drawn) {
         return stations.Focused(
-            points => Some(points.Map(point => Projection.Place(point, Extent)).Strict()),
-            (points, placed) => placed.Map((at, index) => points.Find(point => Projection.Place(point, Extent) == at)
+            points => Some(points.Map(point => At(drawn, point)).Strict()),
+            (points, placed) => placed.Map((at, index) => points.Find(point => At(drawn, point) == at)
                 .Match(Some: static point => Fin.Succ(point), None: () => Located(at, points.At(index) || points.Last))).Traverse(identity).As().Map(static moved => moved.Strict()));
 
         Fin<Point3d> Located(Vector2 at, Option<Point3d> beside)
-            => Projection.Locate(new Point2d(at.X / Extent.Width, at.Y / Extent.Height),
-                Projection.Camera.Pose.Frame with { Origin = beside.IfNone(Projection.Camera.Pose.Target) });
+            => from sight in Plan.Sight(new Point2d(at.X / Extent.Width, at.Y / Extent.Height))
+               let level = Plan.Frame with { Origin = beside.IfNone(Plan.Target) }
+               from along in Fault.Unless(Intersection.LinePlane(sight, level, out double crossing), RhinoReason.Missing, (at, level)).Map(_ => crossing)
+               select sight.PointAt(along);
     }
 
     // --- [STYLES]
@@ -271,7 +257,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
             },
         };
 
-    private static ViewStyle Covered(PlanCamera camera, TimingCurve timing) {
+    private static ViewStyle Covered(Placement camera, TimingCurve timing) {
         ViewStyle pointed = Emphasis(0.31f, 0.92f, 1.1f);
         return Emphasis(0.075f, 0.22f, 0.5f) with {
             States = [(StyleState.Chosen, Emphasis(0.2f, 0.68f, 0.85f)), (StyleState.Hovered, pointed), (StyleState.Focused, pointed)],

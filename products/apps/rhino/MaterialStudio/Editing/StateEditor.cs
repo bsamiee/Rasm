@@ -4,6 +4,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
@@ -106,22 +107,35 @@ internal static class StateEditor {
 
     private static Option<(MaterialDesign Today, int Count)> Moved(StudioState state) => state.Finish.Bind(static finish => s_moved(finish.Design));
 
+    private static Option<DesignMaterial> Kept(StudioState state)
+        => state.Stored.Bind(entry => Contents.Live<DesignMaterial>(state.Document, entry.Id)).Filter(static material => material.IsFromAnotherVersion);
+
     internal static Group<StudioState> Library { get; } = new(
-        Row.Show<StudioState>("Changed", static state => new View.Text(Moved(state).Map(static moved => moved.Count switch {
-            1 => "The library changed one value here.",
-            var count => string.Create(LocalText.Culture, $"The library changed {count:N0} values here."),
-        }).IfNone("")) { Role = TypeRole.Note }),
-        Row.Change<StudioState>("See Them", static state => Moved(state).ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialDesign))).Bind(moved => Against(state, moved.Today, "with the library’s values"))) with {
-            Help = "Compare the material as it is with the same one on today’s presets.",
+        new Group<StudioState>(
+            Row.Show<StudioState>("Changed", static state => new View.Text(Moved(state).Map(static moved => moved.Count switch {
+                1 => "The library changed one value here.",
+                var count => string.Create(LocalText.Culture, $"The library changed {count:N0} values here."),
+            }).IfNone("")) { Role = TypeRole.Note }),
+            Row.Change<StudioState>("See Them", static state => Moved(state).ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialDesign))).Bind(moved => Against(state, moved.Today, "with the library’s values"))) with {
+                Help = "Compare the material as it is with the same one on today’s presets.",
+            },
+            Row.Change<StudioState>("Take Them", static state => StudioState.Designed.Changed(state, static design => design.Edit(MaterialEdit.Update()))) with {
+                Help = "Values you set yourself stay.",
+            },
+            Row.Change<StudioState>("Leave Them", static state => StudioState.Designed.Changed(state, static design => design.Edit(MaterialEdit.Keep()))) with {
+                Help = "The material stays as it is, until the library changes again.",
+            }) {
+            Name = "Values", Shown = static state => Moved(state).IsSome,
         },
-        Row.Change<StudioState>("Take Them", static state => StudioState.Designed.Changed(state, static design => design.Edit(MaterialEdit.Update()))) with {
-            Help = "Values you set yourself stay.",
-        },
-        Row.Change<StudioState>("Leave Them", static state => StudioState.Designed.Changed(state, static design => design.Edit(MaterialEdit.Keep()))) with {
-            Help = "The material stays as it is, until the library changes again.",
+        new Group<StudioState>(
+            Row.Show<StudioState>("Kept", static _ => new View.Text("Another version of the library formed the maps of this material. They stay as they are.") { Role = TypeRole.Note }),
+            Row.Run<StudioState>("Form Again", static state => Kept(state).Map(static material => material.Renew).ToFin(Fault.Of(RhinoReason.Missing, nameof(DesignMaterial)))) with {
+                Help = "Form the material with the version you have now, on every wall that wears it. The look can change a little, and undo does not bring the old maps back.",
+            }) {
+            Name = "Maps", Shown = static state => Kept(state).IsSome,
         }) {
         Name = nameof(Library),
-        Shown = static state => Moved(state).IsSome,
+        Shown = static state => Moved(state).IsSome || Kept(state).IsSome,
     };
 
     // --- [CONTROLS]

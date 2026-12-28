@@ -152,7 +152,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
            where (long)prior.Pixels.Width * now.Pixels.Height == (long)prior.Pixels.Height * now.Pixels.Width && now.Matches(prior, tolerances)
            select previous;
 
-    public bool Walking(Tolerances tolerances) => Frame.Exists(frame => Viewer.Exists(viewer => !viewer.Camera.Pose.Matches(frame.Camera.Pose, tolerances)));
+    public bool Walking(Tolerances tolerances) => Frame.Exists(frame => Viewer.Exists(viewer => !viewer.Camera.StandsWith(frame.Camera, tolerances)));
 
     public Fin<GradedFrame> RequiredFrame => Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(Frame)));
 
@@ -187,7 +187,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     private static StateReading<PictureReading> Reading(RhinoDoc doc, StateSource<WorkspaceView> view, PictureCache cache) {
         StateSource<EffectChain> stacks = EffectList.Source<GradeEffect, EffectChain>(doc);
-        StateReading<Option<(Guid Viewport, CameraView Camera)>> live = CameraSource.Live(doc, ViewportTarget.Active);
+        StateReading<Option<(Guid Viewport, CameraView Camera)>> live = CameraView.Live(doc, ViewportTarget.Active);
         Ref<Option<Owned<Exposure>>> slot = Ref(Option<Owned<Exposure>>.None);
         Ref<Option<Owned<(KeptGeneration Kept, Option<GradedFrame> Frame)>>> comparison =
             Ref(Option<Owned<(KeptGeneration, Option<GradedFrame>)>>.None);
@@ -248,9 +248,9 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             Option<ViewportComparison> compared, Option<GradedFrame> frame, Tolerances tolerances) {
             bool Shows((Guid Viewport, CameraView Camera) viewer)
                 => compared.Match(Some: held => viewer.Viewport == held.ViewportId,
-                    None: () => frame.ForAll(graded => viewer.Camera.Pose.Matches(graded.Camera.Pose, tolerances)));
+                    None: () => frame.ForAll(graded => viewer.Camera.StandsWith(graded.Camera, tolerances)));
             return active.ForAll(Shows) ? IO.pure(active)
-                : CameraSource.Read(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true)).Map(seen => seen.Find(Shows) || active);
+                : CameraView.Read(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true)).Map(seen => seen.Find(Shows) || active);
         }
 
         IO<DocumentMark> watchScene =
@@ -300,7 +300,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from active in live.Read
             let result = picture.IfNone(static () => new PictureReading(None))
             from viewer in Viewing(active, shown.ViewportComparison, result.Frame, tolerances)
-            from followed in cache.Follow(stamp.Bind(now => viewer.Map(seen => (now, seen.Camera.Pose))))
+            from followed in cache.Follow(stamp.Bind(now => viewer.Map(seen => (now, seen.Camera))))
             from projection in IO.lift(() => (
                 Sheets: result.Frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>()),
                 Live: Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport).Filter(port => active.Exists(current => current.Viewport == port.Id)).Map(static port => {

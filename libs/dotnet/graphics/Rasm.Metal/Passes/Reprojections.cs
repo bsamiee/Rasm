@@ -26,6 +26,7 @@ internal static class Reprojections {
             Reprojection.Velocity moved => Work.Transform(moved.Depth, moved, AccumulatedPicture.Moved),
             Reprojection.Flow flow => Matching(flow.Settings).Map(record => Work.Draw(flow, extent, (scope, _, destination) => scope.Record(nameof(Planners.imaging_flow_plan), _ => record,
                 (imaging_flow_role.forward, destination), [(imaging_flow_role.first, flow.Picture), (imaging_flow_role.second, flow.Target)]))),
+            Reprojection.Joined joined => Work.Draw(joined, extent, Layered),
             Reprojection.Between between => Matching(between.Settings).Map(record => Work.Draw(between, extent, (scope, _, destination) =>
                 scope.Record(nameof(Planners.imaging_frame_between_plan), _ => new Imaging_frame_between {
                     flow = record with { halvings = (uint)between.Halvings }, interval = between.Interval, moment = between.Moment,
@@ -35,6 +36,15 @@ internal static class Reprojections {
                     (imaging_flow_role.forward, between.Forward.Map(static held => held.Vectors)), (imaging_flow_role.backward, between.Backward.Map(static held => held.Vectors)),
                 ]))),
         };
+
+    private static unsafe IO<Unit> Layered(CommandScope scope, Reprojection.Joined joined, MPSImage destination)
+        => scope.Record(nameof(Planners.imaging_motion_layers_plan), pins => new imaging_motion_stack {
+            layers = pins.Of<imaging_motion_layer>(joined.Layers.Map(static layer => new imaging_motion_layer {
+                field = layer.Field, corner = layer.Place.Low.Vector, extent = layer.Place.High.Vector - layer.Place.Low.Vector, share = layer.Share,
+                join = layer.Added ? imaging_motion_join.added : imaging_motion_join.over,
+            }).ToArray()),
+            count = (uint)joined.Layers.Count, seconds = joined.Seconds,
+        }, (imaging_motion_role.joined, destination), joined.Layers.Map(static (layer, index) => (imaging_motion_role.layer + (uint)index, new PlannedSource(layer.Vectors))));
 
     private static Fin<Imaging_flow> Matching(FlowSettings settings)
         => Fault.Unless(settings is { Contrast: > 0f and <= 1f, Outlier: > 0f and <= 1f, Tolerance: > 0f and < float.PositiveInfinity, Relative: >= 0f and <= 1f, Cut: >= 0f and <= 1f },

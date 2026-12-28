@@ -311,8 +311,8 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         CommandStream buffer, Option<FrameOrder> order, GraphItem root, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<KernelResource> readings,
         string name, Func<CommandScope, IO<T>> made, Func<T, Option<IMTLTexture>> drawn, Option<GraphicsStream> coding = default)
         => from graph in IO.lift(() => Graph(root, readings, supplied))
-           from own in IO.lift(coding.Traverse(_ => graph.Digest(root).Map(TextureKey.Pass)).As())
-           from coded in graph.Coded.Filter(row => own != Some(TextureKey.Pass(row.Digest))).IterM(row => Decoded(buffer, row.Picture, row.Frame, row.Digest, supplied))
+           from own in IO.lift(coding.Traverse(stream => graph.Digest(root).Map(digest => (Digest: digest, Stream: stream))).As())
+           from played in graph.Replays.Filter(row => !own.Exists(held => held.Digest == row.Digest)).IterM(row => Decoded(buffer, row.Picture, row.Frame, row.Digest, supplied))
            let bound = order.Bind(static held => held.Textures).ToSeq().Bind(textures => graph.Identified().Choose(entry =>
                Optional(entry.Node.Work as Work.Supplied).Bind(textures.Bound)
                    .Map(plane => (entry.Node.Digest, Plane: plane, Read: textures.Settled && entry.Required && plane.Digest.IsNone)))).Strict()
@@ -321,11 +321,11 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
            let digests = toHashMap(hashed)
            let contents = toHashMap(bound.Choose(entry => (entry.Plane.Digest || digests.Find(entry.Plane.Texture.Handle)).Map(digest => (entry.Digest, digest))))
            from observed in IO.lift(() => buffer.Resources.Observe(contents))
-           let nodes = graph.Compiled(contents, key => own == Some(key) || (buffer.Purpose is CommandPurpose.Rehearsal && !graph.Apart.Contains(key.Digest)) ? None : buffer.Resources.Found(key))
+           let nodes = graph.Compiled(contents, key => own.Exists(held => TextureKey.Pass(held.Digest) == key) || (buffer.Purpose is CommandPurpose.Rehearsal && !graph.Apart.Contains(key.Digest)) ? None : buffer.Resources.Found(key))
            let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(name)
            from scope in IO.lift(() => {
                buffer.Label = buffer.Purpose is CommandPurpose.Lent ? buffer.Label : operation;
-               CommandScope opened = new(this, buffer, order, graph, operation, nodes.Count, StartSpan(operation), progress) { Coding = coding };
+               CommandScope opened = new(this, buffer, order, graph, operation, nodes.Count, StartSpan(operation), progress) { Coding = own };
                buffer.OnDrop(opened.Drop);
                return opened;
            })
@@ -336,24 +336,29 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     // --- [STREAMS]
 
-    private IO<Unit> Decoded(CommandStream buffer, Picture.Generated picture, CodedFrame frame, UInt128 digest, Option<FramePixels> supplied) {
+    private IO<Unit> Decoded(CommandStream buffer, Picture.Generated picture, StreamFrame frame, UInt128 digest, Option<FramePixels> supplied) {
         return IO.lift(() => buffer.Resources.Found(TextureKey.Pass(digest))).Bind(found => found.IsSome ? unitIO
-            : from own in IO.lift(Fault.Unless(buffer.Purpose is not CommandPurpose.Lent, MetalReason.Unsupported, nameof(CodedFrame)))
+            : from own in IO.lift(Fault.Unless(buffer.Purpose is not CommandPurpose.Lent, MetalReason.Unsupported, frame.GetType()))
               from streams in IO.lift(() => _shared.Opened(typeof(StreamCache), static _ => Fin.Succ(new StreamCache())))
-              from drawn in IO.lift(() => streams.Taken(frame.Number, number => frame.Earlier(number).Bind(earlier => Digested(new Picture.Generated(picture.Extent, earlier))).ToOption())
-                      .Map(Fin.Succ).IfNone(static () => GraphicsStream.Create().Map(static stream => (Number: -1, Stream: stream))))
+              let counting = Streams.Counting(picture.Extent)
+              from drawn in IO.lift(() => streams.Taken(frame.Number, Named, number => Numbered(number).Bind(counting).Map(static plan => (plan.Earlier, plan.Carried)).IfFail(static _ => (0u, 0UL))))
                   .Transferring(resting => toSeq(Range(resting.Number + 1, frame.Number - resting.Number)).IterM(number => Shown(number, resting.Stream))
-                          .Map(_ => streams.Rested(digest, frame.Number, resting.Stream)),
+                          .Map(_ => streams.Rested(Named(frame.Number).IfNone(digest), frame.Number, resting.Stream)),
                       static resting => IO.lift(resting.Stream.Dispose))
-              from kept in IO.lift(() => buffer.Resources.Found(TextureKey.Pass(digest)).ToFin(Fault.Of(MetalReason.OutOfMemory, nameof(CodedFrame))))
+              from kept in IO.lift(() => buffer.Resources.Found(TextureKey.Pass(digest)).ToFin(Fault.Of(MetalReason.OutOfMemory, frame.GetType())))
               select unit);
 
         IO<Unit> Shown(int number, GraphicsStream stream)
-            => from shown in IO.lift(() => number == frame.Number ? picture : frame.Earlier(number).Map(earlier => new Picture.Generated(picture.Extent, earlier)))
-               from ended in Finished(buffer.Pace, commands => Encoded(commands, None, shown, None, supplied, [], nameof(CodedFrame), static _ => unitIO, static _ => None, Some(stream)))
+            => from shown in IO.lift(() => Numbered(number).Map(Drawn))
+               from ended in Finished(buffer.Pace, commands => Encoded(commands, None, shown, None, supplied, [], frame.GetType().Name, static _ => unitIO, static _ => None, Some(stream)))
                select ended;
 
-        Fin<UInt128> Digested(Picture earlier) => Graph(earlier, [], supplied).Bind(graph => graph.Digest(earlier));
+        Option<UInt128> Named(int number)
+            => frame.Earlier(number).Map(held => new Picture.Generated(picture.Extent, held)).Bind(held => Graph(held, [], supplied).Bind(graph => graph.Digest(held))).ToOption();
+
+        Fin<StreamFrame> Numbered(int number) => number == frame.Number ? frame : frame.Earlier(number);
+
+        Picture.Generated Drawn(StreamFrame at) => ReferenceEquals(at, frame) ? picture : new Picture.Generated(picture.Extent, at);
     }
 
     private Fin<PictureGraph> Graph(GraphItem root, Seq<KernelResource> readings, Option<FramePixels> supplied)

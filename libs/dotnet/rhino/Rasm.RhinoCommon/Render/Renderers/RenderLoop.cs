@@ -29,19 +29,19 @@ internal sealed record PassState(CameraView Camera, uint Frame) {
     internal int Restarts { get; init; }
 
     internal static bool Overlap(CameraView before, CameraView now) {
-        return before.Unit == now.Unit && (before.Pose.Lens is CameraLens.Parallel) == (now.Pose.Lens is CameraLens.Parallel)
-            && before.Pose.Frame.ZAxis * now.Pose.Frame.ZAxis > double.Cos(double.Pi / 4d)
+        return before.Unit == now.Unit && (before.Lens is CameraLens.Parallel) == (now.Lens is CameraLens.Parallel)
+            && before.Frame.ZAxis * now.Frame.ZAxis > double.Cos(double.Pi / 4d)
             && Seq(now.Window.Near, now.TargetDepth, now.Window.Far).Exists(depth => {
                 Rectangle3d sheet = now.SheetAt(depth);
                 return Seq(0, 1, 2, 3).Map(sheet.Corner).Add(sheet.Center).Exists(Seen);
             });
 
         bool Seen(Point3d point) {
-            Vector3d sight = point - before.Pose.Frame.Origin;
-            double depth = -(sight * before.Pose.Frame.ZAxis);
+            Vector3d sight = point - before.Frame.Origin;
+            double depth = -(sight * before.Frame.ZAxis);
             Rectangle3d sheet = before.SheetAt(depth);
-            return (depth > 0d || before.Pose.Lens is CameraLens.Parallel)
-                && sheet.X.IncludesParameter(sight * before.Pose.Frame.XAxis) && sheet.Y.IncludesParameter(sight * before.Pose.Frame.YAxis);
+            return (depth > 0d || before.Lens is CameraLens.Parallel)
+                && sheet.X.IncludesParameter(sight * before.Frame.XAxis) && sheet.Y.IncludesParameter(sight * before.Frame.YAxis);
         }
     }
 

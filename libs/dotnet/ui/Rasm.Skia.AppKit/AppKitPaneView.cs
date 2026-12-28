@@ -267,7 +267,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor {
     }
 
     public override void KeyDown(NSEvent theEvent) {
-        bool keypadFirst = theEvent.Keypad.IsSome && Session.Exists(static session => !session.IsComposing);
+        bool keypadFirst = MacKeys.Keypad(theEvent.KeyCode).IsSome && Session.Exists(static session => !session.IsComposing);
         bool taken = keypadFirst
             ? Struck(theEvent) || _entering.Exists(open => open.Context.HandleEvent(theEvent))
             : _entering.Exists(open => open.Context.HandleEvent(theEvent)) || Struck(theEvent);

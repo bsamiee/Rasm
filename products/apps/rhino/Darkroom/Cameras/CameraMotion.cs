@@ -59,7 +59,7 @@ internal static class CameraMotion {
             .. path.Path is CameraPath.AboveGround ? Seq(
                 Walked(nameof(CameraPath.AboveGround.Height), static walk => walk.Height, static (walk, height) => walk with { Height = height }),
                 Walked(nameof(CameraPath.AboveGround.Stride), static walk => walk.Stride, static (walk, stride) => walk with { Stride = stride })) : [],
-            .. path.Drawn() is CameraPath.FromPoints { Points.Count: > 1 } ? Seq(Setting(nameof(CameraPath.FromPoints.Smooth),
+            .. path.Drawn() is CameraPath.FromPoints { Timed: false, Points.Count: > 1 } ? Seq(Setting(nameof(CameraPath.FromPoints.Smooth),
                 static held => held.Drawn() is CameraPath.FromPoints drawn ? Some(drawn.Smooth) : None,
                 static (held, smooth) => held.Drawn() is CameraPath.FromPoints drawn ? Some(held.Redrawn(drawn with { Smooth = smooth })) : None, new Domain<bool>.Any())) : [],
         ];
@@ -94,7 +94,7 @@ internal static class CameraMotion {
         return CameraNavigation.Start(doc, "Camera.AddMotion",
             from method in Offered<AnimationKind>(doc, "Camera.AddMotion", [
                 ("AddView.Turntable", entry.Camera(doc).Bind(camera => IO.lift<AnimationKind>(() =>
-                    new AnimationKind.Orbit(camera.In(doc.ModelUnits).Pose.Target, Vector3d.ZAxis, double.Tau)).OnMainThread)),
+                    new AnimationKind.Orbit(camera.In(doc.ModelUnits).Target, Vector3d.ZAxis, double.Tau)).OnMainThread)),
                 ("Camera.Connect", Connected(workspace, entry.SourceId)),
                 ("AddView.FlyThrough", Rail(doc, target: false).Map<AnimationKind>(static path => new AnimationKind.Flythrough(path))),
                 ("Camera.AimAlongPath", from eye in Rail(doc, target: false)

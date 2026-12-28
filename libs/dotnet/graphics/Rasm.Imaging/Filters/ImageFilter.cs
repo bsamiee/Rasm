@@ -15,6 +15,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Warping;
 using UnitsNet;
 
 namespace Rasm.Imaging.Filters;
@@ -101,6 +102,24 @@ public closed record ImageFilter {
         [Description("The same for a light so bright that its blur shows by itself")] public float HighlightDetail { get; init; } = 32f;
         public WrapMode Border { get; init; } = WrapMode.Clamp;
     }
+    [Description("Light smeared along a path through each place, in pixels from its middle to its end: one way everywhere, away from a center, around it, or along a picture of motion")]
+    public sealed record Smeared(Vector2 Travel, Gamut Working) : ImageFilter {
+        [Description("Place the zoom and the spin leave still, as a share of the picture")] public Vector2 Center { get; init; } = new(0.5f);
+        [Description("Pixels the path adds away from the center at the rim, toward it below 0")] public float Zoom { get; init; }
+        [Description("Pixels the path adds around the center at the rim")] public float Spin { get; init; }
+        [Description("Power of the distance from the center by which zoom and spin grow, 1 for a turning or approaching picture")] public float Order { get; init; } = 1f;
+        [Description("Shape of the rim through the corners, 1 a circle and 0 an ellipse with the sides of the picture")] public float Roundness { get; init; } = 1f;
+        [Description("Exposure along the path, and in seconds over the picture of motion")] public Shutter Shutter { get; init; } = Shutter.Instant;
+        [Description("Motion the light follows around its curves, and how its vectors read")] public Option<(Picture Vectors, motion_field Field)> Motion { get; init; }
+        [Description("Most pixels the motion carries light over the whole exposure")] public float Reach { get; init; } = float.PositiveInfinity;
+        [Description("Share of the path at each place, from 0 to 1 in red")] public Option<Picture> Share { get; init; }
+        [Description("Standard deviation of the light along the path as a share of its half, 16 for an even one")] public float Softness { get; init; } = 16f;
+        [Description("Share of the light that parts into its wavelengths along the path")] public float Dispersion { get; init; }
+        [Description("Share of its own light by which a place weighs less, which keeps a single bright pixel from flickering and dims it")] public float Steadiness { get; init; }
+        [Description("What lies beyond the picture. Left out of the mean where unset")] public Option<WrapMode> Border { get; init; }
+    }
+    [Description("Moves that strokes of a brush lay over a picture, in short sides right and down. The picture itself tells its size alone")]
+    public sealed record Brushwork(Seq<BrushStroke> Strokes) : ImageFilter;
     [Description("A picture photographed on film, and shown")]
     public sealed record Photographed(FilmPhotograph Film, FilmRun Run, Gamut Working) : ImageFilter {
         [Description("What the film is exposed to")] public FilmLight Light { get; init; } = new FilmLight.Color();

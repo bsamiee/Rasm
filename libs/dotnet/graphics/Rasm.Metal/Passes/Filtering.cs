@@ -85,6 +85,8 @@ internal static class Filtering {
                 select restored),
             ImageFilter.BrightPass bright => Pass(target => Lenses.Selected(target, bright)),
             ImageFilter.Defocused lens => Pass(target => Lenses.Defocused(target, lens)),
+            ImageFilter.Smeared smeared => Pass(target => Smear(target, smeared)),
+            ImageFilter.Brushwork brushwork => Pass(target => WarpMaps.Brushed(target, brushwork.Strokes)),
             ImageFilter.Glazed glazed => Pass(target => Panes.Glazed(target, glazed)),
             ImageFilter.Glare glare => Pass(target => Lenses.Glared(target, glare)),
             ImageFilter.LocalTone tone => Pass(target => LocalContrast.Toned(target, tone)),
@@ -159,11 +161,27 @@ internal static class Filtering {
         return target.Scope.Record(nameof(Planners.imaging_blur_plan), _ => new imaging_blur_work {
             blur = new imaging_blur {
                 radius = new Vector2((float)gaussian.SigmaX, (float)gaussian.SigmaY) / Softness, opening = imaging_blur_opening.even, softness = Softness,
-                edge = gaussian.Border.Map(black: imaging_blur_edge.transparent, clamp: imaging_blur_edge.clamp, periodic: imaging_blur_edge.periodic, mirror: imaging_blur_edge.mirror),
+                edge = Edge(gaussian.Border),
             },
             frame = new imaging_blur_frame { pixel = 1f, reads = 256u, exact = 1 },
         }, (imaging_blur_role.picture, target.Destination), [(imaging_blur_role.scene, target.Source)]);
     }
+
+    private static IO<Unit> Smear(Target target, ImageFilter.Smeared smeared)
+        => target.Scope.Record(nameof(Planners.imaging_path_blur_plan), _ => new imaging_path_blur_work {
+            blur = new imaging_path_blur {
+                travel = smeared.Travel, center = smeared.Center, zoom = smeared.Zoom, spin = smeared.Spin, order = smeared.Order, roundness = smeared.Roundness, shutter = smeared.Shutter.Parameters(),
+                reach = smeared.Reach, softness = smeared.Softness, dispersion = smeared.Dispersion, steadiness = smeared.Steadiness,
+                edge = smeared.Border.Map(Edge).IfNone(imaging_blur_edge.normalize),
+            },
+            motion = smeared.Motion.Map(static held => held.Field).IfNone(default(motion_field)),
+            frame = new imaging_blur_frame { pixel = 1f, reads = 256u, primaries = ColorEncoding.Linear(smeared.Working).Stored.primaries },
+        }, (imaging_blur_role.picture, target.Destination), [
+            (imaging_blur_role.scene, target.Source), (imaging_blur_role.share, smeared.Share), (imaging_blur_role.motion, smeared.Motion.Map(static held => held.Vectors)),
+        ]);
+
+    private static imaging_blur_edge Edge(WrapMode border)
+        => border.Map(black: imaging_blur_edge.transparent, clamp: imaging_blur_edge.clamp, periodic: imaging_blur_edge.periodic, mirror: imaging_blur_edge.mirror);
 
     internal static unsafe IO<Unit> Correlate(Target target, Seq<ImageFilter.Correlation> kernels, imaging_correlation_joining joining, float gain = 1f) {
         float[] weights = [.. kernels.SelectMany(static kernel => kernel.Weights)];

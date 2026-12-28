@@ -168,9 +168,9 @@ internal sealed record FollowingRecord(uint Type, Seq<FollowedNumber> Follows, F
 }
 
 internal sealed record BoundFields(Seq<SimulationField> Fields, Seq<BoundField> Bound, Seq<FollowedRow> Rows) {
-    internal uint Passing => Fields.Exists(static field => field.Rewritten) ? 1u : 0u;
+    internal uint Passing => Fields.Exists(static held => held.Rewritten) ? 1u : 0u;
 
-    internal Seq<IMTLTexture> Textures => Bound.Choose(static field => field is BoundPicture picture ? Some(picture.Texture) : None);
+    internal Seq<IMTLTexture> Textures => Bound.Choose(static held => held is BoundPicture picture ? Some(picture.Texture) : None);
 
     internal static IO<BoundFields> Of(MetalRenderer renderer, Seq<SimulationShape> shapes, Seq<FollowedRow> rows) {
         Seq<SimulationField> fields = (shapes.Choose(static shape => shape.Field) + rows.Bind(static row => row.Numbers.Map(static number => number.Field))).Distinct().Strict();

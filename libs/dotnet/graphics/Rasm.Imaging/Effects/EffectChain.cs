@@ -189,7 +189,7 @@ public sealed record EffectChain {
                 Luts = context.Luts.Union(assets.Luts),
                 Clips = context.Clips.Union(assets.Clips),
                 SourceColor = Some(context.SourceColor.IfNone((input, context.Encoding))),
-                Shot = Some(context.Shot.IfNone(() => new Shot(Clip.PicturesPerSecond, static _ => UInt128.Zero, (_, _) => (input, context)))),
+                Shot = Some(context.Shot.IfNone(() => new Shot(Clip.PicturesPerSecond, static _ => UInt128.Zero, (_, _) => (input, context)) { Unstated = true })),
             })
             .Bind(start => IO.lift(EffectGraph.Stepped(new EffectGraph(start, [], input, start) { Chain = Effects }, Effects)));
 

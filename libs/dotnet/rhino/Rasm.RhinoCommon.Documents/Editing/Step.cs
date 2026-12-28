@@ -10,12 +10,12 @@ namespace Rasm.RhinoCommon.Documents.Editing;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Step<T>(Func<T, IO<T>> Run, object Subject) where T : class {
-    public Option<Func<T, bool>> Holds { get; init; }
+    public Func<T, bool> Holds { get; init; } = static _ => false;
 }
 
 public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchanged, Func<T, T, IO<T>> Commit) where T : class {
     public IO<T> Apply(T live, Seq<Step<T>> steps)
-        => OnTarget([live], IO.lift(() => steps.AsEnumerable().TakeWhile(step => step.Holds.Exists(holds => holds(live))).Count())
+        => OnTarget([live], IO.lift(() => steps.AsEnumerable().TakeWhile(step => step.Holds(live)).Count())
             .Bind(prefix => prefix == steps.Count
                 ? IO.pure(live)
                 : Staged(live, steps, prefix, static _ => unitIO).Map(static edited => edited.Value)));
@@ -26,7 +26,7 @@ public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchange
         => IO.env.Bind(IO<(T Value, TResult Result)> (EnvIO scope) => (
             from staged in Copy(live).Scoped(Some(scope))
             from current in steps.Map(static (step, index) => (Step: step, Index: index)).Skip(prefix).FoldM(staged, (held, row) =>
-                OnTarget([held], IO.lift(() => row.Index > prefix && row.Step.Holds.Exists(holds => holds(held))
+                OnTarget([held], IO.lift(() => row.Index > prefix && row.Step.Holds(held)
                         ? IO.pure(held)
                         : row.Step.Run(held)).Flatten().Scoped(Some(scope)))
                     .Bind(next => Dropped(held, live, next).Map(_ => next))
@@ -106,7 +106,7 @@ public static class Step {
                 Succ: access => Write<T>(target => IO.lift(() => {
                     access.Write(target, value);
                     return Fault.Unless(Took(access.Read(target)), RhinoReason.Declined, (member, value));
-                }), expression) with { Holds = Some<Func<T, bool>>(target => Conversions.Same(access.Read(target), value)) },
+                }), expression) with { Holds = target => Conversions.Same(access.Read(target), value) },
                 Fail: error => Write<T>(_ => IO.fail<Unit>(error), expression));
 
         bool Took(TValue held)
@@ -119,7 +119,7 @@ public static class Step {
 
     public static Step<T> Set<T, TValue>(
         Func<T, TValue> read, Action<T, TValue> write, TValue value, [CallerArgumentExpression(nameof(write))] string expression = "") where T : class
-        => Write<T>(target => IO.lift(() => write(target, value)), expression) with { Holds = Some<Func<T, bool>>(target => Conversions.Same(read(target), value)) };
+        => Write<T>(target => IO.lift(() => write(target, value)), expression) with { Holds = target => Conversions.Same(read(target), value) };
 
     public static Step<T> Write<T>(Func<T, IO<Unit>> write, [CallerArgumentExpression(nameof(write))] string expression = "") where T : class
         => Then<T>(target => write(target).Map(_ => target), expression);
@@ -167,32 +167,16 @@ public static class Step {
 
     extension(GeometryBase geometry) {
         public Fin<Seq<ComponentIndex>> Within(Seq<ComponentIndex> components) {
-            return components.Head.Match(
-                Some: first => components.ForAll(component => component.ComponentIndexType == first.ComponentIndexType)
-                    ? Validate(geometry, components, Tested(geometry, first.ComponentIndexType), static component => component)
-                    : ValidateMixed(geometry, components),
-                None: static () => Seq<ComponentIndex>());
-
-            static Fin<Seq<ComponentIndex>> ValidateMixed(GeometryBase owner, Seq<ComponentIndex> requested) {
-                HashMap<ComponentIndexType, Option<Func<int, bool>>> tests = toHashMap(
-                    requested.Map(static component => component.ComponentIndexType).Distinct().Map(kind => (kind, Tested(owner, kind))));
-                return Calls.Each(requested, (component, at) => Checked(owner, component, component, tests.Find(component.ComponentIndexType).Flatten(), at));
-            }
+            FrozenDictionary<ComponentIndexType, Option<Func<int, bool>>> tests = components.Map(static component => component.ComponentIndexType).Distinct()
+                .ToFrozenDictionary(static kind => kind, kind => Tested(geometry, kind));
+            return Calls.Each(components, (component, at) => tests[component.ComponentIndexType].Match<Fin<ComponentIndex>>(
+                Some: holds => Fault.Unless(holds(component.Index), RhinoReason.OutOfRange, (component, Geometry: geometry.ObjectType), at).Map(_ => component),
+                None: () => Fault.Of(RhinoReason.Mismatched, (Component: component.ComponentIndexType, Geometry: geometry.ObjectType), at)));
         }
 
         public Fin<Seq<int>> Within(ComponentIndexType kind, Seq<int> indices)
-            => indices.IsEmpty ? Seq<int>() : Validate(geometry, indices, Tested(geometry, kind), index => new ComponentIndex(kind, index));
+            => geometry.Within(indices.Map(index => new ComponentIndex(kind, index)).Strict()).Map(_ => indices);
     }
-
-    private static Fin<Seq<TItem>> Validate<TItem>(GeometryBase geometry, Seq<TItem> items, Option<Func<int, bool>> test, Func<TItem, ComponentIndex> indexed)
-        => Calls.Each(items, (item, at) => Checked(geometry, item, indexed(item), test, at));
-
-    private static Fin<TItem> Checked<TItem>(GeometryBase geometry, TItem item, ComponentIndex component, Option<Func<int, bool>> test, int at)
-        => test.Match(
-            Some: holds => holds(component.Index)
-                ? Fin.Succ(item)
-                : Fault.Of(RhinoReason.OutOfRange, (component, Geometry: geometry.ObjectType), at),
-            None: () => Fault.Of(RhinoReason.Mismatched, (Component: component.ComponentIndexType, Geometry: geometry.ObjectType), at));
 
     private static Option<Func<int, bool>> Tested(GeometryBase geometry, ComponentIndexType kind)
         => (geometry, kind) switch {
@@ -232,7 +216,6 @@ public static class Step {
             _ => None,
         };
 
-
     private static Option<Func<int, bool>> Below(int count) => Some<Func<int, bool>>(index => index >= 0 && index < count);
 }
 
@@ -251,5 +234,5 @@ public static class EditStage {
                     subd.ClearEvaluationCache();
                 })) >> IO.lift(() => staged.IsValidWithLog(out string log) ? Fin.Succ(staged) : Fault.Of(RhinoReason.Invalid, staged.ObjectType, inner: Error.New(log))));
 
-    public static bool Held<T>(T live, Seq<Step<T>> steps) where T : class => steps.ForAll(step => step.Holds.Exists(holds => holds(live)));
+    public static bool Held<T>(T live, Seq<Step<T>> steps) where T : class => steps.ForAll(step => step.Holds(live));
 }

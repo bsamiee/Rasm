@@ -81,6 +81,9 @@ public sealed partial class Dither {
     public static readonly Dither SierraLite = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(SierraLite)), new DitherPattern.Diffusion(ErrorDiffusion.SierraLite));
     public static readonly Dither StevensonArce = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(StevensonArce)), new DitherPattern.Diffusion(ErrorDiffusion.StevensonArce));
     public static readonly Dither Stucki = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Stucki)), new DitherPattern.Diffusion(ErrorDiffusion.Stucki));
+    public static readonly Dither Droplets = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Droplets)), new DitherPattern.Diffusion(ErrorDiffusion.Droplets));
+    public static readonly Dither Stencil = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Stencil)), new DitherPattern.Diffusion(ErrorDiffusion.Stencil));
+    public static readonly Dither SingleDots = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(SingleDots)), new DitherPattern.Diffusion(ErrorDiffusion.SingleDots));
 
     public DitherPattern Pattern { get; }
 

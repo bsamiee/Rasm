@@ -77,7 +77,7 @@ public closed record RenderStart {
             Full => render(new RenderSource(doc, this, camera, None)),
             Region region => region.Framed(doc, doc, (port, area) =>
                 from crop in IO.lift(area)
-                from opening in camera.Match(Some: IO.pure, None: () => CameraSource.Read(doc, port))
+                from opening in camera.Match(Some: IO.pure, None: () => CameraView.Read(doc, port))
                 from framed in IO.lift(crop.Placed(opening))
                 from result in render(new RenderSource(doc, this, Some(framed), Some(crop)))
                 select result),
@@ -97,7 +97,7 @@ internal sealed record RenderSource(RhinoDoc Document, RenderStart Start, Option
             None: () => IO.env.Bind(scope =>
                 (from source in use(() => new RenderSourceView(Document))
                  from view in use(Calls.Of(source.GetViewInfo))
-                 from camera in IO.lift(() => CameraSource.Viewed(view, Document))
+                 from camera in IO.lift(() => CameraView.Of(view, Document))
                  from value in body(camera).Scoped(Some(scope))
                  select value).Bracket().OnMainThread));
 }
@@ -279,7 +279,7 @@ public sealed unsafe record RenderJob {
             RhinoReason.Unsupported, (view, Camera, Overscan, Tiles)).Map(_ => view));
 
     private IO<Placement> Placing(RhinoDoc doc, RenderView view, IO<Size> extent)
-        => Camera.Match(Some: camera => IO.lift(() => camera.In(doc.ModelUnits)).OnMainThread, None: () => view.Camera.Read(doc))
+        => Camera.Match(Some: camera => IO.lift(() => camera.In(doc.ModelUnits)).OnMainThread, None: () => view.Camera(doc))
             .Bind(opening => Start is RenderStart.Region ? IO.pure(new Placement(Fin.Succ) { Camera = Some(opening) }) :
                 from size in extent
                 from framed in IO.lift(opening.Sized(size).Bind(camera => camera.Overscanned(Overscan)))

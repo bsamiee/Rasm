@@ -192,7 +192,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
         float spread = float.Pow(Depth, DepthVariation / Layers);
         float speed = ScreenSpeed / distance;
         float seconds = (float)Clock.At(context).Held.TotalSeconds;
-        return from placed in context.Scattered(input, places.Receded(distance), Clock.At(context).Held, reach: 0f, draw: layer)
+        return from placed in context.Scattered(input, places.Receded(distance), Clock.At(context).Held, draw: layer)
                let drawn = context.Drawn(new ProceduralField.PopulationLayer(new PointPopulation(placed with { Travel = placed.Travel + speed * seconds * new Vector2(along, up) }), inks) {
                    Softness = Softness, Additivity = Covering ? 0f : 1f, Wind = (Turbulence.Share, Eddy, Evolution * seconds),
                    Lens = Defocus.Map(radius => new PopulationLens(Aperture) {

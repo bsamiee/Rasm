@@ -41,8 +41,6 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
         => NativeFiles.OffUi(NativeFiles.Answered(Root, IO.lift(() => Directory.CreateDirectory(Root))))
             .Map(StoreInterpreter (_) => new FolderInterpreter(now, this, AtomHashMap<FilePath, StageLock>(), None));
 
-    protected internal override IO<StoreInterpreter> Connect() => Connect(Clock);
-
     internal static bool Concealed(string relative) => toSeq(relative.Split('/')).Exists(static segment => Hidden(segment));
 
     internal static bool Hidden(ReadOnlySpan<char> name) => s_hidden.GetAlternateLookup<ReadOnlySpan<char>>().Contains(Path.GetExtension(name));

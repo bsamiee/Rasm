@@ -99,7 +99,7 @@ public static unsafe class ClippingPlanes {
             surface.SetExtents(0, u, syncDomain: true);
             surface.SetExtents(1, v, syncDomain: true);
             return Fault.Unless(Sized(surface), RhinoReason.Declined, (u, v));
-        })) with { Holds = Some<Func<ClippingPlaneSurface, bool>>(Sized) };
+        })) with { Holds = Sized };
 
         bool Sized(ClippingPlaneSurface surface) => (surface.GetExtents(0), surface.GetExtents(1)) == (u, v);
     }
@@ -125,7 +125,7 @@ public static unsafe class ClippingPlanes {
         return Step.Of<ClippingPlaneSurface>(surface => {
             HashSet<Guid> held = toHashSet(surface.ViewportIds());
             return (held - wanted).ForAll(surface.RemoveClipViewportId) && (wanted - held).ForAll(surface.AddClipViewportId);
-        }) with { Holds = Some<Func<ClippingPlaneSurface, bool>>(surface => toHashSet(surface.ViewportIds()) == wanted) };
+        }) with { Holds = surface => toHashSet(surface.ViewportIds()) == wanted };
     }
 
     // --- [FILLS]

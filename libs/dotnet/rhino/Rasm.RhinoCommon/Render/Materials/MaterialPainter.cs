@@ -90,7 +90,7 @@ public sealed class MaterialPainter : ISurfacePainter {
         => appearance is MaterialFinish finish
             ? (from design in DesignMaterial.Resolve(finish.Design, _document)
                from extent in IO.lift(PixelExtent.Validated(finish.Texels, finish.Texels))
-               from stated in Stated(prior => Some(new Subject(design, DesignMaps.Repeat(finish, extent), finish.Projected(finish.Formed), surfaces) { Translucent = prior.Exists(static held => held.Translucent) }))
+               from stated in Stated(prior => Some(new Subject(design, DesignForming.Repeat(finish, extent), finish.Projected(finish.Formed), surfaces) { Translucent = prior.Exists(static held => held.Translucent) }))
                select surfaces.Rows.Filter(static row => !IsDrawn(row)).Strict())
             : Clear.Map(_ => surfaces.Rows);
 

@@ -43,7 +43,7 @@ public sealed class PostgresCluster : PostgresServer {
 
     public async Task<(string Direct, PostgresAddress Address)> DatabaseAsync(CancellationToken token, Option<StoreSchema> schema = default) {
         string direct = await CreateDatabaseAsync(token);
-        return (direct, new PostgresAddress(new PostgresConnections(direct)) { Schema = schema });
+        return (direct, new PostgresAddress(new PostgresConnections(direct)) { Schema = schema, ServerClock = false });
     }
 
     public async Task<(string Direct, PostgresAddress Address)> ReplicatedAsync(CancellationToken token, Option<StoreSchema> schema = default) {

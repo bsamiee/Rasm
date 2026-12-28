@@ -179,7 +179,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Assert.Equal(file, opened.Path);
         Assert.Equal(away, held);
         Assert.NotEqual(away, landed);
-        RhinoHost.PointsClose(camera.Pose.Frame.Origin, landed, RhinoMath.SqrtEpsilon);
+        RhinoHost.PointsClose(camera.Frame.Origin, landed, RhinoMath.SqrtEpsilon);
         Assert.Equal(Some(camera), shown.Camera);
         Assert.Contains("Render", shown.Sheets.Skip(1).Map(static sheet => sheet.Label), StringComparer.Ordinal);
         Assert.True(closed.IsNone);

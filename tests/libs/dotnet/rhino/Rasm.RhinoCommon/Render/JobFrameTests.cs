@@ -34,15 +34,15 @@ public sealed class JobFrameTests {
         AnimationSequence flight = new(new AnimationKind.Flythrough(new CameraPath.FromPoints([start, corner, end])), 3, None, None, None, AnimationQuality.Draft);
 
         Seq<JobFrame> frames = await RhinoHost.RunAsync(RhinoHost.Headless(doc => JobFrame.Of(doc, flight, opening: Some(new CameraView(
-            new CameraPose(new Plane(start, -Vector3d.YAxis, Vector3d.ZAxis), corner, new CameraLens.Perspective(double.Pi / 4d)),
+            new Plane(start, -Vector3d.YAxis, Vector3d.ZAxis), corner, new CameraLens.Perspective(double.Pi / 4d),
             new FrustumWindow(-1d, 1d, -1d, 1d, 1d, 100d), new Size(320, 200), doc.ModelUnits)))));
 
         Assert.Equal(3, frames.Count);
         Assert.All(frames.Zip(Seq((Eye: start, Target: corner), (Eye: corner, Target: halfway), (Eye: halfway, Target: end))), static pair => {
-            CameraPose pose = Assert.Single(pair.First.Camera.ToSeq()).Pose;
-            RhinoHost.PointsClose(pair.Second.Eye, pose.Frame.Origin, 1e-8);
-            RhinoHost.PointsClose(pair.Second.Target, pose.Target, 1e-8);
-            RhinoHost.PointsClose(pair.Second.Target, pose.Frame.Origin - 3d * pose.Frame.ZAxis, 1e-8);
+            CameraView view = Assert.Single(pair.First.Camera.ToSeq());
+            RhinoHost.PointsClose(pair.Second.Eye, view.Frame.Origin, 1e-8);
+            RhinoHost.PointsClose(pair.Second.Target, view.Target, 1e-8);
+            RhinoHost.PointsClose(pair.Second.Target, view.Frame.Origin - 3d * view.Frame.ZAxis, 1e-8);
         });
     }
 }

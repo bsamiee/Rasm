@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime;
-using Rasm.Storage.Digests;
 using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 
@@ -10,7 +9,7 @@ namespace Rasm.Storage.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("How far a set of files written one after another has come: where each goes, receipts of those written, and the write a stop cut off")]
-public sealed record PublicationJournal(Seq<FilePath> Paths, Seq<FileReceipt> Written, Option<StageManifest> Pending = default) {
+public sealed record PublicationJournal(Seq<FilePath> Paths, Seq<FileReceipt> Written, Option<StagedSet> Pending = default) {
     public static StoreCodec<PublicationJournal> Codec { get; } = StoreCodec.Json<PublicationJournal>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
 
     [Description("Receipts of every file that can hold what was written, the one cut off included")]
@@ -28,7 +27,7 @@ public sealed class PublicationRun {
     private readonly Atom<PublicationJournal> _journal;
 
     private PublicationRun(Store store, FilePath file, FolderPath folder, FileWriteMode mode, PublicationJournal journal)
-        => (_store, _file, _folder, _condition, _journal) = (store, file, folder, mode.Condition, Atom(journal));
+        => (_store, _file, _folder, _condition, _journal) = (store, file, folder, Precondition.Of(mode), Atom(journal));
 
     public PublicationJournal Journal => _journal.Value;
 
@@ -51,9 +50,9 @@ public sealed class PublicationRun {
     public IO<FileReceipt> Write(FilePath path, BlobSource source)
         => from key in IO.lift(_folder.RelativeKey(path))
            from held in _journal.ValueIO
-           from settled in unless(held.Pending.ForAll(static stage => stage.State is StageState.Prepared), Settled).As()
-           from published in StagedSet.Publish(_store, Guid.CreateVersion7(), Stage, [new StagedItem(key, source)], DigestKind.Xxh128,
-               Some<Func<StageManifest, IO<Unit>>>(stage => Noted(journal => journal with { Pending = Some(stage) })), _condition)
+           from settled in unless(held.Pending.ForAll(static stage => stage.State.Phase is StagePhase.Prepared), Settled).As()
+           from published in StagedSet.Publish(_store, Guid.CreateVersion7(), Stage, [(key, source)],
+               checkpoint: Some<Func<StagedSet, IO<Unit>>>(stage => Noted(journal => journal with { Pending = Some(stage) })), condition: _condition)
            from receipt in IO.lift(published.Receipts.Head.ToFin(Fault.Of(StorageReason.Corrupt, path)))
            from noted in Noted(journal => new PublicationJournal(journal.Paths,
                journal.Written.Filter(prior => !string.Equals(prior.Key, key, StringComparison.Ordinal)).Add(receipt)))

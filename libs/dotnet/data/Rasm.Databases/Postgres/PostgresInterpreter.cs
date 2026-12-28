@@ -58,6 +58,9 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     // --- [SESSIONS]
 
+    protected override IO<Instant> At(DataConnection db)
+        => Sources.Address.ServerClock && AmbientScope.IsNone ? Scalar<Instant>(db, "SELECT clock_timestamp()") : Now;
+
     protected override StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope) => new PostgresInterpreter(now, Sources, Some((db, scope)));
 
     protected override IO<T> Opened<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> body) {
