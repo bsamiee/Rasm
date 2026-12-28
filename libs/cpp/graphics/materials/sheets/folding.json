@@ -217,6 +217,15 @@
             "face": "kraft",
             "seed": 5,
             "hurst": 0.7
+        },
+        "punctured_liner": {
+            "source": "Three torn sides and an inward bend. Width of two C flute pitches, length of three and angle estimated",
+            "base": "liner_torn_off",
+            "share": 0.0,
+            "flap": { "hinge": [0.05, 0.039], "size": [0.01538, 0.02307], "direction": 1.5708, "angle": 0.75 },
+            "stray": 0.00045,
+            "pull": -0.35,
+            "lift": 0.00015
         }
     }
 }

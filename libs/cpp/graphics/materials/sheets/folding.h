@@ -95,7 +95,15 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_folding {
 #endif
 } material_folding;
 
+typedef struct SUBJECT(relief) material_flap {
+    packed_float2 hinge PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of the side that stayed attached");
+    packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width along that side and length to the opposite edge before bending, 0 for no flap") LANES("width", "length");
+    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction from the hinge to the free edge");
+    float angle PARAMETER(parameter_unit_radian, -1.5708F, 1.5708F, "Turn about the hinge, positive into the sheet");
+} material_flap;
+
 typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
+    material_flap flap MEANING("Piece torn on three sides and turned about the fourth");
     material_guide outline PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the line the sheet was torn along, below 0 on what stays. No such line where it follows no field");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet torn out where a label, tape or a hand pulled, 0 for none");
     float size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance from one such place to the next across the fibers") USUAL(0.01F, 0.3F);
@@ -277,7 +285,23 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
     const auto run = [&](const float wavelength, const uint stream) { return rough(laid, wavelength, hurst, branch(seed, stream)); };
     const auto around = [&] { return -(run(size, 1U) + normal_quantile(metal::min(share, 1.0F - FLT_EPSILON))) * (steepness * size); };
     const Dual<2> line = outline.field != 0U ? -outline.edge(at) : Dual<2>(INFINITY);
-    const Dual<2> nearest = share > 0.0F && size > 0.0F ? min(line, around()) : line;
+
+    struct Puncture {
+        Dual<2> outside = INFINITY;
+        Dual<2> rise = 0.0F;
+    };
+
+    const auto bent = [&]() -> Puncture {
+        const auto local = metal::transpose(rotation(flap.direction)) * (in_plane(at) - float2(flap.hinge));
+        const float projected = flap.size.y * metal::max(metal::cos(flap.angle), 0.0F);
+        const Dual<2> side = abs(local[1]) - 0.5F * flap.size.x;
+        const Dual<2> beyond = max(side, local[0] - flap.size.y);
+        const Dual<2> inside = min(-side, projected - local[0]);
+        const Dual<2> bent_over = projected > 0.0F ? saturate(local[0] / projected) * shape_coverage(-inside) : Dual<2>();
+        return {max(max(beyond, -local[0]), inside), bent_over * (-flap.size.y * metal::sin(flap.angle))};
+    };
+    const Puncture hole = metal::all(float2(flap.size) > 0.0F) ? bent() : Puncture{};
+    const Dual<2> nearest = min(hole.outside, share > 0.0F && size > 0.0F ? min(line, around()) : line);
 
     const auto torn = [&]() __attribute__((always_inline)) -> Surface_state {
         const float shown = bevel * (0.5F + 0.5F * pull);
@@ -306,7 +330,8 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
         const auto surface = with<&shading_surface_properties::opacity, &shading_surface_properties::thickness>(
             divides ? thinned() : sheet, sheet.opacity * (depth < 1.0F ? 1.0F : kept.value + past), sheet.thickness * left.value);
         const Dual<2> lip = lift > 0.0F ? exp(-max(distance, 0.0F) / curl) * kept * lift : Dual<2>();
-        return broken.with<&Surface_state::surface, &Surface_state::edge>(surface, depth < 1.0F ? held.edge : max(held.edge, -distance)).raised((left - 1.0F) * held.surface.thickness + lip);
+        return broken.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::bed>(surface, depth < 1.0F ? held.edge : max(held.edge, -distance), held.bed + hole.rise)
+            .raised((left - 1.0F) * held.surface.thickness + lip + hole.rise);
     };
     return metal::isfinite(nearest.value) ? torn() : held;
 }
