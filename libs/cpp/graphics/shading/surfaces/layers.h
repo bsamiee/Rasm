@@ -398,7 +398,7 @@ struct Base_lobes {
                     const float3 eye(-toward.xy, toward.z);
                     return toward.z > 0.0F ? glints(lobe, safe_normalize(eye + light * frame), radius) : 1.0F;
                 };
-                return around.arriving(Mirror_lobe::about(frame * toward, metal::copysign(1.0F, toward.z) * normal(), lobe.alpha(toward)), sparkle);
+                return around.arriving(Mirror_lobe::about(frame * toward, metal::copysign(1.0F, toward.z) * normal(), lobe.tensor(frame), lobe.alpha(toward)), sparkle);
             });
         };
         const auto mirror = [&] { return mixed(retroreflection, [&] { return mirrored_in(substance.facets, returning()); }, [&] { return mirrored_in(substance.facets, view); }); };
@@ -607,7 +607,7 @@ struct Over_lobes {
             const float3 passed = diffuse_light({upward, repeated.transmitted}, top.frame[2], around) + contribution(through, beneath);
             if constexpr (Lobe::mirrors == 1U) {
                 return passed + contribution(mirrored, [&] {
-                    const auto lobe = Mirror_lobe::about(metal::reflect(-view, top.frame[2]), top.frame[2], top.lobe.facets.alpha(view * top.frame));
+                    const auto lobe = Mirror_lobe::about(metal::reflect(-view, top.frame[2]), top.frame[2], top.lobe.facets.tensor(top.frame), top.lobe.facets.alpha(view * top.frame));
                     return around.arriving(lobe, Glints{});
                 });
             } else {

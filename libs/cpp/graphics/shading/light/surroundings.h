@@ -18,7 +18,7 @@ struct Surroundings {
     template <typename Sparkle>
     auto arriving(const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
         const Mirror_lobe shown = lobe.leaving();
-        const float3 mirrored = room.arriving(shown);
+        const float3 mirrored = shown.reflected([&](const Mirror_lobe look) { return room.arriving(look); });
         const float weight = sparkle(lobe.axis, lobe.slope());
         const auto flashed = [&] { return mirrored + (weight - 1.0F) * metal::fdim(mirrored, room.arriving(Mirror_lobe::lambertian(shown.axis))); };
         return (weight == 1.0F ? mirrored : flashed()) + lamps.arriving(point, lobe, sparkle);

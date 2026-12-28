@@ -78,11 +78,13 @@ struct Mirror_lobe {
     float across;
     float facets;
     float cosine;
+    float correlation = 0.0F;
     float3 outward = float3(0.0F);
     float index = 1.0F;
     bool diffuse = false;
 
     static constexpr constant float narrowest = 0x1p-8F;
+    static constexpr constant uint most_looks = 8U;
 
     // --- [LEAST_SQUARES_FITS]
 
@@ -92,15 +94,34 @@ struct Mirror_lobe {
 
     // --- [CONSTRUCTION]
 
-    static auto about(const float3 mirrored, const float3 normal, const float alpha) -> Mirror_lobe {
-        const float squared = alpha * alpha;
+    static auto about(const float3 mirrored, const float3 normal, const metal::float3x3 slopes, const float alpha) -> Mirror_lobe {
+        const auto variance = [&](const metal::float3x3 axes) {
+            const float3 ahead = slopes * axes[0];
+            return float3(metal::dot(axes[0], ahead), metal::dot(axes[1], slopes * axes[1]), metal::dot(axes[1], ahead));
+        };
         const float rising = metal::dot(mirrored, normal);
         const float cosine = metal::saturate(rising);
         const float slant = 1.0F - cosine;
-        const float width = metal::max(2.0F * alpha / metal::fma(rounding, squared, 1.0F), narrowest) * metal::fma(stretching * alpha, slant * slant, 1.0F);
-        const float3 level = (1.0F - squared) / metal::fma(leaning, squared, 1.0F) * (mirrored - rising * normal);
+        const metal::float3x3 plane = basis(normal, mirrored);
+        const float3 met = variance(plane);
+        const float2 eased = metal::fma(float2(leaning), met.xy, float2(1.0F));
+        const float2 bent(metal::fma(eased.y, 1.0F - met.x, leaning * met.z * met.z), -met.z * (1.0F + leaning));
+        const float3 level = plane * float3(bent * (metal::dot(mirrored, plane[0]) / metal::fma(eased.x, eased.y, -leaning * leaning * met.z * met.z)), 0.0F);
         const float rise = metal::sqrt(metal::max(1.0F - metal::length_squared(level), narrowest * narrowest));
-        return {.axis = level + rise * normal, .normal = normal, .along = width / rise, .across = width * rise, .facets = alpha, .cosine = cosine};
+        const float3 axis = level + rise * normal;
+        const float3 seen = variance(basis(normal, axis));
+        const float2 spread = metal::min(seen.xy, 1.0F);
+        const float2 widths =
+            metal::max(2.0F * metal::sqrt(spread) / metal::fma(float2(rounding), spread, float2(1.0F)), narrowest) * metal::fma(stretching * metal::sqrt(spread.x), slant * slant, 1.0F);
+        return {
+            .axis = axis,
+            .normal = normal,
+            .along = widths.x / rise,
+            .across = widths.y * rise,
+            .facets = alpha,
+            .cosine = cosine,
+            .correlation = metal::clamp(safe_div(seen.z, metal::sqrt(seen.x * seen.y)), -steepest_moment, steepest_moment)
+        };
     }
 
     static auto lambertian(const float3 normal) -> Mirror_lobe { return {.axis = normal, .normal = normal, .along = 1.0F, .across = 1.0F, .facets = 1.0F, .cosine = 1.0F, .diffuse = true}; }
@@ -109,7 +130,7 @@ struct Mirror_lobe {
 
     auto rise() const -> float { return metal::max(metal::dot(axis, normal), narrowest); }
 
-    auto slope() const -> float { return metal::sqrt(rise() * along * across); }
+    auto slope() const -> float { return metal::sqrt(rise() * along * across * metal::sqrt(1.0F - correlation * correlation)); }
 
     auto alpha() const -> float {
         const float width = slope();
@@ -173,6 +194,34 @@ struct Mirror_lobe {
         const metal::float3x3 surface = basis(normal, axis);
         const float lean = metal::dot(axis, surface[0]) / rise();
         return metal::transpose(metal::float3x3((surface[0] - lean * normal) / along, surface[1] / metal::max(across, narrowest * narrowest), normal / rise()));
+    }
+
+    template <typename Room>
+    auto reflected(const Room room) const -> float3 {
+        const metal::float3x3 surface = basis(normal, axis);
+        const float2 widths(rise() * along, across);
+        const float2 power = widths * widths;
+        const float2 lean(0.5F * (power.x - power.y), correlation * widths.x * widths.y);
+        const float reach = metal::length(lean);
+        const float mean = 0.5F * (power.x + power.y);
+        const float major = metal::sqrt(mean + reach);
+        const float minor = metal::sqrt(metal::max(mean - reach, narrowest * narrowest));
+        const Steps<most_looks> looks(metal::max(metal::rint(major / minor), 1.0F));
+        const auto streaked = [&] {
+            const float2 turned = safe_normalize(lean.x < 0.0F ? float2(lean.y, reach - lean.x) : float2(reach + lean.x, lean.y));
+            const float3 way = metal::cross(surface[1], axis) * turned.x + surface[1] * turned.y;
+            const float share = 1.0F / float(looks.count);
+            return share * fold(looks, float3(0.0F), [&](const uint look, const float3 sum) {
+                const float rank = metal::fma(2.0F * float(look) + 1.0F, share, -1.0F);
+                const float secant = metal::rsqrt(1.0F - rank * rank);
+                const float width = metal::max(minor, major * secant * secant * share) * secant;
+                const float3 aside = safe_normalize(axis + way * (major * rank * secant));
+                const float3 toward = safe_normalize(aside + metal::fdim(narrowest, metal::dot(aside, normal)) * normal);
+                const float raised = metal::max(metal::dot(toward, normal), narrowest);
+                return sum + room(with<&Mirror_lobe::axis, &Mirror_lobe::along, &Mirror_lobe::across, &Mirror_lobe::correlation>(*this, toward, width / raised, width, 0.0F));
+            });
+        };
+        return looks.count > 1U ? streaked() : room(*this);
     }
 };
 
