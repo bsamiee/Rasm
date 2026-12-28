@@ -21,9 +21,8 @@
     "material_leaf": {
         "boston_ivy": {
             "base": "ivy",
-            "outline": { "length": 0.11, "width": 0.072, "widest": 0.42, "slimness": 0.7, "stalk": 0.07, "stalk_bend": -0.3, "lobes": 3, "spread": 0.72, "dwindling": 0.78, "webbing": 0.66, "tooth": 0.002, "teeth": 2, "lesser": 0.5, "hook": 0.4 },
+            "form": { "length": 0.11, "width": 0.072, "widest": 0.42, "slimness": 0.7, "cup": 0.004, "ripple": 0.002, "wavelength": 0.05, "quilting": 0.0008, "stalk": 0.07, "stalk_bend": -0.3, "lobes": 3, "spread": 0.72, "dwindling": 0.78, "webbing": 0.66, "tooth": 0.002, "teeth": 2, "lesser": 0.5, "hook": 0.4 },
             "veins": { "midrib": 0.0012, "spacing": 0.017, "side": 0.0004, "seed": 47 },
-            "form": { "cup": 0.004, "ripple": 0.002, "wavelength": 0.05, "quilting": 0.0008 },
             "living": "summer_green",
             "turned": "scarlet",
             "mass": 0.06,

@@ -15,3 +15,4 @@ MATERIAL_STAGE(material_nacre);
 MATERIAL_STAGE(material_scaled_skin);
 MATERIAL_STAGE(material_scuffing);
 MATERIAL_STAGE(material_shell);
+MATERIAL_STAGE(material_shoot);

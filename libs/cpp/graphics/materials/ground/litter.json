@@ -53,7 +53,7 @@
             "variety": 0.6,
             "source": "studies/evidence/masonry/ground.md [07]: Norway maple, blade 100 to 150 mm. Red maple rots at 0.91 a year"
         },
-        "birch": { "base": "maple", "leaf": { "base": "birch", "outline": { "length": 0.07, "width": 0.05 } }, "heap": { "share": 1.4, "least": 0.43, "seed": 4 }, "curl": 0.7, "lift": 0.25, "source": "studies/evidence/masonry/ground.md [07]: silver birch, blade 30 to 70 by 25 to 50 mm" },
+        "birch": { "base": "maple", "leaf": { "base": "birch", "form": { "length": 0.07, "width": 0.05 } }, "heap": { "share": 1.4, "least": 0.43, "seed": 4 }, "curl": 0.7, "lift": 0.25, "source": "studies/evidence/masonry/ground.md [07]: silver birch, blade 30 to 70 by 25 to 50 mm" },
         "magnolia_skeleton": { "base": "oak", "leaf": "magnolia_skeleton", "heap": { "share": 0.25, "least": 0.7, "seed": 5 }, "rotting": [], "dying": [], "curl": 0.5, "source": "Assumed: a few leaves whose veins alone are left, as gathered under a magnolia" },
         "ryegrass": {
             "leaf": "grass_blade",
