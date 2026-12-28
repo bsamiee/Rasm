@@ -100,8 +100,8 @@ jobs:
                       .graph.nodes as $nodes
                       | def libraries($system): [.[].packs[] | $nodes[.].data | select(.targets.build.metadata | .configurations.release.platforms // .platforms // [] | index($system)).root] | unique;
                       $deliveries | ltrimstr("deliveries=") | fromjson
-                      | map(. as $delivery | .projects | split(",")[] | $nodes[.].data | {on: $delivery.system, packed: $delivery.packed, root, packs: (select(.targets.attach.metadata.systems == null) | .release.version.versionActionsOptions.packs) // []})
-                      | {linux: (map(select(.on == "aarch64-darwin")) | libraries("linux")), windows: libraries("win32"), packages: (map(select(.packed).root) | unique)}
+                      | map(. as $delivery | .projects | split(",")[] | $nodes[.].data | {on: $delivery.system, packed: $delivery.packed, root, name, packs: (select(.targets.attach.metadata.systems == null) | .release.version.versionActionsOptions.packs) // []})
+                      | {linux: (map(select(.on == "aarch64-darwin")) | libraries("linux")), windows: libraries("win32"), packages: (map(select(.packed) | "\(.root):\(.name)") | unique)}
                       | select(any(. != []))
                       | "native=\($compilers + . | tojson)"' "${graph}" >> "${GITHUB_OUTPUT}"
 
@@ -143,8 +143,11 @@ jobs:
                   [[ -z "${names}" ]] || cmake --build --preset release --target "${targets[@]}"
                   read -ra packages <<< "${PACKAGES:-}"
                   for package in "${packages[@]}"; do
-                      cmake --build --preset release --target "${package}/all"
-                      cpack --preset release --config "${package}/CPackConfig.cmake" -B "${package}" -D "CPACK_OUTPUT_FILE_PREFIX=${package}/packages"
+                      folder="${package%:*}"
+                      cmake --build --preset release --target "${folder}/all"
+                      created="$(date --utc --date="@${SOURCE_DATE_EPOCH}" +%FT%TZ)"
+                      find ".cache/.build/cmake/release/${folder}" -name '*.spdx.json' -exec sed --in-place --regexp-extended "s/(\"(created|builtTime)\" ?: ?\")[^\"]+/\1${created}/" {} +
+                      cpack --preset release --config "${folder}/CPackConfig.cmake" -B "${folder}" -D "CPACK_OUTPUT_FILE_PREFIX=../../../../.artifacts/cmake/projects/${package#*:}/cpack"
                   done
                   runtime="${RUNNER_OS,,}-${RUNNER_ARCH,,}"
                   mkdir -p .artifacts/cmake/release
@@ -204,7 +207,7 @@ jobs:
               uses: actions/upload-artifact@v7.0.2
               with:
                   name: archives-${{ runner.arch }}
-                  path: .cache/.build/cmake/release/**/packages/*
+                  path: .artifacts/cmake/projects/*/cpack/*
                   if-no-files-found: error
 
     # --- [DELIVER]
@@ -251,7 +254,7 @@ jobs:
               uses: actions/download-artifact@v8.0.2
               with:
                   merge-multiple: true
-                  path: .cache/.build/cmake/release
+                  path: .artifacts/cmake/projects
                   pattern: archives-*
             - *nix
             - *install
