@@ -91,7 +91,7 @@ internal sealed record Workbench {
     public bool Original { get; init; }
     public Option<Reach> Reach { get; init; }
     public bool ReplacesFaces { get; init; }
-    public GalleryPosition Gallery { get; init; } = new();
+    public MaterialQuery Gallery { get; init; } = new();
     public TextureMappingType Shape { get; init; }
     public bool SizesAtPick { get; init; } = true;
     public Option<SettingOut> SettingOut { get; init; }

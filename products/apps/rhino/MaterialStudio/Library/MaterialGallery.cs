@@ -33,11 +33,32 @@ namespace MaterialStudio.Library;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record GalleryPosition {
-    public MaterialQuery Query { get; init; } = new();
+internal sealed record MaterialQuery {
+    public Option<PhotoRegion> Photo { get; init; }
+    public Option<Appearance> Seen { get; init; }
+    public Option<Palette> Colors { get; init; }
+    public AppearanceSearch Likeness { get; init; } = AppearanceSearch.Default;
     public UnitsNet.Length Width { get; init; } = UnitsNet.Length.FromMeters(1d);
     public bool SelectionOnly { get; init; }
     public Option<Key> Tile { get; init; }
+
+    internal bool IsVisual => Photo.IsSome || Colors.IsSome;
+
+    internal Option<Appearance> Look(Option<Photo> opened)
+        => Photo.Bind(region => opened.Filter(photo => photo.File == region.File).Match(Some: photo => photo.Look(region).ToOption(), None: () => Seen))
+            .Map(look => Colors.Map(colors => look with { Palette = colors }).IfNone(look)) || (Photo.IsNone ? Colors.Map(Appearance.Of) : None);
+
+    // --- [CHOICES]
+
+    internal MaterialQuery By(Option<FilePath> photo) => this with { Photo = photo.Map(static file => new PhotoRegion(file)), Seen = None };
+
+    internal Fin<MaterialQuery> With(Palette colors) => With(Colors.ToSeq().Bind(static held => held.Colors) + colors.Colors);
+
+    internal Fin<MaterialQuery> With(Seq<PaletteColor> mix)
+        => mix.IsEmpty switch {
+            true => this with { Colors = None },
+            false => Palette.Of(mix.Map(static color => (color.Color, (double)color.Share))).Map(palette => this with { Colors = Some(palette) }),
+        };
 }
 
 internal sealed record GalleryContents {
@@ -59,12 +80,12 @@ internal static class MaterialGallery {
 
     // --- [QUERY]
 
-    private static MaterialQuery Query(StudioState state) => state.Bench.Gallery.Query;
+    private static MaterialQuery Query(StudioState state) => state.Bench.Gallery;
 
     private static bool HasPhoto(StudioState state) => Query(state).Photo.IsSome;
 
     private static StudioState Asked(StudioState state, Func<MaterialQuery, MaterialQuery> change)
-        => state.With(bench => bench with { Gallery = bench.Gallery with { Query = change(bench.Gallery.Query) } });
+        => state.With(bench => bench with { Gallery = change(bench.Gallery) });
 
     private static StudioState Marked(StudioState state, Func<PhotoRegion, PhotoRegion> change) => Asked(state, query => query with { Photo = query.Photo.Map(change) });
 
@@ -78,7 +99,7 @@ internal static class MaterialGallery {
            select Marked(state, held => held with { LeftOut = whole.Palette.Colors.Filter(color => !kept.Exists(left => left.Oklab == color.Oklab)).Strict() });
 
     private static IO<Unit> Asking(StudioState state, Func<MaterialQuery, Fin<MaterialQuery>> change)
-        => IO.lift(change(Query(state))).Bind(query => state.Bring(bench => bench with { Gallery = bench.Gallery with { Query = query } }));
+        => StudioState.Read(state.Document).Bind(now => IO.lift(change(Query(now)))).Bind(query => state.Bring(bench => bench with { Gallery = query }));
 
     internal static Fin<IO<Unit>> Dropped(StudioState state, Seq<FileSystemInfo> files)
         => files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(paths => paths switch {
@@ -143,12 +164,12 @@ internal static class MaterialGallery {
             Shown = static state => Query(state).IsVisual,
             Help = "Match a color seen in shade, at dusk or under a lamp. Turn off to take colors as they stand.",
         },
-        Row.Of(static (StudioState state) => state.Bench.Gallery.Query.Likeness.Unmatched) with {
+        Row.Of(static (StudioState state) => state.Bench.Gallery.Likeness.Unmatched) with {
             Name = "Ignore up to",
             Shown = HasPhoto,
             Help = "Share of the marked part that may match nothing, such as a window or a car.",
         },
-        Row.Of(static (StudioState state) => state.Bench.Gallery.Query.Likeness.Upright) with {
+        Row.Of(static (StudioState state) => state.Bench.Gallery.Likeness.Upright) with {
             Name = "Runs the same way",
             Shown = HasPhoto,
             Help = "A pattern turned on its side counts as another one.",
@@ -368,7 +389,7 @@ internal static class MaterialGallery {
 
     // --- [CONTENTS]
 
-    private static Preference<GalleryPosition> Place { get; } = Preference.Current(new GalleryPosition());
+    private static Preference<MaterialQuery> Place { get; } = Preference.Current(new MaterialQuery());
 
     private static Ref<GalleryContents> Held(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(GalleryContents), static _ => Ref(new GalleryContents()));
 
@@ -376,7 +397,7 @@ internal static class MaterialGallery {
 
     internal static HostEvent<Unit> Changed(RhinoDoc doc) => HostEvent.Of(Held(doc)).Signal();
 
-    internal static IO<Unit> Follow(RhinoDoc doc, HostEvent<GalleryPosition> moved) {
+    internal static IO<Unit> Follow(RhinoDoc doc, HostEvent<MaterialQuery> moved) {
         Ref<GalleryContents> contents = Held(doc);
         StateReading<Seq<Preset<SavedDesign>>> saved = SavedDesigns.Library.Of(Some(doc));
         IO<Unit> listed = from presets in saved.Read
@@ -401,7 +422,7 @@ internal static class MaterialGallery {
            from opened in Opened(contents, query.Photo.Map(static region => region.File))
            from held in contents.ValueIO
            let seen = query.Photo.Bind(region => held.Photo.Filter(photo => photo.File == region.File).Bind(photo => photo.Whole(region).ToOption())) || query.Seen
-           from kept in Place.Write(before.Bench.Gallery with { Query = query with { Seen = seen } })
+           from kept in Place.Write(query with { Seen = seen })
            from cataloged in Cataloged(before)
            from measured in Measured(before, worded: false)
            select unit;
