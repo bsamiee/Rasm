@@ -709,14 +709,13 @@ auto around(packed_float3 point, float radius) -> material_bounds {
     return simd_all(simd_abs(at) < std::numeric_limits<float>::infinity()) ? material_bounds{.least = stored(at - radius), .most = stored(at + radius)} : nowhere;
 }
 
+auto corner_of(const material_bounds& held, std::uint32_t at) -> simd_float3 {
+    return {(at & 1U) != 0U ? held.most.x : held.least.x, (at & 2U) != 0U ? held.most.y : held.least.y, (at & 4U) != 0U ? held.most.z : held.least.z};
+}
+
 auto placed_bounds(const material_bounds& held, const material_frame& frame) -> material_bounds {
     const auto axes = simd_matrix(loaded(frame.axes.c0), loaded(frame.axes.c1), loaded(frame.axes.c2));
-    const auto low = loaded(held.least);
-    const auto high = loaded(held.most);
-    const auto corner = [&](std::uint32_t at) {
-        const simd_float3 local{(at & 1U) != 0U ? high.x : low.x, (at & 2U) != 0U ? high.y : low.y, (at & 4U) != 0U ? high.z : low.z};
-        return around(stored(simd_mul(axes, local) + loaded(frame.origin)), 0.0F);
-    };
+    const auto corner = [&](std::uint32_t at) { return around(stored(simd_mul(axes, corner_of(held, at)) + loaded(frame.origin)), 0.0F); };
     return std::ranges::fold_left(std::views::indices(8U) | std::views::transform(corner), nowhere, joined);
 }
 
@@ -1505,7 +1504,7 @@ auto framed(const material_bounds& bounds, const material_view& view, float aspe
     auto camera = shading_camera_look_at(stored(eye), stored(middle), given(view.up), {.kind = parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear});
     const auto axis = [&](std::size_t at) { return simd_float3{camera.view_to_world.rows[at].x, camera.view_to_world.rows[at].y, camera.view_to_world.rows[at].z}; };
     const auto reach = [&](std::uint32_t at) {
-        const auto offset = simd_float3{(at & 1U) != 0U ? high.x : low.x, (at & 2U) != 0U ? high.y : low.y, (at & 4U) != 0U ? high.z : low.z} - eye;
+        const auto offset = corner_of(bounds, at) - eye;
         return std::max(std::abs(simd_dot(offset, axis(0U))) / aspect, std::abs(simd_dot(offset, axis(1U)))) / (parallel ? 1.0F : -simd_dot(offset, toward));
     };
     const auto height = 2.0F * (view.share > 0.0F ? view.share : 1.0F) * std::ranges::max(std::views::indices(8U) | std::views::transform(reach));
@@ -1923,7 +1922,6 @@ auto accepted(const Library& library, std::span<const material_shot> shots, std:
         const auto& sampling = shot.sampling;
         const auto place = std::format("shots[{}]", index);
         const auto ruled = [&](bool holds, std::string_view reason) { return Rule{.holds = holds, .reason = reason, .control = place}; };
-        const bool coded = shot.view.depth.scale != 0.0F && std::isfinite(shot.view.depth.scale) && std::isfinite(shot.view.depth.offset);
         const bool walks = sampling.bounces <= material_most_bounces && sampling.scatterings != 0U && sampling.scatterings <= material_most_scatterings;
         return valid(
             {ruled(sampling.method <= material_method_surfaces, "names no method"),
@@ -1931,7 +1929,7 @@ auto accepted(const Library& library, std::span<const material_shot> shots, std:
                 ruled(sampling.samples != 0U && sampling.samples <= most_samples, "takes 1 to 65,536 samples"),
                 ruled(walks, "takes up to 64 bounces and 1 to 256 scattering events"),
                 ruled(sampling.scale >= 0.0F && std::isfinite(sampling.scale), "has a negative or endless scale"),
-                ruled(coded || (planes[depth_plane] == nil && sampling.method != material_method_denoised), "codes no depth, which its picture needs"),
+                ruled(codes_depth(shot.view) || (planes[depth_plane] == nil && sampling.method != material_method_denoised), "codes no depth, which its picture needs"),
                 ruled(sampling.settled < most_samples, "takes up to 65,535 samples to finish a picture at rest")});
     };
     return valid({{.holds = !shots.empty() && radiance != nil && radiance.width >= shots.size() && radiance.width % shots.size() == 0U,
