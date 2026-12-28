@@ -124,6 +124,9 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     device vector_ribbon* const ribbons [[buffer(3)]],
     device vector_paint* const paints [[buffer(4)]],
     const metal::texture2d<float> field [[texture(0)]],
+    const metal::texture2d<float> densities [[texture(1)]],
+    const metal::texture2d<float> widths [[texture(2)]],
+    const metal::texture2d<float> strengths [[texture(3)]],
     const constant chart_flow& settings [[buffer(5)]],
     const constant chart_trails& trails [[buffer(6)]],
     const device field_knot* const knots [[buffer(7)]],
@@ -156,8 +159,9 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     };
     const float shown = metal::min(age, trails.tail);
     const float2 seed = (cell + started.xy) * pitch;
+    const auto varied = [&](const float number, const metal::texture2d<float> factors) { return metal::is_null_texture(factors) ? number : number * factors.sample(smooth, seed / size).r; };
     const float2 tail = fold(Steps<leading>(leading), seed, [&](const uint, const float2 held) { return moved(held, (age - shown) / float(leading)); });
-    const float strength = metal::saturate(metal::min(age, life - age) / (appearing * life));
+    const float opened = varied(trails.thickness, widths) * metal::saturate(metal::min(age, life - age) / (appearing * life));
     const uint trail = place.y * flow.columns + place.x;
     const uint stations = metal::clamp(trails.stations, 2U, uint(chart_trail_most_stations));
     const auto paged = [&](const float2 texel) { return (texel - float2(flow.corner)) / step; };
@@ -167,13 +171,15 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
         const float2 page = paged(texel);
         const float along = held.along + metal::distance(page, held.page);
         const float length = flown(texel).z;
-        joints[trail * stations + station] = {packed_float3(page, 0.0F), strength * metal::sqrt(share), packed_float4(texel, length, (1.0F - share) * shown)};
+        joints[trail * stations + station] = {packed_float3(page, 0.0F), opened * metal::sqrt(share), packed_float4(texel, length, (1.0F - share) * shown)};
         distances[trail * stations + station] = along;
         return Drift{texel, page, along, length};
     });
     const Value_colors colors = Value_colors::of(trails.scale, metal_table_texture{}, trails.colors, knots);
     const float4 color = colors.at(head.length);
-    paints[trail].tint = float4(display_encoded(color.rgb, trails.encoding), flown(seed).z > 0.0F ? color.a : 0.0F);
+    const float gain = varied(trails.strength, strengths) * metal::powr(1.0F - metal::fract(turns), trails.fading);
+    const bool present = flown(seed).z > 0.0F && started.z < varied(trails.density, densities);
+    paints[trail].tint = float4(display_encoded(color.rgb * metal::max(gain, 1.0F), trails.encoding), present ? color.a * metal::min(gain, 1.0F) : 0.0F);
     paths[trail] = {trail * stations, stations, 0U};
     ribbons[trail] = {trail, {0U, 0.0F, packed_float4(0.0F)}, {stations - 2U, 1.0F, packed_float4(0.0F)}, 0U, uint(vector_none), trail, uint(vector_none), trail + 1U, packed_float2(0.0F)};
 }

@@ -6,9 +6,6 @@
 #include <stdint.h>
 #endif
 
-#include "graphics/shading/color/spaces.h"
-#include "graphics/shading/parameter.h"
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [REVEALS]
@@ -46,45 +43,7 @@ typedef struct shader_group_reveal {
     uint32_t vertical;
 } shader_group_reveal;
 
-// --- [FLOW]
-
-typedef struct shader_flow_emission {
-    simd_float2 extent;
-    simd_float2 lifetime;
-    uint32_t seed;
-    shading_color_encoding encoding;
-} shader_flow_emission;
-
-typedef struct shader_flow_particle {
-    simd_float2 position;
-    float age;
-    float lifetime;
-    float radius;
-    float gain;
-    uint32_t generation;
-    uint32_t reserved;
-} shader_flow_particle;
-
-typedef struct shader_flow_step {
-    float travel;
-    float elapsed;
-} shader_flow_step;
-
-typedef struct shader_trail_style {
-    simd_float2 viewport;
-    float radius MEANING("Pixels, 0 for the size of each particle");
-    float reference MEANING("Pixels of travel at the end of the ramp");
-    float age_falloff;
-    float feather MEANING("Pixels over which the edge of a trail fades");
-    uint32_t colors;
-    uint32_t reserved;
-} shader_trail_style;
-
 static_assert(sizeof(shader_reveal_line) == 16U && alignof(shader_reveal_line) == 4U);
 static_assert(sizeof(shader_reveal_slot) == 12U && alignof(shader_reveal_slot) == 4U);
 static_assert(sizeof(shader_glyph_reveal) == 36U && alignof(shader_glyph_reveal) == 4U);
 static_assert(sizeof(shader_group_reveal) == 20U && alignof(shader_group_reveal) == 4U);
-static_assert(sizeof(shader_flow_emission) == 24U && alignof(shader_flow_emission) == 8U);
-static_assert(sizeof(shader_flow_particle) == 32U && alignof(shader_flow_particle) == 8U);
-static_assert(sizeof(shader_flow_step) == 8U && alignof(shader_flow_step) == 4U);
-static_assert(sizeof(shader_trail_style) == 32U && alignof(shader_trail_style) == 8U);

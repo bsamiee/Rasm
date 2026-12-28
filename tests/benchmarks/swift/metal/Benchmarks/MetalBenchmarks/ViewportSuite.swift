@@ -167,7 +167,7 @@ private let visibilityPasses: [NamedPass] = {
 
 private func measured(_ name: String, _ measure: SurfaceMeasure, _ range: ClosedRange<Float>, period: Float = 0) -> NamedPass {
     NamedPass(name: "measured", tags: ["measure": name], answer: drawing(on: 0.5...1)) { view, target, graph throws(RenderingError) in
-        var scale = ColorScale(range, colors: try defaultVisualizationRamp().stops)
+        var scale = ColorScale(range, colors: visualizationColors)
         (scale.scale, scale.opacity) = (scale.scale.banded(into: 12), 0.9)
         scale.scale.period = period
         try view.surface.encode(.measured(measure, scale), into: target, graph: &graph)
@@ -240,7 +240,7 @@ private let stylePasses: [NamedPass] =
     ]
     + [false, true].map { isLabeled in
         NamedPass(name: "contoured", tags: ["labels": isLabeled ? "on" : "off"], answer: drawing(on: 0.01...1)) { view, target, graph throws(RenderingError) in
-            let contours = ColorScale(0...1, colors: try defaultVisualizationRamp().stops).contoured(every: 0.08)
+            let contours = ColorScale(0...1, colors: visualizationColors).contoured(every: 0.08)
             try graph.encode(contours.pass(view.scalar, around: isLabeled ? view.labels : nil, into: target))
         }
     }
@@ -316,7 +316,7 @@ private func registerDaylight() {
             let (surface, rays) = try await exposedScene(resolution)
             let (light, output) = (try resolution.output(measure), try resolution.output())
             let totals = try [resolution.output(measure), resolution.output(measure)]
-            let colors = ColorScale(0...sunHours, colors: try defaultVisualizationRamp().stops)
+            let colors = ColorScale(0...sunHours, colors: visualizationColors)
             let days = [SIMD3(0.5, 0.4, 0.7), SIMD3(-0.5, 0.4, 0.7)].map { start in exposure(.suns(sunPath(from: start, samples: samples)), .received, falloff: 1) }
             return Workload { step, _, graph throws(RenderingError) in
                 let day = days[cycling: step]
@@ -420,7 +420,7 @@ private func registerGeometry() {
 private func registerRelief() {
     registerMetalWorkload("SurfaceTerrain.surface", tags: ["shade": "hill", "lights": "\(terrainLights.count)"]) { resolution async throws(RenderingError) in
         let output = try resolution.output()
-        let colors = ColorScale(0...(.pi / 2), colors: try defaultVisualizationRamp().stops)
+        let colors = ColorScale(0...(.pi / 2), colors: visualizationColors)
         let terrains = try resolution.textures(on: output.device, scalarR16Texture)
         let level = try levelPlane()
         return Workload(into: output) { step, graph throws(RenderingError) in

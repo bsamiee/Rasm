@@ -85,7 +85,7 @@ private func registerSeries() {
                 return (0..<count).map { index in 0.6 * sin(Float(index) * rate) + 0.2 * cos(Float(index) * 0.037) + 0.2 * level }
             }
             registerLayers("SeriesLayer.passes", tags: ["samples": "\(count)", "lines": "\(lines)"], in: frame) { device throws(RenderingError) in
-                let bands = [SeriesLayer.Band(upper: 0, colors: ColorScale(-1...1, colors: try defaultVisualizationRamp().stops))]
+                let bands = [SeriesLayer.Band(upper: 0, colors: ColorScale(-1...1, colors: visualizationColors))]
                 return try [0, 1].map { step throws(RenderingError) in
                     let drawn = try (0..<lines).map { line throws(RenderingError) in SeriesLayer.Line(try ChartColumn(samples(step, line), on: device), width: 2.5, color: SIMD4(0.2, 0.78, 1, 1)) }
                     return SeriesLayer(drawn, bands: bands)
@@ -150,7 +150,7 @@ private func registerSeries() {
         let columns = try [quiet, loud].map { level throws(RenderingError) in try ChartColumn(Array(repeating: level, count: spectrogramBins), on: device) }
         let bins = Double(spectrogramBins)
         let frame = ChartFrame(across: ChartAxis(from: 0, to: 256), up: ChartAxis(from: 1, to: bins, transfer: .logarithmic))
-        let colors = ColorScale(quiet...loud, colors: try defaultVisualizationRamp().stops)
+        let colors = ColorScale(quiet...loud, colors: visualizationColors)
         let session = ComputeEffectSession(device: device)
         let size = CGSize(width: output.width, height: output.height)
         let period = 64
@@ -183,7 +183,7 @@ private func registerSeries() {
 private func registerMarks() {
     [16_384, 131_072].forEach { count in
         registerLayers("BinLayer.passes", tags: ["points": "\(count)"]) { device throws(RenderingError) in
-            let colors = ColorScale(0...16, colors: try defaultVisualizationRamp().stops)
+            let colors = ColorScale(0...16, colors: visualizationColors)
             return try [UInt32(0x9100), 0x9101].map { salt throws(RenderingError) in
                 let (across, up) = places(count, salt: salt)
                 return BinLayer(across: try ChartColumn(across, on: device), up: try ChartColumn(up, on: device), colors: colors)
@@ -196,7 +196,7 @@ private func registerMarks() {
     [1_024, 16_384].forEach { count in
         let radius: Float = 4
         registerLayers("MarkLayer.passes", tags: ["marks": "\(count)"]) { device throws(RenderingError) in
-            let inks = try defaultVisualizationRamp().stops
+            let inks = visualizationColors
             return try [UInt32(0x9200), 0x9201].map { salt throws(RenderingError) in
                 let (across, up) = places(count, salt: salt)
                 let categories = try ChartColumn((0..<count).map { index in UInt8(index % 4) }, on: device)
@@ -219,7 +219,7 @@ private func registerMarks() {
             let output = try resolution.output()
             let (across, up) = places(crowd, salt: 0x9300)
             let rows = MarkLayer.Rows(across: try ChartColumn(across, on: output.device), up: try ChartColumn(up, on: output.device), radius: .number(2), color: .color(SIMD4(0.2, 0.78, 1, 1)))
-            let colors = ColorScale(0...4_000, colors: try defaultVisualizationRamp().stops)
+            let colors = ColorScale(0...4_000, colors: visualizationColors)
             let layer = MarkLayer(rows, crowding: MarkLayer.Crowding(.init(handover: SIMD2(8, 64), thinning: 0), colors: colors))
             let session = ComputeEffectSession(device: output.device)
             let size = CGSize(width: output.width, height: output.height)
@@ -273,7 +273,7 @@ private func registerRasters() {
     }
 
     registerLayers("PictureLayer.passes", tags: ["cells": "128"]) { device throws(RenderingError) in
-        var colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
+        var colors = ColorScale(0...1, colors: visualizationColors)
         (colors.scale, colors.smoothing) = (colors.scale.banded(into: 8), 0.3)
         let edge = chart_edge(corners: SIMD4(repeating: 2), gap: SIMD2(1, 1), least: .zero)
         return try Resolution(width: 128, height: 128).textures(on: device, scalarR16Texture).map { field in PictureLayer(ChartPicture(field, across: 0...1, up: 0...1), colors: colors, edge: edge) }
@@ -285,7 +285,7 @@ private func registerRasters() {
 
     [8.0, 24].forEach { spacing in
         registerLayers("TrailLayer.passes", tags: ["spacing": "\(Int(spacing))"]) { device throws(RenderingError) in
-            let colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
+            let colors = ColorScale(0...1, colors: visualizationColors)
             return try Resolution.fullHD.textures(on: device, velocity2DTexture).enumerated().map { index, vectors in
                 TrailLayer(FlowField(ChartPicture(vectors, across: 0...1, up: 0...1), second: .down), time: Double(index) * 0.5, speed: 0.1, spacing: spacing, colors: colors)
             }
@@ -296,7 +296,7 @@ private func registerRasters() {
 
     [8, 32].forEach { steps in
         registerLayers("StreakLayer.passes", tags: ["steps": "\(steps)"]) { device throws(RenderingError) in
-            let colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
+            let colors = ColorScale(0...1, colors: visualizationColors)
             return try Resolution.fullHD.textures(on: device, velocity2DTexture).enumerated().map { index, vectors in
                 StreakLayer(FlowField(ChartPicture(vectors, across: 0...1, up: 0...1), second: .down), colors: colors, length: 18, grain: 4, steps: steps, phase: Float(index) * 0.2)
             }

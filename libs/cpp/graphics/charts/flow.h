@@ -29,7 +29,10 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_flow_role : uint3
     chart_flow_role_distances MEANING("Page from the tail of a trail to each of its stations"),
     chart_flow_role_paths MEANING("A vector_ribbon_path for each trail"),
     chart_flow_role_trails MEANING("A vector_ribbon for each trail, all by the first stroke"),
-    chart_flow_role_paints MEANING("A vector_paint for each trail, by the length of the vector at its head")
+    chart_flow_role_paints MEANING("A vector_paint for each trail, by the length of the vector at its head"),
+    chart_flow_role_density MEANING("Picture over the texels of the field, whose red where a trail starts is a factor on the density"),
+    chart_flow_role_thickness MEANING("Picture as that of the density, a factor on the thickness"),
+    chart_flow_role_strength MEANING("Picture as that of the density, a factor on the strength")
 } chart_flow_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) chart_direction : uint32_t {
@@ -62,6 +65,10 @@ typedef struct SUBJECT(motion) chart_trails {
     float pace PARAMETER(parameter_unit_pixel, -INFINITY, INFINITY, "Page a vector of length 1 crosses in a second. Below 0 it runs back");
     float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Moment that is drawn. Trails depend on it alone, so a clip can be drawn in any order");
     uint32_t stations PARAMETER(parameter_unit_one, 2U, chart_trail_most_stations, "Points each trail is drawn through") USUAL(8U, 32U);
+    float density PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the places that hold a trail, drawn anew for each life");
+    float thickness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the width of the stroke") USUAL(0.5F, 2.0F);
+    float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the opacity of a trail up to 1, and on its light past that") USUAL(0.0F, 4.0F);
+    float fading PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Exponent of the share of its life a trail has left, which its opacity falls by. 0 for none") USUAL(0.0F, 2.0F);
     field_response colors MEANING("Straight linear color at each share of the scale. Its knots are bound beside this record");
     value_scale scale MEANING("Scale of the lengths of vectors");
     shading_color_encoding encoding MEANING("Encoding of the target");
@@ -74,7 +81,7 @@ typedef struct SUBJECT(form) chart_arrow {
 } chart_arrow;
 
 static_assert(sizeof(chart_flow) == 72U && alignof(chart_flow) == 4U);
-static_assert(sizeof(chart_trails) == 88U && alignof(chart_trails) == 8U && __builtin_offsetof(chart_trails, scale) == 48U);
+static_assert(sizeof(chart_trails) == 104U && alignof(chart_trails) == 8U && __builtin_offsetof(chart_trails, scale) == 64U);
 static_assert(sizeof(chart_arrow) == 16U && alignof(chart_arrow) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -104,7 +111,7 @@ typedef struct chart_flow_drawing {
     size_t knot_count;
 } chart_flow_drawing;
 
-static_assert(sizeof(chart_flow_drawing) == 184U && alignof(chart_flow_drawing) == 8U);
+static_assert(sizeof(chart_flow_drawing) == 200U && alignof(chart_flow_drawing) == 8U);
 
 [[gnu::nothrow]] MEANING("Passes that draw the streaks of a field over the picture asked for, the arrows on it, and trails that run along it") size_t chart_flow_plan(
     const chart_flow_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

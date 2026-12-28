@@ -216,7 +216,6 @@ Each case group names the production change that turns it red and the metric tha
 - `Particles` `ParticleSystem.encode`: a flock heeds every particle in place of those in the cells around it, or a step runs over its whole room in place of the living (`gpu_ns`)
 - `Particles` `BokehParticles`, `FluidDust`, `ScatteredShapes`: `effect_population_layer` visits cells that none of its elements reach (`gpu_ns`)
 - `Particles` `TrailAgents.encode`: `TrailAgents` cache keys on time, reallocating agents and fields (`alloc_count`)
-- `Particles` `FlowTrails.advance`: `advance` splits fade and trails into separate render passes (`gpu_ns`)
 - `Pipeline` `Pipeline.passTimings`: one pass of a chart does more work while the others stay level (`pass_<name>_ns`), or `Renderer.run` splits timestamped passes into encoders (`gpu_ns`)
 - `Pipeline` `Pipeline.compileUncached`: shader helpers inline or unroll further (`wall_ns`, `pipeline_archive_bytes`), or a header instantiates kernels no host names (`library_bytes`)
 - `Print` `HatchedLines.encode`, by `relief`: `relief_shift` takes a gradient of many taps in place of one central difference (`gpu_ns`)
