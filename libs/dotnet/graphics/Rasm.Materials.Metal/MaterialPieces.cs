@@ -81,10 +81,10 @@ public sealed record LayoutWall {
             place = new((float)vertex.Position.Real, (float)vertex.Position.Imaginary), bulge = (float)vertex.Bulge, ring = number,
         }).Strict();
 
-        static Seq<ArcVertex> Halved(ArcVertex from, ArcVertex to) {
-            double half = double.Tan(double.Atan(from.Bulge) / 2d);
-            return double.Abs(from.Bulge) <= 1d ? [from]
-                : [from with { Bulge = half }, new(from.Position + (to.Position - from.Position) * (1d - Complex.ImaginaryOne * from.Bulge) / 2d, half)];
+        static Seq<ArcVertex> Halved(ArcVertex start, ArcVertex end) {
+            double half = double.Tan(double.Atan(start.Bulge) / 2d);
+            return double.Abs(start.Bulge) <= 1d ? [start]
+                : [start with { Bulge = half }, new(start.Position + (end.Position - start.Position) * (1d - Complex.ImaginaryOne * start.Bulge) / 2d, half)];
         }
     }
 }
