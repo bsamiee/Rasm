@@ -360,16 +360,22 @@ public sealed class RingSection {
         double toe = JambAt(floor).Real;
         double top = double.Max(floor, Haunch.Imaginary);
         double gap = double.Min(Ring.Joint / 2d, double.Min(-floor, top - floor) / (3d * rows));
-        return toSeq(Range(0, rows)).Map(row => {
+        Seq<(double From, double To, UnitKind Kind, int Layer, Option<double> Depth)> parts = Ring.JambsFollow
+            ? _courses.Map(course => (course.Headers[0].Low.Foot / Ring.Foot, course.Headers[^1].High.Foot / Ring.Foot, Followed(course.Order), course.Layer, course.Order.Depth)).Strict()
+            : [(0d, 1d, UnitKind.Jamb, 0, None)];
+        return toSeq(Range(0, rows)).Map(row => parts.Map((part, index) => {
             (double low, double high) = ((double)row / rows, (row + 1d) / rows);
             double bottom = row is 0 ? 0d : gap;
-            (double innerFrom, double innerTo) = (double.Lerp(floor, 0d, low) + bottom, double.Lerp(floor, 0d, high) - gap);
-            (double outerFrom, double outerTo) = (double.Lerp(floor, top, low) + bottom, double.Lerp(floor, top, high) - gap);
-            Seq<Complex> corners = Seq(new Complex(ArchProfile.Foot.Real, innerFrom), new Complex(ArchProfile.Foot.Real, innerTo))
-                + (outerTo > outerFrom ? Seq(new Complex(toe, outerTo)) : []) + new Complex(toe, outerFrom);
-            return MasonryUnit.Of(UnitKind.Jamb, new UnitAddress(side, row - rows),
-                new ArcPolygon(corners.Map(at => new ArcVertex(side < 0 ? at : -Complex.Conjugate(at))).Strict()), Complex.One);
-        }).Strict();
+            (double inner, double outer) = (double.Lerp(ArchProfile.Foot.Real, toe, part.From), double.Lerp(ArchProfile.Foot.Real, toe, part.To));
+            (double innerFrom, double innerTo) = (double.Lerp(floor, top * part.From, low) + bottom, double.Lerp(floor, top * part.From, high) - gap);
+            (double outerFrom, double outerTo) = (double.Lerp(floor, top * part.To, low) + bottom, double.Lerp(floor, top * part.To, high) - gap);
+            Seq<Complex> corners = Seq(new Complex(inner, innerFrom), new Complex(inner, innerTo)) + (outerTo > outerFrom ? Seq(new Complex(outer, outerTo)) : []) + new Complex(outer, outerFrom);
+            return MasonryUnit.Of(part.Kind, new UnitAddress(side * (index + 1), row - rows, part.Layer),
+                new ArcPolygon(corners.Map(at => new ArcVertex(side < 0 ? at : -Complex.Conjugate(at))).Strict()), Complex.One) with { Depth = part.Depth };
+        })).Flatten().Strict();
+
+        static UnitKind Followed(ArchOrder order)
+            => order is { Returns: > 0d } or { Proud: not 0d } ? UnitKind.Jamb : order.Strip ? order.Kind : UnitKind.Jamb with { Projection = order.Kind.Projection };
     }
 
     // --- [STABILITY]

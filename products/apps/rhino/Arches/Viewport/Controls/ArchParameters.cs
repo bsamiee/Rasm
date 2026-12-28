@@ -463,6 +463,8 @@ internal static class ArchParameters {
         return widest with { At = most(widest.At - state.Ring) };
     }
 
+    public static Property<ArchState, bool> JambsFollow { get; } = Stone(static ring => ring.JambsFollow);
+
     public static Property<ArchState, double> ToothedEdge { get; } = Ruled(Laid(static orders => orders.ToothedEdge), static _ =>
         Scale.Percent.Within(0d, Limit.Of(1d, ArchReason.DepthClosed) with { Excluded = true }) with { Detents = [new(0d, "None"), new(0.25, "A quarter"), new(0.5, "Half")] });
 

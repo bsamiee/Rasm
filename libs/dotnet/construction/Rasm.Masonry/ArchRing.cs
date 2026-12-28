@@ -134,6 +134,10 @@ public sealed record ArchRing(
     [Display(Name = "Jamb")]
     public double RightJamb { get; init; }
 
+    [Display(Name = "Rings down the jambs")]
+    [Description("The straight sides below the feet stand back and out as the rings do, a stone for each ring in every course")]
+    public bool JambsFollow { get; init; }
+
     [JsonIgnore]
     public bool Square => LeftJamb is 0d && RightJamb is 0d;
 

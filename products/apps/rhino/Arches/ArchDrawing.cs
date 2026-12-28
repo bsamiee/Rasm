@@ -146,7 +146,7 @@ internal static class ArchDrawing {
             }, points.Map(at => GuideDrawing.Reflect(at, side)))) : [];
 
         DrawingMarks Courses() {
-            Seq<double> beds = toSeq((ArchStone.Shown(arch).Filter(static stone => stone.Unit.Kind == UnitKind.Jamb).Map(static stone => stone.Face.Map(static at => at.Imaginary).Max(double.NegativeInfinity))
+            Seq<double> beds = toSeq((ArchStone.Shown(arch).Filter(static stone => stone.Unit.Kind with { Projection = 0d } == UnitKind.Jamb).Map(static stone => stone.Face.Map(static at => at.Imaginary).Max(double.NegativeInfinity))
                 + arch.Section.Map(static section => section.Beds.Filter(static along => along <= 1d).Map(along => section.Inner(along).Imaginary)).IfNone([]))
                 .Filter(at => at - arch.Floor > ArchProfile.Tolerance).Distinct().Order()).Strict();
             double rod = -edge - first.Millimeters.ToDouble() / size;
