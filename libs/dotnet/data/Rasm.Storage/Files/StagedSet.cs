@@ -151,7 +151,14 @@ public abstract class StageBackend {
 
     internal Fin<Execution<Seq<StagedSet>>> Answer(StageRequest request, IO<Instant> now)
         => request switch {
-            StageRequest.Prepare asked => Prepare(asked),
+            StageRequest.Prepare asked =>
+                from staged in Entries(asked.StageId, asked.Prefix,
+                    asked.Pointer.Fold(asked.Entries, (rows, held) => rows.Map(entry => (entry.RelativeName, held.Destination(asked.StageId, entry.DestinationKey)))))
+                from allowed in asked.Pointer.Traverse(held => ValidatePointer(held, staged)).As()
+                let expected = new StagedSet(asked.StageId, asked.Prefix, staged, new StageState(StagePhase.Prepared)) { Pointer = asked.Pointer }
+                select One(Execution.Direct(Gate(asked.StageId, asked.Prefix, StageGate.Acquire,
+                    Read(asked.StageId, asked.Prefix).Bind(existing => existing.Match(Some: IO.pure, None: () => Write(expected)))
+                        .Bind(set => set == expected ? IO.pure(set) : IO.fail<StagedSet>(Rejected(set)))))),
             StageRequest.Lookup { StageId: var id, Prefix: var prefix } => Validate(id, prefix, []).Map(_ => Execution.Direct(
                 Read(id, prefix).Map(static found => found.Filter(static set => set.State.Phase is not StagePhase.Discarded).ToSeq()))),
             StageRequest.Seal { StageId: var id, Prefix: var prefix, Digest: var digest } => Scoped(id, prefix, StageGate.Hold,
@@ -172,23 +179,11 @@ public abstract class StageBackend {
         => Read(id, prefix).Bind(found => IO.lift(found.Filter(static set => set.State.Phase is not StagePhase.Discarded)
             .ToFin(Fault.Of(StorageReason.NotFound, (Stage: id, Prefix: prefix)))));
 
-    private Fin<Execution<Seq<StagedSet>>> Prepare(StageRequest.Prepare asked)
-        => from staged in Entries(asked.StageId, asked.Prefix,
-               asked.Pointer.Fold(asked.Entries, (rows, held) => rows.Map(entry => (entry.RelativeName, held.Destination(asked.StageId, entry.DestinationKey)))))
-           from allowed in asked.Pointer.Traverse(held => ValidatePointer(held, staged)).As()
-           let expected = new StagedSet(asked.StageId, asked.Prefix, staged, new StageState(StagePhase.Prepared)) { Pointer = asked.Pointer }
-           select One(Execution.Direct(Gate(asked.StageId, asked.Prefix, StageGate.Acquire,
-               from existing in Read(asked.StageId, asked.Prefix)
-               from set in existing.Match(Some: IO.pure, None: () => Write(expected))
-               from prepared in set == expected ? IO.pure(set) : IO.fail<StagedSet>(Rejected(set))
-               select prepared)));
-
     private IO<StagedSet> Seal(StagedSet existing, DigestKind digest)
-        => from set in existing.State.Phase is StagePhase.Prepared
+        => (existing.State.Phase is StagePhase.Prepared
                ? SealEntries(existing.StageId, existing.StagePrefix, existing.Entries, digest).Bind(receipts => Write(existing with { State = new StageState(StagePhase.Sealed, receipts) }))
-               : IO.pure(existing)
-           from result in Aligned(set, set.Receipts) && set.Receipts.ForAll(receipt => receipt.Digest.Kind == digest) ? IO.pure(set) : IO.fail<StagedSet>(Rejected(set))
-           select result;
+               : IO.pure(existing))
+            .Bind(set => Aligned(set, set.Receipts) && set.Receipts.ForAll(receipt => receipt.Digest.Kind == digest) ? IO.pure(set) : IO.fail<StagedSet>(Rejected(set)));
 
     private IO<Unit> Discard(StagedSet set)
         => set.State.Phase switch {
