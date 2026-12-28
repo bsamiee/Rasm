@@ -102,7 +102,7 @@
     </Target>
 
     <Target Name="CompileMetal" DependsOnTargets="ListMetalInputs" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="@(_MetalInput)" Outputs="@(_MetalInput->'%(Air)')">
-        <Exec Command="printf '%s\0' @(_MetalInput->'&quot;%(Source)&quot; &quot;%(Air)&quot;'->Distinct(), ' ') | xargs -0 -n 2 -P $([System.Environment]::ProcessorCount) sh -c 'rm -f &quot;$1&quot; &quot;$1.headers&quot;; log=%24($(_MetalCompiler) $(_MetalDefines) $(_MetalDebugInfo) -Xclang -header-include-file -Xclang &quot;$1.headers&quot; -c &quot;$0&quot; -o &quot;$1&quot; 2&gt;&amp;1); status=$?; [ &quot;$status&quot; -eq 0 ] || rm -f &quot;$1&quot; &quot;$1.headers&quot;; printf &quot;${log:+%s\n}&quot; &quot;$log&quot; &gt;&amp;2; exit $status'" LogStandardErrorAsError="true" />
+        <Exec Command="printf '%s\0' @(_MetalInput->'&quot;%(Source)&quot; &quot;%(Air)&quot;'->Distinct(), ' ') | xargs -0 -n 2 -P $([System.Environment]::ProcessorCount) sh -c 'rm -f &quot;$1&quot; &quot;$1.headers&quot;; log=%24($(_MetalCompiler) $(_MetalDefines) $(_MetalDebugInfo) -Xclang -header-include-file -Xclang &quot;$1.headers&quot; -c &quot;$0&quot; -o &quot;$1&quot; 2&gt;&amp;1); status=$?; [ &quot;$status&quot; -eq 0 ] || rm -f &quot;$1&quot; &quot;$1.headers&quot;; printf &quot;${log:+%s\n}&quot; &quot;$log&quot; &gt;&amp;2; exit $status'" />
     </Target>
 
     <Target Name="LinkMetal" BeforeTargets="CoreCompile" DependsOnTargets="CompileMetal" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="@(MetalSource->'%(Air)');$(_MetalObjects)link.inputs;$(MetalConfigFile)" Outputs="$(_MetalLibrary)">
@@ -110,7 +110,7 @@
     </Target>
 
     <Target Name="AnalyzeMetal" DependsOnTargets="_PrepareMetalCompiler;StampMetalLayout" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'">
-        <Exec Command="printf '%s\0' @(MetalSource->'&quot;%(FullPath)&quot;', ' ') | xargs -0 -n 1 -P $([System.Environment]::ProcessorCount) sh -c 'log=%24($(_MetalCompiler) $(_MetalDefines) --analyze &quot;$0&quot; 2&gt;&amp;1); status=$?; printf &quot;${log:+%s\n}&quot; &quot;$log&quot; &gt;&amp;2; exit $status'" LogStandardErrorAsError="true" />
+        <Exec Command="printf '%s\0' @(MetalSource->'&quot;%(FullPath)&quot;', ' ') | xargs -0 -n 1 -P $([System.Environment]::ProcessorCount) sh -c 'log=%24($(_MetalCompiler) $(_MetalDefines) --analyze --analyzer-output text &quot;$0&quot; 2&gt;&amp;1); status=$?; printf &quot;${log:+%s\n}&quot; &quot;$log&quot; &gt;&amp;2; exit $status'" LogStandardErrorAsError="true" />
     </Target>
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->

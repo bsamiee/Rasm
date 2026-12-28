@@ -186,8 +186,9 @@ internal sealed class CommandScope {
             .Bind(_ => nodes.Index().IterM(entry => Encoded(entry.Item, entry.Index)));
 
     private Fin<Unit> Begun(int steps)
-        => (_frame.Bind(static textures => textures.History) || (steps > 0 ? Some(Stream.Resources.Hold(new TemporalHistory())) : None))
-            .Traverse(history => history.Begin(steps, _frame.Exists(static textures => textures.Reset))).As()
+        => (_frame.Bind(static textures => textures.History).Map(history => (History: history, Lent: Stream.Purpose is CommandPurpose.Lent ? Some(Stream.RootCommandBuffer) : None))
+                || (steps > 0 ? Some((History: Stream.Resources.Hold(new TemporalHistory()), Lent: Option<IMTLCommandBuffer>.None)) : None))
+            .Traverse(row => row.History.Begin(steps, _frame.Exists(static textures => textures.Reset), row.Lent)).As()
             .Map(begun => begun.Iter(frame => _temporal = frame));
 
     internal IO<(T State, bool Continues)> Step<TKey, T>(TKey key, Func<Fin<T>> create) where TKey : notnull where T : IDisposable
@@ -541,11 +542,12 @@ internal sealed class CommandScope {
 
     private IO<IMTLTexture> Content(TextureKey key, IO<TextureLease> made)
         => IO.lift(() => Stream.Resources.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture =>
-            Stream.Resources.Made(key, texture)))).Map(texture => Dated(texture, key.Digest, key.Content));
+            Stream.Resources.Filled(key, texture)))).Map(texture => Dated(texture, key.Digest, key.Content));
 
     private IO<IMTLTexture> Uploaded(Node node, ImageSource source)
         => Content(node.Key.IfNone(TextureKey.Pass(node.Digest)), source switch {
             ImageSource.Frame held => IO.lift(() => Renderer.Textures.Leased(held.Data)),
+            ImageSource.Deferred when Stream.Purpose is CommandPurpose.Lent => IO.fail<TextureLease>(Fault.Of(MetalReason.Unsupported, nameof(ImageSource.Deferred))),
             ImageSource.Deferred deferred => deferred.Opened.Bind(pixels => Renderer.Textures.Leased(pixels, Some(deferred.Key))).Bracket(),
         });
 
@@ -590,8 +592,8 @@ internal sealed class CommandScope {
         KernelRecord record = KernelRecord.Stitched(steps);
         bool drawn = destination.Texture.Drawn;
         IO<Unit> compiled = drawn
-            ? use(Stream.Pipelines.Drawing(record.Called(ShaderFunction.ImagingColorProgramDrawn), destination.PixelFormat)).Map(static _ => unit).Bracket()
-            : use(Stream.Pipelines.Kernel(record)).Map(static _ => unit).Bracket();
+            ? use(Stream.Drawing(record.Called(ShaderFunction.ImagingColorProgramDrawn), destination.PixelFormat)).Map(static _ => unit).Bracket()
+            : use(Stream.Kernel(record)).Map(static _ => unit).Bracket();
         return compiled.Bind(_ => Reading([record], [source], handles => issue(drawn
             ? record.Draw(Stream, destination.Texture, source.Texture, handles[0])
             : record.Encode(Stream, [Some(destination.Texture), Some(source.Texture)], handles[0]))));

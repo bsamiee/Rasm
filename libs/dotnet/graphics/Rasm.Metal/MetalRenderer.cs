@@ -204,33 +204,40 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     [Description("Whether this renderer can draw the picture, found before anything is recorded")]
     public Fin<Unit> Accepts(Picture picture) => Graph(picture, [], None).Map(static _ => unit);
 
-    [Description("Draws a picture into a caller's textures and returns once the work is committed. Refused, failed or cancelled before that, the target keeps what it held")]
+    [Description("Draws a picture into a caller's textures and returns once the work is committed, in order with a Metal 4 queue where the frame states one. Refused, failed or cancelled before that, the target keeps what it held")]
     public IO<Submission> Submit(Picture picture, FrameTextures frame, Seq<KernelResource> readings = default, Option<IProgress<double>> progress = default)
-        => (from ended in use(() => frame, static textures => IO.lift(textures.Raised))
-            from submission in Submitted(frame.Pace, stream => Encoded(stream, Some(frame), picture, progress, None, readings.Distinct().Strict()).Map(static _ => unit))
+        => (from ordered in IO.lift(() => frame.Ordered(Device))
+            from ended in use(() => ordered, static textures => IO.lift(textures.Raised))
+            from submission in Submitted(ordered.Pace, stream => Encoded(stream, Some(ordered), picture, progress, None, readings.Distinct().Strict()).Map(static _ => unit))
+            from followed in IO.lift(ordered.Followed)
             select submission).BracketFail();
 
     [Description("Runs a kernel for what it writes into textures and buffers its caller holds")]
     public IO<Submission> Submit(KernelRun run, WorkPace? pace = null)
         => Submitted(pace ?? Pace, stream => Encoded(stream, None, run, None, None, [], nameof(KernelRun), static _ => IO.pure(unit), static _ => None));
 
-    [Description("Compiles and measures every step a picture needs in a host's commands, also those whose results are kept for now, and writes nothing. A live view calls it when its picture changes. What a host's commands cannot take is refused here first")]
+    [Description("Makes ready all that a picture needs in a host's commands, away from the calling thread: compiles and measures its steps and loads its files and tables. It draws nothing. Call it while a scene loads, when the picture changes, and where a frame is refused, as one of another size can take other steps. What no commands of a host can take is refused here too, and is submitted instead")]
     public IO<Unit> Prepare(Picture picture, FrameTextures frame)
-        => (from stream in Streamed(frame.Pace, CommandPurpose.Rehearsal)
-            from encoded in Encoded(stream, Some(frame with { History = None, Waits = [], Signals = [], Settled = false }), picture, None, None, [])
-            from written in IO.lift(stream.Written)
-            select unit).Bracket();
+        => Away((from stream in Streamed(frame.Pace, CommandPurpose.Rehearsal)
+                 from encoded in Encoded(stream, Some(frame with { History = None, Waits = [], Signals = [], Settled = false }), picture, None, None, [])
+                 from written in IO.lift(stream.Written)
+                 select unit).Bracket());
 
-    [Description("Records a picture into the command buffer of a host, after what it holds, and commits nothing. What the picture reads is held until the buffer ends, or until nobody holds a buffer that is never committed. State Reset for the frame after one whose buffer was dropped. A buffer already committed is refused, and so is a step that needs a command of its own or was never prepared, by name, so the host never waits. Do not commit the buffer after a failure, as it can hold a part of the picture. A Metal 4 host submits instead, and orders the frame by its shared events")]
-    public Fin<Unit> Encode(Picture picture, FrameTextures frame, IMTLCommandBuffer commands)
-        => (from ended in use(() => frame, static textures => IO.lift(textures.Raised))
-            from matched in IO.lift(() => Fault.Unless(commands.Device.RegistryId == Device.RegistryId, MetalReason.Mismatch, commands.Device.Name))
-            from open in IO.lift(() => Fault.Unless(commands.Status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued, MetalReason.Refused, commands.Status))
-            from recorded in (from stream in Streamed(frame.Pace, CommandPurpose.Lent, Some(commands))
-                              from encoded in Encoded(stream, Some(frame with { Settled = false }), picture, None, None, [])
-                              from handed in IO.lift(stream.Handed)
-                              select unit).Bracket()
-            select unit).BracketFail().RunSafe();
+    [Description("Records a picture into a host's own Metal 3 command buffer, after what it holds and with no encoder of the host open. It commits nothing and never waits: a step that was not prepared, or needs a command of its own, is refused by name. The target then keeps what it held, and the host can go on with its frame. What the picture reads is held until the buffer ends or is disposed of without having been committed. "
+        + "A history starts afresh where its last frame stands in a buffer neither enqueued nor committed by now, as that one counts as dropped. A Metal 4 host submits the picture and states its queue in the frame")]
+    public Fin<Unit> Encode(Picture picture, FrameTextures frame, IMTLCommandBuffer commands) {
+        using NSAutoreleasePool pool = new();
+        return (from ended in use(() => frame, static textures => IO.lift(textures.Raised))
+                from matched in IO.lift(() => Fault.Unless(commands.Device.RegistryId == Device.RegistryId, MetalReason.Mismatch, commands.Device.Name))
+                from open in IO.lift(() => Fault.Unless(commands.Status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued, MetalReason.Refused, commands.Status))
+                from retains in IO.lift(() => Fault.Unless(commands.RetainedReferences, MetalReason.Unsupported, nameof(commands.RetainedReferences)))
+                from unqueued in IO.lift(() => Fault.Unless(frame.Queue.IsNone, MetalReason.Unsupported, nameof(frame.Queue)))
+                from recorded in (from stream in Streamed(frame.Pace, CommandPurpose.Lent, Some(commands))
+                                  from encoded in Encoded(stream, Some(frame with { Settled = false }), picture, None, None, [])
+                                  from handed in IO.lift(stream.Handed)
+                                  select unit).Bracket()
+                select unit).BracketFail().RunSafe();
+    }
 
     [Description("Copies a texture into another on this GPU, converted to that one's format and color")]
     public IO<Submission> Copy(FrameTexture source, FrameTexture destination, Option<Rectangle> region = default,
@@ -252,8 +259,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             from done in submission.Completed
             select done).Bracket();
 
-    private static IO<T> Paced<T>(WorkPace pace, IO<T> work)
-        => pace.Share < 1d ? IO.liftAsync(environment => Task.Run(() => work.RunAsync(environment).AsTask(), environment.Token)) : work;
+    private static IO<T> Paced<T>(WorkPace pace, IO<T> work) => pace.Share < 1d ? Away(work) : work;
+
+    private static IO<T> Away<T>(IO<T> work) => IO.liftAsync(environment => Task.Run(() => work.RunAsync(environment).AsTask(), environment.Token));
 
     private IO<CommandStream> Streamed(WorkPace pace, CommandPurpose purpose = CommandPurpose.Own, Option<IMTLCommandBuffer> lent = default)
         => use(IO.lift(environment => Started(pace, purpose, lent, environment.Token)));

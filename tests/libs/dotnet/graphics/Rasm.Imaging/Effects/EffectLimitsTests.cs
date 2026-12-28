@@ -2,6 +2,7 @@ using System.Numerics;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Film;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
@@ -46,7 +47,12 @@ public sealed class EffectLimitsTests {
     // --- [LIMITS]
 
     public static TheoryData<IEffect, IEffect> Limits => new() {
+        { Coded(1), Coded(0) },
         { Coded(100), Coded(101) },
+        { new CodecStream { Saves = 0 }, new CodecStream { Saves = -1 } },
+        { Bladed(3), Bladed(2) },
+        { Flashed(1f), Flashed(2f) },
+        { Posterize.Default with { Levels = 2 }, Posterize.Default with { Levels = 1 } },
         { Posterize.Default with { DitherCell = ShortSideLength.Create(0.01f) }, Posterize.Default with { DitherCell = ShortSideLength.Create(0f) } },
         { Lit(1000d), Lit(0d) },
         { Growing(1.5f), Growing(1.6f) },
@@ -64,6 +70,10 @@ public sealed class EffectLimitsTests {
     }
 
     private static CodecStream Coded(int quality) => CodecStream.Default with { Correction = CodecStream.Default.Correction with { Quality = quality } };
+
+    private static Defocus.Uniform Bladed(int blades) => new() { Pupil = LensPupil.Round with { Iris = Iris.Round with { Blades = blades } } };
+
+    private static FilmPhotograph Flashed(float share) => new(FilmProcess.Default with { Camera = FilmProcess.Default.Camera with { Flash = share } });
 
     private static Starfield Lit(double kelvins)
         => Starfield.Default with { Spectrum = new Blackbody(UnitsNet.Temperature.FromKelvins(kelvins), UnitsNet.Temperature.FromKelvins(6200d)) };

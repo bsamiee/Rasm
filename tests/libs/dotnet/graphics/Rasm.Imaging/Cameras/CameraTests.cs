@@ -18,7 +18,10 @@ public sealed class CameraTests {
     // --- [DISTORTION]
 
     [Fact]
-    public void ACoefficientOutsideTheRangeOfAShaderIsRefused() => Expect.FailedReason(LensDistortion.Validated(0d, 0d, double.MaxValue, 0d, 0d), ImagingReason.Range);
+    public void ACoefficientOutsideTheRangeOfAShaderIsRefused() {
+        _ = Expect.FailedReason(LensDistortion.Validated(0d, 0d, double.MaxValue, 0d, 0d), ImagingReason.Range);
+        _ = Expect.FailedReason(LensDistortion.Validated(0d, 0d, 0d, 0d, double.NaN), ImagingReason.Range);
+    }
 
     [Fact]
     public void APictureFoldsAtTheFirstPositiveRootOfTheSlopeOfItsRadius()
@@ -34,7 +37,9 @@ public sealed class CameraTests {
     [InlineData(-0.2d, 0d, 0d, 1d / 0.6d)]
     [InlineData(-2d / 9d, -1d / 60d, 1d / 84d, 2d)]
     [InlineData(-2d / 3d, 2d / 5d, 0d, 0d)]
-    public void ALinearOrRepeatedRootFoldsThePictureAndAPairOfComplexOnesDoesNot(double k1, double k2, double k3, double expected)
+    [InlineData(1d / 3d, 1d / 5d, 1d / 7d, 0d)]
+    [InlineData(0d, 0d, 0d, 0d)]
+    public void ALinearOrRepeatedRootFoldsThePictureAndALensWithoutAPositiveOneDoesNot(double k1, double k2, double k3, double expected)
         => Assert.Equal((float)expected, Fold(k1, k2, k3), 2e-3f);
 
     private static float Fold(double k1, double k2, double k3)
@@ -43,10 +48,11 @@ public sealed class CameraTests {
     // --- [FOCUS]
 
     [Theory]
+    [InlineData(40d, 2.8d)]
     [InlineData(50d, 2.8d)]
     [InlineData(100d, 0d)]
     [InlineData(100d, double.PositiveInfinity)]
-    public void ALensCannotFocusAtItsFocalLengthOrThroughAnOpeningOfNoSize(double millimeters, double aperture)
+    public void ALensCannotFocusWithinItsFocalLengthOrThroughAnOpeningOfNoSize(double millimeters, double aperture)
         => Expect.FailedReason(Focused(Some(UnitsNet.Length.FromMillimeters(millimeters)), aperture), ImagingReason.Range);
 
     [Fact]
@@ -71,6 +77,7 @@ public sealed class CameraTests {
 
     [Theory]
     [InlineData(0.5d, 2d)]
+    [InlineData(1d, 1d)]
     [InlineData(2d, 1d)]
     public void ASqueezedRoundIrisReachesAsFarAsItsLongerAxis(double squeeze, double reach)
         => Assert.Equal(reach, new Iris { Blades = 6, Roundness = 1f, Squeeze = (float)squeeze }.Reach, 1e-6d);

@@ -18,7 +18,9 @@ internal readonly record struct TextureKey(Type Kind, UInt128 Digest, UInt128 Co
     internal static TextureKey Pass(UInt128 digest) => new(typeof(Node), digest);
 }
 
-internal sealed record CachedTexture(TextureLease Texture, Seq<TextureKey> Ancestors, HashMap<UInt128, UInt128> Stamps);
+internal sealed record CachedTexture(TextureLease Texture, Seq<TextureKey> Ancestors, HashMap<UInt128, UInt128> Stamps) {
+    internal bool Filled { get; init; }
+}
 
 internal sealed class TextureCache(TexturePool pool, Lock gate) {
     private sealed class Entry(TextureKey key, CachedTexture made) {

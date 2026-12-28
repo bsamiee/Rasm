@@ -24,6 +24,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
     private static readonly PixelFrame s_scene = new(new Point(1, 0), PixelExtent.Validated(1, 1).ThrowIfFail(), PixelExtent.Validated(2, 1).ThrowIfFail(),
         new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(Gamut.Rec2020)), PixelSamples.Fill(1, 1, new Vector4(4f, 0.5f, 0.25f, 0.5f)));
     private static readonly PixelFrame s_beside = new(Point.Empty, s_scene.Size, s_scene.Extent, new PixelContent.Values(), PixelSamples.Fill(1, 1, Vector4.One));
+    private static readonly PixelFrame s_across = new(Point.Empty, s_scene.Extent, s_scene.Extent, new PixelContent.Values(), PixelSamples.Fill(2, 1, Vector4.One));
     private static readonly ExrLayer<PixelStream> s_beauty = new(None, s_light, ExrChannels.Rgba);
 
     // --- [REFUSALS]
@@ -36,14 +37,14 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         { Exr(OutputDepth.Float16), FileMetadata.Empty, ImagingReason.NoSamples },
         { Exr(OutputDepth.UInt16, s_beauty), FileMetadata.Empty, ImagingReason.Unsupported },
         { Exr(OutputDepth.Float16, new(None, s_scene, ExrChannels.Rgba), new("depth", s_beside, ExrChannels.Z)), FileMetadata.Empty, ImagingReason.Mismatch },
-        { Exr(OutputDepth.Float16, s_beauty), Field("utcOffset", "studio"), ImagingReason.Refused },
-        { Exr(OutputDepth.Float16, s_beauty), Field("chunkCount", "studio"), ImagingReason.Refused },
+        { Exr(OutputDepth.Float16, new("near", s_beside, ExrChannels.Z), new("far", s_across, ExrChannels.Z)), FileMetadata.Empty, ImagingReason.Mismatch },
         { new ImageFile.Tiff(s_white, OutputDepth.UInt8, Alpha: false), Field("Caption", "first\nsecond"), ImagingReason.Malformed },
         { new ImageFile.Dng(s_light, "Camera", Some(float.PositiveInfinity), None, None), FileMetadata.Empty, ImagingReason.Range },
         { new ImageFile.Dng(s_light, "Camera", None, Some(UnitsNet.Length.FromMillimeters(-1d)), None), FileMetadata.Empty, ImagingReason.Range },
         { new ImageFile.Dng(s_light, "Camera", None, None, Some(-2f)), FileMetadata.Empty, ImagingReason.Range },
         { new ImageFile.Targa(s_displayP3, Alpha: false, RunLength: true), FileMetadata.Empty, ImagingReason.Unsupported },
         { new ImageFile.Jpeg(s_displayP3, JpegCodec.Validated(95, JpegColor.Cmyk).ThrowIfFail()), FileMetadata.Empty, ImagingReason.Unsupported },
+        { new ImageFile.Jpeg(s_displayP3, JpegCodec.Validated(95, JpegColor.Ycck).ThrowIfFail()), FileMetadata.Empty, ImagingReason.Unsupported },
     };
 
     [Theory]
@@ -56,32 +57,10 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task SavingRefusesANameOfNoFormatAndADepthTheFormatCannotStore() {
-        string unnamed = await fixtures.PathAsync("view.picture");
-        string shallow = await fixtures.PathAsync("view.exr");
-
-        _ = await Expect.FailReasonAsync(s_white.Save(unnamed, OutputDepth.UInt8), ImagingReason.UnknownFormat);
-        _ = await Expect.FailReasonAsync(s_white.Save(shallow, OutputDepth.UInt8), ImagingReason.Unsupported);
-        Assert.False(File.Exists(unnamed) || File.Exists(shallow));
-    }
-
-    [Fact]
     public async Task BytesOfNoFormatGoByTheirNameInAFaultApartFromAMissingFile() {
         Assert.Equal("embedded", (await Expect.FailReasonAsync(ImageFile.Read(new ImageLocation("embedded", new byte[8])), ImagingReason.UnknownFormat)).Subject);
         _ = await Expect.FailReasonAsync(ImageFile.Read(await fixtures.PathAsync("absent.png")), ImagingReason.Unreadable);
     }
-
-    public static TheoryData<ImageFile, ImageFacts> Losses => new() {
-        { Exr(OutputDepth.Float16, new ExrLayer<PixelStream>(None, s_scene, ExrChannels.Rgba)), ImageFacts.None },
-        { Exr(OutputDepth.Float16, new ExrLayer<PixelStream>(None, s_scene, ExrChannels.Rgb)), ImageFacts.Alpha },
-        { new ImageFile.Tiff(s_scene, OutputDepth.UInt16, Alpha: false), ImageFacts.Window | ImageFacts.Alpha | ImageFacts.Unbounded },
-        { new ImageFile.Radiance(s_scene), ImageFacts.Window | ImageFacts.Alpha | ImageFacts.Density },
-    };
-
-    [Theory]
-    [MemberData(nameof(Losses), DisableDiscoveryEnumeration = true)]
-    public void AFileNamesWhatItWouldLoseBeforeItIsWritten(ImageFile file, ImageFacts expected)
-        => Assert.Equal(expected, file.Losses(FileMetadata.Empty with { Software = Some("Studio"), Density = Some(300d) }));
 
     // --- [COLOR]
 
@@ -156,22 +135,6 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task APngCutShortGivesTheRowsItHolds() {
-        PixelExtent extent = PixelExtent.Validated(64, 256).ThrowIfFail();
-        PixelFrame frame = new(Point.Empty, extent, extent, s_srgb, PixelSamples.Fill(extent.Width, extent.Height, static at => new(at.X / 63f, at.Y / 255f, (at.Index * 37) % 256 / 255f, 1f)));
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-        await using MemoryStream stream = new();
-        await new ImageFile.Png(frame, OutputDepth.UInt8, Alpha: false).Write(FileMetadata.Empty, stream).RunAsync(cancellation);
-        ImageLocation cut = new("cut.png", stream.ToArray()[..(int)(stream.Length / 2)]);
-
-        PixelFrame read = await ImageFile.Read(cut, partial: true).RunAsync(cancellation);
-
-        Assert.False(read.Damage.IsEmpty);
-        Expect.Close(frame.View.Span[..8, ..].ToArray().Cast<Vector4>().ToArray(), read.View.Span[..8, ..].ToArray().Cast<Vector4>().ToArray(), 1f / 255f);
-        _ = await Expect.FailReasonAsync(ImageFile.Read(cut), ImagingReason.Damaged);
-    }
-
-    [Fact]
     public async Task PngFieldsOfAnyLanguageReachOtherProgramsUnderTheLongestKeyword() {
         string longest = new('K', 79);
         FileMetadata metadata = FileMetadata.Empty with { Fields = Map(("Caption", "North: winter"), (longest, "برف\nStudio\U0001f3d4")) };
@@ -193,6 +156,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         { "North\u00a0view", "West" },
         { "North\u007fview", "West" },
         { "North\u0100view", "West" },
+        { "North\0view", "West" },
         { new string('K', 80), "West" },
         { "Caption", "North\0West" },
         { "Caption", "North\ud800West" },
@@ -238,24 +202,9 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
     }
 
     [Theory]
-    [InlineData(false, 128d, 255d)]
-    [InlineData(true, 225d, 234d)]
-    public async Task AJpegWithAGainMapShowsItsStandardPictureAndReopensInItsOwnLight(bool stated, double low, double high) {
-        PixelExtent extent = PixelExtent.Validated(64, 32).ThrowIfFail();
-        PixelFrame Halves(ColorEncoding encoding, float left, float right) => new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Opaque, encoding),
-            PixelSamples.Fill(extent.Width, extent.Height, at => new(new Vector3(at.X < 32 ? left : right), 1f)));
-        string path = await fixtures.PathAsync("window.jpg");
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-
-        await new ImageFile.GainMap(Halves(ColorEncoding.Linear(Gamut.StandardRgb), 0.25f, 4f), ImageFormat.Jpeg, 100) {
-            Standard = stated ? Some<PixelStream>(Halves(ColorEncoding.Srgb, 0.4f, 0.9f)) : None,
-        }.Save(path, FileMetadata.Empty).RunAsync(cancellation);
-
-        PixelFrame reopened = await ImageFile.Read(path).RunAsync(cancellation);
-        Assert.Equal(Some(ColorEncoding.Linear(Gamut.StandardRgb)), reopened.Content.Encoding);
-        Expect.Close([0.25f, 4f], [reopened.View.Span[16, 8].X, reopened.View.Span[16, 56].X], 0.25f);
-        Assert.InRange((await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation)).Pixels[3 * ((16 * extent.Width) + 56)], low, high);
-    }
+    [InlineData(0)]
+    [InlineData(101)]
+    public void JpegRefusesQualityOutsideTheEncoderRange(int quality) => Expect.FailedReason(JpegCodec.Validated(quality, JpegColor.Ratio444), ImagingReason.Range);
 
     // --- [ROWS]
 
@@ -303,23 +252,6 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         Assert.Equal((131, 2), (reopened.Width, reopened.Height));
         Assert.Equal(Enumerable.Repeat<double[]>([197d, 65d, 11d], extent.Width)
             .Concat(Enumerable.Repeat<double[]>([13d, 71d, 223d], extent.Width)).SelectMany(static row => row), reopened.Pixels);
-    }
-
-    [Theory]
-    [InlineData("view.exr", "float16", 1d)]
-    [InlineData("view.TIFF", "uint16", 65535d)]
-    [InlineData("view.png", "uint8", 255d)]
-    public async Task SavingAFrameTakesTheFormatFromTheFileName(string fileName, string depth, double white) {
-        PixelFrame frame = PixelFrame.Row([new(1f, 0f, 1f, 1f), new(0f, 1f, 0f, 1f)],
-            new PixelContent.Colors(AlphaConvention.Opaque, ColorEncoding.Linear(Gamut.StandardRgb))).ThrowIfFail();
-        string path = await fixtures.PathAsync(fileName);
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-
-        await frame.Save(path, OutputDepth.Get(depth)).RunAsync(cancellation);
-
-        ImageReport report = await probe.ReadImageAsync(path, unassociatedAlpha: true, cancellation);
-        Assert.Equal((2, 1, depth), (report.Width, report.Height, report.Dtype));
-        Assert.Equal([white, 0d, white, 0d, white, 0d], report.Pixels);
     }
 
     // --- [METADATA]

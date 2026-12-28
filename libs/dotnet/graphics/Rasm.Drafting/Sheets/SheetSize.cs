@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using UnitsNet;
 using UnitsNet.Units;
 
@@ -78,15 +79,23 @@ public sealed record SheetSize {
     // --- [OFFICE]
 
     [MethodShape]
-    public static Fin<SheetSize> Validated(string name, UnitsNet.Length width, UnitsNet.Length height)
-        => (Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, nameof(Name)),
-            Fault.Unless(!Published.Exists(size => string.Equals(size.Name, name.Trim(), StringComparison.OrdinalIgnoreCase)), DraftingReason.Repeated, name),
-            Fault.Unless(SheetBounds.Positive(width) && SheetBounds.Positive(height), DraftingReason.Range, (width, height)))
-            .Apply((_, _, _) => new SheetSize(name.Trim(), width, height)).As();
+    [Description("A size of your own, refused where the binding and border of its practice, ISO without one, leave no room to draw")]
+    public static Fin<SheetSize> Validated(string name, UnitsNet.Length width, UnitsNet.Length height, Option<DraftingConvention> convention = default) {
+        SheetSize candidate = new(name.Trim(), width, height);
+        DraftingConvention practice = convention.IfNone(static () => DraftingConvention.Iso);
+        UnitsNet.Length border = practice.Frame.Border.At(candidate);
+        UnitsNet.Length needed = UnitMath.Max(practice.Frame.Binding + border, border * 2);
+        return (Fault.Unless(candidate.Name.Length > 0, DraftingReason.Blank, nameof(Name)),
+                Fault.Unless(!Published.Exists(size => string.Equals(size.Name, candidate.Name, StringComparison.OrdinalIgnoreCase)), DraftingReason.Repeated, name),
+                Fault.Unless(SheetBounds.Positive(width) && SheetBounds.Positive(height) && candidate.Sides.Short > needed, DraftingReason.Range, string.Create(
+                    CultureInfo.InvariantCulture, $"{width} by {height}, where {practice.Name} needs a short side over {needed} for its binding and border,")))
+            .Apply((_, _, _) => candidate).As();
+    }
 
-    public static Fin<SheetSize> OnRoll(string name, UnitsNet.Length width, UnitsNet.Length least, UnitsNet.Length greatest)
+    public static Fin<SheetSize> OnRoll(
+        string name, UnitsNet.Length width, UnitsNet.Length least, UnitsNet.Length greatest, Option<DraftingConvention> convention = default)
         => Fault.Unless(least <= greatest, DraftingReason.Order, (least, greatest))
-            .Bind(_ => Validated(name, width, least)).Map(size => size with { Roll = (width, least, greatest) });
+            .Bind(_ => Validated(name, width, least, convention)).Map(size => size with { Roll = (width, least, greatest) });
 
     public Fin<SheetSize> Cut(UnitsNet.Length length)
         => Roll.ToFin(Fault.Of(DraftingReason.Missing, nameof(Roll))).Bind(roll => Fault.Unless(length >= roll.Least && length <= roll.Greatest, DraftingReason.Range, length)

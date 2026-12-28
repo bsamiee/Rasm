@@ -220,8 +220,6 @@ public static unsafe class Grips {
            from rows in GripReference.Resolve(grips, owners)
            select rows.Map(static row => row.Grip).Strict();
 
-    private static rhino_object Address(RhinoDoc doc, Guid owner) => new() { document = doc.RuntimeSerialNumber, id = owner };
-
     // --- [PUBLICATION]
 
     public static IO<Seq<Guid>> Commit(RhinoDoc doc, ObjectTarget owners, GripCommit commit)
@@ -501,7 +499,7 @@ public static unsafe class Grips {
 
     public static IO<Option<GripReference.Installed>> OfControlPoint(RhinoDoc doc, Guid owner, GripControlPoint point)
         => IO.lift(() => ControlPoint(point) switch { { i: < 0 } or { j: < 0 } or { k: < 0 } => Fault.Of(RhinoReason.OutOfRange, point),
-            var cv when Native.Available => Native.Value<uint>((owner, point), grip => DocumentNative.rhino_grip_find(Address(doc, owner), cv, grip)).Found
+            var cv when Native.Available => Native.Value<uint>((owner, point), grip => DocumentNative.rhino_grip_find(Native.Address(doc, owner), cv, grip)).Found
                 .Bind(found => found.Traverse(serial => GripAt(doc, serial)).As()),
             { kind: rhino_grip_cv_kind.cage or rhino_grip_cv_kind.mesh } => Native.Unavailable,
             _ => FindManagedControl(doc, owner, point),

@@ -10,6 +10,7 @@
         <RecordForm>Parameters</RecordForm>
         <RecordNamespace>$(RootNamespace).Pipelines</RecordNamespace>
         <RecordUsings>Rasm.Imaging.Media;Rasm.Imaging.Patterns;Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Imaging.Skies;Rasm.Imaging.Volumes;$(RootNamespace).Commands</RecordUsings>
+        <TargetsForTfmSpecificContentInPackage>PackMetalFlags</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -61,7 +62,17 @@
 
     <ItemGroup Label="Package Files">
         <None Include="@(MetalHeader)" Pack="true" PackagePath="include/$([MSBuild]::MakeRelative('$(NativeIncludeRoot)', '%(RootDir)%(Directory)'))" />
-        <None Include="$(RepositoryRoot).config/dotnet/ClangSharp.*;$(RepositoryRoot).config/dotnet/ConsumerItems.targets;$(MetalConfigFile)" Pack="true" PackagePath="buildTransitive/" />
+        <None Include="$(RepositoryRoot).config/dotnet/ClangSharp.*;$(RepositoryRoot).config/dotnet/ConsumerItems.targets" Pack="true" PackagePath="buildTransitive/" />
         <None Include="$(RepositoryRoot).config/cmake/digest.cmake" Pack="true" PackagePath="cmake/" />
     </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="PackMetalFlags"> <!-- A shader needs the language and arithmetic it was written for, and its author keeps their own warnings -->
+        <WriteLinesToFile File="$(IntermediateOutputPath)metal.cfg" Lines="$([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('$(MetalConfigFile)')), '(?s)\s+# --- \[WARNINGS\].*', ''))" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <TfmSpecificPackageFile Include="$(IntermediateOutputPath)metal.cfg" PackagePath="buildTransitive/" />
+            <FileWrites Include="$(IntermediateOutputPath)metal.cfg" />
+        </ItemGroup>
+    </Target>
 </Project>

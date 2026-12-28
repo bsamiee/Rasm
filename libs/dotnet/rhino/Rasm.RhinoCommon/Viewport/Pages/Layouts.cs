@@ -171,16 +171,17 @@ public static class Layouts {
 
     // --- [MARKS]
 
-    [Description("What the details of a page show cut and hatched, by the materials of the sheet's practice, with a sample of each at the scale of its detail. A legend takes it")]
+    [Description("What the details of a page show of the materials of the practice, with samples at their scales, for a legend. A cut counts by its section style, hatched or not")]
     public static IO<Seq<(string Name, DrawingMarks Sample)>> Key(RhinoDoc doc, RhinoPageView page, Sheet sheet)
         => (from details in Details.Read(new DetailSource.Page(page))
             let scales = details.Choose(static detail => detail.State.Scale).Strict()
-            from shown in details.MapM(detail => Details.Hatches(doc, detail.Id).Map(hatches => detail.State.Scale.ToSeq().Bind(scale => sheet.Convention.Materials
-                .Filter(material => hatches.Exists(hatch => scales.Exists(at => HatchPatterns.Table.Names.Equals(hatch.Pattern.Name, HatchPatterns.Name(material, at)))))
+            from shown in details.MapM(detail => Details.Seen(doc, detail.Id).Map(seen => detail.State.Scale.ToSeq().Bind(scale => sheet.Convention.Materials
+                .Filter(material => seen.SectionStyles.Exists(name => SectionStyles.Table.Names.Equals(name, material.Name))
+                    || seen.Hatches.Exists(hatch => scales.Exists(at => HatchPatterns.Table.Names.Equals(hatch.Pattern.Name, HatchPatterns.Name(material, at)))))
                 .Map(material => material.Key(sheet.At(scale)))).Strict()))
             select shown.Flatten()).Bracket().OnMainThread;
 
-    [Description("Marks as objects of Rhino in one block, on a page, or in the model where none is named. State marks for the model at their size there. Pens and hatches keep their size on paper in both")]
+    [Description("Marks as objects of Rhino in one block, on a page or, without one, in the model at the size you state them. Pens and hatches keep their size on paper in both")]
     public static IO<Unit> Draw(RhinoDoc doc, DrawingMarks marks, MarkStyle style, Option<RhinoPageView> page = default)
         => Commits.Write(doc,
             from layer in style.Layer.Find(doc.Layers)
@@ -216,7 +217,8 @@ public static class Layouts {
             select unit);
 
     private static XxHash128 Hashed(XxHash128 stream, DrawingMarks marks)
-        => stream.Rows(marks.Strokes, static (held, stroke) => Outlined(held.Text(stroke.Style.Type.Key).Integer(stroke.Style.Rounded ? 1 : 0).Number(Millimeters(stroke.Style.Width.Width)).Number(Ink(stroke.Style)), stroke.Points))
+        => stream.Rows(marks.Strokes, static (held, stroke) => Outlined(
+                held.Text(stroke.Style.Type.Key).Integer(stroke.Style.Rounded ? 1 : 0).Number(Millimeters(stroke.Style.Width.Width)).Number(Ink(stroke.Style)), stroke.Points))
             .Rows(marks.Labels, static (held, label) => Outlined(held.Text(label.Text).Number(Millimeters(label.Height)).Integer((int)label.Anchor), [label.At]))
             .Rows(marks.Fills, static (held, area) => Outlined(Hashed(held, area.Fill), area.Outline));
 

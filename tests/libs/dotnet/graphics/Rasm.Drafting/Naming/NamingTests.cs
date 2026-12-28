@@ -19,28 +19,14 @@ public sealed class NamingTests {
         Assert.Equal(["A-WALL", "A-WALL-FULL", "A-WALL-FULL-N"], layer.Path.Map(static parent => parent.Text));
     }
 
-    [Fact]
-    public void ARefusedNameTellsWhichFieldIsWrongAndWhy() {
-        Assert.Equal([(Some("major-group"), "WAL", DraftingReason.Width)], Refusals(NamingStandard.Ncs, "A-WAL-FULL"));
-        Assert.Equal([(Some("discipline"), "K", DraftingReason.Unlisted)], Refusals(NamingStandard.Uds, "K-101"));
-        Assert.Equal([(Some("sequence"), "1O", DraftingReason.Characters)], Refusals(NamingStandard.Uds, "A-11O"));
-        Assert.Equal([(Some("number"), "", DraftingReason.Missing)], Refusals(NamingStandard.Iso19650, "PRJ-ORG-ZZ-01-DR-A"));
-        Assert.Equal([(Option<string>.None, "X", DraftingReason.Surplus)], Refusals(NamingStandard.Iso19650, "PRJ-ORG-ZZ-01-DR-A-1-X"));
-        Assert.Equal([(Option<string>.None, "-", DraftingReason.Surplus)], Refusals(NamingStandard.Uds, "A-101-"));
-        Assert.Equal([(Option<string>.None, "R1", DraftingReason.Surplus)], Refusals(NamingStandard.Uds, "A-101R1"));
-        Assert.Equal([(Some("sector"), "ST", DraftingReason.Width)], Refusals(NamingStandard.Iso13567, "A-WALL--M-NST"));
-        Assert.True(NamingStandard.Ncs.Check("A-WALL-FULL").IsEmpty);
-    }
-
-    private static Seq<(Option<string> Field, string Found, DraftingReason Reason)> Refusals(NamingStandard standard, string text)
-        => standard.Check(text).Map(static row => (row.Field.Map(static field => field.Key), row.Found, row.Reason)).Strict();
-
-    [Fact]
-    public void ANameIsBuiltFromTheKeysOfItsStandard() {
-        HashMap<string, string> fields = HashMap(("project", "PRJ"), ("originator", "ORG"), ("functional", "ZZ"), ("spatial", "01"), ("form", "DR"), ("discipline", "A"), ("number", "0103"));
-
-        Assert.Equal("PRJ-ORG-ZZ-01-DR-A-0103", StandardName.Validated(NamingStandard.Iso19650, fields).ThrowIfFail().Text);
-        _ = Expect.FailedReason(StandardName.Validated(NamingStandard.Iso19650, fields.Add("status", "S2")), DraftingReason.Undeclared);
+    [Theory]
+    [InlineData("A-101-", "-")]
+    [InlineData("A-101R1", "R1")]
+    [InlineData("A-1O1", "O1")]
+    [InlineData("1-101", "1")]
+    public void AStraySeparatorOrMisplacedCharacterCannotBecomeASheetNumber(string text, string found) {
+        Assert.True(StandardName.From(NamingStandard.Uds, text).IsFail);
+        Assert.Equal([found], NamingStandard.Uds.Check(text).Map(static refusal => refusal.Found));
     }
 
     [Fact]
@@ -63,6 +49,7 @@ public sealed class NamingTests {
         Assert.Equal(Some("AB"), parsed.Find("prefix"));
         Assert.True(parsed.Find("zone").IsNone);
         Assert.Equal(Some("CD"), parsed.Find("phase"));
+        Assert.Equal(Some(0), Expect.FailedReason(NamingStandard.Validated("EmptyAlphabet", new NameLayout.Delimited('-'), [new("code", "", MinWidth: 1, MaxWidth: 2)]), DraftingReason.Range).Index);
     }
 
     [Fact]

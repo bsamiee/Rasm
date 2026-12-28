@@ -85,11 +85,11 @@ public static unsafe class ClippingPlanes {
 
     public static IO<bool> DynamicDisplay(RhinoDoc doc, Guid id)
         => IO.lift(() => Native.Value<bool>(id, enabled => DocumentNative.rhino_clipping_dynamic_display_read(
-            new rhino_object { document = doc.RuntimeSerialNumber, id = id }, enabled))).OnMainThread;
+            Native.Address(doc, id), enabled))).OnMainThread;
 
     public static IO<Unit> SetDynamicDisplay(RhinoDoc doc, Guid id, bool enabled)
         => IO.lift(() => Native.Value<byte>(id, _ => DocumentNative.rhino_clipping_dynamic_display_set(
-            new rhino_object { document = doc.RuntimeSerialNumber, id = id }, enabled))).Map(unit).OnMainThread;
+            Native.Address(doc, id), enabled))).Map(unit).OnMainThread;
 
     // --- [STEPS]
 

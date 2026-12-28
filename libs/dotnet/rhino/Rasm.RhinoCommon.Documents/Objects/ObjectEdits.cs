@@ -139,7 +139,7 @@ public static unsafe class ObjectEdits {
                 Light light => IO.lift(() => Conversions.Cast<LightObject>(found, id)).Bind(row => Lights.Modified(doc, row, light)).Map(_ => id),
                 _ => (preserveGrips && Native.Available
                         ? +(IO.lift(() => Native.Value<byte>(id, _ => DocumentNative.rhino_object_replace(
-                                new rhino_object { document = doc.RuntimeSerialNumber, id = id }, (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry), modes.Ignores, keep_grips: true), geometry)).Map(unit)
+                                Native.Address(doc, id), (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry), modes.Ignores, keep_grips: true), geometry)).Map(unit)
                             | @catch(static error => error.Only(RhinoReason.Declined), _ => swapped))
                         : swapped)
                     .Map(_ => id)

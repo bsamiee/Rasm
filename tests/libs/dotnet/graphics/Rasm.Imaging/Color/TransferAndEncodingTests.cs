@@ -34,9 +34,12 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
         { "gamma:notanumber", ImagingReason.Malformed },
         { "gamma:0", ImagingReason.Range },
         { "gamma:1:0.055", ImagingReason.Range },
+        { "gamma:2.2:-0.1", ImagingReason.Range },
+        { "gamma:NaN", ImagingReason.Range },
         { "pq:0:1000", ImagingReason.Range },
         { "hlg:100:Infinity", ImagingReason.Range },
         { "gamma:2.4:0.055:1", ImagingReason.Malformed },
+        { "pq:100:1000:0:0.5:1", ImagingReason.Malformed },
     };
 
     [Theory]
@@ -48,7 +51,10 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
         ColorEncoding source = new(Gamut.Rec2020, Transfer.Pq.Of(new DynamicRange(100d, 1000d, 0d)).ThrowIfFail());
         ColorEncoding target = new(Gamut.Rec2020, Transfer.Pq.Of(new DynamicRange(200d, 1000d, 0d)).ThrowIfFail());
 
-        Assert.Equal(new Vector3(0.125f, 0.5f, 2f), Vector3.Transform(new Vector3(0.25f, 1f, 4f), Assert.Single(source.To(target).Steps.OfType<ColorTransform.Affine>()).Matrix));
+        Assert.Collection(source.To(target).Steps,
+            static step => Assert.True(Assert.IsType<ColorTransform.Transfer>(step).Inverted),
+            static step => Assert.Equal(new Vector3(0.125f, 0.5f, 2f), Vector3.Transform(new Vector3(0.25f, 1f, 4f), Assert.IsType<ColorTransform.Affine>(step).Matrix)),
+            static step => Assert.False(Assert.IsType<ColorTransform.Transfer>(step).Inverted));
     }
 
     // --- [CICP]
@@ -116,7 +122,13 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
         Expect.Close(new Vector2((float)x, (float)y), new Vector2((float)primary.X, (float)primary.Y), 2e-4);
     }
 
-    [Fact]
-    public void AnExponentPastTheFixedPointOfAnIccProfileHasNone()
-        => Assert.True(new ColorEncoding(Gamut.StandardRgb, Transfer.Gamma.Of(100_000f, 0f).ThrowIfFail()).Icc().IsNone);
+    public static TheoryData<float, float> IccOutOfRange { get; } = new() {
+        { float.BitIncrement(1f), 0.055f },
+        { 100_000f, 0f },
+    };
+
+    [Theory]
+    [MemberData(nameof(IccOutOfRange))]
+    public void IccRefusesTransferCoefficientsThatOverflowSignedFixedPoint(float exponent, float offset)
+        => Assert.True(new ColorEncoding(Gamut.StandardRgb, Transfer.Gamma.Of(exponent, offset).ThrowIfFail()).Icc().IsNone);
 }

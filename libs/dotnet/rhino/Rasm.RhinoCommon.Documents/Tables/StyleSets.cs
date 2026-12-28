@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using LanguageExt.ClassInstances;
@@ -68,16 +69,11 @@ public sealed record StyleSpec {
             .Bind(read => read(doc, file)).OnMainThread;
 
     private static Fin<(StyleSpec Spec, Seq<ModelComponent> Owned)> Materialize(RhinoDoc doc, File3dm model) {
-        Seq<HatchPattern> sourcePatterns = Conversions.Rows(model.AllHatchPatterns).Filter(static row => !row.IsDeleted && !string.IsNullOrWhiteSpace(row.Name)).Strict();
-        Seq<Linetype> sourceLines = Conversions.Rows(model.AllLinetypes).Filter(static row => !row.IsDeleted && !string.IsNullOrWhiteSpace(row.Name)).Strict();
-        Seq<SectionStyle> sourceSections = Conversions.Rows(model.AllSectionStyles).Filter(static row => !row.IsDeleted && !string.IsNullOrWhiteSpace(row.Name)).Strict();
-        Seq<DimensionStyle> sourceDims = Conversions.Rows(model.AllDimStyles).Filter(static row => !row.IsDeleted && !string.IsNullOrWhiteSpace(row.Name)).Strict();
-        HashMap<int, string> fills = toHashMap(sourcePatterns.Filter(static row => row.Index >= 0).Map(static row => (row.Index, row.Name)));
-        HashMap<int, string> strokes = toHashMap(sourceLines.Filter(static row => row.Index >= 0).Map(static row => (row.Index, row.Name)));
-        Seq<HatchPattern> patterns = sourcePatterns.Map(static row => new HatchPattern(row)).Strict();
-        Seq<Linetype> lines = sourceLines.Map(static row => new Linetype(row)).Strict();
-        Seq<SectionStyle> sections = sourceSections.Map(static row => new SectionStyle(row)).Strict();
-        Seq<DimensionStyle> dims = sourceDims.Map(static row => row.Duplicate()).Strict();
+        (HashMap<int, string> fills, HashMap<int, string> strokes) = (Names(model.AllHatchPatterns), Names(model.AllLinetypes));
+        Seq<HatchPattern> patterns = Named(model.AllHatchPatterns).Map(static row => new HatchPattern(row)).Strict();
+        Seq<Linetype> lines = Named(model.AllLinetypes).Map(static row => new Linetype(row)).Strict();
+        Seq<SectionStyle> sections = Named(model.AllSectionStyles).Map(static row => new SectionStyle(row)).Strict();
+        Seq<DimensionStyle> dims = Named(model.AllDimStyles).Map(static row => row.Duplicate()).Strict();
         Seq<ModelComponent> owned = [.. patterns, .. lines, .. sections, .. dims];
         return sections.Traverse(style =>
             (Reference<HatchPattern>(style, style.HatchIndex, fills).Map(found => found.Map(pattern => Tables.SectionStyles.SetHatch(doc, pattern))),
@@ -91,6 +87,10 @@ public sealed record StyleSpec {
             }, owned))
             .MapFail(error => Calls.Disposed(owned).Return(error));
     }
+
+    private static Seq<T> Named<T>(IEnumerable<T?> rows) where T : ModelComponent => Conversions.Rows(rows).Filter(static row => !row.IsDeleted && !string.IsNullOrWhiteSpace(row.Name));
+
+    private static HashMap<int, string> Names<T>(IEnumerable<T?> rows) where T : ModelComponent => toHashMap(Named(rows).Filter(static row => row.Index >= 0).Map(static row => (row.Index, row.Name)));
 
     private static Fin<Option<Step<SectionStyle>>> BoundaryReference(RhinoDoc doc, SectionStyle style, HashMap<int, string> strokes) {
         using Linetype? custom = style.GetBoundaryLinetype();
