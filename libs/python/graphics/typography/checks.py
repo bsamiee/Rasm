@@ -1,12 +1,13 @@
-"""Checks of a built font against its declared face, its original, its texts, and its approved shaping."""
+"""What a built font is checked for, and the shaping of it a person approved, in the JSON Fontspector and fontbakery read."""
 
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from enum import auto, StrEnum
 from functools import cache, cached_property, partial, reduce
 import sys
+from typing import Self
 lazy from heapq import nlargest
-lazy from itertools import combinations, groupby, pairwise, zip_longest
+lazy from itertools import combinations, groupby, pairwise, product, zip_longest
 lazy import math
 lazy from operator import gt, lt
 lazy from tempfile import NamedTemporaryFile
@@ -20,7 +21,6 @@ lazy from pathops import PathOpsError
 
 lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.records.iterables import reachable
-lazy from rasm.typography.approvals import ShapingTests
 lazy from rasm.typography.compiled import CompiledFont
 lazy from rasm.typography.corpora import Corpus
 lazy from rasm.typography.drawing import measures
@@ -36,6 +36,58 @@ lazy from rasm.typography.sources.outlines import Box, Outline
 _DOTS = (0.25, 3.5)
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class ShapingTest(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+    """Input text, the language it shapes under, and the glyph list its shaping must equal."""
+
+    input: str
+    expectation: str
+    language: str | None = None
+
+
+class ShapingConfiguration(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+    """Glyphs no test may shape to."""
+
+    forbidden_glyphs: tuple[str, ...] = ()
+
+
+class ShapingTests(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+    """Shaping tests of a font and what holds for all of them."""
+
+    configuration: ShapingConfiguration = ShapingConfiguration()
+    tests: tuple[ShapingTest, ...]
+
+    @classmethod
+    def of(cls, font: CompiledFont, corpus: Corpus, /) -> Self:
+        """Records how a font shapes every corpus line under each corpus language, its missing glyph forbidden."""
+        return cls(
+            configuration=ShapingConfiguration(forbidden_glyphs=font.order[:1]),
+            tests=tuple(ShapingTest(input=line, expectation=font.shaped(line, language=language).serialized, language=language) for line, language in product(corpus.lines, corpus.languages)),
+        )
+
+    @classmethod
+    def decoded(cls, raw: bytes, /) -> Outcome[Self]:
+        """Decodes shaping test JSON.
+
+        Returns:
+            Ok(tests), `INVALID` for malformed JSON or invalid field values.
+        """
+        return catch(msgspec.json.Decoder(cls).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.INVALID, "shaping tests"))
+
+    @property
+    def encoded(self) -> bytes:
+        """Indented JSON with sorted mapping keys and a final newline, equal records giving equal bytes."""
+        return msgspec.json.format(msgspec.json.encode(self, order="deterministic")) + b"\n"
+
+    def regressions(self, font: CompiledFont, /) -> tuple[tuple[str, str, str], ...]:
+        """Returns each test a font shapes apart from its expectation and each forbidden glyph a test shapes to, as input, shaped glyphs, and bound."""
+        forbidden = frozenset(self.configuration.forbidden_glyphs)
+        runs = tuple((test, font.shaped(test.input, language=test.language)) for test in self.tests)
+        return (
+            *((test.input, run.serialized, test.expectation) for test, run in runs if run.serialized != test.expectation),
+            *((test.input, name, "no forbidden glyph") for test, run in runs for name in run.names if name in forbidden),
+        )
 
 
 class Check(StrEnum):
@@ -465,6 +517,7 @@ _MEASURES = frozendict[Check, Callable[[_Subject], Iterable[_Breach]]]({
     Check.SANITIZER: _sanitizer,
 })
 
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Check", "Finding", "checked"]
+__all__ = ["Check", "Finding", "ShapingConfiguration", "ShapingTest", "ShapingTests", "checked"]

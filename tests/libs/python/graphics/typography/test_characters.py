@@ -8,8 +8,7 @@ from rasm.testing.outcomes import settled
 from rasm.typography.builds import compiled, Step
 from rasm.typography.corpora import Corpus
 from rasm.typography.faces import Effect, Face
-from rasm.typography.scripts.coverage import Coverage
-from rasm.typography.scripts.persian import PERSIAN
+from rasm.typography.scripts.languages import Coverage, PERSIAN
 from rasm.typography.sources.glyphs import Role, Source
 from rasm.typography.sources.lookups import LigatureSubstitution, SingleSubstitution
 from rasm.typography.sources.outlines import Box

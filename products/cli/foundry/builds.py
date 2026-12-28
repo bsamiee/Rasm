@@ -33,10 +33,9 @@ lazy from rasm.records.faults import accumulated, combined, Fault, Outcome, Reas
 lazy from rasm.records.files import atomic_write, read_bytes, RecordFile
 lazy from rasm.records.hashes import content_hash, file_hash
 lazy from rasm.records.iterables import reachable
-lazy from rasm.typography import approvals, checks, fontspector
-lazy from rasm.typography.approvals import ShapingTests
+lazy from rasm.typography import checks, fontspector
 lazy from rasm.typography.builds import Build, built
-lazy from rasm.typography.checks import Check, checked
+lazy from rasm.typography.checks import Check, checked, ShapingTests
 lazy from rasm.typography.compiled import CompiledFont
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -109,7 +108,7 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
             Ok(project), or the faults of the declaration, the texts, the names and the installed files together.
         """
         program, library = (name.rpartition(".")[0] for name in (__name__, built.__module__))
-        judges = {Path(getfile(module)) for module in (approvals, checks, fontspector)}
+        judges = {Path(getfile(module)) for module in (checks, fontspector)}
 
         def held(fonts: FontSet, /) -> Outcome[Self]:
             texts: Outcome[Corpus | None] = Ok(None) if fonts.corpus is None else RecordFile(path=declaration.parent / fonts.corpus, decoder=msgspec.json.Decoder(Corpus)).read()

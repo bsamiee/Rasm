@@ -9,8 +9,7 @@ lazy from ufo2ft.fontInfoData import normalizeNameForPostscript, normalizeString
 
 from rasm.records.fields import Name
 from rasm.records.structs import FieldEnum
-from rasm.typography.scripts.coverage import Coverage
-from rasm.typography.scripts.languages import Script
+from rasm.typography.scripts.languages import Coverage, Script
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

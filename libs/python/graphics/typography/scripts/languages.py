@@ -1,12 +1,17 @@
-"""Letters and marks that decide the drawing of a joining script, and what one language needs of a face that sets it."""
+"""Languages a face sets, Arabic and Persian among them: the letters, marks and signs each needs, and the characters a face maps for them."""
 
 from enum import auto, StrEnum
+from functools import cached_property, reduce
+from importlib import resources
 from itertools import batched
 import math
+from operator import or_
 from typing import Annotated, Literal
 import unicodedata
+lazy import collections.abc
 
 import msgspec
+lazy from fontTools.unicodedata import block
 lazy from uharfbuzz import ot_tag_to_language
 
 from rasm.records.fields import Name
@@ -155,6 +160,129 @@ class Language(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         })
 
 
+PERSIAN = Language(
+    system="FAR ",
+    required=frozenset({
+        *range(0x0621, 0x0624 + 1),
+        *range(0x0626, 0x063A + 1),
+        *range(0x0641, 0x064A + 1),
+        *range(0x064B, 0x0652 + 1),
+        *range(0x06F0, 0x06F9 + 1),
+        *(0x060B, 0x0654, 0x0670, 0x067E, 0x0686, 0x0698, 0x06A9, 0x06AF, 0x06C0, 0x06CC, 0xFDFC),
+    }),
+    zero=0x06F0,
+    localized=frozendict({0x0643: 0x06A9, 0x064A: 0x06CC, 0x0664: 0x06F4, 0x0665: 0x06F5, 0x0666: 0x06F6}),
+    composites=(
+        Composite(code=0x06F7, base=0x06F8, turned=True, redrawn=True),
+        Composite(code=0x066B, base=0x0631, reference=0x06F1, height=0.6),
+        Composite(code=0x066B, base=0x002F, local=True),
+        Composite(code=0x066C, base=0x060C, turned=True, reference=0x06F1, aligned="raised"),
+        Composite(code=0x066C, base=0x060C, turned=True, aligned="baseline", local=True),
+    ),
+    word_ligatures=Language.spelled(0xFDFC) | {0x060B: ("فرٰ",)},
+    corpus=msgspec.toml.decode(resources.files(__name__.rpartition(".")[0]).joinpath("persian.toml").read_bytes(), type=Corpus),
+)
+
+ARABIC = Language(
+    system="ARA ",
+    required=frozenset({
+        *range(0x060D, 0x061A + 1),
+        *range(0x0621, 0x063A + 1),
+        *range(0x0641, 0x0656 + 1),
+        *range(0x0660, 0x0669 + 1),
+        *range(0x06D6, 0x06ED + 1),
+        *range(0x08F0, 0x08F2 + 1),
+        *(0x066D, 0x0670, 0x0671, 0xFD3E, 0xFD3F, 0xFDF2, 0xFDF4, 0xFDFA, 0xFDFB, 0xFDFD),
+    }),
+    zero=0x0660,
+    composites=(Composite(code=0x066B, base=0x0631, reference=0x0661, height=0.6), Composite(code=0x066C, base=0x060C, turned=True, reference=0x0661, aligned="raised")),
+    word_ligatures=Language.spelled(0xFDF2, 0xFDF4, 0xFDFA, 0xFDFB) | {0xFDFD: ("بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ",)},
+    corpus=msgspec.toml.decode(resources.files(__name__.rpartition(".")[0]).joinpath("arabic.toml").read_bytes(), type=Corpus),
+)
+
+
+class Coverage(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+    """Characters a face answers for, a Persian and Arabic text face's by default.
+
+    Attributes:
+        languages: Languages the face sets. The first owns what two languages draw alike, their digits among it.
+        characters: Characters required beside the languages' own.
+        composites: Signs drawn from the face's other glyphs where it lacks them.
+        excluded: Characters the face leaves unmapped by the reason they leave, presentation forms of them included.
+        blocks: Unicode blocks whose other characters the face keeps where it draws or can compose them.
+    """
+
+    languages: tuple[Language, ...] = (PERSIAN, ARABIC)
+    characters: frozenset[Code] = frozenset({
+        *(0x0609, 0x060A, 0x060C, 0x061B, 0x061C, 0x061F, 0x0640, 0x066A, 0x066B, 0x066C),
+        *range(0x200C, 0x200F + 1),
+        *(0x00A7, 0x00AB, 0x00B1, 0x00BB, 0x2010, 0x2011, 0x2026, 0x2032, 0x2033, 0x2039, 0x203A, 0x2212, 0x2248, 0x2260, 0x25CC),
+    })
+    composites: tuple[Composite, ...] = (
+        Composite(code=0x0609, base=0x066A, repeats=1),
+        Composite(code=0x060A, base=0x066A, repeats=2),
+        Composite(code=0x2010, base=0x002D),
+        Composite(code=0x25CC, base=0x062B, reference=0x0627, height=0.75, circle=12),
+        Composite(code=0x00B1, base=0x002B, below=(0x2212,), reference=0x002B, aligned="centered"),
+        Composite(code=0x2248, base=0x007E, below=(0x007E,), reference=0x003D, aligned="centered"),
+        Composite(code=0x2260, base=0x003D, over=(0x002F,), reference=0x003D, aligned="centered"),
+        Composite(code=0x00A7, base=0x0053, below=(0x0053,), gap=-2.5, reference=0x0053, height=0.62, aligned="centered"),
+        Composite(code=0x2032, base=0x0027, slant=15.0),
+        Composite(code=0x2033, base=0x0027, after=(0x0027,), gap=0.6, slant=15.0),
+    )
+    excluded: frozendict[str, frozenset[Code]] = frozendict({
+        "South Asian letter or sign outside Persian and Arabic": frozenset({
+            *(0x0604, 0x0657, 0x0658, 0x0674, 0x0679, 0x0688, 0x0691, 0x06AA),
+            *(0x06BA, 0x06BE, 0x06C1, 0x06C2, 0x06C3, 0x06D2, 0x06D3, 0x06D4),
+        }),
+        "Subtending sign drawn at one width over any digit count": frozenset(range(0x0600, 0x0603 + 1)),
+        "Soft hyphen, hosts hide it and draw their own hyphen at a break": frozenset({0x00AD}),
+        "Latin small capital N the originals hang a hamza sign on": frozenset({0x0274}),
+        "Greek question mark, canonically U+003B and absent from normalized text": frozenset({0x037E}),
+        "Control character no host draws": frozenset({0x0000, 0x000D}),
+        "Private Use art, re-encoded in ornament sets alone": frozenset(range(0xE000, 0xF8FF + 1)),
+    })
+    blocks: frozenset[str] = frozenset({
+        "Basic Latin",
+        "Latin-1 Supplement",
+        "Spacing Modifier Letters",
+        "Arabic",
+        "Arabic Supplement",
+        "Arabic Extended-A",
+        "General Punctuation",
+        "Currency Symbols",
+        "Letterlike Symbols",
+        "Number Forms",
+        "Mathematical Operators",
+        "Geometric Shapes",
+        "Arabic Presentation Forms-A",
+        "Arabic Presentation Forms-B",
+    })
+
+    @cached_property
+    def required(self) -> frozenset[int]:
+        """Characters the face must map."""
+        return frozenset((*self.characters, *(*language.required for language in self.languages)))
+
+    @cached_property
+    def corpus(self) -> Corpus:
+        """Texts of every language the face sets."""
+        return reduce(or_, (language.corpus for language in self.languages), Corpus())
+
+    def exclusion(self, code: int, /) -> str | None:
+        """Returns the reason a character is left out, by itself or by a character its decomposition names, `None` for one the face can map."""
+        named = {code, *(int(part, 16) for part in unicodedata.decomposition(chr(code)).split() if not part.startswith("<"))}
+        return next((reason for reason, codes in self.excluded.items() if named & codes), None)
+
+    def missing(self, encoded: collections.abc.Set[int], /) -> tuple[int, ...]:
+        """Returns the required characters a font leaves unmapped, ascending."""
+        return tuple(sorted(self.required - encoded))
+
+    def unexpected(self, encoded: collections.abc.Set[int], /) -> tuple[int, ...]:
+        """Returns the mapped characters neither required, left out by a reason, nor inside a kept block, ascending."""
+        return tuple(sorted(code for code in encoded - self.required if self.exclusion(code) is None and block(chr(code)) not in self.blocks))
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Composite", "Language", "Script", "Tashkil"]
+__all__ = ["ARABIC", "PERSIAN", "Composite", "Coverage", "Language", "Script", "Tashkil"]

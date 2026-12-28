@@ -11,9 +11,7 @@ lazy from expression import Ok
 from rasm.records.fields import Name
 from rasm.typography.faces import Face, Genre, OrnamentFace, Proportions
 lazy from rasm.records.faults import accumulated, Fault, Outcome, Reason
-lazy from rasm.typography.scripts.arabic import ARABIC
-lazy from rasm.typography.scripts.coverage import Coverage
-lazy from rasm.typography.scripts.persian import PERSIAN
+lazy from rasm.typography.scripts.languages import ARABIC, Coverage, PERSIAN
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

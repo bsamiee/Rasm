@@ -8,7 +8,7 @@ from rasm.typography.builds import Build, built
 from rasm.typography.compiled import CompiledFont, GlyphRun
 from rasm.typography.corpora import Corpus
 from rasm.typography.faces import Face
-from rasm.typography.scripts.coverage import Coverage
+from rasm.typography.scripts.languages import Coverage
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

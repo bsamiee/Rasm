@@ -14,8 +14,8 @@ import pytest
 from rasm.records.faults import Reason
 from rasm.testing.fonts import draw_ttf, probe_font
 from rasm.testing.outcomes import refused, settled
-from rasm.typography.approvals import ShapingTests
 from rasm.typography.builds import built, compiled
+from rasm.typography.checks import ShapingTests
 from rasm.typography.compiled import CompiledFont
 from rasm.typography.corpora import Corpus
 from rasm.typography.faces import Face, OrnamentFace

@@ -1,21 +1,23 @@
-"""Characters a face needs and its original lacks, composed from the face's own glyphs, with blank format controls, `locl` forms and required ligatures."""
+"""Characters a face needs and its original lacks: composed from its own glyphs, digits on one pen, and words Unicode encodes as one sign."""
 
 import sys
 lazy from collections.abc import Collection
 lazy import copy
 lazy from functools import reduce
 lazy from heapq import nsmallest
-lazy from itertools import pairwise, repeat, starmap
+lazy from itertools import accumulate, pairwise, repeat, starmap
 lazy import math
 lazy from typing import Literal
 lazy import unicodedata
 
-lazy from fontTools.misc.transform import Offset, Scale
+lazy from fontTools.misc.transform import Identity, Offset, Scale, Transform
 lazy from fontTools.unicodedata import Blocks, ot_tags_from_script
 lazy import msgspec
 lazy import numpy
 lazy from scipy.special import cosdg, sindg
 
+lazy from rasm.records.faults import Outcome
+lazy from rasm.typography.compiled import CompiledFont
 lazy from rasm.typography.drawing import measures
 lazy from rasm.typography.faces import Face
 lazy from rasm.typography.scripts.joining import joining_group
@@ -229,6 +231,121 @@ def _relaid(lookup: Lookup, source: Source, forms: dict[str, dict[str, str]], re
             return tuple(copy.replace(lookup, features=scopes if needed else features, rules=tuple(rule for own, rule in rows if own is needed)) for needed in dict.fromkeys(own for own, _ in rows))
         case _:
             return (msgspec.structs.replace(lookup, features=features),)
+
+
+# --- [DIGITS]
+
+
+def penned(source: Source, face: Face, /) -> Source:
+    """Draws the digits of the face's languages on one pen, a later language's as the first's apart from the values a language localizes, and sets their default widths, `pnum` and `tnum` each reaching its kind from either."""
+    languages, proportions = face.coverage.languages, face.proportions
+    zeros = tuple(language.zero for language in languages)
+    apart = {value for language in languages for code in language.localized if (value := unicodedata.decimal(chr(code), None)) is not None}
+    held = {
+        drawn.name.text: (drawn, code - value, value)
+        for glyph in source.by_role(Role.DIGIT)
+        if glyph.codes
+        for code in glyph.name.codes
+        for value in (unicodedata.decimal(chr(code)),)
+        if code - value in zeros
+        for drawn in (source.drawn(glyph.name.text),)
+        if drawn.outline
+    }
+    first = {value: name for name, (_, zero, value) in held.items() if zero == zeros[0]}
+    models = {name: name if zero == zeros[0] or value in apart else first.get(value, name) for name, (_, zero, value) in held.items()}
+    outlines = {name: held[name][0].outline for name in dict.fromkeys(models.values())}
+    pen = measures.middle(tuple(outline.stroke for outline in outlines.values()))
+    drawings = {name: outline.restroked(pen) if pen and abs(outline.stroke / pen - 1) > proportions.stroke_tolerance else outline for name, outline in outlines.items()}
+    zero, stem = first.get(0), source.bounds(source.key(face.script.stem))
+    scales = (
+        {zero: Offset(*box.middle).scale(proportions.zero_width * stem.height / box.width).translate(-box.middle[0], -box.middle[1])}
+        if proportions.zero_width is not None and stem is not None and zero is not None and (box := drawings[zero].bounds)
+        else {}
+    )
+    drawings |= {name: drawings[name].transformed(matrix) for name, matrix in scales.items()}
+    boxes = {name: box for name, outline in drawings.items() if (box := outline.bounds)}
+    if not boxes:
+        return source
+    models = {name: model for name, model in models.items() if model in boxes}
+    widest = min(boxes, key=lambda name: (-boxes[name].width, held[name][0].name.codes))
+    even = (held[widest][0].advance - boxes[widest].width) / 2
+    bearing = measures.middle(tuple(side for name, model in models.items() for box in (boxes[model],) for side in (box.xmin, held[name][0].advance - box.xmax) if side >= 0))
+    margin = proportions.digit_bearing * source.upem if proportions.digit_bearing is not None else max(bearing, even)
+    tabular = boxes[widest].width + 2 * (even if even >= 0 else bearing)
+    default, other = ("pnum", "tnum") if proportions.proportional_digits else ("tnum", "pnum")
+    aliases = {name: copy.replace(held[name][0].name, suffixes=(*held[name][0].name.suffixes, other)) for name in models}
+    glyphs = tuple(
+        copy.replace(
+            glyph,
+            name=alias,
+            codes=codes,
+            advance=width,
+            outline=drawings[model].transformed(shift),
+            components=(),
+            anchors=tuple(copy.replace(anchor, x=x, y=y) for anchor in held[model][0].anchors for x, y in (matrix.transformPoint((anchor.x, anchor.y)),)),
+        )
+        for name, model in models.items()
+        for glyph in (held[name][0],)
+        for alias, feature, codes in ((glyph.name, default, glyph.codes), (aliases[name], other, frozenset()))
+        for width in (tabular if feature == "tnum" else boxes[model].width + 2 * margin,)
+        for shift in (boxes[model].centered(width),)
+        for matrix in (shift.transform(scales.get(model, Identity)),)
+    )
+    order = max((lookup.order for lookup in source.lookups), default=0) + 1
+    mapping = {name: alias.text for name, alias in aliases.items()}
+    lookups = (
+        SingleSubstitution(features=frozendict({other: frozendict()}), order=order, mapping=frozendict(mapping)),
+        SingleSubstitution(features=frozendict({default: frozendict()}), order=order + 1, mapping=frozendict({alias: name for name, alias in mapping.items()})),
+    )
+    redrawn = frozenset((*mapping, *mapping.values()))
+    return copy.replace(source.replaced(*glyphs), lookups=(*(*_retained(lookup, redrawn) for lookup in source.lookups), *lookups))
+
+
+def _retained(lookup: Lookup, redrawn: frozenset[str], /) -> tuple[Lookup, ...]:
+    """Drops the redrawn digits from a lookup's own `pnum` and `tnum`, its other features kept whole."""
+    widths = {"pnum", "tnum"}
+    match lookup:
+        case SingleSubstitution(features=features, mapping=mapping) if widths & features.keys():
+            kept, selected = (frozendict({tag: systems for tag, systems in features.items() if (tag in widths) is chosen}) for chosen in (False, True))
+            remaining = frozendict({name: target for name, target in mapping.items() if name not in redrawn})
+            return (*((copy.replace(lookup, features=kept),) if kept else ()), *((copy.replace(lookup, features=selected, mapping=remaining),) if remaining else ()))
+        case _:
+            return (lookup,)
+
+
+# --- [WORDS]
+
+
+def worded(source: Source, face: Face, original: CompiledFont, /) -> Outcome[Source]:
+    """Sets each word ligature of the face's languages the source lacks from its rows of text, each row centered under the first a mark gap apart, several rows held to a size in stem heights, at the stem's bearings.
+
+    Returns:
+        Ok(source), `ABSENT` for a face without a drawn stem.
+    """
+    signs = {code: rows for language in face.coverage.languages for code, rows in language.word_ligatures.items()}
+
+    def set_rows(model: Glyph, stem: Box, scale: Transform, /) -> Source:
+        (wide, tall), gap, bearing = face.proportions.word_ligature_size, face.proportions.mark_gap * source.upem, (model.advance - stem.width) / 2
+        return source.replaced(
+            *(
+                copy.replace(
+                    glyph,
+                    codes=glyph.codes | {code},
+                    advance=factor * extent.width + 2 * bearing,
+                    outline=drawn.transformed((factor, 0.0, 0.0, factor, bearing - factor * extent.xmin, stem.middle[1] - factor * extent.middle[1] if factor != 1.0 else 0.0)),
+                )
+                for glyph, code in measures.requested(source, signs)
+                if not glyph.outline
+                for rows in (tuple(measures.text_outline(original, row).transformed(scale) for row in signs[code]),)
+                for boxes in (tuple(row.bounds or Box(xmin=0.0, ymin=0.0, xmax=0.0, ymax=0.0) for row in rows),)
+                for seats in (accumulate(boxes, lambda above, box: box.shifted(above.middle[0] - box.middle[0], above.ymin - gap - box.ymax)),)
+                for drawn in (Outline.union(*(row.shifted(seat.xmin - box.xmin, seat.ymax - box.ymax) for row, box, seat in zip(rows, boxes, seats, strict=True))),)
+                if (extent := drawn.bounds)
+                for factor in (min(1.0, wide * stem.height / extent.width, tall * stem.height / extent.height) if len(rows) > 1 else 1.0,)
+            )
+        )
+
+    return measures.placement(source, original, face.script.stem).map(lambda placed: set_rows(*placed))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

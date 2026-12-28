@@ -7,12 +7,11 @@ import pytest
 
 from rasm.testing.fonts import draw_ttf
 from rasm.testing.outcomes import settled
-from rasm.typography.approvals import ShapingTests
-from rasm.typography.checks import Check, checked, Finding
+from rasm.typography.checks import Check, checked, Finding, ShapingTests
 from rasm.typography.compiled import CompiledFont
 from rasm.typography.corpora import Corpus
 from rasm.typography.faces import Effect, Face, OrnamentFace, Proportions
-from rasm.typography.scripts.coverage import Coverage
+from rasm.typography.scripts.languages import Coverage
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

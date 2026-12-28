@@ -28,16 +28,13 @@ lazy from rasm.typography.compiled import CompiledFont
 lazy from rasm.typography.corpora import Corpus
 lazy from rasm.typography.drawing import metrics
 lazy from rasm.typography.drawing.anchors import anchored
-lazy from rasm.typography.drawing.characters import completed
+lazy from rasm.typography.drawing.characters import completed, penned, worded
 lazy from rasm.typography.drawing.cleanup import cleaned
-lazy from rasm.typography.drawing.digits import penned
-lazy from rasm.typography.drawing.joins import joined
+lazy from rasm.typography.drawing.joins import joined, shortened
 lazy from rasm.typography.drawing.marks import annotated, marked
+lazy from rasm.typography.drawing.metrics import scaled
 lazy from rasm.typography.drawing.ornaments import encoded
-lazy from rasm.typography.drawing.scale import scaled
 lazy from rasm.typography.drawing.spacing import spaced
-lazy from rasm.typography.drawing.tails import shortened
-lazy from rasm.typography.drawing.word_ligatures import worded
 lazy from rasm.typography.faces import Face, OrnamentFace
 lazy from rasm.typography.metrics import VerticalMetrics
 lazy from rasm.typography.sources.features import FeatureWriter

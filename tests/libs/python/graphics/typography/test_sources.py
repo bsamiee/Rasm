@@ -11,8 +11,8 @@ from rasm.testing.fonts import draw_ttf
 from rasm.testing.outcomes import refused, settled
 from rasm.typography.compiled import CompiledFont
 from rasm.typography.faces import Face, OrnamentFace
-from rasm.typography.scripts.coverage import Coverage
 from rasm.typography.scripts.joining import joining_group, JoiningType
+from rasm.typography.scripts.languages import Coverage
 from rasm.typography.sources.glyphs import Role, Side, Source
 from rasm.typography.sources.importing import imported
 from rasm.typography.sources.lookups import ChainedSubstitution, LigatureSubstitution, SingleSubstitution
