@@ -104,6 +104,10 @@ typedef struct SUBJECT(motion) Film_slip {
     float settling PARAMETER(parameter_unit_one, 0.0F, 1.0e+5F, "Frames over which the picture comes back, 0 where nobody frames it again") USUAL(0.0F, 48.0F);
 } Film_slip;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_film_gate_constant : uint32_t {
+    imaging_film_gate_constant_drawn MEANING("1 where the light comes from film whose grain is drawn already, which a move by part of a pixel then keeps")
+} imaging_film_gate_constant;
+
 typedef struct SUBJECT(motion) Film_gate {
     Film_marking marking;
     float opening PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Size of the opening against the picture. Past 1 the line between frames shows") USUAL(0.9F, 1.1F);
@@ -128,7 +132,7 @@ static_assert(sizeof(Film_damage) == 128U && alignof(Film_damage) == 4U && sizeo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-enum { imaging_film_gate_stream = 0x67617465 };
+enum { imaging_film_gate_stream = 0x67617465, imaging_film_gate_lobes = 6 };
 
 MEANING("Um the film stands off the plane in focus") static inline float imaging_film_gate_lifted(const Film_gate gate) {
     return gate.breathing * imaging_film_drift(gate.marking.frame, imaging_film_gate_stream + 2U, gate.pace);
@@ -738,7 +742,7 @@ template <typename Picture, typename Marks, typename Strip>
     const uint taps = radius > 0.5F ? metal::clamp(uint(metal::ceil(M_PI_F * radius * radius)), least, most) : 1U;
     const float turn = golden_sequence(uint(frame.index), metal::fract(52.9829189F * metal::fract(metal::dot(metal::floor(at), float2(0.06711056F, 0.00583715F)))));
     const float4 seen = fold(Steps<most>(taps), float4(0.0F), [&](const uint tap, const float4 sum) {
-        return sum + picture(under.texel + (taps > 1U ? radius * fibonacci_point(tap, taps, float2(turn, 0.5F)).disc() : float2(0.0F)));
+        return sum + (taps > 1U ? picture(under.texel + radius * fibonacci_point(tap, taps, float2(turn, 0.5F)).disc(), true) : picture(under.texel, false));
     }) / float(taps);
     const float4 passed = strip(float4(seen.rgb * metal::mix(1.0F, under.share, share), seen.a), straight.texel(film), blur);
     const float4 change = share * marks(point, Film_layers::of(float3(0.0F), float3(1.0F)));

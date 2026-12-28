@@ -122,7 +122,7 @@ template <typename Layer, typename Read, typename Element>
     const auto run = [&]() __attribute__((always_inline)) {
         Film_gate gate = record.gate;
         gate.marking.frame = frame;
-        const auto content = [&](const float2 texel) __attribute__((always_inline)) { return site.linear(at.clamped(position(texel))); };
+        const auto content = [&](const float2 texel, const bool) __attribute__((always_inline)) { return site.linear(at.clamped(position(texel))); };
         return projected(content, place, gate, Film_run::marks(site.payload + record.gate_rows, gate.marking, film_place_code_gate, record.gate_marked), mask(site.position), strip);
     };
     return site.shown(record.gated != 0U ? run() : strip(site.linear(site.color), place, 0.0F));

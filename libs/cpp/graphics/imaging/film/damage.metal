@@ -5,6 +5,11 @@
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/textures.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constant bool gate_drawn_stated [[function_constant(imaging_film_gate_constant_drawn)]];
+constant bool gate_drawn = is_function_constant_defined(gate_drawn_stated) && gate_drawn_stated;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] static inline auto listed_marks(
@@ -36,9 +41,25 @@ template <typename Source, typename Marks>
     return damage.pictured != 0U ? damaged_picture(held, at, damage, marks) : damaged(held, at, damage, marks);
 }
 
+static inline auto kept_grain(const metal::texture2d<float, metal::access::sample> film, const float2 place) -> float4 {
+    constexpr uint side = 4U;
+    const float4 sharp = sampled(film, place, Texture_filter{metal_sampling_code_lanczos, imaging_film_gate_lobes, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp});
+    const float2 first = metal::floor(place - 0.5F) - 0.5F;
+    const metal::float2x4 around = fold(Steps<side * side>(), metal::float2x4(float4(INFINITY), float4(-INFINITY)), [&](const uint index, const metal::float2x4 held) {
+        const float4 near = film.sample(edge_texels, first + float2(uint2(index % side, index / side)));
+        return metal::float2x4(metal::min(held[0], near), metal::max(held[1], near));
+    });
+    return metal::clamp(sharp, around[0], around[1]);
+}
+
 template <typename Source, typename Marks>
 [[gnu::always_inline]] static inline auto drawn_film(const Film_gate gate, const float2 at, const Source picture, const thread Marks& marks) -> float4 {
-    return projected([&](const float2 place) { return picture.sample(edge_linear, place); }, at, gate, marks, 1.0F, [](const float4 passed, const float2, const float) { return passed; });
+    return projected([&](const float2 place, const bool softened) { return gate_drawn && !softened ? kept_grain(picture, place) : picture.sample(edge_linear, place); },
+        at,
+        gate,
+        marks,
+        1.0F,
+        [](const float4 passed, const float2, const float) { return passed; });
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

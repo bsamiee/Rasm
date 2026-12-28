@@ -92,7 +92,7 @@ typedef struct SUBJECT(tone) Film_photograph {
         1,
         "Where the exposure, dodging, negative and print lie that a caller gives or takes. 0 as the showing gate holds this frame, so grain is drawn once where it is seen, and a negative given back "
         "makes the "
-        "picture of the whole run. 1 straight in their frame, as a scan does, so the gate moves the light they let through and softens what is finer than a pixel");
+        "picture of the whole run. 1 straight in their frame, as a scan does, so the gate moves the light they let through, by a filter that takes at most a seventh of the finest grain");
     metal_grid_origin whole MEANING("Pixels of the whole frame, 0 where the picture is all of it");
     Film_finish finish;
     Film_strip camera;
