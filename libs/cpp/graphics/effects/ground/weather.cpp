@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <expected>
 #include <limits>
-#include <vector>
 
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
@@ -20,7 +19,6 @@ namespace graphics::effects {
 namespace {
 
 using scheduling::as_role;
-using scheduling::Handle;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
