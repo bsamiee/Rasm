@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -33,8 +34,10 @@ internal static partial class NativeFiles {
     private const int DarwinWouldBlock = 35;
     private const int LinuxNoSys = 38;
     private const int DarwinNotSupported = 45;
+    private const int DarwinStale = 70;
     private const int LinuxOpNotSupported = 95;
     private const int DarwinOpNotSupported = 102;
+    private const int LinuxStale = 116;
     private const int AtSymlinkNoFollow = 0x0100;
     private const int AtEmptyPath = 0x1000;
     private const uint StatxBasicMask = 0x0101u;
@@ -122,8 +125,8 @@ internal static partial class NativeFiles {
             NoEntry or NotDirectory => StorageReason.NotFound,
             AccessDenied => StorageReason.AccessDenied,
             Busy or TextFileBusy => StorageReason.Contended,
-            DarwinWouldBlock when OperatingSystem.IsMacOS() => StorageReason.Contended,
-            LinuxWouldBlock when !OperatingSystem.IsMacOS() => StorageReason.Contended,
+            DarwinWouldBlock or DarwinStale when OperatingSystem.IsMacOS() => StorageReason.Contended,
+            LinuxWouldBlock or LinuxStale when !OperatingSystem.IsMacOS() => StorageReason.Contended,
             Exists => StorageReason.Taken,
             CrossDevice => StorageReason.Invalid,
             InvalidArgument or NotTty when durability => StorageReason.Unsupported,
@@ -157,6 +160,9 @@ internal static partial class NativeFiles {
     internal static bool CaseSensitive(FolderPath folder)
         => !OperatingSystem.IsWindows() && (!OperatingSystem.IsMacOS() || PathConf(Mounted(folder), DarwinCaseSensitive) > 0);
 
+    [Description("Whether other machines write to the folder too. Windows alone reports what they change")]
+    internal static bool Shared(FolderPath folder) => !OperatingSystem.IsWindows() && new DriveInfo(Mounted(folder)).DriveType is DriveType.Network;
+
     private static string Mounted(string folder)
         => (Directory.Exists(folder), Path.GetDirectoryName(folder)) switch {
             (false, { } parent) => Mounted(parent),
@@ -164,6 +170,10 @@ internal static partial class NativeFiles {
         };
 
     // --- [IDENTITY]
+
+    [Description("Whether both are one file, also after a restart or seen from another machine, each of which numbers a volume anew")]
+    internal static bool Same(Option<(ulong VolumeId, ulong FileId)> left, Option<(ulong VolumeId, ulong FileId)> right)
+        => left.Exists(held => right.Exists(other => other.FileId == held.FileId));
 
     internal static Fin<Option<(ulong VolumeId, ulong FileId)>> Identity(FilePath path, bool follow)
         => OperatingSystem.IsWindows()
@@ -265,7 +275,10 @@ internal static partial class NativeFiles {
                 FileWriteMode.Overwrite => Retried(() => Rename(staged, target)),
             }, target);
 
-    internal static Fin<bool> TryMoveNew(FilePath staged, FilePath target)
+    internal static Fin<Unit> MoveNew(FolderPath staged, FolderPath target)
+        => TryMoveNew(staged, target).Bind(moved => moved ? unit : Path.Exists(target) ? Fault.Of(StorageReason.Taken, target) : Move(staged, target, FileWriteMode.Overwrite));
+
+    internal static Fin<bool> TryMoveNew(string staged, string target)
         => OperatingSystem.IsWindows()
             ? Move(staged, target, FileWriteMode.CreateNew).Map(static _ => true)
             : Exclusive(staged, target) switch {

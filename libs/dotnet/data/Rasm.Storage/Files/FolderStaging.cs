@@ -233,7 +233,7 @@ internal sealed class FolderStaging(FolderEntries files, AtomHashMap<FilePath, S
                 from stream in use(path.OpenRead)
                 from identity in FilePublication.Identity(stream.SafeFileHandle, path)
                 let length = RandomAccess.GetLength(stream.SafeFileHandle)
-                from verified in identity.IsSome && identity == receipt.FileId && length == receipt.ByteCount
+                from verified in NativeFiles.Same(identity, receipt.FileId) && length == receipt.ByteCount
                     ? receipt.VerifyBytes(stream)
                     : IO.pure(value: false)
                 select verified).Bracket())

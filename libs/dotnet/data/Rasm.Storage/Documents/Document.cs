@@ -116,7 +116,7 @@ public sealed record DocumentSet<T>(string Name, StoreCodec<T> Codec, SchemaRang
         };
 
     private IO<UpdateOutcome<T>> Change(Store store, string key, Option<Proposal> first, Func<Option<Stored<T>>, Fin<Either<UpdateOutcome<T>, Proposal>>> edit, int attempts) {
-        IO<Either<UpdateOutcome<T>, Proposal>> next = store.Run(Read(key)).Bind(entry => IO.lift(entry switch {
+        IO<Either<UpdateOutcome<T>, Proposal>> next = store.Run(Read(key)).RetryWhile(Schedule.recurs(attempts), StorageReason.Contended.IsCauseOf).Bind(entry => IO.lift(entry switch {
             DocumentEntry<T>.Newer(var raw) => Left<UpdateOutcome<T>, Proposal>(new UpdateOutcome<T>.Incompatible(raw)),
             DocumentEntry<T>.Older(var raw) => Left<UpdateOutcome<T>, Proposal>(new UpdateOutcome<T>.Incompatible(raw)),
             DocumentEntry<T>.Corrupt(_, var error) => error,
