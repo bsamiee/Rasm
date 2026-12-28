@@ -17,12 +17,12 @@ public readonly union GpuCommands(IMTLCommandBuffer, MTL4CommitOptions, (IMTLSha
             CommandStream stream => stream.Resources.Keep(owner),
             IMTLCommandBuffer { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } command => WorkEnd.Follow(command, _ => owner.Dispose()),
             IMTLCommandBuffer command => ignore(CommandStream.EndAsync(command).ContinueWith(_ => owner.Dispose(), TaskScheduler.Default)),
-            MTL4CommitOptions commit => Ended(end => commit.AddFeedbackHandler(_ => end.Reached(None))),
-            ValueTuple<IMTLSharedEvent, ulong>(var signaled, var value) => Ended(end => signaled.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => end.Reached(None))),
+            MTL4CommitOptions commit => Ended(release => commit.AddFeedbackHandler(_ => release())),
+            ValueTuple<IMTLSharedEvent, ulong>(var signaled, var value) => Ended(release => signaled.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => release())),
         };
 
-        Unit Ended(Action<WorkEnd> follow) {
-            follow(new WorkEnd(_ => owner.Dispose()));
+        Unit Ended(Action<Action> follow) {
+            follow(new WorkEnd(_ => owner.Dispose()).Watch().Dispose);
             return unit;
         }
     }
@@ -33,29 +33,22 @@ internal sealed partial class WorkEnd(Action<Option<IMTLCommandBuffer>> ended) {
     [Description("Memory a watch over a buffer names. Nobody reads it, and data without memory would be one object for the whole process")]
     private static readonly byte[] s_watched = GC.AllocateUninitializedArray<byte>(Environment.SystemPageSize, pinned: true);
 
-    private GCHandle<Action<Option<IMTLCommandBuffer>>> _ended = new(ended);
-    private int _reached;
+    private Action<Option<IMTLCommandBuffer>>? _ended = ended;
 
-    ~WorkEnd() => _ = ThreadPool.UnsafeQueueUserWorkItem(static end => end.Reached(None), this, preferLocal: false);
+    internal NSData Watch() => new(Marshal.UnsafeAddrOfPinnedArrayElement(s_watched, 0), (nuint)s_watched.Length, (_, _) => Reached(None));
 
     [Description("Follows a buffer that is not committed yet to its end. One nobody commits takes this watch along as Metal frees it")]
     internal static Unit Follow(IMTLCommandBuffer commands, Action<Option<IMTLCommandBuffer>> ended) {
         WorkEnd end = new(ended);
         commands.AddCompletedHandler(done => end.Reached(Some(done)));
-        using NSData watch = new(Marshal.UnsafeAddrOfPinnedArrayElement(s_watched, 0), (nuint)s_watched.Length, (_, _) => end.Reached(None));
+        using NSData watch = end.Watch();
         objc_setAssociatedObject((nint)commands.Handle, (nint)watch.Handle, (nint)watch.Handle, 1);
         return unit;
     }
 
-    internal void Reached(Option<IMTLCommandBuffer> commands) {
-        if (Interlocked.Exchange(ref _reached, 1) is not 0)
-            return;
-
-        GC.SuppressFinalize(this);
-        Action<Option<IMTLCommandBuffer>> action = _ended.Target;
-        _ended.Dispose();
+    private void Reached(Option<IMTLCommandBuffer> commands) {
         using NSAutoreleasePool pool = new();
-        ignore(Try.lift(() => action(commands)).Run());
+        ignore(Optional(Interlocked.Exchange(ref _ended, null)).Iter(action => ignore(Try.lift(() => action(commands)).Run())));
     }
 
     [LibraryImport(Constants.ObjectiveCLibrary)]
