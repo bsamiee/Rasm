@@ -88,7 +88,7 @@ public closed record Shell : IOperation<Brep, ShellShapes> {
             Thicken { Face: var face, Distance: var distance, Solid: var solid } thicken =>
                 from held in IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face]))
                 from parts in Scopes.Acquired(Calls.Of(() => Brep.CreateFromOffsetFace(brep.Faces[face], distance, thicken.Loose ? 0d : tolerances.Absolute, thicken.BothSides, solid)))
-                    .Bind(BrepPartition.Disjoint.Parted).Bracket()
+                    .Bind(BrepCut.Shells).Bracket()
                 select new ShellShapes(parts.Values) { Findings = Opened(tolerances, parts.Values, solid) },
         };
 
