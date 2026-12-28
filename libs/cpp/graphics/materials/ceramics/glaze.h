@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/materials/aggregates/matrix.h"
-#include "graphics/materials/coatings/films.h"
+#include "graphics/materials/coatings/paint.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/weathering/fronts.h"
@@ -63,7 +63,7 @@ struct Glaze_mixture {
         return with<&Glaze_mixture::oxidized, &Glaze_mixture::reduced>(*this, poured(oxidized, 0.0F), poured(reduced, 1.0F));
     }
 
-    [[gnu::always_inline]] auto operator()(const Surface_state, const Dual<2> thickness) const -> Film_mixture {
+    [[gnu::always_inline]] auto operator()(const Dual<2> thickness) const -> Film_mixture {
         const Dual<2> depth = max(thickness - laid, 0.0F);
         const float starved = reduction * metal::max(1.0F - safe_div(reoxidized, depth.value, 1.0F), 0.0F);
         const Pigment glass = mix(oxidized, reduced, starved);
@@ -119,7 +119,7 @@ template <typename Overglaze>
     };
     const bool crawled = metal::min(crawling.sites.spacing, crawling.sites.speed) > 0.0F;
     const Film_laying drawn_back = crawled ? with<&Film_laying::margin>(laying, min(laying.margin, -crawling(raw, 1.0F).depth)) : laying;
-    return fired(kelvin, bare.age).over(bare, drawn_back, glass, topped);
+    return melt.film.thickness > 0.0F ? fired(kelvin, bare.age).applied(bare, drawn_back, glass, topped).shown() : bare;
 }
 
 #endif

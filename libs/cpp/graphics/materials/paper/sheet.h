@@ -88,7 +88,7 @@ typedef struct ROLE(finish, 0.05F) material_paper_coating {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/coatings/films.h"
+#include "graphics/materials/coatings/paint.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"

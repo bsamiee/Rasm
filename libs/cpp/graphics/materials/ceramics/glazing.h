@@ -1,7 +1,7 @@
 #pragma once
 
 #include "glaze.h"
-#include "graphics/materials/coatings/films.h"
+#include "graphics/materials/coatings/paint.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/rows.h"
