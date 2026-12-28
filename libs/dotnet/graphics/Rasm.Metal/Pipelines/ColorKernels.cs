@@ -151,10 +151,10 @@ internal static class ColorKernels {
             Picture.Table([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).ThrowIfFail(),
             Picture.Table([.. held.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))]).ThrowIfFail()))).Value;
 
-    private static unsafe (Picture Table, uint Count) Zones(ToneZones tone, imaging_grading_style style) {
+    private static unsafe (Picture Table, uint Count) Zones(ToneZones tone, GradingStyleCode style) {
         Vector4[] texels = new Vector4[InternalMetalTypes.imaging_tone_table_rows * InternalMetalTypes.imaging_tone_table_width];
         fixed (Vector4* written = texels) {
-            uint count = ((delegate* unmanaged<imaging_tone_zones, imaging_grading_style, Vector4*, uint>)BundledNativeLibrary.Export(nameof(Planners.imaging_tone_zones_table)))(
+            uint count = ((delegate* unmanaged<imaging_tone_zones, GradingStyleCode, Vector4*, uint>)BundledNativeLibrary.Export(nameof(Planners.imaging_tone_zones_table)))(
                 tone.Parameters(), style, written);
             return (Picture.Table(texels, InternalMetalTypes.imaging_tone_table_width).ThrowIfFail(), count);
         }
