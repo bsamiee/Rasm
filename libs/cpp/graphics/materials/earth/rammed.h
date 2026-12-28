@@ -1,6 +1,6 @@
 #pragma once
 
-#include "concrete.h"
+#include "graphics/materials/cement/concrete.h"
 #include "graphics/materials/ground/granular.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/fractures.h"
