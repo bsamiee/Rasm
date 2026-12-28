@@ -88,11 +88,11 @@ inline auto Sheet_light::reaching(const Rise rise, const float highest, const fl
     const float level = metal::length(lamp.xy);
     const auto shadowed = [&] {
         const float reach = highest * level / (lamp.z * pixel);
-        const float2 toward = lamp.xy / level;
+        const float2 ray = lamp.xy / level;
         const float steepest = fold(Steps<most>(metal::ceil(reach)), 0.0F, [&](const uint step, const float held) {
             const float share = (float(step) + 1.0F) / float(most);
             const float distance = metal::max(reach * share * share, float(step) + 1.0F);
-            return metal::max(held, rise(toward * distance) / (distance * pixel));
+            return metal::max(held, rise(ray * distance) / (distance * pixel));
         });
         const float elevation = metal::precise::atan2(lamp.z, level);
         const float width = metal::max(0.5F * spread, sharpest);
