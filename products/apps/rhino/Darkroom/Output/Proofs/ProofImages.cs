@@ -93,18 +93,18 @@ internal static class ProofImages {
     internal static IO<Seq<OutputProof.Sheet>> Read(OutputProof.Reading file, FileStamp stamp, bool coordinates, CultureInfo culture) {
         string path = file.Path.To();
         return ImageFormat.Of(path) == Some(ImageFormat.Exr)
-            ? Rasm.Imaging.Files.ImageFile.Exr.Open(path, static source => IO.pure(source.Planes.Strict())).Bind(planes =>
+            ? PictureFile.Exr.Open(path, static source => IO.pure(source.Planes.Strict())).Bind(planes =>
                 IO.lift(Fault.Unless(!planes.IsEmpty, ImagingReason.NoSamples, file.Path)).Map(_ => planes.Map(plane => Channels(plane, planes.Exists(other => other.Part != plane.Part))).Strict()))
-            : Rasm.Imaging.Files.ImageFile.Document.Sources(path).Map(layers => Sheet(new Key.Named(nameof(Picture)),
-                    Word(layers.IsEmpty ? "Files.Layer.AllInFile" : "Files.Layer.Composite"), _ => Rasm.Imaging.Files.ImageFile.Read(path))
+            : PictureFile.Open(path, static image => image.Document).Map(static found => found.ToSeq().Bind(static document => document.Layers).Bind(static layer => layer.Rasters()).Strict()).Map(layers => Sheet(new Key.Named(nameof(Picture)),
+                    Word(layers.IsEmpty ? "Files.Layer.AllInFile" : "Files.Layer.Composite"), _ => PictureFile.Read(path))
                 .Cons(layers.Map((layer, index) => Layer(layer, new Key.Ordinal((uint)index))).Flatten()).Strict());
 
         string Word(string key) => Wording.Write(culture, key);
 
-        Seq<OutputProof.Sheet> Layer(DocumentLayerSource layer, Key key) {
-            string label = string.Join(" / ", layer.Path);
-            return Seq(Sheet(key, label, _ => layer.Pixels)) + layer.Mask.Map(mask => Sheet(new Key.Named(nameof(layer.Mask)).Under(key),
-                Wording.Write(culture, "Files.Layer.Mask", ("layer", label)), _ => mask, new DisplayMapping.Scalar(ChannelSource.InputAlpha, Some(new LevelRange(0f, 1f))))).ToSeq();
+        Seq<OutputProof.Sheet> Layer((Seq<string> Path, DocumentLayer.Raster Layer) row, Key key) {
+            (string label, DocumentLayer.Raster layer) = (string.Join(" / ", row.Path), row.Layer);
+            return Seq(Sheet(key, label, _ => layer.Pixels.Cut())) + layer.Mask.Map(mask => Sheet(new Key.Named(nameof(layer.Mask)).Under(key),
+                Wording.Write(culture, "Files.Layer.Mask", ("layer", label)), _ => mask.Cut(), new DisplayMapping.Scalar(ChannelSource.InputAlpha, Some(new LevelRange(0f, 1f))))).ToSeq();
         }
 
         OutputProof.Sheet Channels(ExrPlane plane, bool multipart) {
@@ -113,7 +113,7 @@ internal static class ProofImages {
                 .Add(plane.Name.IfNone(() => plane.Channels is [var only] ? only : Word("Files.Layer.Picture"))));
             bool mapped = coordinates && plane.Components is { Count: 4 } components && components.ToHashSet(StringComparer.Ordinal).SetEquals(["R", "G", "B", "A"]);
             return Sheet(new Key.Path([new Key.Ordinal((uint)plane.Part), .. plane.Channels.Map<Key>(static channel => new Key.Named(channel))]), label,
-                channel => Rasm.Imaging.Files.ImageFile.Exr.Open(path, source => source.Read(plane, channel || plane.DefaultSample)), mapped ? s_coordinates : DisplayMapping.For(plane), plane);
+                channel => PictureFile.Exr.Open(path, source => source.Read(plane, channel || plane.DefaultSample)), mapped ? s_coordinates : DisplayMapping.For(plane), plane);
         }
 
         OutputProof.Sheet Sheet(Key key, string label, Func<Option<string>, IO<PixelFrame>> read, Option<DisplayMapping> mapping = default, Option<ExrPlane> plane = default) {

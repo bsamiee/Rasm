@@ -1,3 +1,4 @@
+using CsCheck;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Xunit;
 
@@ -7,20 +8,27 @@ namespace Rasm.RhinoCommon.Pure.Tests.Widgets.Drawing;
 
 public sealed class WidgetStyleTests {
     [Fact]
-    public void ALaterSheetReplacesOnlyTheFieldsItStatesInTheSeriesItNames() {
-        (WidgetRole, Option<uint>) general = (WidgetRole.Handle, None);
-        (WidgetRole, Option<uint>) specific = (WidgetRole.Handle, Some(2u));
-        WidgetStyle basis = new() {
-            Gap = 4d, OccludedDash = DashPattern.Of(3d, 2d), States = HashMap((WidgetStyleState.Hover, new WidgetStyle { WidthFactor = 1.5d, HaloWidth = 0d })),
-        };
-        WidgetStyle later = new() { OccludedDash = DashPattern.Solid, States = HashMap((WidgetStyleState.Hover, new WidgetStyle { HaloWidth = 2d })) };
-
-        WidgetStyleSheet combined = new WidgetStyleSheet(HashMap((general, basis), (specific, basis))).Combine(new WidgetStyleSheet(HashMap((specific, later))));
-
-        Assert.Equal(basis, combined.Styles[general]);
-        Assert.Equal(basis with {
-            OccludedDash = DashPattern.Solid,
-            States = HashMap((WidgetStyleState.Hover, new WidgetStyle { WidthFactor = 1.5d, HaloWidth = 2d })),
-        }, combined.Styles[specific]);
-    }
+    public void LaterHoverRulesOverrideOnlyTheFieldsTheySpecifyInTheirOwnSeries()
+        => Gen.Int[1, 100].Select(Gen.Int[1, 100], Gen.Int[1, 100]).Sample(static (width, gap, halo) => {
+            WidgetStyleState hover = WidgetStyleState.Hover;
+            (WidgetRole, Option<uint>) specific = (WidgetRole.Handle, Some(2u));
+            (WidgetRole, Option<uint>) general = (WidgetRole.Handle, None);
+            DashPattern dash = DashPattern.Validated(width, gap, halo).ThrowIfFail();
+            WidgetStyle baseRule = new() {
+                Gap = gap, Dash = dash, OccludedDash = dash,
+                States = HashMap((hover, new WidgetStyle { WidthFactor = width, HaloWidth = 0d })),
+            };
+            WidgetStyle overrideRule = new() { OccludedDash = DashPattern.Solid, States = HashMap((hover, new WidgetStyle { HaloWidth = halo })) };
+            WidgetStyleSheet first = new(HashMap((general, baseRule), (specific, baseRule)));
+            WidgetStyleSheet second = new(HashMap((specific, overrideRule)));
+            WidgetStyleSheet combined = first.Combine(second);
+            Assert.Equal(baseRule, combined.Styles[general]);
+            Assert.Equal(Some((double)gap), combined.Styles[specific].Gap);
+            Assert.Equal(Some(dash), combined.Styles[specific].Dash);
+            Assert.Equal(Some(DashPattern.Solid), combined.Styles[specific].OccludedDash);
+            Assert.Equal(Seq<double>(width, gap, halo, width, gap, halo), dash.Cycle);
+            WidgetStyle focused = combined.Styles[specific].States[hover];
+            Assert.Equal(Some((double)width), focused.WidthFactor);
+            Assert.Equal(Some((double)halo), focused.HaloWidth);
+        });
 }

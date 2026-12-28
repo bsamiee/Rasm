@@ -94,12 +94,8 @@ struct AccessibilitySnapshot: Sendable {
 
 extension ElementSnapshot<ElementID> {
     fileprivate var failures: [AccessibilityError] {
-        let details = [metadata.actions?[case: \.failure], metadata.window?[case: \.failure], metadata.rowCount?[case: \.failure]]
-        let descriptions = metadata.descriptions?.values.compactMap { $0[case: \.failure] } ?? []
-        let write = metadata.writability.values.compactMap { $0[case: \.failure] }
-        let counts = metadata.counts.values.compactMap { $0[case: \.failure] }
         let fields = observations.compactMap(\.error) + observations.compactMap(\.countError)
-        return [details.compactMap(\.self), descriptions, write, counts, fields].joined().map(\.cause)
+        return (metadata.failures + fields).map(\.cause)
     }
 
     var invalidated: Bool { failures.contains { $0 == .notOpen || $0 == .noSuchProcess } || observations.contains { $0.observation == .refused(.invalidUIElement) } }

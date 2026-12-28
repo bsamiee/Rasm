@@ -49,7 +49,7 @@ public sealed record ObjectResponses<TState> where TState : notnull {
     public Option<Func<TState, Seq<uint>, Fin<TState>>> GripsDeleted { get; init; }
     public Func<Guid, IO<Unit>> Removed { get; init; } = static _ => unitIO;
     public Func<Guid, IO<Unit>> Detached { get; init; } = static _ => unitIO;
-    public Option<Func<TState, Fidelity, IO<RhinoObject>>> Replaced { get; init; }
+    public Option<Func<TState, Quality, IO<RhinoObject>>> Replaced { get; init; }
 
     [Description("What follows once an object with moved grips stands in the document, given the edit that writes its state. By default it writes, and refuses a copy")]
     public Func<GripInstallation<TState>, IO<Unit>, IO<Unit>> GripsMoved { get; init; } = static (moved, write) => moved.IsCopy ? IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, moved)) : write;

@@ -250,12 +250,15 @@ auto guide_of(const rhino_guide& stated, std::invocable auto geometry) -> std::e
             };
         },
         constraint_of(stated.constraint, std::move(geometry)),
-        values::reference_of(stated.base_object),
+        data::outcomes::decode_optional(
+            ON_UuidIsNil(std::bit_cast<ON_UUID>(stated.base_object.object.id)) ? std::nullopt : std::optional<const rhino_object_component&>{stated.base_object}, values::reference_of),
         data::outcomes::decode_optional(bounds, values::bounding_box_of),
         values::flag_set_of(stated.flags));
 }
 
 auto guide_of(const Reader& reader, std::span<const Motion_start> starts, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document) -> std::expected<Guide, values::Rhino_error>;
+
+auto snap_tracks_of(const Reader& reader, const ON_Xform& motions) -> std::vector<Snap_track>;
 
 // --- [GETTERS]
 

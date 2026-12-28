@@ -61,10 +61,6 @@ internal import Synchronization
 
     deinit { unsafe interface.filter_destroy(filter) }
 
-    @unsafe package var cleaning: (filter: UnsafeRawPointer, execute: UnsafeRawPointer) {
-        unsafe (unsafeBitCast(filter, to: UnsafeRawPointer.self), unsafeBitCast(interface.filter_execute, to: UnsafeRawPointer.self))
-    }
-
     @concurrent public func denoise(_ request: Request, after producers: [GPUSubmission] = [], progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) {
         try await GPUSubmission.awaitSuccess(of: producers)
         let (cancelled, share) = (AtomicCell<UInt32>(0), AtomicCell(0.0))

@@ -68,10 +68,10 @@ auto cut_column(const constant Material_region& region, const uint column, const
     constant Material_region& region [[buffer(2)]],
     device Surface_state* own [[buffer(4)]],
     const device Surface_state* continuation [[buffer(5)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]]) {
+    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]]) {
     const Bake_pixel texel{region};
     const auto listed = [&] { return Raster_place::over(place_of(points[texel.index]), region); };
-    const Dual<2> share = seam_weight([&](const uint along) { return cuts[along]; }, region, material_has_points ? listed() : Raster_place{shading::sample_position(texel.pixel)});
+    const Dual<2> share = seam_weight([&](const uint along) { return cuts[along]; }, region, material_has_points() ? listed() : Raster_place{shading::sample_position(texel.pixel)});
     const auto continued = [&]()
                                __attribute__((always_inline)) -> Surface_state { return share.value > 0.0F ? blended(continuation[texel.index], own[texel.index], share) : continuation[texel.index]; };
     share.value < 1.0F ? void(own[texel.index] = continued()) : void();

@@ -21,11 +21,15 @@ namespace graphics::effects {
 
 namespace {
 
+using scheduling::around;
 using scheduling::as_role;
 using scheduling::every;
+using scheduling::everywhere;
 using scheduling::greatest_finite;
 using scheduling::Plan;
+using scheduling::Reach;
 using scheduling::Record;
+using scheduling::Resource;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -107,6 +111,7 @@ auto planned(const effect_ground_weather_scene& scene, const scheduling_request&
             request,
             {.scene = effect_ground_weather_role_scene, .depth = effect_ground_weather_role_depth, .whole = effect_ground_weather_role_whole, .whole_depth = effect_ground_weather_role_whole_depth},
             wet && drawn);
+        const auto normals = plan.supplied(effect_ground_weather_role_normals);
         const std::array outputs{
             drawn ? as_role(effect_ground_weather_role_picture, plan.picture(scheduling_format_any)) : scheduling_resource{},
             plan.wants(effect_ground_weather_role_settled) ? as_role(effect_ground_weather_role_settled, plan.picture(scheduling_format_rgba16_float)) : scheduling_resource{}
@@ -116,19 +121,19 @@ auto planned(const effect_ground_weather_scene& scene, const scheduling_request&
             {.resources =
                     {seen.picture,
                         seen.depth,
-                        plan.supplied(effect_ground_weather_role_normals),
+                        normals,
                         plan.supplied(effect_ground_weather_role_sky),
                         plan.supplied(effect_ground_weather_role_sunlight),
-                        plan.supplied(effect_ground_weather_role_shelter),
+                        given_whole(plan, effect_ground_weather_role_shelter),
                         plan.supplied(effect_ground_weather_role_cover),
                         seen.light,
                         seen.beyond},
                 .records = {Record{frame_of(scene, spells, seen)}, Record{settled}},
-                .handles = {
-                    {.record = 0U,
+                .handles =
+                    {{.record = 0U,
                         .offset = offsetof(effect_ground_weather_frame, surroundings) + offsetof(metal_environment, radiance),
-                        .texture = plan.supplied(effect_ground_weather_role_surroundings)}
-                }});
+                        .texture = given_whole(plan, effect_ground_weather_role_surroundings)}},
+                .reach = {Reach{}, around(normals == Resource::none ? 1U : 0U), Reach{}, Reach{}, Reach{}, Reach{}, Reach{}, everywhere, everywhere}});
         return plan;
     });
 }

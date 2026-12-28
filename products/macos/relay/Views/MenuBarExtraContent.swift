@@ -273,10 +273,22 @@ struct AccountCard: View {
             case (.ended, _): ["Signed out by \(model.provider.tool)"]
             case (.otherAccount, _): ["Signed in to another account"]
             case (nil, _) where model.failure?.operation == .activate: [model.failure?.cause.presentation]
-            case (nil, nil): [model.running?.kind == .refresh ? "Checking usage…" : model.failure?.cause.presentation ?? "Usage unavailable"]
-            case (nil, let reading?): model.usageIsStale ? staleNotes(reading) : currentNotes(reading)
+            case (nil, nil): refreshNotes
+            case (nil, let reading?) where model.usageIsStale: staleNotes(reading) + refreshNotes
+            case (nil, let reading?): currentNotes(reading) + (model.lastFailure?.operation == .refresh ? refreshNotes : [])
             }
         return parts.compactMap(\.self)
+    }
+
+    private var refreshNotes: [String?] {
+        switch (model.running?.kind, model.lastFailure) {
+        case (.refresh, _): return ["Checking usage…"]
+        case (_, let failure?) where failure.operation == .refresh:
+            let reason = failure.cause.is(\.usageUnavailable) ? "No new data" : failure.cause.presentation
+            let retry = model.pendingUsage.retry.flatMap { date in date > now ? "Retry at \(date.formatted(Date.FormatStyle(locale: locale, timeZone: timeZone).hour().minute()))" : nil }
+            return [reason, retry]
+        default: return [model.usage == nil ? model.failure?.cause.presentation ?? "Usage unavailable" : nil]
+        }
     }
 
     private func currentNotes(_ reading: AccountUsage) -> [String?] {
@@ -290,7 +302,8 @@ struct AccountCard: View {
     private func staleNotes(_ reading: AccountUsage) -> [String?] {
         let block = (reading.reportedRestriction?.label ?? reading.retainedRestriction?.label).map { label in "Last report showed \(label.lowercased())" }
         return [block, reading.unlimitedSpend.map { "Last reported spend \($0.formattedAmount)" }] + activity(of: reading) + [
-            reading.windows.allSatisfy(reading.isCurrent) ? nil : "Previous meters shown", "Updated \(reading.observedAt.formatted(.relative(presentation: .named)))"
+            reading.windows.allSatisfy(reading.isCurrent) ? nil : "Previous meters shown",
+            "Last read \(reading.observedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated).locale(locale)))"
         ]
     }
 

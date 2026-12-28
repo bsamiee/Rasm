@@ -44,15 +44,19 @@ package struct PictureFolder: Sendable {
         let found = archive.map(\.names) ?? FileManager.default.enumerator(at: home, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .producesRelativePathURLs])?.compactMap { file in
             (file as? URL)?.relativePath
         }
-        return (found ?? []).filter { name in !name.hasPrefix("__MACOSX/") && !name.split(separator: "/").contains { part in part.hasPrefix(".") } }.sorted()
+        return (found ?? []).filter { name in !name.hasPrefix("__MACOSX/") && !name.split(separator: "/").contains { part in part.hasPrefix(".") || part.utf8.count > 255 } }.sorted()
     }
 
     func holding(_ pictures: [String: Data]) -> Self { Self(self, holding: pictures) }
 
     func unpacking(to folder: URL?) -> Self { Self(self, unpackingTo: folder) }
 
+    func titled(_ title: String) -> Self { Self(self, title: title) }
+
     func beside(_ document: String) -> Self {
-        Self(self, title: URL(filePath: document).deletingPathExtension().lastPathComponent, inner: document.split(separator: "/").dropLast().joined(separator: "/"))
+        let parts = document.split(separator: "/")
+        let stem = parts.last?.split(separator: ".").dropLast().joined(separator: ".") ?? ""
+        return Self(self, title: (parts.dropLast() + [stem[...]]).joined(separator: "_"), inner: parts.dropLast().joined(separator: "/"))
     }
 
     func url(of name: String) -> URL? { archive == nil ? home.appending(path: name) : nil }
@@ -135,7 +139,7 @@ package struct PictureFolder: Sendable {
 
     private func unpackedName(_ name: String) -> String {
         let parts = name.split { letter in "/\\:".contains(letter) || letter.isNewline || letter == "\0" }.filter { part in part != "." && part != ".." }
-        return "\(title)_\(parts.joined(separator: "_").suffix(200))"
+        return String("\(title)_\(parts.joined(separator: "_"))".suffix(200))
     }
 
     func unpack(_ names: some Sequence<String>) throws(RenderingError) {
@@ -149,9 +153,8 @@ package struct PictureFolder: Sendable {
         }
         let missing = files?.filter { url, data in (try? Data(contentsOf: url, options: .mappedIfSafe)) != data } ?? []
         _ = try missing.map { url, data throws(RenderingError) in
-            try RenderingError.bridging(as: { _ in .refused(RenderingError.Refusal(.repeated, stating: "\(url.lastPathComponent) cannot be written beside what is there already")) }) {
-                try data.write(to: url, options: .withoutOverwriting)
-            }
+            let taken = RenderingError.refused(RenderingError.Refusal(.repeated, stating: "\(url.lastPathComponent) cannot be written over another file of that name"))
+            try RenderingError.bridging(as: { error in error.code == CocoaError.fileWriteFileExists.rawValue ? taken : .unwritten(error) }) { try data.write(to: url, options: .withoutOverwriting) }
         }
     }
 }
@@ -231,14 +234,8 @@ extension Data {
     func word(_ place: Int) -> Int? { number(place, UInt32.self) }
 
     fileprivate func inflated(to size: Int) -> Data? {
-        let bytes = [UInt8](unsafeUninitializedCapacity: size + 1) { room, filled in
-            filled = unsafe withUnsafeBytes { packed in
-                switch (room.baseAddress, packed.bindMemory(to: UInt8.self).baseAddress) {
-                case (let target?, let source?): unsafe compression_decode_buffer(target, size + 1, source, packed.count, nil, COMPRESSION_ZLIB)
-                case (_, _): 0
-                }
-            }
-        }
-        return bytes.count == size ? Data(bytes) : nil
+        var whole = [UInt8](repeating: 0, count: size + 1)
+        let filled = unsafe compression_decode_buffer(&whole, size + 1, [UInt8](self), count, nil, COMPRESSION_ZLIB)
+        return filled == size ? Data(whole.prefix(size)) : nil
     }
 }

@@ -294,7 +294,7 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
                 select id).Bracket();
 
         IO<Unit> Exchanged(RenderMaterial live)
-            => Contents.Pending(wanted.Appearance.Create(doc, Some(wanted.Name))).Bind(made => Contents.Replace(live, new ContentReplacement.With(made))).Map(static _ => unit);
+            => Contents.Pending(wanted.Appearance.Create(doc, Some(wanted.Name))).Bind(made => Contents.Replace(live, made)).Map(static _ => unit);
     }
 
     // --- [BLOCKS]

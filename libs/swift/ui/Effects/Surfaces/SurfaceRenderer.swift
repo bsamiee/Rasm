@@ -269,7 +269,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             }
         }
         switch result {
-        case .success(let metrics): job.attempt.spend(.seconds(max(0, metrics.gpuEndTime - metrics.gpuStartTime)))
+        case .success(let metrics): job.attempt.spend(.seconds(max(0, metrics.gpuTime)))
         case .failure: ()
         }
         let (wake, changed) = held.withLock { current -> ((@Sendable () -> Void)?, Bool) in
@@ -280,7 +280,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
                 current.schedule.retry(job.attempt)
             case .success(let metrics) where current.schedule.isCurrent(job.attempt):
                 current.error = nil
-                current.pacing.record(max(metrics.gpuEndTime - metrics.gpuStartTime, job.encoded), at: CACurrentMediaTime())
+                current.pacing.record(max(metrics.gpuTime, job.encoded), at: CACurrentMediaTime())
             case .success: ()
             }
             return (current.schedule.wakesOnCompletion(isContinuous: current.snapshot.isContinuous) ? current.wakeLink : nil, current.error != previous)

@@ -123,6 +123,12 @@ typedef struct SUBJECT(color) material_flame {
     float ash PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Thickness of the glass its ash or salt left where the skin melted") USUAL(0.0F, 0.0003F);
     material_roughness peel MEANING("Rise and fall of that glass, as the orange peel of salt");
     packed_float3 glass COLOR("Color light keeps after crossing that glass and back, linear Rec.709");
+    material_patches shed MEANING("Places its glass has come away from since, their share that of the glass it left");
+    float scale PARAMETER(parameter_unit_meter,
+        0.0F,
+        0.02F,
+        "Depth of the skin that left with that glass. Within the depth the flame reached it bares the pale band around it, and past that the clay as the rest of the kiln left it")
+        USUAL(0.0003F, 0.003F);
 } material_flame;
 
 ROWS(material_flame);
@@ -185,6 +191,7 @@ struct Kiln_heat {
     float band MEANING("How far the place lies in the band around a heart or a flash");
     Dual<2> ashed MEANING("Share the flame that left most ash reached") = 0.0F;
     uint flame = 0U;
+    Dual<2> shed MEANING("Meters of skin gone with the glass it held") = 0.0F;
 };
 
 struct Clay_drawing {
@@ -251,23 +258,29 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     return fold(Steps<field_rows_limit>(flames.count), still, [&](const uint index, const Kiln_heat before) __attribute__((always_inline)) {
         const material_flame flame = flames.first[index];
         const uint stream = branch(seed, flame.licked.seed + 4U);
-        const auto met = [&] {
+        const auto licked = [&] {
             const float apart = metal::min(flame.between, most);
             const float mean = normal_quantile(metal::clamp(flame.licked.share, 1.0F - most, most));
             const float own = normal_draws(int2(as_type<int>(held.element), 0), stream).x;
             const Dual<2> there = flame.licked(held.stock, Dual<2>((metal::sqrt(apart) * own + mean) * metal::rsqrt(1.0F - apart) - mean));
-            const Dual<2> share = there * (1.0F - covered) * (1.0F - body.deeper(0.0F, metal::max(flame.depth, finest_relief)));
-            const bool glazed = flame.ash > 0.0F && share.value > before.ashed.value;
+            const float reach = metal::max(flame.depth, finest_relief);
+            const Dual<2> met = there * (1.0F - covered);
+            const Dual<2> sound = met * (1.0F - body.deeper(0.0F, reach));
+            const Dual<2> gone = flame.ash > 0.0F && flame.scale > 0.0F ? flame.shed(held.stock) : Dual<2>();
+            const Dual<2> share = gone.value > 0.0F ? mix(sound, met * (1.0F - body.deeper(-flame.scale, reach - flame.scale)), gone) : sound;
+            const Dual<2> left = sound * (1.0F - gone);
+            const bool glazed = flame.ash > 0.0F && left.value > before.ashed.value;
             return Kiln_heat{
                 before.temperature + share * flame.heat,
                 1.0F - (1.0F - before.reduction) * (1.0F - share * flame.reduction),
-                before.skin,
+                before.skin * (1.0F - met * gone),
                 metal::min(before.band + bordered(share) * flame.reduction, 1.0F),
-                glazed ? share : before.ashed,
-                glazed ? index : before.flame
+                glazed ? left : before.ashed,
+                glazed ? index : before.flame,
+                before.shed + met * gone * flame.scale
             };
         };
-        return flame.pieces.holds(held.unit, stream) ? met() : before;
+        return flame.pieces.holds(held.unit, stream) ? licked() : before;
     });
 }
 
@@ -317,8 +330,9 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
             phase_mixed(face, overlaid(face, float3(flame.glass), glass_index, sintered, thickness.value), melted.value), held.coat + melted * thickness);
     };
     const Surface_state shown = heat.ashed.value > 0.0F ? ashed() : held.with<&Surface_state::surface>(face);
-    return shown.with<&Surface_state::pores, &Surface_state::hardness, &Surface_state::heat, &Surface_state::age>(
-        clay.pores, clay.hardness, heat.temperature.value, lot.age > 0.0F ? metal::min(held.age, lot.age) : held.age);
+    return shown.raised(-heat.shed)
+        .with<&Surface_state::pores, &Surface_state::hardness, &Surface_state::heat, &Surface_state::age>(
+            clay.pores, clay.hardness, heat.temperature.value, lot.age > 0.0F ? metal::min(held.age, lot.age) : held.age);
 }
 
 // --- [PIECES]

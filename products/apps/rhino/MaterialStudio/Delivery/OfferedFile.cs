@@ -70,11 +70,11 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
 
     internal Fin<Seq<PropertyFidelity>> Lost(MaterialMaps maps)
         => (Format.IsNone || (OnObject && DesignMaterial.Forming.IsFail) ? MaterialSampling.Losses.Of(maps) : Fin.Succ(Seq<PropertyFidelity>()), Format.Traverse(format => format.Fidelity(maps)).As()).Apply(static (host, file) =>
-            (host + file.IfNone([]).Filter(row => !host.Exists(held => held.Property == row.Property && held.Rule.Fidelity is Rasm.Materials.Interchange.Fidelity.Dropped)))
-                .Filter(static row => row.IsSeen && row.Rule.Fidelity is not Rasm.Materials.Interchange.Fidelity.Kept).Strict()).As();
+            (host + file.IfNone([]).Filter(row => !host.Exists(held => held.Property == row.Property && held.Rule.Fidelity is Fidelity.Dropped)))
+                .Filter(static row => row.IsSeen && row.Rule.Fidelity is not Fidelity.Kept).Strict()).As();
 
     private string Told(PropertyFidelity loss) {
-        string held = (loss.Rule.Fidelity is Rasm.Materials.Interchange.Fidelity.Dropped, string.Equals(loss.Reader, Name, StringComparison.Ordinal)) switch {
+        string held = (loss.Rule.Fidelity is Fidelity.Dropped, string.Equals(loss.Reader, Name, StringComparison.Ordinal)) switch {
             (true, true) => "Left out",
             (true, false) => $"Left out for {loss.Reader}",
             (false, true) => "Approximated",
@@ -109,7 +109,7 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
             None: () => new Item<OfferedFile>(Name) { Progress = new Progress.Running(None) });
 
     internal static string Summary(Seq<PropertyFidelity> losses) {
-        (Seq<PropertyFidelity> near, Seq<PropertyFidelity> gone) = losses.Partition(static loss => loss.Rule.Fidelity is Rasm.Materials.Interchange.Fidelity.Approximated);
+        (Seq<PropertyFidelity> near, Seq<PropertyFidelity> gone) = losses.Partition(static loss => loss.Rule.Fidelity is Fidelity.Approximated);
         return (Named(gone), Named(near)) switch {
             ("", "") => "Keeps every property of this material",
             (var left, "") => $"Leaves out {left}",

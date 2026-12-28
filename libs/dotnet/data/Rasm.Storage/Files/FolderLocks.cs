@@ -16,7 +16,7 @@ internal sealed class StageLock(FilePath path, FileStream stream, bool unlink) :
         })).Transferring(held => OperatingSystem.IsWindows()
             ? IO.pure(new StageLock(path, held, unlink: false))
             : from handle in FilePublication.Identity(held.SafeFileHandle, path)
-              from linked in FilePublication.Identity(path)
+              from linked in IO.lift(() => NativeFiles.Reopened(path))
               from matched in IO.lift(Fault.Unless(handle.IsSome && handle == linked, StorageReason.Contended, path))
               select new StageLock(path, held, unlinkOnDispose))));
 
@@ -72,7 +72,7 @@ internal static class FolderLocks {
 
     internal static IO<Unit> Released<T>(IO<Unit> release, Fin<T> result)
         => result switch {
-            Fin<T>.Succ(StageManifest { State: StageState.Published } manifest) => FilePublication.AfterClaim(release, manifest),
+            Fin<T>.Succ(StagedSet { State.Phase: StagePhase.Published } set) => FilePublication.AfterClaim(release, set),
             Fin<T>.Succ(SidecarEntry entry) => FilePublication.AfterClaim(release, entry),
             _ => release,
         };

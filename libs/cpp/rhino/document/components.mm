@@ -22,10 +22,10 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "documents.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
@@ -35,12 +35,14 @@
 #include "rhino/geometry.h"
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
+#include "rhino/identities.hpp"
 #include "rhino/pixels.h"
 #include "rhino/pixels.hpp"
 #include "rhino/text.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
+using data::outcomes::find;
 using data::outcomes::fold;
 using data::outcomes::One_of;
 using data::outcomes::Overloaded;
@@ -468,8 +470,7 @@ auto builtin_linetype(int index) -> std::optional<const ON_Linetype&> {
         &ON_Linetype::Border,
         &ON_Linetype::Dots
     };
-    const auto found = std::ranges::find_if(builtins, [index](const ON_Linetype* item) { return item->Index() == index; });
-    return found == builtins.end() ? std::nullopt : std::optional<const ON_Linetype&>{**found};
+    return find(builtins, [index](const ON_Linetype* item) { return item->Index() == index; }).transform([](const ON_Linetype* item) static -> const ON_Linetype& { return *item; });
 }
 
 auto settings_of(const CRhinoDoc& doc, const ON_Layer& layer, values::Text_rows& texts) -> std::expected<rhino_layer_settings, values::Rhino_error> {
@@ -545,7 +546,7 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino
 }
 
 auto edit_definition(std::uint32_t document, rhino_uuid definition, const rhino_text& name, auto edit) {
-    return document_at(document).and_then([&](CRhinoDoc& doc) {
+    return values::document_of(document).and_then([&](CRhinoDoc& doc) {
         auto& table = doc.m_instance_definition_table;
         return build_from(std::bind_front(edit, std::ref(table)), definition_index(table, definition), values::optional_text(name));
     });
@@ -557,7 +558,7 @@ extern "C" rhino_status rhino_block_linked_layers_read(uint32_t document, rhino_
     return values::boundary(
         layers,
         [=](values::Text_rows& texts, std::int32_t& named) {
-            return build_from(std::bind_back(linked_layers, definition, std::ref(texts), std::ref(named)), document_at(document), values::elements_of(nested, count));
+            return build_from(std::bind_back(linked_layers, definition, std::ref(texts), std::ref(named)), values::document_of(document), values::elements_of(nested, count));
         },
         values::cleared(refused, -1));
 }
@@ -574,7 +575,7 @@ extern "C" rhino_status rhino_block_linked_copy(uint32_t document, rhino_uuid de
     return values::boundary(borrowed(copy), [=] {
         return edit_definition(document, definition, name, [document, update](CRhinoInstanceDefinitionTable& table, int index, const std::optional<ON_wString>& stated) {
             const int created = table.CopyLinkedReferenceStyleBlockDefinition(index, stated ? stated->Array() : nullptr, update);
-            return require(created >= 0, values::Rhino_error::declined).and_then([&] { return document_at(document); }).and_then([created](const CRhinoDoc& live) {
+            return require(created >= 0, values::Rhino_error::declined).and_then([&] { return values::document_of(document); }).and_then([created](const CRhinoDoc& live) {
                 const auto* const made = live.IsClosing() ? nullptr : live.m_instance_definition_table[created];
                 return present(made != nullptr && made->Index() == created && !made->IsDeleted() ? made : nullptr, values::Rhino_error::missing)
                     .transform([](const CRhinoInstanceDefinition& block) static { return std::bit_cast<rhino_uuid>(block.Id()); });
@@ -584,8 +585,8 @@ extern "C" rhino_status rhino_block_linked_copy(uint32_t document, rhino_uuid de
 }
 
 extern "C" rhino_status rhino_block_cyclic_purge(uint32_t document, int32_t* purged) noexcept {
-    return values::boundary(
-        borrowed(purged), [document] { return document_at(document).and_then([](CRhinoDoc& found) static { return values::bounded_count<std::int32_t>(found.PurgeCyclicInstanceReferences()); }); });
+    return values::boundary(borrowed(purged),
+        [document] { return values::document_of(document).and_then([](CRhinoDoc& found) static { return values::bounded_count<std::int32_t>(found.PurgeCyclicInstanceReferences()); }); });
 }
 
 }

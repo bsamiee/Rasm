@@ -11,7 +11,7 @@ import msgspec
 import psdtags
 import PyOpenColorIO
 
-from rasm.compositing.color.transforms import straight
+from rasm.compositing.color.transforms import laid_over, straight
 from rasm.compositing.operations.masks import Mask, MaskSource
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.expressions.conditions import menu_switch, switch
@@ -154,24 +154,29 @@ def photoshop(name: str, /) -> psdtags.PsdBlendMode:
             return psdtags.PsdBlendMode[identifier]
 
 
-def mixed_back(key: Identifier, base: Input, result: Input, mode: Input, weight: Input, /) -> Outcome[Expr]:
-    """Places the shared group that mixes a result over its base under the stored key `<key>_mixback`."""
-    return mixback().map(lambda group: group.node({MIX_BASE.key: base, MIX_RESULT.key: result, MODE.key: mode, MIX_WEIGHT.key: weight}, COLOR_INPUT.key).keyed(f"{key}_mixback"))
+def mixed_back(key: Identifier, base: Input, result: Input, mode: Input, weight: Input, /, *, over: bool = False) -> Outcome[Expr]:
+    """Places the shared group that blends a result with its base under the stored key `<key>_mixback`.
+
+    Returns:
+        The result in place of its base by the weight. One that is a picture of its own lies `over` the base, which shows around and through it.
+    """
+    return mixback(over=over).map(lambda group: group.node({MIX_BASE.key: base, MIX_RESULT.key: result, MODE.key: mode, MIX_WEIGHT.key: weight}, COLOR_INPUT.key).keyed(f"{key}_mixback"))
 
 
 @functools.cache
-def mixback() -> Outcome[NodeGroup]:
-    """Returns the shared HDR blend group mixing straight colors per formula over base by coverage."""
-    base, result = group_input(MIX_BASE), group_input(MIX_RESULT)
+def mixback(*, over: bool) -> Outcome[NodeGroup]:
+    """Returns the shared group that blends straight colors by a formula where a result and its base both cover, without clamping light."""
+    base, result, weight = map(group_input, (MIX_BASE, MIX_RESULT, MIX_WEIGHT))
     background, foreground = straight(base), straight(result)
     pure = menu_switch(
         group_input(MODE),
         {item: mix(1.0, background, foreground, blend=formula.identifier, socket_type=bpy.types.NodeSocketColor) for formula, item in zip(FORMULAS.enum_items, MODE.items, strict=True)},
     )
-    covered = mix(base["Alpha"], result, set_alpha(set_alpha(pure, 1.0), result["Alpha"], mask=True))
-    mixed_result = switch(pure.at(MIX), covered, result)
+    shared = base["Alpha"] if over else math("DIVIDE", base["Alpha"], result["Alpha"], clamp=True)
+    blended = switch(pure.at(MIX), mix(shared, result, set_alpha(set_alpha(pure, 1.0), result["Alpha"], mask=True)), result)
+    key, name, shown = ("mixback_over", "Lay Over", laid_over(base, blended, weight)) if over else ("mixback", "Mix Back", mix(weight, base, blended))
     interface = Interface(inputs=(MIX_BASE, MIX_RESULT, MODE, MIX_WEIGHT), outputs=(COLOR_INPUT,))
-    return NodeGroup.of("mixback", interface, {COLOR_INPUT.key: mix(group_input(MIX_WEIGHT), base, mixed_result)}, bpy.types.CompositorNodeTree, name="Mix Back")
+    return NodeGroup.of(key, interface, {COLOR_INPUT.key: shown}, bpy.types.CompositorNodeTree, name=name)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

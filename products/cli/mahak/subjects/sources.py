@@ -1,29 +1,30 @@
-"""What a word can name: a source by its origin and what it shows, pictures it holds or surfaces still to draw, and the subject a study makes of it."""
+"""What a word can name: a thing by its origin and what shows it, and the lookup that leads from a word to a place."""
 
-from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 import copy
+from difflib import get_close_matches
+from functools import cache
 from itertools import chain
 from pathlib import Path
-from typing import Annotated, Protocol, TYPE_CHECKING
+from typing import Annotated, Protocol, Self, TYPE_CHECKING
 
-from expression import Ok
+from expression import Error, Ok
 import msgspec
 
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.views.frames import Frame, spanned
-from rasm.mahak.views.shots import Scale
+from rasm.mahak.views.frames import Factor, Frame, spanned
 from rasm.rasters.files.clips import Clip
-from rasm.records.faults import Outcome
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Name, NonNegative
+from rasm.records.files import nearest_folder
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
 from rasm.records.structs import FieldEnum
 
 if TYPE_CHECKING:
     from rasm.mahak.rendering.drawings import Drawing
-    from rasm.mahak.subjects.surfaces import Design
+    from rasm.mahak.subjects.designs import Design
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -31,14 +32,14 @@ if TYPE_CHECKING:
 
 
 class Route(FieldEnum):
-    """How a thing reached its pictures, each way open to different losses, with what of its origin the ledger needs stated. Its file is all the revision a render or a downloaded map set has, and Mahak renders the maps."""
+    """How a thing reached its pictures, each way open to different losses, with what of its origin the ledger needs stated. Its file is all the revision a render or a downloaded map set has, and Mahak itself renders maps and what a processor forms."""
 
     PICTURE = "picture", ()
     PHOTOGRAPH = "photograph", ("producer", "output_transform")
     SCAN = "scan", ("producer", "output_transform")
     MAPS = "maps", ("producer",)
     RENDER = "render", ("renderer", "output_transform")
-    CPU = "cpu", ("producer", "revision", "renderer", "output_transform")
+    CPU = "cpu", ("producer", "revision")
     GPU = "gpu", ("producer", "revision", "renderer", "output_transform")
     EXCHANGE = "exchange", ("producer", "revision", "renderer", "output_transform")
 
@@ -66,24 +67,18 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
     def lacking(self) -> tuple[str, ...]:
         """What the ledger still needs to identify the source, before all else what it is."""
         unsaid = " and ".join(f"`{name}`" for name in self.route.needs if not getattr(self, name).strip())
-        return (
-            ("origin, as `#photograph`, `#scan` or `#render` behind its name says it",)
-            if self.route is Route.PICTURE
-            else (f"{unsaid}, as the `provenance` of a captures.json does",)
-            if unsaid
-            else ()
-        )
+        texts = (self.route is Route.PICTURE, "origin, as `#photograph`, `#scan` or `#render` behind its name says it"), (unsaid, f"{unsaid}, as the `provenance` of a captures.json does")
+        return tuple(text for lacks, text in texts if lacks)
 
-    def filled(self, *found: "Provenance") -> "Provenance":
-        """Fills what it leaves out from what the files themselves say, as far as every one of them says it."""
-        routes, first = {origin.route for origin in found}, next(iter(found), Provenance())
-        told = {name: tuple(getattr(origin, name) for origin in found) for name in ("producer", "renderer", "output_transform") if not getattr(self, name)}
-        settings = {name: text for name, text in first.settings.items() if all(origin.settings.get(name) == text for origin in found)}
-        return copy.replace(
-            self,
-            route=first.route if self.route is Route.PICTURE and len(routes) == 1 else self.route,
-            settings={**settings, **self.settings},
-            **{name: ", ".join(dict.fromkeys(texts)) for name, texts in told.items() if all(texts)},
+    @classmethod
+    def agreed(cls, *found: Self) -> Self:
+        """What some pictures say of their origin together: the route and the settings all of them share, and each name where all have one."""
+        routes, first = {origin.route for origin in found}, found[0]
+        texts = {name: dict.fromkeys(getattr(origin, name) for origin in found) for name in cls.__struct_fields__ if name not in {"route", "settings"}}
+        return cls(
+            route=first.route if len(routes) == 1 else Route.PICTURE,
+            settings={name: text for name, text in first.settings.items() if all(origin.settings.get(name) == text for origin in found)},
+            **{name: ", ".join(held) for name, held in texts.items() if all(held)},
         )
 
 
@@ -105,14 +100,10 @@ class Anchor(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forb
 
 
 class Source(Protocol):
-    """One kind of thing a word can name. A module with such a class, and a function that recognizes it by its files, adds a kind once the catalog lists that function."""
+    """One kind of thing a word can name. A module with such a class, and a function that recognizes it in a place, adds a kind once the catalog lists that function."""
 
     def described(self, medium: Medium | None, /) -> str:
         """Says in a few words what was read, graded as a medium."""
-
-    @property
-    def lacking(self) -> tuple[str, ...]:
-        """What the ledger still needs of its origin."""
 
     def shown(self, subject: str, form: "Outcome[Callable[[Design, str], Outcome[Drawing]]]", /) -> "Outcome[Evidence | Mapping[str, Drawing]]":
         """Gives the pictures it holds, or a surface to draw for each piece of the thing by the name of its specimen, a design formed by the native library where there is one."""
@@ -133,31 +124,27 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
         """The file behind each source."""
         return {frame.source: str(path) for frame, path in self.frames}
 
-    @property
-    def lacking(self) -> tuple[str, ...]:
-        """What the ledger still needs of its origin."""
-        return self.provenance.lacking
-
     def shown(self, _subject: str, _form: object, /) -> "Outcome[Evidence]":
         """Gives the pictures as they are."""
         return Ok(self)
 
     def described(self, medium: Medium | None, /) -> str:
         """The files, the meters they span with how far a width nobody states can be trusted, and the views they show."""
-        settings, files = self.provenance.settings, tuple(reversed({path: frame for frame, path in reversed(self.frames)}.items()))
-        first, held = files[0][0], tuple(frame for _, frame in files)
-        unknown = " ".join(("of unknown width", *(f"({settings[name]} if a scanner wrote it)" for name in ("resolution",) if name in settings)))
-        known = {Scale.STATED: "", Scale.ESTIMATED: "estimated from the focus distance", Scale.ASSUMED: "assumed"}
+        files, settings = grouped((path, frame) for frame, path in self.frames), self.provenance.settings
+        (first, *rest), held = files, tuple(shown for shown, *_ in files.values())
         filmed = first.suffix.lower() in Clip.suffixes
-        kind = "clip" if self.provenance.route is Route.PICTURE and filmed else self.provenance.route
-        grounds = Counter(filter(None, (known[frame.scale] if frame.width is not None else unknown if medium is None or medium.scaled else "" for frame in held)))
-        return ", ".join((
-            f"clip of {len(files)} pictures from {first.name}" if held[0].index is not None and not filmed else f"{kind} {first.name}{f' and {len(files) - 1} more' if len(files) > 1 else ''}",
-            *filter(None, (spanned(held),)),
-            *(ground if count == len(files) else f"{count} {ground}" for ground, count in grounds.items()),
+        kind = "clip" if filmed and self.provenance.route is Route.PICTURE else self.provenance.route
+        unknown = " ".join(("of unknown width", *(f"({settings[name]} if a scanner wrote it)" for name in ("resolution",) if name in settings)))
+        unscaled = sum(Factor.WIDTH in frame.unknown for frame in held if medium is None or medium.scaled)
+        grounds = (unknown, unscaled), ("estimated from the focus distance", sum(Factor.WIDTH in frame.estimated for frame in held))
+        parts = (
+            f"clip of {len(files)} pictures from {first.name}" if held[0].moving and not filmed else f"{kind} {first.name}{f' and {len(rest)} more' if rest else ''}",
+            spanned(held),
+            *(ground if count == len(held) else f"{count} {ground}" for ground, count in grounds if count),
             *(f"showing {', '.join(views)}" for views in (dict.fromkeys("/".join(frame.names) for frame in held if frame.view is not None),) if views),
-            *filter(None, (settings.get("exposures"),)),
-        ))
+            settings.get("exposures"),
+        )
+        return ", ".join(filter(None, parts))
 
     @classmethod
     def joined(cls, parts: "tuple[Evidence, ...]", /) -> "Evidence":
@@ -197,6 +184,35 @@ class Subject(msgspec.Struct, frozen=True, kw_only=True):
     missing: str = ""
 
 
+class Place(msgspec.Struct, frozen=True, kw_only=True):
+    """Where a word leads: a file, or a folder with the `files` in it, and what a person says behind the `#`. `word` leads there again from any folder."""
+
+    path: Path
+    word: str
+    files: tuple[Path, ...] = ()
+    said: str = ""
+
+    @classmethod
+    def of(cls, path: Path, said: str = "", /) -> Self:
+        """Looks into a path, past the files a system hides."""
+        files = sorted(file for file in path.iterdir() if not file.name.startswith(".")) if path.is_dir() else (path,)
+        return cls(path=path, word="#".join(filter(None, (spelled(path), said))), files=tuple(files), said=said)
+
+    @property
+    def name(self) -> str:
+        """What it is called with the folder that holds it."""
+        return f"{self.path.parent.name}/{self.path.name}"
+
+    @property
+    def folder(self) -> Path:
+        """The folder it is, or the one its file lies in."""
+        return self.path if self.path.is_dir() else self.path.parent
+
+    def subject(self, source: Source, /, *, medium: Medium | None, reference: str = "", thickness: float | None = None) -> Subject:
+        """The thing found there, as its source alone tells it."""
+        return Subject(name=self.name, word=self.word, source=source, medium=medium, reference=reference, folder=self.folder, thickness=thickness)
+
+
 class Lookup(msgspec.Struct, frozen=True, kw_only=True):
     """Where words are looked up, with what a caller states of pictures and map sets that say nothing themselves.
 
@@ -214,3 +230,42 @@ class Lookup(msgspec.Struct, frozen=True, kw_only=True):
     medium: Medium | None = None
     width: float | None = None
     rate: float | None = None
+
+    def found(self, name: str, /) -> Outcome[Path]:
+        """Finds a file or folder by its path from the folder or below a root of the library, or by the title of its folder there, `title/picture.tif`.
+
+        Returns:
+            Its path, or a fault with the names close to one that leads nowhere.
+        """
+        path = Path(name).expanduser()
+
+        def places() -> Iterator[Iterator[Path]]:
+            yield iter((self.folder / path,))
+            yield (root / path for root in self.library)
+            yield (folder.joinpath(*path.parts[1:]) for folder in _titles(self.library).get(path.parts[0], ()))
+
+        match next(filter(None, (tuple(filter(Path.exists, held)) for held in places())), ()):
+            case (only,):
+                return Ok(only.resolve())
+            case ():
+                sought = (self.folder / path).resolve()
+                near = nearest_folder(sought.parent)
+                close = get_close_matches(sought.relative_to(near).parts[0], dict.fromkeys(chain((entry.name for entry in near.iterdir()), _titles(self.library))))
+                return Error(Fault.of(Reason.ABSENT, near, f"Close: {', '.join(close)}" if close else None, member=name))
+            case several:
+                return Error(Fault.of(Reason.INVALID, name, several))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@cache
+def _titles(library: tuple[Path, ...], /) -> Mapping[str, tuple[Path, ...]]:
+    """Folders of a reference library by title, up to three levels below its roots."""
+    return grouped((folder.name, folder) for folder in dict.fromkeys(folder for root in library for level in ("*/", "*/*/", "*/*/*/") for folder in root.glob(level)))
+
+
+def spelled(path: Path, /) -> str:
+    """Spells a path from the home folder where it lies below it, so another machine finds it too."""
+    home = Path.home().resolve()
+    return f"~/{path.relative_to(home)}" if path.is_relative_to(home) else str(path)

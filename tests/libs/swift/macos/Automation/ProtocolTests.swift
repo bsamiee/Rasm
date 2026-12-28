@@ -42,6 +42,8 @@ private func replyToDecodedRequest(_ method: String, _ request: AutomationReques
         default: Issue.record("Expected the named window alone")
         }
         expectNoDifference(selection.attributes, [.children])
+        expectNoDifference(selection.details, [.actions])
+        expectNoDifference(selection.checkingSettable, [.value])
         expectNoDifference(selection.offset, 4)
         expectNoDifference(selection.limit, 6)
         expectNoDifference(selection.maxArrayCount, 2)
@@ -53,7 +55,8 @@ private func replyToDecodedRequest(_ method: String, _ request: AutomationReques
         expectNoDifference(inspection.relationships, ["AXChildren"])
         expectNoDifference(inspection.maxArrayCount, 3)
         expectNoDifference(inspection.arrayOffsets, ["AXChildren": 2])
-        expectNoDifference(inspection.details, [.actionDescriptions, .parameterizedAttributes])
+        expectNoDifference(inspection.details, [.attributeNames, .actionDescriptions, .parameterizedAttributes])
+        expectNoDifference(inspection.checkingSettable, ["AXValue"])
         expectNoDifference(inspection.xml, .unprotected)
         return try .value(pagedInspection())
     case ("launch", .launch(let url, let documents, let arguments, let environment, new: true, let parameters, instance: nil, activate: false?, within: let within?)):
@@ -133,7 +136,8 @@ private func pagedInspection() throws -> InterfaceQuery.Results {
                 Result<[InterfaceQuery.Inspection.Result.Node.Action], AutomationError>.success([
                     .init(identifier: "AXPress", description: EncodedResult(Result<String?, Never>.success(nil))),
                     .init(identifier: "AXShowMenu", description: EncodedResult(Result<String?, AutomationError>.failure(.unanswered)))
-                ])), parameterizedAttributes: EncodedResult(Result<[String], AutomationError>.failure(.refused)), limits: [.array], error: nil),
+                ])), parameterizedAttributes: EncodedResult(Result<[String], AutomationError>.failure(.refused)), limits: [.array], error: nil,
+            attributeNames: EncodedResult(Result<[String], Never>.success(["AXChildren", "AXValue"])), writability: ["AXValue": EncodedResult(Result<Bool, Never>.success(false))]),
         .init(
             reference: child, depth: 1, source: .recovered, frame: nil, attributes: [.init(name: "AXValue", observation: .malformed)], edges: [], actions: nil, parameterizedAttributes: nil,
             limits: [], error: nil)

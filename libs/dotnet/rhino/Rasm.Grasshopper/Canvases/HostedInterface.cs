@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Eto.Drawing;
 using Eto.Forms;
@@ -38,6 +39,9 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
     private readonly FontCollection _fonts = CanvasAppearance.Typography();
     private RectangleF _box;
     private Option<PointerButton> _pressed;
+    [Description("Keys held down, apart from those under Command, as a Mac tells of no release there")]
+    private HashSet<Keys> _struck;
+    private Option<EtoTextInput> _text;
     private Canvas? _canvas;
     private Context? _drawing;
     private ObjectSolutionState? _openedAt;
@@ -58,12 +62,21 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
     private IO<Unit> Watch(Canvas canvas, CanvasHost host) {
         return from watched in Scopes.Acquired(EtoAppearance.Watch(canvas, IO.lift(() => ShadeState.Of(owner, canvas)).Bind(Restyled)))
                from themed in CanvasAppearance.Watch(canvas, owner).Within(Restyled)
-               from focus in HostEvent.Of(handler => LostFocus += handler, handler => LostFocus -= handler).Within(_ => IO.lift(Cleared))
+               from gained in HostEvent.Of(handler => GotFocus += handler, handler => GotFocus -= handler).Within(_ => IO.lift(Typing))
+               from resumed in when(HasFocus, IO.lift(Typing)).As()
+               from lost in HostEvent.Of(handler => LostFocus += handler, handler => LostFocus -= handler).Within(_ => IO.lift(Cleared))
                from swapped in CanvasOperations.DocumentChanged(canvas).Within(_ => IO.lift(() =>
                    ReferenceEquals(canvas, _canvas) && canvas.Document != owner.Document ? Close() : unit), Delivery.Posted)
                select unit;
 
         IO<Unit> Restyled(ShadeState state) => Styled(canvas, state).Bind(appearance => host.Send(appearance)).Map(static _ => unit);
+
+        void Typing() {
+            Ended();
+            _text = new EtoTextInput(canvas, () => Shown.Entering, Sent, (pane, area) => Shown.Find(pane).Map(shown => canvas.Map(
+                new RectangleF(_box.Left + shown.Frame.Left + area.Left, _box.Top + shown.Frame.Top + area.Top, area.Width, area.Height), CoordinateSystem.Content, CoordinateSystem.Control)));
+            _ = _text.Iter(static text => ignore(text.Follow()));
+        }
     }
 
     public void Dispose() {
@@ -101,7 +114,11 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
             scope => (
                 from state in IO.lift(source)
                 from appearance in Styled(canvas, ShadeState.Of(owner, canvas))
-                from host in Scopes.Acquired(IO.lift(() => new CanvasHost(appearance, clock) { Invalidated = Redraw, Requested = Requested }))
+                from host in Scopes.Acquired(IO.lift(() => new CanvasHost(appearance, clock) {
+                    Invalidated = Redraw,
+                    Presented = _ => ignore(_text.Iter(static text => ignore(text.Follow()))),
+                    Requested = Requested,
+                }))
                 from sized in host.Send(stage)
                 let start = declaration.Start.IfNone(() => new Key.Named(owner.Nomen.Name))
                 from session in Scopes.Acquired(declaration.Open(host, state, clock, StateSource.Held(new SessionLayout(start))))
@@ -112,7 +129,15 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
         return unit;
     }
 
+    private void Ended() {
+        Option<EtoTextInput> text = _text;
+        _text = None;
+        _ = text.Iter(static held => held.Dispose());
+    }
+
     private void Cleared() {
+        Ended();
+        _struck = [];
         _ = _pressed.Iter(button => Sent(new InputEvent.Pointer(EditPhase.Cancel, SKPoint.Empty, button, 0)));
         _ = Shown.KeyboardOwner.Iter(_ => Sent(new InputEvent.Unfocused()));
         _pressed = None;
@@ -200,8 +225,7 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
 
     private bool Sent(InputEvent input) => Attached && _opened is { } live && Session.Run(live.Host.Send(input)).IfFail(alternative: false);
 
-    private Response Keyboard(InputEvent input)
-        => (Shown.KeyboardOwner.IsSome || _opened is { Host.Dragging: true }) && Sent(input) ? Response.Handled : Response.Ignored;
+    private bool Owns => Shown.KeyboardOwner.IsSome || _opened is { Host.Dragging: true };
 
     private Response Pressed(ResponseMouseArgs args, int clicks) {
         if (_pressed.IsSome) return Response.Handled;
@@ -244,13 +268,19 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
         => Sent(new InputEvent.Rotate(e.IsNewGesture ? EditPhase.Begin : EditPhase.Step, Local(e.ContentLocation), float.DegreesToRadians(e.Rotation)))
             ? Response.Handled : Response.Ignored;
 
-    public override Response TextInput(TextInputEventArgs e)
-        => Keyboard(new InputEvent.Inserted(e.Text) {
-            Field = Shown.Entering.Map(static session => session.Field),
-            Revision = Shown.Entering.Map(static session => session.Revision),
-        });
+    public override Response TextInput(TextInputEventArgs e) => Owns && _text.Exists(text => text.Insert(e.Text)) ? Response.Handled : Response.Ignored;
 
-    public override Response KeyDown(KeyEventArgs e) => e.Stroke.Map(held => Keyboard(new InputEvent.Pressed(held.Key) { Modifiers = held.Modifiers })).IfNone(Response.Ignored);
+    public override Response KeyDown(KeyEventArgs e) {
+        bool keyed = Shown.KeyboardOwner.IsSome;
+        bool taken = e.Stroke.Exists(held => (Owns || (HasFocus && held.Key is ConsoleKey.Tab))
+            && Sent(new InputEvent.Pressed(held.Key) { Modifiers = held.Modifiers, Repeated = _struck.Contains(e.Key) }));
+        _struck = taken && !e.Application ? _struck.TryAdd(e.Key) : _struck;
+        return !taken ? Response.Ignored : keyed && Shown.KeyboardOwner.IsNone ? Response.Release : Response.Handled;
+    }
 
-    public override Response KeyUp(KeyEventArgs e) => e.Stroke.Map(held => Keyboard(new InputEvent.Released(held.Key) { Modifiers = held.Modifiers })).IfNone(Response.Ignored);
+    public override Response KeyUp(KeyEventArgs e) {
+        bool struck = _struck.Contains(e.Key);
+        _struck = _struck.Remove(e.Key);
+        return struck && e.Stroke.Exists(held => Sent(new InputEvent.Released(held.Key) { Modifiers = held.Modifiers })) ? Response.Handled : Response.Ignored;
+    }
 }

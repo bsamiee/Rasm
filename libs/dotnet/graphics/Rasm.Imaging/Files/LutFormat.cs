@@ -166,7 +166,7 @@ public sealed partial class LutFormat {
             fields.Iter(field => BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(field.Offset), field.Value));
             MemoryMarshal.Cast<float, Vector3>(lattice.Data).Into(MemoryMarshal.Cast<byte, uint>(file.AsSpan(DdsHeader)), default(SharedExponent));
             return file;
-        }).Bind(bytes => ImageFile.Sent(stream, bytes))), writesShapedLattice: false);
+        }).Bind(bytes => PictureFile.Sent(stream, bytes))), writesShapedLattice: false);
 
     private const string Dds = "dds";
     private const int DdsHeader = 148;
@@ -570,7 +570,7 @@ public sealed partial class LutFormat {
                         .CopyTo(MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(tile * edge / texels.Width).Slice(tile * edge % texels.Width, edge))
                             .AsSpan2D(edge, 4)[.., ..3]));
                 }))
-                    .Bind(frame => new ImageFile.Png(frame, OutputDepth.UInt16, Alpha: false)
+                    .Bind(frame => new PictureFile.Raster(frame, ImageFormat.Png, OutputDepth.UInt16) { Alpha = false }
                         .Write(metadata with { Fields = metadata.Fields.AddOrUpdate("Title", name) }, stream))), writesShapedLattice: false);
 
     private static Fin<ColorTransform> ParseDds(ReadOnlyMemory<byte> bytes) {

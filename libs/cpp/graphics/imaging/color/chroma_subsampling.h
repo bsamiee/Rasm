@@ -3,6 +3,10 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) Color_planes_limit : uint32_t { color_planes_limit_ratio = 4U } Color_planes_limit;
@@ -20,17 +24,13 @@ typedef struct Color_planes {
         "Place of a color sample among the pixels it stands for, 0 on the first, 1 on the last, across and down. MPEG-2 and H.264 place it at 0 across and one half down");
 
 #ifdef __METAL_VERSION__
-    auto joined(const float luma, const float2 chroma) const -> float3 {
-        const float y = (luma - black) / (white - black);
-        const float2 difference = (chroma - neutral) / reach;
-        const float r = y + difference.y * (1.0F - red);
-        const float b = y + difference.x * (1.0F - blue);
-        return float3(r, (y - red * r - blue * b) / (1.0F - red - blue), b);
-    }
+    auto reaches() const -> float2 { return reach / (1.0F - float2(blue, red)); }
+
+    auto joined(const float luma, const float2 chroma) const -> float3 { return component_code(float3((luma - black) / (white - black), (chroma - neutral) / reaches()), float2(red, blue)); }
 
     auto split(const float3 code) const -> float3 {
-        const float y = metal::dot(code, float3(red, 1.0F - red - blue, blue));
-        return float3(metal::mix(black, white, y), neutral + reach * (code.br - y) / (1.0F - float2(blue, red)));
+        const float3 signal = component_signal(code, float2(red, blue));
+        return float3(metal::mix(black, white, signal.x), neutral + reaches() * signal.yz);
     }
 #endif
 } Color_planes;

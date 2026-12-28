@@ -43,7 +43,7 @@ typedef struct SUBJECT(pattern) material_stitch_lines {
 
     auto widest() const -> float { return drawn() ? 2.0F * path.width * path.tree().widest() : 0.0F; }
 
-    auto covering(const Surface_location at) const -> Dual<2> { return figure.field != 0U ? shape_coverage(figure(at)) : Dual<2>(1.0F); }
+    auto covering(const Surface_location at) const -> Dual<2> { return figure.field != 0U ? shape_coverage(figure.edge(at)) : Dual<2>(1.0F); }
 
     auto holds(struct Stitch_station own, float width, float2 point) const -> bool;
     auto spacings(float step, float cycle = 1.0F) const -> metal::array<Pattern_steps, 3>;
@@ -310,7 +310,7 @@ struct Sewn_pieces {
     }
 
     auto rise() const -> Dual<2> {
-        const auto stood = [](const thread Sewn_piece& piece) { return piece.cover.value > 0.0F ? piece.rise : Dual<2>(); };
+        const auto stood = [](const Sewn_piece& piece) { return piece.cover.value > 0.0F ? piece.rise : Dual<2>(); };
         return mix(lower.cover * stood(lower), stood(upper), upper.cover);
     }
 };

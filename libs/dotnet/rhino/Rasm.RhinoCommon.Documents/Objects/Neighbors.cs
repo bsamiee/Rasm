@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
@@ -80,15 +81,11 @@ public sealed record Neighbors([property: Range(0d, double.MaxValue)] double Rea
 public sealed record PlacedMesh(BoundedObject Body, Mesh Mesh, Seq<Option<ComponentIndex>> Faces) {
     private sealed record Part(Mesh Mesh, Func<int, Option<ComponentIndex>> Name);
 
-    public IO<Mesh> InWorld {
-        get {
-            Transform placement = Body.Object.Placement;
-            return Scopes.Transfer(Mesh.DuplicateMesh, placed =>
-                from moved in unless(placement.IsIdentity, Calls.Accepted(() => placed.Transform(placement))).As()
-                from turned in when(placement.Determinant < 0d, Turned(placed)).As()
-                select placed);
-        }
-    }
+    public IO<Mesh> InWorld => Scopes.Transfer(Mesh.DuplicateMesh, placed => Moved(placed, Body.Object.Placement).Map(_ => placed));
+
+    [Description("Moves a mesh. Where the motion mirrors it, as a mirrored block does, its front stays its front")]
+    public static IO<Unit> Moved(Mesh mesh, Transform motion)
+        => unless(motion.IsIdentity, Calls.Accepted(() => mesh.Transform(motion)) >> when(motion.Determinant < 0d, Turned(mesh)).As()).As();
 
     public static IO<Seq<PlacedMesh>> Of(Conditions conditions, Seq<BoundedObject> bodies)
         => toSeq(bodies.Map(static body => body.Object.Object).DistinctBy(static item => item.RuntimeSerialNumber))

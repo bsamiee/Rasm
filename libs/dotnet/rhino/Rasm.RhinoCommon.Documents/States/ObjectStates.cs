@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -88,33 +89,27 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
         Marks = HostEvent.Empty<uint>(),
         RecordsRename = true,
         Accepts = static name => !name.Contains("::", StringComparison.Ordinal),
-        Hold = static (doc, _) => Selection.Read(doc).Map(held => new DocumentHold(held.Select(doc, SelectionChange.Replaced))),
+        Hold = static (doc, _) => SelectionSet.Read(doc).Map(held => new DocumentHold(held.Select(doc, SelectionChange.Replace))),
     };
 
     [Description("Saves these members, or what is selected when none are named")]
-    public Option<Selection> Members { get; init; }
+    public Option<SelectionSet> Members { get; init; }
 
     [Description("Replaces, adds to or takes from the stored members on a save, and from the current selection on a restore")]
-    public SelectionChange Change { get; init; } = SelectionChange.Replaced;
+    public SelectionChange Change { get; init; } = SelectionChange.Replace;
 
     // --- [STATES]
 
     protected override IO<Unit> SaveCore(RhinoDoc doc)
-        => Wanted(doc).Bind(members => EditTransaction.Held(Kept(doc), (Change.Clears, Change.Selects) switch {
-            (true, _) => members.Referenced(doc, rows => Calls.Accepted(() => doc.NamedSelections.Save(Name, rows))),
-            (false, true) => members.Referenced(doc, rows => Calls.Accepted(() => doc.NamedSelections.Append(Name, rows))),
-            (false, false) => Stored(doc).Bind(stored => {
-                HashSet<Guid> owners = toHashSet(members.Objects.Map(static row => row.Id));
-                HashSet<(Guid, ComponentIndex)> parts = toHashSet(members.SubObjects);
-                HashSet<GripReference> grips = toHashSet(members.Grips);
-                return Calls.Accepted(() => doc.NamedSelections.Save(Name, stored.Filter(row =>
-                    !owners.Contains(row.ObjectId) && !parts.Contains((row.ObjectId, row.GeometryComponentIndex))
-                        && !(row.Object() is GripObject grip && (owners.Contains(grip.OwnerId) || GripReference.Of(grip).Exists(grips.Contains))))));
-            }).Bracket(),
-        }));
+        => Wanted(doc).Bind(members => EditTransaction.Held(Kept(doc), Change.Map(
+            replace: members.Referenced(doc, rows => Calls.Accepted(() => doc.NamedSelections.Save(Name, rows))),
+            include: members.Referenced(doc, rows => Calls.Accepted(() => doc.NamedSelections.Append(Name, rows))),
+            exclude: Stored(doc).Bind(stored => Calls.Accepted(() => doc.NamedSelections.Save(Name, Beyond(members, stored)))).Bracket(),
+            toggle: Read(doc).Bind(held => members.Referenced(doc, rows => Stored(doc).Bind(stored =>
+                Calls.Accepted(() => doc.NamedSelections.Save(Name, Beyond(members, stored) + Beyond(held, rows)))))))));
 
     protected override IO<Unit> RestoreCore(RhinoDoc doc)
-        => Change.Clears
+        => Change == SelectionChange.Replace
             ? IO.lift(() => doc.NamedSelections.Select(Name) is 0 ? ignore(doc.Objects.UnselectAll()) : unit)
             : Read(doc).Bind(members => members.Select(doc, Change));
 
@@ -123,30 +118,34 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
     protected override IO<Unit> DeleteCore(RhinoDoc doc) => EditTransaction.Held(Kept(doc), Calls.Accepted(() => doc.NamedSelections.Delete(Name)));
 
     protected internal override IO<bool> Matches(RhinoDoc doc)
-        => !Change.Clears
+        => Change != SelectionChange.Replace
             ? IO.pure(value: false)
             : from wanted in Wanted(doc)
               from held in Read(doc)
-              select toHashSet(held.Objects.Map(static row => row.Id)) == toHashSet(wanted.Objects.Map(static row => row.Id))
-                  && toHashSet(held.SubObjects) == toHashSet(wanted.SubObjects)
-                  && toHashSet(held.Grips) == toHashSet(wanted.Grips);
+              select held.Members == wanted.Members;
 
     // --- [MEMBERS]
 
-    public IO<Selection> Read(RhinoDoc doc)
+    public IO<SelectionSet> Read(RhinoDoc doc)
         => Stored(doc)
-            .Map(static references => references.Fold(Selection.Empty, static (held, row) => row.Object() switch {
-                GripObject grip => held with { Grips = held.Grips + GripReference.Of(grip).ToSeq() },
-                _ when row.GeometryComponentIndex is var part && !part.IsUnset() => held with { SubObjects = held.SubObjects.Add((row.ObjectId, part)) },
+            .Map(static references => references.Fold(SelectionSet.Empty, static (held, row) => row.Object() switch {
+                GripObject grip => held with { Grips = held.Grips + GripReference.Of(grip).Map(static found => (found, ObjectSelection.Persistent)).ToSeq() },
+                _ when row.GeometryComponentIndex is var part && !part.IsUnset() => held with { SubObjects = held.SubObjects.Add((row.ObjectId, part, ObjectSelection.Persistent)) },
                 _ => held with { Objects = held.Objects.Add((row.ObjectId, ObjectSelection.Persistent)) },
             }))
             .Bracket().OnMainThread;
 
     public override IO<Seq<Guid>> ObjectIds(RhinoDoc doc)
         => Read(doc).Map(static held => (held.Objects.Map(static row => row.Id) + held.SubObjects.Map(static row => row.ObjectId)
-            + held.Grips.Map(static row => row.OwnerId)).Distinct().Strict());
+            + held.Grips.Map(static row => row.Grip.OwnerId)).Distinct().Strict());
 
-    private IO<Selection> Wanted(RhinoDoc doc) => Members.Match(Some: IO.pure, None: () => Selection.Read(doc));
+    private static Seq<ObjRef> Beyond(SelectionSet named, Seq<ObjRef> rows) {
+        (HashSet<Guid> owners, HashSet<(Guid, ComponentIndex)> parts, HashSet<GripReference> grips) = named.Members;
+        return rows.Filter(row => !owners.Contains(row.ObjectId) && !parts.Contains((row.ObjectId, row.GeometryComponentIndex))
+            && !(row.Object() is GripObject grip && (owners.Contains(grip.OwnerId) || GripReference.Of(grip).Exists(grips.Contains)))).Strict();
+    }
+
+    private IO<SelectionSet> Wanted(RhinoDoc doc) => Members.Match(Some: IO.pure, None: () => SelectionSet.Read(doc));
 
     private static Seq<string> Names(RhinoDoc doc) => Conversions.Rows(doc.NamedSelections.Names);
 

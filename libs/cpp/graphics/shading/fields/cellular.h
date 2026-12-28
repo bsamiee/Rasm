@@ -1005,11 +1005,13 @@ static inline auto integrate_cells(const Cellular<Euclidean_norm, Place<3, 2, tr
     return metal::length(cells.other.from) < radius + diameter.value ? filtered() : finish(center, Dual<2>(1.0F));
 }
 
-MEANING("Cells with walls that have a body. Each further set stands in the walls of the one before, its cells smaller by the ratio") template <uint Ranked, typename At>
+MEANING("Cells with walls that have a body, which close where they cover all. Each further set stands in the walls of the one before, its cells smaller by the ratio") template <uint Ranked,
+    typename At>
 static inline auto walled(const Cells<Euclidean_norm, Ranked> cells, const Cell_walls walls, const At at, const uint sets = 0U, const float ratio = 0.5F) -> Walled_cell<At::variables> {
     constexpr uint most = 3U;
     constexpr int N = At::variables;
     const float share = walls.share(cells.weight);
+    const float closed = metal::smoothstep(0.95F, 1.0F, share);
     const auto standing = [&](const uint index, const Walled_cell<N> held) -> Walled_cell<N> {
         const float size = index > 0U ? metal::powr(ratio, float(index)) : 1.0F;
         const auto place = at.scaled(1.0F / size).branched(index);
@@ -1024,7 +1026,7 @@ static inline auto walled(const Cells<Euclidean_norm, Ranked> cells, const Cell_
             return face.mapped(metal::saturate(inside), inside > 0.0F && inside < 1.0F ? -1.0F / across : 0.0F);
         };
         const Dual<N> shown = place.resolved(found.border_spectrum(middle, 0.5F * mean * mean), [&]() __attribute__((always_inline)) { return face; }) * size;
-        const Dual<N> covered = place.resolved(found.border_spectrum(share, share * (1.0F - share)), beneath);
+        const Dual<N> covered = place.resolved(found.border_spectrum(share, share * (1.0F - share)), beneath) * (1.0F - closed) + closed;
         const Dual<N> draw = place.resolved({0.5F, 1.0F / 12.0F, level_samples.x, level_samples.y}, [&]() __attribute__((always_inline)) { return Dual<N>(unit_draws(pcg(found.first.words)).y); });
         const auto nested = [&] {
             const Dual<N> seen = place.resolved(found.border_spectrum(0.0F, 0.0F), []() __attribute__((always_inline)) { return Dual<N>(1.0F); });

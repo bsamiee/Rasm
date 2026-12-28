@@ -8,12 +8,11 @@ from typing import Annotated
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
-from expression.extra.result import catch
 
 from rasm.addons.operators.operator import Call
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.datablocks.collections import change_members
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import IdName
@@ -51,15 +50,6 @@ def shown(source: bpy.types.Scene, replaced: Iterable[bpy.types.Scene]) -> None:
     seq.iter(switched)(window for manager in bpy.data.window_managers for window in manager.windows if window.scene in held)
 
 
-def removed(owner: bpy.types.Scene | tuple[bpy.types.Scene, bpy.types.ViewLayer]) -> Outcome[None]:
-    """Removes a member scene, or a view layer from its scene."""
-    match owner:
-        case bpy.types.Scene() as scene:
-            return catch(bpy.data.scenes.remove, exception=RuntimeError)(scene).map_error(partial(Fault.of, BlenderReason.REFUSED, scene))
-        case (scene, layer):
-            return catch(scene.view_layers.remove, exception=RuntimeError)(layer).map_error(partial(Fault.of, BlenderReason.REFUSED, layer))
-
-
 def added(members: Members, source: bpy.types.Scene, name: str, scope: ExitStack | None = None) -> Outcome[bpy.types.Scene]:
     """Copies source as retained member under name, the host suffixing a taken name."""
     return OWNERSHIP.acquire(members.addon.manifest.id, lambda: copy_id(source), fill=lambda scene: write(scene, {"name": name}).map(lambda _: scene), scope=scope, source=source)
@@ -68,7 +58,7 @@ def added(members: Members, source: bpy.types.Scene, name: str, scope: ExitStack
 def dropped(source: bpy.types.Scene, scenes: tuple[bpy.types.Scene, ...]) -> Outcome[OperatorResult]:
     """Shows source in place of copied members, then removes them, noting each removal."""
     shown(source, scenes)
-    edits = tuple(removed(scene).map(lambda _: name) for scene in scenes for name in (scene.name,))
+    edits = tuple(bpy_call(name, bpy.data.scenes.remove, scene).map(lambda _: name) for scene in scenes for name in (scene.name,))
     return Finished.of(edits, reports=tuple(("INFO", f"Removed {name}") for edit in edits for name in edit.to_option().to_list()))
 
 
@@ -106,7 +96,7 @@ def render_set_remove(members: Members, call: Call) -> Outcome[OperatorResult]:
 
     def remove_active(source: bpy.types.Scene) -> Outcome[OperatorResult]:
         match call.context.scene:
-            case bpy.types.Scene() as scene if scene in {copy for copy, _ in OWNERSHIP.blocks(members.addon.manifest.id, source=source)}:
+            case bpy.types.Scene() as scene if any(scene == copy for copy, _ in OWNERSHIP.blocks(members.addon.manifest.id, source=source)):
                 return dropped(source, (scene,))
             case _:
                 return Error(Fault.of(Reason.ABSENT, call.context.scene, member=OWNERSHIP.key))
@@ -180,7 +170,7 @@ def render_set_share_contents(members: Members, call: Call) -> Outcome[OperatorR
             )
         )
 
-    return combined(context_member(call.context, bpy.types.Scene), MemberScope(members=members, owner_type=bpy.types.Scene, unlocked=True).owners(call.context)).bind(shared)
+    return combined(context_member(call.context, bpy.types.Scene), MemberScope(members, bpy.types.Scene).owners(call.context)).bind(shared)
 
 
 # --- [CONVERSION]
@@ -190,36 +180,23 @@ def render_set_convert(members: Members, call: Call[Converting]) -> Outcome[Oper
     """Transfers membership between scenes and view layers."""
     form, context = Form[call.properties.form], call.context
 
-    def switch(manager: bpy.types.WindowManager) -> Outcome[OperatorResult]:
-        current = members.sets.struct(manager)
+    def switched(manager: bpy.types.WindowManager, scenes: tuple[bpy.types.Scene, ...]) -> Outcome[OperatorResult]:
+        current, (source, *copies) = members.sets.struct(manager), scenes
         if Form[current.form] is form:
             return Ok(Cancelled(reason=f"Render sets use {call.properties.form.lower()}"))
         with ExitStack() as rollback:
+            made = (
+                accumulated(transferred_layer(members, rollback, source, scene, layer) for scene in copies for layer in scene.view_layers)
+                if form is Form.LAYERS
+                else accumulated(transferred_scene(members, rollback, source, layer) for layer in rendered_layers(source))
+            )
+            names = commit(made.bind(lambda held: write(current, {"form": form.name}).map(lambda _: held)), rollback)
+        gone = tuple(copies) if form is Form.LAYERS and names.is_ok() else ()
+        shown(source, gone)
+        dropped_scenes = accumulated(bpy_call(source, bpy.data.scenes.remove, scene) for scene in gone)
+        return combined(names, dropped_scenes).map(lambda held, _: Finished(reports=tuple(("INFO", f"Created {name}") for name in held)))
 
-            def committed(names: tuple[str, ...], source: bpy.types.Scene, removed_scenes: tuple[bpy.types.Scene, ...]) -> Outcome[OperatorResult]:
-                changed = write(current, {"form": form.name})
-                if changed.is_error():
-                    return changed.map(lambda _: Finished())
-                rollback.pop_all()
-                shown(source, removed_scenes)
-                return accumulated(map(removed, removed_scenes)).map(lambda _: Finished(reports=tuple(("INFO", f"Created {name}") for name in names)))
-
-            match form:
-                case Form.LAYERS:
-
-                    def layered(scenes: tuple[bpy.types.Scene, ...]) -> Outcome[OperatorResult]:
-                        source, *copies = scenes
-                        return accumulated(transferred_layer(members, rollback, source, scene, layer) for scene in copies for layer in scene.view_layers).bind(
-                            lambda names: committed(names, source, tuple(copies))
-                        )
-
-                    return members.copies(context).bind(layered)
-                case Form.COPIES:
-                    return members.source(context).bind(
-                        lambda source: accumulated(transferred_scene(members, rollback, source, layer) for layer in rendered_layers(source)).bind(lambda names: committed(names, source, ()))
-                    )
-
-    return context_member(context, bpy.types.WindowManager).bind(switch)
+    return combined(context_member(context, bpy.types.WindowManager), members.copies(context)).bind(switched)
 
 
 def transferred_layer(members: Members, rollback: ExitStack, source: bpy.types.Scene, scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /) -> Outcome[str]:
@@ -227,7 +204,7 @@ def transferred_layer(members: Members, rollback: ExitStack, source: bpy.types.S
     name = scene.name if len(scene.view_layers) == 1 else f"{scene.name} {layer.name}"
 
     def filled(target: bpy.types.ViewLayer) -> Outcome[str]:
-        rollback.callback(removed, (source, target))
+        rollback.callback(source.view_layers.remove, target)
         membership = members.scenes.struct(scene)
         return (
             Snapshot
@@ -239,7 +216,7 @@ def transferred_layer(members: Members, rollback: ExitStack, source: bpy.types.S
             .map(lambda _: target.name)
         )
 
-    return catch(source.view_layers.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, source, member=name)).bind(filled)
+    return bpy_call(source, source.view_layers.new, name).bind(filled)
 
 
 def transferred_scene(members: Members, rollback: ExitStack, source: bpy.types.Scene, selected: bpy.types.ViewLayer, /) -> Outcome[str]:
@@ -247,7 +224,7 @@ def transferred_scene(members: Members, rollback: ExitStack, source: bpy.types.S
 
     def retained_copy(scene: bpy.types.Scene) -> Outcome[str]:
         return (
-            accumulated(removed((scene, layer)) for layer in tuple(scene.view_layers) if layer.name != selected.name)
+            accumulated(bpy_call(scene, scene.view_layers.remove, layer) for layer in tuple(scene.view_layers) if layer.name != selected.name)
             .bind(lambda _: write(members.scenes.struct(scene), {"locked": members.layers.struct(selected).locked, "rendered": selected.use}))
             .map(lambda _: scene.name)
         )
@@ -268,7 +245,7 @@ def propagated(members: Members, edited: Owner) -> Outcome[Option[str]]:
             if isinstance(edited, category.root)
         ).map(lambda outcomes: Some("Edit Across Render Sets") if any(applied_edit.written for group in outcomes for applied_edit in group) else NOTHING)
 
-    return MemberScope(members=members, owner_type=bpy.types.Scene if isinstance(edited, bpy.types.Scene) else bpy.types.ViewLayer, unlocked=True).owners(bpy.context).bind(wrote)
+    return MemberScope(members, bpy.types.Scene if isinstance(edited, bpy.types.Scene) else bpy.types.ViewLayer).owners(bpy.context).bind(wrote)
 
 
 def render_set_sync(category: Category, members: Members, call: Call) -> Outcome[OperatorResult]:
@@ -276,22 +253,19 @@ def render_set_sync(category: Category, members: Members, call: Call) -> Outcome
     context, reason = call.context, f"Unlocked render sets match source {category.title} settings"
 
     def wrote(source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[OperatorResult]:
-        return members.transfers(category, source, targets).bind(
-            lambda rows: (
-                members.applied(source, targets).bind(lambda applied: Finished.of(applied, unchanged=reason, reports=(("INFO", f"Synced {len(applied.written)} {category.title} settings"),)))
-                if any(rows)
-                else Ok(Cancelled(reason=reason))
-            )
+        others = members.transfers(category, source, targets).map(lambda rows: tuple(target for target, row in zip(targets, rows, strict=True) if row))
+        return others.bind(partial(members.applied, source)).bind(
+            lambda applied: Finished.of(applied, unchanged=reason, reports=(("INFO", f"Synced {len(applied.written)} {category.title} settings"),))
         )
 
-    return combined(members.captured(category, context), MemberScope(members=members, owner_type=category.root, unlocked=True).owners(context)).bind(wrote)
+    return combined(members.captured(category, context), MemberScope(members, category.root).owners(context)).bind(wrote)
 
 
 def render_set_unsync(members: Members, call: Call) -> Outcome[OperatorResult]:
     """Restores the pre-sync settings of unlocked members, keeping records that fail to restore."""
     return (
         accumulated(
-            MemberScope(members=members, owner_type=root, unlocked=True).owners(call.context).bind(lambda owners: accumulated(map(members.recovery.revert, owners)))
+            MemberScope(members, root).owners(call.context).bind(lambda owners: accumulated(map(members.recovery.revert, owners)))
             for root in dict.fromkeys(category.root for category in members.categories)
         )
         .map(lambda groups: sum(report is not None for group in groups for report in group))
@@ -323,14 +297,7 @@ def render_set_lock(members: Members, call: Call) -> Outcome[OperatorResult]:
             .map(lambda _: Finished(reports=(("INFO", f"{'Unlocked' if unlocking else 'Locked'} {owner.name}"),)))
         )
 
-    def selected(form: Form) -> Outcome[OperatorResult]:
-        match form:
-            case Form.COPIES:
-                return context_member(context, bpy.types.Scene).bind(changed)
-            case Form.LAYERS:
-                return context_member(context, bpy.types.ViewLayer).bind(changed)
-
-    return members.form(context).bind(selected)
+    return members.form(context).bind(lambda form: context_member(context, bpy.types.Scene if form is Form.COPIES else bpy.types.ViewLayer).bind(changed))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -75,6 +75,56 @@ static inline auto sheet_light(const thread metal_surface_properties& surface) -
     return with<&metal_surface_properties::metamerism>(lit_through(surface, light.sheet()), light.reflected.metamerism());
 }
 
+MEANING("A clear body seen through a layer that passes that share of each band, which it then absorbs over its thickness and scatters no more than before") [[gnu::always_inline]] static inline auto
+stained_through(const thread metal_surface_properties& body, const float3 passed) -> metal_surface_properties {
+    const float deep = body.transmission_depth * body.thickness > 0.0F ? body.transmission_depth / body.thickness : 1.0F;
+    const float3 lost = -metal::log(metal::max(body.transmission.rgb, FLT_MIN));
+    const float3 whole = lost - deep * metal::log(metal::max(passed, FLT_MIN));
+    return with<&metal_surface_properties::transmission, &metal_surface_properties::scattering>(
+        body, float4(metal::exp(-whole), body.transmission.a), float4(body.scattering.rgb * safe_div(lost, whole, float3(1.0F)), body.scattering.a));
+}
+
+MEANING("Light loose or crushed matter scatters, most of it onward as its grains are far wider than a wave, by the color of a deep bed and the grains that lie one behind another") static inline auto
+grain_light(const float3 color, const float depth) -> Sheet {
+    constexpr float onward = 0.55F;
+    return extinguishing(float3(1.0F), scattering_albedo(color, onward)).cloud(onward, depth);
+}
+
+MEANING("Grains that lie behind the one in view where grains strewn at random hide that share of a face") static inline auto grains_behind(const float hidden) -> float {
+    return safe_div(-log1p(-metal::min(hidden, 1.0F - FLT_EPSILON)), hidden, 1.0F) - 1.0F;
+}
+
+MEANING("Matter lying on that body, seen by the light of both sides. Over a clear one it spreads what comes from behind every way and hides what it turns back and absorbs, unless it states its own "
+        "way for light") [[gnu::always_inline]] static inline auto
+lying_on(const metal_surface_properties body, const metal_surface_properties matter, const Sheet light) -> metal_surface_properties {
+    const float clear = body.transmission.a * (1.0F - body.conductor.a);
+    const auto crossed = [&] {
+        const float3 passed = light.transmitted * clear;
+        const float most = metal::max3(passed.x, passed.y, passed.z);
+        const float3 returned = metal::mix(matter.base.rgb * matter.base.a, light.reflected, clear);
+        const metal_surface_properties stained = stained_through(body, safe_div(passed, float3(most), float3(1.0F)));
+        return with<&metal_surface_properties::base,
+            &metal_surface_properties::roughness,
+            &metal_surface_properties::ior,
+            &metal_surface_properties::transmission,
+            &metal_surface_properties::scattering,
+            &metal_surface_properties::transmission_depth,
+            &metal_surface_properties::dispersion,
+            &metal_surface_properties::thickness,
+            &metal_surface_properties::thin_wall>(matter,
+            float4(returned / (1.0F - most), 1.0F),
+            metal::mix(matter.roughness, 1.0F, clear),
+            metal::mix(matter.ior, body.ior, clear),
+            float4(stained.transmission.rgb, most),
+            stained.scattering,
+            body.transmission_depth,
+            body.dispersion,
+            body.thickness,
+            body.thin_wall);
+    };
+    return clear > 0.0F && matter.transmission.a <= 0.0F ? crossed() : matter;
+}
+
 template <typename Change>
 [[gnu::always_inline]] static inline auto repigmented(const thread metal_surface_properties& surface, const Change change) -> metal_surface_properties {
     const auto changed = [&](const float3 color, const float4 metamerism) { return change(Pigment::from(Band_spectrum::reflecting(color, metamerism))); };
@@ -102,9 +152,10 @@ template <typename Change>
         const Pigment matter = change(Pigment{absorbed, turned});
         const float3 scattered = matter.scattering.color();
         const float3 whole = matter.absorption.color() + scattered;
+        const auto clearness = [&](const float3 turning) { return Medium{float3(0.0F), turning}.clearness(surface.scattering.a, surface.thickness); };
         const float reach = safe_div(1.0F, metal::dot(whole, float3(1.0F / 3.0F)));
         return with<&metal_surface_properties::transmission, &metal_surface_properties::scattering, &metal_surface_properties::transmission_depth>(held,
-            float4(metal::exp(-whole * reach), metal::powr(surface.transmission.a, safe_div(matter.scattering.total(), turned.total(), 1.0F))),
+            float4(metal::exp(-whole * reach), metal::min(surface.transmission.a * safe_div(clearness(scattered), clearness(lost * surface.scattering.rgb), 1.0F), 1.0F)),
             float4(safe_div(scattered, whole), surface.scattering.a),
             reach);
     };

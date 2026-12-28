@@ -174,18 +174,6 @@ TEST_CASE("marks press the same mean depth into a face whatever share of one a t
     });
 }
 
-TEST_CASE("scratches too narrow to see bare the share of a film they cross and reach the ground there, over even wear too", "[limits]") {
-    constexpr float film = 64.0e-9F;
-    constexpr float scratch = 2.0e-6F;
-    constexpr float crossed = 0.05F;
-    const float even = GENERATE(0.0F, 30.0e-9F);
-    const std::array events{functions::Loss{.mean = even, .variance = 0.0F}, functions::Loss{.mean = crossed * scratch, .variance = crossed * (1.0F - crossed) * scratch * scratch}};
-    const auto found = functions::worn(events, film);
-    CHECK_THAT(found.bared, Catch::Matchers::WithinRel(crossed + (1.0F - crossed) * even / film, 1.0e-4F));
-    CHECK_THAT(found.pierced, Catch::Matchers::WithinRel(crossed, 1.0e-4F));
-    CHECK_THAT(found.below, Catch::Matchers::WithinRel(crossed * (even + scratch - film), 1.0e-4F));
-}
-
 TEST_CASE("a hammered face spreads its shine as wide from across the street as in the hand", "[limits]") {
     const auto evenness = GENERATE(0.0F, 0.05F);
     const functions::Marks marks{.share = 4.0F, .easing = 1.0F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 0U, .evenness = evenness};

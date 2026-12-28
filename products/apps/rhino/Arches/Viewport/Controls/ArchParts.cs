@@ -525,7 +525,7 @@ internal static class ArchParts {
         Typed(ArchParameters.Keystone) with { Offered = static state => state.Arch.Ring.IsSome },
         Typed(ArchParameters.Joint) with { Offered = static state => state.Arch.Ring.IsSome },
         Typed(ArchParameters.Rings) with { Offered = static state => state.Arch.Ring.IsSome },
-        Typed(ArchParameters.RingStep) with { Offered = static state => state.Arch.Ring.Exists(static ring => ring.Rings > 1) },
+        Typed(ArchParameters.RingStep) with { Offered = static state => state.Arch.Ring.Exists(static ring => ring.Orders.Count > 1) },
         Typed(ArchParameters.WholeBricks) with { Offered = static state => state.Arch.Ring.IsSome },
         Typed(ArchParameters.Corner) with { Offered = static state => state.Arch.Ring.IsSome && state.Arch.Shape.Profile.Pointed && !state.Type.HasSkewback },
     ];

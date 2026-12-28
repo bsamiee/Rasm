@@ -17,7 +17,7 @@ internal import Testing
         [UInt8](repeating: 0, count: side * side).withUnsafeBytes { bytes in
             unsafe image.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: side)
         }
-        let pixels = Imaging_measured(.channels, of: image)
+        let pixels = Imaging_measured(.channels)
         var drawing = imaging_scope_drawing()
         drawing.scope = .histogram(of: pixels, bins: 1, perStop: 1)
         let counts = try device.buffer(copying: SIMD4<UInt32>.zero)

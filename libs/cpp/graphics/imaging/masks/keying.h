@@ -9,15 +9,29 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
+#else
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Peak_key {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_peak_key_role : uint32_t {
+    imaging_peak_key_role_picture MEANING("Picture the peaks are found in, linear and premultiplied"),
+    imaging_peak_key_role_matte MEANING("Where a peak stands, from 0 to 1 in one lane")
+} imaging_peak_key_role;
+
+typedef struct SUBJECT(color) imaging_peak_key {
     Light_weights light;
+    float size PARAMETER(parameter_unit_pixel, 0x1p-20F, __FLT_MAX__, "Radius of the largest peak. Smaller ones are found down to an eighth of it") USUAL(4.0F, 64.0F);
     float stops PARAMETER(parameter_unit_stop, -__FLT_MAX__, __FLT_MAX__, "Stops a peak stands above its surroundings") USUAL(0.0F, 6.0F);
     float within PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Stops below the brightest light a peak can still be") USUAL(0.0F, 12.0F);
-} Peak_key;
+} imaging_peak_key;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_screen_key_limit : uint32_t { imaging_screen_key_limit_backings = 4U } imaging_screen_key_limit;
 
@@ -47,13 +61,20 @@ typedef struct Threshold_matte {
     packed_float3 luminance;
 } Threshold_matte;
 
-static_assert(sizeof(Peak_key) == 20U && alignof(Peak_key) == 4U);
+static_assert(sizeof(imaging_peak_key) == 24U && alignof(imaging_peak_key) == 4U && sizeof(imaging_peak_key_role) == 4U);
 static_assert(sizeof(imaging_screen_key) == 112U && alignof(imaging_screen_key) == 8U && __builtin_offsetof(imaging_screen_key, count) == 80U);
 static_assert(sizeof(Threshold_matte) == 52U && alignof(Threshold_matte) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+[[gnu::nothrow]] MEANING("Finds highlights by how far they stand above their surroundings, taken at four sizes") size_t imaging_peak_key_plan(
+    const imaging_peak_key* _Nonnull key, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+#else
 template <typename Backing>
 [[gnu::always_inline]] inline auto screen_keyed(const float4 color, const imaging_screen_key key, const Backing backing, const float3 thrown, const float core, const float holdout) -> float4 {
     struct Backed {

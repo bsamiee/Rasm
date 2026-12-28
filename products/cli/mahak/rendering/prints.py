@@ -15,8 +15,8 @@ import PyOpenColorIO
 
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.shaders import Shaders
+from rasm.mahak.subjects.designs import Design
 from rasm.mahak.subjects.sources import Provenance, Route
-from rasm.mahak.subjects.surfaces import Design
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
@@ -68,7 +68,7 @@ class Sheet(msgspec.Struct, frozen=True, kw_only=True):
     def row(self, at: int, planes: tuple[Pixels, ...], /) -> str:
         """Writes it as the program reads it."""
         size, place = self.pictures[0].placed(planes[0], self.size) if self.pictures else (self.size, (0.0, 0.0))
-        pictures = ", ".join(f'{{print_role_{picture.role}, "{picture.role}{at}", {plane.shape[1]}, {plane.shape[0]}}}' for picture, plane in zip(self.pictures, planes, strict=True))
+        pictures = ", ".join(f'{{imaging_print_role_{picture.role}, "{picture.role}{at}", {plane.shape[1]}, {plane.shape[0]}}}' for picture, plane in zip(self.pictures, planes, strict=True))
         placed = f".size = {{{size[0]}F, {size[1]}F}}, .place = {{{place[0]}F, {place[1]}F}}, .impression = {self.impression}, .beneath = {self.beneath}, .back = {self.back}"
         return f"{{.proof = &print_proof_sheet{at}, .pictures = {{{pictures}}}, {placed}}}"
 
@@ -169,5 +169,5 @@ def pixels(design: Design, picture: Picture, /) -> Outcome[Pixels]:
     def linear(image: ImageFile, /) -> Outcome[ImageFile]:
         return space_processor(config, image.colorspace, REC709_SCENE).map(lambda convert: image.transformed(convert, REC709_SCENE))
 
-    held = design.picture(picture.file).bind(lambda path: read_file(path, config))
+    held = design.lookup.found(picture.file).bind(lambda path: read_file(path, config))
     return held.bind(linear if picture.role == "picture" else Ok).map(lambda image: image.rgba().astype(numpy.float16))

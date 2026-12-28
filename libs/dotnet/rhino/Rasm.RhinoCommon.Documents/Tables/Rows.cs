@@ -19,7 +19,7 @@ public sealed partial class Prune {
 }
 
 public readonly union ComponentRef<T>(Guid, int, string) where T : ModelComponent {
-    private static ModelComponentType Kind { get; } = ManifestTable.GetModelComponentTypeFromGenericType<T>();
+    internal static ModelComponentType Kind { get; } = ManifestTable.GetModelComponentTypeFromGenericType<T>();
 
     internal Error Missing => Fault.Of(RhinoReason.Missing, (Address: Value, Kind));
 
@@ -83,7 +83,7 @@ public sealed record RowChanges {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ComponentRef {
-    public static IEqualityComparer<string> Names<T>() where T : ModelComponent => Names(ManifestTable.GetModelComponentTypeFromGenericType<T>());
+    public static IEqualityComparer<string> Names<T>() where T : ModelComponent => Names(ComponentRef<T>.Kind);
 
     public static IEqualityComparer<string> Names(ModelComponentType kind)
         => EqualityComparer<string>.Create(

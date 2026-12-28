@@ -307,7 +307,7 @@ package struct GltfDocument: Sendable {
             case .extension(let name): "KHR_materials_\(name)"
             case .metallicRoughness, .material: nil
             }
-        } + ["KHR_materials_ior", "KHR_materials_emissive_strength", "KHR_materials_dispersion", "KHR_materials_unlit", glossy])
+        } + ["KHR_materials_ior", "KHR_materials_emissive_strength", "KHR_materials_dispersion", glossy])
 
     package let root: JSONValue
     package let pictures: PictureFolder

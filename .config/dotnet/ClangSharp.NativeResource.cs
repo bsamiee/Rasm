@@ -75,7 +75,7 @@ internal static unsafe class NativeCall {
 
     private static readonly TimeSpan s_reports = TimeSpan.FromMilliseconds(100);
 
-    internal static T Watched<T>(CancellationToken cancellation, IProgress<double>? progress, Watching<T> call) {
+    internal static T Watched<T>(IProgress<double>? progress, Watching<T> call, CancellationToken cancellation) {
         uint[] cancelled = GC.AllocateArray<uint>(1, pinned: true);
         double[] share = GC.AllocateArray<double>(1, pinned: true);
         using CancellationTokenRegistration registration = cancellation.UnsafeRegister(static state => Volatile.Write(ref ((uint[])state!)[0], 1U), cancelled);

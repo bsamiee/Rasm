@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.Versioning;
 using AVFoundation;
@@ -40,10 +41,24 @@ internal static class AppleMovies {
                 (byte)CVImageBuffer.GetCodePoint(CVImageBufferColorPrimariesExtensions.GetValue(format.GetExtension(CMFormatDescriptionExtensionKeys.ColorPrimaries) as NSString)),
                 (byte)CVImageBuffer.GetCodePoint(CVImageBufferTransferFunctionExtensions.GetValue(format.GetExtension(CMFormatDescriptionExtensionKeys.TransferFunction) as NSString)),
                 MatrixCoefficients: 0, FullRange: true)).Run().ToOption().ToNullable(),
-            Hdr = HeifFiles.Levels(Bytes(CMFormatDescriptionExtensionKeys.ContentLightLevelInfo), Bytes(CMFormatDescriptionExtensionKeys.MasteringDisplayColorVolume)),
+            Hdr = Levels(Bytes(CMFormatDescriptionExtensionKeys.ContentLightLevelInfo), Bytes(CMFormatDescriptionExtensionKeys.MasteringDisplayColorVolume)),
         });
 
         byte[] Bytes(NSString key) => (format.GetExtension(key) as NSData)?.ToArray() ?? [];
+    }
+
+    [Description("The boxes clli and mdcv of ISO/IEC 14496-12, where luminance counts in whole nits and in ten thousandths of one, and a chromaticity in fifty thousandths")]
+    private static HdrMetadata Levels(ReadOnlySpan<byte> content, ReadOnlySpan<byte> display) {
+        HdrMetadata levels = content.Length < 2 * sizeof(ushort) ? new() : new() {
+            MaxContentLightLevel = BinaryPrimitives.ReadUInt16BigEndian(content), MaxFrameAverageLightLevel = BinaryPrimitives.ReadUInt16BigEndian(content[sizeof(ushort)..]),
+        };
+        return display.Length < (8 * sizeof(ushort)) + (2 * sizeof(uint)) ? levels : levels with {
+            MasteringPrimaries = new(Point(display[8..]), Point(display), Point(display[4..]), Point(display[12..])),
+            MasteringMaxLuminance = BinaryPrimitives.ReadUInt32BigEndian(display[16..]) / 10_000d,
+            MasteringMinLuminance = BinaryPrimitives.ReadUInt32BigEndian(display[20..]) / 10_000d,
+        };
+
+        static Chromaticity Point(ReadOnlySpan<byte> at) => new(BinaryPrimitives.ReadUInt16BigEndian(at) / 50_000d, BinaryPrimitives.ReadUInt16BigEndian(at[sizeof(ushort)..]) / 50_000d);
     }
 
     private static Fin<Movie> Opened(string path)

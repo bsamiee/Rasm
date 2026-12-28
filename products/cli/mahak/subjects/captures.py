@@ -1,10 +1,9 @@
-"""Pictures of one thing: what a person, a manifest, a file name and the file itself say of each, read once into the frames a study stands beside others, and the display codes a frame shows."""
+"""Pictures of one thing: what a manifest, a person, a file name and the file itself say of each, laid over each other and read once into the frames a study stands beside others, and the display codes a frame shows."""
 
 from collections.abc import Callable, Iterable, Mapping
 import copy
-from functools import cache, partial
-from itertools import batched, chain, groupby
-import math
+from difflib import get_close_matches
+from functools import cache, partial, reduce
 from pathlib import Path
 import re
 from typing import Annotated, Final, override
@@ -17,28 +16,20 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.sources import Anchor, Evidence, Lookup, Provenance, Route, Subject
-from rasm.mahak.views.frames import Frame, requested, Side
-from rasm.mahak.views.lights import Light
-from rasm.mahak.views.shots import Channel, Conditions, Scale, taken_in, View
-from rasm.rasters.analysis.registration import magnified
-from rasm.rasters.color.colorimetry import srgb_eotf
+from rasm.mahak.subjects.sources import Evidence, Lookup, Place, Provenance, Route, Subject
+from rasm.mahak.views.frames import Conditions, Factor, Frame, requested, Ruler, Side, STANDARD, taken_in
+from rasm.mahak.views.lights import Light, spoken, Standpoint
+from rasm.mahak.views.shots import Channel, View
+from rasm.rasters.analysis.metering import card_white
 from rasm.rasters.files.clips import Clip, Part, read_parts
 from rasm.rasters.files.exif import Photograph
 from rasm.rasters.files.formats import Format
-from rasm.rasters.files.images import write_codes
-from rasm.rasters.files.photos import develop, distinct, SUFFIXES
+from rasm.rasters.files.photos import developed, distinct, metered, SUFFIXES
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
-from rasm.records.fields import Finite, Name, Positive, Unit
+from rasm.records.fields import Name, Positive, Unit
 from rasm.records.hashes import content_hash, ContentHash, file_hash
-from rasm.records.iterables import grouped
-from rasm.records.names import counted
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-MANIFEST: Final = "captures.json"
-STILLS: Final = frozenset(suffix for row in Format.readable() for suffix in row.suffixes) - Clip.suffixes - SUFFIXES
-UNITS: Final[Mapping[str, float]] = {"": 1.0, "m": 1.0, "cm": 0.01, "mm": 0.001, "in": 0.0254}
+from rasm.records.names import counted, numbered
+from rasm.records.structs import layered
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -54,57 +45,25 @@ class Card(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid
     reflectance: Unit = 0.18
     file: str = ""
 
-
-class Ruler(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
-    """A known length in a picture: both its ends in pixels from the top left, and the meters between them. A coin lends the ends of its diameter, a scale bar those of its line."""
-
-    ends: tuple[tuple[Finite, Finite], tuple[Finite, Finite]]
-    meters: Positive
-
-    def __post_init__(self) -> None:
-        """Refuses a length without two ends."""
-        if self.ends[0] == self.ends[1]:
-            raise ValueError("both ends of a ruler lie on one pixel")
-
-    def width(self, columns: int, /) -> float:
-        """Meters that columns of its picture span."""
-        return columns * self.meters / math.dist(*self.ends)
+    def white(self, path: Path, /) -> Outcome[tuple[float, float, float] | None]:
+        """Reads the linear Rec.709 a white surface shows in its light in a picture, or nothing where it is clipped or black."""
+        part = Part(path=path, region=self.bounds, size=self.bounds[2:])
+        return read_parts((part,), lambda _, codes: Ok(card_white(codes, self.reflectance)), clip=clip_of).map(lambda held: held[0])
 
 
 class Capture(Conditions, frozen=True, kw_only=True, forbid_unknown_fields=True):
-    """A still, a clip or one numbered frame, and the conditions it was taken in, a `specimen` of `*` naming a piece for each file.
+    """All that is said of a still, a clip or one numbered frame, by whoever says it, or of every picture a pattern names.
 
-    `place` counts the places of one thing. Pictures of one view in one light that state none are counted in their
-    order. `ruler` is a known length in the picture, which decides its width, and `card` a patch of known reflectance.
-    `closes` is the meters a clip that comes nearer spans at its end.
+    A `specimen` of `*` names a piece for each file. `place` counts the places of one thing. Pictures of one view in one
+    light that state none are counted in their order. `card` is a patch of known reflectance in it, `closes` the meters
+    a clip that comes nearer spans at its end and `provenance` its origin.
     """
 
-    file: Name
+    file: Name = "*"
     place: int | None = None
-    ruler: Ruler | None = None
     card: Card | None = None
     closes: Positive | None = None
-
-    def over(self, other: Conditions, /) -> "Capture":
-        """Takes what it leaves out from another, apart from a ruler where it states its width."""
-        held = {field.name: getattr(other, field.name) for field in msgspec.structs.fields(other) if getattr(self, field.name) == field.default}
-        return msgspec.convert({**msgspec.structs.asdict(self), **held, **({} if self.width is None else {"ruler": self.ruler})}, Capture)
-
-
-class Captures(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """The manifest of one thing: its origin, every view of it and what it stands beside.
-
-    Whatever it leaves out comes from the pictures themselves. A capture can name them by a pattern, `*.jpg`, for all
-    that no other capture names, and a manifest without captures takes every picture beside it.
-    """
-
-    name: str = ""
-    medium: Medium | None = None
     provenance: Provenance = Provenance()
-    captures: tuple[Capture, ...] = ()
-    families: frozenset[str] = frozenset()
-    reference: str = ""
-    anchor: Anchor | None = None
 
 
 class ListedShot(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
@@ -117,21 +76,34 @@ class ListedShot(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     @override
     def __str__(self) -> str:
         columns, rows = self.pixels
-        return f"{self.capture.file}: {', '.join((f'{columns} by {rows} px', *self.capture.amounts, *(f'{seconds:g} s long' for seconds in (self.seconds,) if seconds is not None)))}"
+        lengths = (f"{seconds:g} s long" for seconds in (self.seconds,) if seconds is not None)
+        return f"{self.capture.file}: {', '.join((f'{columns} by {rows} px', *Frame.of(Side.CANDIDATE, self.capture, self.pixels).amounts, *lengths))}"
 
 
 class Reading(msgspec.Struct, frozen=True, kw_only=True):
-    """What one file holds and says of itself: its capture with the width that is settled, a frame for each picture, its origin and the stops a camera set it apart by in a row of exposures."""
+    """What one file shows: its capture with what its header adds, a frame for each picture, and the stops a camera set it apart by in a row of exposures."""
 
     capture: Capture
     frames: tuple[Frame, ...]
-    origin: Provenance
-    bracket: float | None = None
+    bias: float | None = None
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+MANIFEST: Final = "captures.json"
+STILLS: Final = frozenset(suffix for row in Format.readable() for suffix in row.suffixes) - Clip.suffixes - SUFFIXES
+UNITS: Final[Mapping[str, float]] = {"": 1.0, "m": 1.0, "cm": 0.01, "mm": 0.001, "in": 0.0254}
+WORDS: Final[Mapping[str, Capture]] = {
+    **{str(route): Capture(provenance=Provenance(route=route)) for route in (Route.PHOTOGRAPH, Route.SCAN, Route.RENDER)},
+    **{str(light): Capture(light=light) for light in Light},
+    **{str(view): Capture(view=view) for view in View},
+    **{str(channel): Capture(channel=channel) for channel in Channel},
+    "pieces": Capture(specimen="*"),
+}
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [MANIFESTS]
+# --- [WORDS]
 
 
 def shots(medium: Medium, /, *, thickness: PositiveFloat | None = None) -> tuple[ListedShot, ...]:
@@ -146,100 +118,86 @@ def shots(medium: Medium, /, *, thickness: PositiveFloat | None = None) -> tuple
     """
 
     def listed(frame: Frame, /) -> ListedShot:
-        still = copy.replace(frame, index=None, time=None)
-        held = {name: getattr(still, name) for name in Capture.__struct_fields__ if name in Frame.__struct_fields__}
-        capture = msgspec.convert({**held, "file": f"{still.match}.{'png' if frame.rate is None else 'mov'}", "rig": frame.lighting}, Capture)
-        return ListedShot(capture=capture, pixels=(frame.columns, frame.rows), seconds=frame.shot.seconds or None)
+        silent = {*frame.unknown, "index", "time", "slope", "slowdown"}
+        held = {name: value for name in Capture.__struct_fields__ if name not in silent and (value := getattr(frame, name, None)) is not None}
+        file = f"{copy.replace(frame, rate=0.0).match}.{'mov' if frame.moving else 'png'}"
+        return ListedShot(capture=Capture(**{**held, "file": file, "rig": frame.rig if frame.light else None}), pixels=(frame.columns, frame.rows), seconds=frame.shot.seconds or None)
 
-    return tuple(listed(frame) for frame in requested(Side.CANDIDATE, medium.views, thickness=thickness) if frame.index in {None, 0})
+    return tuple(listed(frame) for frame in requested(Side.CANDIDATE, medium.views, thickness=thickness) if frame.index == 0)
 
 
-def told(text: str, /) -> Outcome[Captures]:
-    """Reads what a person says of some pictures behind their name, by commas, as the manifest that states it.
+def told(text: str, /) -> Outcome[Capture]:
+    """Reads what a person says of some pictures behind their name, by commas, as the capture that states it.
 
     A length is what they span, `0.8`, `80cm` or `12in`, and `600dpi` the resolution of a scan. `812,1040,3120,1052=30cm`
     holds a length between two pixels. A word names what they are (`photograph`, `scan`, `render`), their light
-    (`raking`), their view (`hand`) or their map (`height`), and `pieces` tells that each shows a piece of its own.
+    (`raking`, a photographed sky), their view (`hand`) or their map (`height`), and `pieces` tells that each shows a piece of its own.
 
     Returns:
-        The manifest of one capture that stands for all of them, or the fault of a word that says nothing.
+        One capture that stands for all of them, or the fault of a word that says nothing.
     """
-    pixel, size = r"\d*\.?\d+", r"(?=[\d.]*[1-9])\d*\.?\d+"
-    kinds = ("route", (Route.PHOTOGRAPH, Route.SCAN, Route.RENDER)), ("light", Light), ("view", View), ("channel", Channel)
-    names: Mapping[str, Mapping[str, str]] = {**{str(name): {field: str(name)} for field, kind in kinds for name in kind}, "pieces": {"specimen": "*"}}
+    pixel, size = r"(\d*\.?\d+)", r"((?=[\d.]*[1-9])\d*\.?\d+)"
+    length = re.compile(rf"(?:{pixel},{pixel},{pixel},{pixel}=)?{size}(dpi|{'|'.join(filter(None, UNITS))}|)")
 
-    def read(part: str, /) -> Outcome[Mapping[str, object]]:
-        found = re.fullmatch(rf"(?:(?P<ends>{pixel}(?:,{pixel}){{3}})=)?(?P<length>{size})(?P<unit>dpi|{'|'.join(filter(None, UNITS))}|)", part)
-        match (None, "", "") if found is None else (found["ends"], found["length"], found["unit"]):
-            case None, "", _ if part in names:
-                return Ok(names[part])
-            case None, str(length), "dpi" if length:
-                return Ok({"route": Route.SCAN, "ruler": Ruler(ends=((0.0, 0.0), (float(length), 0.0)), meters=UNITS["in"])})
-            case None, str(length), unit if length:
-                return Ok({"width": float(length) * UNITS[unit]})
-            case str(ends), length, unit if unit in UNITS:
-                left, top, right, bottom = map(float, ends.split(","))
-                ruler = catch(Ruler, exception=ValueError)(ends=((left, top), (right, bottom)), meters=float(length) * UNITS[unit])
-                return ruler.map(lambda held: {"ruler": held}).map_error(partial(Fault.of, Reason.INVALID, f"#{part}"))
+    def read(part: str, /) -> Outcome[Capture]:
+        word = re.sub(r"\s+", "", part).casefold()
+        match found.groups() if (found := length.fullmatch(word)) else word:
+            case (None, *_, dots, "dpi"):
+                return Ok(Capture(width=Ruler(ends=((0.0, 0.0), (float(dots), 0.0)), meters=UNITS["in"]), provenance=Provenance(route=Route.SCAN)))
+            case (None, *_, across, unit):
+                return Ok(Capture(width=float(across) * UNITS[unit]))
+            case (left, top, right, bottom, between, unit) if unit in UNITS:
+                ruler = catch(Ruler, exception=ValueError)(ends=((float(left), float(top)), (float(right), float(bottom))), meters=float(between) * UNITS[unit])
+                return ruler.map(lambda held: Capture(width=held)).map_error(partial(Fault.of, Reason.INVALID, f"#{part}"))
+            case str() if word in WORDS:
+                return Ok(WORDS[word])
+            case _ if (light := spoken(part)) is not None and not get_close_matches(word, WORDS, cutoff=0.8):
+                return Ok(msgspec.convert(light, Capture))
             case _:
-                return Error(Fault.of(Reason.OUTSIDE, f"#{text}", part, member=f"80cm across, 600dpi of a scan, 812,1040,3120,1052=30cm between two pixels, or {', '.join(names)}"))
+                return Error(Fault.of(Reason.OUTSIDE, f"#{text}", part, member=f"80cm across, 600dpi of a scan, 812,1040,3120,1052=30cm between two pixels, or {', '.join(WORDS)}"))
 
-    def stated(rows: tuple[Mapping[str, object], ...], /) -> Captures:
-        held = {"file": "*", **{name: value for row in rows for name, value in row.items()}}
-        return Captures(provenance=Provenance(route=msgspec.convert(held.pop("route", Route.PICTURE), Route)), captures=(msgspec.convert(held, Capture),))
-
-    return completed(map(read, filter(None, re.split(r",(?![\d.,]*=)", re.sub(r"\s+", "", text).casefold())))).map(stated)
+    return completed(map(read, filter(None, map(str.strip, re.split(r",(?![\d.,\s]*=)", text))))).map(lambda held: reduce(Capture.over, reversed(held), Capture()))
 
 
 # --- [SUBJECTS]
 
 
-def captured(lookup: Lookup, path: Path, word: str, held: Captures, known: Captures, /) -> Outcome[Subject]:
-    """Reads the pictures of a file, a folder or a manifest, completed by what a person knows of them and what their names and headers say.
+def pictured(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
+    """Recognizes a picture or a clip, or a folder that holds some, as pictures of one thing."""
+    return (captured(lookup, place, (Capture() if place.path.is_dir() else Capture(file=place.path.name),)),) if pictures(place.files) else ()
+
+
+def captured(lookup: Lookup, place: Place, rows: tuple[Capture, ...], /) -> Outcome[Subject]:
+    """Reads the pictures some rows name beside a place, each row over what a person says of them all, the width the lookup states, what a file is called and what its header says.
 
     Returns:
-        The subject, without the pictures of a pattern that nothing reads as long as another one is left, or the faults of those a manifest names.
+        The subject, without the pictures of a pattern that nothing reads as long as another one is left, or the faults of those a row names.
     """
-    folder, own, medium = path if path.is_dir() else path.parent, f"{path.parent.name}/{path.name}", held.medium or lookup.medium
-    name, provenance = held.name or own, held.provenance.filled(known.provenance)
-    given = held.captures or (Capture(file=path.name if path.is_file() and pictures((path,)) else "*"),)
-    rows = tuple(row.over(known.captures[0]).over(Conditions(width=lookup.width)) for row in given)
-    apart = frozenset((folder / row.file).resolve() for row in rows)
-    near = copy.replace(lookup, medium=medium, folder=folder)
-    found = tuple((read(capture, lookup.cache, provenance.route), (folder / row.file).exists()) for row in rows for capture in spread(near, row, apart))
-    faults = tuple(chain.from_iterable(outcome.error for outcome, stated in found if isinstance(outcome, Error) and not stated))
-    kept = tuple(outcome for outcome, stated in found if stated or isinstance(outcome, Ok))
 
-    def subject(readings: tuple[Reading, ...], /) -> Subject:
-        taken, aside = metered(readings)
-        origin = provenance.filled(*(reading.origin for reading in taken))
-        settings = {**origin.settings, **({"exposures": f"metered, with {', '.join(Path(reading.capture.file).name for reading in aside)} set aside"} if aside else {})}
-        source = copy.replace(origin, specimen=origin.specimen or name, input=origin.input or own, settings=settings)
-        alike = grouped(((reading.capture.names, reading.capture.index, reading.capture.time), at) for at, reading in enumerate(taken) if reading.capture.place is None)
-        places = {at: place for group in alike.values() for place, at in enumerate(group)}
+    def gathered(said: Capture, /) -> Outcome[Subject]:
+        usual = said.over(Capture(width=lookup.width, provenance=Provenance(specimen=place.name, input=place.name)))
+        apart = frozenset((place.folder / row.file).resolve() for row in rows)
+        found = tuple((read(capture, place.folder, lookup.cache), (place.folder / row.file).exists()) for row in rows for capture in spread(lookup, place.folder, row.over(usual), apart))
+        omitted = tuple(fault.message for outcome, named in found if isinstance(outcome, Error) and not named for fault in outcome.error)
+        kept = tuple(outcome for outcome, named in found if named or isinstance(outcome, Ok))
+        return accumulated(kept or (outcome for outcome, _ in found)).map(partial(subject, omitted))
+
+    def subject(omitted: tuple[str, ...], readings: tuple[Reading, ...], /) -> Subject:
+        taken, aside = metered(readings, lambda reading: reading.bias, lambda reading: (reading.capture.names, reading.capture.place, reading.capture.specimen, reading.capture.width))
+        captures = tuple(reading.capture for reading in taken)
+        shown = tuple((capture.names, capture.index, capture.time) for capture in captures)
+        origin = Provenance.agreed(*(capture.provenance for capture in captures))
+        exposures = {"exposures": f"metered, with {', '.join(Path(reading.capture.file).name for reading in aside)} set aside"} if aside else {}
         frames = tuple(
-            (copy.replace(frame, specimen=frame.specimen or source.specimen, place=places.get(at, reading.capture.place or 0)), Path(reading.capture.file))
+            (copy.replace(frame, specimen=frame.specimen or origin.specimen, place=shown[:at].count(shown[at]) if captures[at].place is None else frame.place), Path(captures[at].file))
             for at, reading in enumerate(taken)
             for frame in reading.frames
         )
-        return Subject(
-            name=name,
-            word=word,
-            source=Evidence(frames=frames, identity=content_hash(Captures, sorted({frame.source for frame, _ in frames})).hex(), provenance=source, omitted=tuple(fault.message for fault in faults)),
-            medium=medium,
-            reference=held.reference,
-            folder=folder,
-            thickness=next((frame.thickness for frame, _ in frames if frame.thickness is not None), None),
-            families=held.families,
-            anchor=held.anchor,
-        )
+        identity = content_hash(Capture, sorted({frame.source for frame, _ in frames})).hex()
+        source = Evidence(frames=frames, identity=identity, provenance=copy.replace(origin, settings={**origin.settings, **exposures}), omitted=omitted)
+        return place.subject(source, medium=lookup.medium, thickness=next(filter(None, (capture.thickness for capture in captures)), None))
 
-    return accumulated(kept or (outcome for outcome, _ in found)).map(subject)
-
-
-def pictured(lookup: Lookup, path: Path, files: tuple[Path, ...], word: str, said: str, /) -> Outcome[Subject] | None:
-    """Recognizes a picture or a clip, or a folder that holds some, as pictures of one thing."""
-    return told(said).bind(partial(captured, lookup, path, word, Captures())) if pictures(files) else None
+    return told(place.said).bind(gathered)
 
 
 def pictures(files: Iterable[Path], /) -> tuple[Path, ...]:
@@ -248,7 +206,7 @@ def pictures(files: Iterable[Path], /) -> tuple[Path, ...]:
     return tuple(sorted(distinct(shown), key=lambda file: (counted(file.stem), file.name)))
 
 
-def spread(lookup: Lookup, row: Capture, apart: frozenset[Path], /) -> tuple[Capture, ...]:
+def spread(lookup: Lookup, folder: Path, row: Capture, apart: frozenset[Path], /) -> tuple[Capture, ...]:
     """Finds the pictures of a row, a pattern standing for all that no other row names, and reads what their names tell and the row does not.
 
     Numbered pictures of a pattern are the moments of a clip where a rate plays them, or where their medium has clips
@@ -258,31 +216,20 @@ def spread(lookup: Lookup, row: Capture, apart: frozenset[Path], /) -> tuple[Cap
     Returns:
         One capture for each picture, or the row by its path where it names none.
     """
-    stated = row if row.card is None or not row.card.file else copy.replace(row, card=copy.replace(row.card, file=str((lookup.folder / row.card.file).resolve())))
-    found = () if (lookup.folder / row.file).exists() else tuple(file for file in pictures(lookup.folder.glob(row.file)) if file not in apart)
-    numbers = tuple(int(digits[-1]) for file in found if file.suffix.lower() not in Clip.suffixes and (digits := re.findall(r"\d+", file.stem)))
-    rate, views = row.rate or lookup.rate, () if lookup.medium is None else lookup.medium.views
-    played = rate is not None or (bool(views and numbers) and all(view.shot.rate is not None for view in views) and numbers[-1] - numbers[0] == len(found) - 1)
-    names: Mapping[str, Conditions] = {**{str(light): Conditions(light=light) for light in Light}, **{"-".join(condition.names): condition for view in views for condition in taken_in(view)}}
+    named = (folder / row.file).resolve()
+    alone = named.exists() or Path(row.file).is_absolute()
+    found = (named,) if alone else tuple(file for file in pictures(folder.glob(row.file)) if file not in apart) or (named,)
+    views, rate = () if lookup.medium is None else lookup.medium.views, row.rate or lookup.rate
+    numbers = numbered(file.stem if file.suffix.lower() not in Clip.suffixes else "" for file in found)
+    if len(numbers) > 1 and (rate is not None or (views and all(view.shot.rate for view in views) and numbers[-1] - numbers[0] == len(numbers) - 1)):
+        return tuple(copy.replace(row, file=str(file), index=number - numbers[0], rate=rate) for file, number in zip(found, numbers, strict=True))
+    names = {"-".join(condition.names): condition for condition in (*STANDARD, *(condition for view in views for condition in taken_in(view)))}
 
-    def named(file: Path, /) -> Capture:
-        said = names.get(re.sub(r"-(place)?\d+$", "", re.sub(r"[\s_]+", "-", file.stem.casefold())), Conditions())
-        return copy.replace(stated.over(said), file=str(file), specimen=file.stem if stated.specimen == "*" else stated.specimen)
+    def called(file: Path, /) -> Capture:
+        name = re.sub(r"-(place)?\d+$", "", re.sub(r"[\s_]+", "-", file.stem.casefold()))
+        return copy.replace(row.over(names.get(name, Conditions())), file=str(file), specimen=file.stem if row.specimen == "*" else row.specimen)
 
-    match found:
-        case (_, _, *_) if played and len(numbers) == len(found) and len({re.sub(r"\d+(?!.*\d)", "", file.stem) for file in found}) == 1:
-            return tuple(copy.replace(stated, file=str(file), index=number - numbers[0], rate=rate) for file, number in zip(found, numbers, strict=True))
-        case _:
-            return tuple(map(named, found or ((lookup.folder / row.file).resolve(),)))
-
-
-def metered(readings: tuple[Reading, ...], /) -> tuple[tuple[Reading, ...], tuple[Reading, ...]]:
-    """Parts the metered picture of each row of exposures a camera took of one thing, and every other picture, from the exposures beside it."""
-    rows = groupby(readings, key=lambda reading: (reading.bracket is not None, copy.replace(reading.capture, file="")))
-    alike = tuple((bracketed, tuple(group)) for (bracketed, _), group in rows)
-    taken = tuple(row for bracketed, group in alike for row in batched(group, len({reading.bracket for reading in group}) if bracketed else 1, strict=False))
-    middle = tuple(sorted(row, key=lambda reading: reading.bracket or 0.0)[len(row) // 2] for row in taken)
-    return middle, tuple(reading for row, first in zip(taken, middle, strict=True) for reading in row if reading is not first)
+    return tuple(map(called, found))
 
 
 # --- [FILES]
@@ -300,101 +247,72 @@ def hashes_of(path: Path, /) -> Outcome[tuple[ContentHash, ...]]:
     return clip_of(path).bind(Clip.hashes)
 
 
-def read(capture: Capture, cache: Path, route: Route = Route.PICTURE, /) -> Outcome[Reading]:
-    """Reads what the file of a capture holds without keeping a picture: its size, content and times, the instrument with its lens and exposure, the width it spans and the exposure a card settles.
+def read(capture: Capture, folder: Path, cache: Path, /) -> Outcome[Reading]:
+    """Reads what a file shows without keeping a picture: its size, content and times, and what its header says of it under all a capture states.
 
-    A width comes from the first of these that has one: a ruler of the capture, the capture itself, the resolution of a
-    scanner, and the lens and focus distance of a camera, which only estimate it. A `route` tells what the picture is.
-    Without one, a camera names an exposure, and a scanner itself and a resolution finer than a screen's, which programs
-    write into any file. Camera raw and HEIC are developed into `cache` once, and the capture names the file they became.
+    A picture spans what the capture says, else what a scanner's resolution makes it, and else what the lens and the
+    focus of a camera let guess. Camera raw and HEIC are developed into the cache once, and the capture then names the
+    file they became. Skies a light is named after are fetched there too.
 
     Returns:
-        The reading, a capture that names a view and leaves out its form or elevation taking those of the view, or the fault of a file that holds no picture.
+        The reading, or the fault of a file that holds no picture, of its card or of its light.
     """
-    file, card = Path(capture.file), capture.card
 
-    def settled(size: tuple[int, int], scanned: float | None = None, estimated: float | None = None, /, *, focus: float | None = None) -> tuple[Capture, Frame]:
-        ruled = None if capture.ruler is None else capture.ruler.width(size[0])
-        known = ((ruled, Scale.STATED), (capture.width, capture.scale), (scanned, Scale.STATED), (estimated, Scale.ESTIMATED))
-        span, scale = next(((meters, scale) for meters, scale in known if meters is not None), (None, Scale.STATED))
-        held = copy.replace(capture, width=span, scale=scale, distance=capture.distance or focus)
-        time = held.index / held.rate if held.time is None and held.index is not None and held.rate is not None else held.time
-        return held, copy.replace(Frame.of(Side.REFERENCE, held), time=time, columns=size[0], rows=size[1])
+    def shown(file: Path, /) -> Outcome[Reading]:
+        held = copy.replace(capture, file=str(file))
 
-    def moving(clip: Clip, /) -> Outcome[Reading]:
-        camera, (primaries, transfer, matrix, _), (held, one) = clip.camera.name, clip.cicp, settled(clip.size)
-        tags = "untagged, shown as sRGB" if {primaries, transfer} == {2} else f"color tags {primaries}-{transfer}-{matrix}"
-        origin = Provenance(route=Route.PHOTOGRAPH if camera else Route.PICTURE, producer=camera, output_transform=tags)
+        def framed(header: Capture, size: tuple[int, int], bias: float | None = None, /) -> Outcome[Reading]:
+            known = held.over(header)
+            exposed = Ok(known.white) if known.card is None else known.card.white(folder / (known.card.file or file))
 
-        def shown(hashes: tuple[ContentHash, ...], shares: tuple[float, ...], /) -> Reading:
-            moments = enumerate(zip(clip.times, hashes, shares, strict=True))
-            frames = tuple(
-                copy.replace(one, content=digest.hex(), index=index, time=(held.time or 0.0) + time, rate=clip.rate or held.rate, width=None if held.width is None else held.width * share)
-                for index, (time, digest, share) in moments
-            )
-            return Reading(capture=held, frames=frames if len(frames) > 1 else (copy.replace(one, content=hashes[0].hex()),), origin=origin)
+            def reading(lit: Capture, white: tuple[float, float, float] | None, digest: ContentHash, /) -> Reading:
+                frame = Frame.of(Side.REFERENCE, copy.replace(lit, white=white), size)
+                return Reading(capture=lit, frames=(copy.replace(frame, source=digest.hex(), content=digest.hex()),), bias=bias)
 
-        return combined(hashes_of(file), closing(clip, held)).map(shown)
+            return combined(known.lit(folder, cache), exposed, file_hash(file)).map(reading)
 
-    def still(photo: Photograph, /) -> Outcome[Reading]:
-        camera, scanned = photo.camera.name, photo.scanned
-        said = Route.PICTURE if not camera else Route.PHOTOGRAPH if photo.exposure_time is not None else Route.PICTURE if scanned is None else Route.SCAN
-        origin = said if route is Route.PICTURE else route
-        held, frame = settled(photo.size, scanned if origin is Route.SCAN else None, photo.width if said is Route.PHOTOGRAPH else None, focus=photo.focus)
-        settings = {**photo.settings, **({} if scanned is None else {"resolution": f"{UNITS['in'] * (photo.density or 0.0):.0f} dpi spans {scanned:.3g} m"})}
-        tags = photo.profile or f"untagged, shown as {'linear Rec.709' if photo.linear else 'sRGB'}"
-        return Ok(
-            Reading(
-                capture=held,
-                frames=(frame,),
-                origin=Provenance(route=origin, producer=camera or photo.software, renderer=photo.software, output_transform=tags, settings=settings),
-                bracket=photo.bias if photo.bracketed else None,
-            )
-        )
+        if file.suffix.lower() in Clip.suffixes:
+            return clip_of(file).bind(lambda clip: framed(filmed(clip), clip.size).bind(partial(played, clip)))
+        return Photograph.read(file).bind(lambda photo: framed(photographed(photo, held), photo.size, photo.bias if photo.bracketed else None))
 
-    def developed(digest: bytes, /) -> Outcome[Reading]:
-        target = cache / "photos" / digest.hex() / f"{file.name}.tif"
-        ready = Ok(target) if target.is_file() else develop(file, target)
-        return ready.bind(lambda held: read(copy.replace(capture, file=str(held)), cache, route)).map(
-            lambda reading: copy.replace(reading, origin=copy.replace(reading.origin, settings={**reading.origin.settings, "developed from": file.suffix.lower()}))
-        )
-
-    def filed(reading: Reading, white: tuple[float, float, float] | None, digest: bytes, /) -> Reading:
-        return copy.replace(reading, frames=tuple(copy.replace(frame, white=white, source=digest.hex(), content=frame.content or digest.hex()) for frame in reading.frames))
-
-    if file.suffix.lower() in SUFFIXES:
-        return file_hash(file).bind(developed)
-    held = clip_of(file).bind(moving) if file.suffix.lower() in Clip.suffixes else Photograph.read(file).bind(still)
-    return combined(held, Ok(capture.white) if card is None else white(Path(card.file) if card.file else file, card), file_hash(file)).map(filed)
+    return developed(Path(capture.file), cache / "photos").bind(shown)
 
 
-def closing(clip: Clip, capture: Capture, /) -> Outcome[tuple[float, ...]]:
-    """Shares of its first width each picture of a clip spans, between stated ends as its own pictures show it coming nearer, and else as its view does."""
-    match capture:
-        case Capture(width=float(width), closes=float(closes)):
-            numbers = tuple(dict.fromkeys(round(float(at)) for at in numpy.linspace(0, len(clip.times) - 1, min(48, len(clip.times)))))
-            planes = clip.frames(numbers, lambda _, codes: Ok(codes[:: max(1, min(codes.shape[:2]) // 512), :: max(1, min(codes.shape[:2]) // 512)].mean(-1)))
-        case _:
-            return Ok(tuple(capture.shot.closing(time / (clip.times[-1] or 1.0)) for time in clip.times))
+def photographed(photo: Photograph, held: Capture, /) -> Capture:
+    """What the header of a still says of it. A camera names an exposure, and a scanner itself and a resolution finer than a screen's, which programs write into any file, so that a width follows from it for a scan alone."""
+    said = next((route for told, route in ((photo.exposure_time, Route.PHOTOGRAPH), (photo.scanned, Route.SCAN)) if told is not None and photo.camera.name), Route.PICTURE)
+    raw = Path(Path(held.file).stem).suffix.lower()
+    notes = {"resolution": photo.scanned and f"{UNITS['in'] * (photo.density or 0.0):.0f} dpi spans {photo.scanned:.3g} m", "developed from": raw if raw in SUFFIXES else ""}
+    origin = Provenance(
+        route=said,
+        producer=photo.camera.name or photo.software,
+        renderer=photo.software,
+        output_transform=photo.profile or f"untagged, shown as {'linear Rec.709' if photo.linear else 'sRGB'}",
+        settings={**photo.settings, **{name: text for name, text in notes.items() if text}},
+    )
+    scanned = photo.scanned if layered(held.provenance, origin).route is Route.SCAN else None
+    guessed = Conditions(width=photo.width, standpoint=Standpoint.of(photo), estimated=frozenset({Factor.WIDTH, Factor.STANDPOINT}))
+    return Capture(width=scanned, distance=photo.focus, provenance=origin).over(guessed)
 
-    def shares(nearer: tuple[float, ...], /) -> tuple[float, ...]:
-        steps, whole = numpy.log(nearer), math.log(width / closes)
-        seen = steps / steps[-1] if whole and math.isclose(steps[-1], whole, rel_tol=0.35) else numpy.linspace(0.0, 1.0, len(numbers))
-        return tuple(numpy.exp(-whole * numpy.interp(numpy.arange(len(clip.times)), numbers, seen)).tolist())
 
-    return planes.map(magnified).map(shares)
+def filmed(clip: Clip, /) -> Capture:
+    """What the header of a clip says of it, no rate where it holds one picture, which is a still."""
+    camera = clip.camera.name
+    origin = Provenance(route=Route.PHOTOGRAPH if camera else Route.PICTURE, producer=camera, output_transform=clip.profile or "untagged, shown as sRGB")
+    return Capture(rate=clip.rate if len(clip.times) > 1 else None, provenance=origin)
 
 
-def white(path: Path, card: Card, /) -> Outcome[tuple[float, float, float] | None]:
-    """Reads the linear Rec.709 a white surface shows in the light of a card, or nothing where the card is clipped or black."""
+def played(clip: Clip, held: Reading, /) -> Outcome[Reading]:
+    """Gives each picture of a clip its moment, its content and the meters it spans: between stated ends as its own pictures show it coming nearer, and else as its view does."""
+    (frame,), last = held.frames, clip.times[-1] or 1.0
+    pictures = tuple(frame.at(index, frame.time + time, frame.rate or 1.0, time / last) for index, time in enumerate(clip.times)) if len(clip.times) > 1 else (frame,)
+    closes = None if Factor.WIDTH in frame.unknown else held.capture.closes
+    widths = Ok(tuple(picture.width for picture in pictures)) if closes is None else clip.spans(frame.width, closes)
 
-    def lit(codes: Codes, /) -> tuple[float, float, float] | None:
-        levels = codes.reshape(-1, 3).mean(0)
-        red, green, blue = (float(light) / max(card.reflectance, 1e-3) for light in srgb_eotf(codes / 255.0).reshape(-1, 3).mean(0))
-        return (red, green, blue) if levels.min() > 2.0 and levels.max() < 253.0 else None
+    def shown(hashes: tuple[ContentHash, ...], widths: tuple[float, ...], /) -> Reading:
+        return copy.replace(held, frames=tuple(copy.replace(picture, content=digest.hex(), width=width) for picture, digest, width in zip(pictures, hashes, widths, strict=True)))
 
-    left, top, width, height = card.bounds
-    return displayed(Frame(side=Side.REFERENCE, index=0, columns=width, rows=height, bounds=(left, top, width, height)), path).map(lit)
+    return combined(hashes_of(clip.path), widths).map(shown)
 
 
 # --- [CODES]
@@ -402,16 +320,10 @@ def white(path: Path, card: Card, /) -> Outcome[tuple[float, float, float] | Non
 
 def visited[T](frames: Iterable[tuple[Frame, Path]], use: Callable[[int, Codes], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
     """Hands over what each frame shows of its source at the size and in the light it shows it, with its number, one picture in memory at a time."""
-    parts = (Part(path=source, picture=frame.index or 0, region=frame.native, size=(frame.columns, frame.rows), gain=frame.gain) for frame, source in frames)
+    parts = (Part(path=source, picture=frame.index, region=frame.native, size=(frame.columns, frame.rows), gain=frame.gain) for frame, source in frames)
     return read_parts(parts, use, clip=clip_of)
 
 
 def displayed(frame: Frame, source: Path, /) -> Outcome[Codes]:
     """Reads the part of its source a frame shows."""
     return visited(((frame, source),), lambda _, codes: Ok(codes)).map(lambda held: held[0])
-
-
-def write_shown(rows: Iterable[tuple[Frame, Path, Path]], /) -> Outcome[None]:
-    """Writes the part each frame shows of a source to a file."""
-    asked = tuple(rows)
-    return visited(((frame, source) for frame, source, _ in asked), lambda at, codes: write_codes(asked[at][2], codes)).map(lambda _: None)

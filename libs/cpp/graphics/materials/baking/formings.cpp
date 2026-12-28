@@ -188,7 +188,6 @@ private:
 
     auto rows_under(Formed_chain& chain, Placed end) -> std::vector<Exposed> {
         std::vector<Exposed> rows{};
-        const auto first = plan_.readings.size();
         const auto read = [&](this const auto& self, Placed at, Material_reading reading, bool fresh) -> std::size_t {
             const auto opened = [&] {
                 const auto& stage = stage_at(at);
@@ -212,12 +211,28 @@ private:
             return at.surface != 0U ? opened() : 0U;
         };
         read(end, {}, true);
-        plan_.steps.push_back({.work = Forming_work::depths, .first = first, .count = rows.size()});
         plan_.rows = std::max(plan_.rows, rows.size());
         return rows;
     }
 
     auto form_again(Formed_chain& chain, Placed end, const std::vector<Exposed>& rows) -> void {
+        const auto first = plan_.readings.size() - rows.size();
+        const auto events = std::ranges::count_if(rows, [&](const Exposed& row) { return stage_at(row.at).loss != material_loss_none; });
+        const auto marks = std::min(static_cast<std::size_t>(events), std::size_t{material_mark_depths});
+        auto& shown = chain.steps.at(end);
+        std::ranges::for_each(std::views::indices(marks + 1U), [&](std::size_t mark) {
+            plan_.steps.push_back({.work = Forming_work::depths, .first = first, .count = rows.size(), .mark = mark});
+            const auto formed = form_rows(chain, rows, mark);
+            Forming_step merged{.work = Forming_work::merge, .node = shown.node, .before = formed, .replaced = shown.after, .spanned = end.spanned, .worn = 1U, .mark = mark};
+            merged.kept = mark == marks ? ++plan_.depths : 0U;
+            merged.after = shown.after = ++values_;
+            plan_.steps.push_back(std::move(merged));
+        });
+        chain.states.at(end) = shown.after;
+        shown.kept = plan_.depths;
+    }
+
+    auto form_rows(Formed_chain& chain, const std::vector<Exposed>& rows, std::size_t mark) -> std::size_t {
         std::map<Placed, std::size_t> starts{};
         std::vector<std::size_t> states(rows.size() + 1U);
         std::ranges::for_each(std::views::enumerate(rows) | std::views::reverse, [&](const auto& entry) {
@@ -227,19 +242,18 @@ private:
             auto step = chain.steps.at(row.at);
             step.before = row.before != 0U ? states[row.before] : state_of(starts, ground);
             step.second = states[row.second];
-            step.replaced = worn == 1U ? step.after : 0U;
             step.after = states[worn] = ++values_;
-            step.top = std::exchange(step.kept, worn == 1U ? ++plan_.depths : 0U);
+            step.top = std::exchange(step.kept, 0U);
+            step.mark = mark;
             step.base = ground.surface != 0U ? chain.steps.at(ground).kept : 0U;
             step.worn = worn;
             plan_.steps.push_back(std::move(step));
         });
-        chain.states.at(end) = chain.steps.at(end).after = states[1U];
-        chain.steps.at(end).kept = plan_.depths;
+        return states[1U];
     }
 
     auto shown_alone() const -> std::size_t {
-        const auto ends = [](const Forming_step& step) static { return step.worn == 1U && step.spanned <= 0.0F; };
+        const auto ends = [](const Forming_step& step) static { return step.work == Forming_work::merge && step.mark == 0U && step.spanned <= 0.0F; };
         const bool once = plan_.places == 0U && std::ranges::count_if(plan_.steps, ends) == 1;
         const auto event = once ? std::ranges::find_if(plan_.steps, ends)->node + 1U : 0U;
         std::set<std::size_t> under{};
@@ -309,7 +323,7 @@ auto Forming_plan::live_at(std::size_t step) const -> std::vector<std::size_t> {
 
 auto Forming_plan::copies(const Forming_step& step) const -> std::size_t {
     const auto apart = [&](std::size_t value) { return value != 0U && slots[value] != slots[step.after]; };
-    return step.work == Forming_work::stage ? std::size_t{apart(step.before)} + std::size_t{apart(step.replaced)} : 0U;
+    return step.work == Forming_work::stage ? std::size_t{apart(step.before)} : step.work == Forming_work::merge ? std::size_t{apart(step.replaced)} : 0U;
 }
 
 auto Forming_plan::nodes() const -> std::vector<std::size_t> {

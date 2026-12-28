@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <exception>
 #include <expected>
-#include <iterator>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -304,12 +303,6 @@ auto whole_at(simulation_fluid_scene scene, Field_moment moment) -> std::expecte
     return lowered_at(scene, moment).transform([](const Lowered& lowered) static { return lowered.whole; });
 }
 
-auto pictures_of(const Course& course) -> std::vector<field_picture_slot> {
-    return std::ranges::fold_left(course.steps, pictures_in(course.bodies), [](std::vector<field_picture_slot> known, const Lowered& step) static {
-        return pictures_in(step.forces.rows, pictures_in(step.matter.rows, std::move(known)));
-    });
-}
-
 auto course_of(const simulation_fluid_step& step) -> std::expected<Course, scheduling_refusal> {
     const auto& scene = *step.scene;
     const auto steps = step.interval > 0.0 ? step.steps : 0U;
@@ -318,7 +311,9 @@ auto course_of(const simulation_fluid_step& step) -> std::expected<Course, sched
         .and_then([&](std::vector<Lowered> divided) {
             return followed(Rows{}, scene.follows, bodies_list, bodies_of(scene), {.time = step.time, .interval = step.interval}).transform_error(refused).transform([&](Rows bodies) {
                 Course course{.steps = std::move(divided), .bodies = std::move(bodies)};
-                course.pictures = pictures_of(course);
+                course.pictures = std::ranges::fold_left(course.steps, pictures_in(course.bodies), [](std::vector<field_picture_slot> known, const Lowered& given) static {
+                    return pictures_in(given.forces.rows, pictures_in(given.matter.rows, std::move(known)));
+                });
                 return course;
             });
         })
@@ -570,7 +565,7 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
             run(plan,
                 "simulation_measured",
                 coarse,
-                {plan.result(simulation_fluid_role_measures, buffer(simulation_measures * sizeof(float), true))},
+                {plan.result(simulation_fluid_role_measures, buffer(simulation_measure_count * sizeof(float), true))},
                 {.resources = {next.velocity, driven.acceleration, driven.loads, next.matter, next.pressure}, .records = {reading}},
                 finer);
         });
@@ -596,7 +591,7 @@ extern "C" auto simulation_fluid_field_place(const simulation_fluid_step* step, 
 
     const auto whole = ended(*step);
     const auto length = static_cast<float>(step->interval / std::max(step->steps, 1U));
-    const std::array<Row, simulation_quantities> rows{{
+    const std::array<Row, simulation_quantity_count> rows{{
         {.role = simulation_fluid_role_velocity, .unit = parameter_unit_meter_per_second, .lanes = 3U, .staggered = 1U},
         {.role = simulation_fluid_role_pressure, .unit = parameter_unit_pascal, .scale = length > 0.0F ? whole.air.density / length : 0.0F},
         {.role = simulation_fluid_role_matter, .unit = parameter_unit_kelvin, .offset = whole.air.temperature},

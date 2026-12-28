@@ -93,8 +93,8 @@ internal sealed unsafe class MaterialSession : IDisposable {
         WatchedCall<T> call, object subject, Option<IProgress<double>> progress = default, Seq<SurfaceTexture> targets = default, Option<MaterialProgram> second = default)
         => MaterialLibrary.Apart(env => {
             using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(env.Token, _dropped);
-            return NativeCall.Watched(either.Token, progress.ValueUnsafe(), (cancelled, share) =>
-                _native.Retained(address => Library.Called((_, error) => call(address, cancelled, share, error), subject)));
+            return NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) =>
+                _native.Retained(address => Library.Called((_, error) => call(address, cancelled, share, error), subject)), either.Token);
         }).Catch(static error => error.HasReason(MaterialReason.Stalled), error => IO.lift(() =>
             (Program.Cons(second.ToSeq()).Iter(static held => held.Pictures.Detached()), targets.Iter(static texture => ignore(texture.Detached())))).Bind(_ => IO.fail<T>(error)));
 

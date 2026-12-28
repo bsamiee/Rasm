@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using NodaTime;
 using Rasm.Storage.Serialization;
+using Rasm.Storage.Watching;
 
 namespace Rasm.Storage.Documents;
 
@@ -22,31 +24,17 @@ public sealed record Stored<T>(string Key, T Value, Revision Revision, Instant U
 public closed record DocumentEntry<T> {
     public sealed record Decoded(Stored<T> Stored) : DocumentEntry<T>;
 
-    public sealed record Newer(Stored<EncodedBytes> Raw) : DocumentEntry<T>;
-
-    public sealed record Older(Stored<EncodedBytes> Raw) : DocumentEntry<T>;
+    public sealed record Incompatible(Stored<EncodedBytes> Raw) : DocumentEntry<T>;
 
     public sealed record Corrupt(Stored<Unit> Metadata, Error Error) : DocumentEntry<T>;
 
-    public sealed record Missing(string MissingKey) : DocumentEntry<T>;
-
     public string Key => this switch {
         Decoded(var stored) => stored.Key,
-        Newer(var raw) => raw.Key,
-        Older(var raw) => raw.Key,
+        Incompatible(var raw) => raw.Key,
         Corrupt(var metadata, _) => metadata.Key,
-        Missing(var key) => key,
     };
 
     public Option<Stored<T>> Present => this is Decoded(var stored) ? Some(stored) : None;
-
-    public Fin<Envelope<Stored<T>, Stored<EncodedBytes>>> Envelope()
-        => this switch {
-            Decoded(var stored) => new Envelope<Stored<T>, Stored<EncodedBytes>>.Decoded(stored),
-            Newer(var raw) => new Envelope<Stored<T>, Stored<EncodedBytes>>.Newer(raw),
-            Corrupt(_, var error) => error,
-            Missing or Older => new Envelope<Stored<T>, Stored<EncodedBytes>>.Absent(),
-        };
 }
 
 public closed record UpdateOutcome<T> {
@@ -54,7 +42,7 @@ public closed record UpdateOutcome<T> {
 
     public sealed record Incompatible(Stored<EncodedBytes> Raw) : UpdateOutcome<T>;
 
-    public sealed record Conflicted(Stored<T> Remote, MergeOutcome<T>.Conflicted Conflict) : UpdateOutcome<T>;
+    public sealed record Conflicted(Stored<T> Remote, MergeOutcome<T> Conflict) : UpdateOutcome<T>;
 }
 
 public readonly record struct SchemaRange(Option<int> Minimum = default, Option<int> Maximum = default) {
@@ -72,15 +60,18 @@ public readonly record struct SchemaRange(Option<int> Minimum = default, Option<
 public sealed record DocumentSet<T>(string Name, StoreCodec<T> Codec, SchemaRange Schema = default, Option<int> WriteVersion = default) {
     private sealed record Proposal(T Value, Precondition Condition, Option<int> Version);
 
-    public Operation<DocumentEntry<T>> Read(string key)
-        => Schema.Valid.Reading((target, _) => target.GetDocument(Name, key).Map(plan => plan.Map(found =>
-            found.Match(Some: Interpret, None: () => new DocumentEntry<T>.Missing(key)))));
+    public Operation<Option<DocumentEntry<T>>> Read(string key)
+        => Schema.Valid.Reading((target, _) => target.GetDocument(Name, key).Map(plan => plan.Map(found => found.Map(Interpret))));
 
     public Operation<Seq<DocumentEntry<T>>> ListValues(Option<Page> page = default)
         => (page.IfNone(static () => new Page()).Validated(), Schema.Valid)
             .Apply(static (valid, _) => valid)
             .As()
             .Reading((target, stated) => target.ListDocumentValues(Name, stated).Map(plan => plan.Map(rows => rows.Map(Interpret).Strict())));
+
+    [Description("The documents as they are now and after each change")]
+    public IO<LiveView<Seq<DocumentEntry<T>>>> Live(Store store, Option<Page> page = default, Option<Schedule> reconnect = default)
+        => ChangeNotice.Live(store, ListValues(page), Name, page.Bind(static held => held.Prefix), reconnect);
 
     public Operation<Revision> Put(string key, T value, Option<Precondition> when = default)
         => Save(key, value, when, WriteVersion);
@@ -99,29 +90,27 @@ public sealed record DocumentSet<T>(string Name, StoreCodec<T> Codec, SchemaRang
                 ? Some(new Proposal(local, new Precondition.Matching(ancestor.Revision), WriteVersion || ancestor.SchemaVersion))
                 : None,
             current => current.Match(
-                Some: latest => merge.Merge(ancestor.Value, local, latest.Value).Map(merged => merged switch {
-                    MergeOutcome<T>.Merged(var value) => Candidate(value, new Precondition.Matching(latest.Revision), latest.SchemaVersion),
-                    MergeOutcome<T>.Conflicted conflict => new UpdateOutcome<T>.Conflicted(latest, conflict),
-                }),
+                Some: latest => merge.Merge(ancestor.Value, local, latest.Value).Map(merged => merged.Conflicts.IsEmpty
+                    ? Candidate(merged.Value, new Precondition.Matching(latest.Revision), latest.SchemaVersion)
+                    : new UpdateOutcome<T>.Conflicted(latest, merged)),
                 None: () => Fault.Of(StorageReason.NotFound, (Name, ancestor.Key))),
             maxAttempts);
 
     internal DocumentEntry<T> Interpret(Stored<EncodedBytes> stored)
-        => Schema.Compare(stored.SchemaVersion) switch {
-            > 0 => new DocumentEntry<T>.Newer(stored),
-            < 0 => new DocumentEntry<T>.Older(stored),
-            _ => Codec.Decode(stored.Value).Match<DocumentEntry<T>>(
+        => Schema.Compare(stored.SchemaVersion) is 0
+            ? Codec.Decode(stored.Value).Match<DocumentEntry<T>>(
                 Succ: value => new DocumentEntry<T>.Decoded(stored.WithValue(value)),
-                Fail: error => new DocumentEntry<T>.Corrupt(stored.WithValue(unit), error)),
-        };
+                Fail: error => new DocumentEntry<T>.Corrupt(stored.WithValue(unit), error))
+            : new DocumentEntry<T>.Incompatible(stored);
 
     private IO<UpdateOutcome<T>> Change(Store store, string key, Option<Proposal> first, Func<Option<Stored<T>>, Fin<Either<UpdateOutcome<T>, Proposal>>> edit, int attempts) {
-        IO<Either<UpdateOutcome<T>, Proposal>> next = store.Run(Read(key)).RetryWhile(Schedule.recurs(attempts), StorageReason.Contended.IsCauseOf).Bind(entry => IO.lift(entry switch {
-            DocumentEntry<T>.Newer(var raw) => Left<UpdateOutcome<T>, Proposal>(new UpdateOutcome<T>.Incompatible(raw)),
-            DocumentEntry<T>.Older(var raw) => Left<UpdateOutcome<T>, Proposal>(new UpdateOutcome<T>.Incompatible(raw)),
-            DocumentEntry<T>.Corrupt(_, var error) => error,
-            DocumentEntry<T>.Decoded or DocumentEntry<T>.Missing => edit(entry.Present),
-        }));
+        IO<Either<UpdateOutcome<T>, Proposal>> next = store.Run(Read(key)).RetryWhile(Schedule.recurs(attempts), StorageReason.Contended.IsCauseOf).Bind(found => IO.lift(found.Match(
+            Some: Fin<Either<UpdateOutcome<T>, Proposal>> (entry) => entry switch {
+                DocumentEntry<T>.Decoded(var stored) => edit(Some(stored)),
+                DocumentEntry<T>.Incompatible(var raw) => Left<UpdateOutcome<T>, Proposal>(new UpdateOutcome<T>.Incompatible(raw)),
+                DocumentEntry<T>.Corrupt(_, var error) => error,
+            },
+            None: () => edit(None))));
 
         return IO.lift((Schema.Valid, Fault.Unless(attempts >= 1, StorageReason.Invalid, (Name, key, attempts))).Apply(static (_, _) => unit).As())
             .Bind(_ => Monad.recur(1, attempt => (attempt is 1 ? first.Match(Some: held => IO.pure<Either<UpdateOutcome<T>, Proposal>>(held), None: () => next) : next)

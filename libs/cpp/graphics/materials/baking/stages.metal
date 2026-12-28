@@ -1,3 +1,4 @@
+#include "graphics/materials/composition.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/stage.h"
@@ -8,24 +9,41 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void material_copied(
-    constant Material_region& region [[buffer(2)]], const device Surface_state* before [[buffer(3)]], device Surface_state* state [[buffer(4)]], const device uchar* reached [[buffer(5)]]) {
+    constant Material_region& region [[buffer(2)]], const device Surface_state* before [[buffer(3)]], device Surface_state* state [[buffer(4)]], const device float* reached [[buffer(5)]]) {
     const uint index = Bake_pixel{region}.index;
     const auto copy = [&] { state[index] = before[index]; };
-    (reached != nullptr && reached[index] == 0U) ? void() : copy();
+    (reached != nullptr && reached[index] <= 0.0F) ? void() : copy();
+}
+
+[[kernel]] void material_merged(constant Material_region& region [[buffer(2)]],
+    const device Surface_state* formed [[buffer(3)]],
+    device Surface_state* state [[buffer(4)]],
+    const device float* reached [[buffer(5)]],
+    device Differential* tops [[buffer(6)]]) {
+    const uint index = Bake_pixel{region}.index;
+    const float share = reached[index];
+    const auto merge = [&]() __attribute__((always_inline)) {
+        const Surface_state found = formed[index];
+        const auto beside = [&]() __attribute__((always_inline)) {
+            const Surface_state held = state[index];
+            return covered(held, found, share);
+        };
+        state[index] = share < 1.0F ? beside() : found;
+    };
+    share > 0.0F ? merge() : void();
+    tops != nullptr ? void(tops[index] = Differential(Dual<2>(state[index].coat))) : void();
 }
 
 [[kernel]] void material_sampled(constant uint& count [[buffer(1)]],
     constant Material_region& region [[buffer(2)]],
-    const device Stored_wear* worn [[buffer(4)]],
-    const device uchar* reached [[buffer(5)]],
+    const device Differential* worn [[buffer(4)]],
     const device float* risen [[buffer(6)]],
     device Sampled_depth* sampled [[buffer(7)]]) {
     const uint texel = Bake_pixel{region}.index;
     const uint texels = region.stride * region.stride;
-    const bool changed = reached[texel] != 0U;
     each(Steps<material_readings_limit>(count), [&](const uint row) {
         const uint entry = row * texels + texel;
-        const float depth = changed ? worn[entry].depth.x : 0.0F;
+        const float depth = worn[entry].value;
         metal::atomic_fetch_min_explicit(reinterpret_cast<device metal::atomic_uint*>(&sampled[row].least), as_type<uint>(depth), metal::memory_order_relaxed);
         metal::atomic_fetch_max_explicit(reinterpret_cast<device metal::atomic_uint*>(&sampled[row].risen), depth > 0.0F ? as_type<uint>(risen[entry]) : 0U, metal::memory_order_relaxed);
     });
@@ -35,30 +53,60 @@
     constant uint& count [[buffer(1)]],
     constant Material_region& region [[buffer(2)]],
     const device Differential* depths [[buffer(3)]],
-    device Stored_wear* worn [[buffer(4)]],
-    device uchar* reached [[buffer(5)]],
+    device Differential* worn [[buffer(4)]],
+    device float* reached [[buffer(5)]],
     const device Stored_loss* losses [[buffer(6)]],
-    constant float* sunk [[buffer(7)]]) {
+    constant float* sunk [[buffer(7)]],
+    constant uint& place [[buffer(8)]]) {
+    struct Changes {
+        bool taken MEANING("An event no forming shows yet took something here");
+        bool marked MEANING("One shown before left its marks here, which the face between them must not show");
+        bool worn MEANING("The face between them does not stand as it was formed");
+    };
+
+    constexpr float apart = 4.0F;
     const uint texel = Bake_pixel{region}.index;
     const uint texels = region.stride * region.stride;
     const auto top = [&](const uint index) { return depths[index * texels + texel].field(); };
-    const bool lost = fold(Steps<material_readings_limit>(count), false, [&](const uint index, const bool any) {
+    const auto loss_at = [&](const uint index) -> Stored_loss {
+        const uint entry = readings[index].loss;
+        const auto held = [&]() -> Stored_loss { return losses[(entry - 1U) * texels + texel]; };
+        return entry != 0U ? held() : Stored_loss{};
+    };
+    const auto over_marks = [&](const auto start, const auto met) {
+        return fold(Steps<material_readings_limit>(count), start, [&](const uint index, const auto held) {
+            const Stored_loss loss = loss_at(index);
+            return loss.marks() ? met(held, loss) : held;
+        });
+    };
+
+    // --- [PLACES]
+
+    const float2 range = over_marks(float2(INFINITY, 0.0F), [](const float2 held, const Stored_loss mark) { return float2(metal::min(held.x, mark.deep()), metal::max(held.y, mark.deep())); });
+    const float border = range.y > apart * range.x ? metal::sqrt(range.x * range.y) : range.y;
+    const auto place_of = [&](const Stored_loss loss) { return !loss.marks() ? 0U : loss.deep() > border ? 2U : 1U; };
+    const float clear = over_marks(1.0F, [&](const float held, const Stored_loss mark) { return place_of(mark) == place ? held * (1.0F - mark.struck) : held; });
+    const float share = place > 0U ? 1.0F - clear : 1.0F;
+
+    // --- [SURFACES]
+
+    const Changes changes = fold(Steps<material_readings_limit>(count), Changes{}, [&](const uint index, const Changes held) -> Changes {
         const Material_reading surface = readings[index];
-        const auto below = [&]() -> Marked_wear {
+        const Stored_loss loss = loss_at(index);
+        const uint own = place_of(loss);
+        const auto below = [&]() -> Dual<2> {
             const uint reader = surface.reader - 1U;
-            const Marked_wear later = worn[reader * texels + texel].wear();
-            const Dual<2> rise = top(readings[reader].top) - top(surface.top);
-            const auto through = [&] {
-                const Marked_wear taken = Marked_wear::of(losses[(surface.loss - 1U) * texels + texel].field());
-                return taken.joined(later.under(rise + taken.depth));
-            };
-            return (surface.flags & material_reading_second) != 0U ? later : surface.loss != 0U ? through() : later.under(rise);
+            const Dual<2> later = worn[reader * texels + texel].field();
+            const Dual<2> laid = top(readings[reader].top) - top(surface.top) + loss.field();
+            const Dual<2> gone = own > place ? Dual<2>() : own < place ? loss.field() : loss.field() * safe_div(1.0F, share);
+            return (surface.flags & material_reading_second) != 0U ? later : max(gone + max(later - max(laid, 0.0F), 0.0F), 0.0F);
         };
-        const Marked_wear reach = surface.reader != 0U ? below() : Marked_wear{};
-        worn[index * texels + texel] = Stored_wear::of(reach);
+        const Dual<2> reach = surface.reader != 0U ? below() : Dual<2>();
+        worn[index * texels + texel] = Differential(reach);
         const float formed = sunk[surface.node];
-        const bool strays = metal::any(metal::abs(float4(reach.depth.value - formed, reach.depth.slope, reach.marked)) > formed / float(material_evenness));
-        return any || (formed > 0.0F ? strays : (surface.flags & material_reading_fresh) != 0U && reach.depth.value > 0.0F);
+        const bool fresh = (surface.flags & material_reading_fresh) != 0U;
+        const bool strays = metal::any(metal::abs(float3(reach.value - formed, reach.slope)) > formed / float(material_evenness));
+        return {held.taken || (fresh && loss.depth.x > 0.0F), held.marked || (!fresh && own > 0U), held.worn || (formed > 0.0F ? strays : fresh && reach.value > 0.0F)};
     });
-    reached[texel] = uchar(lost);
+    reached[texel] = place > 0U ? share * float(changes.taken) : float(changes.worn || (changes.taken && changes.marked));
 }

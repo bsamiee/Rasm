@@ -52,6 +52,16 @@ public sealed class UnitTextTests {
         Assert.Equal((text, text), (units.Format(length), units.Format(Quantities.As(length, units.Length))));
     }
 
+    [Fact]
+    public async Task ALengthWrittenForAPersianReaderIsReadBackAsTheSameLength() {
+        DocumentUnits units = DocumentUnits.Validated(LengthUnit.Millimeters, ModelGrid.Model, DistanceDisplayMode.Decimal, 2).ThrowIfFail();
+        UnitsNet.Length length = UnitsNet.Length.FromMillimeters(1234.25m);
+        string text = units.Format(length, culture: CultureInfo.GetCultureInfo("fa"));
+
+        Assert.Equal("۱۲۳۴٫۲۵ mm", text);
+        Assert.Equal(length, await RhinoHost.RunAsync(UnitText.ParseLength(text, LengthUnit.Meters)));
+    }
+
     // --- [ANGLES]
 
     [Fact]

@@ -8,23 +8,22 @@ from types import MappingProxyType
 from typing import Final, TypeGuard
 
 import bpy
-from MaterialX.PyMaterialXCore import DISPLACEMENT_SHADER_TYPE_STRING, Document, EDF_TYPE_STRING, Node, SURFACE_SHADER_TYPE_STRING, VDF_TYPE_STRING, VOLUME_SHADER_TYPE_STRING
+from MaterialX.PyMaterialXCore import DISPLACEMENT_SHADER_TYPE_STRING, Document, EDF_TYPE_STRING, Node, PortElement, SURFACE_SHADER_TYPE_STRING, VDF_TYPE_STRING, VOLUME_SHADER_TYPE_STRING
 from msgspec.structs import replace
 import numpy
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.materials.interchange.models import index_of_refraction, MODELS
-from rasm.materials.interchange.trees import float_values, Link, LiveTree, recorded, remember, Term
+from rasm.materials.interchange.trees import float_values, LiveTree, recorded
 from rasm.materials.interchange.values import converted, Frame, InexpressibleError, packed, PortValue, ReadNode
 from rasm.materials.surfaces.closures import bsdf, closure_openpbr, openpbr_term, principled_openpbr, usual_value
 from rasm.materials.surfaces.inputs import arithmetic, product, unit_factor, value_or
 from rasm.materials.surfaces.normals import displacement, geometry_normal, uv_frame
 from rasm.nodes.expressions.simplification import simplified
 from rasm.nodes.expressions.values import broadcast, Expr, Input, SCALAR_SOCKETS, socket_type_of, vector_math, vector_rotate
-from rasm.records.faults import Fault, Faults
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import length_units
-from rasm.textures.materialx.networks import Network, Operand
+from rasm.textures.materialx.networks import Network, Operand, Stated
 from rasm.textures.materialx.surfaces import OPENPBR, OPENPBR_LENGTHS
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -66,9 +65,7 @@ _MIRROR: Final = 0.25
 # --- [WRITING]
 
 
-def shader_writer(
-    document: Document, live: LiveTree, frame: Frame, lost: Callable[[Faults], None], value: Callable[[Input, str], Operand | None], named: Callable[[Expr], Term], /
-) -> Callable[[str, Expr], Node]:
+def shader_writer(document: Document, live: LiveTree, frame: Frame, value: Callable[[Input, str], Operand | None], kept: Callable[[Node, Expr], Node], /) -> Callable[[str, Expr], Node]:
     """Returns a function that writes the surface, volume or displacement of a material, each Blender node kept on what stands for it.
 
     A part no MaterialX node states raises `InexpressibleError`.
@@ -77,22 +74,16 @@ def shader_writer(
         document: Document taking the nodes.
         live: Terms of the material.
         frame: Scene and object the material is read on.
-        lost: Takes what MaterialX could not hold.
         value: Writes a term as a MaterialX type.
-        named: Names what was written of a term.
+        kept: Records a Blender node on what stands for it.
     """
     network, units = Network(document), length_units()
     node = network.node
     surface = network.definition(OPENPBR, SURFACE_SHADER_TYPE_STRING)
     reach = frame.meters_per_unit / (1.0 if frame.scene_meters is None else frame.scene_meters)
-    shaded: dict[Expr, Link] = {}
 
     def told(expr: Expr, member: str, cause: str, /, *, reason: TextureReason = TextureReason.APPROXIMATED) -> None:
-        lost(Fault.of(reason, live.place(expr), cause, member=member))
-
-    def kept(made: Node, expr: Expr, /) -> Node:
-        remember(made, recorded(expr, lambda held: shaded.get(held.occurrence) or named(held)), frame.units)
-        return made
+        frame.told(live.place(expr), member, cause, reason=reason)
 
     def optional(expr: Expr, term: Input, member: str, /) -> Operand | None:
         """Writes a direction the surface also stands without."""
@@ -106,32 +97,31 @@ def shader_writer(
 
     def openpbr(expr: Expr, terms: Mapping[str, Input], /) -> Node:
         """Writes the inputs of OpenPBR that differ from its own defaults, those of a lobe that is off left out."""
-        made = node(OPENPBR, SURFACE_SHADER_TYPE_STRING, live.label(expr))
         read = {name: term for name, term in terms.items() if _is_on(terms, name)}
-        for port in surface.getActiveInputs():
-            name, kind, unit = port.getName(), port.getType(), OPENPBR_LENGTHS.get(port.getName())
+
+        def stated(name: str, kind: str, /) -> Operand | None:
             match name, read.get(name):
                 case "geometry_tangent" | "geometry_coat_tangent", tangent:
-                    lobe = "coat" if "coat" in name else "specular"
-                    turns, normal = terms.get("tangent_turns", 0.0) if lobe == "specular" else 0.0, read.get(name.replace("tangent", "normal"))
-                    held = None if read.get(f"{lobe}_roughness_anisotropy") in {None, 0.0} else optional(expr, _turned(tangent, turns, normal), "the direction its highlight stretches along")
+                    lobe, turns = ("coat", 0.0) if "coat" in name else ("specular", terms.get("tangent_turns", 0.0))
+                    if read.get(f"{lobe}_roughness_anisotropy") in {None, 0.0}:
+                        return None
+                    return optional(expr, _turned(tangent, turns, read.get(name.replace("tangent", "normal"))), "the direction its highlight stretches along")
                 case _, None:
-                    held = None
+                    return None
                 case "geometry_normal" | "geometry_coat_normal", normal:
-                    held = optional(expr, normal, "the relief of its coat" if "coat" in name else "its relief")
+                    return optional(expr, normal, "the relief of its coat" if "coat" in name else "its relief")
                 case "emission_luminance", strength:
-                    held = value(product(strength, frame.white_luminance), kind)
+                    return value(product(strength, frame.white_luminance), kind)
                 case "transmission_depth" | "subsurface_radius", length:
-                    held = value(product(length, frame.meters_per_unit / units[str(unit)]), kind)
+                    return value(product(length, frame.meters_per_unit / units[OPENPBR_LENGTHS[name]]), kind)
                 case _, term:
-                    held = value(term, kind)
-            usual = port.getValue()
-            if held is None or (usual is not None and not isinstance(held, Node) and numpy.allclose(float_values(usual), float_values(held), atol=1e-6)):
-                continue
-            stated = network.connect(made, port, held)
-            if unit is not None:
-                Network.measure(stated, unit)
-        return made
+                    return value(term, kind)
+
+        def is_usual(port: PortElement, held: Operand, /) -> bool:
+            return port.getValue() is not None and not isinstance(held, Node) and numpy.allclose(float_values(port.getValue()), float_values(held), atol=1e-6)
+
+        given = {port.getName(): held for port in surface.getActiveInputs() if (held := stated(port.getName(), port.getType())) is not None and not is_usual(port, held)}
+        return node(OPENPBR, SURFACE_SHADER_TYPE_STRING, live.label(expr), **{name: Stated(held, unit=OPENPBR_LENGTHS.get(name, "")) for name, held in given.items()})
 
     def closure(expr: Expr, leaf: Input, cover: Input, gain: float, lights: tuple[Light, ...], /) -> Node:
         """Writes one closure, covering a share of the surface and lit by the emission added to it."""
@@ -155,9 +145,7 @@ def shader_writer(
                 made = node("mix", SURFACE_SHADER_TYPE_STRING, live.label(expr), bg=side(first, 2.0 * gain), fg=side(second, 2.0 * gain), mix=0.5)
             case _:
                 made = closure(expr, leaf, covered, gain, lit)
-        if cover == gain == 1.0 and not lights:
-            shaded[expr] = Link(kept(made, expr).getName())
-        return made
+        return kept(made, expr) if cover == gain == 1.0 and not lights else made
 
     # --- [VOLUME]
 
@@ -172,15 +160,13 @@ def shader_writer(
         native = {str(name): term for name, term in expr.inputs}
         label = live.label(expr)
         match expr.kind, tuple(native.values()):
-            case bpy.types.ShaderNodeMixShader, (factor, below, above):
-                (medium, glow), (over, lit), share = filled(below), filled(above), value(_share(factor), "float")
-                return (
-                    node("mix", VDF_TYPE_STRING, label, bg=medium, fg=over, mix=share) if medium or over else None,
-                    node("mix", EDF_TYPE_STRING, label, bg=glow, fg=lit, mix=share) if glow or lit else None,
+            case bpy.types.ShaderNodeMixShader | bpy.types.ShaderNodeAddShader, (*factor, first, second):
+                category, ports, share = ("mix", ("bg", "fg"), {"mix": value(_share(factor[0]), "float")}) if factor else ("add", ("in1", "in2"), {})
+                medium, glow = (
+                    node(category, shape, label, **dict(zip(ports, sides, strict=True)), **share) if any(sides) else None
+                    for shape, *sides in zip((VDF_TYPE_STRING, EDF_TYPE_STRING), filled(first), filled(second), strict=True)
                 )
-            case bpy.types.ShaderNodeAddShader, (first, second):
-                (medium, glow), (more, lit) = filled(first), filled(second)
-                return (node("add", VDF_TYPE_STRING, label, in1=medium, in2=more) if medium or more else None, node("add", EDF_TYPE_STRING, label, in1=glow, in2=lit) if glow or lit else None)
+                return medium, glow
             case kind, _ if (rates := _volume_rates(kind, native)) is not None:
                 absorption, scattering, light = rates
                 if (phase := str(expr.members.get("phase", "HENYEY_GREENSTEIN"))) != "HENYEY_GREENSTEIN":
@@ -220,10 +206,8 @@ def shader_writer(
                 moved = framed(expr, simplified(vector_math("SUBTRACT", native["Vector"], native["Midlevel"])), space.lower())
             case _:
                 scale, moved = reach, framed(expr, expr, "object")
-        made = node("displacement", DISPLACEMENT_SHADER_TYPE_STRING, live.label(expr), displacement=moved, scale=value(scale, "float"))
-        if frame.scene_meters is None:
-            Network.measure(Network.stated(made, "displacement"), "meter")
-        return kept(made, expr)
+        unit = "meter" if frame.scene_meters is None else ""
+        return kept(node("displacement", DISPLACEMENT_SHADER_TYPE_STRING, live.label(expr), displacement=Stated(moved, unit=unit), scale=value(scale, "float")), expr)
 
     def framed(expr: Expr, move: Input, space: str, /) -> Node:
         """Writes a move in the tangent frame MaterialX reads it in, along the surface, across it and out."""

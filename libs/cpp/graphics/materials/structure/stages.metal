@@ -50,3 +50,4 @@ MATERIAL_STAGE(material_tread_face);
 MATERIAL_SPACINGS(material_application);
 MATERIAL_SPACINGS(material_shapes);
 MATERIAL_SPACINGS(material_crests);
+MATERIAL_SPAN(material_indenter);

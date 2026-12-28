@@ -8,7 +8,6 @@ from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import WarpSampling
 from rasm.nodes.expressions.values import Expr
 from rasm.records.faults import Outcome
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -17,8 +16,6 @@ class Warp(CompositorRecord, frozen=True, kw_only=True):
     """Effect that moves the picture, each pixel read from a place the effect names."""
 
     sampling: WarpSampling = WarpSampling()
-
-    requested = PassRequest(precise=True)
 
     @abstractmethod
     def read_from(self, inputs: GraphInputs, /) -> Outcome[Expr]:

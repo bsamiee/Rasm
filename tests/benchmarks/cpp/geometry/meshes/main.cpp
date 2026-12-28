@@ -1,6 +1,6 @@
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
-#include <benchmark/utils.h>
+#include <benchmark/types.h>
 
 #include <algorithm>
 #include <array>
@@ -127,8 +127,8 @@ auto sites_case(benchmark::State& state) -> void {
     const std::array solids{Ground{.rise = 0.25F, .wave = 0.1F}.solid(cells_of(state))};
     std::vector<mesh_site> found(static_cast<std::size_t>(state.range(1)));
     const auto read = [&](const Bake& bake) {
-        const auto whole = bake.whole();
-        return mesh_atlas_sites_read(bake.charts.atlas.get(), &whole, 0U, nullptr, nullptr, found.data(), nullptr);
+        const auto places = test::meshes::charted(*bake.charts.atlas, bake.whole());
+        return mesh_sites_read(&places, mesh_space_scene, {}, nullptr, nullptr, found.data(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
     };
     over_texels(state, baked(solids, state.range(1)), read, 1.0e-3, [&](const Bake&) { return 1.0 - mean(found | std::views::transform(&mesh_site::coverage)); });
 }
@@ -144,7 +144,7 @@ auto curvature_case(benchmark::State& state) -> void {
     };
     const auto error = [&](const Bake& bake) {
         return mean(std::views::indices(found.size()) | std::views::transform([&](std::size_t index) { return std::abs(found[index].x + found[index].y - ground.curvature(bake.column(index))); }))
-               / ground.curvature(0.0F);
+               / static_cast<double>(ground.curvature(0.0F));
     };
     over_texels(state, baked(solids, state.range(1)), bend, 0.1, error);
 }
@@ -180,17 +180,39 @@ auto openness_case(benchmark::State& state) -> void {
     std::vector<packed_float4> open(static_cast<std::size_t>(state.range(1)));
     std::vector<float> received(open.size());
     const auto look = [&](const Bake& bake) {
-        const auto places = test::meshes::charted(*bake.charts.atlas, bake.whole(), bake.stage.scene.get(), 0.1F);
+        const auto places = test::meshes::charted(*bake.charts.atlas, bake.whole(), *bake.stage.scene, 0.1F);
         return mesh_openness_measure(&places, &sky, nullptr, nullptr, open.data(), received.data());
     };
     const auto error = [&](const Bake& bake) {
         return mean(std::views::indices(std::size_t{bake.side}) | std::views::transform([&](std::size_t column) {
             const float away = bake.column(column);
-            const double seen = 0.5 * (1.0 + away / std::hypot(away, shelter));
+            const double seen = 0.5 * (1.0 + static_cast<double>(away / std::hypot(away, shelter)));
             return std::abs(mean(received | std::views::drop(column) | std::views::stride(static_cast<std::ptrdiff_t>(bake.side))) - seen);
         }));
     };
     over_texels(state, baked(solids, state.range(1)), look, 0.01, error);
+}
+
+auto brush_case(benchmark::State& state) -> void {
+    constexpr mesh_window under{.x = 96U, .y = 96U, .width = 64U, .height = 64U};
+    constexpr Ground ground{.rise = 0.25F, .wave = 0.1F};
+    const std::array solids{ground.solid(cells_of(state))};
+    const mesh_openness sky{.toward = {.z = 1.0F}, .spread = 0.5F * std::numbers::pi_v<float>, .reach = 0.0F, .error = 0.02F, .space = mesh_space_raster};
+    const auto look = [&](const Bake& bake, const mesh_window& window, std::vector<float>& received) {
+        const auto places = test::meshes::charted(*bake.charts.atlas, window, *bake.stage.scene);
+        received.resize(std::size_t{window.width} * window.height);
+        return mesh_openness_measure(&places, &sky, nullptr, nullptr, nullptr, received.data());
+    };
+    std::vector<float> painted;
+    const auto error = [&](const Bake& bake) {
+        std::vector<float> whole;
+        verify(state, mesh_status_done, look(bake, bake.whole(), whole));
+        return mean(std::views::indices(painted.size()) | std::views::transform([&](std::size_t index) {
+            const auto row = under.y + index / under.width;
+            return std::abs(painted[index] - whole[row * bake.side + under.x + index % under.width]);
+        }));
+    };
+    over_texels(state, baked(solids, sites[1]), [&](const Bake& bake) { return look(bake, under, painted); }, 0.0, error);
 }
 
 auto drainage_case(benchmark::State& state) -> void {
@@ -208,9 +230,9 @@ auto drainage_case(benchmark::State& state) -> void {
     const auto error = [&](const Bake& bake) {
         return mean(std::views::indices(std::size_t{bake.side}) | std::views::transform([&](std::size_t row) {
             const auto first = row * bake.side;
-            const double fallen = extent * (static_cast<double>(row) + 0.5) / bake.side;
+            const double fallen = static_cast<double>(extent) * (static_cast<double>(row) + 0.5) / bake.side;
             const auto crossing = [&](std::size_t index) { return runoff[index].y * std::hypot(1.0F, ground.slope(bake.column(index))); };
-            return std::abs(mean(std::views::iota(first, first + bake.side) | std::views::transform(crossing)) - fallen) / extent;
+            return std::abs(mean(std::views::iota(first, first + bake.side) | std::views::transform(crossing)) - fallen) / static_cast<double>(extent);
         }));
     };
     over_texels(state, baked(solids, state.range(1)), flow, 0.02, error);
@@ -226,6 +248,7 @@ auto register_benchmarks() -> void {
     };
     whole(*benchmark::RegisterBenchmark("meshes/shape", shape_case));
     whole(*benchmark::RegisterBenchmark("meshes/clusters", clusters_case));
+    whole(*benchmark::RegisterBenchmark("meshes/brush", brush_case));
     const auto sized = [](benchmark::Benchmark& registered) {
         registered.ArgNames({"triangles", "sites"})->Args({triangles[0], sites[0]})->Args({triangles[1], sites[0]})->Args({triangles[0], sites[1]})->Unit(benchmark::kMillisecond)->UseRealTime();
     };

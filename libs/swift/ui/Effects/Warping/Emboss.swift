@@ -1,12 +1,13 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import MemberwiseInit
 public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Emboss: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct Emboss: DrawnEffect {
     public var strength: CGFloat = 1.25
     public var angle: Angle = .degrees(-45)
     public var grayMix: CGFloat = 0

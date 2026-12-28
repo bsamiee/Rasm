@@ -1,7 +1,6 @@
 #pragma once
 
 #include "graphics/imaging/color/measures.h"
-#include "graphics/imaging/relighting.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
@@ -106,7 +105,7 @@ static inline metal_light imaging_light_lamp(const imaging_light light, const sh
     const float returned = albedo / 3.14159265F;
     const packed_float3 toward = {right.x * way.x + above.x * way.y + behind.x * way.z, right.y * way.x + above.y * way.y + behind.y * way.z, right.z * way.x + above.z * way.y + behind.z * way.z};
     const packed_float3 irradiance = {light.lamp.x / returned, light.lamp.y / returned, light.lamp.z / returned};
-    return imaging_irradiance_lamp(metal_light_shape_distant, toward, light.angular_radius, irradiance);
+    return metal_light_facing(metal_light_shape_distant, toward, light.angular_radius, irradiance);
 }
 
 #ifdef __cplusplus

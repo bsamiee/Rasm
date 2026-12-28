@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Rasm.Drafting;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
@@ -104,9 +106,16 @@ public sealed partial class DocumentUnits {
 
     // --- [TEXT]
 
-    public string Format(UnitsNet.Length length, bool appendUnit = true, Option<int> precision = default) => Format(Quantities.As(length, Length), appendUnit, precision);
+    public string Format(UnitsNet.Length length, bool appendUnit = true, Option<int> precision = default, Option<CultureInfo> culture = default)
+        => Format(Quantities.As(length, Length), appendUnit, precision, culture);
 
-    public string Format(double length, bool appendUnit = true, Option<int> precision = default) {
+    [Description("A length in the digits and with the decimal mark of Rhino's language. The invariant culture writes plain ones, for a file or a macro to read back")]
+    public string Format(double length, bool appendUnit = true, Option<int> precision = default, Option<CultureInfo> culture = default)
+        => new QuantityFormat(culture.IfNone(static () => Session.Language)) {
+            Written = (_, shown) => Some((Figure(shown, appendUnit, precision), Option<string>.None)),
+        }.Write(new Notation.Spatial(), length);
+
+    private string Figure(double length, bool appendUnit, Option<int> precision) {
         int digits = precision.IfNone(Precision);
         string text = double.IsFinite(length) && (Display, LengthUnit.IsNone(Length)) is (DistanceDisplayMode.Fractional, _) or (DistanceDisplayMode.FeetInches, false)
             ? Fractional(length, digits)

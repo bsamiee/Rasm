@@ -84,11 +84,4 @@ auto damp_height(const Wall wall, const float years) -> float {
 
 auto fading_dose(const float lightfastness, const float filtered) -> float { return material_fading_dose(lightfastness, filtered); }
 
-auto worn(const std::span<const Loss> events, const float thickness) -> Worn {
-    const Marked_wear all = fold(Steps<most_rounds>(uint(events.size())), Marked_wear{}, [&](const uint index, const Marked_wear held) {
-        return held.joined(Marked_wear::of(Dual<2>(events[index].mean, float2(0.0F), metal::float2x2(0.0F), events[index].variance)));
-    });
-    return {all.bared(thickness), all.pierced(thickness).value, all.under(thickness).depth.value};
-}
-
 }

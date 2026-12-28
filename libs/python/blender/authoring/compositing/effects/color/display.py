@@ -18,7 +18,7 @@ from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
-from rasm.compositing.color.transforms import convert_to_display, eetf
+from rasm.compositing.color.transforms import convert_to_display, eetf, pointwise_color
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.entries import placed_effects, PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
@@ -61,7 +61,8 @@ class ViewTransform(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        return Ok(convert_to_display(inputs.color, self.display_view, key=DISPLAY_NODE))
+        """Forms straight color, as a view on half-covered light would brighten every soft edge."""
+        return pointwise_color("formed", inputs.color, lambda color: Ok(convert_to_display(color, self.display_view, key=DISPLAY_NODE)))
 
 
 class HDRPeakMapping(CompositorRecord, frozen=True, kw_only=True):

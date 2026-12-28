@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
@@ -9,11 +10,8 @@ namespace Rasm.Storage.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record MergeOutcome<T> {
-    public sealed record Merged(T Value) : MergeOutcome<T>;
-
-    public sealed record Conflicted(T Draft, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts) : MergeOutcome<T>;
-}
+[Description("Both changes in one value. Where they conflict it keeps the local side, and each conflict states all three")]
+public sealed record MergeOutcome<T>(T Value, Seq<(string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote)> Conflicts);
 
 public sealed record ThreeWayMerge<T>(JsonTypeInfo<T> Info) {
     private Fin<Map<string, string>> Keys { get; init; } = Map<string, string>();
@@ -43,10 +41,7 @@ public sealed record ThreeWayMerge<T>(JsonTypeInfo<T> Info) {
                    None: () => merged.Value.Node is null && trees.Local is null ? (local, unit)
                        : merged.Value.Node is null && trees.Remote is null ? (remote, unit)
                        : Fault.Of(StorageReason.Unreadable, typeof(T))))
-           select merged.Conflicts switch {
-               { IsEmpty: true } => (MergeOutcome<T>)new MergeOutcome<T>.Merged(draft.Value),
-               var conflicts => new MergeOutcome<T>.Conflicted(draft.Value, conflicts),
-           };
+           select new MergeOutcome<T>(draft.Value, merged.Conflicts);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

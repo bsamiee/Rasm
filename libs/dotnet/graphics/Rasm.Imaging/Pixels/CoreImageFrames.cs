@@ -17,20 +17,17 @@ namespace Rasm.Imaging.Pixels;
 [SupportedOSPlatform("macos26.0")]
 public static class CoreImageFrames {
     private static readonly Lazy<Fin<CIContext>> s_context = new(static () => Optional(CIContext.Create()).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CIContext))));
-    private static readonly Lazy<Fin<NSString>> s_colorSpace = new(static () => Key("kCIImageColorSpace"));
-
-    internal static Fin<CIContext> Context => s_context.Value;
-
-    internal static int RowBytes(PixelExtent extent) => checked(extent.Width * Unsafe.SizeOf<Vector4>());
-
-    internal static Fin<NSString> Key(string symbol) {
+    private static readonly Lazy<Fin<NSString>> s_colorSpace = new(static () => {
+        const string Symbol = "kCIImageColorSpace";
         nint library = Dlfcn.dlopen(Constants.CoreImageLibrary, Dlfcn.Mode.Lazy | Dlfcn.Mode.Local);
         try {
-            return (library is not 0 ? Optional(Dlfcn.GetStringConstant(library, symbol)) : None).ToFin(Fault.Of(ImagingReason.Unsupported, symbol));
+            return (library is not 0 ? Optional(Dlfcn.GetStringConstant(library, Symbol)) : None).ToFin(Fault.Of(ImagingReason.Unsupported, Symbol));
         } finally {
             ignore(library is not 0 ? Dlfcn.dlclose(library) : 0);
         }
-    }
+    });
+
+    private static int RowBytes(PixelExtent extent) => checked(extent.Width * Unsafe.SizeOf<Vector4>());
 
     internal static NSData Copied<T>(ReadOnlySpan<T> values) where T : unmanaged {
         unsafe {
@@ -49,7 +46,7 @@ public static class CoreImageFrames {
 
     extension(CIImage image) {
         public IO<PixelFrame> ToFrame(PixelContent content, CGColorSpace? space, Option<Rectangle> region = default)
-            => from context in IO.lift(static () => Context)
+            => from context in IO.lift(static () => s_context.Value)
                from extent in IO.lift(PixelExtent.Validated((int)image.Extent.Width, (int)image.Extent.Height))
                let window = region.IfNone(new Rectangle(0, 0, extent.Width, extent.Height))
                from size in IO.lift(PixelExtent.Validated(window.Width, window.Height))

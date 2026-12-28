@@ -132,8 +132,8 @@ PRESET simulation_particle_emission simulation_particle_emission_puff = {.burst 
 
 PRESET simulation_particle_emission simulation_particle_emission_pulsed = {.rate = 400.0F, .length = INFINITY, .on = 0.2F, .off = 0.8F};
 
-PRESET simulation_particle_birth simulation_particle_birth_spark = {
-    .life = 2.0F, .radius = 2.5e-5F, .radius_spread = 0.8F, .speed = 30.0F, .speed_spread = 0.2F, .cone = 0.25F, .temperature = 500.0F, .density = 7870.0F
+PRESET simulation_particle_birth simulation_particle_birth_spark SOURCE("Angle grinder on mild steel, radius 50 +- 20 um, thrown at the 34 m/s of its disk (Guillen 2019)") = {
+    .life = 2.0F, .radius = 5.0e-5F, .radius_spread = 0.6F, .speed = 34.0F, .speed_spread = 0.2F, .cone = 0.25F, .temperature = 500.0F, .density = 7870.0F
 };
 
 PRESET simulation_particle_birth simulation_particle_birth_ember = {.life = INFINITY, .radius = 5.0e-4F, .radius_spread = 0.7F, .scatter = 0.3F, .temperature = 1200.0F, .density = 299.0F};

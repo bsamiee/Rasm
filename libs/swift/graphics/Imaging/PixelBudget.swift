@@ -18,7 +18,8 @@ public final class PixelBudget: Sendable {
     public convenience init(ofVolumeHolding url: URL, share: Double = 0.5) throws(RenderingError) {
         try RenderingError.require(!share.isNaN, .parameters)
         let free = try RenderingError.bridging(as: RenderingError.unwritten) { try url.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0 }
-        self.init(bytes: Int((Double(free) * min(max(share, 0), 1)).rounded(.towardZero)))
+        let held: Double = Double(free) * min(max(share, 0), 1)
+        self.init(bytes: Int(held))
     }
 
     // --- [ADMISSION]

@@ -71,8 +71,8 @@ typedef struct SUBJECT(pattern) effect_cloud_sheet {
     float wave_heading PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading across the crests from x toward z") USUAL(-3.1415927F, 3.1415927F);
     float breaking PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Wavelengths a crest leans over from base to top, so it curls like surf") USUAL(0.0F, 0.6F);
     float underside PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a wave that the base takes, so a low sun finds its slopes. 0 keeps the base level") USUAL(0.0F, 1.0F);
-    float hanging PARAMETER(parameter_unit_meter, 0.0F, 2000.0F, "Depth of the pouches under the base, 0 for none") USUAL(0.0F, 400.0F);
-    float pouch PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Mean width of a pouch") USUAL(200.0F, 1500.0F);
+    float hanging PARAMETER(parameter_unit_meter, 0.0F, 2000.0F, "Depth of the pouches under the base, 0 for none") USUAL(0.0F, 1000.0F);
+    float pouch PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Mean width of a pouch") USUAL(500.0F, 4000.0F);
 } effect_cloud_sheet;
 
 typedef struct SUBJECT(form) effect_cloud_station {

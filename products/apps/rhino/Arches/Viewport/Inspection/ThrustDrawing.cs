@@ -6,10 +6,10 @@ using Arches.Viewport.Drawing;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Editing;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Geometry.Statics;
 using Rasm.Masonry;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Callouts;
@@ -112,12 +112,18 @@ internal static class ThrustDrawing {
 
     // --- [THRUST_LINES]
 
-    internal static Widget Unavailable(Arch arch, Error error) => Notice(arch, ThrustSolutions.Unavailable(arch, error), s_departure);
+    private static Widget Unavailable(Arch arch, Error error) => Notice(arch, ThrustSolutions.Unavailable(arch, error), s_departure);
+
+    private static WidgetPart Awaited(Arch arch) => Notice(arch, "Working out the exact thrust", GuideDrawing.Ink);
+
+    private static Widget Estimated(Arch arch)
+        => ThrustSolutions.Estimate(arch) is { IsEmpty: false } line
+            ? GuideDrawing.Trace(GuideDrawing.Path(arch.At(line)), s_section.Stroked(s_compression, 1.75d).Faded(0.62d) with { Dash = DashPattern.Of(5d, 3d) }) : Widget.Empty;
 
     internal static Widget Preview(Arch arch) => Monoid.combine(arch.Stood.Map((bay, index) => ThrustSolutions.Request(bay, result => result.Match(
         Succ: held => Section(held, bay, index, None, None) + (held.Stands && !ThrustSolutions.HasOutOfPlaneGravity(bay) ? Widget.Empty
             : Notice(bay, ThrustSolutions.Status(held, bay), held.Stands ? s_eccentric : s_departure)),
-        Fail: error => Unavailable(bay, error)), () => Notice(bay, "Calculating thrust", GuideDrawing.Ink))));
+        Fail: error => Unavailable(bay, error)), () => Estimated(bay) + Awaited(bay))));
 
     internal static Widget Draw(ArchState arch, WidgetState<ArchState> state, ArchDetail view, bool chart, bool comparing, bool inspecting, bool modal) {
         Seq<Arch> bays = arch.Arch.Stood;
@@ -138,7 +144,7 @@ internal static class ThrustDrawing {
         int pinnedBay = primary ? state.Sampled(focus, new BayFocus(selectedBay), TimingCurve.Instant).Index : selectedBay;
         Widget drawing = Monoid.combine((stoneReadout ? bays.Take(1) : bays).Map((bay, index) => ThrustSolutions.Known(bay).Match(
             Some: result => result.Match(Succ: standing => DrawBay(bay, index, standing), Fail: error => Status(Unavailable(bay, error))),
-            None: () => ThrustSolutions.Prepare(bay) + Status(Notice(bay, "Calculating thrust", GuideDrawing.Ink)))));
+            None: () => ThrustSolutions.Prepare(bay) + Estimated(bay) + Status(Awaited(bay)))));
         return modal ? drawing.Passive() : drawing;
 
         Widget Status(Widget notice) => stoneReadout || modal ? Widget.Empty : notice;
@@ -162,7 +168,7 @@ internal static class ThrustDrawing {
             Option<Fraction> phase = arch.Thrust && !modal && !state.Held ? state.Sampled(arrival, s_arrival) : None;
             Widget swept = phase.Map(at => Arrived(standing, bay, (float)at)).IfNone(Widget.Empty);
             Widget graphics = stoneReadout || modal ? Widget.Empty : index == pinnedBay ? state.Theme.Map(theme => {
-                Readout summary = ThrustSolutions.Summary(standing, theme.Host.Format, bay, bays.Count > 1, previous.Map(static held => held.Solution));
+                Readout summary = ThrustSolutions.Summary(standing, bay, previous.Map(static held => held.Solution));
                 return primary ? Diagram(standing, bay, bays[middle], arch.Owner, index, bays.Count > 1, contact, state, view, theme, summary, inspecting)
                     : Notice(bay, summary, Ink(standing.Limiting));
             }).IfNone(() => Notice(bay, ThrustSolutions.Status(standing, bay), Ink(standing.Limiting)))
@@ -198,7 +204,7 @@ internal static class ThrustDrawing {
                 Role = WidgetRole.Modified,
                 HoverInstance = owner.Map(target => BedKey(target, bay, bed.Ordinal)),
                 Style = MarkerStyle(bed.Pressure, bed.IsBearing, 0d, s_section).Faded(visible ? 1d : 0.72d) with { Extent = Some<Scalar>(visible ? 5.4d : 2.6d) },
-                Tooltip = owner.Map(static _ => "Hold Control for bed detail"),
+                Tooltip = owner.Map(static _ => "Hold Control to look closer"),
             }) : None;
         });
         return new Widget((scale.Cons(masonry) + trace + marks).Strict());
@@ -281,16 +287,16 @@ internal static class ThrustDrawing {
 
         Widget Placed(PlotPlane.Cartesian plane) {
             double scale = size / forces.Reach;
-            Readout heading = row ? Readout.Of($"Force polygon · Bay {bay + 1}") : "Force polygon";
-            static Readout PushAt(Complex force) => Readout.Of(double.Abs(force.Real), Scale.Percent.Notation);
+            Option<int> address = Conversions.Present(row, bay);
+            Readout heading = address.Map(static at => Readout.Of($"Force polygon · Arch {ThrustSolutions.Numbered(at + 1)}")).IfNone("Force polygon");
             Readout support = standing.Stands
-                ? Readout.Of($"Along-span reactions · Left {PushAt(forces.Forces[0])}  ·  Right {PushAt(forces.Forces[^1])}")
-                : "Trial resultants";
-            Readout hint = "Hover a marker · Control for detail";
+                ? Readout.Of($"Push · Left foot {ThrustSolutions.Percent(double.Abs(forces.Forces[0].Real))} · Right foot {ThrustSolutions.Percent(double.Abs(forces.Forces[^1].Real))}")
+                : "Forces that hold nothing up";
+            Readout hint = "Point at a joint · Hold Control to look closer";
             WidgetStyle text = new() { FontSize = Some<Scalar>(font), Weight = Rhino.DocObjects.Font.FontWeight.Normal, Fill = WidgetStyleSheet.Tint(GuideDrawing.Ground, 0d) };
             WidgetStyle title = text with { Weight = Rhino.DocObjects.Font.FontWeight.Semibold };
             (Seq<Readout> captions, Vector2d extent, SKRect body, Seq<Vector2d> labels) = s_diagrams.GetOrAdd((standing, arch.Length, bay, row, theme, summary), _ => {
-                Seq<Readout> words = standing.Beds.Map(bed => ThrustSolutions.Caption(bed, standing, arch, bay, row, theme.Host.Format)).Strict();
+                Seq<Readout> words = standing.Beds.Map(bed => ThrustSolutions.Caption(bed, standing, arch, address)).Strict();
                 (Vector2d plate, SKRect plot, Seq<Vector2d> origins) = ViewportPlot.Layout(theme,
                     new Vector2d(size + 3d * font, size), new Vector2d(2d * gap, 1.25d * gap), after: 1, plotGap: 2d * gap,
                     ([heading], title, 0.25d * gap), ([support], title, gap), ([summary], text, gap), (hint.Cons(words), text, 0.25d * gap));
@@ -366,7 +372,7 @@ internal static class ThrustDrawing {
                 });
                 Seq<WidgetPart> marks = standing.Beds.Map(bed => Marker(points[bed.Ordinal], bed.Pressure, bed.IsBearing, 0d, s_chart) with {
                     HoverInstance = Some(BedKey(owner, bay, bed.Ordinal)),
-                    Tooltip = "Hold Control for bed detail",
+                    Tooltip = "Hold Control to look closer",
                 }).Strict();
                 double unit = forces.Reach / 4d;
                 double unitWidth = unit * scale;
@@ -379,7 +385,7 @@ internal static class ThrustDrawing {
                     new Primitive.Path(new ScalarPoint(margin, divider, 0d), new ScalarPoint(-margin, divider, 0d))) {
                     Role = WidgetRole.Trace, Style = axis,
                 };
-                Readout ruler = Readout.Of($"{Readout.Of(unit, Scale.Percent.Notation)} of weight");
+                Readout ruler = Readout.Of($"{ThrustSolutions.Percent(unit)} of the weight");
                 Seq<WidgetPart> words = [
                     Label(0, heading, title), Label(1, support, title), Label(2, summary, text),
                     Words(ruler, margin + unitWidth / 2d, ruleY - 0.858d * font, text with { FontSize = Some<Scalar>(font * 0.86d) }),
@@ -431,7 +437,7 @@ internal static class ThrustDrawing {
                 GuideDrawing.Trace(new Primitive.Path(ScalarPoint.Origin, tip) { End = DimensionStyle.ArrowType.OpenArrow },
                     s_section.Stroked(Ink(pressure), 1.8d) with { Extent = Some<Scalar>(6d) })
                     with { Frame = frame },
-                new WidgetPart(new Primitive.Label(Readout.Of($"Push {Readout.Of(double.Abs(force.Real), Scale.Percent.Notation)}"), tip) {
+                new WidgetPart(new Primitive.Label(Readout.Of($"Push {ThrustSolutions.Percent(double.Abs(force.Real))}"), tip) {
                     Places = LabelPlace.Beside, Priority = 37,
                 }) {
                     Frame = frame, Role = WidgetRole.Measure,

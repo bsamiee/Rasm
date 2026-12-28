@@ -89,21 +89,19 @@ public sealed record DrawState {
 
     private unsafe Fin<nint> PushFrame(DisplayPipeline pipeline) {
         nint[] replacement = Lights.Map(Pointers).IfNone([]);
-        return Native.Available
-            ? Try.lift(pipeline.Flush).Run().Bind(_ => Native.Sent(ClipTesting, clipping => Native.Sent(Side.Map(static held => held.Line.Value.Beside(held.Opposite)), side => Native.Value<nint>(this, prior => {
-                fixed (nint* lights = replacement) {
-                    rhino_frame_projection change = new() {
-                        projection = (ON_Viewport*)Projection.Map(Interop.NativeNonConstPointer).IfNone(nint.Zero),
-                        lights = (ON_Light**)lights,
-                        light_count = (nuint)Lights.Map(static held => held.Count).IfNone(0),
-                        clipping = clipping,
-                        side = side,
-                        flags = Flags,
-                    };
-                    return HostNative.rhino_frame_push((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &change, (rhino_prior_frame**)prior);
-                }
-            }, pipeline, this))))
-            : Fault.Of(RhinoReason.Unavailable, this);
+        return Try.lift(pipeline.Flush).Run().Bind(_ => Native.Sent(ClipTesting, clipping => Native.Sent(Side.Map(static held => held.Line.Value.Beside(held.Opposite)), side => Native.Value<nint>(this, prior => {
+            fixed (nint* lights = replacement) {
+                rhino_frame_projection change = new() {
+                    projection = (ON_Viewport*)Projection.Map(Interop.NativeNonConstPointer).IfNone(nint.Zero),
+                    lights = (ON_Light**)lights,
+                    light_count = (nuint)Lights.Map(static held => held.Count).IfNone(0),
+                    clipping = clipping,
+                    side = side,
+                    flags = Flags,
+                };
+                return HostNative.rhino_frame_push((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &change, (rhino_prior_frame**)prior);
+            }
+        }, pipeline, this))));
     }
 
     internal static nint[] Pointers(Seq<Light> lights) => [.. lights.Map(Interop.NativeGeometryConstPointer), nint.Zero];

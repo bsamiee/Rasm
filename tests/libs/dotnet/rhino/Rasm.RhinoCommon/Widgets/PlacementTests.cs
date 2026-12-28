@@ -103,6 +103,12 @@ public sealed class PlacementTests {
 
     // --- [BOUND_VALUES]
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void APointEditRefusesMissingAndSurplusCoordinatesBeforeWritingAnyComponent(int count)
+        => Expect.FailedReason(BoundComponents.With(Point3d.Origin, toSeq(Enumerable.Range(1, count).Select(static value => (double)value))), RhinoReason.Mismatched);
+
     [Fact]
     public void AnIndexedEditTakesTheOfferedItemNearestThePickAndRefusesOnePastThem() {
         Assert.Equal([false, false, true], Seq(0.4d, 0.5d, 0.6d).Map(static pick => BoundComponents.With(value: true, Seq(pick)).ThrowIfFail()));

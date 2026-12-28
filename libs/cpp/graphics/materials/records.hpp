@@ -44,11 +44,19 @@ struct Refusal : scheduling::Failure {
 
 struct Step;
 
-struct Record;
+struct Value;
+
+struct Record {
+    const Definition* _Nullable definition{};
+    std::string name{};
+    std::string base{};
+    std::string source{};
+    std::vector<Value> values;
+};
 
 struct Source {
     std::string name{};
-    std::vector<Step> own{};
+    std::vector<Step> own;
 };
 
 struct Knot {
@@ -63,7 +71,7 @@ struct Response {
 };
 
 struct Follower {
-    Source source{};
+    Source source;
     Response response{};
     field_lane lane{};
     field_reach reach{};
@@ -79,7 +87,7 @@ struct Control {
 };
 
 struct Guide {
-    Source source{};
+    Source source;
     Response response{};
     field_lane lane{};
     std::array<double, 2U> extent{};
@@ -96,19 +104,11 @@ struct Value {
     bool stated{};
 };
 
-struct Record {
-    const Definition* _Nullable definition{};
-    std::string name{};
-    std::string base{};
-    std::string source{};
-    std::vector<Value> values{};
-};
-
 // --- [STEPS]
 
 struct Input {
     std::string surface{};
-    std::vector<Step> steps{};
+    std::vector<Step> steps;
 };
 
 struct Repeat {
@@ -186,6 +186,8 @@ inline auto accepted() -> std::expected<void, Refusal> { return {}; }
 auto shown(const glz::generic& value) -> std::string;
 
 auto is_name(std::string_view text) -> bool;
+
+auto word_number(std::string_view word) -> std::uint32_t;
 
 auto write_text(std::string& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal>;
 

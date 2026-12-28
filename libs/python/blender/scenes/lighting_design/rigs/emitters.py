@@ -1,4 +1,4 @@
-"""Lamps, sky and cards by the angle each stands at around a target."""
+"""Lamps and cards by the angle each stands at around a target."""
 
 from enum import auto, StrEnum
 import math
@@ -16,8 +16,8 @@ from rasm.records.structs import Case
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _NODES, _WEIGHTS = numpy.polynomial.legendre.leggauss(32)
-_PLACES: Final = (_NODES + 1.0) / 2.0
-_SHARES: Final = _WEIGHTS / 2.0
+PLACES: Final = (_NODES + 1.0) / 2.0
+SHARES: Final = _WEIGHTS / 2.0
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -56,22 +56,22 @@ class Area(Case, frozen=True, kw_only=True):
     def mean(self) -> float:
         """Mean light over the face, the middle of an even one being 1."""
         if self.shape == "RECTANGLE":
-            return float(_SHARES @ self._light(_PLACES[:, None], _PLACES) @ _SHARES)
-        turns = _PLACES * math.pi / 2.0
-        return 2.0 * float((_SHARES * _PLACES) @ self._light(_PLACES[:, None] * numpy.cos(turns), _PLACES[:, None] * numpy.sin(turns)) @ _SHARES)
+            return float(SHARES @ self._light(PLACES[:, None], PLACES) @ SHARES)
+        turns = PLACES * math.pi / 2.0
+        return 2.0 * float((SHARES * PLACES) @ self._light(PLACES[:, None] * numpy.cos(turns), PLACES[:, None] * numpy.sin(turns)) @ SHARES)
 
     def flux(self, half: float, /) -> float:
         """Returns the watts that put one watt per square meter on a card a meter away, `half` the panel's half width in meters, through the falloff of Cycles' grid."""
         area, norm = (math.pi, numpy.hypot) if self.shape == "ELLIPSE" else (4.0, numpy.maximum)
         corner, limit = math.atan(1.0 / self.aspect), self.spread / 2.0
         starts, spans = numpy.array((0.0, corner)), numpy.array((corner, math.pi / 2.0 - corner))
-        turns = starts[:, None] + spans[:, None] * _PLACES
+        turns = starts[:, None] + spans[:, None] * PLACES
         x, y = numpy.cos(turns), self.aspect * numpy.sin(turns)
         edges = numpy.minimum(numpy.arctan(half / norm(x, y)), limit)
-        angles = edges[..., None] * _PLACES
+        angles = edges[..., None] * PLACES
         away = numpy.tan(angles) / half
         light = self._light(away * x[..., None], away * y[..., None]) * (math.tan(limit) - numpy.tan(angles)) * numpy.sin(angles) * numpy.cos(angles)
-        delivered = 4.0 * float(spans @ (edges * (light @ _SHARES)) @ _SHARES) / (math.tan(limit) - limit)
+        delivered = 4.0 * float(spans @ (edges * (light @ SHARES)) @ SHARES) / (math.tan(limit) - limit)
         return math.pi * area * half**2 / self.aspect * self.mean / delivered
 
     def _light(self, x: NDArray[numpy.float64], y: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
@@ -151,24 +151,6 @@ class Light(Angle, frozen=True, kw_only=True):
                 return distance**2 * panel.flux(half)
 
 
-class AmbientLight(msgspec.Struct, frozen=True, kw_only=True):
-    """Sky, `stops` the exposure it alone gives a level card against the rig's.
-
-    `horizon` is its light at the horizon over that overhead, rising with the sine of the height between them: 1 for an
-    even sky, 0.45 for the mean overcast one and a third for the darker standard of the CIE. Below the horizon it stays as it is there.
-    """
-
-    color: Rgb = (1.0, 1.0, 1.0)
-    temperature: Positive | None = None
-    stops: Finite = 0.0
-    horizon: Positive = 1.0
-
-    @property
-    def mean(self) -> float:
-        """Light it gives a level card over that of an even sky as bright as its zenith."""
-        return (2.0 + self.horizon) / 3.0
-
-
 class Card(Angle, frozen=True, kw_only=True):
     """Panel facing the target from some radii of it: a flag in black, a bounce in any other color."""
 
@@ -184,4 +166,4 @@ class Card(Angle, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AmbientLight", "Angle", "AngularSize", "Area", "Card", "Emitter", "Light", "LightRole", "Point", "Spot", "Sun"]
+__all__ = ["Angle", "AngularSize", "Area", "Card", "Emitter", "Light", "LightRole", "Point", "Spot", "Sun"]

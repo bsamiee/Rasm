@@ -249,7 +249,7 @@ public static class MaterialEditor {
             MaterialParameter.Valued { Lanes: > 1 } vector when place.Lane.IsNone => toSeq(Range(0, vector.Lanes)).Bind(Lane),
             MaterialParameter.Valued valued => [Driven(MaterialValue.Number, new Domain<double>.Measured(Scaled(valued, valued.Whole)), None)],
             MaterialParameter.Picture => [Own(Row.Of<MaterialDesign, string>(title, held => held.Images.Find(image => string.Equals(image.Place, $"{step.Place}.{path}", StringComparison.Ordinal)).Map(static image => image.Path),
-                (held, file) => held.Edit(MaterialEdit.Set(at, file)), static _ => new Domain<string>.File(new FileRules(FileChoice.Open) { Kinds = [("Pictures", toSeq(ImageFile.Extensions).Strict())] }), MaterialPath.KeyOf(key, path)))],
+                (held, file) => held.Edit(MaterialEdit.Set(at, file)), static _ => new Domain<string>.File(new FileRules(FileChoice.Open) { Kinds = [("Pictures", toSeq(PictureFile.Extensions).Strict())] }), MaterialPath.KeyOf(key, path)))],
             MaterialParameter.Guide guide => [Guided(guide)],
             MaterialParameter.Response { Lanes: >= 3 } response => [Curved(MaterialValue.Color(new MaterialParameter.Color { Name = response.Name, Title = response.Title, Offset = 0, Lanes = response.Lanes }))],
             MaterialParameter.Response => [Curved(MaterialValue.Number)],

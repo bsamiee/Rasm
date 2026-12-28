@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
 public import Rendering
@@ -7,15 +8,15 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct FrontMark: DrawnEffect {
-    public enum Course: Equatable, Sendable {
-        case point(LayerPosition)
-        case line(Angle)
+@DefaultedCodable @MemberwiseInit(.public) public struct FrontMark: DrawnEffect {
+    @TaggedCodable(tag: "kind") public enum Course: Equatable, Sendable {
+        case point(_ center: LayerPosition)
+        case line(_ angle: Angle)
         case turn(from: Angle = .degrees(-90), about: UnitPoint = .center)
-        case wipe(effect_transition_wipe, seed: UInt32 = 0)
+        case wipe(_ wipe: effect_transition_wipe, seed: UInt32 = 0)
     }
 
-    public enum Pace: Equatable, Sendable {
+    public enum Pace: String, Codable, Equatable, Sendable {
         case area
         case distance
     }
@@ -30,7 +31,7 @@ public import SwiftUI
     public var feather: CGFloat = 0
     public var glow: EffectLength = 0
     public var glowShare: CGFloat = 0
-    public var picture: Image? = nil
+    public var picture: FieldPicture? = nil
     public var base: CGFloat = 1
     public var tint: EffectColor = .clear
     public var trail: EffectLength = 0
@@ -73,7 +74,7 @@ public import SwiftUI
         record.opacity = fade > 0 ? Float(leaving * leaving * (3 - 2 * leaving)) : 1
         record.pictured = picture == nil ? 0 : 1
         (record.source, record.flow, record.regions) = (edge.source, Float(edge.flow), UInt32(edge.regions.count))
-        let shown = [edge.image, picture].shared
+        let shown = [edge.picture, picture].shared
         return EffectDraw(record, payload: edge.rows(), picture: shown.picture, refusal: shown.refusal)
     }
 }
@@ -95,7 +96,7 @@ extension SurfaceEffect where Self == FrontMark {
         Self(progress: progress, course: .point(press), outline: outline, fill: fill, glow: 7.5, glowShare: 0.28)
     }
 
-    public static func scanReveal(_ progress: CGFloat, over picture: Image, angle: Angle = .zero, color: EffectColor = .stated(.cyan)) -> Self {
+    public static func scanReveal(_ progress: CGFloat, over picture: FieldPicture, angle: Angle = .zero, color: EffectColor = .stated(.cyan)) -> Self {
         Self(
             progress: progress, course: .line(angle), pace: .distance, crest: color, width: 36, feather: 0.75, picture: picture, base: 0.2, tint: color.opacity(0.35), trail: 80, grid: 16,
             gridOpacity: 0.3, fade: 0.08)

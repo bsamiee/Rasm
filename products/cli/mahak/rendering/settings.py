@@ -8,7 +8,6 @@ import shlex
 import subprocess
 from typing import Annotated, Final
 
-from anyio import CapacityLimiter
 from cyclopts import Group, Parameter
 from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
 from expression import Error, Ok
@@ -18,11 +17,12 @@ from rasm.mahak.rendering.prints import printed
 from rasm.mahak.rendering.shaders import designed, Shaders, shaders
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.catalog import Catalog
-from rasm.mahak.subjects.surfaces import Design
+from rasm.mahak.subjects.catalog import Catalog, lasting
+from rasm.mahak.subjects.designs import Design
+from rasm.mahak.views.frames import Conditions
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import completed, Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -47,8 +47,22 @@ class Selection:
             help="Views to draw, each at its own width, camera and lights. A comparison takes all of its medium when omitted. `sheet hand loupe microscope tilted` shows a print whole, at 10 cm, 1 cm and 1 mm, and leaning into the light.",
         ),
     ] = ()
-    light: Annotated[tuple[Light, ...], Parameter(consume_multiple=True, show_default=False, group=DRAWING, help="Lights to draw in, among those of each view. All of them when omitted.")] = ()
+    light: Annotated[
+        tuple[str, ...],
+        Parameter(
+            consume_multiple=True,
+            show_default=False,
+            group=DRAWING,
+            completer=lambda _: tuple(Light),
+            converter=lambda _, tokens: tuple(lasting(token.value) for token in tokens),
+            help=f"Lights to draw in: {', '.join(Light)}, each in the views that have it, or a photographed sky by its file or its name at Poly Haven, such as `kloofendal_43d_clear`, in every view with a light. Those of each view when omitted.",
+        ),
+    ] = ()
     pixels: Annotated[PositiveInt | None, Parameter(group=DRAWING, help="Columns and rows of a drawn still, those of its view when omitted.")] = None
+
+    def lights(self, cache: Path, /) -> Outcome[tuple[Conditions, ...]]:
+        """The lights to draw in, the standard ones where none is named, with each photographed sky fetched once into a cache."""
+        return completed(Conditions(light=word).lit(Path(), cache) for word in self.light or Light)
 
 
 @Parameter(name="*")
@@ -56,8 +70,19 @@ class Selection:
 class Sources:
     """Folders a word is looked up in when it is no path."""
 
-    library: Annotated[tuple[Path, ...], Parameter(consume_multiple=True, show_default=False, help="Folders holding references by title, each a map set or a folder with a `captures.json`.")] = ()
-    source: Annotated[Path | None, Parameter(group=DRAWING, help="Include root of the native library, which forms presets and designs of materials and prints.")] = None
+    library: Annotated[
+        tuple[Path, ...],
+        Parameter(
+            consume_multiple=True,
+            show_default=False,
+            converter=lambda _, tokens: tuple(Path(lasting(token.value)) for token in tokens),
+            help="Folders holding references by title, each a map set or a folder with a `captures.json`.",
+        ),
+    ] = ()
+    source: Annotated[
+        Path | None,
+        Parameter(group=DRAWING, converter=lambda _, tokens: Path(lasting(tokens[0].value)), help="Include root of the native library, which forms presets and designs of materials and prints."),
+    ] = None
     revision: Annotated[str, Parameter(group=DRAWING, show_default=False, help="Git revision of the native library to form them by. The files as they stand when omitted.")] = ""
 
     def catalog(self, cache: Path, /, *, medium: Medium | None = None, width: float | None = None, rate: float | None = None) -> Catalog:
@@ -86,7 +111,7 @@ class Machines:
 
     async def opened(self, cache: Path, /) -> Outcome[Renderer]:
         """Asks the machine what it draws with, drawn views being kept in a cache."""
-        return await Renderer.open(tuple(shlex.split(self.worker)), CapacityLimiter(self.workers), cache, self.blender)
+        return await Renderer.open(tuple(shlex.split(self.worker)), self.workers, cache, self.blender)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

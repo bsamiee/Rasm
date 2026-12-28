@@ -6,7 +6,7 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct PaneDrops: ComputeEffect {
+@MemberwiseInit(.public) public struct PaneDrops: ComputeEffect, Simulated {
     @MemberwiseInit(.public) public struct Stroke: Sendable {
         @Init(label: "_") public var path: effect_drops_stroke
         public var during: Range<Double>
@@ -35,16 +35,15 @@ internal import ShadingLayout
     public var drivers: EffectDriver { .clock }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let (light, encoding) = try textures.working(in: shading_color_encoding(), of: frame, into: &graph)
-        let (form, last) = try textures.streamed(Self.self, for: drops.capacity, like: light, by: clock, in: frame, into: &graph) { step, form, stream, _, _ in
-            plan(of: step, size: SIMD2(form.width, form.height), writing: [.form: .texture(form)], stream: stream)
+        try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.PaneDrops", into: &graph) { light, target, graph throws(RenderingError) in
+            let size = SIMD2(target.width, target.height)
+            let (form, last) = try textures.streamed(Self.self, for: drops.capacity, like: target, by: clock, in: frame, into: &graph) { step, form, stream, _, _ in
+                plan(of: frame.context.looped(step), size: size, writing: [.form: .texture(form)], stream: stream)
+            }
+            let given: [effect_drops_role: (any MTLTexture)?] = [.scene: light, .whole: try textures.leveled(whole?.light, into: &graph), .form: form]
+            let reading = given.mapValues { image in image.map { image in Pass.Plan.Resource.texture(image) } }
+            try graph.encode(plan(of: frame.context.looped(last), size: size, reading: reading, writing: [.picture: .texture(target)]))
         }
-        let target = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.PaneDrops")
-        let given: [effect_drops_role: (any MTLTexture)?] = [.scene: light, .whole: try textures.leveled(whole?.light, into: &graph), .form: form]
-        let picture = plan(
-            of: last, size: SIMD2(light.width, light.height), reading: given.mapValues { image in image.map { image in .texture(image) } }, writing: [.picture: .texture(target)])
-        _ = try graph.encode(picture)
-        try textures.present(target, as: encoding, in: frame, into: &graph)
     }
 
     private func plan(
@@ -52,9 +51,8 @@ internal import ShadingLayout
     ) -> Pass.Plan {
         let (weather, moved) = (storm.record(), strokes.compactMap { stroke in stroke.part(of: step) })
         let kept: Set<effect_drops_role> = stream == nil ? [] : [.drops, .film]
-        return Pass.Plan(
-            size: size, reading: reading, writing: writing, making: kept, stream: stream, step: stream.map { _ in step.index }, library: .bundle(EffectLibrary.bundle)
-        ) { [drops, whole] request, storage, bytes, refusal in
+        return Pass.Plan(size: size, reading: reading, writing: writing, making: kept, stream: stream, step: stream.map { _ in step.index }, library: .bundle(EffectLibrary.bundle)) {
+            [drops, whole] request, storage, bytes, refusal in
             moved.withUnsafeBufferPointer { strokes in
                 var scene = unsafe effect_drops_scene()
                 unsafe (scene.storm, scene.drops, scene.time, scene.elapsed) = (weather, drops, step.time, Float(step.seconds))

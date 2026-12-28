@@ -148,8 +148,8 @@ auto planned(const effect_ground_cover_scene& scene, const scheduling_request& r
         Plan plan{request, effect_ground_cover_role_picture};
         const auto frame = grown(scene, plants);
         const auto kinds = by_running_share(plants);
-        const auto terrain = plan.supplied(effect_ground_cover_role_terrain);
-        const auto density = plan.supplied(effect_ground_cover_role_density);
+        const auto terrain = given_whole(plan, effect_ground_cover_role_terrain);
+        const auto density = given_whole(plan, effect_ground_cover_role_density);
         const auto sunlight = plan.supplied(effect_ground_cover_role_sunlight);
         const auto held_depth = plan.supplied(effect_ground_cover_role_depth);
         const bool tested = held_depth != Resource::none;
@@ -177,7 +177,9 @@ auto planned(const effect_ground_cover_scene& scene, const scheduling_request& r
                 .comparison = scene.comparison
             };
             const auto read = [](std::uint32_t slot, Resource texture, scheduling_stage stage) {
-                return scheduling_argument{.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(texture), .access = scheduling_access_read, .stage = stage};
+                return scheduling_argument{
+                    .kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(texture), .access = scheduling_access_read, .stage = stage, .reach = {1U, 1U}
+                };
             };
             plan.add({.function = "effect_ground_cover_lit",
                          .draw = &draw,

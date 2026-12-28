@@ -58,23 +58,18 @@ auto Recorder::enqueue(const Pass& pass) -> void {
     storing.outcome = storing.outcome.and_then([&] { return send(std::span{&step, 1UZ}); });
 }
 
-auto Recorder::run(
-    scheduling_planner planner, const void* asked, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted)
-    -> Planned {
+auto Recorder::run(Operation operation, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted) -> Planned {
     constexpr auto most_roles = std::numeric_limits<std::uint64_t>::digits;
     const auto roles = [](std::uint64_t held, const auto& entry) static { return held | std::uint64_t{1U} << entry.first; };
     Planned made{.bound = std::vector<Bound>(most_roles)};
     std::ranges::for_each(std::views::concat(given, wanted), [&](const auto& entry) { made.bound[entry.first].resource = entry.second; });
-    const Operation operation{
-        .planner = planner,
-        .record = asked,
-        .request =
-            {.width = static_cast<std::uint32_t>(extent.width),
-                .height = static_cast<std::uint32_t>(extent.height),
-                .held = std::ranges::fold_left(given | std::views::filter([](const auto& entry) static { return entry.second != nil; }), std::uint64_t{}, roles),
-                .wanted = std::ranges::fold_left(wanted, std::uint64_t{}, roles)},
-        .resources = made.bound
+    operation.request = {
+        .width = static_cast<std::uint32_t>(extent.width),
+        .height = static_cast<std::uint32_t>(extent.height),
+        .held = std::ranges::fold_left(given | std::views::filter([](const auto& entry) static { return entry.second != nil; }), std::uint64_t{}, roles),
+        .wanted = std::ranges::fold_left(wanted, std::uint64_t{}, roles),
     };
+    operation.resources = made.bound;
     storing.outcome = storing.outcome.and_then([&] { return queue->steps(std::span{&operation, 1UZ}); }).and_then([&](const Recording& recording) { return send(recording.steps); });
     return made;
 }

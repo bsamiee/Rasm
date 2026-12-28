@@ -2,11 +2,10 @@
 
 from collections.abc import Callable, Mapping
 from functools import partial
-from importlib.resources import files
 from itertools import islice
 import math
 from types import MappingProxyType
-from typing import Annotated, Any, Final
+from typing import Any, Final
 
 from expression.extra.result import catch
 import msgspec
@@ -14,11 +13,12 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.lighting_design.references.presets import LOOKS
-from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Area, Light, LightRole, Point, Spot, Sun
+from rasm.lighting_design.rigs.emitters import Angle, Area, Light, LightRole, Point, Spot, Sun
 from rasm.lighting_design.rigs.placement import Rig
+from rasm.lighting_design.rigs.skies import LIGHT_RIGS, OvercastSky
 from rasm.rasters.analysis.lighting import LightingReading
 from rasm.rasters.analysis.metering import Samples
-from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, Rgb
+from rasm.rasters.color.colorimetry import Rgb
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Count
 from rasm.records.names import label
@@ -26,11 +26,7 @@ from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-CLEAR_HAZE: Final = 0.084
-FILL_SIZE: Final = math.radians(44.0)
 KEY_SIZE: Final = math.radians(17.0)
-SKY_COLOR: Final[Rgb] = (0.625, 1.0, 1.61)
-WHITE_AIR_MASS: Final = 1.74
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -45,7 +41,8 @@ class Matched(Case, frozen=True, kw_only=True):
     """
 
     rig: Rig = Rig(
-        lights=(Light(size=KEY_SIZE), Light(role=LightRole.FILL, size=FILL_SIZE), Light(role=LightRole.RIM, size=KEY_SIZE), Light(role=LightRole.ACCENT, size=KEY_SIZE)), ambient=AmbientLight()
+        lights=(Light(size=KEY_SIZE), Light(role=LightRole.FILL, size=math.radians(44.0)), Light(role=LightRole.RIM, size=KEY_SIZE), Light(role=LightRole.ACCENT, size=KEY_SIZE)),
+        sky=OvercastSky(horizon=1.0),
     )
     count: Count = 3
     keeps_fill: bool = False
@@ -65,7 +62,7 @@ class Matched(Case, frozen=True, kw_only=True):
         @numpy.errstate(over="raise", divide="raise", invalid="raise")
         def lit() -> Rig:
             if reading.hardness <= 0.0:
-                return msgspec.structs.replace(self.rig, lights=(), ambient=AmbientLight(color=filtered(reading.key)))
+                return msgspec.structs.replace(self.rig, lights=(), sky=OvercastSky(horizon=1.0, color=filtered(reading.key)))
             level = math.log2(peak(reading.key))
             key = Angle(azimuth=reading.direction[0] * math.pi / 2.0, elevation=reading.direction[1] * math.pi / 2.0)
             found: dict[LightRole, tuple[tuple[Angle, float, NDArray[numpy.float64]], ...]] = {
@@ -82,11 +79,11 @@ class Matched(Case, frozen=True, kw_only=True):
                 for light in self.rig.lights
                 for angle, stops, color in found.get(light.role, ((light, 0.0, numpy.asarray(light.color, dtype=numpy.float64)),))
             )
-            sky, stated = self.rig.ambient, next((light.azimuth for light in self.rig.lights if light.role is LightRole.KEY), 0.0)
+            sky, stated = self.rig.sky, next((light.azimuth for light in self.rig.lights if light.role is LightRole.KEY), 0.0)
             return msgspec.structs.replace(
                 self.rig,
                 lights=tuple(islice(lights, self.count)),
-                ambient=None if sky is None else msgspec.structs.replace(sky, color=filtered(reading.ambient), stops=sky.stops + math.log2(peak(reading.ambient)) - level),
+                sky=None if sky is None else msgspec.structs.replace(sky, color=filtered(reading.ambient), stops=sky.stops + math.log2(peak(reading.ambient)) - level),
                 cards=tuple(card.turned(key.azimuth - stated) for card in self.rig.cards),
             )
 
@@ -96,50 +93,19 @@ class Matched(Case, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def daylight(elevation: Annotated[float, msgspec.Meta(gt=0.0, le=math.pi / 2.0)], *, azimuth: float = 0.0, haze: Annotated[float, msgspec.Meta(ge=0.0)] = CLEAR_HAZE) -> Rig:
-    """Returns the rig of a sun at a height with the sky that comes with it, metered on level ground.
-
-    On a clear day the sun brings `127.5 exp(-0.21 m) sin h` klx to level ground through an air mass `m`, and the sky
-    `0.8 + 15.5 sqrt(sin h)` klx, so the sky outshines a low sun. Haze takes `exp(-m)` from the sun for each unit of depth, and the
-    sky gains 0.78 of it. Through more air the sun loses blue and gains red, near white above 35 degrees.
-
-    Args:
-        elevation: Height of the sun above the horizon in radians.
-        azimuth: Its angle from the camera's side toward the camera's right.
-        haze: Optical depth of the dust and mist straight up: 0.02 on a high mountain, 0.15 on a summer day, 0.45 over a city.
-    """
-    height = math.sin(elevation)
-    air = 1.0 / (height + 0.50572 * (math.degrees(elevation) + 6.07995) ** -1.6364)
-    clear = 127_500.0 * math.exp(-0.21 * air) * height
-    sun = clear * math.exp((CLEAR_HAZE - haze) * air)
-    sky = 800.0 + 15_500.0 * math.sqrt(height) + 0.78 * (clear - sun)
-    path = max(air - WHITE_AIR_MASS, 0.0)
-    lamp = Light(emitter=Sun(), azimuth=azimuth, elevation=elevation, size=math.radians(0.53), stops=math.log2(sun / (sun + sky)), color=_even((math.exp(0.0495 * path), 1.0, math.exp(-0.15 * path))))
-    return Rig(illuminance=sun + sky, meter=Angle(elevation=math.pi / 2.0), color_strength=1.0, lights=(lamp,), ambient=AmbientLight(color=_even(SKY_COLOR), stops=math.log2(sky / (sun + sky))))
-
-
-def _even(color: Rgb, /) -> Rgb:
-    """Scales a color to the luminance of white, so it changes no lux."""
-    luminance = float(numpy.asarray(color) @ numpy.asarray(BT709_RGB_TO_XYZ)[1])
-    return color[0] / luminance, color[1] / luminance, color[2] / luminance
-
-
-# --- [DOCUMENT]
-
-
-def _laid(record: str, stated: object, under: Mapping[str, Any] = MappingProxyType({}), /) -> dict[str, Any]:
+def _laid(record: str, stated: Any, under: Mapping[str, Any] = MappingProxyType({}), /) -> dict[str, Any]:
     """Lays what a look states over the look it stands on, each part in full. A name alone stands for the look of that name, and entries of a list change by theirs."""
-    own: Mapping[str, Any] = stated if isinstance(stated, Mapping) else {"base": stated}
+    own: Mapping[str, Any] = stated if isinstance(stated, dict) else {"base": stated}
     held = _laid(record, _DOCUMENT[record][own["base"]]) if "base" in own else under
 
-    def laid(key: str, value: object) -> object:
+    def laid(key: str, value: Any) -> Any:
         match _PARTS.get(key), value, held.get(key):
             case None, _, _:
                 return value
-            case part, list(), _:
-                return [_laid(part, entry) for entry in value]
-            case part, Mapping(), list() as entries:
-                return [_laid(part, value.get(entry["name"], {}), entry) for entry in entries if value.get(entry["name"], entry) is not None]
+            case part, list(entries), _:
+                return [_laid(part, entry) for entry in entries]
+            case part, dict(changes), list(entries):
+                return [_laid(part, changes.get(entry["name"], {}), entry) for entry in entries if changes.get(entry["name"], entry) is not None]
             case part, _, before:
                 return _laid(part, value, before or {})
 
@@ -164,9 +130,9 @@ def _light(row: Mapping[str, Any], /) -> Light:
 
 
 def _rig(row: Mapping[str, Any], /) -> Rig:
-    sky = row["sky"]
-    ambient = {**_glow(sky), "stops": math.log2(sky["level"]), "horizon": sky["horizon"]} if sky["level"] else None
-    return msgspec.convert({**row, "color_strength": 1.0, "lights": tuple(map(_light, row["lamps"])), "ambient": ambient, "cards": row.get("cards", ())}, Rig)
+    stated = row["sky"]
+    sky = {"kind": OvercastSky.__name__, **_glow(stated), "stops": math.log2(stated["level"]), "horizon": stated["horizon"]} if stated["level"] else None
+    return msgspec.convert({**row, "color_strength": 1.0, "lights": tuple(map(_light, row["lamps"])), "sky": sky, "cards": row.get("cards", ())}, Rig)
 
 
 def _matched(row: Mapping[str, Any], /) -> Matched:
@@ -180,11 +146,11 @@ def _named[T](record: str, made: Callable[[Mapping[str, Any]], T], /) -> dict[st
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_DOCUMENT: Final[Mapping[str, Mapping[str, Any]]] = {**LOOKS, **msgspec.json.decode(files().joinpath("light_rigs.json").read_bytes(), type=dict[str, dict[str, Any]])}
+_DOCUMENT: Final[Mapping[str, Mapping[str, Any]]] = {**LOOKS, **LIGHT_RIGS}
 _PARTS: Final = {"cards": "imaging_studio_card", "gel": "imaging_gel", "lamps": "imaging_studio_lamp", "rig": "imaging_studio_rig", "sky": "imaging_studio_sky"}
 
-RIGS: Final[Mapping[str, Rig | Matched]] = MappingProxyType(_named("imaging_studio_rig", _rig) | _named("imaging_studio_day", lambda day: daylight(**day)) | _named("imaging_rig_match", _matched))
+RIGS: Final[Mapping[str, Rig | Matched]] = MappingProxyType(_named("imaging_studio_rig", _rig) | _named("imaging_studio_day", lambda day: Rig.daylight(**day)) | _named("imaging_rig_match", _matched))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CLEAR_HAZE", "RIGS", "Matched", "daylight"]
+__all__ = ["RIGS", "Matched"]

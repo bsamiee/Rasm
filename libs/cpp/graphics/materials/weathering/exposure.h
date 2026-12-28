@@ -34,7 +34,7 @@ static_assert(sizeof(material_eaves) == 12U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_weathering::lost(const Surface_state held) const -> Dual<2> { return max(held.surroundings.worn, 0.0F); }
+inline auto material_weathering::lost(const Surface_state held) const -> Surface_loss { return max(held.surroundings.worn, 0.0F); }
 
 inline auto material_weathering::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     constexpr float opaque = 1.0e-4F;

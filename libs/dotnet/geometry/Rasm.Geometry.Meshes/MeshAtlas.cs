@@ -21,17 +21,7 @@ public sealed unsafe class MeshAtlas : IDisposable {
 
     public mesh_window Whole => new() { width = Raster.width, height = Raster.height };
 
-    // --- [SITES]
-
-    [Description("Site on one body of the shape under each texel, and its chart from 1, 0 where no chart lies. The top bit is set for a chart that lies mirrored over the shape. "
-        + "Texels within reach past a border take the site the surface goes on at, with a coverage of -1")]
-    public IO<(ReadOnlyMemory<mesh_site> Sites, ReadOnlyMemory<uint> Charts)> Sites(int body, Option<mesh_window> window = default, Option<IProgress<double>> progress = default)
-        => Native.Walked(progress, (atlas, cancelled, share) => {
-            mesh_window part = window.IfNone(Whole);
-            (mesh_site[] sites, uint[] charts) = (Rows<mesh_site>(part.Count), Rows<uint>(part.Count));
-            return Checked(NativeMethods.mesh_atlas_sites_read((mesh_atlas*)atlas, &part, (uint)body, cancelled, share, First(sites), First(charts)), nameof(Sites))
-                .Map(_ => ((ReadOnlyMemory<mesh_site>)sites, (ReadOnlyMemory<uint>)charts));
-        });
+    // --- [BORDERS]
 
     [Description("Texel that holds the surface where it goes on, a row for each texel within reach past a border, with a bit for each of its 8 neighbors that the texel there leads back to")]
     public IO<(ReadOnlyMemory<mesh_continuation> Continuations, ReadOnlyMemory<uint> Mutual)> Continuations(

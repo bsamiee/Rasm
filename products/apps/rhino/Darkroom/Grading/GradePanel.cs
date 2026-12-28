@@ -47,10 +47,9 @@ internal static class GradePanel {
                 () => new View.Flex(PhysicalAxis.Vertical, content) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal)) { Divided = true };
         View Tool<TTool>(string icon, string label, string empty, TTool tool) where TTool : PictureTool {
             View button = Row.Change<Workspace>(label, state => (state.Picture.Frame.IsSome, state.Walking) switch {
-                _ when state.View.Held<TTool>().IsSome => state.Tooled(None),
-                (false, _) => Error.New(Wording.Write(culture, empty)),
-                (true, true) => Error.New(Wording.Write(culture, "Picture.ReturnToCamera")),
-                (true, false) => state with { View = Overlays.OpenTool(state, tool) },
+                (false, _) when state.View.Held<TTool>().IsNone => Error.New(Wording.Write(culture, empty)),
+                (true, true) when state.View.Held<TTool>().IsNone => Error.New(Wording.Write(culture, "Picture.ReturnToCamera")),
+                _ => state.Toggled(tool),
             }).Styled(icon: Overlays.IconFor(icon)).Button(form.State, LabelPresentation.IconOnly);
             return workspace.View.Held<TTool>().IsSome ? button.WithState(StyleState.Chosen) : button;
         }
@@ -59,8 +58,8 @@ internal static class GradePanel {
         Option<string> unmeasured = workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
             ? Some("Levels.InspectingDifference") : Conversions.Present(workspace.ShowingModel || workspace.View.ViewportComparison.IsSome, "Levels.InspectingModel");
         View histogram = unmeasured.Map(key => ToneScope.Status(culture, key)).IfNone(() => workspace.Picture.Levels.Map<View>(levels =>
-            ToneScope.Histogram(levels, light, compact: true, activated: Conversions.Present(!workspace.Walking, Workspace.Write(workspace.Document,
-                view => Overlays.OpenTool(workspace with { View = view }, new PictureTool.Stops())))) with {
+            ToneScope.Histogram(levels, light, compact: true, activated: Conversions.Present(!workspace.Walking,
+                workspace.Write(static live => live.Toggled(new PictureTool.Stops())))) with {
                 Behavior = Behavior.None with { Help = new View.Text(Wording.Write(culture, workspace.Walking ? "Picture.ReturnToCamera" : "Picture.Graph")) },
             }).IfNone(() => ToneScope.Status(workspace.Picture, culture))) with { Width = Sizing.Fill, Height = Sizing.Content with { Limits = s_graph } };
         Form<Workspace> toneFields = form with {
@@ -226,7 +225,7 @@ internal static class GradePanel {
             new KeyPlan(workspace) {
                 Hover = hover,
                 Behavior = Behavior.None with {
-                    Interaction = new Interaction.Press(_ => Workspace.Write(workspace.Document, static view => view with { Sheet = new SheetState.Compare(view.Sheet.Seen) })),
+                    Interaction = new Interaction.Press(_ => workspace.Write(static live => live.Tooled(Some<PictureTool>(new PictureTool.Sheet())))),
                     Help = new View.Text(cameras),
                 },
                 Accessibility = new() { Role = AccessibilityRole.Button, Label = cameras },

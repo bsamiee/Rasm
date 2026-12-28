@@ -1,9 +1,11 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
+public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 public import Vector
@@ -16,7 +18,7 @@ public enum LayerCorners: Equatable, Sendable {
     case each(RectangleCornerRadii)
 }
 
-@MemberwiseInit(.public) public struct LayerDrops: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerDrops: Equatable, Sendable {
     public var count: Int = 3
     public var radius: EffectLength = 18
     public var orbit: EffectLength = 34
@@ -25,7 +27,7 @@ public enum LayerCorners: Equatable, Sendable {
     public var spreadsPerSecond: Double = 0.024
 }
 
-@MemberwiseInit(.public) public struct LayerBeads: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerBeads: Equatable, Sendable {
     public var count: Int = 160
     public var radii: ClosedRange<CGFloat> = 1.5...9
     public var gathering: Double = 3
@@ -33,7 +35,7 @@ public enum LayerCorners: Equatable, Sendable {
     public var seed: UInt32 = 0
 }
 
-@MemberwiseInit(.public) public struct TracedOutline: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct TracedOutline: Equatable, Sendable {
     public var frame: CGRect? = nil
     public var part: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     public var form: effect_layer_tracing = .distance
@@ -50,9 +52,9 @@ extension TracedOutline {
     }
 }
 
-public enum LayerFigure: Equatable, Sendable {
+@TaggedCodable(tag: "kind") public enum LayerFigure: Equatable, Sendable {
     case region(SurfaceRegion)
-    case rounded(LayerCorners = .theme, inset: EffectLength = 0, smoothness: CGFloat = 1, within: CGRect? = nil)
+    case rounded(_ corners: LayerCorners = .theme, inset: EffectLength = 0, smoothness: CGFloat = 1, within: CGRect? = nil)
     case drops(LayerDrops)
     case beads(LayerBeads)
     case window(columns: Int = 2, rows: Int = 2, bar: EffectLength = 4, wall: EffectLength = .share(1), inset: EffectLength = 0)
@@ -60,10 +62,10 @@ public enum LayerFigure: Equatable, Sendable {
     case traced(TracedOutline)
 }
 
-public enum LayerOutline: Equatable, Sendable {
+@TaggedCodable(tag: "kind") public enum LayerOutline: Equatable, Sendable {
     case bounds
     case content
-    case figures([LayerFigure], flow: EffectLength = 0, picture: Image? = nil)
+    case figures(_ figures: [LayerFigure], flow: EffectLength = 0, picture: FieldPicture? = nil)
 
     public static let picture = Self.figures([.traced(TracedOutline())])
 
@@ -77,7 +79,7 @@ public enum LayerOutline: Equatable, Sendable {
         .figures([.path(PathOutline(path, drawnIn: size, growth: growth))], flow: flow)
     }
 
-    public static func shape(_ picture: Image, range: CGFloat) -> Self {
+    public static func shape(_ picture: FieldPicture, range: CGFloat) -> Self {
         .figures([.traced(TracedOutline(form: range > 0 ? .level : .distance, range: range > 0 ? .points(range) : 1))], picture: picture)
     }
 }
@@ -87,7 +89,41 @@ internal struct LayerEdge {
     var regions: [effect_layer_region] = []
     var sides: [effect_layer_side] = []
     var flow: Double = 0
-    var image: Image? = nil
+    var picture: FieldPicture? = nil
+}
+
+// --- [DOCUMENTS] -----------------------------------------------------------------------
+
+extension LayerCorners: Codable {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let stated = try decoder.singleValueContainer()
+        let (name, radii) = (try stated.decodeIfMatching(String.self), try stated.decodeIfMatching([CGFloat].self))
+        switch (name, radii) {
+        case ("theme"?, _): self = .theme
+        case (_, let radii?): self = .each(try RectangleCornerRadii(stated: radii, at: decoder.codingPath))
+        case (_, nil): self = .even(try EffectLength(from: decoder))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var stated = encoder.singleValueContainer()
+        switch self {
+        case .theme: try stated.encode("theme")
+        case .even(let radius): try stated.encode(radius)
+        case .each(let radii): try stated.encode(radii.stated)
+        }
+    }
+}
+
+extension RectangleCornerRadii {
+    internal var stated: [CGFloat] { [topLeading, topTrailing, bottomTrailing, bottomLeading] }
+
+    internal init(stated: [CGFloat], at path: [any CodingKey]) throws(DecodingError) {
+        switch stated.count {
+        case 4: self.init(topLeading: stated[0], bottomLeading: stated[3], bottomTrailing: stated[2], topTrailing: stated[1])
+        case let count: throw .dataCorrupted(.init(codingPath: path, debugDescription: "\(count) radii, and a rectangle takes 4, clockwise from its leading top"))
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -97,6 +133,20 @@ extension LayerOutline {
         switch self {
         case .bounds, .content: []
         case .figures(let figures, _, _): figures
+        }
+    }
+
+    internal var drawing: FieldPicture? {
+        switch self {
+        case .bounds, .content: nil
+        case .figures(_, _, let picture): picture
+        }
+    }
+
+    internal func drawn(by picture: FieldPicture) -> Self {
+        switch self {
+        case .bounds, .content: self
+        case .figures(let figures, let flow, _): .figures(figures, flow: flow, picture: picture)
         }
     }
 
@@ -117,7 +167,7 @@ extension LayerOutline {
         case .content: return LayerEdge(source: .alpha)
         case .figures(let figures, let flow, let picture):
             var edge = figures.flatMap { figure in figure.edges(in: frame) }.prefix(Int(effect_layer_most_regions)).joined(source: .regions)
-            (edge.flow, edge.image) = (frame.points(flow), picture)
+            (edge.flow, edge.picture) = (frame.points(flow), picture)
             return edge
         }
     }

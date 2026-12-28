@@ -102,9 +102,8 @@ public sealed class RingStability {
         double third = (double)ThrustBand.MiddleThird;
         return section.Stones.Zip(section.Spans).Map((stone, index) => {
             (double from, double to) = stone.Second;
-            double raised = section.Raised(index);
             Seq<Joint> cuts = stone.First.Beds[0].Cons(ProfileLine.Sampling(from, to, section.Shape.Profile.Bedding).Tail.Init
-                .Map(at => new Joint(section.Inner(at), section.Outer(at, raised)))).Add(stone.First.Beds[1]).Strict();
+                .Map(at => section.Through(index, at))).Add(stone.First.Beds[1]).Strict();
             double center = (from + to) / 2d;
             BedPressure left = Beds[index].Pressure;
             BedPressure right = Beds[index + 1].Pressure;

@@ -65,16 +65,17 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def read(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[Locks]:
         """Reads a scene's locks, none before the first lock."""
-        return locked_store(self.stored(addon), scene)
+        return self.stored(addon).read(scene).map(lambda held: held.default_with(Locks))
 
     def lock_toggle(self, call: Call[LockRequest]) -> Outcome[Finished]:
         """Toggles a key's lock on the holder its button drew, in the holder scene's lock store."""
-        store, pointer = self.stored(call.addon), call.addon.identifier(self.owner)
-        return (
-            present("bpy.context", pointer, held_owner(getattr(call.context, pointer, None)))
-            .bind(lambda owner: locked_store(store, owner[0]).bind(lambda locks: store.write(owner[0], locks.toggled(owner[1], call.properties.key))))
-            .map(lambda _: Finished())
-        )
+        addon, pointer = call.addon, call.addon.identifier(self.owner)
+
+        def toggled(owner: tuple[bpy.types.Scene, str]) -> Outcome[Finished]:
+            scene, holder = owner
+            return self.read(addon, scene).bind(lambda locks: self.stored(addon).write(scene, locks.toggled(holder, call.properties.key))).map(lambda _: Finished())
+
+        return present("bpy.context", pointer, held_owner(getattr(call.context, pointer, None))).bind(toggled)
 
     def draw_toggle(self, key: str, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
         """Draws the button that locks or unlocks a key of the scene, view layer or compositor entry drawn over."""
@@ -91,11 +92,6 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 SETTING_LOCKS: Final = Locking(key="render_setup_locks")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def locked_store(store: RecordProperty[Locks], scene: bpy.types.Scene, /) -> Outcome[Locks]:
-    """Reads a scene's locks from a store, none before the first lock."""
-    return store.read(scene).map(lambda held: held.default_with(Locks))
 
 
 def held_owner(holder: object) -> Option[tuple[bpy.types.Scene, str]]:

@@ -58,6 +58,17 @@ internal static class Storms {
             select drawn, stable: !runs);
     }
 
+    internal static PlannedOperation Planned(ProceduralField.Weather weather, PixelExtent size)
+        => PlannedOperation.Asked(nameof(NativeMethods.effect_precipitation_plan), pins => Falling(weather, pins), size, effect_precipitation_role.picture, [
+            .. Seq((effect_precipitation_role.scene, weather.Scene.IsSome), (effect_precipitation_role.depth, weather.Depth.IsSome), (effect_precipitation_role.whole, weather.Whole.IsSome),
+                (effect_precipitation_role.surroundings, weather.Surroundings.IsSome)).Filter(static row => row.Item2).Map(static row => row.Item1),
+        ]);
+
+    internal static PlannedOperation Planned(ProceduralField.WetPane pane, PixelExtent size)
+        => PlannedOperation.Asked(nameof(NativeMethods.effect_drops_plan), pins => Struck(pane, size, pins), size, effect_drops_role.picture, [
+            effect_drops_role.scene, .. pane.Whole.Map(static _ => effect_drops_role.whole).ToSeq(), .. pane.Form.Map(static _ => effect_drops_role.form).ToSeq(),
+        ]);
+
     private static unsafe effect_precipitation_scene Falling(ProceduralField.Weather weather, PinnedMemory pins) {
         return new() {
             time = weather.Time, storm = weather.Settings.Storm.Parameters(), look = weather.Settings.Look.Parameters(working: Gamut.StandardRgb),

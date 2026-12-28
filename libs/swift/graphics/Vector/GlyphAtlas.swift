@@ -31,11 +31,13 @@ internal import simd
             let lower = arcs.reduce(SIMD2<Float>(repeating: .infinity)) { minimum, arc in simd_min(minimum, simd_min(arc.start, arc.end)) }
             let upper = arcs.reduce(SIMD2<Float>(repeating: -.infinity)) { maximum, arc in simd_max(maximum, simd_max(arc.start, arc.end)) }
             let extent = simd_max(upper - lower, SIMD2<Float>(repeating: 1e-6))
-            let scale = ((size - 2 * pad) / extent).min()
-            let origin = (size - extent * scale) * 0.5 - lower * scale
-            let (corner, shown) = (-origin / scale, size / scale)
+            let scale: Float = ((size - 2 * pad) / extent).min()
+            let margin: SIMD2<Float> = (size - extent * scale) * 0.5
+            let origin: SIMD2<Float> = margin - lower * scale
+            let (corner, shown): (SIMD2<Float>, SIMD2<Float>) = (-origin / scale, size / scale)
+            func laid(_ point: SIMD2<Float>) -> SIMD2<Float> { origin + scale * point }
             return (
-                arcs: arcs.map { arc in vector_arc(start: origin + scale * arc.start, control: origin + scale * arc.control, end: origin + scale * arc.end, placed: arc.placed) },
+                arcs: arcs.map { arc in vector_arc(start: laid(arc.start), control: laid(arc.control), end: laid(arc.end), placed: arc.placed) },
                 frame: CGRect(x: CGFloat(corner.x), y: CGFloat(corner.y), width: CGFloat(shown.x), height: CGFloat(shown.y))
             )
         }
@@ -52,14 +54,12 @@ internal import simd
         let sheet = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: wide * bounds.x, height: high * bounds.y, mipmapped: false)
         (sheet.storageMode, sheet.usage) = (.private, [.shaderRead, .shaderWrite])
         let texture = try device.texture(sheet, label: "GlyphAtlas")
+        let firsts = offsets.dropLast().map { offset in UInt32(offset) }
+        let starts = try device.buffer(copying: firsts.span, label: "GlyphTreeOffsets")
+        let atlas = vector_distance_atlas(tile: SIMD2<UInt32>(truncatingIfNeeded: tile), columns: UInt32(wide), reach: distanceRange)
         let pass = Pass(
-            "vector_multichannel_distance",
-            bindings: Pass.bindings(
-                [texture],
-                buffers: [
-                    .buffer(trees), .buffer(try device.buffer(copying: offsets.dropLast().map { offset in UInt32(offset) }.span, label: "GlyphTreeOffsets")),
-                    .value(vector_distance_atlas(tile: SIMD2(UInt32(tile.x), UInt32(tile.y)), columns: UInt32(wide), reach: distanceRange))
-                ]), library: .bundle(VectorScene.shaders), grid: .threads(MTLSize(width: bounds.x, height: bounds.y, depth: outlines.count)))
+            "vector_multichannel_distance", bindings: Pass.bindings([texture], buffers: [.buffer(trees), .buffer(starts), .value(atlas)]), library: .bundle(VectorScene.shaders),
+            grid: .threads(MTLSize(width: bounds.x, height: bounds.y, depth: outlines.count)))
         return (Self(texture: texture, tile: bounds, columns: wide, frames: placed.map(\.frame), distanceRange: distanceRange), pass)
     }
 }

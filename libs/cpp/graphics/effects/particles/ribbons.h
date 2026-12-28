@@ -27,7 +27,7 @@ typedef struct effect_ribbon_flight {
     packed_float3 corner MEANING("Least corner of the box the flow fills. A flat box counts in shorter sides of the picture and has no depth");
     packed_float3 size;
     packed_float2 ending MEANING("Shares of a life that pass in a second, for the longest life and for the shortest. 0 for ribbons that last until they leave the box");
-    float swirls PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Width of the swirls ribbons follow where no flow is given, in shorter sides");
+    float swirls PARAMETER(parameter_unit_one, 0x1p-10F, INFINITY, "Width of the swirls ribbons follow where no flow is given, in shorter sides");
     float speed PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Factor on the speed of the flow") USUAL(0.1F, 10.0F);
     float interval PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Length of the step");
     uint32_t stations MEANING("Places each ribbon keeps");

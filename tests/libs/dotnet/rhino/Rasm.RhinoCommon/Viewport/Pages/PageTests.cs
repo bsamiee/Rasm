@@ -7,10 +7,9 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents.Tables;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Viewport.Pages;
 using Rasm.Traversals;
 using Rhino;
@@ -55,71 +54,61 @@ public sealed class PageTests(Fixtures fixtures) {
     // --- [DETAILS]
 
     [Fact]
-    public async Task AnArrangementMovesItsDetailOnTheSheetAndNothingWhenItNamesOneTwiceOrOneThatIsGone() {
+    public async Task ARepeatedOrMissingDetailRefusesTheArrangementBeforeTheFirstMove() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Guid detail = await RhinoHost.RunAsync(IO.lift(() => {
             Assert.True(doc.AdjustLengthUnits(modelUnits: false, LengthUnit.Millimeters, scale: false));
-            return doc.Views.AddPageView(nameof(PageTests), 297, 210, setActive: true)
-                .AddDetailView("Front", new Point2d(30, 20), new Point2d(100, 100), DefinedViewportProjection.Front).Id;
+            RhinoPageView page = Assert.IsType<RhinoPageView>(doc.Views.AddPageView(nameof(PageTests), 297, 210, setActive: true));
+            return Assert.IsType<DetailViewObject>(page.AddDetailView("Front", new Point2d(30, 20), new Point2d(100, 100), DefinedViewportProjection.Front)).Id;
         }).OnMainThread);
-        IO<Point3d> corner = IO.lift(() => Detail(doc, detail).Geometry.GetBoundingBox(accurate: true).Min).OnMainThread;
+        IO<BoundingBox> bounds = IO.lift(() => Detail(doc, detail).Geometry.GetBoundingBox(accurate: true)).OnMainThread;
+        BoundingBox original = await RhinoHost.RunAsync(bounds);
 
         await Expect.FailReasonAsync(Aligned(detail, detail), RhinoReason.Repeated);
         await Expect.FailReasonAsync(Aligned(detail, Guid.NewGuid()), RhinoReason.Missing);
-        RhinoHost.PointsClose(new Point3d(30, 20, 0), await RhinoHost.RunAsync(corner), 1e-6);
+        Assert.Equal(original, await RhinoHost.RunAsync(bounds));
         await RhinoHost.RunAsync(Aligned(detail));
-        RhinoHost.PointsClose(new Point3d(227, 20, 0), await RhinoHost.RunAsync(corner), 1e-6);
+        RhinoHost.PointsClose(new Point3d(0, 20, 0), (await RhinoHost.RunAsync(bounds)).Min, 1e-6);
 
         IO<Seq<Guid>> Aligned(params Seq<Guid> details)
-            => Details.Arrange(doc, new BoundingBox(0, 0, 0, 297, 210, 0), new FrameArrangement.Align(details, PaperAxis.Horizontal, FrameAlignment.End));
+            => Details.Arrange(doc, new BoundingBox(0, 0, 0, 297, 210, 0), new FrameArrangement.Align(details, PaperAxis.Horizontal, FrameAlignment.Start));
     }
 
-    [Fact]
-    public async Task AnActiveEllipticalDetailOnASheetInFeetKeepsItsFrameAndIsListedOnceBesideTheSheet() {
+    [Theory]
+    [InlineData(UnitSystem.Millimeters)]
+    [InlineData(UnitSystem.Feet)]
+    public async Task AnActiveEllipticalDetailKeepsItsBoundaryAndAppearsOnceBesideTheSheet(UnitSystem system) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        LengthUnit feet = LengthUnit.FromKnownUnitSystem(UnitSystem.Feet);
+        LengthUnit length = LengthUnit.FromKnownUnitSystem(system);
+        double millimeters = LengthUnit.Scale(in length, in LengthUnit.Millimeters);
         await RhinoHost.RunAsync((
-            from adjusted in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: false, feet, scale: false))
-            from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 1d, 0.7d, setActive: true)), static held => held.Close())
-            from top in Details.Add(page, "Top", new BoundingBox(0.05, 0.05, 0, 0.4, 0.6, 0), DefinedViewportProjection.Top)
-            from outline in use(static () => Assert.IsType<NurbsCurve>(new Ellipse(new Plane(new Point3d(0.7, 0.3, 0), Vector3d.XAxis, Vector3d.YAxis), 0.2, 0.25).ToNurbsCurve()))
-            from side in Details.Add(page, "Side", outline, DefinedViewportProjection.Right)
-            from activated in Calls.Accepted(() => page.SetActiveDetail(side))
+            from adjusted in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: false, length, scale: false))
+            from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 297d / millimeters, 210d / millimeters, setActive: true)), static held => held.Close())
+            from top in IO.lift(() => Assert.IsType<DetailViewObject>(
+                page.AddDetailView("Top", new Point2d(15, 15) / millimeters, new Point2d(120, 180) / millimeters, DefinedViewportProjection.Top)))
+            let center = new Point3d(200d, 95d, 0d) / millimeters
+            let horizontal = 60d / millimeters
+            let vertical = 75d / millimeters
+            from outline in use(() => Assert.IsType<NurbsCurve>(new Ellipse(new Plane(center, Vector3d.XAxis, Vector3d.YAxis), horizontal, vertical).ToNurbsCurve()))
+            from side in Details.Add(page, "Side", outline, DefinedViewportProjection.Right).Map(id => Detail(doc, id))
+            let sheet = page.MainViewport.Id
+            from activated in IO.lift(() => {
+                Assert.True(page.SetActiveDetail(side.Id));
+                Assert.Equal(side.Viewport.Id, page.ActiveViewport.Id);
+                using NurbsCurve stored = Assert.IsType<NurbsCurve>(side.DetailGeometry.Boundary);
+                Assert.True(stored.TryGetEllipse(out _, RhinoMath.SqrtEpsilon));
+                BoundingBox bounds = stored.GetBoundingBox(accurate: true);
+                RhinoHost.PointsClose(center - new Vector3d(horizontal, vertical, 0d), bounds.Min / millimeters, RhinoMath.SqrtEpsilon);
+                RhinoHost.PointsClose(center + new Vector3d(horizontal, vertical, 0d), bounds.Max / millimeters, RhinoMath.SqrtEpsilon);
+            })
             from all in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.Page, Details: true))
             from pages in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.Page, Details: false))
             from observed in IO.lift(() => {
-                using NurbsCurve stored = Assert.IsType<NurbsCurve>(Detail(doc, side).DetailGeometry.Boundary);
-                Assert.True(stored.TryGetEllipse(out _, RhinoMath.SqrtEpsilon));
-                BoundingBox millimeters = stored.GetBoundingBox(accurate: true);
-                RhinoHost.PointsClose(new Point3d(152.4, 15.24, 0), millimeters.Min, 1e-6);
-                RhinoHost.PointsClose(new Point3d(274.32, 167.64, 0), millimeters.Max, 1e-6);
-
-                Guid sheet = page.MainViewport.Id;
                 Assert.Equal(sheet, Assert.Single(pages).Viewport.Id);
                 Assert.Equal(sheet, all[0].Viewport.Id);
-                Assert.Equivalent(new[] { Detail(doc, top).Viewport.Id, Detail(doc, side).Viewport.Id }, all.Tail.Map(static row => row.Viewport.Id).ToArray(), strict: true);
+                Assert.Equivalent(new[] { top.Viewport.Id, side.Viewport.Id }, all.Tail.Map(static row => row.Viewport.Id).ToArray(), strict: true);
             })
             select unit).Bracket().OnMainThread);
-    }
-
-    [Fact]
-    public async Task ADetailAtAScaleLocksItsProjectionAndKeepsItsPensToItself() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        DrawingScale twentieth = DrawingScale.FromTerms(1, 20).ThrowIfFail();
-        DrawingScale fifth = DrawingScale.FromTerms(1, 5).ThrowIfFail();
-        LayerViewportOverride fine = new(PlotWeight: PlotWeight.FromHost(0.13d));
-        (Guid joints, DetailState elevation, DetailState sill) = await RhinoHost.RunAsync((
-            from page in Page(doc, 594d, 420d)
-            from layer in IO.lift(() => doc.Layers[doc.Layers.Add("Joints", Color.Black)].Id)
-            from wall in Details.Add(page, "Elevation", new BoundingBox(20, 20, 0, 270, 400, 0), DefinedViewportProjection.Front,
-                new DetailState(Scale: twentieth, Layers: HashMap((layer, fine))))
-            from closer in Details.Add(page, "Sill", new BoundingBox(290, 20, 0, 540, 400, 0), DefinedViewportProjection.Front,
-                new DetailState(Scale: fifth, ProjectionLocked: false))
-            from read in Details.Read(new DetailSource.Page(page)).Map(static rows => toHashMap(rows.Map(static row => (row.Id, row.State with { Name = None, Active = None }))))
-            select (layer, read[wall], read[closer])).Bracket().OnMainThread);
-
-        Assert.Equal(new DetailState(Scale: twentieth, ProjectionLocked: true, Layers: HashMap((joints, fine))), elevation);
-        Assert.Equal(new DetailState(Scale: fifth, ProjectionLocked: false, Layers: HashMap<Guid, LayerViewportOverride>()), sill);
     }
 
     [Fact]

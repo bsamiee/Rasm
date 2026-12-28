@@ -8,7 +8,6 @@
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
-#include "codecs.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
@@ -84,10 +83,6 @@ typedef struct SUBJECT(age) Glitch {
     uint32_t reserved;
 
 #ifdef __METAL_VERSION__
-    struct Still {
-        auto operator()(const float2) const -> shading::Motion { return {float2(0.0F), 1.0F, 0.0F}; }
-    };
-
     auto scale(const float2 extent) const -> float2 { return float2(aspect, 1.0F) * metal::min(extent.x, extent.y); }
 
     template <typename T>
@@ -101,11 +96,6 @@ typedef struct SUBJECT(age) Glitch {
 
     template <typename Tap>
     [[gnu::always_inline]] auto shown(const float2 point, const float2 extent, const Glitch_place moved, const Tap tap) const -> float4;
-
-    template <typename Read, typename Tap>
-    [[gnu::always_inline]] auto operator()(const float2 point, const float2 extent, const Read read, const Tap tap) const -> float4 {
-        return shown(point, extent, place(point, extent, read, Still{}), tap);
-    }
 #endif
 } Glitch;
 
@@ -175,7 +165,7 @@ template <typename Read, typename Drag>
     const float2 unit = scale(extent);
     const bool follows = metal::any(float2(speeds) != 0.0F);
     const auto broken = [&](const Damage held, const float4 draw, const float2 offset, const float gain, const float share) {
-        const shading::Motion way = follows || carried != 0.0F ? drag(point - offset * unit) : Still{}(point);
+        const shading::Motion way = follows || carried != 0.0F ? drag(point - offset * unit) : shading::Motion{float2(0.0F), 1.0F, 0.0F};
         const float woken = follows ? way.confidence * linearstep(speeds[0], speeds[1], metal::length(way.offset) / side) : 1.0F;
         const float2 moved = side * float2(shift) * (2.0F * draw.xy - 1.0F) + float2(freeze) * offset * unit + carried * way.confidence * way.offset;
         return Damage{metal::mix(held.placed, gain * float4(moved, stops * (draw.yx - 0.5F)), share * woken), metal::mix(held.wrapped, gain * wraps, share * woken)};
@@ -276,21 +266,21 @@ template <typename Tap>
     const float taps = metal::clamp(metal::ceil(streak), 1.0F, float(glitch_limit_smear));
     const float4 color = fold(Steps<glitch_limit_smear>(taps), float4(0.0F), [&](const uint index, const float4 held) { return held + channels(1.0F - smear * (float(index) + 0.5F) / taps); }) / taps;
     const auto bent = [&] {
-        constexpr float3 range(1.0F, 0.5F, 0.5F);
         const float2 weights = light.shares().rb;
+        const float3 range(1.0F, 1.0F - weights.yx);
         const float4 straight = unpremultiply(color);
-        const float3 signal = jpeg::split(straight.rgb, weights);
+        const float3 signal = component_signal(straight.rgb, weights);
         const float3 magnitude = metal::abs(signal);
         const float3 curve = metal::max(magnitude - range, 0.0F) + range * metal::fast::powr(metal::min(magnitude / range, 1.0F), metal::fast::exp2(moved.bend.xyy));
         const float3 powered = metal::mix(signal, metal::copysign(curve, signal), float3(luma, chroma, chroma));
         const auto wrapped = [&] {
-            const auto change = [&](const float2 step) { return jpeg::split(unpremultiply(tap(float2(across.g, down.g) + step)).rgb, weights).x - signal.x; };
+            const auto change = [&](const float2 step) { return component_signal(unpremultiply(tap(float2(across.g, down.g) + step)).rgb, weights).x - signal.x; };
             const float rate = moved.wraps * metal::length(float2(change(float2(1.0F, 0.0F)), change(float2(0.0F, 1.0F))));
             const float stray = grain * (unit_draws(int4(int2(metal::floor(point + 0.5F * extent)), 0, 0), branch(seeded(blocks.seed), 5U)).x - 0.5F);
             return wave_form(1.0F - fall, 0.0F, fall).averaged(moved.wraps * powered.x + stray, Blur::of(float2(rate, 0.0F), 0.0F)).level;
         };
         const float3 striped = moved.wraps > 0.0F ? float3(wrapped(), powered.yz) : powered;
-        return premultiply(float4(jpeg::joined(striped, weights), straight.a));
+        return premultiply(float4(component_code(striped, weights), straight.a));
     };
     return moved.wraps > 0.0F || (metal::any(moved.bend != 0.0F) && metal::any(float2(luma, chroma) != 0.0F)) ? bent() : color;
 }

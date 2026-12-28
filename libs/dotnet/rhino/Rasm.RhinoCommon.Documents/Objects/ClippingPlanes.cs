@@ -41,8 +41,8 @@ public closed record ClipParticipation {
         => IO.lift(() => toHashSet(Listed.ToSeq().Bind(static held => toSeq(held.Layers))
             .Choose(index => Optional(doc.Layers.FindIndex(index)).Filter(static layer => !layer.IsDeleted).Map(static layer => layer.Id)))).OnMainThread;
 
-    internal Option<ClipParticipation> Moved(int source, int target)
-        => Listed.Filter(held => held.Layers.Contains(source)).Map(held => Of(held.Objects, held.Layers.Remove(source).TryAdd(target), held.Excluded));
+    internal Option<ClipParticipation> Moved(FrozenSet<int> sources, int target)
+        => Listed.Filter(held => held.Layers.Exists(sources.Contains)).Map(held => Of(held.Objects, held.Layers.Filter(layer => !sources.Contains(layer)).TryAdd(target), held.Excluded));
 
     internal void Write(ClippingPlaneSurface surface) {
         _ = Listed.Match(Some: held => surface.SetClipParticipation(held.Objects, held.Layers, held.Excluded), None: surface.ClearClipParticipationLists);
@@ -116,9 +116,6 @@ public static unsafe class ClippingPlanes {
     public static Step<ClippingPlaneSurface> DimensionStyle(RhinoDoc doc, ComponentRef<DimensionStyle> style)
         => Step.Write<ClippingPlaneSurface>(surface => DimensionStyles.Table.Find(doc, style)
             .Bind(found => IO.lift(() => { surface.DimensionStyleId = found.Id; })));
-
-    public static Step<ClippingPlaneSurface> DimensionStyle(Option<Guid> id)
-        => Step.Set(static (ClippingPlaneSurface surface) => surface.DimensionStyleId, Conversions.Unset(id));
 
     public static Step<ClippingPlaneSurface> Viewports(Seq<Guid> viewports) {
         HashSet<Guid> wanted = toHashSet(viewports);

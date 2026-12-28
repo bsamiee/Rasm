@@ -1,0 +1,13 @@
+{
+    "Stroke_marks": {
+        "ruled": { "width": 1.0, "full": 1.0, "synonyms": ["lines without ends"] },
+        "drawn": { "source": "Estimated", "length": 6.0, "width": 0.4, "full": 1.0, "jitter": 0.6, "shortening": 0.4, "thinning": 0.3, "taper": [0.2, 0.2], "synonyms": ["strokes"] },
+        "pencil": { "source": "Estimated", "length": 9.0, "width": 0.4, "full": 1.0, "breaking": 0.35, "jitter": 0.6, "shortening": 0.4, "thinning": 0.5, "unevenness": 0.5, "leaning": 0.043633231, "pressure": [0.35, 0.0], "taper": [0.35, 0.35], "synonyms": ["graphite", "sketched"] }
+    },
+    "hatch_family": {
+        "lines": { "spacing": 1.0, "wave": 2.0, "marks": "ruled", "synonyms": ["ruled", "parallel"] },
+        "dots": { "base": "lines", "lengths": [0.0, -1.0], "synonyms": ["round dots", "points"] },
+        "strokes": { "base": "lines", "marks": "drawn" },
+        "pencil": { "base": "lines", "marks": "pencil", "synonyms": ["graphite"] }
+    }
+}

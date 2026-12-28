@@ -38,7 +38,9 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
     float bow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest it strays sideways, over its radius") USUAL(0.0F, 0.2F);
     float bow_length PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Length over which it strays") USUAL(0.3F, 3.0F);
     float arc PARAMETER(parameter_unit_per_meter, 0.0F, 100.0F, "Curvature of the path the knife takes, 0 slicing flat and 1 over the distance peeling the log");
-    float feed PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth from one matched board or leaf to the next, the saw's kerf included, or that a peel sinks in one turn") USUAL(0.0003F, 0.05F);
+    float feed PARAMETER(
+        parameter_unit_meter, 0.0F, 0.1F, "Depth from one matched board or leaf to the next, the saw's kerf included, or that a peel sinks in one turn, none on a tile that closes round the log")
+        USUAL(0.0003F, 0.05F);
     float kerf PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Share of that depth the saw turned to dust, 0 for a knife. The two faces of one cut lie this far apart") USUAL(0.0F, 0.005F);
     uint32_t flitch PARAMETER(parameter_unit_one, 0U, 1000000U, "Rows of matched boards or leaves from one log before the next log, 0 for all of them");
     float stem_scatter PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height of the stem boards are cut from") USUAL(0.0F, 6.0F);
@@ -51,7 +53,13 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
 #ifdef __METAL_VERSION__
     auto row() const -> float2 { return float2(match == material_match_box ? 2.0F : 1.0F, match == material_match_box || match == material_match_book ? 2.0F : 1.0F); }
 
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(match == material_match_continuous ? float2(0.0F) : row() * leaf)}}; }
+    auto leafed() const -> bool { return match != material_match_continuous && metal::any(leaf > 0.0F); }
+
+    MEANING("Girth of the log along the side of a tile a peel runs round it, 0 for a flat cut and at a slant, which no tile closes") auto girth() const -> float2 {
+        return metal::select(float2(0.0F), float2(safe_div(math_tau, arc)), metal::abs(bearing(direction)).yx > 1.0F - 0x1p-20F);
+    }
+
+    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(leafed() ? row() * leaf : girth())}}; }
 
     auto cut(const Surface_state held, const Dual<2> level = {}, const Dual_vector<3, 2> motion = {}) const -> struct Wood_cut;
 #endif
@@ -101,7 +109,6 @@ struct Wood_cut {
     const bool scattered = match == material_match_random;
     const bool boxed = match == material_match_box;
     const bool whole = match == material_match_continuous;
-    const bool leafed = !whole && metal::any(leaf > 0.0F);
     const bool round = radius > 0.0F;
 
     // --- [ROUND_PIECES]
@@ -124,17 +131,18 @@ struct Wood_cut {
     const float2 middle = float3(held.unit.center).xy;
     const Dual_vector<2, 2> face{{{own[0], round ? bowed() : own[1]}}};
     const auto laid = whole ? rotation(run) * face + middle : face + float2(scattered || boxed ? 0.0F : metal::dot(middle, run), 0.0F);
-    const Lattice_repeat leaves = Lattice_repeat::fitted(held.period, float2(leaf), row());
-    const float2 index = leafed ? metal::floor(safe_div(laid.value(), leaves.pitch)) : whole ? float2(0.0F) : float2(int3(held.unit.address).xy);
-    const float2 cell = leafed ? leaves.wrapped(index) : index;
+    const Pattern_period tile = held.period.on(whole ? held.site : within);
+    const Lattice_repeat leaves = Lattice_repeat::fitted(tile, float2(leaf), row());
+    const float2 index = leafed() ? metal::floor(safe_div(laid.value(), leaves.pitch)) : whole ? float2(0.0F) : float2(int3(held.unit.address).xy);
+    const float2 cell = leafed() ? leaves.wrapped(index) : index;
     const Matched_piece piece = Matched_piece::of(match, cell, flitch);
-    const float2 seat = leafed ? (index - cell + piece.seat + 0.5F) * leaves.pitch : float2(0.0F);
+    const float2 seat = leafed() ? (index - cell + piece.seat + 0.5F) * leaves.pitch : float2(0.0F);
 
     // --- [PLACE_IN_THE_LOG]
 
     const int panel = as_type<int>(held.element);
     const uint yard = branch(seed, held.object.object ^ mixed_word(held.object.instance));
-    const uint lot = scattered && !leafed ? held.element : hashed(int4(int2(piece.block), leafed ? panel : 0, int(!scattered)), yard).x;
+    const uint lot = scattered && !leafed() ? held.element : hashed(int4(int2(piece.block), leafed() ? panel : 0, int(!scattered)), yard).x;
     const uint log = shared != 0U ? branch(seed, 0U) : lot;
     const float4 place =
         float4(height, across, distance, turn) + float4(stem_scatter, face_scatter, pith_scatter, turn_scatter) * (unit_draws(int4(as_type<int>(lot), 0, 0, 0), seed) - float4(0.0F, 0.5F, 0.5F, 0.5F));
@@ -151,15 +159,21 @@ struct Wood_cut {
     };
     const Dual<2> front = round ? arched() : Dual<2>();
 
+    // --- [PATH_OF_THE_KNIFE]
+
+    const Lattice_repeat turns = Lattice_repeat::fitted(leafed() ? Pattern_period() : tile, girth());
+    const bool closed = metal::any(turns.count > 0.0F);
+    const float curve = closed ? math_tau / metal::max(turns.pitch.x, turns.pitch.y) : arc;
+    const float wider = safe_div(1.0F, curve) - safe_div(1.0F, arc);
     const Dual<2> along = local[1] + place.y;
-    const Dual<2> depth = (own[2] + front + level.without_unresolved_variance()) * side - piece.depth(feed, kerf, side) - along * (feed * arc / math_tau);
-    const float turned = along.value * arc;
+    const Dual<2> depth = (own[2] + front + level.without_unresolved_variance()) * side - piece.depth(feed, kerf, side) - along * (closed ? 0.0F : feed * arc / math_tau);
+    const float turned = along.value * curve;
     const float2 onward = bearing(-turned);
     const float2 outward(-onward.y, onward.x);
-    const float2 track = along.value * safe_div(metal::sin(0.5F * turned), 0.5F * turned, 1.0F) * bearing(-0.5F * turned);
+    const float2 track = along.value * safe_div(metal::sin(0.5F * turned), 0.5F * turned, 1.0F) * bearing(-0.5F * turned) + float2(0.0F, wider);
     const auto path = Dual_vector<2, 2>::made([&](const int axis) {
-        const Dual<2> travel = along.mapped(track[axis], onward[axis], -arc * outward[axis]);
-        return travel + depth * along.mapped(outward[axis], arc * onward[axis], -arc * arc * outward[axis]);
+        const Dual<2> travel = along.mapped(track[axis], onward[axis], -curve * outward[axis]);
+        return travel + depth * along.mapped(outward[axis], curve * onward[axis], -curve * curve * outward[axis]);
     });
 
     const float2 lean = bearing(dip + M_PI_2_F * float(draw.x < crossing));

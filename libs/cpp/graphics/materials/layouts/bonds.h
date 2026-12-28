@@ -438,7 +438,7 @@ public:
             const uint entry = order != 0U ? shuffled_entry(index, row.count, order) : index;
             return Row_unit{entry, metal::max(row.first[entry].count, 1U), held.place + int(held.times), held.end(), spanned(row.first[entry]) + spread};
         };
-        const Row_unit held = fold(Steps<field_rows_limit>(row.count), Row_unit{}, passed, [&](const Row_unit held) { return held.times == 0U || offset >= held.end(); });
+        const Row_unit held = fold(Steps<field_rows_limit>(row.count), Row_unit{}, passed, [&](const Row_unit previous) { return previous.times == 0U || offset >= previous.end(); });
         const uint copy = metal::min(Steps<material_bond_count>(safe_div(offset - held.start, held.span)).count, metal::max(held.times, 1U) - 1U);
         return Row_unit{held.entry, held.times - copy, held.place, held.start, held.span}.moved(float(copy) * held.span, int(copy));
     }
@@ -501,11 +501,11 @@ public:
         const float2 give = parting.give() + float2(-slack, slack);
         const float least = spanned(float3(row.least));
 
-        const auto ended = [&](const bool stands, const Bond_corner corner, const material_division by, const material_division_unit_rows usual, const bool inward) -> Row_end {
+        const auto ended = [&](const bool stands, const Bond_corner corner, const material_division by, const material_division_unit_rows defaults, const bool inward) -> Row_end {
             const bool meets = lane == 0 && outer;
             const uint named = meets && corner.ending != 0U ? row_named<&material_row_ending::name>(by.endings, corner.ending) : by.endings.count;
             const bool replaced = named < by.endings.count;
-            const material_division_unit_rows units = replaced ? by.endings.first[named].units : usual;
+            const material_division_unit_rows units = replaced ? by.endings.first[named].units : defaults;
             const auto cornered = [&]() -> Row_end {
                 const material_division_unit shared = units.first[0];
                 const float own = spanned(shared);
@@ -584,8 +584,8 @@ public:
                 return {spread, gap, opened, led, 1.0F, 0, longer ? Row_unit{again.entry, cut.times, cut.place, cut.start, widest} : cut, length, pieces};
             };
             const auto balanced = [&]() -> Row_setting {
-                const float turned = fits ? opened : pace * fraction(share + 0.5F * (fraction(whole / pace) + 1.0F));
-                return {spread, gap, turned, turned > 0.0F ? int(again.count) : 0};
+                const float start = fits ? opened : pace * fraction(share + 0.5F * (fraction(whole / pace) + 1.0F));
+                return {spread, gap, start, start > 0.0F ? int(again.count) : 0};
             };
             return centered ? balanced() : parted();
         };
@@ -602,20 +602,20 @@ public:
         const auto stood = [&]() -> Row_setting { return {stated, parting.width, endless ? 0.0F : share * pace, endless ? 0 : int(again.count)}; };
         const Row_setting set = endless ? stood() : both ? bounded() : closes ? comes_round() : stood();
 
-        const float half = 0.5F * set.gap;
+        const float half_gap = 0.5F * set.gap;
         const float opening = begun.laid(set.spread);
         const float closure = closing.laid(set.spread);
-        const bool early = ends.x && x - low + half < opening;
-        const bool late = !early && ends.y && high - x + half < closure;
+        const bool early = ends.x && x - low + half_gap < opening;
+        const bool late = !early && ends.y && high - x + half_gap < closure;
         const bool repeated = !early && !late;
         const float from = (ends.x ? low + opening : 0.0F) + set.lead * set.scale;
         const float till = high - closure - set.lead;
-        const float reached = (back ? till - x : x - from) + half;
+        const float reached = (back ? till - x : x - from) + half_gap;
         const bool past = set.length >= 0.0F && reached >= set.cut.start;
         const bool cuts = repeated && past && set.pieces > 0 && reached < set.cut.start + set.length;
         const bool mirrored = late ? far.folded : repeated && (back || (halves > 1.0F && past && !cuts));
         const float base = early ? low : late ? (far.folded ? high : high + set.gap - closure) : mirrored ? till : from;
-        const float offset = metal::max(((mirrored ? base - x : x - base) + half) / set.scale, repeated ? -INFINITY : 0.0F);
+        const float offset = metal::max(((mirrored ? base - x : x - base) + half_gap) / set.scale, repeated ? -INFINITY : 0.0F);
         const float cut_share = set.length / float(metal::max(set.pieces, 1));
         const auto cut = [&] {
             const int piece = metal::min(int((reached - set.cut.start) / cut_share), set.pieces - 1);
@@ -746,18 +746,18 @@ public:
             const float growth = (room - count * stated) / metal::max(count - 1.0F, 1.0F);
             const bool whole = both && shift == 0.0F && growth >= give.x - slack && growth <= give.y + slack;
             const float turns = !metal::any(ends) && lane < 2 && closed[lane & 1] > 0.0F ? metal::max(metal::rint(closed[lane & 1] / stated), 1.0F) : 0.0F;
-            const float pitch = whole ? stated + growth : turns > 0.0F ? period[lane & 1] / turns : stated;
-            const float gap = parting.width + (whole ? growth : metal::clamp(pitch - stated, give.x, give.y));
+            const float spacing = whole ? stated + growth : turns > 0.0F ? period[lane & 1] / turns : stated;
+            const float gap = parting.width + (whole ? growth : metal::clamp(spacing - stated, give.x, give.y));
             const float spare = whole || row.cut == material_row_cut_last ? 0.0F : (row.cut == material_row_cut_first ? 1.0F : 0.5F) * (room - metal::floor(room / stated) * stated);
             const float base = (ends.x ? low + spare : ends.y ? high + parting.width : 0.0F) + shift;
-            return {int(metal::floor((metal::clamp(point[lane], low, high) - base + 0.5F * gap) / pitch)), pitch, gap, base, whole ? int(count) : 0, int(turns)};
+            return {int(metal::floor((metal::clamp(point[lane], low, high) - base + 0.5F * gap) / spacing)), spacing, gap, base, whole ? int(count) : 0, int(turns)};
         };
         const Drawn_places grids[2] = {placed(0, drawing.perpend, spanned(float3(row.shift) + float3(row.advance) * float(held.course))), placed(1, drawing.bed, 0.0F)};
         const int2 place(grids[0].place, grids[1].place);
         const uint own = drawing.letter(place);
         const material_bond_letter letter = row_at(drawing.letters, own);
         const int2 whole(extent.x, extent.y * (drawing.step != 0U ? extent.x : 1));
-        const auto parted = [&](const Unit_place found, const int side, const uint joint) {
+        const auto parted = [&](const Unit_place found, const int side, const uint seam) {
             const Drawn_places grid = grids[side];
             const int2 one(int(side == 0), int(side == 1));
             const auto joined = [&](const int way) {
@@ -775,7 +775,7 @@ public:
             const int ahead = longest == 0 ? after : metal::min(longest - 1 - behind, unbroken ? longest : after);
             const float2 limits(held.piece.low[lanes[side]], held.piece.high[lanes[side]]);
             const float2 clay(grid.base + float(place[side] - behind) * grid.pitch, grid.base + float(place[side] + ahead + 1) * grid.pitch - grid.gap);
-            return found.cut(lanes[side], endless ? limits : clay, limits, grid.gap, joint, endless ? 0 : wrapped_index(place[side] - behind, grid.turns));
+            return found.cut(lanes[side], endless ? limits : clay, limits, grid.gap, seam, endless ? 0 : wrapped_index(place[side] - behind, grid.turns));
         };
         return filled(parted(parted(held, 0, drawing.perpend), 1, drawing.bed), letter.kind, letter.inside, letter.quarters);
     }

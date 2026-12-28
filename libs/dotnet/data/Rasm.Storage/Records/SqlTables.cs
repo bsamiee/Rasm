@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Data.Common;
 using System.Globalization;
 using System.Linq.Expressions;
@@ -166,12 +167,12 @@ public static class SqlTables {
         => keys.Head.Match(
             Some: first => {
                 IOrderedQueryable<TRow> initial = first.Sort.Order switch {
-                    SortOrder.Ascending => source.OrderBy(first.Sort.Column.Selector, Nulls(first.Sort.Nulls, first.Nullable)),
-                    SortOrder.Descending => source.OrderByDescending(first.Sort.Column.Selector, Nulls(first.Sort.Nulls, first.Nullable)),
+                    ListSortDirection.Ascending => source.OrderBy(first.Sort.Column.Selector, Nulls(first.Sort.Nulls, first.Nullable)),
+                    ListSortDirection.Descending => source.OrderByDescending(first.Sort.Column.Selector, Nulls(first.Sort.Nulls, first.Nullable)),
                 };
                 return keys.Tail.Fold(initial, static (ordered, next) => next.Sort.Order switch {
-                    SortOrder.Ascending => ordered.ThenBy(next.Sort.Column.Selector, Nulls(next.Sort.Nulls, next.Nullable)),
-                    SortOrder.Descending => ordered.ThenByDescending(next.Sort.Column.Selector, Nulls(next.Sort.Nulls, next.Nullable)),
+                    ListSortDirection.Ascending => ordered.ThenBy(next.Sort.Column.Selector, Nulls(next.Sort.Nulls, next.Nullable)),
+                    ListSortDirection.Descending => ordered.ThenByDescending(next.Sort.Column.Selector, Nulls(next.Sort.Nulls, next.Nullable)),
                 });
             },
             None: () => source);
@@ -237,25 +238,20 @@ public static class SqlTables {
             bool nullable = sort.Column.IsNullable(descriptor);
             return column != sort.Column
                 ? Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Expected: sort.Column.MemberName, Actual: column.MemberName))
-                : sort.Column.IsTextualExact(descriptor, mapping) || (nullable && sort.Nulls is NullOrder.ProviderDefault)
+                : sort.Column.IsTextualExact(descriptor, mapping) || (nullable && sort.Nulls is Sql.NullsPosition.None)
                     ? Fault.Of(StorageReason.Unsupported, (Row: typeof(TRow), Column: sort.Column.MemberName, sort.Nulls))
                     : value.Match(
                         Some: held => sort.Column.Seek(row, descriptor, sort.Order, held, mapping)
-                            .Map(term => (term.Equal, After: Some(sort.Nulls is NullOrder.Last && nullable
+                            .Map(term => (term.Equal, After: Some(sort.Nulls is Sql.NullsPosition.Last && nullable
                                 ? Expression.OrElse(term.After, StoreMapping.IsNull(access))
                                 : term.After))),
                         None: () => nullable
-                            ? (Equal: StoreMapping.IsNull(access), After: sort.Nulls is NullOrder.First ? Some(StoreMapping.IsNotNull(access)) : None)
+                            ? (Equal: StoreMapping.IsNull(access), After: sort.Nulls is Sql.NullsPosition.First ? Some(StoreMapping.IsNotNull(access)) : None)
                             : Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Column: sort.Column.MemberName, Value: value)));
         }
     }
 
-    private static Sql.NullsPosition Nulls(NullOrder policy, bool nullable)
-        => (nullable, policy) switch {
-            (false, _) or (_, NullOrder.ProviderDefault) => Sql.NullsPosition.None,
-            (true, NullOrder.First) => Sql.NullsPosition.First,
-            (true, NullOrder.Last) => Sql.NullsPosition.Last,
-        };
+    private static Sql.NullsPosition Nulls(Sql.NullsPosition policy, bool nullable) => nullable ? policy : Sql.NullsPosition.None;
 
     // --- [WRITES]
 

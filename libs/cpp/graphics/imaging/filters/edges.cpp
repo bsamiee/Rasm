@@ -29,6 +29,7 @@ using scheduling::as_role;
 using scheduling::chain_of;
 using scheduling::constant;
 using scheduling::each_row;
+using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::includes;
@@ -94,7 +95,7 @@ auto planned(const imaging_edge_trace& trace, const scheduling_request& request)
 // --- [LINES]
 
 auto planned(const imaging_coherent_lines& lines, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within_limits(lines, lines.width, lines.threshold, lines.softness, lines.coherence, lines.fill), within("structure.deviation", lines.structure.deviation, 0.0, 4096.0)).transform([&] {
+    return within_limits(lines).transform([&] {
         Plan plan{request, imaging_coherent_lines_role_drawing};
         const auto content = plan.picture(scheduling_format_rgba16_float);
         const auto picture = plan.supplied(imaging_coherent_lines_role_picture);
@@ -121,12 +122,9 @@ auto carried(const imaging_contours& contours, const scheduling_request& request
     const auto drawable = [&](const imaging_contour_stroke& stroke, std::uint32_t row) {
         const auto& line = stroke.line;
         const bool spaced = line.wobble > 0.0F || line.breaks > 0.0F;
-        return every(within("strokes.marks", stroke.marks, 1.0, guides, row),
-            within("strokes.line.width", line.width, 0.0, greatest_finite, row),
+        return every(entry_within_limits<&imaging_contours::strokes>(stroke, row),
+            within("strokes.marks", stroke.marks, 1.0, guides, row),
             within("strokes.line.meters", line.meters, 0.0, includes(request.held, imaging_contour_role_depth) ? greatest_finite : 0.0, row),
-            within("strokes.line.alignment", line.alignment, -1.0, 1.0, row),
-            within("strokes.line.wobble", line.wobble, 0.0, greatest_finite, row),
-            within("strokes.line.breaks", line.breaks, 0.0, 1.0, row),
             within("strokes.line.spacing", line.spacing, spaced ? least_normal : 0.0, greatest_finite, row));
     };
     const auto guided = [&](const imaging_contour_mark& mark, std::uint32_t row) {

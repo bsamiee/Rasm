@@ -23,7 +23,7 @@ from rasm.rasters.files.formats import Format
 from rasm.rasters.files.images import opened, read_file
 from rasm.records.faults import accumulated, completed, Fault, keyed, Outcome, Reason
 from rasm.records.names import words
-from rasm.textures.materials.listing import Channel, Listing, packaged_listing, Plane, Transform
+from rasm.textures.materials.listing import Channel, listed, Listing, Plane, Transform
 from rasm.textures.materials.maps import ADDRESSES, COVERAGE, MaterialMaps, PITCH, Window
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -499,10 +499,6 @@ def _suffixes() -> frozenset[str]:
 
 def _text(spelled: tuple[str, ...], /) -> str:
     return "".join(spelled).casefold()
-
-
-def listed(listing: Listing | None, /) -> Outcome[Listing]:
-    return packaged_listing() if listing is None else Ok(listing)
 
 
 @cache

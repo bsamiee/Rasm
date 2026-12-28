@@ -10,6 +10,7 @@
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/imaging/analysis/structure_tensor.hpp"
+#include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 
@@ -19,7 +20,6 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within_limits;
@@ -44,7 +44,7 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
         const auto finished = as_role(imaging_kuwahara_role_finished, plan.picture(scheduling_format_any));
         const auto full = plan.picture(scheduling_format_rgba16_float);
         const auto steps = labels == Resource::none && numbers == Resource::none ? halvings(kuwahara, request) : 0U;
-        const auto content = plane(scheduling_format_rgba16_float, pyramid_level_side(request.width, steps), pyramid_level_side(request.height, steps));
+        const auto content = level_of(full, steps);
         const auto read = reduced(plan, picture, full, steps, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
         const auto given = plan.supplied(imaging_kuwahara_role_form);
         const auto deviation = kuwahara.uniformity * static_cast<float>(std::min(content.extent[0], content.extent[1]));

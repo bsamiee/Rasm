@@ -81,7 +81,7 @@ internal static class IndexQueries {
                .Map(static found => toSeq(found).Map(static hit => (hit.RowId, hit.Score))));
 
     internal static Fin<Func<DataConnection, IO<Seq<(long Row, double Score)>>>> Embedded<TRow>(bool hasExtension, SqliteTable table, Expression<Func<TRow, long>> rowId,
-        ReadOnlyMemory<float> embedding, Option<Expression<Func<TRow, bool>>> predicate, VectorSearchMode searchMode, int depth) where TRow : class
+        ReadOnlyMemory<float> embedding, Option<Expression<Func<TRow, bool>>> predicate, bool exact, int depth) where TRow : class
         => from index in table.Vector.ToFin(Fault.Of(StorageReason.Unsupported, (Row: table.Descriptor.ObjectType, Index: nameof(SqliteTable.Vector))))
            from loaded in Fault.Unless(hasExtension, StorageReason.Unavailable, (Row: table.Descriptor.ObjectType, Extension: "vec0"))
            from sized in Fault.Unless(embedding.Length == index.Dimensions, StorageReason.Invalid, (Row: table.Descriptor.ObjectType, index.Dimensions, embedding.Length))
@@ -89,7 +89,7 @@ internal static class IndexQueries {
            let vector = index.Column.Value<TRow, byte[]>()
            let present = index.Column.IsNotNull<TRow>()
            let distance = $"vec_distance_{index.Distance}({{0}}, {{1}})"
-           let scan = searchMode is VectorSearchMode.Exact || predicate.IsSome || depth > MaximumNeighbors
+           let scan = exact || predicate.IsSome || depth > MaximumNeighbors
            select new Func<DataConnection, IO<Seq<(long Row, double Score)>>>(db => IO
                .liftAsync(env => (scan
                        ? predicate

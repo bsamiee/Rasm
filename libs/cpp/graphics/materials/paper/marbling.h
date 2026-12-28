@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/primitives.h"
 
@@ -238,7 +239,6 @@ struct Floating_paint {
 
 inline auto material_marbling::operator()(const Surface_state held) const -> Surface_state {
     constexpr float covering = 4.0F;
-    constexpr float yielding = 0.25F;
     constexpr float spent = 1.0F / 256.0F;
 
     struct Worked_bath {
@@ -271,8 +271,7 @@ inline auto material_marbling::operator()(const Surface_state held) const -> Sur
             return metal::mix(-0.5F * metal::log(shown), kubelka_munk_ratio(shown) * covering, mean.a);
         };
         const Pigment coat = Pigment{Band_spectrum::reflecting(mean.rgb).mapped(absorbed), covering * mean.a} * left;
-        const auto met = [&] { return normal_survival((held.height.without_unresolved_variance() + reach) * -metal::rsqrt(yielding * yielding * reach * reach + held.height.variance)); };
-        const Dual<2> taken = (reach > 0.0F ? met() : Dual<2>(1.0F)) * paint.painted;
+        const Dual<2> taken = reached(held.height, reach) * paint.painted;
         const shading::Sheet bare = shading::sheet_light(held.surface);
         const auto marbled = shading::lit_through(held.surface, bare * (1.0F - taken.value) + laid_over(shading::layer_light(coat), bare) * taken.value);
         return held.with<&Surface_state::surface>(marbled).raised(taken * (thickness * left));

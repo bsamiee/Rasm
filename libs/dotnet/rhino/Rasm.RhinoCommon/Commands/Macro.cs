@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using Rasm.Editing;
@@ -53,30 +54,29 @@ internal sealed partial class ScriptWord {
 
     // --- [OPTIONS]
 
-    internal static Fin<LocalizeStringPair> OptionName(string english)
-        => Paired(english, HostUtils.RunningInRhino ? LocalText.Option(english).Local : english, isValue: false);
+    internal static Fin<LocalizeStringPair> OptionName(string english) => Paired(isValue: false, english, english);
 
-    internal static Fin<LocalizeStringPair> OptionName<TState>(Property<TState> property) where TState : notnull => OptionName(Named(property));
+    [Description("The word a macro writes for the property, with the translation its caption has in a panel")]
+    internal static Fin<LocalizeStringPair> OptionName<TState>(Property<TState> property) where TState : notnull
+        => Paired(isValue: false, Named(property), property.Name, Named(property));
 
-    internal static Fin<LocalizeStringPair> OptionValue(string english, string local) => Paired(english, local, isValue: true);
+    internal static Fin<LocalizeStringPair> OptionValue(string english) => Paired(isValue: true, english, english);
 
-    internal static string Option<TState>(Property<TState> property) where TState : notnull {
-        string raw = Named(property);
-        return Paired(raw, raw, isValue: false).Map(static pair => pair.English).IfFail(raw);
-    }
+    internal static string Option<TState>(Property<TState> property) where TState : notnull
+        => OptionName(property).Map(static pair => pair.English).IfFail(_ => Named(property));
 
     internal static Fin<string> Token(string word)
         => Fault.Unless(word.Length > 0 && string.Equals(Stripped(word), word, StringComparison.Ordinal), RhinoReason.Unqualified, word).Map(_ => word);
 
-    private static Fin<LocalizeStringPair> Paired(string english, string local, bool isValue) {
-        Func<string, bool> valid = isValue ? CommandLineOption.IsValidOptionValueName : CommandLineOption.IsValidOptionName;
-        return HostUtils.RunningInRhino
-            ? Optional(RhinoGet.StringToCommandOptionName(english, local)).Filter(pair => valid(pair.English) && valid(pair.Local)).ToFin(Fault.Of(RhinoReason.Invalid, english))
-            : (Portable(english), Portable(local)).Apply(static (first, second) => new LocalizeStringPair(first, second)).As();
-
-        Fin<string> Portable(string raw)
-            => Validated(raw).Map(static string (word) => word).Bind(word => Fault.Unless(isValue || !Rune.IsDigit(Rune.GetRuneAt(word, 0)), RhinoReason.Invalid, raw).Map(_ => word));
-    }
+    [Description("A translation the command line cannot take leaves the English word")]
+    private static Fin<LocalizeStringPair> Paired(bool isValue, string english, params Seq<string> said)
+        => HostUtils.RunningInRhino
+            ? said.Choose(LocalText.Translated).Add(english)
+                .Choose(local => Optional(RhinoGet.StringToCommandOptionName(english, local))
+                    .Filter(pair => Seq(pair.English, pair.Local).ForAll(isValue ? CommandLineOption.IsValidOptionValueName : CommandLineOption.IsValidOptionName))).Head
+                .ToFin(Fault.Of(RhinoReason.Invalid, english))
+            : Validated(english).Map(static string (word) => word).Bind(word => Fault.Unless(isValue || !Rune.IsDigit(Rune.GetRuneAt(word, 0)), RhinoReason.Invalid, english)
+                .Map(_ => new LocalizeStringPair(word, word)));
 
     private static string Named<TState>(Property<TState> property) where TState : notnull
         => (property.Key is Key.Path { Segments: [.., var last] } ? last : property.Key) switch {

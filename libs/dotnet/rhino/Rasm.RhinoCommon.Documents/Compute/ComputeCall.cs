@@ -25,8 +25,6 @@ internal sealed record Request(string Path, Func<int, bool, Fin<(byte[] Json, in
 
     internal Func<Reply, Option<Error>> Explained { get; init; } = static _ => None;
 
-    internal Option<ScriptLanguage> Language { get; init; }
-
     internal bool Joins { get; init; }
 
     internal bool Shortens { get; init; }
@@ -48,7 +46,6 @@ internal sealed record Request(string Path, Func<int, bool, Fin<(byte[] Json, in
             RhinoMinimum = int.Max(rhino, RhinoVersion) is > ComputeJson.ServerVersion and var major
                 ? Some(Needs.RhinoMinimum.Fold(new Version(major, 0), static (held, stated) => held > stated ? held : stated))
                 : Needs.RhinoMinimum,
-            Languages = Needs.Languages + Language.ToSeq(),
         };
 
     internal Request Returning(Seq<string> members)
@@ -77,7 +74,7 @@ public sealed record ComputeCall<T> where T : notnull {
 
     internal Func<JsonElement, Option<string>, Fin<T>> Read { get; }
 
-    [Description("Rhino version that geometry is written for in both directions. Only a server with this Rhino or a newer one is asked")]
+    [Description("Rhino version that geometry is written for in both directions. A server with an older Rhino is not asked")]
     public int RhinoVersion { get => Asked.RhinoVersion; init => Asked = Asked with { RhinoVersion = value }; }
 
     [Description("What a server must have before it is asked, beside what the call itself shows")]

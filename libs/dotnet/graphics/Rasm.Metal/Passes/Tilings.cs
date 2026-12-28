@@ -83,10 +83,11 @@ internal static class Tilings {
     private static IO<Unit> Laid(CommandScope scope, Tiling.Laid laid, MPSImage shown)
         => scope.Record(nameof(Planners.imaging_mosaic_plan),
             _ => laid.Mosaic.Parameters(working: laid.Working, cuts_seed: laid.Cuts.Parameters(), setting_seed: laid.Faces.Parameters(),
-                course_interval: laid.Lead.Moved.Seconds, course_motion: laid.Lead.Moved.Field, texels: default, numbers: laid.Drawing.Map(static held => held.Greatest).IfNone(0u), origin: default, whole: default), (imaging_mosaic_role.shown, shown), [
+                course_interval: laid.Lead.Moved.Seconds, course_motion: laid.Lead.Moved.Field, texels: laid.Points.Map(static held => new metal_grid_origin { x = (uint)held.Extent.Width, y = (uint)held.Extent.Height }).IfNone(default(metal_grid_origin)),
+                numbers: laid.Drawing.Map(static held => held.Greatest).IfNone(0u), origin: default, whole: default), (imaging_mosaic_role.shown, shown), [
                     (imaging_mosaic_role.picture, laid.Input), (imaging_mosaic_role.detail, laid.Detail),
                     (imaging_mosaic_role.drawing, laid.Drawing.Map(static held => held.Regions)),
-                    (imaging_mosaic_role.glasses, laid.Glasses), (imaging_mosaic_role.borders, laid.Borders),
+                    (imaging_mosaic_role.points, laid.Points.Map(static held => held.Places)), (imaging_mosaic_role.glasses, laid.Glasses), (imaging_mosaic_role.borders, laid.Borders),
                     .. laid.Lead.Guides.Map(static guide => (imaging_mosaic_role.guides + (uint)guide.Kind, guide.Source)),
                 ], keeps: laid.Lead.Motion.IsSome);
 

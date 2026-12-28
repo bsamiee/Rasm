@@ -126,12 +126,12 @@ typedef struct SUBJECT(tone) Photocopier {
 
 typedef enum __attribute__((enum_extensibility(closed))) Imaging_scan_role : uint32_t {
     imaging_scan_role_reflectance MEANING("What the sheet turns back with coverage in alpha, or any finished picture, linear Rec.709 and premultiplied"),
-    imaging_scan_role_relief MEANING("Height of the sheet, its slope and coverage, as print_role_surface holds them. A flat picture has none"),
-    imaging_scan_role_specular MEANING("Light its face mirrors, then its roughness, as print_role_specular holds them. A photograph shows it"),
-    imaging_scan_role_transmission MEANING("Light it passes from behind, then the metal in its face, as print_role_transmission holds them. A photograph shows it"),
+    imaging_scan_role_relief MEANING("Height of the sheet, its slope and coverage, as imaging_print_role_surface holds them. A flat picture has none"),
+    imaging_scan_role_specular MEANING("Light its face mirrors, then its roughness, as imaging_print_role_specular holds them. A photograph shows it"),
+    imaging_scan_role_transmission MEANING("Light it passes from behind, then the metal in its face, as imaging_print_role_transmission holds them. A photograph shows it"),
     imaging_scan_role_charge MEANING("Darkness the drum holds before toner, of the last copy"),
     imaging_scan_role_picture
-    MEANING("The scan, the photograph or the last copy, linear. imaging_sensor_plan records a photograph as a sensor would, and imaging_print_plan lays a copy on a sheet as print_role_toner")
+    MEANING("The scan, the photograph or the last copy, linear. imaging_sensor_plan records a photograph as a sensor would, and imaging_print_plan lays a copy on a sheet as imaging_print_role_toner")
 } Imaging_scan_role;
 
 static_assert(sizeof(Scan_debris) == 192U && alignof(Scan_debris) == 4U && sizeof(Scan_key) == 16U && sizeof(Imaging_scan) == 364U && sizeof(Photocopier) == 176U);

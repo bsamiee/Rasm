@@ -1,3 +1,4 @@
+using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Testing;
@@ -9,15 +10,16 @@ namespace Rasm.RhinoCommon.Pure.Tests.Settings;
 
 public sealed class PreferenceTests {
     [Fact]
-    public async Task AFailedChangeUnwindsRepeatedWritesInReverseAndStopsBeforeTheNextOne() {
-        Atom<Seq<int>> writes = Atom(Seq(1));
-        Preference<int> gain = Preference.Of(writes.ValueIO.Map(static values => values[^1]), value => writes.SwapIO(values => values.Add(value)).Map(unit));
-        Preference<int> locked = Preference.Of(IO.pure(8), static _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unwritable, "iso")));
-
-        await Expect.FailReasonAsync(Preference.Swap(gain.Swap(2), gain.Swap(2), gain.Swap(5), locked.Swap(9), gain.Swap(-1)), RhinoReason.Unwritable);
-
-        Assert.Equal(Seq(1, 2, 5, 2, 1), writes.Value);
-    }
+    public Task AFailedPreferenceChangeUnwindsRepeatedWritesInReverseAndStopsBeforeTheNextOne()
+        => Gen.Int[1, 20].Array[2, 12].SampleAsync(static async increments => {
+            Seq<int> levels = toSeq(increments).Scan(0, static (prior, step) => prior + step);
+            Atom<Seq<int>> writes = Atom(Seq(levels[0]));
+            Preference<int> gain = Preference.Of(writes.ValueIO.Map(static values => values[^1]), value => writes.SwapIO(values => values.Add(value)).Map(unit));
+            Preference<int> locked = Preference.Of(IO.pure(8), static _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unwritable, "iso")));
+            Seq<IO<IO<Unit>>> attempts = levels.Tail.Bind(level => Seq(gain.Swap(level), gain.Swap(level)));
+            await Expect.FailReasonAsync(Preference.Swap(attempts.Add(locked.Swap(9)).Add(gain.Swap(-1))), RhinoReason.Unwritable);
+            Assert.Equal(levels.Concat(levels.Reverse().Skip(1)), writes.Value);
+        });
 
     [Fact]
     public async Task AFailedWriteThatAlreadyChangedTheValueIsReversedEvenWhenItsRestorationAlsoFails() {

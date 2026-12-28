@@ -222,8 +222,8 @@ public sealed record RailOutlines(RailCuts Cuts) : IOperation<(Curve Inner, Curv
     public IO<RailOutlineShapes> Run(Conditions conditions, (Curve Inner, Curve Outer) subject)
         => Calls.OnGeometry([subject.Inner, subject.Outer], (Cuts switch {
             Seq<Line> lines => Calls.Each(lines.Map((line, index) =>
-                from inner in Crossing(conditions, subject.Inner, line, line.From, index)
-                from outer in Crossing(conditions, subject.Outer, line, line.To, index)
+                from inner in Met(conditions, subject.Inner, line, line.From, index)
+                from outer in Met(conditions, subject.Outer, line, line.To, index)
                 select (Inner: inner, Outer: outer))),
             Seq<ValueTuple<double, double>> places => IO.pure(places),
             Spacing spacing => IO.lift(() => spacing.On(conditions.Tolerances, subject.Inner))
@@ -237,7 +237,7 @@ public sealed record RailOutlines(RailCuts Cuts) : IOperation<(Curve Inner, Curv
             return rails.Outer.Parameter(foot).Map(rails.Outer.PointAt).Map(near => new Line(foot, near - foot - (near - foot) * tangent * tangent))
                 .Bind(line => Fault.Unless(line.IsValid, RhinoReason.Invalid, line, index).Map(_ => line));
         })
-           from outer in Crossing(conditions, rails.Outer, square, square.To, index)
+           from outer in Met(conditions, rails.Outer, square, square.To, index)
            select (station, outer);
 
     private IO<RailOutlineShapes> Outlined(Conditions conditions, (Curve Inner, Curve Outer) rails, Seq<(double Inner, double Outer)> places)
@@ -267,8 +267,7 @@ public sealed record RailOutlines(RailCuts Cuts) : IOperation<(Curve Inner, Curv
             .Bind(reverse => Scopes.Transfer(Calls.Of(() => reverse ? rail.Trim(end, start) : rail.Trim(start, end)), piece =>
                 when(reverse, Calls.Accepted(piece.Reverse)).As().Map(_ => piece)));
 
-    private static IO<double> Crossing(Conditions conditions, Curve rail, Line cut, Point3d end, int index)
-        => new CurveCrossing(cut).Run(conditions, rail)
-            .Bind(crossed => IO.lift(() => crossed.Nearest(rail, end).Map(static hit => hit.Parameter)
-                .MapFail(missing => Fault.Of(RhinoReason.Missing, cut, index, missing))));
+    private static IO<double> Met(Conditions conditions, Curve rail, Line cut, Point3d end, int index)
+        => Scopes.Acquired(new Crossing(cut).Run(conditions, rail)).Bind(crossed => IO.lift(() => crossed.Nearest(end).ToOption().Bind(static hit => hit.Parameter)
+            .ToFin(Fault.Of(RhinoReason.Missing, cut, index)))).Bracket();
 }

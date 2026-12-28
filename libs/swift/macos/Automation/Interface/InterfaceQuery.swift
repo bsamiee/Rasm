@@ -178,6 +178,10 @@ public enum InterfaceQuery: Decodable, Sendable {
         public struct Match: Encodable, Sendable {
             public let reference: ElementReference
             public let attributes: [Attribute]
+            public let attributeNames: EncodedResult<[String]>?
+            public let actions: EncodedResult<[Inspection.Result.Node.Action]>?
+            public let parameterizedAttributes: EncodedResult<[String]>?
+            public let writability: [String: EncodedResult<Bool>]?
         }
 
         public struct Parameterized: Encodable, Sendable {
@@ -197,6 +201,8 @@ public enum InterfaceQuery: Decodable, Sendable {
         case candidates
         case matching
         case attributes
+        case details
+        case checkingSettable
         case offset
         case limit
         case maxArrayCount
@@ -213,6 +219,8 @@ public enum InterfaceQuery: Decodable, Sendable {
         public let candidates: Candidates
         public let criteria: Criteria
         public let attributes: [NSAccessibility.Attribute]
+        public let details: Set<Inspection.Detail>
+        public let checkingSettable: [NSAccessibility.Attribute]
         public let offset: Int
         public let limit: Int
         public let maxArrayCount: Int?
@@ -227,17 +235,26 @@ public enum InterfaceQuery: Decodable, Sendable {
         case stringForRange(start: Int, end: Int)
         case boundsForRange(start: Int, end: Int)
         case attributedStringForRange(start: Int, end: Int)
+        case rtfForRange(start: Int, end: Int)
         case lineForIndex(index: Int)
         case rangeForLine(line: Int)
         case rangeForIndex(index: Int)
+        case styleRangeForIndex(index: Int)
         case rangeForPosition(at: CGPoint)
+        case layoutPointForScreenPoint(at: CGPoint)
+        case screenPointForLayoutPoint(point: CGPoint)
+        case layoutSizeForScreenSize(size: CGSize)
+        case screenSizeForLayoutSize(size: CGSize)
         case cellForColumnAndRow(column: Int, row: Int)
         case indexForChild(child: ElementReference)
+        case indexForChildInNavigationOrder(child: ElementReference)
+        case convertRelativeFrame(frame: CGRect)
     }
 
     public init(
-        root: Root = .application, candidates: Candidates? = nil, matching criteria: Criteria = Criteria(), attributes: [NSAccessibility.Attribute] = defaultAttributes, offset: Int = 0,
-        limit: Int = defaultLimit, maxArrayCount: Int? = nil, arrayOffsets: [NSAccessibility.Attribute: Int] = [:]
+        root: Root = .application, candidates: Candidates? = nil, matching criteria: Criteria = Criteria(), attributes: [NSAccessibility.Attribute] = defaultAttributes,
+        details: Set<Inspection.Detail> = [], checkingSettable: [NSAccessibility.Attribute] = [], offset: Int = 0, limit: Int = defaultLimit, maxArrayCount: Int? = nil,
+        arrayOffsets: [NSAccessibility.Attribute: Int] = [:]
     ) {
         let implied: Candidates =
             switch root {
@@ -245,7 +262,9 @@ public enum InterfaceQuery: Decodable, Sendable {
             case .focused, .point, .element: .root
             }
         self = .select(
-            .init(root: root, candidates: candidates ?? implied, criteria: criteria, attributes: attributes, offset: offset, limit: limit, maxArrayCount: maxArrayCount, arrayOffsets: arrayOffsets))
+            .init(
+                root: root, candidates: candidates ?? implied, criteria: criteria, attributes: attributes, details: details, checkingSettable: checkingSettable, offset: offset, limit: limit,
+                maxArrayCount: maxArrayCount, arrayOffsets: arrayOffsets))
     }
 
     public init(root: Root = .application, inspection: Inspection) { self = .inspect(root: root, inspection: inspection) }
@@ -265,6 +284,8 @@ public enum InterfaceQuery: Decodable, Sendable {
                 try Self(
                     root: root, candidates: fields.decodeIfPresent(Candidates.self, forKey: .candidates), matching: fields.decodeIfPresent(Criteria.self, forKey: .matching) ?? Criteria(),
                     attributes: fields.decodeIfPresent([String].self, forKey: .attributes)?.map(NSAccessibility.Attribute.init(rawValue:)) ?? Self.defaultAttributes,
+                    details: fields.decodeIfPresent(Set<Inspection.Detail>.self, forKey: .details) ?? [],
+                    checkingSettable: fields.decodeIfPresent([String].self, forKey: .checkingSettable)?.map(NSAccessibility.Attribute.init(rawValue:)) ?? [],
                     offset: fields.decodeIfPresent(Int.self, forKey: .offset) ?? 0, limit: fields.decodeIfPresent(Int.self, forKey: .limit) ?? Self.defaultLimit,
                     maxArrayCount: fields.decodeIfPresent(Int.self, forKey: .maxArrayCount),
                     arrayOffsets: Dictionary(
@@ -388,12 +409,13 @@ extension InterfaceQuery {
     fileprivate struct Match: Sendable {
         let target: Element
         let attributes: [Results.Field<Element>]
+        let metadata: ElementMetadata?
         let limits: [TraversalLimit]
 
         var references: [Element] { attributes.compactMap { $0.observation.value }.flatMap(\.references) }
 
         func bindReferences(_ references: [Element: ElementReference]) -> Results.Match? {
-            references[target].map { reference in Results.Match(reference: reference, attributes: attributes.map { $0.bind(references) }) }
+            references[target].map { reference in Results.Match(reference: reference, attributes: attributes.map { $0.bind(references) }, metadata: metadata) }
         }
     }
 }
@@ -416,7 +438,7 @@ extension InterfaceQuery.Selection {
         let required = Set(InterfaceQuery.protectionAttributes).union(criteria.tests.flatMap(\.attributes))
         let count = attributes.count + required.subtracting(attributes).count
         switch (depth, offset, limit, count, maxArrayCount ?? 0) {
-        case (0..., 0..., 1..., ...maximum, 0...) where arrayOffsets.values.allSatisfy({ $0 >= 0 }): ()
+        case (0..., 0..., 1..., ...maximum, 0...) where !details.contains(.allAttributes) && checkingSettable.count <= maximum && arrayOffsets.values.allSatisfy({ $0 >= 0 }): ()
         default: throw .invalidStep(field: .range, rules: [.invalidQueryBounds(maxProjectedAttributes: maximum)])
         }
     }
@@ -513,7 +535,8 @@ extension InterfaceQuery.Selection {
         let accepts = { (protection: InterfaceQuery.Results.Observation<AXElementHandle>?) in
             tests.allSatisfy { test in test.attributes.compactMap { observed($0, protection: protection).value }.contains(where: test.accepts) }
         }
-        let names = visit.isCandidate && accepts(initial) ? attributes : []
+        let selected = visit.isCandidate && accepts(initial)
+        let names = selected ? attributes : []
         let requested = OrderedSet(names).subtracting(testedNames).subtracting(required).elements.filter(canRead)
         let (ordinary, collections) = requested.partitioned { name -> Bool in
             switch arrayOffsets[name] {
@@ -546,9 +569,17 @@ extension InterfaceQuery.Selection {
                 try fetch(.children, offset: 0, limit: limit, decoding: AttributeDecoding(arrayLimit: limit))
             default: prefix
             }
-        let readsContent = visit.childLimit != nil || (testedNames.elements + requested).contains { InterfaceQuery.Results.Observation<AXElementHandle>.metadata($0) == nil }
+        let (metadata, omitted): (ElementMetadata?, Bool) =
+            switch selected && initial == nil && (!details.isEmpty || !checkingSettable.isEmpty) {
+            case false: (nil, false)
+            case true:
+                element.snapshotMetadata(
+                    for: .init(attributes: [], details: .init(details.map(\.snapshotDetail)), checkingSettable: checkingSettable), from: projected, until: ProcessRequests.deadline, limit: arrayLimit)
+            }
+        let readsContent = metadata != nil || visit.childLimit != nil || (testedNames.elements + requested).contains { InterfaceQuery.Results.Observation<AXElementHandle>.metadata($0) == nil }
         let (latest, protected) = initial == nil && readsContent ? try readProtection() : first
-        let matches = visit.isCandidate && accepts(protected)
+        let matches = selected && accepts(protected)
+        let visible = protected == nil ? metadata : nil
         try AccessibilityError.checkCancellation()
         let fields: [InterfaceQuery.Results.Field<AXElementHandle>] = names.map { name in
             let batch =
@@ -580,11 +611,11 @@ extension InterfaceQuery.Selection {
         let related = projectedHandles.compactMap { scoped[$0] }.map { ($0.element, $0.bound(to: client)) }
         let bindings = Dictionary(uniqueKeysWithValues: [(visit.node.element, target)] + related)
         let more = fields.contains { field in field.nextOffset != nil || (field.remaining ?? 0) > arrayLimit }
-        let clipped = protected == nil && (decoding.truncated || more)
+        let clipped = protected == nil && (decoding.truncated || more || omitted)
         let cuts: [(TraversalLimit, Bool)] = [(.array, clipped), (.results, nested.count == handles)]
         let match: InterfaceQuery.Match? =
             switch matches {
-            case true: .init(target: target, attributes: fields.map { field in field.compactMap { bindings[$0.element] } }, limits: cuts.filter(\.1).map(\.0))
+            case true: .init(target: target, attributes: fields.map { field in field.compactMap { bindings[$0.element] } }, metadata: visible, limits: cuts.filter(\.1).map(\.0))
             case false: nil
             }
         let failedTest = testedNames.contains { name in tested.error(for: name) != nil || !observed(name, protection: protected).isAnswered }
@@ -596,7 +627,7 @@ extension InterfaceQuery.Selection {
             default: field.observation.isAnswered
             }
         }
-        return .init(children: reachable, isTruncated: truncated, match: match, isComplete: available && !failedTest && completeFields)
+        return .init(children: reachable, isTruncated: truncated, match: match, isComplete: available && !failedTest && completeFields && visible?.failures.isEmpty != false)
     }
 }
 
@@ -986,20 +1017,31 @@ extension ApplicationSession {
             default: throw illegal
             }
         }
+        func index(_ attribute: ParameterizedAttribute<Element, Int?>, of reference: ElementReference) async throws(AutomationError) -> InterfaceQuery.Results.Observation<Element> {
+            try await observe(attribute, passing: scopedElement(reference).bound(to: client)) { $0.map(AttributeValue<Element>.integer(value:)) }
+        }
         @Sendable func range(_ value: Range<Int>) -> AttributeValue<Element>? { value.count <= maximum ? .characterRange(value) : .truncated }
         let observation: InterfaceQuery.Results.Observation<Element> =
             switch request {
             case .stringForRange(let start, let end): try await read(names.stringForRange, start, end, projecting: AttributeValue.text(value:))
             case .boundsForRange(let start, let end): try await read(names.boundsForRange, start, end, projecting: AttributeValue.rect(value:))
             case .attributedStringForRange(let start, let end): try await read(names.attributedStringForRange, start, end, projecting: AttributeValue.attributedText(value:))
+            case .rtfForRange(let start, let end): try await read(names.rtfForRange, start, end, projecting: AttributeValue.data(value:))
             case .lineForIndex(let index): try await observe(names.lineForIndex, passing: index) { .integer(value: $0) }
             case .rangeForLine(let line): try await observe(names.rangeForLine, passing: line, projecting: range)
             case .rangeForIndex(let index): try await observe(names.rangeForIndex, passing: index, projecting: range)
+            case .styleRangeForIndex(let index): try await observe(names.styleRangeForIndex, passing: index, projecting: range)
+            case .layoutPointForScreenPoint(let point): try await observe(names.layoutPointForScreenPoint, passing: point, projecting: AttributeValue.point(value:))
+            case .screenPointForLayoutPoint(let point): try await observe(names.screenPointForLayoutPoint, passing: point, projecting: AttributeValue.point(value:))
+            case .layoutSizeForScreenSize(let size): try await observe(names.layoutSizeForScreenSize, passing: size, projecting: AttributeValue.size(value:))
+            case .screenSizeForLayoutSize(let size): try await observe(names.screenSizeForLayoutSize, passing: size, projecting: AttributeValue.size(value:))
             case .rangeForPosition(let point): try await observe(names.rangeForPosition, passing: point, projecting: range)
             case .cellForColumnAndRow(let column, let row) where (0..<NSNotFound).contains(column) && (0..<NSNotFound).contains(row):
                 try await observe(names.cellForColumnAndRow, passing: (column: column, row: row)) { .element(id: $0) }
             case .cellForColumnAndRow: throw illegal
-            case .indexForChild(let reference): try await observe(names.indexForChildUIElement, passing: scopedElement(reference).bound(to: client)) { $0.map(AttributeValue<Element>.integer(value:)) }
+            case .indexForChild(let reference): try await index(names.indexForChildUIElement, of: reference)
+            case .indexForChildInNavigationOrder(let reference): try await index(names.indexForChildUIElementInNavigationOrder, of: reference)
+            case .convertRelativeFrame(let frame): try await observe(names.convertRelativeFrame, passing: frame, projecting: AttributeValue.rect(value:))
             }
         try requireOpen()
         let identities = OrderedSet([element]).union(observation.value?.references ?? [])

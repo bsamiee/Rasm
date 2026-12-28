@@ -9,7 +9,7 @@ Agents use Rasad and Atelier to inspect and drive macOS applications. Use Interf
 - `AutomationToolkit.serve` starts a product from its launch agent, and `program` starts one from a terminal or an MCP client over stdio
 - `AutomationTools.Limits` holds what an answer returns where a call names no number, and each server flag changes one limit
 - `--longest-side` defaults to 1568 pixels, the longest side every Claude model reads unscaled
-- `--key-frames`, `--rows` and `--log-entries` bound a recording, one read of a collection, and `diagnostics`
+- `--key-frames`, `--rows` and `--log-entries` bound a recording, one read of a collection, and `inspect` log results
 - `AutomationToolkit.layerNoDeps` adds the tools, or those named in `tools`, to any other MCP server
 - Tools of a product act on the application an agent chose through the `Target` service the layer provides
 
@@ -107,19 +107,50 @@ For Adobe document changes, use Atelier's document tools or `execute_script`. Fo
 3. Continue a collection with `next.in` and `next.from` as `in` and `from`. Treat `remembered` entries as earlier observations
 4. For a missing or ambiguous control, inspect the smallest native branch that can explain the difference
 
-Use `find`, `kind`, `unopened`, `from` and `wait` on semantic reads. For native reads, choose one of `query`, `inspection` or `parameterized` per call. A point or session reference alone selects `inspection`.
+Use `find`, `kind`, `unopened`, `from` and `wait` on semantic reads. For native reads, choose one of `query`, `inspection` or `parameterized` per call. A point or session reference alone selects `inspection`. For logs or a failed process, pass `diagnostics` alone with the handle. This works without a target.
 
 | [INDEX] | [GOAL]                     | [INSPECT_ARGUMENTS]                                     | [RESULT]                    |
 | :-----: | :------------------------- | :------------------------------------------------------ | :-------------------------- |
 |  [01]   | Identify focus             | `{"in":{"_tag":"focused"},"inspection":{"maxDepth":0}}` | `inspection.root`           |
 |  [02]   | Identify a visible control | `at: [x, y]` with the `image` ID from `view` as `space` | Hit node and actions        |
 |  [03]   | Find native elements       | `query` with `candidates`, `matching` and `attributes`  | `query.matches`             |
-|  [04]   | Discover capabilities      | `in` with a live reference and `inspection.details`     | `inspection.nodes`          |
-|  [05]   | Locate text                | `in` with a text reference and `parameterized`          | `parameterized.observation` |
+|  [04]   | Discover capabilities      | `details` and `checkingSettable` in the same read       | Per match or node           |
+|  [05]   | Read text or geometry      | `in` with an element reference and `parameterized`      | `parameterized.observation` |
+|  [06]   | Investigate a stall        | `diagnostics` with `application` set to the instance ID | `diagnostics`               |
 
 Point inspections default to the hit element, including geometry and action descriptions. Use `in` to restrict the hit to a window. Other inspections default to the root and one level of children. Omit both `in` and `at` in a native request to start at the application.
 
-For the first four UTF-16 code units of a text element, pass `parameterized: {"_tag":"boundsForRange","start":0,"end":4}`. The end is exclusive. For `rangeForPosition`, the outer `at` selects the element and the inner `at` selects the text position. Both use the same space.
+To discover the focused element's supported reads without fetching values or walking children, call `inspect` with the current handle and these arguments.
+
+```json
+{
+    "in": { "_tag": "focused" },
+    "inspection": {
+        "maxDepth": 0,
+        "attributes": [],
+        "details": ["attributeNames", "parameterizedAttributes", "actionDescriptions"],
+        "checkingSettable": ["AXValue"]
+    }
+}
+```
+
+Use the returned `inspection.root` as `in` for subsequent reads so a focus change cannot redirect them. Match the advertised native name, such as `AXStyleRangeForIndex`, to the typed request. Choose one `parameterized` operation.
+
+| [INDEX] | [INPUT]                | [OPERATION]                                                                         |
+| :-----: | :--------------------- | :---------------------------------------------------------------------------------- |
+|  [01]   | `index`                | `rangeForIndex` for a character, `styleRangeForIndex` for its style run, `lineForIndex` |
+|  [02]   | `start`, `end`         | `stringForRange`, `attributedStringForRange`, `rtfForRange`, `boundsForRange`             |
+|  [03]   | `line`                 | `rangeForLine`                                                                      |
+|  [04]   | `at`                   | `rangeForPosition`, `layoutPointForScreenPoint`                                      |
+|  [05]   | `point`                | `screenPointForLayoutPoint`                                                         |
+|  [06]   | `size`                 | `layoutSizeForScreenSize`, `screenSizeForLayoutSize`                                 |
+|  [07]   | `column`, `row`        | `cellForColumnAndRow`                                                               |
+|  [08]   | `child` reference      | `indexForChild`, `indexForChildInNavigationOrder`                                    |
+|  [09]   | `frame`                | `convertRelativeFrame`                                                              |
+
+Read a style run with `{"parameterized":{"_tag":"styleRangeForIndex","index":3}}` and the text reference as `in`. A successful range gives `location` and `length` in UTF-16 code units. Pass `location` as `start` and `location + length` as the exclusive `end` for a second read. Choose attributed text for runs, RTF for encoded data or bounds for a rectangle.
+
+The outer `at` selects the element. A nested `at` supplies a position on that element. Both use the image or screen coordinates named by `space`. Layout `point` and `size` in either direction use the native units of the source coordinate system. A relative `frame` uses `[[x, y], [width, height]]` in the source element’s coordinates. Only screen points pass through the image transform.
 
 ### [03.3]-[CONTROL_DISCOVERY]
 
@@ -131,6 +162,8 @@ Suppose `inspect` with `{"find":"Snap to Grid","kind":"toggle"}` misses a checkb
         "candidates": { "_tag": "descendants", "depth": 4 },
         "matching": { "role": "AXCheckBox", "identifier": "snapToGrid" },
         "attributes": ["AXEnabled", "AXValue"],
+        "details": ["actions"],
+        "checkingSettable": ["AXValue"],
         "limit": 2
     }
 }
@@ -138,11 +171,7 @@ Suppose `inspect` with `{"find":"Snap to Grid","kind":"toggle"}` misses a checkb
 
 Requesting two matches reveals duplicate identifiers. Narrow the search with `in: {"_tag":"window","id":42}` using the current window number. Read `query.visited` and `query.limits` before inferring absence or uniqueness. A depth limit can hide a second match.
 
-Use the live reference once the match is unambiguous.
-
-1. Pass `query.matches[0].reference` as `in` with `inspection: {"maxDepth":0,"attributes":[],"details":["actions"]}` to read available actions
-2. For an enabled checkbox offering `AXPress`, send one `act` step with the reference as `at` only when the observed value needs to change
-3. Read `AXValue` again with the reference as `in` and `inspection: {"maxDepth":0,"attributes":["AXValue"]}` to confirm the resulting state
+The match includes the current state and possible actions. `writability.AXValue: false` rules out writing the value directly. An enabled checkbox can still advertise `AXPress`. When its value needs to change, pass `query.matches[0].reference` as `at` for a single press in `act`. Reuse the reference as `in` with `inspection: {"maxDepth":0,"attributes":["AXValue"]}` to read back the result.
 
 Once `inspect` returns the labeled toggle and its value, use its semantic `ref` for routine work. For asynchronous changes, use `wait` on a semantic read or read the affected native field directly.
 
@@ -155,8 +184,9 @@ Read only the fields and relationships the task needs.
 - Set `maxDepth`, `maxNodes` and `maxArrayCount` to bound a hierarchy. Use `relationships` to follow specific edges such as `AXChildren`
 - Read `inspection.limits`, `unbound` and node errors before concluding a child is absent. An unbound element has no session reference
 - For a paged edge, read `count`, `countError` and `nextOffset`. Make its parent the root and pass the next index in `arrayOffsets` under the edge name
-- Request `actions`, `actionDescriptions` or `parameterizedAttributes` in `inspection.details`. Each list or description can fail independently
-- For attribute discovery, include `allAttributes` in `details` and omit `attributes`. Set `attributes: []` to request no attribute values
+- Each list, action description and writability result can fail independently. Read `$error` before treating a result as a value
+- When `limits` includes `array`, narrow the read to one reference and raise `maxArrayCount` for longer name lists
+- Use `attributeNames` for discovery. To read the bounded set of advertised values, include `allAttributes` in `inspection.details` and omit `attributes`
 - Preserve `refused` and its code, `unanswered`, `malformed`, `missing`, `null` and `protected` observations. None establishes a false value
 - Set `xml` to `metadata` inside `inspection` for a separate XML resource without user text. Structured fields follow the requested projection
 - `unprotected` XML can include labels and values. Keep examples and regression cases limited to synthetic content
@@ -180,10 +210,10 @@ Target and attachment decide what an agent hears.
 - Target is the app `inspect`, `clipboard`, `act`, `execute_script`, and `view` act on. `view` of a document captures every application showing it
 - `view` of `all` without a target captures every display, menu bar and Dock included
 - `applications open` sets the target
-- Attached applications are every unclaimed app a call names (`open`, single-app `list`, `close`, `diagnostics`)
+- Attached applications are every unclaimed app a call names (`open`, single-app `list`, `close`, `inspect` with `diagnostics.application`)
 - Attachments last for the handle's life, by bundle, through target changes, quits, crashes, and relaunches by any route
 - Target instances and instances a running call holds use active observation, which registers the session's supported Accessibility notifications
-- `act` and `inspect` use active observation on any instance they reach
+- `act` and interface reads through `inspect` use active observation on the target
 - Active observation requests `AXManualAccessibility`. The session tracks which switches to restore on passive observation or close
 - When manual accessibility is unavailable and a Chromium web area reports a node ID without a language, the session tries `AXEnhancedUserInterface`. A successful write starts `SessionPolicy.webContentDelay`
 - Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation, and for destroyed elements to see a dialog close
@@ -260,7 +290,13 @@ Events pass from a running instance to each interested handle:
 
 For an `early` reply, look for the matching `finished` notice before repeating a call. For an uncertain action, read the affected state first. A second press can undo the first.
 
-Use [`diagnostics`](../libs/typescript/ai/automation-tools/handlers/diagnostics.ts) with the instance ID as `application` for a hang, crash or missing application response. Omit `application` to investigate the automation server. Limit the time span with `since` in milliseconds, filter log text with `find` and cap entries of each kind with `limit`. Atelier includes available UXP logs for the selected Adobe application. Check `unreadable` and the `unified` result for failed reads before interpreting an empty log.
+For a step that may stall, request `observe: ["diagnostics"]` on `act`. Read `diagnosis` together with the step's delivery and observation evidence. To investigate further, request [process diagnostics](../libs/typescript/ai/automation-tools/handlers/diagnostics.ts) through `inspect`.
+
+- For a hang or crash, use `{"diagnostics":{"application":"42@1700000000","since":60000,"limit":10}}` with the actual instance ID, even after exit
+- For the automation server, use `{"diagnostics":{"find":"timeout","limit":10}}`. Omit the nested `application` even when a target is selected
+- `since` counts milliseconds back. `limit` caps each kind of evidence. Nested `find` filters log text. Top-level `find` searches controls
+- Read `diagnostics.reports` for crashes, `samples` for hangs and `logs` for server or application entries. Atelier includes available UXP logs
+- Check `diagnostics.unreadable` and `diagnostics.unified` for failed reads before interpreting an empty log
 
 ## [08]-[CHANGES]
 
@@ -291,6 +327,8 @@ let result = try await session.query(
         candidates: .descendants(depth: 4),
         matching: .init(role: .checkBox, identifier: "snapToGrid"),
         attributes: [.enabled, .value],
+        details: [.actions],
+        checkingSettable: [.value],
         limit: 2
     )
 )
@@ -312,9 +350,9 @@ Compare the SDK result with the agent's observation for the same instance, windo
 
 ### [08.2]-[TOOL_EXTENSIONS]
 
-An application can advertise more parameterized attributes than `inspect` accepts. For example, Inspector uses [`styleRangeForIndex`](../libs/swift/macos/AccessibilityControl/Attributes/ParameterizedAttribute.swift) to find the range sharing a text style at a UTF-16 index. The tool exposes `rangeForIndex` for the character range at that index. Use the [tool schema][schema] to determine which reads agents can request.
+Inspector and Automation request names, actions, descriptions and writability through the same [snapshot reader](../libs/swift/macos/AccessibilityControl/Hierarchy/ElementSnapshot.swift). Add a capability there so a search can collect it on matching elements without a second walk.
 
-To expose a new parameterized read through both products, follow `rangeForIndex` through the existing `query` RPC.
+A host can advertise private or application-specific attributes. Use the [tool schema][schema] to identify supported argument shapes. To expose another parameterized read through both servers, follow [`styleRangeForIndex`](../libs/swift/macos/AccessibilityControl/Attributes/ParameterizedAttribute.swift) through the existing `query` RPC.
 
 1. Reuse the typed attribute from `AccessibilityControl`. Keep Inspector's field parsing and display code in the app
 2. Add the request to [Swift `InterfaceQuery.Parameterized`][query]. Preserve content protection, range bounds and per-field failures in the read

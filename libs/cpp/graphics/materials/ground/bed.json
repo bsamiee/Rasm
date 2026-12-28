@@ -2,756 +2,132 @@
     "material_grading": {
         "astm_67": {
             "source": "studies/evidence/masonry/ground.md [03]: crushed stone ASTM #67",
-            "sieves": [
-                {
-                    "opening": 0.025,
-                    "passing": 1.0
-                },
-                {
-                    "opening": 0.019,
-                    "passing": 0.95
-                },
-                {
-                    "opening": 0.0095,
-                    "passing": 0.375
-                },
-                {
-                    "opening": 0.00475,
-                    "passing": 0.05
-                },
-                {
-                    "opening": 0.00236,
-                    "passing": 0.025
-                },
-                {
-                    "opening": 0.00118
-                }
-            ]
+            "sieves": [{ "opening": 0.025, "passing": 1.0 }, { "opening": 0.019, "passing": 0.95 }, { "opening": 0.0095, "passing": 0.375 }, { "opening": 0.00475, "passing": 0.05 }, { "opening": 0.00236, "passing": 0.025 }, { "opening": 0.00118 }]
         },
         "astm_4": {
             "source": "studies/evidence/masonry/ground.md [03]: crushed stone ASTM #4",
-            "sieves": [
-                {
-                    "opening": 0.05,
-                    "passing": 1.0
-                },
-                {
-                    "opening": 0.0375,
-                    "passing": 0.95
-                },
-                {
-                    "opening": 0.025,
-                    "passing": 0.375
-                },
-                {
-                    "opening": 0.019,
-                    "passing": 0.075
-                },
-                {
-                    "opening": 0.0095,
-                    "passing": 0.025
-                },
-                {
-                    "opening": 0.00475
-                }
-            ]
+            "sieves": [{ "opening": 0.05, "passing": 1.0 }, { "opening": 0.0375, "passing": 0.95 }, { "opening": 0.025, "passing": 0.375 }, { "opening": 0.019, "passing": 0.075 }, { "opening": 0.0095, "passing": 0.025 }, { "opening": 0.00475 }]
         },
-        "ballast": {
-            "source": "studies/evidence/masonry/ground.md [03]: railway ballast 31.5/50, class A",
-            "sieves": [
-                {
-                    "opening": 0.063,
-                    "passing": 1.0
-                },
-                {
-                    "opening": 0.05,
-                    "passing": 0.845
-                },
-                {
-                    "opening": 0.04,
-                    "passing": 0.475
-                },
-                {
-                    "opening": 0.0315,
-                    "passing": 0.13
-                },
-                {
-                    "opening": 0.0224
-                }
-            ]
-        },
+        "ballast": { "source": "studies/evidence/masonry/ground.md [03]: railway ballast 31.5/50, class A", "sieves": [{ "opening": 0.063, "passing": 1.0 }, { "opening": 0.05, "passing": 0.845 }, { "opening": 0.04, "passing": 0.475 }, { "opening": 0.0315, "passing": 0.13 }, { "opening": 0.0224 }] },
         "mot_type_1": {
             "source": "studies/evidence/masonry/ground.md [03]: sub-base MOT Type 1, over the 24 percent that pass 2 mm",
-            "sieves": [
-                {
-                    "opening": 0.0315,
-                    "passing": 1.0
-                },
-                {
-                    "opening": 0.016,
-                    "passing": 0.638
-                },
-                {
-                    "opening": 0.008,
-                    "passing": 0.362
-                },
-                {
-                    "opening": 0.004,
-                    "passing": 0.138
-                },
-                {
-                    "opening": 0.002
-                }
-            ]
+            "sieves": [{ "opening": 0.0315, "passing": 1.0 }, { "opening": 0.016, "passing": 0.638 }, { "opening": 0.008, "passing": 0.362 }, { "opening": 0.004, "passing": 0.138 }, { "opening": 0.002 }]
         },
         "laterite": {
             "source": "studies/evidence/masonry/ground.md [02]: laterite gravel for heavy duty pavement, over the 31 percent that pass 2.36 mm",
-            "sieves": [
-                {
-                    "opening": 0.0375,
-                    "passing": 1.0
-                },
-                {
-                    "opening": 0.019,
-                    "passing": 0.71
-                },
-                {
-                    "opening": 0.0095,
-                    "passing": 0.377
-                },
-                {
-                    "opening": 0.00475,
-                    "passing": 0.174
-                },
-                {
-                    "opening": 0.00236
-                }
-            ]
+            "sieves": [{ "opening": 0.0375, "passing": 1.0 }, { "opening": 0.019, "passing": 0.71 }, { "opening": 0.0095, "passing": 0.377 }, { "opening": 0.00475, "passing": 0.174 }, { "opening": 0.00236 }]
         },
         "stone_mastic": {
             "source": "studies/evidence/masonry/ground.md [04]: stone mastic of 12.5 mm stone, over what passes 1.2 mm",
-            "sieves": [
-                {
-                    "opening": 0.0125,
-                    "passing": 0.95
-                },
-                {
-                    "opening": 0.0095,
-                    "passing": 0.52
-                },
-                {
-                    "opening": 0.00475,
-                    "passing": 0.24
-                },
-                {
-                    "opening": 0.00236,
-                    "passing": 0.2
-                },
-                {
-                    "opening": 0.0012
-                }
-            ]
+            "sieves": [{ "opening": 0.0125, "passing": 0.95 }, { "opening": 0.0095, "passing": 0.52 }, { "opening": 0.00475, "passing": 0.24 }, { "opening": 0.00236, "passing": 0.2 }, { "opening": 0.0012 }]
         }
     },
-    "material_fracture_filling": {
-        "grit": {
-            "body": {
-                "color": [
-                    0.25,
-                    0.135,
-                    0.07
-                ],
-                "roughness": 0.95,
-                "ior": 1.5
-            },
-            "margin": {
-                "color": [
-                    0.05,
-                    0.038,
-                    0.03
-                ],
-                "roughness": 0.9,
-                "ior": 1.5
-            },
-            "margin_rise": -0.0008,
-            "opacity": 1.0,
-            "margin_width": 0.0025,
-            "margin_spread": 0.8,
-            "open": 0.85,
-            "batter": 0.3
-        }
-    },
+    "material_fracture_filling": { "grit": { "body": { "color": [0.25, 0.135, 0.07], "roughness": 0.95, "ior": 1.5 }, "margin": { "color": [0.05, 0.038, 0.03], "roughness": 0.9, "ior": 1.5 }, "margin_rise": -0.0008, "opacity": 1.0, "margin_width": 0.0025, "margin_spread": 0.8, "open": 0.85, "batter": 0.3 } },
     "material_fractures": {
         "load_cracks": {
             "base": "hairlines",
-            "network": {
-                "walls": {
-                    "amplitude": 0.00931,
-                    "wavelength": 0.3,
-                    "hurst": 0.62,
-                    "ductility": 0.1
-                },
-                "attitude": {
-                    "strike": 1.5708
-                },
-                "spacing": 0.5,
-                "length": 3.0,
-                "depth": 0.04,
-                "closing": 0.3,
-                "turn": 0.12,
-                "bend": 0.15,
-                "aperture": 0.007,
-                "zone": 1.2,
-                "zoning": 0.5,
-                "step": 0.25,
-                "segment": 0.9,
-                "branch_angle": 0.45,
-                "branch_length": 0.3,
-                "seed": 5
-            },
+            "network": { "walls": { "amplitude": 0.00931, "wavelength": 0.3, "hurst": 0.62, "ductility": 0.1 }, "attitude": { "strike": 1.5708 }, "spacing": 0.5, "length": 3.0, "depth": 0.04, "closing": 0.3, "turn": 0.12, "bend": 0.15, "aperture": 0.007, "step": 0.25, "segment": 0.9, "branch_angle": 0.45, "seed": 5 },
             "filling": "grit",
-            "chips": {
-                "base": "crumbled_lip",
-                "size": 0.013
-            },
+            "chips": { "base": "crumbled_lip", "size": 0.013 },
             "source": "Asphalt 02 of Poly Haven, CC0, 3 m wide: along the way driven one crack runs all of it, and pieces of 0.3 to 1.7 m beside it overlap, thin out at both ends and step aside by 0.17 to 0.34 m. The step is held to the 0.1 m it can take. studies/evidence/masonry/ground.md [04]: a crack up to 6 mm wide rates as low, to 19 as moderate"
-        },
-        "alligator_cracks": {
-            "base": "drying_plates",
-            "network": {
-                "walls": {
-                    "amplitude": 0.005,
-                    "wavelength": 0.12,
-                    "hurst": 0.65,
-                    "ductility": 0.1
-                },
-                "spacing": 0.32,
-                "length": 0.32,
-                "depth": 0.04,
-                "closing": 0.3,
-                "bend": 0.2,
-                "aperture": 0.005,
-                "aperture_spread": 0.5,
-                "scaling": 0.5,
-                "finest": 0.14,
-                "division": 0.8,
-                "maturity": 0.15,
-                "zone": 1.6,
-                "zoning": 0.9,
-                "seed": 96
-            },
-            "motion": {
-                "rise": 0.0015,
-                "tilt": 0.02
-            },
-            "filling": "grit",
-            "chips": {
-                "base": "crumbled_lip",
-                "size": 0.02
-            },
-            "source": "studies/evidence/masonry/ground.md [04]: many-sided pieces with a longest side under 300 mm"
-        },
-        "block_cracks": {
-            "base": "drying_plates",
-            "network": {
-                "walls": {
-                    "amplitude": 0.00843,
-                    "wavelength": 0.4,
-                    "hurst": 0.65,
-                    "ductility": 0.15
-                },
-                "depth": 0.04,
-                "closing": 0.3,
-                "turn": 0.15,
-                "spread": 0.5,
-                "bend": 0.1,
-                "aperture": 0.006,
-                "scaling": 0.3,
-                "seed": 107
-            },
-            "filling": "grit",
-            "chips": {
-                "base": "crumbled_lip",
-                "size": 0.013
-            },
-            "source": "studies/evidence/masonry/ground.md [04]: roughly rectangular blocks of 0.1 to 10 m2, a crack up to 6 mm wide rating as low"
         },
         "sealed_cracks": {
             "base": "load_cracks",
-            "network": {
-                "spacing": 2.6,
-                "length": 6.0,
-                "share": 0.8,
-                "aperture": 0.1,
-                "aperture_spread": 0.15,
-                "taper": 0.1,
-                "branches": 0,
-                "depth": 0.0,
-                "closing": 0.0,
-                "seed": 97
-            },
-            "filling": {
-                "body": "crack_sealant",
-                "margin_width": 0.0,
-                "open": 0.0,
-                "rise": 0.003,
-                "batter": 0.25
-            },
-            "chips": {
-                "share": 0.0
-            },
+            "network": { "spacing": 2.6, "length": 6.0, "share": 0.8, "aperture": 0.1, "aperture_spread": 0.15, "taper": 0.1, "branches": 0, "depth": 0.0, "closing": 0.0, "seed": 97 },
+            "filling": { "body": "crack_sealant", "margin_width": 0.0, "open": 0.0, "rise": 0.003, "batter": 0.25 },
+            "chips": { "share": 0.0 },
             "source": "studies/evidence/masonry/ground.md [04]: overband 75 to 125 mm wide and 3 to 6 mm thick"
+        },
+        "block_cracks": {
+            "base": "drying_plates",
+            "network": { "walls": { "amplitude": 0.00843, "wavelength": 0.4, "hurst": 0.65, "ductility": 0.15 }, "depth": 0.04, "closing": 0.3, "turn": 0.15, "spread": 0.5, "bend": 0.1, "aperture": 0.006, "scaling": 0.3, "seed": 107, "share": 0.95 },
+            "filling": "grit",
+            "chips": { "base": "crumbled_lip", "size": 0.013 },
+            "source": "studies/evidence/masonry/ground.md [04]: roughly rectangular blocks of 0.1 to 10 m2, a crack up to 6 mm wide rating as low"
+        },
+        "alligator_cracks": {
+            "base": "block_cracks",
+            "network": { "walls": { "amplitude": 0.005, "wavelength": 0.12 }, "spacing": 0.32, "length": 0.32, "turn": 0.9, "spread": 0.8, "aperture": 0.005, "aperture_spread": 0.5, "scaling": 0.5, "finest": 0.14, "division": 0.8, "maturity": 0.15, "zone": 1.6, "zoning": 0.9, "seed": 96 },
+            "motion": { "rise": 0.0015, "tilt": 0.02 },
+            "chips": { "size": 0.02 },
+            "source": "studies/evidence/masonry/ground.md [04]: many-sided pieces with a longest side under 300 mm"
         },
         "salt_ridges": {
             "base": "drying_plates",
-            "network": {
-                "walls": {
-                    "amplitude": 0.00917,
-                    "wavelength": 0.3,
-                    "hurst": 0.7,
-                    "ductility": 0.6
-                },
-                "spacing": 1.04,
-                "length": 1.04,
-                "depth": 0.16,
-                "aperture": 0.012,
-                "scaling": 0.5,
-                "finest": 0.58,
-                "maturity": 0.9,
-                "seed": 84
-            },
-            "motion": {
-                "curl": 0.028,
-                "curl_reach": 0.07
-            },
-            "filling": {
-                "body": {
-                    "color": [
-                        0.86,
-                        0.85,
-                        0.8
-                    ],
-                    "roughness": 0.6,
-                    "ior": 1.54
-                },
-                "margin": {
-                    "color": [
-                        0.8,
-                        0.78,
-                        0.72
-                    ],
-                    "roughness": 0.65,
-                    "ior": 1.54
-                },
-                "margin_rise": 0.003,
-                "opacity": 1.0,
-                "margin_width": 0.012,
-                "margin_spread": 0.6,
-                "open": 0.5,
-                "batter": 0.4
-            },
+            "network": { "walls": { "amplitude": 0.00917, "wavelength": 0.3, "hurst": 0.7, "ductility": 0.6 }, "spacing": 1.04, "length": 1.04, "depth": 0.16, "aperture": 0.012, "scaling": 0.5, "finest": 0.58, "maturity": 0.9, "seed": 84 },
+            "motion": { "curl": 0.028, "curl_reach": 0.07 },
+            "filling": { "body": { "color": [0.86, 0.85, 0.8], "roughness": 0.6, "ior": 1.54 }, "margin": { "color": [0.8, 0.78, 0.72], "roughness": 0.65, "ior": 1.54 }, "margin_rise": 0.003, "opacity": 1.0, "margin_width": 0.012, "margin_spread": 0.6, "open": 0.5, "batter": 0.4 },
             "source": "studies/evidence/masonry/ground.md [02]: Badwater P4, polygons 0.58 m wide with ridges 28 mm high"
         }
     },
     "material_constituent": {
-        "crack_sealant": {
-            "color": [
-                0.025,
-                0.025,
-                0.026
-            ],
-            "roughness": 0.32,
-            "ior": 1.58,
-            "hardness": 0.05,
-            "source": "studies/evidence/masonry/ground.md [04]: roofing tar, black binder with no stone, GDS346"
-        },
-        "thermoplastic": {
-            "color": [
-                0.45,
-                0.45,
-                0.43
-            ],
-            "roughness": 0.6,
-            "ior": 1.5,
-            "hardness": 0.2,
-            "source": "studies/evidence/masonry/ground.md [04]: a white line gives back 0.3 to 0.6 of the light"
-        }
+        "crack_sealant": { "color": [0.025, 0.025, 0.026], "roughness": 0.32, "ior": 1.58, "hardness": 0.05, "source": "studies/evidence/masonry/ground.md [04]: roofing tar, black binder with no stone, GDS346" },
+        "thermoplastic": { "color": [0.45, 0.45, 0.43], "roughness": 0.6, "ior": 1.5, "hardness": 0.2, "source": "studies/evidence/masonry/ground.md [04]: a white line gives back 0.3 to 0.6 of the light" }
     },
-    "material_spots": {
-        "craters": {
-            "color": [
-                0.26,
-                0.25,
-                0.24
-            ],
-            "dark": [
-                0.16,
-                0.155,
-                0.15
-            ],
-            "opacity": 0.35,
-            "marks": {
-                "base": "specks",
-                "share": 0.5108,
-                "size": 0.1,
-                "depth": 0.175,
-                "raggedness": 0.06,
-                "grading": 0.25,
-                "halvings": 6,
-                "seed": 36
-            },
-            "roughness": 0.95
-        }
-    },
-    "material_abrasion": {
-        "weathered_binder": {
-            "passes": [
-                {
-                    "name": "weather",
-                    "base": "water_jet",
-                    "tool": {
-                        "removal": 8e-7,
-                        "selectivity": 0.0
-                    },
-                    "roughness": 0.88
-                }
-            ],
-            "load": 1.0,
-            "years": 14.0,
-            "source": "Assumed: sun, air and rain take 0.8 um of binder a year, so a film of 8 um is open after ten"
-        }
-    },
-    "material_particle_kind": {
-        "clod": {
-            "base": "lump",
-            "source": "A clod of the soil it lies in. Roughness and variety are estimates",
-            "body": {
-                "roughness": 0.94
-            },
-            "variety": 0.16
-        }
-    },
+    "material_spots": { "craters": { "color": [0.26, 0.25, 0.24], "dark": [0.16, 0.155, 0.15], "opacity": 0.35, "marks": { "base": "specks", "share": 0.5108, "size": 0.1, "depth": 0.175, "raggedness": 0.06, "grading": 0.25, "halvings": 6, "seed": 36 }, "roughness": 0.95 } },
+    "material_abrasion": { "weathered_binder": { "passes": [{ "name": "weather", "base": "water_jet", "tool": { "removal": 8e-7, "selectivity": 0.0 }, "roughness": 0.88 }], "load": 1.0, "years": 14.0, "source": "Assumed: sun, air and rain take 0.8 um of binder a year, so a film of 8 um is open after ten" } },
+    "material_particle_kind": { "clod": { "base": "lump", "source": "A clod of the soil it lies in. Roughness and variety are estimates", "body": { "roughness": 0.94 }, "variety": 0.16 } },
     "material_aggregate": {
         "roadstone": {
-            "packing": {
-                "grading": "dense_asphalt",
-                "shape": "crushed",
-                "volume": 0.7,
-                "placing": "rolled",
-                "effort": 12.0,
-                "film": 0.00012,
-                "alignment": 0.45,
-                "clustering": {
-                    "reach": [
-                        0.25,
-                        0.25,
-                        0.25
-                    ],
-                    "contrast": 0.08
-                },
-                "seed": 2
-            },
+            "packing": { "grading": "dense_asphalt", "shape": "crushed", "volume": 0.7, "placing": "rolled", "effort": 12.0, "film": 0.00012, "alignment": 0.45, "clustering": { "reach": [0.25, 0.25, 0.25], "contrast": 0.08 }, "seed": 2 },
             "parts": [
-                {
-                    "name": "granite",
-                    "kind": "granite",
-                    "share": 0.5
-                },
-                {
-                    "name": "basalt",
-                    "kind": "basalt",
-                    "share": 0.42,
-                    "fining": -0.1
-                },
-                {
-                    "name": "limestone",
-                    "kind": "limestone",
-                    "share": 0.05,
-                    "fining": 0.1
-                },
-                {
-                    "name": "ironstone",
-                    "kind": "ironstone",
-                    "share": 0.02,
-                    "fining": 0.1
-                },
-                {
-                    "name": "quartz",
-                    "kind": "quartz",
-                    "share": 0.01,
-                    "fining": 0.2
-                }
+                { "name": "granite", "kind": "granite", "share": 0.5 },
+                { "name": "basalt", "kind": "basalt", "share": 0.42, "fining": -0.1 },
+                { "name": "limestone", "kind": "limestone", "share": 0.05, "fining": 0.1 },
+                { "name": "ironstone", "kind": "ironstone", "share": 0.02, "fining": 0.1 },
+                { "name": "quartz", "kind": "quartz", "share": 0.01, "fining": 0.2 }
             ]
         }
     },
     "material_bed": {
         "crushed_stone": {
-            "fines": {
-                "body": {
-                    "color": [
-                        0.17,
-                        0.145,
-                        0.125
-                    ],
-                    "roughness": 0.92,
-                    "ior": 1.5,
-                    "hardness": 0.06
-                },
-                "pitch": 0.002,
-                "relief": 0.0004,
-                "hurst": 0.74,
-                "speckle": 0.2,
-                "porosity": 0.4,
-                "seed": 3
-            },
-            "swell": {
-                "amplitude": 0.003,
-                "wavelength": 0.35,
-                "hurst": 0.6,
-                "ductility": 0.8
-            },
+            "fines": { "body": { "color": [0.17, 0.145, 0.125], "roughness": 0.92, "ior": 1.5, "hardness": 0.06 }, "pitch": 0.002, "relief": 0.0004, "hurst": 0.74, "speckle": 0.2, "porosity": 0.4, "seed": 3 },
+            "swell": { "amplitude": 0.003, "wavelength": 0.35, "hurst": 0.6, "ductility": 0.8 },
             "stones": {
-                "aggregate": {
-                    "packing": {
-                        "grading": "astm_67",
-                        "shape": {
-                            "base": "crushed",
-                            "flatness": 0.41,
-                            "flatness_spread": 0.18
-                        },
-                        "volume": 0.56,
-                        "film": 0.0001,
-                        "alignment": 0.36,
-                        "seed": 4
-                    },
-                    "parts": [
-                        {
-                            "name": "basalt",
-                            "kind": "basalt",
-                            "share": 1.0
-                        }
-                    ]
-                },
-                "exposure": {
-                    "recess": 0.025,
-                    "proud": 1.0,
-                    "residue": 0.15
-                },
-                "face": {
-                    "amplitude": 0.00016,
-                    "wavelength": 0.006,
-                    "hurst": 0.8,
-                    "ductility": 0.15
-                },
+                "aggregate": { "packing": { "grading": "astm_67", "shape": { "base": "crushed", "flatness": 0.41, "flatness_spread": 0.18 }, "volume": 0.56, "film": 0.0001, "alignment": 0.36, "seed": 4 }, "parts": [{ "name": "basalt", "kind": "basalt", "share": 1.0 }] },
+                "exposure": { "recess": 0.025, "proud": 1.0, "residue": 0.15 },
+                "face": { "amplitude": 0.00016, "wavelength": 0.006, "hurst": 0.8, "ductility": 0.15 },
                 "roughness": 0.78
             },
             "source": "studies/evidence/masonry/ground.md [03]: ASTM #67, stones of 22 mm 0.41 as thick as broad, 44 percent air between loose ones. [01]: flat stones no stream sorted dip 47 degrees, and the median cosine of the dip is (1 + alignment) / 2. One rock, as a quarry sells it"
         },
         "scree": {
             "base": "crushed_stone",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.31,
-                        0.15,
-                        0.08
-                    ]
-                },
-                "pitch": 0.006,
-                "relief": 0.0012,
-                "seed": 5
-            },
-            "swell": {
-                "amplitude": 0.0099,
-                "wavelength": 0.7,
-                "hurst": 0.7,
-                "ductility": 0.9
-            },
+            "fines": { "body": { "color": [0.31, 0.15, 0.08] }, "pitch": 0.006, "relief": 0.0012, "seed": 5 },
+            "swell": { "amplitude": 0.0099, "wavelength": 0.7, "hurst": 0.7, "ductility": 0.9 },
             "stones": {
                 "aggregate": {
-                    "packing": {
-                        "grading": {
-                            "sieves": [
-                                {
-                                    "opening": 0.1,
-                                    "passing": 1.0
-                                },
-                                {
-                                    "opening": 0.004
-                                }
-                            ]
-                        },
-                        "shape": {
-                            "base": "crushed",
-                            "roundness": 0.2
-                        },
-                        "clustering": {
-                            "reach": [
-                                0.6,
-                                0.6,
-                                0.6
-                            ],
-                            "contrast": 0.28
-                        },
-                        "seed": 6
-                    },
-                    "parts": [
-                        {
-                            "name": "limestone",
-                            "kind": "limestone",
-                            "share": 1.0
-                        }
-                    ]
+                    "packing": { "grading": { "sieves": [{ "opening": 0.1, "passing": 1.0 }, { "opening": 0.004 }] }, "shape": { "base": "crushed", "roundness": 0.2 }, "clustering": { "reach": [0.6, 0.6, 0.6], "contrast": 0.28 }, "seed": 6 },
+                    "parts": [{ "name": "limestone", "kind": "limestone", "share": 1.0 }]
                 },
-                "exposure": {
-                    "recess": 0.09
-                },
-                "face": {
-                    "amplitude": 0.00085,
-                    "wavelength": 0.03,
-                    "hurst": 0.75,
-                    "ductility": 0.35
-                },
+                "exposure": { "recess": 0.09 },
+                "face": { "amplitude": 0.00085, "wavelength": 0.03, "hurst": 0.75, "ductility": 0.35 },
                 "roughness": 0.88
             },
             "source": "Assumed: sizes from 4 to 100 mm, in even shares of each halving, and corners of stones that frost broke off a limestone cliff. Their thickness is that of broken stone in studies/evidence/masonry/ground.md [03]"
         },
         "railway_ballast": {
             "base": "crushed_stone",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.11,
-                        0.095,
-                        0.08
-                    ]
-                },
-                "pitch": 0.004,
-                "relief": 0.0008,
-                "speckle": 0.15,
-                "porosity": 0.44,
-                "seed": 71
-            },
-            "swell": {
-                "amplitude": 0.0099,
-                "wavelength": 0.6,
-                "hurst": 0.7,
-                "ductility": 0.9
-            },
-            "stones": {
-                "aggregate": {
-                    "packing": {
-                        "grading": "ballast",
-                        "shape": "crushed",
-                        "seed": 72
-                    },
-                    "parts": [
-                        {
-                            "name": "granite",
-                            "kind": "granite",
-                            "share": 1.0
-                        }
-                    ]
-                },
-                "exposure": {
-                    "recess": 0.063,
-                    "residue": 0.18
-                },
-                "face": {
-                    "amplitude": 0.00048,
-                    "wavelength": 0.02
-                },
-                "roughness": 0.82
-            },
+            "fines": { "body": { "color": [0.11, 0.095, 0.08] }, "pitch": 0.004, "relief": 0.0008, "speckle": 0.15, "porosity": 0.44, "seed": 71 },
+            "swell": { "amplitude": 0.0099, "wavelength": 0.6, "hurst": 0.7, "ductility": 0.9 },
+            "stones": { "aggregate": { "packing": { "grading": "ballast", "shape": "crushed", "seed": 72 }, "parts": [{ "name": "granite", "kind": "granite", "share": 1.0 }] }, "exposure": { "recess": 0.063, "residue": 0.18 }, "face": { "amplitude": 0.00048, "wavelength": 0.02 }, "roughness": 0.82 },
             "source": "studies/evidence/masonry/ground.md [03]: ballast 31.5/50 class A, half as thick as broad, with 44 percent air between the stones. One rock, as a quarry sells it"
         },
         "garden_gravel": {
             "base": "crushed_stone",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.4,
-                        0.38,
-                        0.34
-                    ]
-                },
-                "relief": 0.0003,
-                "speckle": 0.1,
-                "mottle": 0.03,
-                "patch": 0.5,
-                "mottle_hurst": 0.5,
-                "seed": 66
-            },
-            "swell": {
-                "amplitude": 0.00098,
-                "wavelength": 0.8,
-                "hurst": 0.8,
-                "ductility": 1.0
-            },
+            "fines": { "body": { "color": [0.4, 0.38, 0.34] }, "relief": 0.0003, "speckle": 0.1, "mottle": 0.03, "patch": 0.5, "mottle_hurst": 0.5, "seed": 66 },
+            "swell": { "amplitude": 0.00098, "wavelength": 0.8, "hurst": 0.8, "ductility": 1.0 },
             "stones": {
                 "aggregate": {
-                    "packing": {
-                        "grading": {
-                            "sieves": [
-                                {
-                                    "opening": 0.01,
-                                    "passing": 1.0
-                                },
-                                {
-                                    "opening": 0.0085,
-                                    "passing": 0.6
-                                },
-                                {
-                                    "opening": 0.007,
-                                    "passing": 0.25
-                                },
-                                {
-                                    "opening": 0.0058,
-                                    "passing": 0.06
-                                },
-                                {
-                                    "opening": 0.005
-                                }
-                            ]
-                        },
-                        "shape": "crushed",
-                        "seed": 68
-                    },
+                    "packing": { "grading": { "sieves": [{ "opening": 0.01, "passing": 1.0 }, { "opening": 0.0085, "passing": 0.6 }, { "opening": 0.007, "passing": 0.25 }, { "opening": 0.0058, "passing": 0.06 }, { "opening": 0.005 }] }, "shape": "crushed", "seed": 68 },
                     "parts": [
-                        {
-                            "name": "granite",
-                            "kind": {
-                                "base": "granite",
-                                "body": {
-                                    "color": [
-                                        0.62,
-                                        0.6,
-                                        0.55
-                                    ]
-                                }
-                            },
-                            "share": 0.72
-                        },
-                        {
-                            "name": "quartz",
-                            "kind": "quartz",
-                            "share": 0.18
-                        },
-                        {
-                            "name": "basalt",
-                            "kind": "basalt",
-                            "share": 0.1
-                        }
+                        { "name": "granite", "kind": { "base": "granite", "body": { "color": [0.62, 0.6, 0.55] } }, "share": 0.72 },
+                        { "name": "quartz", "kind": "quartz", "share": 0.18 },
+                        { "name": "basalt", "kind": "basalt", "share": 0.1 }
                     ]
                 },
-                "exposure": {
-                    "recess": 0.01,
-                    "residue": 0.05
-                },
-                "face": {
-                    "amplitude": 0.00012,
-                    "wavelength": 0.004
-                },
+                "exposure": { "recess": 0.01, "residue": 0.05 },
+                "face": { "amplitude": 0.00012, "wavelength": 0.004 },
                 "roughness": 0.8
             },
             "loose": 0.04,
@@ -759,327 +135,66 @@
         },
         "compacted_gravel": {
             "base": "crushed_stone",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.2,
-                        0.165,
-                        0.13
-                    ],
-                    "hardness": 0.19
-                },
-                "pitch": 0.003,
-                "hurst": 0.86,
-                "speckle": 0.12,
-                "mottle": 0.08,
-                "patch": 0.57,
-                "porosity": 0.22,
-                "mottle_hurst": 0.5,
-                "seed": 41
-            },
-            "swell": {
-                "amplitude": 0.002,
-                "wavelength": 0.6,
-                "hurst": 0.7,
-                "ductility": 1.0
-            },
+            "fines": { "body": { "color": [0.2, 0.165, 0.13], "hardness": 0.19 }, "pitch": 0.003, "hurst": 0.86, "speckle": 0.12, "mottle": 0.08, "patch": 0.57, "porosity": 0.22, "mottle_hurst": 0.5, "seed": 41 },
+            "swell": { "amplitude": 0.002, "wavelength": 0.6, "hurst": 0.7, "ductility": 1.0 },
             "stones": {
                 "aggregate": {
-                    "packing": {
-                        "grading": "mot_type_1",
-                        "volume": 0.63,
-                        "placing": "rolled",
-                        "effort": 8.0,
-                        "alignment": 0.64,
-                        "clustering": {
-                            "reach": [
-                                0.4,
-                                0.4,
-                                0.4
-                            ],
-                            "contrast": 0.07
-                        },
-                        "seed": 42
-                    },
+                    "packing": { "grading": "mot_type_1", "volume": 0.63, "placing": "rolled", "effort": 8.0, "alignment": 0.64, "clustering": { "reach": [0.4, 0.4, 0.4], "contrast": 0.07 }, "seed": 42 },
                     "parts": [
-                        {
-                            "name": "basalt",
-                            "kind": "basalt",
-                            "share": 0.45
-                        },
-                        {
-                            "name": "granite",
-                            "kind": "granite",
-                            "share": 0.2
-                        },
-                        {
-                            "name": "sandstone",
-                            "kind": "sandstone",
-                            "share": 0.2
-                        },
-                        {
-                            "name": "limestone",
-                            "kind": "limestone",
-                            "share": 0.15,
-                            "fining": 0.1
-                        }
+                        { "name": "basalt", "kind": "basalt", "share": 0.45 },
+                        { "name": "granite", "kind": "granite", "share": 0.2 },
+                        { "name": "sandstone", "kind": "sandstone", "share": 0.2 },
+                        { "name": "limestone", "kind": "limestone", "share": 0.15, "fining": 0.1 }
                     ]
                 },
-                "exposure": {
-                    "cut": 0.004,
-                    "recess": 0.0018,
-                    "fillet": 0.0004,
-                    "proud": 0.0,
-                    "residue": 0.12
-                },
-                "face": {
-                    "amplitude": 0.00013,
-                    "wavelength": 0.005,
-                    "hurst": 0.75,
-                    "ductility": 0.4
-                },
+                "exposure": { "cut": 0.004, "recess": 0.0018, "fillet": 0.0004, "proud": 0.0, "residue": 0.12 },
+                "face": { "amplitude": 0.00013, "wavelength": 0.005, "hurst": 0.75, "ductility": 0.4 },
                 "roughness": 0.75
             },
             "source": "studies/evidence/masonry/ground.md [03]: MOT Type 1, whose 24 percent under 2 mm are the fines and whose stones then fill 0.76 of a body rolled to 0.83. A roller lays them as flat as a stream does, 35 degrees in the middle. How deep the fines were washed out is a choice"
         },
         "hoggin": {
             "base": "compacted_gravel",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.329,
-                        0.186,
-                        0.07
-                    ],
-                    "roughness": 0.93
-                },
-                "pitch": 0.002,
-                "relief": 0.0003,
-                "hurst": 0.74,
-                "mottle": 0.1,
-                "patch": 0.5,
-                "porosity": 0.25,
-                "seed": 73
-            },
-            "swell": {
-                "wavelength": 0.7,
-                "hurst": 0.75
-            },
+            "fines": { "body": { "color": [0.329, 0.186, 0.07], "roughness": 0.93 }, "pitch": 0.002, "relief": 0.0003, "hurst": 0.74, "mottle": 0.1, "patch": 0.5, "porosity": 0.25, "seed": 73 },
+            "swell": { "wavelength": 0.7, "hurst": 0.75 },
             "stones": {
                 "aggregate": {
-                    "packing": {
-                        "grading": {
-                            "sieves": [
-                                {
-                                    "opening": 0.02,
-                                    "passing": 1.0
-                                },
-                                {
-                                    "opening": 0.01,
-                                    "passing": 0.72
-                                },
-                                {
-                                    "opening": 0.004,
-                                    "passing": 0.45
-                                },
-                                {
-                                    "opening": 0.002,
-                                    "passing": 0.3
-                                },
-                                {
-                                    "opening": 0.001
-                                }
-                            ]
-                        },
-                        "shape": "river",
-                        "volume": 0.42,
-                        "film": 0.0002,
-                        "seed": 74
-                    },
+                    "packing": { "grading": { "sieves": [{ "opening": 0.02, "passing": 1.0 }, { "opening": 0.01, "passing": 0.72 }, { "opening": 0.004, "passing": 0.45 }, { "opening": 0.002, "passing": 0.3 }, { "opening": 0.001 }] }, "shape": "river", "volume": 0.42, "film": 0.0002, "seed": 74 },
                     "parts": [
-                        {
-                            "name": "sandstone",
-                            "kind": "sandstone",
-                            "share": 0.6
-                        },
-                        {
-                            "name": "quartz",
-                            "kind": "quartz",
-                            "share": 0.2
-                        },
-                        {
-                            "name": "ironstone",
-                            "kind": "ironstone",
-                            "share": 0.2
-                        }
+                        { "name": "sandstone", "kind": "sandstone", "share": 0.6 },
+                        { "name": "quartz", "kind": "quartz", "share": 0.2 },
+                        { "name": "ironstone", "kind": "ironstone", "share": 0.2 }
                     ]
                 },
-                "exposure": {
-                    "cut": 0.003,
-                    "recess": 0.001,
-                    "residue": 0.4
-                },
-                "face": {
-                    "amplitude": 9.2e-5,
-                    "hurst": 0.7,
-                    "ductility": 0.6
-                },
+                "exposure": { "cut": 0.003, "recess": 0.001, "residue": 0.4 },
+                "face": { "amplitude": 9.2e-5, "hurst": 0.7, "ductility": 0.6 },
                 "roughness": 0.72
             },
             "source": "studies/evidence/masonry/ground.md [03]: stones to 20 mm in 5 to 20 percent of clay"
         },
         "desert_pavement": {
             "base": "compacted_gravel",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.536,
-                        0.402,
-                        0.259
-                    ],
-                    "roughness": 0.94,
-                    "hardness": 0.18
-                },
-                "pitch": 0.002,
-                "relief": 0.0002,
-                "hurst": 0.74,
-                "speckle": 0.06,
-                "mottle": 0.06,
-                "porosity": 0.42,
-                "seed": 69
-            },
-            "swell": {
-                "wavelength": 0.5,
-                "hurst": 0.75
-            },
+            "fines": { "body": { "color": [0.536, 0.402, 0.259], "roughness": 0.94, "hardness": 0.18 }, "pitch": 0.002, "relief": 0.0002, "hurst": 0.74, "speckle": 0.06, "mottle": 0.06, "porosity": 0.42, "seed": 69 },
+            "swell": { "wavelength": 0.5, "hurst": 0.75 },
             "stones": {
                 "aggregate": {
-                    "packing": {
-                        "grading": {
-                            "sieves": [
-                                {
-                                    "opening": 0.045,
-                                    "passing": 1.0
-                                },
-                                {
-                                    "opening": 0.03,
-                                    "passing": 0.62
-                                },
-                                {
-                                    "opening": 0.018,
-                                    "passing": 0.28
-                                },
-                                {
-                                    "opening": 0.009,
-                                    "passing": 0.06
-                                },
-                                {
-                                    "opening": 0.005
-                                }
-                            ]
-                        },
-                        "shape": "weathered",
-                        "volume": 0.86,
-                        "placing": "mixed",
-                        "alignment": 0.92,
-                        "clustering": {
-                            "contrast": 0.03
-                        },
-                        "seed": 70
-                    },
-                    "parts": [
-                        {
-                            "name": "basalt",
-                            "kind": {
-                                "base": "basalt",
-                                "body": {
-                                    "color": [
-                                        0.089,
-                                        0.058,
-                                        0.044
-                                    ]
-                                }
-                            },
-                            "share": 1.0
-                        }
-                    ]
+                    "packing": { "grading": { "sieves": [{ "opening": 0.045, "passing": 1.0 }, { "opening": 0.018, "passing": 0.28 }, { "opening": 0.005 }] }, "shape": "weathered", "volume": 0.86, "placing": "mixed", "alignment": 0.92, "clustering": { "contrast": 0.03 }, "seed": 70 },
+                    "parts": [{ "name": "basalt", "kind": { "base": "basalt", "body": { "color": [0.089, 0.058, 0.044] } }, "share": 1.0 }]
                 },
-                "exposure": {
-                    "recess": 0.006,
-                    "fillet": 0.0
-                },
-                "face": {
-                    "wavelength": 0.008,
-                    "ductility": 0.5
-                },
+                "exposure": { "recess": 0.006, "fillet": 0.0 },
+                "face": { "wavelength": 0.008, "ductility": 0.5 },
                 "roughness": 0.45
             },
             "source": "studies/evidence/masonry/ground.md [02]: common mosaic on Cima basalt, stones of 22 mm covering 87 percent and set in the top 10 mm of a pale vesicular layer. Color of desert varnish GDS141"
         },
         "resin_bound_gravel": {
             "base": "hoggin",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.3,
-                        0.235,
-                        0.15
-                    ],
-                    "roughness": 0.4,
-                    "ior": 1.52,
-                    "hardness": 0.3
-                },
-                "pitch": 0.001,
-                "relief": 0.0001,
-                "speckle": 0.0,
-                "mottle": 0.0,
-                "porosity": 0.27,
-                "seed": 75
-            },
-            "swell": {
-                "amplitude": 0.00051,
-                "wavelength": 0.6,
-                "hurst": 0.7
-            },
+            "fines": { "body": { "color": [0.3, 0.235, 0.15], "roughness": 0.4, "ior": 1.52, "hardness": 0.3 }, "pitch": 0.001, "relief": 0.0001, "speckle": 0.0, "mottle": 0.0, "porosity": 0.27, "seed": 75 },
+            "swell": { "amplitude": 0.00051, "wavelength": 0.6, "hurst": 0.7 },
             "stones": {
-                "aggregate": {
-                    "packing": {
-                        "grading": {
-                            "sieves": [
-                                {
-                                    "opening": 0.005,
-                                    "passing": 1.0
-                                },
-                                {
-                                    "opening": 0.003,
-                                    "passing": 0.58
-                                },
-                                {
-                                    "opening": 0.002,
-                                    "passing": 0.16
-                                },
-                                {
-                                    "opening": 0.001
-                                }
-                            ]
-                        },
-                        "volume": 0.63,
-                        "film": 0.00016,
-                        "alignment": 0.35,
-                        "seed": 76
-                    }
-                },
-                "exposure": {
-                    "cut": 0.0,
-                    "recess": 0.0016,
-                    "fillet": 0.0,
-                    "residue": 0.0
-                },
-                "face": {
-                    "amplitude": 2.4e-5,
-                    "wavelength": 0.002,
-                    "ductility": 0.8
-                },
+                "aggregate": { "packing": { "grading": { "sieves": [{ "opening": 0.005, "passing": 1.0 }, { "opening": 0.003, "passing": 0.58 }, { "opening": 0.002, "passing": 0.16 }, { "opening": 0.001 }] }, "volume": 0.63, "film": 0.00016, "alignment": 0.35, "seed": 76 } },
+                "exposure": { "cut": 0.0, "recess": 0.0016, "fillet": 0.0, "residue": 0.0 },
+                "face": { "amplitude": 2.4e-5, "wavelength": 0.002, "ductility": 0.8 },
                 "roughness": 0.4,
                 "film": 8e-5,
                 "adhesion": 0.25
@@ -1088,885 +203,184 @@
         },
         "river_pebbles": {
             "base": "crushed_stone",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.24,
-                        0.185,
-                        0.125
-                    ]
-                },
-                "pitch": 0.003,
-                "relief": 0.0005,
-                "mottle": 0.1,
-                "patch": 0.42,
-                "mottle_hurst": 0.5,
-                "seed": 1
-            },
-            "swell": {
-                "amplitude": 0.0061,
-                "wavelength": 0.6,
-                "hurst": 0.7,
-                "ductility": 1.0
-            },
+            "fines": { "body": { "color": [0.24, 0.185, 0.125] }, "pitch": 0.003, "relief": 0.0005, "mottle": 0.1, "patch": 0.42, "mottle_hurst": 0.5, "seed": 1 },
+            "swell": { "amplitude": 0.0061, "wavelength": 0.6, "hurst": 0.7, "ductility": 1.0 },
             "stones": {
                 "aggregate": {
                     "packing": {
-                        "grading": {
-                            "sieves": [
-                                {
-                                    "opening": 0.15,
-                                    "passing": 1.0
-                                },
-                                {
-                                    "opening": 0.1,
-                                    "passing": 0.75
-                                },
-                                {
-                                    "opening": 0.06,
-                                    "passing": 0.4
-                                },
-                                {
-                                    "opening": 0.025,
-                                    "passing": 0.25
-                                },
-                                {
-                                    "opening": 0.008,
-                                    "passing": 0.1
-                                },
-                                {
-                                    "opening": 0.003
-                                }
-                            ]
-                        },
+                        "grading": { "sieves": [{ "opening": 0.15, "passing": 1.0 }, { "opening": 0.06, "passing": 0.4 }, { "opening": 0.025, "passing": 0.25 }, { "opening": 0.003 }] },
                         "shape": "river",
                         "volume": 0.74,
-                        "film": 0.0002,
                         "alignment": 0.64,
-                        "clustering": {
-                            "reach": [
-                                0.5,
-                                0.5,
-                                0.5
-                            ],
-                            "contrast": 0.1
-                        },
+                        "clustering": { "reach": [0.5, 0.5, 0.5], "contrast": 0.1 },
                         "seed": 2
                     },
                     "parts": [
-                        {
-                            "name": "limestone",
-                            "kind": "limestone",
-                            "share": 0.18,
-                            "fining": -0.1
-                        },
-                        {
-                            "name": "sandstone",
-                            "kind": "sandstone",
-                            "share": 0.36,
-                            "fining": 0.1
-                        },
-                        {
-                            "name": "granite",
-                            "kind": "granite",
-                            "share": 0.12
-                        },
-                        {
-                            "name": "verona",
-                            "kind": "verona",
-                            "share": 0.16,
-                            "fining": 0.1
-                        },
-                        {
-                            "name": "basalt",
-                            "kind": "basalt",
-                            "share": 0.18
-                        }
+                        { "name": "limestone", "kind": "limestone", "share": 0.18, "fining": -0.1 },
+                        { "name": "sandstone", "kind": "sandstone", "share": 0.36, "fining": 0.1 },
+                        { "name": "granite", "kind": "granite", "share": 0.12 },
+                        { "name": "verona", "kind": "verona", "share": 0.16, "fining": 0.1 },
+                        { "name": "basalt", "kind": "basalt", "share": 0.18 }
                     ]
                 },
-                "exposure": {
-                    "recess": 0.035,
-                    "residue": 0.08
-                },
-                "face": {
-                    "amplitude": 0.00028,
-                    "wavelength": 0.02,
-                    "hurst": 0.7,
-                    "ductility": 0.7
-                },
+                "exposure": { "recess": 0.035, "residue": 0.08 },
+                "face": { "amplitude": 0.00028, "wavelength": 0.02, "hurst": 0.7, "ductility": 0.7 },
                 "roughness": 0.62
             },
             "source": "Fitted to Ganges River Pebbles of Poly Haven, CC0, 2.16 m wide: stones of 100 to 150 mm among many of 60 to 80, all gaps packed with pieces from 25 down to 3 mm, 0.2 percent of the face darker than a fifth of its middle tone. How high the fill reaches, a third up the stones, was read by eye. studies/evidence/masonry/ground.md [01]: flat stones laid by a stream dip 35 degrees in the middle"
         },
         "imbricated_gravel": {
             "base": "river_pebbles",
-            "fines": {
-                "seed": 104
-            },
-            "stones": {
-                "aggregate": {
-                    "packing": {
-                        "shape": {
-                            "flatness": 0.45
-                        },
-                        "alignment": 0.85,
-                        "seed": 105,
-                        "volume": 0.62
-                    }
-                },
-                "dip": 0.611
-            },
+            "fines": { "seed": 104 },
+            "stones": { "aggregate": { "packing": { "shape": { "flatness": 0.45 }, "alignment": 0.85, "seed": 105, "volume": 0.62 } }, "dip": 0.611 },
             "source": "studies/evidence/masonry/ground.md [01]: flat stones of a stream dip 35 degrees upstream, 18 to 38. How flat and how well aligned they lie is a choice, not a measurement"
         },
         "shingle": {
             "base": "river_pebbles",
             "stones": {
-                "aggregate": {
-                    "packing": {
-                        "grading": {
-                            "sieves": [
-                                {
-                                    "opening": 0.04,
-                                    "passing": 1.0
-                                },
-                                {
-                                    "opening": 0.026,
-                                    "passing": 0.6
-                                },
-                                {
-                                    "opening": 0.016,
-                                    "passing": 0.15
-                                },
-                                {
-                                    "opening": 0.009,
-                                    "passing": 0.03
-                                },
-                                {
-                                    "opening": 0.005
-                                }
-                            ]
-                        },
-                        "shape": {
-                            "flatness": 0.52,
-                            "roundness": 0.55,
-                            "roundness_spread": 0.2
-                        },
-                        "seed": 45,
-                        "volume": 0.62
-                    }
-                },
-                "exposure": {
-                    "recess": 0.04
-                },
-                "face": {
-                    "amplitude": 9.4e-5,
-                    "wavelength": 0.01
-                }
+                "aggregate": { "packing": { "grading": { "sieves": [{ "opening": 0.04, "passing": 1.0 }, { "opening": 0.016, "passing": 0.15 }, { "opening": 0.005 }] }, "shape": { "flatness": 0.52, "roundness": 0.55, "roundness_spread": 0.2 }, "seed": 45, "volume": 0.62 } },
+                "exposure": { "recess": 0.04 },
+                "face": { "amplitude": 9.4e-5, "wavelength": 0.01 }
             },
             "source": "studies/evidence/masonry/ground.md [01]: pebbles of a surf beach, whose sphericity of 0.584 at 0.74 broad over long makes them 0.52 as thick as broad, roundness 0.55, and flat stones laid by water dip 35 degrees. [03]: 35 mm of loose gravel weigh a ton over 17.5 m2, 62 percent solid. The sizes are a choice"
         },
         "sand": {
-            "fines": {
-                "body": {
-                    "color": [
-                        0.295,
-                        0.247,
-                        0.183
-                    ],
-                    "roughness": 0.92,
-                    "ior": 1.5,
-                    "hardness": 0.003
-                },
-                "pitch": 0.0009,
-                "relief": 8e-5,
-                "hurst": 0.74,
-                "speckle": 0.12,
-                "mottle": 0.03,
-                "patch": 0.71,
-                "porosity": 0.4,
-                "mottle_hurst": 0.5,
-                "seed": 8
-            },
-            "swell": {
-                "amplitude": 0.0029,
-                "wavelength": 0.9,
-                "hurst": 0.8,
-                "ductility": 1.0
-            },
-            "stones": {
-                "aggregate": "sand",
-                "exposure": {
-                    "recess": 0.0005
-                },
-                "roughness": 0.72
-            },
+            "fines": { "body": { "color": [0.295, 0.247, 0.183], "roughness": 0.92, "ior": 1.5, "hardness": 0.003 }, "pitch": 0.0009, "relief": 8e-5, "hurst": 0.74, "speckle": 0.12, "mottle": 0.03, "patch": 0.71, "porosity": 0.4, "mottle_hurst": 0.5, "seed": 8 },
+            "swell": { "amplitude": 0.0029, "wavelength": 0.9, "hurst": 0.8, "ductility": 1.0 },
+            "stones": { "aggregate": "sand", "exposure": { "recess": 0.0005 }, "roughness": 0.72 },
             "loose": 0.05,
-            "synonyms": [
-                "beach sand",
-                "dune sand"
-            ],
+            "synonyms": ["beach sand", "dune sand"],
             "source": "studies/evidence/masonry/ground.md [01]: air dry beach sand, and dune sand of 0.12 to 0.18 mm, which takes a heel 41 mm deep"
         },
         "rained_sand": {
             "base": "sand",
-            "fines": {
-                "body": {
-                    "hardness": 0.018
-                },
-                "pitch": 0.012,
-                "relief": 0.0009,
-                "hurst": 0.86,
-                "mottle": 0.18,
-                "patch": 0.071,
-                "seed": 47
-            },
-            "swell": {
-                "amplitude": 0.002,
-                "wavelength": 0.5
-            },
+            "fines": { "body": { "hardness": 0.018 }, "pitch": 0.012, "relief": 0.0009, "hurst": 0.86, "mottle": 0.18, "patch": 0.071, "seed": 47 },
+            "swell": { "amplitude": 0.002, "wavelength": 0.5 },
             "loose": 0.006,
             "source": "Assumed: what a shower leaves of dry sand, pitted 12 mm apart with a crust that bears more than twice as much"
         },
-        "desert_sand": {
-            "base": "sand",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.355,
-                        0.234,
-                        0.108
-                    ]
-                },
-                "seed": 61
-            },
-            "swell": {
-                "amplitude": 0.0098,
-                "wavelength": 3.0
-            },
-            "loose": 0.3,
-            "source": "studies/evidence/masonry/ground.md [01]: color of desert alluvium 89P1772"
-        },
-        "coastal_sand": {
-            "base": "sand",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.208,
-                        0.133,
-                        0.048
-                    ],
-                    "hardness": 0.018
-                },
-                "moisture": 0.8,
-                "seed": 64
-            },
-            "source": "studies/evidence/masonry/ground.md [01]: color of coastal quartz sand 87P706, damp as the tide leaves it"
-        },
+        "desert_sand": { "base": "sand", "fines": { "body": { "color": [0.355, 0.234, 0.108] }, "seed": 61 }, "swell": { "amplitude": 0.0098, "wavelength": 3.0 }, "loose": 0.3, "source": "studies/evidence/masonry/ground.md [01]: color of desert alluvium 89P1772" },
+        "coastal_sand": { "base": "sand", "fines": { "body": { "color": [0.208, 0.133, 0.048], "hardness": 0.018 }, "moisture": 0.8, "seed": 64 }, "source": "studies/evidence/masonry/ground.md [01]: color of coastal quartz sand 87P706, damp as the tide leaves it" },
         "granule_sand": {
             "base": "desert_sand",
-            "fines": {
-                "seed": 111
-            },
-            "stones": {
-                "aggregate": {
-                    "packing": {
-                        "grading": {
-                            "sieves": [
-                                {
-                                    "opening": 0.008,
-                                    "passing": 1.0
-                                },
-                                {
-                                    "opening": 0.003,
-                                    "passing": 0.5
-                                },
-                                {
-                                    "opening": 0.002
-                                }
-                            ]
-                        },
-                        "volume": 0.5,
-                        "seed": 112
-                    }
-                },
-                "exposure": {
-                    "recess": 0.002,
-                    "proud": 1.0
-                }
-            },
+            "fines": { "seed": 111 },
+            "stones": { "aggregate": { "packing": { "grading": { "sieves": [{ "opening": 0.008, "passing": 1.0 }, { "opening": 0.003, "passing": 0.5 }, { "opening": 0.002 }] }, "volume": 0.5, "seed": 112 } }, "exposure": { "recess": 0.002, "proud": 1.0 } },
             "loose": 0.1,
             "source": "studies/evidence/masonry/ground.md [01]: grains of 2 to 8 mm, 3 in the middle, on the crests of a megaripple. Their share of the bed is a choice"
         },
         "regolith": {
             "base": "sand",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.215,
-                        0.195,
-                        0.17
-                    ]
-                },
-                "pitch": 0.0016,
-                "relief": 0.00018,
-                "hurst": 0.86,
-                "speckle": 0.14,
-                "mottle": 0.1,
-                "patch": 0.35,
-                "porosity": 0.45,
-                "seed": 48
-            },
-            "swell": {
-                "amplitude": 0.002,
-                "wavelength": 0.2,
-                "hurst": 0.75
-            },
-            "stones": {
-                "aggregate": {
-                    "packing": {
-                        "volume": 0.12,
-                        "seed": 49
-                    },
-                    "parts": [
-                        {
-                            "name": "basalt",
-                            "kind": "basalt",
-                            "share": 1.0
-                        }
-                    ]
-                },
-                "exposure": {
-                    "cut": 0.0008,
-                    "recess": 0.0003,
-                    "residue": 0.3
-                },
-                "roughness": 0.9
-            },
+            "fines": { "body": { "color": [0.215, 0.195, 0.17] }, "pitch": 0.0016, "relief": 0.00018, "hurst": 0.86, "speckle": 0.14, "mottle": 0.1, "patch": 0.35, "porosity": 0.45, "seed": 48 },
+            "swell": { "amplitude": 0.002, "wavelength": 0.2, "hurst": 0.75 },
+            "stones": { "aggregate": { "packing": { "volume": 0.12, "seed": 49 }, "parts": [{ "name": "basalt", "kind": "basalt", "share": 1.0 }] }, "exposure": { "cut": 0.0008, "recess": 0.0003, "residue": 0.3 }, "roughness": 0.9 },
             "loose": 0.0,
             "source": "Assumed: dust under a tenth of a millimeter with a few chips of basalt, as pictures of the lunar surface show it"
         },
         "laterite": {
-            "fines": {
-                "body": {
-                    "color": [
-                        0.262,
-                        0.082,
-                        0.037
-                    ],
-                    "roughness": 0.94,
-                    "ior": 1.5,
-                    "hardness": 0.14
-                },
-                "pitch": 0.012,
-                "relief": 0.0016,
-                "hurst": 0.69,
-                "speckle": 0.08,
-                "mottle": 0.1,
-                "patch": 0.57,
-                "porosity": 0.42,
-                "mottle_hurst": 0.5,
-                "seed": 12
-            },
-            "swell": {
-                "amplitude": 0.011,
-                "wavelength": 0.6,
-                "hurst": 0.75,
-                "ductility": 1.0
-            },
+            "fines": { "body": { "color": [0.262, 0.082, 0.037], "roughness": 0.94, "ior": 1.5, "hardness": 0.14 }, "pitch": 0.012, "relief": 0.0016, "hurst": 0.69, "speckle": 0.08, "mottle": 0.1, "patch": 0.57, "porosity": 0.42, "mottle_hurst": 0.5, "seed": 12 },
+            "swell": { "amplitude": 0.011, "wavelength": 0.6, "hurst": 0.75, "ductility": 1.0 },
             "stones": {
                 "aggregate": {
-                    "packing": {
-                        "grading": "laterite",
-                        "shape": "weathered",
-                        "volume": 0.36,
-                        "film": 0.0002,
-                        "alignment": 0.3,
-                        "clustering": {
-                            "reach": [
-                                0.5,
-                                0.5,
-                                0.5
-                            ],
-                            "contrast": 0.24
-                        },
-                        "seed": 13
-                    },
+                    "packing": { "grading": "laterite", "shape": "weathered", "volume": 0.36, "film": 0.0002, "alignment": 0.3, "clustering": { "reach": [0.5, 0.5, 0.5], "contrast": 0.24 }, "seed": 13 },
                     "parts": [
-                        {
-                            "name": "clod",
-                            "kind": "clod",
-                            "share": 0.86
-                        },
-                        {
-                            "name": "ironstone",
-                            "kind": "ironstone",
-                            "share": 0.08
-                        },
-                        {
-                            "name": "quartz",
-                            "kind": "quartz",
-                            "share": 0.06,
-                            "fining": 0.25
-                        }
+                        { "name": "clod", "kind": "clod", "share": 0.86 },
+                        { "name": "ironstone", "kind": "ironstone", "share": 0.08 },
+                        { "name": "quartz", "kind": "quartz", "share": 0.06, "fining": 0.25 }
                     ]
                 },
-                "exposure": {
-                    "recess": 0.009,
-                    "fillet": 0.0015,
-                    "residue": 0.35
-                },
-                "face": {
-                    "amplitude": 0.00055,
-                    "wavelength": 0.015,
-                    "hurst": 0.7,
-                    "ductility": 0.6
-                },
+                "exposure": { "recess": 0.009, "fillet": 0.0015, "residue": 0.35 },
+                "face": { "amplitude": 0.00055, "wavelength": 0.015, "hurst": 0.7, "ductility": 0.6 },
                 "roughness": 0.92
             },
             "source": "studies/evidence/masonry/ground.md [02]: laterite at 2.5YR 4/6, and the sizes of its gravel for a road. How much of it lies in the soil is a choice"
         },
         "loose_earth": {
             "base": "laterite",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.119,
-                        0.08,
-                        0.036
-                    ],
-                    "hardness": 0.05
-                },
-                "pitch": 0.014,
-                "relief": 0.0024,
-                "hurst": 0.56,
-                "speckle": 0.14,
-                "mottle": 0.08,
-                "patch": 0.42,
-                "porosity": 0.55,
-                "seed": 14
-            },
-            "swell": {
-                "amplitude": 0.006,
-                "wavelength": 0.4
-            },
+            "fines": { "body": { "color": [0.119, 0.08, 0.036], "hardness": 0.05 }, "pitch": 0.014, "relief": 0.0024, "hurst": 0.56, "speckle": 0.14, "mottle": 0.08, "patch": 0.42, "porosity": 0.55, "seed": 14 },
+            "swell": { "amplitude": 0.006, "wavelength": 0.4 },
             "stones": {
                 "aggregate": {
-                    "packing": {
-                        "grading": {
-                            "sieves": [
-                                {
-                                    "opening": 0.016,
-                                    "passing": 1.0
-                                },
-                                {
-                                    "opening": 0.001
-                                }
-                            ]
-                        },
-                        "volume": 0.5,
-                        "film": 0.0001,
-                        "clustering": {
-                            "reach": [
-                                0.2,
-                                0.2,
-                                0.2
-                            ],
-                            "contrast": 0.13
-                        },
-                        "seed": 15,
-                        "alignment": 0.0
-                    },
+                    "packing": { "grading": { "sieves": [{ "opening": 0.016, "passing": 1.0 }, { "opening": 0.001 }] }, "volume": 0.5, "film": 0.0001, "clustering": { "reach": [0.2, 0.2, 0.2], "contrast": 0.13 }, "seed": 15, "alignment": 0.0 },
                     "parts": [
-                        {
-                            "name": "clod",
-                            "kind": {
-                                "pale": [
-                                    1.5,
-                                    1.6,
-                                    1.5
-                                ],
-                                "dark": [
-                                    0.8,
-                                    0.8,
-                                    0.8
-                                ]
-                            },
-                            "share": 0.84
-                        },
-                        {
-                            "name": "basalt",
-                            "kind": "basalt",
-                            "share": 0.1
-                        },
-                        {
-                            "name": "sandstone",
-                            "kind": "sandstone",
-                            "share": 0.06
-                        }
+                        { "name": "clod", "kind": { "pale": [1.5, 1.6, 1.5], "dark": [0.8, 0.8, 0.8] }, "share": 0.84 },
+                        { "name": "basalt", "kind": "basalt", "share": 0.1 },
+                        { "name": "sandstone", "kind": "sandstone", "share": 0.06 }
                     ]
                 },
-                "exposure": {
-                    "recess": 0.005,
-                    "fillet": 0.0006,
-                    "residue": 0.2
-                },
-                "face": {
-                    "amplitude": 0.00033,
-                    "wavelength": 0.006,
-                    "hurst": 0.6,
-                    "ductility": 0.5
-                },
+                "exposure": { "recess": 0.005, "fillet": 0.0006, "residue": 0.2 },
+                "face": { "amplitude": 0.00033, "wavelength": 0.006, "hurst": 0.6, "ductility": 0.5 },
                 "roughness": 0.94
             },
             "source": "studies/evidence/masonry/ground.md [02]: crumbs of 1 to 16 mm, fine to coarse blocky structure, and the color of gray silty clay 86P4603"
         },
         "tilled_earth": {
             "base": "loose_earth",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.107,
-                        0.058,
-                        0.019
-                    ],
-                    "roughness": 0.95
-                },
-                "pitch": 0.06,
-                "relief": 0.012,
-                "hurst": 0.69,
-                "speckle": 0.1,
-                "patch": 0.6,
-                "porosity": 0.58,
-                "seed": 86
-            },
-            "swell": {
-                "amplitude": 0.0058,
-                "wavelength": 0.6,
-                "hurst": 0.7,
-                "ductility": 0.8
-            },
+            "fines": { "body": { "color": [0.107, 0.058, 0.019], "roughness": 0.95 }, "pitch": 0.06, "relief": 0.012, "hurst": 0.69, "speckle": 0.1, "patch": 0.6, "porosity": 0.58, "seed": 86 },
+            "swell": { "amplitude": 0.0058, "wavelength": 0.6, "hurst": 0.7, "ductility": 0.8 },
             "loose": 0.12,
             "source": "studies/evidence/masonry/ground.md [02]: random roughness 15 mm after a row cultivator. Color of dark brown gravelly loam 87P313"
         },
-        "ochre_clay": {
-            "base": "laterite",
-            "fines": {
-                "body": {
-                    "base": "ochre_soil",
-                    "hardness": 0.18
-                },
-                "seed": 88
-            },
-            "swell": {
-                "amplitude": 0.006
-            },
-            "stones": "ochre_gravel",
-            "source": "Earth and gravel of earth/rammed.json"
-        },
+        "ochre_clay": { "base": "laterite", "fines": { "body": { "base": "ochre_soil", "hardness": 0.18 }, "seed": 88 }, "swell": { "amplitude": 0.006 }, "stones": "ochre_gravel", "source": "Earth and gravel of earth/rammed.json" },
         "silt": {
-            "fines": {
-                "body": {
-                    "color": [
-                        0.501,
-                        0.35,
-                        0.223
-                    ],
-                    "roughness": 0.94,
-                    "ior": 1.5,
-                    "hardness": 0.177
-                },
-                "pitch": 0.006,
-                "relief": 0.0003,
-                "hurst": 0.74,
-                "speckle": 0.03,
-                "mottle": 0.05,
-                "patch": 0.21,
-                "porosity": 0.45,
-                "mottle_hurst": 0.5,
-                "seed": 1
-            },
-            "swell": {
-                "amplitude": 0.002,
-                "wavelength": 0.7,
-                "hurst": 0.75,
-                "ductility": 1.0
-            },
+            "fines": { "body": { "color": [0.501, 0.35, 0.223], "roughness": 0.94, "ior": 1.5, "hardness": 0.177 }, "pitch": 0.006, "relief": 0.0003, "hurst": 0.74, "speckle": 0.03, "mottle": 0.05, "patch": 0.21, "porosity": 0.45, "mottle_hurst": 0.5, "seed": 1 },
+            "swell": { "amplitude": 0.002, "wavelength": 0.7, "hurst": 0.75, "ductility": 1.0 },
             "source": "studies/evidence/masonry/ground.md [02]: dry mud of Stonewall Playa. A cow at 220 kPa sinks 38 mm into it wet"
         },
         "playa_silt": {
             "base": "silt",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.251,
-                        0.167,
-                        0.081
-                    ]
-                },
-                "pitch": 0.002,
-                "hurst": 0.62,
-                "speckle": 0.1,
-                "mottle": 0.08,
-                "patch": 0.17,
-                "porosity": 0.42,
-                "seed": 4
-            },
-            "swell": {
-                "amplitude": 0.0025,
-                "wavelength": 0.4
-            },
+            "fines": { "body": { "color": [0.251, 0.167, 0.081] }, "pitch": 0.002, "hurst": 0.62, "speckle": 0.1, "mottle": 0.08, "patch": 0.17, "porosity": 0.42, "seed": 4 },
+            "swell": { "amplitude": 0.0025, "wavelength": 0.4 },
             "stones": {
-                "aggregate": {
-                    "packing": {
-                        "grading": {
-                            "sieves": [
-                                {
-                                    "opening": 0.009,
-                                    "passing": 1.0
-                                },
-                                {
-                                    "opening": 0.0006
-                                }
-                            ]
-                        },
-                        "shape": "weathered",
-                        "volume": 0.05,
-                        "film": 0.0001,
-                        "clustering": {
-                            "reach": [
-                                0.3,
-                                0.3,
-                                0.3
-                            ],
-                            "contrast": 0.13
-                        },
-                        "seed": 5
-                    },
-                    "parts": [
-                        {
-                            "name": "basalt",
-                            "kind": "basalt",
-                            "share": 0.6
-                        },
-                        {
-                            "name": "ironstone",
-                            "kind": "ironstone",
-                            "share": 0.25
-                        },
-                        {
-                            "name": "quartz",
-                            "kind": "quartz",
-                            "share": 0.15
-                        }
-                    ]
-                },
-                "exposure": {
-                    "cut": 0.002,
-                    "recess": 0.0006,
-                    "residue": 0.25
-                },
+                "aggregate": { "base": "sand", "packing": { "grading": { "sieves": [{ "opening": 0.009, "passing": 1.0 }, { "opening": 0.0006 }] }, "volume": 0.05, "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.13 }, "seed": 5 } },
+                "exposure": { "cut": 0.002, "recess": 0.0006, "residue": 0.25 },
                 "roughness": 0.8
             },
             "source": "studies/evidence/masonry/ground.md [02]: color of salty lake clay loam 79P1530. A few stones up to 9 mm that floods washed in are assumed"
         },
         "pasture_soil": {
             "base": "silt",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.102,
-                        0.063,
-                        0.025
-                    ]
-                },
-                "pitch": 0.012,
-                "relief": 0.0018,
-                "speckle": 0.08,
-                "mottle": 0.12,
-                "patch": 0.3,
-                "moisture": 0.55,
-                "porosity": 0.5,
-                "seed": 85
-            },
-            "swell": {
-                "amplitude": 0.0075,
-                "wavelength": 0.5
-            },
+            "fines": { "body": { "color": [0.102, 0.063, 0.025] }, "pitch": 0.012, "relief": 0.0018, "speckle": 0.08, "mottle": 0.12, "patch": 0.3, "moisture": 0.55, "porosity": 0.5, "seed": 85 },
+            "swell": { "amplitude": 0.0075, "wavelength": 0.5 },
             "source": "studies/evidence/masonry/ground.md [02]: color of dark loess topsoil 85P5339"
         },
         "salt_crust": {
             "base": "silt",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.72,
-                        0.69,
-                        0.62
-                    ],
-                    "roughness": 0.7,
-                    "ior": 1.54,
-                    "hardness": 0.2
-                },
-                "pitch": 0.004,
-                "relief": 0.0007,
-                "hurst": 0.69,
-                "speckle": 0.05,
-                "mottle": 0.1,
-                "patch": 0.5,
-                "porosity": 0.35,
-                "seed": 83
-            },
-            "swell": {
-                "amplitude": 0.003,
-                "wavelength": 0.5,
-                "hurst": 0.7
-            },
+            "fines": { "body": { "color": [0.72, 0.69, 0.62], "roughness": 0.7, "ior": 1.54, "hardness": 0.2 }, "pitch": 0.004, "relief": 0.0007, "hurst": 0.69, "speckle": 0.05, "mottle": 0.1, "patch": 0.5, "porosity": 0.35, "seed": 83 },
+            "swell": { "amplitude": 0.003, "wavelength": 0.5, "hurst": 0.7 },
             "source": "Assumed: halite with the silt it dried on, 2 to 2.5 on the scale of Mohs where it is pure"
         },
         "new_asphalt": {
-            "fines": {
-                "base": "mastic",
-                "body": {
-                    "hardness": 0.31
-                },
-                "pitch": 0.0016,
-                "speckle": 0.16,
-                "seed": 1
-            },
-            "swell": {
-                "amplitude": 0.00043,
-                "wavelength": 0.8,
-                "hurst": 0.6,
-                "ductility": 1.0
-            },
-            "stones": {
-                "aggregate": "roadstone",
-                "exposure": {
-                    "cut": 0.004,
-                    "recess": 0.0006,
-                    "fillet": 0.0004
-                },
-                "face": {
-                    "amplitude": 0.00012,
-                    "wavelength": 0.005,
-                    "hurst": 0.8,
-                    "ductility": 0.2
-                },
-                "roughness": 0.6,
-                "film": 8e-6,
-                "adhesion": 0.4,
-                "stripping": 0.012
-            },
+            "fines": { "base": "mastic", "body": { "hardness": 0.31 }, "pitch": 0.0016, "speckle": 0.16, "seed": 1 },
+            "swell": { "amplitude": 0.00043, "wavelength": 0.8, "hurst": 0.6, "ductility": 1.0 },
+            "stones": { "aggregate": "roadstone", "exposure": { "cut": 0.004, "recess": 0.0006, "fillet": 0.0004 }, "face": { "amplitude": 0.00012, "wavelength": 0.005, "hurst": 0.8, "ductility": 0.2 }, "roughness": 0.6, "film": 8e-6, "adhesion": 0.4, "stripping": 0.012 },
             "source": "studies/evidence/masonry/ground.md [04]: dense mix with 8 um of bitumen over its stones, 6 to 10, and a texture 0.4 to 0.6 mm deep"
         },
         "old_asphalt": {
             "base": "new_asphalt",
-            "swell": {
-                "amplitude": 0.0016
-            },
-            "stones": {
-                "exposure": {
-                    "cut": 0.003,
-                    "recess": 0.0013,
-                    "gap": 0.0001,
-                    "hold": 0.16,
-                    "hold_spread": 0.1,
-                    "loosening": 0.1,
-                    "residue": 0.12
-                },
-                "roughness": 0.5,
-                "adhesion": 0.8,
-                "stripping": 0.03
-            },
+            "swell": { "amplitude": 0.0016 },
+            "stones": { "exposure": { "cut": 0.003, "recess": 0.0013, "gap": 0.0001, "hold": 0.16, "hold_spread": 0.1, "loosening": 0.1, "residue": 0.12 }, "roughness": 0.5, "adhesion": 0.8, "stripping": 0.03 },
             "source": "studies/evidence/masonry/ground.md [04]: a dense mix 1.2 mm deep over six years of traffic. How many stones it lost is a choice"
         },
         "surface_dressing": {
             "base": "new_asphalt",
-            "swell": {
-                "amplitude": 0.0008
-            },
+            "swell": { "amplitude": 0.0008 },
             "stones": {
                 "aggregate": {
                     "packing": {
-                        "grading": {
-                            "sieves": [
-                                {
-                                    "opening": 0.014,
-                                    "passing": 1.0
-                                },
-                                {
-                                    "opening": 0.008,
-                                    "passing": 0.45
-                                },
-                                {
-                                    "opening": 0.0024,
-                                    "passing": 0.42
-                                },
-                                {
-                                    "opening": 0.0006
-                                }
-                            ]
-                        },
-                        "shape": {
-                            "flatness": 0.41
-                        },
+                        "grading": { "sieves": [{ "opening": 0.014, "passing": 1.0 }, { "opening": 0.008, "passing": 0.45 }, { "opening": 0.0024, "passing": 0.42 }, { "opening": 0.0006 }] },
+                        "shape": { "flatness": 0.41 },
                         "volume": 0.6,
-                        "film": 0.0002,
                         "alignment": 0.7,
-                        "clustering": {
-                            "reach": [
-                                0.14,
-                                0.14,
-                                0.14
-                            ],
-                            "contrast": 0.29
-                        },
+                        "clustering": { "reach": [0.14, 0.14, 0.14], "contrast": 0.29 },
                         "seed": 7
                     },
                     "parts": [
-                        {
-                            "name": "porphyry",
-                            "kind": {
-                                "base": "granite",
-                                "body": {
-                                    "color": [
-                                        0.25,
-                                        0.077,
-                                        0.04
-                                    ]
-                                },
-                                "figure": {
-                                    "color": [
-                                        0.34,
-                                        0.15,
-                                        0.095
-                                    ]
-                                }
-                            },
-                            "share": 0.86,
-                            "fining": -0.89
-                        },
-                        {
-                            "name": "basalt",
-                            "kind": "basalt",
-                            "share": 0.1,
-                            "fining": 0.22
-                        },
-                        {
-                            "name": "granite",
-                            "kind": "granite",
-                            "share": 0.04,
-                            "fining": 0.3
-                        }
+                        { "name": "porphyry", "kind": { "base": "granite", "body": { "color": [0.25, 0.077, 0.04] }, "figure": { "color": [0.34, 0.15, 0.095] } }, "share": 0.86, "fining": -0.89 },
+                        { "name": "basalt", "kind": "basalt", "share": 0.1, "fining": 0.22 },
+                        { "name": "granite", "kind": "granite", "share": 0.04, "fining": 0.3 }
                     ]
                 },
-                "exposure": {
-                    "recess": 0.0011,
-                    "fillet": 0.0008,
-                    "hold": 0.12,
-                    "hold_spread": 0.1,
-                    "residue": 0.08
-                },
+                "exposure": { "recess": 0.0011, "fillet": 0.0008, "hold": 0.12, "hold_spread": 0.1, "residue": 0.08 },
                 "roughness": 0.62,
                 "adhesion": 0.8,
                 "stripping": 0.03
@@ -1975,152 +389,30 @@
         },
         "stone_mastic_asphalt": {
             "base": "new_asphalt",
-            "fines": {
-                "seed": 92
-            },
-            "stones": {
-                "aggregate": {
-                    "packing": {
-                        "grading": "stone_mastic",
-                        "volume": 0.76,
-                        "seed": 93
-                    }
-                },
-                "exposure": {
-                    "recess": 0.0032
-                }
-            },
+            "fines": { "seed": 92 },
+            "stones": { "aggregate": { "packing": { "grading": "stone_mastic", "volume": 0.76, "seed": 93 } }, "exposure": { "recess": 0.0032 } },
             "source": "studies/evidence/masonry/ground.md [04]: stone mastic of 12.5 mm stone, 24 percent under 4.75 mm, texture 2.25 mm deep"
         },
         "porous_asphalt": {
             "base": "stone_mastic_asphalt",
-            "fines": {
-                "porosity": 0.2,
-                "seed": 94
-            },
+            "fines": { "porosity": 0.2, "seed": 94 },
             "stones": {
-                "aggregate": {
-                    "packing": {
-                        "grading": {
-                            "sieves": [
-                                {
-                                    "opening": 0.016,
-                                    "passing": 1.0
-                                },
-                                {
-                                    "opening": 0.0112,
-                                    "passing": 0.55
-                                },
-                                {
-                                    "opening": 0.008,
-                                    "passing": 0.16
-                                },
-                                {
-                                    "opening": 0.004,
-                                    "passing": 0.1
-                                },
-                                {
-                                    "opening": 0.002
-                                }
-                            ]
-                        },
-                        "volume": 0.88,
-                        "seed": 95
-                    }
-                },
-                "exposure": {
-                    "recess": 0.0055
-                },
+                "aggregate": { "packing": { "grading": { "sieves": [{ "opening": 0.016, "passing": 1.0 }, { "opening": 0.0112, "passing": 0.55 }, { "opening": 0.008, "passing": 0.16 }, { "opening": 0.004, "passing": 0.1 }, { "opening": 0.002 }] }, "volume": 0.88, "seed": 95 } },
+                "exposure": { "recess": 0.0055 },
                 "film": 1.4e-5
             },
             "source": "studies/evidence/masonry/ground.md [04]: open graded, texture 1.5 to 3 mm new and 3.75 mm on the coarsest, a film of 14 um at least"
         },
         "red_cycleway": {
             "base": "new_asphalt",
-            "fines": {
-                "body": {
-                    "color": [
-                        0.3,
-                        0.12,
-                        0.085
-                    ]
-                },
-                "skin": {
-                    "tint": [
-                        0.696,
-                        0.446,
-                        0.377
-                    ]
-                },
-                "seed": 99
-            },
-            "stones": {
-                "aggregate": {
-                    "packing": {
-                        "grading": {
-                            "sieves": [
-                                {
-                                    "opening": 0.0063,
-                                    "passing": 1.0
-                                },
-                                {
-                                    "opening": 0.0005
-                                }
-                            ]
-                        },
-                        "seed": 100
-                    },
-                    "parts": {
-                        "granite": {
-                            "kind": {
-                                "body": {
-                                    "color": [
-                                        0.3,
-                                        0.1,
-                                        0.06
-                                    ]
-                                }
-                            }
-                        }
-                    }
-                },
-                "exposure": {
-                    "cut": 0.002,
-                    "recess": 0.0004
-                }
-            },
+            "fines": { "body": { "color": [0.3, 0.12, 0.085] }, "skin": { "tint": [0.696, 0.446, 0.377] }, "seed": 99 },
+            "stones": { "aggregate": { "packing": { "grading": { "sieves": [{ "opening": 0.0063, "passing": 1.0 }, { "opening": 0.0005 }] }, "seed": 100 }, "parts": { "granite": { "kind": { "body": { "color": [0.3, 0.1, 0.06] } } } } }, "exposure": { "cut": 0.002, "recess": 0.0004 } },
             "source": "Assumed: a fine mix of red stone in a pigmented binder"
         },
         "tar_macadam": {
             "base": "old_asphalt",
-            "fines": {
-                "seed": 102
-            },
-            "stones": {
-                "aggregate": {
-                    "packing": {
-                        "grading": "astm_4",
-                        "volume": 0.68,
-                        "alignment": 0.6,
-                        "seed": 103
-                    },
-                    "parts": {
-                        "granite": {
-                            "share": 0.2
-                        },
-                        "basalt": {
-                            "share": 0.2
-                        },
-                        "limestone": {
-                            "share": 0.6
-                        }
-                    }
-                },
-                "exposure": {
-                    "cut": 0.01,
-                    "recess": 0.006
-                }
-            },
+            "fines": { "seed": 102 },
+            "stones": { "aggregate": { "packing": { "grading": "astm_4", "volume": 0.68, "alignment": 0.6, "seed": 103 }, "parts": { "granite": { "share": 0.2 }, "basalt": { "share": 0.2 }, "limestone": { "share": 0.6 } } }, "exposure": { "cut": 0.01, "recess": 0.006 } },
             "source": "studies/evidence/masonry/ground.md [03]: crushed stone ASTM #4 of 19 to 50 mm, bound from above"
         }
     }

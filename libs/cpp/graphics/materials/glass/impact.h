@@ -19,6 +19,7 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/sheets.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -310,7 +311,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     });
 }
 
-[[gnu::always_inline]] inline auto material_impact::lost(const Surface_state held) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_impact::lost(const Surface_state held) const -> Surface_loss {
     const Broken_glass all = struck(held, pane_of(held), 1U);
     return all.gone + all.open * opening;
 }
@@ -331,11 +332,13 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
             held.coat + moved,
             flaked ? 0.0F : held.age,
             all.piece > 0U ? all.pieces.parted(all.piece, struck_pane.plied() ? struck_pane.ply - struck_pane.taken : 0.0F) : all.pieces);
-        const float hollow = all.spalled.value > 0.0F ? Gas_wall{struck_pane.index}.mirrored(metal::length(metric_relief(struck_pane.at, all.spalled).slope)) : 0.0F;
-        const Surface_state seen = Embedded_body{}.behind(float3(1.0F), hollow, left).behind(float3(0.0F), all.beneath.value, left).seen_in(glass, held.constituent);
+        const float hollow = all.spalled.value > 0.0F ? Gas_wall{struck_pane.index}.mirrored(metal::rsqrt(1.0F + metal::length_squared(metric_relief(struck_pane.at, all.spalled).slope))) : 0.0F;
+        const Surface_state seen = Embedded_body{}.clouded(float3(1.0F), hollow, left).behind(float3(0.0F), all.beneath.value, left).seen_in(glass, held.constituent);
         const Dual<2> white = laid ? either(all.crushed, all.open * Gas_wall{struck_pane.index}.turned()) : all.crushed;
-        const auto powdered = with<&metal_surface_properties::roughness, &metal_surface_properties::coat>(beneath(seen.surface, float3(1.0F)), 1.0F, float4(1.0F, 1.0F, 1.0F, 0.0F));
-        const Surface_state crushed = seen.replaced(powdered, white, held.constituent).with<&Surface_state::height>(select(seen.height, seen.coat, white.value > 0.5F)).raised(all.crumbs);
+        const auto powder = with<&metal_surface_properties::roughness, &metal_surface_properties::coat>(beneath(seen.surface, float3(1.0F)), 1.0F, float4(1.0F, 1.0F, 1.0F, 0.0F));
+        const Surface_state crushed = seen.replaced(shading::lying_on(seen.surface, powder, shading::grain_light(float3(1.0F), shading::grains_behind(all.crushed.value))), white, held.constituent)
+                                          .with<&Surface_state::height>(select(seen.height, seen.coat, white.value > 0.5F))
+                                          .raised(all.crumbs);
         const float standing = metal::isfinite(all.rim.value) ? 1.0F - shape_coverage(all.rim).value : 1.0F;
         const auto& remains = crushed.surface;
         const float2 kept = laid ? float2(1.0F, standing) : float2(standing, 1.0F);

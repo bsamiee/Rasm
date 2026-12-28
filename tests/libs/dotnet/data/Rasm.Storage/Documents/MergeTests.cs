@@ -28,7 +28,8 @@ public sealed class MergeTests {
                         Order local = new([.. ancestor.Lines.Where(row => row.Id != remove)]);
                         Order remote = new([replacement, .. ancestor.Lines.Where(row => row.Id != replacement.Id)]);
                         MergeOutcome<Order> outcome = s_orders.Merge(ancestor, local, remote).ThrowIfFail();
-                        return Assert.IsType<MergeOutcome<Order>.Merged>(outcome).Value;
+                        Assert.Empty(outcome.Conflicts);
+                        return outcome.Value;
                     }),
                     static (model, edit) => model.Swap(lines => lines.Remove(edit.Item1).SetItem(edit.Item1 ^ 1, edit.Item2))),
                 equal: static (actual, model) => actual.Value.Lines.OrderBy(static row => row.Id)
@@ -41,7 +42,8 @@ public sealed class MergeTests {
             Order moved = new([.. ancestor.Lines.Reverse()]);
             Order edited = new([ancestor.Lines[0] with { Price = ~prices[0] }, .. ancestor.Lines.Skip(1)]);
             MergeOutcome<Order> result = s_orders.Merge(ancestor, swapped ? edited : moved, swapped ? moved : edited).ThrowIfFail();
-            Assert.Equal(edited.Lines.Reverse(), Assert.IsType<MergeOutcome<Order>.Merged>(result).Value.Lines);
+            Assert.Empty(result.Conflicts);
+            Assert.Equal(edited.Lines.Reverse(), result.Value.Lines);
         });
 
     [Fact]
@@ -49,10 +51,9 @@ public sealed class MergeTests {
         Order original = new([new(1, 8), new(2, 9)]);
         Order local = new([new(2, 9)]);
         Order remote = new([new(1, 11), new(2, 9), new(3, 10)]);
-        MergeOutcome<Order>.Conflicted conflict = Assert.IsType<MergeOutcome<Order>.Conflicted>(
-            s_orders.Merge(original, local, remote).ThrowIfFail());
+        MergeOutcome<Order> conflict = s_orders.Merge(original, local, remote).ThrowIfFail();
 
-        Assert.Equal(new[] { new Line(2, 9), new Line(3, 10) }, conflict.Draft.Lines);
+        Assert.Equal(new[] { new Line(2, 9), new Line(3, 10) }, conflict.Value.Lines);
         (string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote) difference = Assert.Single(conflict.Conflicts);
         Assert.Equal($"/{nameof(Order.Lines)}/1", difference.Pointer);
         Assert.Equal(None, difference.Local);
@@ -62,9 +63,8 @@ public sealed class MergeTests {
 
     [Fact]
     public void DivergentEditsKeepTheLocalDraftAndIdentifyEverySideAtTheEscapedKeyedPointer() {
-        MergeOutcome<Order> result = s_orders.Merge(new Order([new(7, 10)]), new Order([new(7, 13)]), new Order([new(7, 8)])).ThrowIfFail();
-        MergeOutcome<Order>.Conflicted conflict = Assert.IsType<MergeOutcome<Order>.Conflicted>(result);
-        Assert.Equal(new Line(7, 13), Assert.Single(conflict.Draft.Lines));
+        MergeOutcome<Order> conflict = s_orders.Merge(new Order([new(7, 10)]), new Order([new(7, 13)]), new Order([new(7, 8)])).ThrowIfFail();
+        Assert.Equal(new Line(7, 13), Assert.Single(conflict.Value.Lines));
         Assert.Equal(($"/{nameof(Order.Lines)}/7/cost~1ea~0", Some("10"), Some("13"), Some("8")), Assert.Single(conflict.Conflicts));
     }
 }

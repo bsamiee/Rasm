@@ -34,7 +34,7 @@ public sealed record TextureMatch(string Path, string Material) {
     internal IO<TexturePicture> Opened => Picture(File.Exists(static file => file.Color)).Map(values => new TexturePicture(this, values));
 
     private IO<PixelFrame> Picture(bool color)
-        => ImageFile.Read(new(Path, Data), Layer, values: !color).Map(pixels => MaterialMaps.Measured(pixels, color, ColorEncoding.Srgb));
+        => PictureFile.Read(new(Path, Data), Layer, values: !color).Map(pixels => MaterialMaps.Measured(pixels, color, ColorEncoding.Srgb));
 
     // --- [RECOGNITION]
 
@@ -42,7 +42,7 @@ public sealed record TextureMatch(string Path, string Material) {
         => from held in files.Distinct().MapM(static file => file.EndsWith(Archive, StringComparison.OrdinalIgnoreCase) ? Entries(file) : IO.pure(Seq(new TextureMatch(file, "") {
             Folder = System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(file))) ?? "",
         })))
-           from layered in held.Flatten().Filter(static match => ImageFile.Extensions.Contains(System.IO.Path.GetExtension(match.Path))).MapM(static match => match.Layers)
+           from layered in held.Flatten().Filter(static match => PictureFile.Extensions.Contains(System.IO.Path.GetExtension(match.Path))).MapM(static match => match.Layers)
            from read in Named(layered.Flatten().Strict()).MapM(static match => match.File.IsSome && match.Assumed.IsEmpty ? IO.pure(match)
                : +(match.Picture(color: false).Map(match.Measured) | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(match))))
            select Joined(read);
@@ -51,7 +51,7 @@ public sealed record TextureMatch(string Path, string Material) {
         => IO.liftAsync(async env => {
             await using ZipArchive archive = await ZipFile.OpenAsync(path, ZipArchiveMode.Read, env.Token).ConfigureAwait(false);
             ImmutableArray<TextureMatch>.Builder entries = ImmutableArray.CreateBuilder<TextureMatch>();
-            foreach (ZipArchiveEntry entry in archive.Entries.Where(static entry => !entry.Name.StartsWith("._", StringComparison.Ordinal) && ImageFile.Extensions.Contains(System.IO.Path.GetExtension(entry.Name)))) {
+            foreach (ZipArchiveEntry entry in archive.Entries.Where(static entry => !entry.Name.StartsWith("._", StringComparison.Ordinal) && PictureFile.Extensions.Contains(System.IO.Path.GetExtension(entry.Name)))) {
                 byte[] data = new byte[entry.Length];
                 await using Stream stream = await entry.OpenAsync(env.Token).ConfigureAwait(false);
                 await stream.ReadExactlyAsync(data, env.Token).ConfigureAwait(false);
@@ -62,7 +62,7 @@ public sealed record TextureMatch(string Path, string Material) {
         });
 
     private IO<Seq<TextureMatch>> Layers
-        => ImageFile.Open(new(Path, Data), image =>
+        => PictureFile.Open(new(Path, Data), image =>
             from layers in Path.EndsWith(ImageFormat.Exr.Extension, StringComparison.OrdinalIgnoreCase) ? image.Layers : IO.pure(Seq<string>())
             let match = this with { Metadata = image.Metadata }
             select layers.Count > 1 ? layers.Map(layer => match with { Layer = Some(layer) }).Strict() : Seq(match));

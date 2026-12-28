@@ -408,6 +408,28 @@
             "gathering": "packs",
             "seed": 5
         },
+        "colonial_brick": {
+            "synonyms": ["statute brick", "Georgian brick"],
+            "base": "brick",
+            "source": "Kiskiack, Virginia, HABS VA-183-6, public domain, read against the rod in the picture: stretchers 213 by 69 mm, headers 95 to 102, courses of 84 with their beds, rising joints 12 to 21, studies/evidence/references/brickwork.md",
+            "bond": "flemish",
+            "size": [0.213, 0.069],
+            "breadth": 0.0985,
+            "joint": [0.0155, 0.015]
+        },
+        "rubbed_brick": {
+            "synonyms": ["rubber", "gauged brick"],
+            "base": "brick",
+            "source": "Rubbers cut to the courses of colonial_brick in joints of 1.5 mm, studies/evidence/masonry/bonds.md, arch-rings. Tolerances are estimates",
+            "bond": "flemish",
+            "size": [0.227, 0.0825],
+            "breadth": 0.11275,
+            "joint": [0.0015, 0.0015],
+            "depth": 0.006,
+            "tolerance": { "shift": [0.0001, 0.0001], "size": [0.0002, 0.0002], "tilt": [0.0015, 0.002], "turn": 0.0008, "thickness": 0.0003, "wander": 0.0002, "reach": 0.03, "raggedness": 0.5, "drift": 0.0003, "span": 1.5 },
+            "edge": { "chips": { "share": 0.04, "size": 0.004, "slope": 0.4, "jag": 0.25, "hurst": 0.74, "halvings": 2 }, "width": 0.0005, "depth": 0.0004, "fullness": 2.0, "corner": 0.0004 },
+            "lots": ["run"]
+        },
         "square_brick": {
             "base": "brick",
             "source": "Minaret of Sin, 1132-34: bricks 21 cm square and 4.5 thick in courses of 6.0 to 6.3, Smith in studies/evidence/masonry/bonds.md, Sizes by period. Rising joints of 10 to 15 mm by Bakirer 1980, METU JFA 6(2), pp. 149-153",
@@ -426,13 +448,38 @@
             "source": "Headers whose outer ends faced the fire hole, where wood ash glazed them black. Estimates",
             "kiln": { "flames": [{ "name": "lick" }, { "name": "firehole", "pieces": { "kind": "header", "sides": 2 }, "licked": { "share": 0.75, "size": 0.06, "hurst": 0.5, "border": 0.006, "seed": 10 }, "between": 0.5, "heat": 150.0, "reduction": 0.95, "depth": 0.002, "ash": 0.00015, "glass": [0.28, 0.32, 0.3] }] }
         },
+        "worn_glazed_headers": {
+            "synonyms": ["lost header glaze", "headers that lost their glaze"],
+            "base": "glazed_headers",
+            "source": "Kiskiack, Virginia, HABS VA-183-6, public domain: nearly every burnt header is pale over most of its face, with crisp islands of dark skin 5 to 20 mm wide left on it, by eye against the rod. Depth of the skin is an estimate",
+            "units": "colonial_brick",
+            "kiln": { "flames": { "firehole": { "licked": { "share": 0.95 }, "shed": { "share": 0.88, "size": 0.035, "hurst": 0.5, "seed": 21 }, "scale": 0.0012 } } }
+        },
         "rubbed_arch": {
             "base": "handmade",
             "source": "Arch bricks of a soft washed clay, cut and rubbed, in a wall of common brick. Estimates",
-            "units": { "bond": "running", "zones": ["segmental"] },
+            "units": { "bond": { "base": "running", "joints": { "[4]": "putty" } }, "zones": [{ "base": "segmental", "rings": [{ "kind": "voussoir", "joint": "putty" }] }] },
             "clays": ["red", "rubbing"],
             "formings": ["handmade", "rubbed"],
             "kiln": { "lots": [{ "name": "voussoir", "clay": "rubbing", "forming": "rubbed", "spread": 8.0, "stray": 0.03 }, { "name": "red" }, { "name": "salmon" }, { "name": "brown" }, { "name": "burnt" }] }
+        },
+        "gauged_flat_arch": {
+            "synonyms": ["flat arch", "jack arch", "camber arch", "rubbed window head"],
+            "base": "worn_glazed_headers",
+            "source": "Rubbed voussoirs over a window of 1.07 m, their back and springing on bed joints four courses apart, BIA Technical Note 31 in studies/evidence/masonry/bonds.md. Joints of 1.5 mm as arch-rings states. The span is a choice",
+            "units": { "bond": { "base": "flemish", "joints": { "[4]": "putty" } }, "zones": [{ "base": "flat", "place": [1.2, -1.344], "span": 1.067, "rings": [{ "kind": "voussoir", "joint": "putty", "crown": 0.325, "springing": 0.344, "unit": 0.069 }] }] },
+            "clays": ["red", "rubbing"],
+            "formings": ["handmade", "rubbed"],
+            "kiln": { "lots": [{ "name": "voussoir", "clay": "rubbing", "forming": "rubbed", "spread": 8.0, "stray": 0.03 }, { "name": "red" }, { "name": "salmon" }, { "name": "brown" }, { "name": "burnt" }] }
+        },
+        "gauged": {
+            "synonyms": ["rubbed and gauged brick", "rubbed jamb"],
+            "base": "handmade",
+            "source": "Soft washed clay cut and rubbed to size, laid in putty. Estimates",
+            "units": "rubbed_brick",
+            "clays": ["rubbing"],
+            "formings": ["rubbed"],
+            "kiln": { "base": "even", "lots": [{ "name": "run", "spread": 8.0, "stray": 0.03 }] }
         },
         "molded": { "base": "handmade", "units": "brick", "formings": ["sandfaced"], "kiln": { "base": "even", "lots": { "run": { "spread": 14.0, "stray": 0.05 } }, "drift": 8.0 } },
         "sandfaced": { "base": "molded", "units": { "bond": "flemish" }, "clays": ["limy"], "formings": { "sandfaced": { "sand": { "color": [0.63, 0.46, 0.29], "dark": [0.25, 0.16, 0.08], "marks": { "size": 0.0009 } } } }, "kiln": "hot_clamp" },
@@ -531,14 +578,41 @@
                 { "stage": "material_pointing", "base": "lime" }
             ]
         },
+        "worn_glazed_header_brick": {
+            "width": 2.0,
+            "synonyms": ["lost header glaze", "faded Flemish checker", "colonial Virginia brickwork"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "worn_glazed_headers" },
+                { "stage": "material_pointing", "base": "lime" }
+            ]
+        },
         "rubbed_brick_arch": {
             "width": 2.5,
             "synonyms": ["gauged brickwork", "rubbed and gauged brick"],
             "stages": [
                 { "stage": "material_fired_clay", "base": "rubbed_arch" },
-                { "stage": "material_pointing", "base": "lime" }
+                { "stage": "material_pointing", "base": "lime" },
+                { "stage": "material_pointing", "base": "putty", "named": "putty" }
             ]
         },
+        "gauged_flat_arch": {
+            "width": 2.4,
+            "synonyms": ["flat arch", "jack arch", "camber arch", "gauged window head"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "gauged_flat_arch" },
+                { "stage": "material_pointing", "base": "scored" },
+                { "stage": "material_pointing", "base": "putty", "named": "putty" }
+            ]
+        },
+        "gauged_brick": {
+            "width": 1.2,
+            "synonyms": ["rubbed jamb", "rubbed and gauged brick"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "gauged" },
+                { "stage": "material_pointing", "base": "putty" }
+            ]
+        },
+        "tuck_pointed_brick": { "width": 1.2, "synonyms": ["tuck pointing", "tuckpointed wall", "Georgian tuck pointing"], "stages": [{ "stage": "material_fired_clay", "base": "handmade", "units": { "base": "colonial_brick", "edge": "worn" } }, { "chain": "tuck_pointing" }] },
         "molded_brick": {
             "width": 2.0,
             "synonyms": ["soft-mud brick"],

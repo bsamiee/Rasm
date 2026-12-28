@@ -237,13 +237,13 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             FrameKey.Light { Stops: var stops } => new Mask(
                 MaskOperation.Multiply,
                 MaskKey.Luminance(_run.Working, new LevelRange(Metering.Light(stops), float.PositiveInfinity)),
-                Some(StackRun.Scaled(new Picture.Frame(), Extent, extent, Sampling.Lanczos)), Inverted: false),
+                Some(StackRun.Scaled(new Picture.Frame(), Extent, extent, Resampling.Lanczos)), Inverted: false),
             FrameKey.Distance { Within: var within } => frame.Source.Roles.Find(static role => role == PlaneRole.Depth)
                 .ToFin(Fault.Of(RhinoReason.Missing, PlaneRole.Depth)).Map(role => new Mask(
                 MaskOperation.Multiply,
                 MaskKey.Luminance(_run.Working, new LevelRange(0f, (float)within.Meters)),
                 Some(StackRun.Scaled(role.Measured(new Picture.Guide(role), Extent, Some((float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters))),
-                    Extent, extent, Sampling.Nearest)),
+                    Extent, extent, Resampling.Nearest)),
                 Inverted: false)),
             FrameKey.Line { Across: var across } => new Mask(MaskOperation.Multiply, MaskKey.Alpha, Some(Halved(across, extent)), Inverted: false),
         })
@@ -320,7 +320,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     private IO<GradedFrame> Downsized(FrameSource source, PixelExtent size)
         => from raw in source.Resized(size)
-           from clean in Cleaned.Bind(found => found.Traverse(frame => FrameSource.Scaled(frame, size, Sampling.Lanczos)).As())
+           from clean in Cleaned.Bind(found => found.Traverse(frame => FrameSource.Scaled(frame, size, Resampling.Lanczos)).As())
            from reduced in Made(Grading, Camera, raw, Stamp, Some(clean))
            select reduced;
 
@@ -346,8 +346,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         Exposure frame, Picture root, PixelExtent source, PixelExtent size, Reading<T> reading, MTLPixelFormat format, Option<Rectangle> crop)
         => crop.Match(
                 Some: area => IO.lift(Cropped(source, area)
-                    .Map(extent => StackRun.Scaled(new Picture.Filtered(root, new ImageFilter.Crop(area)), extent, size, Sampling.Lanczos))),
-                None: () => IO.pure(StackRun.Scaled(root, source, size, Sampling.Lanczos)))
+                    .Map(extent => StackRun.Scaled(new Picture.Filtered(root, new ImageFilter.Crop(area)), extent, size, Resampling.Lanczos))),
+                None: () => IO.pure(StackRun.Scaled(root, source, size, Resampling.Lanczos)))
             .Bind(pass => Scopes.Transfer(IO.lift(() => _renderer.Textures.Leased(new TextureShape(size, format,
                 MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget))), target =>
                 Encoded(frame, pass, target, reading).Map(value => (Picture: target, Value: value))));
@@ -368,7 +368,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private IO<(Picture Pass, ColorEncoding Encoding)> Pictured(Exposure frame, FramePicture picture, PixelExtent size)
         => picture switch {
             EffectChain stack => Graph(frame, Grading with { Stack = stack }, size).Map(static graph => (graph.Root, graph.Context.Encoding)),
-            GradedFrame prior => IO.lift(() => prior.Source).Map(source => (StackRun.Scaled(Picture.Of(source.Light), prior.Extent, size, Sampling.Lanczos), ColorEncoding.Linear(source.Working))),
+            GradedFrame prior => IO.lift(() => prior.Source).Map(source => (StackRun.Scaled(Picture.Of(source.Light), prior.Extent, size, Resampling.Lanczos), ColorEncoding.Linear(source.Working))),
             RenderChannel channel => IO.lift(Plane(frame, channel)).Map(source => (StackRun.Scaled(source.Pass, Extent, size, source.Sampling),
                 channel == RenderChannel.Rgba || channel == RenderGuide.Albedo.Channel ? ColorEncoding.Linear(Working) : ColorEncoding.Srgb)),
         };
@@ -381,9 +381,9 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         return matte.Drawn(boundary, new EffectContext(size, ColorEncoding.Srgb.Gamut, DisplayDevice.Srgb) { Signal = ColorEncoding.Srgb.Transfer }, seed: 0);
     }
 
-    private Fin<(Picture Pass, Sampling Sampling)> Plane(Exposure frame, RenderChannel channel)
+    private Fin<(Picture Pass, Resampling Sampling)> Plane(Exposure frame, RenderChannel channel)
         => channel == RenderChannel.Rgba
-            ? (new Picture.Frame(), Sampling.Lanczos)
+            ? (new Picture.Frame(), Resampling.Lanczos)
             : toSeq(RenderGuide.Items).Find(guide => guide.Channel == channel && frame.Guides.ContainsKey(guide.Plane)).ToFin(Fault.Of(RhinoReason.Missing, channel))
                 .Map(guide => (Visualized(guide, frame.Guides[guide.Plane].Range), StackRun.Sampled(guide.Plane)));
 

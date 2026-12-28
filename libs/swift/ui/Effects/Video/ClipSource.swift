@@ -1,3 +1,4 @@
+internal import Encoding
 public import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
@@ -6,8 +7,8 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ClipSource: FieldSource, Editable {
-    public enum Reading: Hashable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct ClipSource: FieldSource, Editable {
+    public enum Reading: String, Codable, Hashable, Sendable {
         case picture
         case motion
     }

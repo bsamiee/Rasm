@@ -149,7 +149,7 @@ auto Waves::field(const State& state, simulation_wave_quantity quantity, double 
 
     const auto read = [&] {
         const auto motion = static_cast<id<MTLTexture>>(state.frames.resource(simulation_wave_role_state));
-        const std::array<Row, simulation_wave_quantities> rows{{
+        const std::array<Row, simulation_wave_quantity_count> rows{{
             {.texture = motion, .unit = parameter_unit_meter, .first = 0U},
             {.texture = motion, .unit = parameter_unit_meter_per_second, .first = 1U},
             {.texture = state.surface, .unit = parameter_unit_one, .first = 1U, .lanes = 3U},
@@ -164,7 +164,7 @@ auto Waves::field(const State& state, simulation_wave_quantity quantity, double 
             return volume;
         });
     };
-    return scheduling::valid({{.holds = quantity < simulation_wave_quantities, .reason = "a quantity is one simulation_wave_quantity lists"}}).and_then(read);
+    return scheduling::valid({{.holds = quantity < +simulation_wave_quantity_count, .reason = "a quantity is one simulation_wave_quantity lists"}}).and_then(read);
 }
 
 // --- [INTERFACE]

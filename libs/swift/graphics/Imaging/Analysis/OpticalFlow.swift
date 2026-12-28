@@ -6,10 +6,13 @@ public import ShadingLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Imaging_flow {
-    public func plan(from first: any MTLTexture, to second: any MTLTexture, forward: any MTLTexture, backward: (any MTLTexture)? = nil) -> Pass.Plan {
-        let writing: [imaging_flow_role: Pass.Plan.Resource?] = [.forward: .texture(forward), .backward: backward.map { .texture($0) }]
+    public func plan(
+        from first: any MTLTexture, to second: any MTLTexture, forward: (any MTLTexture)? = nil, backward: (any MTLTexture)? = nil, making: Set<imaging_flow_role> = []
+    ) -> Pass.Plan {
+        let writing: [imaging_flow_role: Pass.Plan.Resource?] = [.forward: forward.map { .texture($0) }, .backward: backward.map { .texture($0) }]
         return Pass.Plan(
-            unsafe imaging_flow_plan, self, size: SIMD2(first.width, first.height), reading: [.first: .texture(first), .second: .texture(second)], writing: writing.compactMapValues(\.self), library: .imaging)
+            unsafe imaging_flow_plan, self, size: SIMD2(first.width, first.height), reading: [.first: .texture(first), .second: .texture(second)], writing: writing.compactMapValues(\.self), making: making,
+            library: .imaging)
     }
 }
 

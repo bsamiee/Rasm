@@ -5,10 +5,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { material_board_walls = 3 };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_corrugation {
@@ -24,13 +20,14 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_corrugation {
 } material_corrugation;
 
 typedef struct SUBJECT(form) material_flute {
-    field_pressing flutes
-        MEANING("Flutes of the medium in meters across the cut, their seams at the face of the wall and a turn drawing them out where the cut runs aslant. A pitch of 0 leaves the wall out");
+    field_pressing flutes MEANING("Flutes of the medium in meters across the cut, their seams at the face of the wall and a turn drawing them out where the cut runs aslant");
     float caliper PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the medium") USUAL(0.00015F, 0.0003F);
 } material_flute;
 
+ROWS(material_flute);
+
 typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_board_edge {
-    material_flute walls MEANING("Walls of the board from its face to its back")[material_board_walls];
+    material_flute_rows walls MEANING("Walls of the board from its face to its back, any number of them");
     float liner PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the liners and of the sheet between two walls") USUAL(0.00015F, 0.0005F);
     float face PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Height on the material plane where the face of the board lies, its thickness running down from there");
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Air between one board and the next in a stack, 0 for a single board");
@@ -74,8 +71,9 @@ inline auto material_board_edge::operator()(const Surface_state held) const -> S
     constexpr float shaded = 0.12F;
     const Surface_location at = held.stock;
     const float kept = 1.0F - squeezed;
-    const auto deep = [&](const material_flute wall) { return wall.flutes.pitch[0] > 0.0F ? metal::abs(wall.flutes.depth) * kept + wall.caliper + liner : 0.0F; };
-    const float thickness = fold(Steps<material_board_walls>(), liner, [&](const uint index, const float sum) { return sum + deep(walls[index]); });
+    const Steps<field_rows_limit> count(walls.count);
+    const auto deep = [&](const material_flute wall) { return metal::abs(wall.flutes.depth) * kept + wall.caliper + liner; };
+    const float thickness = fold(count, liner, [&](const uint index, const float sum) { return sum + deep(walls.first[index]); });
     const Dual<2> down = plane_axis(at, float2(0.0F, 1.0F)) - face;
     const float stack = spacing > 0.0F ? thickness + spacing : 0.0F;
     const float board = metal::floor(down.value * safe_div(1.0F, stack));
@@ -84,15 +82,12 @@ inline auto material_board_edge::operator()(const Surface_state held) const -> S
         const Dual<2> from = depth - middle;
         return abs(from) * safe_div(metal::length(depth.slope), metal::length(from.slope), 1.0F) - 0.5F * caliper;
     };
-    const Cut_board found = fold(Steps<material_board_walls>(), Cut_board{.liners = sheet(0.5F * liner, liner), .from = liner}, [&](const uint index, const Cut_board before) -> Cut_board {
-        const material_flute wall = walls[index];
-        const auto walled = [&]() -> Cut_board {
-            const float slid = unit_draws(int2(int(board), int(index)), branch(seed, 1U)).x * wall.flutes.pitch[0];
-            const Dual<2> hung = metal::max(wall.flutes.depth, 0.0F) - wall.flutes(plane_axis(at, float2(1.0F, 0.0F)) + slid, Dual<2>(), wall.flutes.corners.first);
-            const float next = before.from + deep(wall);
-            return {min(before.liners, sheet(next - 0.5F * liner, liner)), min(before.mediums, sheet(hung * kept + (before.from + 0.5F * wall.caliper), wall.caliper)), next};
-        };
-        return wall.flutes.pitch[0] > 0.0F ? walled() : before;
+    const Cut_board found = fold(count, Cut_board{.liners = sheet(0.5F * liner, liner), .from = liner}, [&](const uint index, const Cut_board before) -> Cut_board {
+        const material_flute wall = walls.first[index];
+        const float slid = unit_draws(int2(int(board), int(index)), branch(seed, 1U)).x * wall.flutes.pitch[0];
+        const Dual<2> hung = metal::max(wall.flutes.depth, 0.0F) - wall.flutes(plane_axis(at, float2(1.0F, 0.0F)) + slid, Dual<2>(), wall.flutes.corners.first);
+        const float next = before.from + deep(wall);
+        return {min(before.liners, sheet(next - 0.5F * liner, liner)), min(before.mediums, sheet(hung * kept + (before.from + 0.5F * wall.caliper), wall.caliper)), next};
     });
     const Dual<2> inside = max(-depth, depth - thickness);
     const float lined = shape_coverage(found.liners).value;

@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Encoding
 internal import MemberwiseInit
 internal import Rendering
 public import ShadingLayout
@@ -6,7 +7,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Octaves: Hashable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct Octaves: Hashable, Sendable {
     public var detail: Float = 2
     public var roughness: Float = 0.5
     public var lacunarity: Float = 2
@@ -19,8 +20,8 @@ public import SwiftUI
     }
 }
 
-@MemberwiseInit(.public) public struct Noise: Equatable, Sendable {
-    public enum Basis: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct Noise: Equatable, Sendable {
+    @TaggedCodable(tag: "basis") public enum Basis: Equatable, Sendable {
         case perlin(fractal: metal_fractal_code = .fbm, offset: Float = 0, gain: Float = 1)
         case voronoi(feature: metal_voronoi_feature_code = .f1, exponent: Float = 2, randomness: Float = 1, smoothness: Float = 0, sizes: Float = 0)
         case cells(wall: Float = 0.1, spread: Float = 0, corner: Float = 0, sizes: Float = 0, randomness: Float = 1)

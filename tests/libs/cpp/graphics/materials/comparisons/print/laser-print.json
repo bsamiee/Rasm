@@ -1,0 +1,12 @@
+[
+    {
+        "name": "market",
+        "medium": "print",
+        "reference": "laser-print",
+        "families": ["laser print", "color laser", "toner", "electrophotography", "xerography"],
+        "formed": [
+            { "stage": "picture", "file": "pictures/market.jpg", "width": 0.24 },
+            { "stage": "print", "base": "color_laser", "sheet": { "paper": { "size": [0.297, 0.21] } } }
+        ]
+    }
+]

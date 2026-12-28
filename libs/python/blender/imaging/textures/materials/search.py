@@ -1,39 +1,201 @@
-"""Materials found by the words people use for them, by a picture or by colors, those of a library beside a person's own."""
+"""Materials found by the words people use for them, by a picture or by colors, those of a library beside a person's own, and how pictures look in the few numbers that takes."""
 
 from collections.abc import Generator, Iterable, Mapping
 import ctypes
 from enum import auto, StrEnum
 from functools import cached_property, partial
+from itertools import batched
 import math
 from pathlib import Path
-from typing import Self
+from typing import Annotated, Final, Self
 
 from expression import Error, Ok
 import msgspec
 import numpy
+from numpy.typing import NDArray
+import PyOpenColorIO
 
 from rasm.bindings.library import Handle
 from rasm.bindings.listing import installed
-from rasm.rasters.files.buffers import reduced
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, xyz_to_oklab
+from rasm.rasters.files.buffers import applied, premultiplied, reduced, rgba, srgb_curve, unassociated
+from rasm.rasters.files.images import opened, read_display
+from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
+from rasm.records.fields import NonNegative, Unit
 from rasm.records.files import RecordFile
 from rasm.records.progress import continued
-from rasm.textures.materials.appearances import Appearance, Comparison, Difference
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Plane, Preset, Stage
+from rasm.textures.materials.listing import Plane, Preset, Role, Stage, stated
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 from rasm.textures.materials.programs import Tile
 from rasm.textures.materials.texture_sets import read_plane
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_SHORTER: Final = 256
+"""Pixels a picture is averaged down to along its shorter side, as patterns are measured from 4 to 128 pixels across."""
+
 # --- [TYPES] ----------------------------------------------------------------------------
+
+# --- [PICTURES]
+
+
+class Appearance(msgspec.Struct, frozen=True):
+    """How a picture looks, which a tool can keep beside the picture and compare without it.
+
+    - `colors`: Lightness, green to red and blue to yellow in Oklab, then the share of the picture near that color, one color after another by falling share
+    - `octaves`: Statistics of the pattern at each size, from the finest up. Empty for colors stated without a picture
+    - `finest`: Wavelength of the first size as a share of the width
+    - `width`: Meters the picture spans, 0 where nobody knows
+    """
+
+    colors: tuple[float, ...]
+    octaves: tuple[float, ...] = ()
+    finest: float = 1.0
+    width: float = 0.0
+
+    @classmethod
+    def of(cls, library: MaterialLibrary, picture: Path | Plane, /, *, width: float | None = None) -> Outcome[Self]:
+        """Measures a photograph or any other picture.
+
+        Args:
+            library: Library whose looks it is compared with, on a machine that can form no material too.
+            picture: Image file, read upright in the colors its profile states, or rows of pixels from the top in linear Rec.709. A lane after the color says how far a pixel counts, 0 for one to leave out, as does what is transparent in a file.
+            width: Meters it spans, which lets a search tell a large pattern from a small one.
+
+        Returns:
+            Its appearance, or a fault for a file that cannot be read or a picture without a pixel that counts.
+        """
+        native = library.native
+
+        def measured(weighed: Plane, /) -> Outcome[Self]:
+            pixels, structure, (rows, columns, _) = unassociated(rgba(weighed)), native.records.types.structure, weighed.shape
+            held, texels = structure("Appearance_measurement")(), pixels.ctypes.data_as(ctypes.POINTER(structure("packed_float4")))
+            answer = native.call("material_appearance_measure", "picture", texels, columns, rows, 0.0 if width is None else width, held)
+            return answer.map(lambda _: cls(_lanes(held.colors, held.color_count), _lanes(held.octaves, held.octave_count), held.finest, held.width))
+
+        if isinstance(picture, Path):
+            return _photographed(picture).bind(measured)
+        if picture.ndim != 3 or not picture.size:
+            return Error(Fault.of(Reason.OUTSIDE, "picture", picture.shape, member="rows and columns of colors"))
+        return _averaged(premultiplied(rgba(numpy.asarray(picture, numpy.float32), alpha_channel=1 if picture.shape[-1] == 2 else None))).bind(measured)
+
+    @classmethod
+    def of_colors(cls, colors: Mapping[tuple[float, float, float], float], /) -> Self:
+        """States colors in linear Rec.709 without a picture, each with how much of a material it covers beside the others."""
+        held = sorted(colors.items(), key=lambda row: row[1], reverse=True)
+        lab = xyz_to_oklab(numpy.array([color for color, _ in held], numpy.float64) @ BT709_RGB_TO_XYZ.T)
+        shares = numpy.array([share for _, share in held], numpy.float64)
+        return cls(tuple(numpy.column_stack((lab, shares / shares.sum())).ravel().tolist()))
+
+    @property
+    def palette(self) -> tuple[tuple[float, ...], ...]:
+        """Its colors one by one, each with its lightness, green to red, blue to yellow and share."""
+        return tuple(batched(self.colors, 4, strict=True))
+
+
+# --- [DIFFERENCES]
+
+
+class TextureDifference(msgspec.Struct, frozen=True, kw_only=True):
+    """How far the pattern of one picture lies from that of another.
+
+    - `distance`: 0 for the same pattern, 1 for two unrelated materials
+    - `coarseness`: Size of the second pattern over the first, `None` unless both widths are known
+    - `width`: Meters the first picture spans if its pattern is as large as the second, `None` unless the width of the second alone is known
+    - `turn`: Radians that bring the first pattern onto the second
+    - `contrast`, `chroma`: Contrast and variation of color of the second over the first
+    - `edges`: Difference in how sharp and how one-sided the marks are
+    - `direction`: Difference in how the patterns run after the turn
+    - `regularity`: Above 0 where the second repeats more evenly
+    """
+
+    distance: float
+    coarseness: float | None
+    width: float | None
+    turn: float
+    contrast: float
+    chroma: float
+    edges: float
+    direction: float
+    regularity: float
+
+
+class Difference(msgspec.Struct, frozen=True, kw_only=True):
+    """How far the look of one picture lies from that of another.
+
+    - `distance`: Color and texture together, 0 for the same look and 1 for two unrelated materials
+    - `color`: The same for the colors alone
+    - `light`: Light taken to fall on the second picture over that on the first, in stops for long, medium and short waves
+    - `pairs`: Colors that went together by falling share, each as its place in the first palette, its place in the second and the share
+    - `texture`: `None` where either has no pattern
+    """
+
+    distance: float
+    color: float
+    light: tuple[float, float, float]
+    pairs: tuple[tuple[int, int, float], ...]
+    texture: TextureDifference | None
+
+
+class Comparison(msgspec.Struct, frozen=True, kw_only=True):
+    """What counts when pictures are compared.
+
+    - `color`, `texture`: Weight of each. Colors stated without a picture are compared by color alone
+    - `stops`: Usual difference of exposure between two pictures, 0 to take colors as they stand
+    - `tint`: Usual difference of tint between their lamps, 0 for lamps of one color
+    - `unmatched`: Share of each picture that may go without a match, as mortar or a window. Left out, half where a single color is asked for and else nothing
+    - `upright`: Whether a pattern that runs another way is another pattern
+    """
+
+    color: NonNegative = 1.0
+    texture: NonNegative = 2.0
+    stops: Annotated[float, msgspec.Meta(ge=0.0, le=8.0)] = 1.0
+    tint: Unit = 0.15
+    unmatched: Annotated[float, msgspec.Meta(ge=0.0, le=0.9)] | None = None
+    upright: bool = False
+
+    def likeness(self, library: MaterialLibrary, picture: Appearance, /) -> Outcome[ctypes.Structure]:
+        """States a picture to look like with what counts, as a search ranks by it."""
+        usual = 0.5 if len(picture.palette) == 1 and not picture.octaves else 0.0
+        counted = {"stops": self.stops, "tint": self.tint, "unmatched": usual if self.unmatched is None else self.unmatched, "turning": 0 if self.upright else 1}
+        record = library.native.records.record
+        return _recorded(library, picture).bind(lambda held: record("material_likeness", {"picture": held, "comparison": counted, "color": self.color, "texture": self.texture}))
+
+    def difference(self, library: MaterialLibrary, first: Appearance, second: Appearance, /) -> Outcome[Difference]:
+        """Tells how far the second picture lies from the first."""
+        records = combined(self.likeness(library, first), _recorded(library, second))
+        return records.map(lambda asked, other: self._told(asked.picture, other, library.native.read("material_appearance_compare", asked.picture, other, asked.comparison)))
+
+    def _told(self, first: ctypes.Structure, second: ctypes.Structure, found: ctypes.Structure, /) -> Difference:
+        color, texture, size = found.color, found.texture, 2.0**found.texture.octaves
+        weight, shares = self.texture if first.octave_count else 0.0, numpy.frombuffer(color.matches, numpy.float32)
+        apart = self.color * color.distance + weight * (texture.distance if texture.compared else 1.0)
+        pattern = TextureDifference(
+            coarseness=size if first.width and second.width else None,
+            width=size if second.width and not first.width else None,
+            contrast=2.0**texture.contrast,
+            chroma=2.0**texture.chroma,
+            **{name: getattr(texture, name) for name in ("distance", "turn", "edges", "direction", "regularity")},
+        )
+        return Difference(
+            distance=apart / (self.color + weight) if self.color + weight else math.inf,
+            color=color.distance,
+            light=(color.light.x, color.light.y, color.light.z),
+            pairs=tuple((*divmod(at, len(second.colors)), float(shares[at])) for at in numpy.argsort(-shares, kind="stable").tolist() if shares[at] > 0.0),
+            texture=pattern if texture.compared else None,
+        )
+
+
+# --- [MATERIALS]
 
 
 class Look(msgspec.Struct, frozen=True, eq=False):
     """What a material shows once it is formed.
 
     - `appearance`: What a search compares, with its colors
-    - `picture`: Its color over one repeat, or over a part of a material that never repeats, as an image file or as rows from the top in linear Rec.709
+    - `picture`: Its color over one repeat, or over a part of a material that never repeats, as an image file or as rows from the top in linear Rec.709, associated with a fourth lane for coverage
     - `extent`: Meters it spans across and down, 0 where nobody knows
     """
 
@@ -56,21 +218,22 @@ class Look(msgspec.Struct, frozen=True, eq=False):
             (rows, columns), pitch = maps.extent, maps.pitch or 0.0
             lanes = (numpy.broadcast_to(plane, (rows, columns, plane.shape[-1])) for plane in (maps["base_color"], maps[COVERAGE]))
             picture = numpy.concatenate(tuple(lanes), axis=-1)
-            return Appearance.of(design.library, picture, width=columns * pitch).map(lambda seen: cls(seen, picture, (columns * pitch, rows * pitch)))
+            return Appearance.of(design.library, picture, width=columns * pitch).map(lambda seen: cls(seen, premultiplied(picture), (columns * pitch, rows * pitch)))
 
         raster = design.program().bind(lambda program: program.raster(Tile(texels)))
         return (yield from continued(raster, lambda held: held.reading("base_color"))).bind(measured)
 
     def square(self, width: float, pixels: int, /) -> Outcome[Plane]:
-        """Shows a square of the material so many meters wide in about so many pixels a side, fewer where its picture holds no more, repeated where that spans less. A picture nobody knows the size of is shown whole."""
+        """Shows a square of the material so many meters wide in so many pixels a side, fewer where its picture holds no more, repeated where that spans less. A picture nobody knows the size of is shown whole."""
 
         def cut(picture: Plane, /) -> Outcome[Plane]:
             rows, columns, _ = picture.shape
             across, down = self.extent if all(self.extent) else (width, width * rows / columns)
             size = min(max(1, round(across / width * pixels)), columns), min(max(1, round(down / width * pixels)), rows)
             whole = reduced(numpy.ascontiguousarray(picture, numpy.float32), (0.0, 0.0, columns, rows), size)
-            sides = (numpy.arange(max(1, round(width * count / span))) for count, span in ((size[1], down), (size[0], across)))
-            return whole.map(lambda held: held[numpy.ix_(*(side % count for side, count in zip(sides, held.shape, strict=False)))])
+            reach = tuple((count, width * count / span) for count, span in ((size[1], down), (size[0], across)))
+            sides = ((numpy.arange(min(pixels, max(1, round(most)))) * max(1.0, most / pixels)).astype(numpy.intp) % count for count, most in reach)
+            return whole.map(lambda held: held[numpy.ix_(*sides)])
 
         return (read_plane(self.picture, color=True) if isinstance(self.picture, Path) else Ok(self.picture)).bind(cut)
 
@@ -81,12 +244,17 @@ class SearchEntry(msgspec.Struct, frozen=True, eq=False):
     - `terms`: Other words it is found by, as its tags, a note or the name of its folder
     - `design`: What forms it, `None` for a material that has a name alone
     - `look`: What it shows, `None` for a material found by words alone
+    - `place`: Where a person finds it, the `source` of its matches
     """
 
     name: str
     terms: tuple[str, ...] = ()
     design: Design | None = None
     look: Look | None = None
+    place: str = ""
+
+
+# --- [ANSWERS]
 
 
 class AnswerKind(StrEnum):
@@ -120,17 +288,18 @@ class Answer(msgspec.Struct, frozen=True, kw_only=True):
     weight: float
 
 
-class Match(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class Match(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """A look, a chain or a material of one's own that answers a search.
 
     - `text`: Its design, with every layer that answers a word, as rain laid on slate. `None` for a material that has a name alone
     - `stage`, `preset`: Stage and look it stands on
     - `chain`: Name in the listing of a whole material or history that comes with the library
+    - `role`: What it does in a design, `None` for a material of one's own
     - `look`: What it shows bare, `None` where nobody measured it
-    - `difference`: How far that look lies from the one asked for, `None` for a search by words alone or a match without a look
     - `entry`: Material of one's own it is, `None` for those of the library
     - `width`: Meters a picture spans to show it, 0 where nothing states it
     - `score`: 1 where every word names it and it looks as asked for
+    - `asked`: Picture it was compared with and what counted, `None` for a search by words alone
     """
 
     library: MaterialLibrary
@@ -139,13 +308,27 @@ class Match(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     stage: Stage | None
     preset: Preset | None
     chain: str | None
+    role: Role | None
     look: Look | None
     entry: SearchEntry | None
     source: str
     width: float
     score: float
     answers: tuple[Answer, ...]
-    difference: Difference | None = None
+    asked: tuple[Appearance, Comparison] | None = None
+
+    @property
+    def layer(self) -> str | None:
+        """Where an edit lays it over a design, as `edited({match.layer: design})` takes it, `None` for what forms a material of its own."""
+        return "weathered[]" if self.role is Role.WEAR else "formed[]" if self.role is Role.FINISH else None
+
+    @cached_property
+    def difference(self) -> Difference | None:
+        """How far its look lies from the one asked for, `None` for a search by words alone or a match without a look."""
+        if self.asked is None or self.look is None:
+            return None
+        like, comparison = self.asked
+        return comparison.difference(self.library, like, self.look.appearance).to_option().to_optional()
 
     def design(self) -> Outcome[Design]:
         """Opens the design it stands for, or tells that it has none."""
@@ -155,12 +338,18 @@ class Match(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return Design.read(self.library, self.text) if own is None else Design.read(self.library, self.text, folder=own.folder).map(lambda made: msgspec.structs.replace(made, planes=own.planes))
 
 
+# --- [SEARCH]
+
+
 class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """The words and looks of every preset, chain and material of one's own, gathered once for any number of searches from any thread."""
+    """The words and looks of every preset, chain and material of one's own, gathered once for any number of searches from any thread.
+
+    `looks` holds each by the number of its entry, 0 for those of the library, then its stage and preset, or the name of a chain and a blank.
+    """
 
     library: MaterialLibrary
     entries: tuple[SearchEntry, ...]
-    looks: Mapping[tuple[str, str], Look]
+    looks: Mapping[tuple[int, str, str], Look]
     handle: Handle
 
     @classmethod
@@ -176,17 +365,10 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
             The search, or a fault for an entry or a file it cannot read.
         """
         own, native = tuple(entries), library.native
-
-        def stated(entry: SearchEntry, /) -> Outcome[ctypes.Structure]:
-            text = {} if entry.design is None else {"text": entry.design.text}
-            return native.records.record("material_search_entry", {"name": entry.name, "terms": tuple(term.encode() for term in entry.terms), **text}, entry.name)
-
-        def gathered(rows: tuple[ctypes.Structure, ...], /) -> Outcome[Handle]:
-            listed = (native.records.types.structure("material_search_entry") * len(rows))(*rows)
-            return native.create("material_search_create", "search", library.native.handle, listed, len(rows))
-
-        handle = accumulated(map(stated, own)).bind(gathered)
-        return combined(handle, Ok({}) if looks is None else _looks(installed(looks))).map(lambda held, seen: cls(library=library, entries=own, looks=seen, handle=held))
+        rows = tuple({"name": entry.name, "terms": entry.terms, **({} if entry.design is None else {"text": entry.design.text})} for entry in own)
+        handle = native.create("material_search_create", "search", native.handle, entries=rows, count=len(own))
+        seen = {(number, "", ""): entry.look for number, entry in enumerate(own, 1) if entry.look is not None}
+        return combined(handle, Ok({}) if looks is None else _looks(installed(looks))).map(lambda held, listed: cls(library=library, entries=own, looks={**listed, **seen}, handle=held))
 
     def find(self, text: str = "", /, *, like: Appearance | None = None, comparison: Comparison | None = None, least: float = 0.0) -> Outcome[tuple[Match, ...]]:
         """Finds what answers the words of a text by name, look, control, source or meaning, a misspelled word too, and what looks like a picture.
@@ -198,44 +380,58 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
             least: Share of the best score a match needs to be kept.
 
         Returns:
-            Matches, the best first, or a fault where a look is asked for and nobody measured any.
+            Matches, the best first and one's own first among equals, or a fault where a look is asked for and nobody measured any.
         """
-        found = self._found(text, 0.0 if like is not None else least).map(self._matches)
+        native, words, counted = self.library.native, text.encode(), comparison or Comparison()
+        found = native.create("material_search_find", "search", self.handle, words, len(words), least if like is None else 0.0)
         if like is None:
-            return found
-        if not self.looks and all(entry.look is None for entry in self.entries):
-            return Error(Fault.of(Reason.ABSENT, "search", "The search was given no `looks`, the file `rasm-material-pictures` installs", member="measured looks"))
-        return found.bind(lambda matches: self._alike(matches, like, Comparison() if comparison is None else comparison, least))
+            return found.map(self._matches)
+        if not self.looks:
+            return Error(Fault.of(Reason.ABSENT, "The library", "`rasm-material-pictures` installs them, and a search takes them as `looks`", member="pictures to compare with"))
 
-    def _found(self, text: str, least: float, /) -> Outcome[Handle]:
-        words = text.encode()
-        return self.library.native.create("material_search_find", text, self.handle, words, len(words), least)
+        def ranked(matches: Handle, measured: "Mapping[tuple[int, str, str], ctypes._Pointer[ctypes.Structure]]", likeness: ctypes.Structure, /) -> Outcome[Handle]:
+            listed, kind = native.read("material_matches_read", matches), ctypes.POINTER(native.records.types.structure("Appearance_measurement"))
+            seen = (kind * listed.count)(*(measured.get(_place(held)) for held in listed.matches[: listed.count]))
+            return native.create("material_matches_rank", "search", matches, seen, likeness=likeness, least=least)
+
+        ranking = combined(found, self._measured, counted.likeness(self.library, like)).bind(ranked)
+        return ranking.map(partial(self._matches, asked=(like, counted)))
 
     @cached_property
-    def _whole(self) -> float:
-        """Weight of a word that names a single material, by how many there are."""
-        return self._found("", 0.0).map(lambda handle: math.log1p(self.library.native.read("material_matches_read", handle).count)).default_value(1.0)
+    def _measured(self) -> "Outcome[Mapping[tuple[int, str, str], ctypes._Pointer[ctypes.Structure]]]":
+        """Every look as the record a ranking reads."""
+        return keyed((place, _recorded(self.library, look.appearance).map(ctypes.pointer)) for place, look in self.looks.items())
 
-    def _alike(self, matches: tuple[Match, ...], like: Appearance, comparison: Comparison, least: float, /) -> Outcome[tuple[Match, ...]]:
-        """Ranks matches by their words and by how alike they look together."""
-        looks = {index: match.look.appearance for index, match in enumerate(matches) if match.look is not None}
-        spoken = math.fsum(row[0].weight for row in zip(*(match.answers for match in matches), strict=True) if any(answer.worth > 0.0 for answer in row))
-
-        def ranked(differences: tuple[Difference, ...], /) -> tuple[Match, ...]:
-            apart = dict(zip(looks, differences, strict=True))
-            alike = {index: self._whole * math.exp(-found.distance) for index, found in apart.items()}
-            scored = (msgspec.structs.replace(match, score=(match.score * spoken + alike.get(index, 0.0)) / (spoken + self._whole), difference=apart.get(index)) for index, match in enumerate(matches))
-            held = sorted(scored, key=lambda match: match.score, reverse=True)
-            return tuple(match for match in held if match.score >= least * held[0].score)
-
-        return comparison.differences(self.library, like, looks.values()).map(ranked)
-
-    def _matches(self, handle: Handle, /) -> tuple[Match, ...]:
-        native, stages = self.library.native, self.library.listing.stages
+    def _matches(self, handle: Handle, /, asked: tuple[Appearance, Comparison] | None = None) -> tuple[Match, ...]:
+        native, listing = self.library.native, self.library.listing
         found = native.read("material_matches_read", handle)
         words = tuple((word.text.decode(), word.weight) for word in found.words[: found.word_count])
         kinds = {code: AnswerKind(case) for case, code in native.records.listing.interface.cases["material_answer_kind"].items()}
-        return tuple(map(partial(_match, self, stages, kinds, words), found.matches[: found.count]))
+
+        def answer(word: tuple[str, float], row: ctypes.Structure, /) -> Answer:
+            return Answer(word=word[0], kind=kinds[row.kind], text=_text(row.text), place=_text(row.place), closeness=row.closeness, worth=row.worth, weight=word[1])
+
+        def match(held: ctypes.Structure, /) -> Match:
+            number, record, preset = place = _place(held)
+            stage, chain, entry = listing.stages.get(record), listing.chains.get(record), self.entries[number - 1] if number else None
+            return Match(
+                library=self.library,
+                title=_text(held.title),
+                text=None if held.text is None else _text(held.text),
+                stage=stage,
+                preset=None if stage is None else stage.bases.get(preset),
+                chain=None if chain is None else record,
+                role=stage.role if stage is not None else None if chain is None else msgspec.convert(stated(chain, "role"), Role),
+                look=self.looks.get(place),
+                entry=entry,
+                source=_text(held.source) if entry is None else entry.place,
+                width=held.width,
+                score=held.score,
+                answers=tuple(map(answer, words, held.answers[: len(words)] if held.answers else ())),
+                asked=asked,
+            )
+
+        return tuple(map(match, found.matches[: found.count]))
 
 
 # --- [LOOKS]
@@ -257,42 +453,61 @@ class _Looks(msgspec.Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _looks(path: Path, /) -> Outcome[Mapping[tuple[str, str], Look]]:
-    """Reads the looks of presets by stage and name, and those of chains by name alone."""
+def _photographed(path: Path, /) -> Outcome[Plane]:
+    """Averages the light of an upright picture down, a file with transparency read over black and over white, as what the two differ by is what a pixel lets through."""
+
+    def lit(ground: float, /) -> Outcome[Plane]:
+        codes = read_display(path, background=ground).bind(_averaged)
+        return codes.map(lambda held: applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), numpy.divide(held, 255, dtype=numpy.float32)))
+
+    whole = opened(path, lambda image: Ok(image.spec().alpha_channel < 0))
+    return whole.bind(lambda opaque: lit(0.0) if opaque else combined(lit(0.0), lit(1.0)).map(lambda black, white: numpy.dstack((black, 1.0 - (white - black)[..., :1]))))
+
+
+def _averaged[P: (numpy.uint8, numpy.float32)](plane: NDArray[P], /) -> Outcome[NDArray[P]]:
+    """Averages a picture down to the few hundred pixels its patterns are measured on."""
+    rows, columns, _ = plane.shape
+    scale = min(1.0, _SHORTER / min(rows, columns), 3 * _SHORTER / max(rows, columns))
+    return reduced(plane, (0.0, 0.0, columns, rows), (max(1, round(columns * scale)), max(1, round(rows * scale))))
+
+
+def _recorded(library: MaterialLibrary, look: Appearance, /) -> Outcome[ctypes.Structure]:
+    """Fills the record a comparison reads, or tells that a look holds more than one takes."""
+    held = library.native.records.types.structure("Appearance_measurement")()
+    colors, octaves = (numpy.frombuffer(rows, numpy.float32).reshape(len(rows), -1) for rows in (held.colors, held.octaves))
+    if len(look.colors) > colors.size or len(look.octaves) > octaves.size:
+        return Error(Fault.of(Reason.OUTSIDE, "appearance", len(look.palette), member=f"at most {len(colors)} colors and {len(octaves)} sizes of pattern"))
+    colors.flat[: len(look.colors)], octaves.flat[: len(look.octaves)] = look.colors, look.octaves
+    held.color_count, held.octave_count = len(look.colors) // colors.shape[1], len(look.octaves) // octaves.shape[1]
+    held.finest, held.width = look.finest, look.width
+    return Ok(held)
+
+
+def _lanes(rows: "ctypes.Array[ctypes.Structure]", count: int, /) -> tuple[float, ...]:
+    """Numbers of the first records of an array, one record after another."""
+    return tuple(numpy.frombuffer(rows, numpy.float32).reshape(len(rows), -1)[:count].ravel().tolist())
+
+
+def _looks(path: Path, /) -> Outcome[Mapping[tuple[int, str, str], Look]]:
+    """Reads the looks of a library by where `MaterialSearch` holds them."""
     folder, file = path.with_suffix(""), RecordFile(path=path, decoder=msgspec.json.Decoder(_Looks))
 
-    def placed(held: _Looks, /) -> Mapping[tuple[str, str], Look]:
+    def placed(held: _Looks, /) -> Mapping[tuple[int, str, str], Look]:
         groups = (*held.stages.items(), *((name, {"": look}) for name, look in held.chains.items()))
-        return {(stage, name): Look(look.appearance, folder / look.picture, look.extent) for stage, group in groups for name, look in group.items()}
+        return {(0, stage, name): Look(look.appearance, folder / look.picture, look.extent) for stage, group in groups for name, look in group.items()}
 
     return file.read().map(placed)
 
 
-def _match(search: MaterialSearch, stages: Mapping[str, Stage], kinds: Mapping[int, AnswerKind], words: tuple[tuple[str, float], ...], held: ctypes.Structure, /) -> Match:
-    def read(text: bytes | None, /) -> str:
-        return "" if text is None else text.decode()
+def _place(match: ctypes.Structure, /) -> tuple[int, str, str]:
+    """Finds where `MaterialSearch` holds the look of a native match."""
+    return match.entry, _text(match.record), _text(match.preset)
 
-    def answer(word: tuple[str, float], row: ctypes.Structure, /) -> Answer:
-        return Answer(word=word[0], kind=kinds[row.kind], text=read(row.text), place=read(row.place), closeness=row.closeness, worth=row.worth, weight=word[1])
 
-    record, preset = read(held.record), read(held.preset)
-    stage, entry = stages.get(record), search.entries[held.entry - 1] if held.entry else None
-    return Match(
-        library=search.library,
-        title=read(held.title),
-        text=None if held.text is None else read(held.text),
-        stage=stage,
-        preset=None if stage is None else stage.bases.get(preset),
-        chain=record if record and stage is None else None,
-        look=search.looks.get((record, preset)) if entry is None else entry.look,
-        entry=entry,
-        source=read(held.source),
-        width=held.width,
-        score=held.score,
-        answers=tuple(map(answer, words, held.answers[: len(words)] if held.answers else ())),
-    )
+def _text(held: bytes | None, /) -> str:
+    return "" if held is None else held.decode()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AnswerKind", "Look", "Match", "MaterialSearch", "SearchEntry"]
+__all__ = ["AnswerKind", "Appearance", "Comparison", "Look", "Match", "MaterialSearch", "SearchEntry"]

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cstdint>
 #include <optional>
@@ -11,6 +10,7 @@
 
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hpp"
+#include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/textures.h"
 #include "pyramids.hpp"
@@ -101,6 +101,7 @@ inline auto stripes(
     -> Solved_stripes {
     rows.spacing = grid.spacing;
     const auto content = scheduling::plane(scheduling_format_rgba32_float, grid.width, grid.height);
+    const auto levels = halvings(content);
     const auto kept = [&](std::uint32_t number, std::uint32_t Stripe_pairs::* role) {
         return pairs ? plan.kept(pairs->first + number, scheduling::as_role(*pairs.*role, content)) : scheduling::Kept{.previous = scheduling::Resource::none, .next = plan.scratch(content)};
     };
@@ -108,10 +109,8 @@ inline auto stripes(
     const auto turned = kept(1U, &Stripe_pairs::waves);
     const auto staged = [&](Stripes_stage stage, std::uint32_t level, scheduling::Resource target, std::vector<scheduling::Resource> bound) {
         rows.level = level;
-        const auto side = [&](std::uint32_t whole) { return (whole + (1U << level) - 1U) >> level; };
-        const std::array sides{side(grid.width), side(grid.height)};
-        const auto written = target != scheduling::Resource::none ? target : plan.scratch(scheduling::plane(content.format, sides[0], sides[1]));
-        plan.update({.function = "imaging_stripes", .grid = {sides[0], sides[1], 1U}, .cut = scheduling_axis_flags_all},
+        const auto written = target != scheduling::Resource::none ? target : plan.scratch(levels[level]);
+        plan.update({.function = "imaging_stripes", .grid = {levels[level].extent[0], levels[level].extent[1], 1U}, .cut = scheduling_axis_flags_all},
             written,
             {.resources = std::move(bound), .records = {scheduling::Record{rows}}, .constants = {scheduling::constant(stripes_constant_stage, stage)}},
             scheduling_access_written);
@@ -121,12 +120,12 @@ inline auto stripes(
     const auto carried = rows.course.slack > 0.0F && counted.previous != scheduling::Resource::none && turned.previous != scheduling::Resource::none
                              ? plan.run({.function = "imaging_stripe_history"}, content, {.resources = {waves, lead.motion, counted.previous, turned.previous}, .records = {scheduling::Record{rows}}})
                              : scheduling::Resource::none;
-    const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(grid.width, grid.height) - 1U)) + 1U;
-    const auto settled = std::ranges::fold_left(std::views::indices(levels) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource above, std::uint32_t level) {
-        return std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(stripes_rounds)),
-            staged(stripes_stage_descent, level, scheduling::Resource::none, {waves, above, carried}),
-            [&](scheduling::Resource held, std::uint32_t) { return staged(stripes_stage_round, level, scheduling::Resource::none, {waves, held, carried}); });
-    });
+    const auto settled =
+        std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(levels.size())) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource above, std::uint32_t level) {
+            return std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(stripes_rounds)),
+                staged(stripes_stage_descent, level, scheduling::Resource::none, {waves, above, carried}),
+                [&](scheduling::Resource held, std::uint32_t) { return staged(stripes_stage_round, level, scheduling::Resource::none, {waves, held, carried}); });
+        });
     const auto finished = staged(stripes_stage_finish, 0U, scheduling::Resource::none, {waves, settled});
     const auto upright = staged(stripes_stage_waves, 0U, turned.next, {waves, settled});
     return {.stripes = staged(stripes_stage_mean, 0U, counted.next, {upright, finished}), .waves = upright};

@@ -2,11 +2,12 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
+from enum import auto, Enum
 import functools
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option
+from expression import NOTHING, Ok, option
 from expression.collections import Block
 import msgspec
 import numpy
@@ -36,14 +37,14 @@ from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
-from rasm.records.names import label
+from rasm.render.dependencies import settings_fingerprint
 from rasm.render.files.nodes import render_layer
 from rasm.render.files.passes import FileSocket, FileSplit, PASS_FILES, PassFiles, reconcile_passes, sources, VectorSpace
-from rasm.render.paths.templates import OutputPath, Outputs, ScenePaths
+from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.resolution.controls import FrameSize
 from rasm.render.resolution.framing import add_overscan
-from rasm.render.view_layers.passes import CryptomatteKind, Derived, Family, LightSlot, lobe_group, named_entities, PassFlags, Recolor, Recoloring
-from rasm.render.view_layers.selection import colors, layer_listing, LAYER_TAG, LayerTag, rendered_layers, Role
+from rasm.render.view_layers.passes import CryptomatteKind, Derived, Family, LightSlot, lobe_group, named_entities, PassFlags
+from rasm.render.view_layers.selection import colors, LAYER_TAG, LayerTag, rendered_layers, RenderedLayers, Role
 from rasm.render_jobs.outputs import Output
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -93,166 +94,156 @@ class Routing(bpy.types.PropertyGroup):
     files: Annotated[PropertyCollection[PassFile], bpy.props.CollectionProperty(type=PassFile, name="Passes", description="File choice per pass")]
 
 
+class Recolor(Enum):
+    """Colors an ID recolor writes onto layer names."""
+
+    SPREAD = auto()
+    SHUFFLE = auto()
+
+
+class Recoloring(bpy.types.PropertyGroup):
+    """Colors an ID recolor writes."""
+
+    mode: Annotated[str, bpy.props.EnumProperty(name="Colors", description="Evenly spaced hues, or the held colors shuffled among names", items=enum_items(Recolor))]
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 ROUTING: Final = Attachment(key=PASS_FILES.key, form=Routing, owner=bpy.types.ViewLayer)
 
 
-class PassPreset(msgspec.Struct, frozen=True, kw_only=True):
-    """Pass flags and routing saved together."""
+class FileOutputs(msgspec.Struct, frozen=True):
+    """Files that the view layers of a scene write as their settings state, with the commands and the panel of those settings."""
 
-    flags: Snapshot
-    routing: Snapshot
+    key: ClassVar[Identifier] = ROUTING.key
+    settings: ClassVar[Attachment[Routing]] = ROUTING
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (ROUTING, LAYER_TAG, ScenePaths.attachment, FrameSize.attachment)
+    ownership: ClassVar[Ownership[bpy.types.CompositorNodeTree]] = PASS_FILES
 
+    # --- [FILES]
 
-class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
-    """`FileOutputs` bound to an add-on, with the settings its files come from."""
-
-    addon: Addon
-    routing: Attached[Routing]
-    layers: Attached[LayerTag]
-    outputs: Attached[Outputs]
-
-    def held(self, scene: bpy.types.Scene) -> Option[bpy.types.NodeTree]:
-        """Returns routing tree identity holds for scene."""
-        return PASS_FILES.find(self.addon.manifest.id, source=scene)
-
-    def chosen(self, layer: bpy.types.ViewLayer) -> PassFiles:
+    @staticmethod
+    def chosen(addon: Addon, layer: bpy.types.ViewLayer, /) -> Outcome[PassFiles]:
         """Returns what the settings of a layer state."""
-        routing, tag = self.routing.struct(layer), self.layers.struct(layer)
-        color = tag.color.from_scene_linear_to_srgb()
-        return PassFiles(
-            split=FileSplit[routing.split],
-            nuke=routing.nuke,
-            normals=VectorSpace[routing.normals],
-            world_vectors=tuple(map(str.strip, routing.world_vectors.split(","))),
-            totals=enum_flag(Family, routing.totals),
-            derived=enum_flag(Derived, routing.derived),
-            ids=enum_flag(CryptomatteKind, routing.ids),
-            data=Role[tag.role] is Role.DATA,
-            outputs={row.name: Output[row.output] if row.use_output else None for row in routing.files},
-            color=(color.r, color.g, color.b),
-        )
 
-    def reconciled(self, scene: bpy.types.Scene, path: Outcome[OutputPath], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
-        """Brings the files of every layer that renders to its settings."""
-        return reconcile_passes(scene, {layer.name: self.chosen(layer) for layer in rendered_layers(scene)}, path, self.addon.manifest.id, scope=scope)
+        def stated(routing: Routing, tag: LayerTag) -> PassFiles:
+            color = tag.color.from_scene_linear_to_srgb()
+            return PassFiles(
+                split=FileSplit[routing.split],
+                nuke=routing.nuke,
+                normals=VectorSpace[routing.normals],
+                world_vectors=tuple(map(str.strip, routing.world_vectors.split(","))),
+                totals=enum_flag(Family, routing.totals),
+                derived=enum_flag(Derived, routing.derived),
+                ids=enum_flag(CryptomatteKind, routing.ids),
+                data=Role[tag.role] is Role.DATA,
+                outputs={row.name: Output[row.output] if row.use_output else None for row in routing.files},
+                color=(color.r, color.g, color.b),
+            )
 
-    def set_up(self, scene: bpy.types.Scene, path: OutputPath, /, *, scope: ExitStack | None = None) -> Outcome[None]:
-        """Gives a scene everything its settings state for a render: the overscan, the path, and the files of each layer. A button, a queue and the command line all render what this leaves.
+        return combined(ROUTING.read(addon, layer), LAYER_TAG.read(addon, layer)).map(stated)
 
-        A scope takes it back when it closes. The file of a queued job keeps it, with the frame the scene had before its overscan.
+    @classmethod
+    def reconcile(cls, addon: Addon, scene: bpy.types.Scene, path: Outcome[OutputPath], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
+        """Brings the files of every layer that renders to its settings, answering whether anything changed."""
+        files = accumulated(cls.chosen(addon, layer).map(lambda held, layer=layer: (layer.name, held)) for layer in rendered_layers(scene))
+        return files.bind(lambda rows: reconcile_passes(scene, dict(rows), path, addon.manifest.id, scope=scope))
+
+    @classmethod
+    def set_up(cls, addon: Addon, scene: bpy.types.Scene, path: OutputPath, /, *, scope: ExitStack | None = None) -> Outcome[None]:
+        """Gives a scene everything its settings state for a render: the overscan, the path, the files of each layer, and a note in their metadata of the scene, its version and its settings.
+
+        A button, a queue and the command line all render what this leaves, so their files agree. A scope takes it back when it closes. The file of a queued job keeps it, with the frame
+        the scene had before its overscan.
 
         Returns:
-            Nothing, or the fault of the first part Blender refused.
+            Nothing, or the faults of what Blender refused.
         """
+        namespace = addon.manifest.id
         return (
-            FrameSize.attachment
-            .read(self.addon, scene)
-            .bind(lambda held: add_overscan(scene, held.overscan, self.addon.manifest.id, scope=scope))
-            .bind(lambda _: path.write(scene, namespace=self.addon.manifest.id, scope=scope))
-            .bind(lambda _: self.reconciled(scene, Ok(path), scope=scope))
+            combined(settings_fingerprint(scene), FrameSize.attachment.read(addon, scene))
+            .bind(
+                lambda settings, frame: combined(
+                    write(scene.render, {"use_stamp_note": True, "stamp_note_text": f"{scene.name} v{path.version} {settings.hex()}"}, scope=scope),
+                    add_overscan(scene, frame.overscan, namespace, scope=scope),
+                    path.write(scene, namespace=namespace, scope=scope),
+                )
+            )
+            .bind(lambda *_: cls.reconcile(addon, scene, Ok(path), scope=scope))
             .map(lambda _: None)
         )
 
-    def refreshed(self, context: bpy.types.Context) -> Outcome[None]:
-        """Reconciles every editable scene with stored layer routing, owned runtime scenes skipped."""
-
-        def refresh(scene: bpy.types.Scene) -> Outcome[bool]:
-            return self.reconciled(scene, ScenePaths.path(self.addon, scene))
-
-        return context_member(context, bpy.types.BlendData).bind(
-            lambda data: accumulated(refresh(scene) for scene in data.scenes if scene.is_editable if not scene.is_runtime_data if any(self.routing.stored(layer) for layer in scene.view_layers)).map(
-                lambda _: None
-            )
+    @classmethod
+    def refresh(cls, addon: Addon, /) -> Outcome[None]:
+        """Reconciles every scene of the file whose layers have settings of their own."""
+        return ROUTING.bound(addon).bind(
+            lambda routing: accumulated(
+                cls.reconcile(addon, scene, ScenePaths.path(addon, scene))
+                for scene in bpy.data.scenes
+                if scene.is_editable and not scene.is_runtime_data and any(map(routing.stored, scene.view_layers))
+            ).map(lambda _: None)
         )
 
-    def watched(self, body: Callable[[], Outcome[None]]) -> tuple[Subscription, ...]:
-        """Builds subscriptions queueing routing refreshes, one per pass flag, watched setting, and runtime attachment member."""
-        groups = tuple((form, prop) for form in (self.routing.form, self.outputs.form, self.layers.form) for prop in form.bl_rna.properties if prop.is_runtime)
-        return tuple(Subscription(owner, (prop.identifier,), body) for owner, prop in (*((owner, flag.prop) for owner, flag in PassFlags.of().every), *WATCHED, *groups))
+    # --- [REGISTRATION]
 
-    def listing(self) -> PresetList[PassPreset]:
-        """Returns pass presets over layer flags and routing, applied to every used layer."""
+    @staticmethod
+    def presets(addon: Addon, /) -> Outcome[PresetList[Snapshot]]:
+        """Returns presets of the passes a layer renders and the files they go to, applied to every layer that renders."""
         flags = PassFlags.of()
-        families = flags.families
-        selection = tuple(flag for _, flag in flags.every)
-        eevee = frozenset().union(
-            *(slots[LightSlot.DIRECT] | slots[LightSlot.COLOR] for family, slots in families.items() if family is not Family.VOLUME),
-            families[Family.VOLUME][LightSlot.DIRECT] & frozenset(flag for owner, flag in flags.every if owner is bpy.types.ViewLayerEEVEE),
-        )
-        common = frozenset({flags.emission, flags.environment})
-        shadows = frozenset(flag for _, flag in flags.every if flag.prop.identifier in {"use_pass_transparent", "use_pass_shadow"})
-        recipes = (
-            ("Light Ray Rebuild", common | flags.lobes, (), (Derived.DIRECT_LIGHT, Derived.INDIRECT_LIGHT)),
-            ("Material Rebuild", common | flags.lobes, tuple(Family), ()),
-            ("Multipass Breakdown", common | flags.lobes, (), ()),
-            ("EEVEE Material Rebuild", common | eevee, tuple(Family), ()),
-            ("EEVEE Multipass", common | eevee | shadows | {flags.occlusion}, (), ()),
-        )
+        common, volume = frozenset({flags.emission, flags.environment}), flags.families[Family.VOLUME][LightSlot.DIRECT]
+        surfaces = (slots[LightSlot.DIRECT] | slots[LightSlot.COLOR] for family, slots in flags.families.items() if family is not Family.VOLUME)
+        eevee = common.union(*surfaces, (flag for owner, flag in flags.every if owner is bpy.types.ViewLayerEEVEE and flag in volume))
+        shadows = frozenset(flag for _, flag in flags.every if flag.identifier in {"use_pass_transparent", "use_pass_shadow"})
+        every, none, plain, rays = ~Family(0), Family(0), Derived(0), Derived.DIRECT_LIGHT | Derived.INDIRECT_LIGHT
 
-        def stock(enabled: frozenset[Descriptor], totals: tuple[Family, ...], derived: tuple[Derived, ...]) -> PassPreset:
-            return PassPreset(
-                flags=Snapshot.of(bpy.types.ViewLayer, {flag.path: flag in enabled for _, flag in flags.every}),
-                routing=Snapshot.of(self.routing.form, {"totals": tuple(sorted(str(member.name) for member in totals)), "derived": tuple(sorted(str(member.name) for member in derived))}),
-            )
+        def listed(routing: Attached[Routing]) -> PresetList[Snapshot]:
+            def recipe(enabled: frozenset[Descriptor], totals: Family, derived: Derived) -> Snapshot:
+                built = {f"{routing.name}.{member}": tuple(sorted(str(kind.name) for kind in kinds)) for member, kinds in (("totals", totals), ("derived", derived))}
+                return Snapshot.of(bpy.types.ViewLayer, {**{flag.path: flag in enabled for _, flag in flags.every}, **built})
 
-        def captured(layer: bpy.types.ViewLayer) -> Outcome[PassPreset]:
-            return combined(Snapshot.capture(layer, selection), Snapshot.capture(self.routing.struct(layer))).map(lambda layer_flags, routing: PassPreset(flags=layer_flags, routing=routing))
+            stock = {
+                "Light Ray Rebuild": recipe(common | flags.lobes, none, rays),
+                "Material Rebuild": recipe(common | flags.lobes, every, plain),
+                "Multipass Breakdown": recipe(common | flags.lobes, none, plain),
+                "EEVEE Material Rebuild": recipe(eevee, every, plain),
+                "EEVEE Multipass": recipe(eevee | shadows | {flags.occlusion}, none, plain),
+            }
+            paths = (*(flag.path for _, flag in flags.every), *(f"{routing.name}.{prop.identifier}" for prop in routing.form.bl_rna.properties if prop.is_runtime))
+            return PresetList.settings(Preset(key=ROUTING.key, decoder=msgspec.json.Decoder(Snapshot), stock=stock), RenderedLayers(), paths)
 
-        def same(current: PassPreset, value: PassPreset) -> bool:
-            return all(held.values.get(path, setting) == setting for held, wanted in ((current.flags, value.flags), (current.routing, value.routing)) for path, setting in wanted.values.items())
-
-        def applied(_addon: Addon, value: PassPreset, layer: bpy.types.ViewLayer) -> Outcome[object]:
-            return combined(value.flags.apply(layer).outcome, value.routing.apply(self.routing.struct(layer)).outcome).outcome
-
-        return layer_listing(msgspec.structs.replace(FileOutputs.presets, stock={name: stock(enabled, totals, derived) for name, enabled, totals, derived in recipes}), captured, same, applied)
-
-
-class FileOutputs(msgspec.Struct, frozen=True):
-    """Controls for authoring view layer pass files and presets."""
-
-    key: ClassVar[Identifier] = ROUTING.key
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (ROUTING, LAYER_TAG, ScenePaths.attachment, FrameSize.attachment)
-    presets: ClassVar[Preset[PassPreset]] = Preset(key=key, decoder=msgspec.json.Decoder(PassPreset))
-    ownership: ClassVar[Ownership[bpy.types.CompositorNodeTree]] = PASS_FILES
-    title: ClassVar[str] = label(key)
-
-    @staticmethod
-    def bound(addon: Addon) -> Outcome[PassRouting]:
-        """Binds the settings of an add-on."""
-        return combined(ROUTING.bound(addon), LAYER_TAG.bound(addon), ScenePaths.attachment.bound(addon)).map(
-            lambda routing, layers, outputs: PassRouting(addon=addon, routing=routing, layers=layers, outputs=outputs)
-        )
-
-    @staticmethod
-    def commands(addon: Addon) -> tuple[Operator | Operator[Recoloring] | Operator[bpy.types.PropertyGroup], ...]:
-        """Returns the routing commands, the file row search listing the context layer's unlisted sources."""
-        return (passes_update, ids_recolor, adding(addon.package))
-
-    def _controls(self, addon: Addon) -> Outcome[tuple[Content, ...]]:
-        commands = Layout.grid(Button(passes_update), Button(ids_recolor, enum="mode"), Button(adding(addon.package)))
-        return self.bound(addon).map(lambda routing: (commands, routing.listing()))
+        return ROUTING.bound(addon).map(listed)
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Outcome[Declarations]]:
-        """Returns routing declarations with msgbus notifications deferred to the main-thread scheduler."""
-        match combined(self.bound(addon), lobe_group()).outcome:
-            case Ok((routing, lobe)):
-                with addon.scheduler.deferred(lambda: routing.refreshed(bpy.context).map(lambda _: NOTHING)) as schedule:
+        """Registers the commands and presets, and reconciles the files after a load, a save and every change of what they are built from."""
+        forms = accumulated(attachment.bound(addon).map(lambda held: held.form) for attachment in (ROUTING, ScenePaths.attachment, LAYER_TAG))
+        with addon.scheduler.deferred(lambda: self.refresh(addon).map(lambda _: NOTHING)) as schedule:
 
-                    def queued() -> Outcome[None]:
-                        schedule()
-                        return Ok(None)
+            def queued() -> Outcome[None]:
+                schedule()
+                return Ok(None)
 
-                    yield Ok((
-                        self.ownership,
-                        *lobe.imported_ownership(),
-                        *self.commands(addon),
-                        routing.listing(),
-                        *(Handler(handlers, lambda: routing.refreshed(bpy.context)) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.save_post)),
-                        *routing.watched(queued),
-                    ))
-            case Error(faults):
-                yield Error(faults)
+            yield combined(forms, self.presets(addon), lobe_group()).map(
+                lambda groups, presets, lobe: (
+                    self.ownership,
+                    *lobe.imported_ownership(),
+                    *(passes_update, ids_recolor, adding(addon.package)),
+                    presets,
+                    *(Handler(handlers, lambda: self.refresh(addon)) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.save_post)),
+                    *(
+                        Subscription(owner, (prop.identifier,), queued)
+                        for owner, prop in (
+                            *((owner, flag.prop) for owner, flag in PassFlags.of().every),
+                            *WATCHED,
+                            *((form, prop) for form in groups for prop in form.bl_rna.properties if prop.is_runtime),
+                        )
+                    ),
+                )
+            )
+
+    def _controls(self, addon: Addon) -> Outcome[tuple[Content, ...]]:
+        commands = Layout.grid(Button(passes_update), Button(ids_recolor, enum="mode"), Button(adding(addon.package)))
+        return self.presets(addon).map(lambda presets: (commands, presets))
 
     def panel(self, retention: Callable[[Addon], Outcome[Retention]] | None = None) -> Panel:
         """Returns File Output panel over context layer routing store."""
@@ -265,10 +256,9 @@ class FileOutputs(msgspec.Struct, frozen=True):
 @Operator.of(Recoloring)
 def ids_recolor(call: Call[Recoloring]) -> Outcome[OperatorResult]:
     """Set evenly spaced hues on layer ID names, or shuffle their colors among them."""
-    mode = Recolor[call.properties.mode]
 
     def chosen(held: tuple[tuple[float, float, float], ...]) -> tuple[tuple[float, float, float], ...]:
-        match mode:
+        match Recolor[call.properties.mode]:
             case Recolor.SPREAD:
                 return colors(len(held), saturation=1.0, value=1.0)
             case Recolor.SHUFFLE:
@@ -277,49 +267,36 @@ def ids_recolor(call: Call[Recoloring]) -> Outcome[OperatorResult]:
                 return tuple(shuffled)
 
     def painted(layer: bpy.types.ViewLayer, routing: Routing) -> Outcome[OperatorResult]:
-        match enum_flag(CryptomatteKind, routing.ids):
-            case kinds if not kinds:
-                return Ok(Cancelled(reason=f"{layer.name} draws no ID colors"))
-            case kinds:
-                return accumulated(
-                    entity.color.write(block, (*color, (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color)[3]))
-                    for entity in kinds
-                    for rows in (named_entities(layer, entity),)
-                    for (_, block, _), color in zip(rows, chosen(tuple(color for _, _, color in rows)))
-                ).map(lambda priors: Finished() if any(prior.is_some() for prior in priors) else Cancelled(reason=f"{layer.name} ID colors hold chosen colors"))
+        kinds = enum_flag(CryptomatteKind, routing.ids)
+        return accumulated(
+            entity.color.write(block, (*color, (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color)[3]))
+            for entity in kinds
+            for rows in (named_entities(layer, entity),)
+            for (_, block, _), color in zip(rows, chosen(tuple(color for _, _, color in rows)))
+        ).map(lambda priors: Finished() if any(prior.is_some() for prior in priors) else Cancelled(reason=f"{layer.name} {'ID colors hold chosen colors' if kinds else 'draws no ID colors'}"))
 
-    return context_member(call.context, bpy.types.ViewLayer).bind(lambda layer: ROUTING.read(call.addon, layer).bind(lambda routing: painted(layer, routing)))
-
-
-def unlisted(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[FileSocket, ...]]:
-    """Returns context layer sources no file row holds."""
-
-    def searched(routing: PassRouting, layer: bpy.types.ViewLayer, scene: bpy.types.Scene) -> Outcome[tuple[FileSocket, ...]]:
-        taken = {row.name for row in routing.routing.struct(layer).files}
-
-        def from_tree(tree: bpy.types.NodeTree) -> Outcome[tuple[FileSocket, ...]]:
-            source = next(
-                (node for node in KeyedTree.of(tree, addon.manifest.id).nodes.values() if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene and node.layer == layer.name), None
-            )
-            return (
-                sources(scene, layer, render_layer(scene, layer.name), source, routing.chosen(layer), PassFlags.of()).map(lambda found: tuple(socket for socket in found if socket.name not in taken))
-                if source is not None
-                else Ok(())
-            )
-
-        return routing.held(scene).map(from_tree).default_value(Ok(()))
-
-    return combined(FileOutputs.bound(addon), context_member(context, bpy.types.ViewLayer), context_member(context, bpy.types.Scene)).bind(searched)
+    return combined(context_member(call.context, bpy.types.ViewLayer), ROUTING.read(call.addon, call.context)).bind(painted)
 
 
 @Operator.of()
 def passes_update(call: Call) -> Outcome[OperatorResult]:
     """Reconcile scene pass routing and File Output nodes."""
-    return (
-        combined(FileOutputs.bound(call.addon), context_member(call.context, bpy.types.Scene))
-        .bind(lambda row, scene: row.reconciled(scene, ScenePaths.path(call.addon, scene)))
-        .map(lambda _: Finished())
-    )
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: FileOutputs.reconcile(call.addon, scene, ScenePaths.path(call.addon, scene))).map(lambda _: Finished())
+
+
+def unlisted(addon: Addon, context: bpy.types.Context, /) -> Outcome[tuple[FileSocket, ...]]:
+    """Returns what the layer in context can write that no file row names."""
+    namespace = addon.manifest.id
+
+    def searched(routing: Routing, layer: bpy.types.ViewLayer, scene: bpy.types.Scene) -> Outcome[tuple[FileSocket, ...]]:
+        nodes = (node for tree in PASS_FILES.find(namespace, source=scene).to_list() for node in KeyedTree.of(tree, namespace).nodes.values())
+        source = next((node for node in nodes if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene and node.layer == layer.name), None)
+        if source is None:
+            return Ok(())
+        found = FileOutputs.chosen(addon, layer).bind(lambda files: sources(scene, layer, render_layer(scene, layer.name), source, files, PassFlags.of()))
+        return found.map(lambda sockets: tuple(socket for socket in sockets if socket.name not in {row.name for row in routing.files}))
+
+    return combined(ROUTING.read(addon, context), context_member(context, bpy.types.ViewLayer), context_member(context, bpy.types.Scene)).bind(searched)
 
 
 @functools.cache

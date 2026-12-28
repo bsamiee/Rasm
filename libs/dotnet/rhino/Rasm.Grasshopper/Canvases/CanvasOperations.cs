@@ -116,12 +116,10 @@ public static class CanvasOperations {
         public IO<Unit> FilterWires(Func<IParameter, IParameter, bool> allowed, Func<IParameter, IParameter, bool> kept)
             => Scopes.Attached(
                 from actions in IO.lift(() => canvas.AllowedActions)
-                let making = Optional(actions.MakeWireFilter)
-                let deleting = Optional(actions.DeleteWireFilter)
-                from made in Scopes.Changed(() => actions.MakeWireFilter, value => actions.MakeWireFilter = value,
-                    wire => Session.Run(IO.lift(() => making.ForAll(prior => prior(wire)) && allowed(wire.source, wire.target))).IfFail(alternative: false))
-                from guarded in Scopes.Changed(() => actions.DeleteWireFilter, value => actions.DeleteWireFilter = value,
-                    wire => Session.Run(IO.lift(() => deleting.Exists(prior => prior(wire)) || kept(wire.source, wire.target))).IfFail(alternative: true))
+                from made in Scopes.Changed(actions, static held => held.MakeWireFilter, prior =>
+                    wire => Session.Run(IO.lift(() => prior?.Invoke(wire) is not false && allowed(wire.source, wire.target))).IfFail(alternative: false))
+                from guarded in Scopes.Changed(actions, static held => held.DeleteWireFilter, prior =>
+                    wire => Session.Run(IO.lift(() => prior?.Invoke(wire) is true || kept(wire.source, wire.target))).IfFail(alternative: true))
                 from restricted in CanvasRestriction.Of(canvas, [static actions => actions.AllowModifyWire, static actions => actions.AllowWireMenu])
                 select unit).OnMainThread;
 

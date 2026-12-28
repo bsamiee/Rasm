@@ -365,21 +365,6 @@ template <uint Most, typename State, typename Step>
     }).held;
 }
 
-// --- [TOWNS]
-
-static inline auto disc_form_factor(const float beside, const float raised) -> float {
-    const float away = beside + raised - 1.0F;
-    const float span = metal::sqrt(metal::max(metal::fma(away, away, 4.0F * raised), FLT_MIN));
-    return away > 0.0F ? 2.0F * raised / (span * (span + away)) : 0.5F * (1.0F - away / span);
-}
-
-static inline auto disc_solid_angle_share(const float beside, const float raised) -> float {
-    const float facing = disc_form_factor(beside, raised);
-    const float cosine = metal::sqrt(safe_div(raised, beside + raised, 1.0F));
-    const float widened = metal::saturate(safe_div(facing, metal::max(cosine, metal::sqrt(facing))));
-    return widened / (1.0F + metal::sqrt(1.0F - widened));
-}
-
 // --- [LOOKUPS]
 
 struct Atmosphere {
@@ -388,6 +373,19 @@ struct Atmosphere {
     metal::texture2d<float> scattered;
 
     auto normal(const float3 point) const -> float3 { return safe_normalize(point + float3(0.0F, medium->radius, 0.0F)); }
+
+    static auto disc_facing(const float beside, const float raised) -> float {
+        const float away = beside + raised - 1.0F;
+        const float span = metal::sqrt(metal::max(metal::fma(away, away, 4.0F * raised), FLT_MIN));
+        return away > 0.0F ? 2.0F * raised / (span * (span + away)) : 0.5F * (1.0F - away / span);
+    }
+
+    static auto disc_width(const float beside, const float raised) -> float {
+        const float facing = disc_facing(beside, raised);
+        const float cosine = metal::sqrt(safe_div(raised, beside + raised, 1.0F));
+        const float widened = metal::saturate(safe_div(facing, metal::max(cosine, metal::sqrt(facing))));
+        return widened / (1.0F + metal::sqrt(1.0F - widened));
+    }
 
     // --- [LOSS]
 
@@ -434,7 +432,7 @@ struct Atmosphere {
                 const float beside = town.beside(point);
                 const float outside = beside > 1.0F ? metal::length(point.xz - float2(town.center)) * (1.0F - metal::rsqrt(beside)) / altitude : 0.0F;
                 const float slant = metal::sqrt(metal::fma(outside, outside, 1.0F));
-                return held + float4(town.radiance) * (0.5F * disc_solid_angle_share(beside, town.raised(altitude))) * metal::fast::exp(-slant * lost);
+                return held + float4(town.radiance) * (0.5F * disc_width(beside, town.raised(altitude))) * metal::fast::exp(-slant * lost);
             });
         };
         return sight.glow_count > 0U ? risen() : float4(0.0F);
@@ -444,7 +442,7 @@ struct Atmosphere {
         constexpr float edge = 0.0025F;
         return fold(Steps<effect_sky_most_towns>(sight.glow_count), float4(0.0F), [&](const uint index, const float4 held) {
             const effect_sky_glow town = sight.glows[index];
-            return held + float4(town.radiance) * disc_form_factor(town.beside(point), edge);
+            return held + float4(town.radiance) * disc_facing(town.beside(point), edge);
         });
     }
 

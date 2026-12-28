@@ -137,6 +137,12 @@
         "terracotta_paver": { "base": "terracotta_tile", "formings": ["sandfaced"], "units": { "tolerance": "molded", "edge": "handled", "joint": [0.01, 0.01] } },
         "zellige_tile": { "base": "terracotta_tile", "formings": ["chiseled"], "units": "zellige", "kiln": { "lots": { "tile": { "size": 0.0045, "bow": 0.08 } } } },
         "maiolica_tile": { "base": "terracotta_tile", "clays": [{ "name": "maiolica", "body": { "base": "clay_porcelain", "matrix": { "body": { "color": [0.68, 0.585, 0.44] }, "porosity": 0.25 } } }], "units": { "size": [0.1505, 0.1505], "joint": [0.0015, 0.0015] } },
+        "arista_tile": {
+            "base": "terracotta_tile",
+            "source": "Two Spanish floor tiles of the 1500s, public domain, Metropolitan Museum of Art 94.4.443 and 94.4.444, https://images.metmuseum.org/CRDImages/es/original/SFES2588D.jpg: 76 mm wide, the color of their bare clay",
+            "clays": { "red": { "body": { "matrix": { "body": { "color": [0.32, 0.112, 0.067] } } } } },
+            "units": { "size": [0.076, 0.076] }
+        },
         "talavera_tile": { "base": "maiolica_tile", "clays": { "maiolica": { "body": { "matrix": { "body": { "color": [0.41, 0.335, 0.25] } } } } }, "units": { "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "corner": 0.006 } } },
         "haft_rangi_tile": { "base": "maiolica_tile", "units": "large_tile" },
         "mended_haft_rangi_tile": {
@@ -190,7 +196,7 @@
     "field_figure": {
         "petal": { "shape": { "operation": "capsule", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [0.0, 0.0, 1.0, 0.0], "second": [0.1, 0.2, 0.0, 0.0] } },
         "star": { "shape": { "operation": "polygon", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [1.0, 1.0, 8.0, 0.235], "second": [0.0, 0.0, 0.0, 0.0] } },
-        "ring": { "shape": { "operation": "ring", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [1.0, 1.0, 2.0, 0.05], "second": [0.0, 0.0, 0.0, 0.0] } },
+        "ring": { "shape": { "operation": "ellipse", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [1.0, 1.0, 2.0, 0.95], "second": [0.0, 0.0, 0.0, 0.0] } },
         "band": { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } } } }
     },
     "material_motif": {
@@ -239,10 +245,10 @@
             "shape": {
                 "field": {
                     "figures": [
-                        { "base": "ring", "shape": { "first": [0.084, 0.084, 2.0, 0.0196429] } },
-                        { "base": "ring", "shape": { "first": [0.069, 0.069, 2.0, 0.023913] } },
+                        { "base": "ring", "shape": { "first": [0.084, 0.084, 2.0, 0.9803571] } },
+                        { "base": "ring", "shape": { "first": [0.069, 0.069, 2.0, 0.976087] } },
                         { "base": "petal", "shape": { "first": [0.063347, 0.046868, 0.060075, 0.038969], "second": [0.00495, 0.009, 0.0, 0.0] } },
-                        { "base": "ring", "shape": { "frame": { "rows": { "[2]": [-0.075, -0.075] } }, "first": [0.01215, 0.01215, 2.0, 0.135802] } },
+                        { "base": "ring", "shape": { "frame": { "rows": { "[2]": [-0.075, -0.075] } }, "first": [0.01215, 0.01215, 2.0, 0.864198] } },
                         { "base": "petal", "shape": { "first": [0.070068, 0.070068, 0.06731, 0.06731], "second": [0.00135, 0.00225, 0.0, 0.0] } },
                         { "base": "petal", "shape": { "first": [0.075, 0.068025, 0.075, 0.064125], "second": [0.00135, 0.00225, 0.0, 0.0] } },
                         { "base": "petal", "shape": { "first": [0.014031, 0.005812, 0.023905, 0.009902], "second": [0.002437, 0.004875, 0.0, 0.0] } },
@@ -393,6 +399,12 @@
         },
         "tin_cell": { "base": "cell", "color": { "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] } },
         "yellow_cell": { "base": "cell", "color": { "colorants": [{ "name": "yellow", "pigment": "lead_tin_yellow", "share": 0.03 }] } },
+        "molded_cell": {
+            "base": "cell",
+            "source": "Glazes parted by a ridge of the body itself, bare and red, 0.4, 0.9 and 1.8 mm wide at the 10th, 50th and 90th percentile on Metropolitan Museum of Art 94.4.443, public domain. Copper and cobalt tint the white 2 to 4 mm past it, by eye. The height of the ridge is an estimate",
+            "spreading": 0.001,
+            "outline": { "color": { "colorants": [{ "name": "clay", "pigment": { "color": [0.32, 0.112, 0.067], "scattering": 1000000.0 }, "share": 0.5 }] }, "width": 0.0009, "thickness": 0.0008, "swelling": 0.59 }
+        },
         "enamel": {
             "step": "over",
             "source": "Lead enamel fixed at a dull red heat",
@@ -542,6 +554,16 @@
                 { "base": "cell", "name": "star", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.0225 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.002 }] } },
                 { "base": "cobalt_cell", "name": "heart", "motif": "star_heart" },
                 { "base": "yellow_cell", "name": "corners", "motif": "star_corners" }
+            ]
+        },
+        "arista": {
+            "base": "clear",
+            "source": "Green, blue and honey glazes in a white one, each in a cell the mold pressed up. Their shares are estimates",
+            "glazes": [{ "glaze": { "base": "tin_white", "melt": { "film": { "thickness": 0.0004 } } } }],
+            "decorations": [
+                { "base": "molded_cell", "name": "star", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.018 }] } },
+                { "base": "molded_cell", "name": "heart", "motif": "star_heart", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.004 }] } },
+                { "base": "molded_cell", "name": "corners", "motif": "star_corners", "color": { "dyes": [{ "base": "iron_in_lead", "name": "iron" }] } }
             ]
         },
         "haft_rangi": {
@@ -741,6 +763,14 @@
             "stages": [
                 { "stage": "material_fired_clay", "base": "maiolica_tile" },
                 { "stage": "material_ceramic_glazing", "base": "cuerda_seca" },
+                { "stage": "material_pointing", "base": "tile_grout" }
+            ]
+        },
+        "arista_tile": {
+            "synonyms": ["cuenca tile", "molded ridge tile", "raised line tile", "azulejo de arista"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "arista_tile" },
+                { "stage": "material_ceramic_glazing", "base": "arista" },
                 { "stage": "material_pointing", "base": "tile_grout" }
             ]
         },

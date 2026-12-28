@@ -116,22 +116,20 @@ private struct UsdScene {
             } ?? []
         }
         let isSplit = pictures["preview_diffuse"] != nil
-        let body =
+        let body: [[(String, UsdInput)]] =
             isSplit
-            ? color("preview_diffuse", "diffuseColor") + color("preview_specular", "specularColor") + [("useSpecularWorkflow", .integer(1))]
-            : color("preview_color", "diffuseColor") + lane("preview_orm", "metallic", 2)
-        let surface = lane("preview_orm", "roughness", 1) + lane("preview_orm", "occlusion", 0) + lane("preview_opacity", "opacity", 0)
-        let coat = lane("preview_clearcoat", "clearcoat", 0) + lane("preview_clearcoat", "clearcoatRoughness", 1)
-        let normal: [(String, UsdInput)] =
-            pictures["preview_normal"]?.isMap == true ? [("normal", .output(path.appending(child: "preview_normal").appending(property: "outputs:rgb"), .normal3f))] : []
+            ? [color("preview_diffuse", "diffuseColor"), color("preview_specular", "specularColor"), [("useSpecularWorkflow", .integer(1))]]
+            : [color("preview_color", "diffuseColor"), lane("preview_orm", "metallic", 2)]
+        let facing = UsdInput.output(path.appending(child: "preview_normal").appending(property: "outputs:rgb"), .normal3f)
         let isRaised = pictures["preview_height"]?.isMap == true
         let light = color("preview_emissive", "emissiveColor")
-        let rest: [(String, UsdInput)] = [
-            ("opacityMode", .token(found.range(.transmission, lane: 3).upperBound > 0 ? "transparent" : "presence")), ("ior", .number(found.range(.specular_ior, lane: 0).upperBound))
+        let rest: [[(String, UsdInput)]] = [
+            lane("preview_orm", "roughness", 1), lane("preview_orm", "occlusion", 0), lane("preview_opacity", "opacity", 0), lane("preview_clearcoat", "clearcoat", 0),
+            lane("preview_clearcoat", "clearcoatRoughness", 1), pictures["preview_normal"]?.isMap == true ? [("normal", facing)] : [], isRaised ? lane("preview_height", "displacement", 1) : [], light,
+            [("opacityMode", .token(found.range(.transmission, lane: 3).upperBound > 0 ? "transparent" : "presence")), ("ior", .number(found.range(.specular_ior, lane: 0).upperBound))]
         ]
         let shown = shader(
-            "UsdPreviewSurface", at: path.appending(child: "Preview"), body + surface + coat + normal + (isRaised ? lane("preview_height", "displacement", 1) : []) + light + rest,
-            outputs: [("surface", .token)] + (isRaised ? [("displacement", .token)] : []))
+            "UsdPreviewSurface", at: path.appending(child: "Preview"), (body + rest).flatMap(\.self), outputs: isRaised ? [("surface", .token), ("displacement", .token)] : [("surface", .token)])
         light.forEach { input, _ in Self.measured(shown, input) }
         let maps = pictures.values.filter(\.isMap)
         let chart = path.appending(child: "Coordinates")
@@ -265,9 +263,8 @@ private struct UsdNetwork {
     let stage: USDStage
 
     func surface(of material: USDPrim) -> SurfaceGraph {
-        let text = material.customDataByKey("material")?.value(as: String.self) ?? "{}"
-        let stated = ((try? JSONDecoder().decode([String: String].self, from: Data(text.utf8))) ?? [:]).sorted { one, other in one.key < other.key }
-        var graph = SurfaceGraph(material.path.name.string, at: material.path.description, stating: OrderedDictionary(uniqueKeysWithValues: stated))
+        let stated = material.customDataByKey("material")?.value(as: String.self)
+        var graph = SurfaceGraph(material.path.name.string, at: material.path.description, stating: OrderedDictionary(json: stated))
         func shader(_ output: String) -> (prim: USDPrim, outlet: String)? { source(of: material.attribute(named: USDToken(output))) }
         let surfaces = ["outputs:mtlx:surface", "outputs:mdl:surface", "outputs:surface"].compactMap(shader).map { found in (found: found, category: category(of: found.prim)) }
         let place = surfaces.firstIndex { surface in surface.category == "mix" || SurfaceModel(rawValue: surface.category) != nil } ?? 0

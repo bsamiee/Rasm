@@ -1,7 +1,6 @@
 #pragma once
 
-#import <Metal/MTLBuffer.h>
-#import <Metal/MTLTexture.h>
+#include <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <cstddef>
@@ -10,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -30,10 +30,11 @@ namespace graphics::materials {
 
 struct Evaluations {
     explicit Evaluations(Recorder& into)
-        : recorder{into} {}
+        : recorder_{into} {}
 
-    Recorder& recorder;
-    Field_plan plan{};
+    Evaluations(const Evaluations&) = delete;
+
+    auto plan() const -> const Field_plan& { return plan_; }
 
     auto open(std::shared_ptr<const Program> stated) -> void;
 
@@ -49,7 +50,10 @@ struct Evaluations {
 
     auto supply(std::size_t evaluation, std::map<std::uint32_t, id<MTLTexture>> maps) -> void;
 
-    auto texel_bytes(std::size_t evaluation) const -> std::size_t { return sample_size_ * plan.evaluations[evaluation].results.size(); }
+    auto texel_bytes(std::size_t evaluation) const -> std::size_t {
+        const auto& stated = plan_.evaluations[evaluation];
+        return stated.reach == field_reach_surface ? 0UZ : sample_size_ * stated.results.size();
+    }
 
     auto evaluating(const scheduling::Kernel& kernel, const Tile& tile, const Material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const
         -> scheduling::Pass;
@@ -103,13 +107,11 @@ private:
 
     auto chained(std::span<const std::uint32_t> results, const std::map<std::uint32_t, id<MTLTexture>>& maps) const -> Chain;
 
-    auto plane_over(packed_float2 extent, bool reduced) -> std::expected<Plane, scheduling::Failure>;
+    auto plane_over(std::optional<packed_float2> guided) -> std::expected<Plane, scheduling::Failure>;
 
     auto guide_for(const material_guide& stated) -> std::expected<std::reference_wrapper<const Guide>, scheduling::Failure>;
 
     auto keep_stage(const Node& node, const Followed_stage& followed) -> std::expected<void, scheduling::Failure>;
-
-    auto refused(const field_lowered& answer) const -> scheduling::Failure;
 
     auto draw(const Plane& plane, std::uint32_t field, field_lane lane) -> void;
 
@@ -119,6 +121,8 @@ private:
 
     auto follow() -> void;
 
+    Recorder& recorder_;
+    Field_plan plan_{};
     std::shared_ptr<const Program> program_{};
     std::vector<field_node> nodes_{};
     std::vector<Evaluation> evaluations_{};

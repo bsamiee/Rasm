@@ -5,7 +5,6 @@
 #include "exposure.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
@@ -194,11 +193,18 @@ struct Wipe_field {
             return Piece{.center = point + nearest.from * wipe.cell, .offset = -nearest.from, .key = int4(nearest.cell, 0, 0)};
         };
         const auto regular = [&] {
+            const auto rounded = [](const float2 skewed) {
+                const float3 cube = float3(skewed, -skewed.x - skewed.y);
+                const float3 whole = metal::round(cube);
+                const float3 error = metal::abs(whole - cube);
+                const bool fix_x = error.x > metal::max(error.y, error.z);
+                return metal::select(whole.xy, -whole.yx - whole.z, bool2(fix_x, !fix_x && error.y > error.z));
+            };
             const bool hexagonal = wipe.hexagonal != 0U;
             const float2 row = hexagonal ? float2(0.5F, hexagon_row) : float2(0.0F, 1.0F);
             const float down = place.y / row.y;
             const float2 axial(place.x - row.x * down, down);
-            const float2 cell = hexagonal ? hexagon_rounded(axial) : metal::rint(axial);
+            const float2 cell = hexagonal ? rounded(axial) : metal::rint(axial);
             const float2 center = float2(cell.x, 0.0F) + row * cell.y;
             return Piece{.center = center * wipe.cell, .offset = place - center, .key = int4(int2(cell), 0, 0)};
         };

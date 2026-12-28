@@ -102,22 +102,7 @@ struct Settings {
 
 // --- [LOOKUPS]
 
-auto resolve_viewport(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
-    const auto find_by_id = [&] {
-        const auto wanted = std::bit_cast<ON_UUID>(id);
-        return values::require_main_thread()
-            .and_then([&] { return require(!ON_UuidIsNil(wanted), values::Rhino_error::invalid); })
-            .and_then([&] { return present(CRhinoViewport::FromViewportId(wanted), values::Rhino_error::missing); })
-            .and_then([&](const CRhinoViewport& view) {
-                return viewport_at(view.DocumentRuntimeSerialNumber(), id).and_then([&](const CRhinoViewport& live) {
-                    return present(&live == &view ? &live : nullptr, values::Rhino_error::missing);
-                });
-            });
-    };
-    return document == CRhinoDoc::NullRuntimeSerialNumber ? find_by_id() : viewport_at(document, id);
-}
-
-auto viewport_in(const CRhinoDoc& document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
+auto viewport_in(const CRhinoDoc& document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error> {
     const auto wanted = std::bit_cast<ON_UUID>(id);
     const auto find_detail_viewport = [&] {
         CRhinoObjectIterator objects{document, CRhinoObjectIterator::undeleted_objects, CRhinoObjectIterator::active_and_reference_objects};
@@ -130,16 +115,19 @@ auto viewport_in(const CRhinoDoc& document, const rhino_uuid& id) -> std::expect
     return require(!ON_UuidIsNil(wanted), values::Rhino_error::invalid).and_then([&] { return require(!document.IsClosing(), values::Rhino_error::missing); }).and_then([&] {
         const auto viewport = borrowed(document.ViewportFromId(wanted));
         const bool matches = viewport && viewport->ViewportId() == wanted && viewport->DocumentRuntimeSerialNumber() == document.RuntimeSerialNumber();
-        return present(matches ? viewport : find_detail_viewport(), values::Rhino_error::missing);
+        return present(matches ? viewport : find_detail_viewport(), values::Rhino_error::missing).and_then([](const CRhinoViewport& found) static {
+            return present(viewport_of(found.RuntimeSerialNumber()), values::Rhino_error::missing);
+        });
     });
 }
 
-auto viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> {
-    return values::require_main_thread().and_then([document] { return values::document_of(document); }).and_then(std::bind_back(viewport_in, std::cref(id)));
-}
-
-auto writable_viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error> {
-    return viewport_at(document, id).and_then([](const CRhinoViewport& view) static { return present(viewport_of(view.RuntimeSerialNumber()), values::Rhino_error::missing); });
+auto viewport_in(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error> {
+    const auto holder = [&id] {
+        return borrowed(CRhinoViewport::FromViewportId(std::bit_cast<ON_UUID>(id))).transform(&CRhinoViewport::DocumentRuntimeSerialNumber).value_or(CRhinoDoc::NullRuntimeSerialNumber);
+    };
+    return values::require_main_thread().and_then([&] { return values::document_of(document == CRhinoDoc::NullRuntimeSerialNumber ? holder() : document); }).and_then([&id](const CRhinoDoc& found) {
+        return viewport_in(found, id);
+    });
 }
 
 // --- [EDITS]
@@ -173,9 +161,7 @@ auto edit_viewport(CRhinoViewport& viewport, const rhino_viewport_edit& edit) ->
 }
 
 extern "C" rhino_status rhino_viewport_edit_apply(CRhinoViewport* viewport, const rhino_viewport_edit* edit) noexcept {
-    return values::boundary([](CRhinoViewport& target, const rhino_viewport_edit& stated) static { return values::require_main_thread().and_then([&] { return edit_viewport(target, stated); }); },
-        borrowed(viewport),
-        borrowed(edit));
+    return values::boundary(values::main_thread_only(edit_viewport), borrowed(viewport), borrowed(edit));
 }
 
 // --- [SETTINGS]
@@ -269,7 +255,7 @@ auto change_settings(Settings& held, CRhinoViewport& viewport, const rhino_viewp
 auto restore_settings(const std::shared_ptr<Settings>& held) noexcept -> std::expected<void, values::Rhino_error> { return held->restore(); }
 
 auto apply_settings(Displays& displays, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::flag_set_of(settings.flags).and_then([&](auto) { return writable_viewport_at(settings.document, settings.viewport); }).and_then([&](CRhinoViewport& viewport) {
+    return values::flag_set_of(settings.flags).and_then([&](auto) { return viewport_in(settings.document, settings.viewport); }).and_then([&](CRhinoViewport& viewport) {
         return displays.settings.add([&] {
             std::shared_ptr<Settings> held{new Settings{}, values::Release_on_main_thread<Settings>{}};
             return change_settings(*held, viewport, settings).transform([&] { return std::move(held); });
@@ -302,9 +288,9 @@ auto match_perspective(std::uint32_t serial, std::span<const rhino_point> world,
 extern "C" rhino_status rhino_perspective_match(uint32_t view, const rhino_point* world, const rhino_screen_point* screen, size_t count, ON_Viewport* viewport) noexcept {
     return values::boundary(
         [=](ON_Viewport& target) {
-            return values::require_main_thread()
-                .and_then([=] { return build_from(std::bind_front<match_perspective>(view), values::elements_of(world, count), values::elements_of(screen, count)); })
-                .transform([&target](const ON_Viewport& matched) { target = matched; });
+            return build_from(std::bind_front<match_perspective>(view), values::elements_of(world, count), values::elements_of(screen, count)).transform([&target](const ON_Viewport& matched) {
+                target = matched;
+            });
         },
         borrowed(viewport));
 }
@@ -312,26 +298,23 @@ extern "C" rhino_status rhino_perspective_match(uint32_t view, const rhino_point
 // --- [APPLICATION]
 
 extern "C" rhino_status rhino_view_content_read(uint32_t view, void* _Nullable* _Nonnull content) noexcept {
-    return values::boundary(borrowed(content),
-        [view] { return values::require_main_thread().and_then([view] { return values::view_of(view); }).transform([](CRhinoView& found) static { return (__bridge void*)found.OSXView(); }); });
+    return values::boundary(borrowed(content), [view] { return values::view_of(view).transform([](CRhinoView& found) static { return (__bridge void*)found.OSXView(); }); });
 }
 
 extern "C" rhino_status rhino_view_aids_exchange(const bool* _Nullable uv_indicators, rhino_view_aids* prior) noexcept {
-    return values::boundary(borrowed(prior), [uv_indicators] {
-        return values::require_main_thread().transform([uv_indicators] {
-            CRhinoAppSettings& settings = RhinoApp().AppSettings();
-            const auto& aids = settings.ModelAidSettings();
-            const rhino_view_aids held{
-                .axes_icon_length = settings.WorldCoordIconAxisSize(), .axes_icon_label_radius = settings.WorldCoordIconLabelSize(), .uv_indicators = aids.ShowUvIndicators(), .reserved = {}
-            };
-            std::ranges::for_each(borrowed(uv_indicators), [&](bool shown) {
-                CRhinoAppModelAidSettings changed{aids};
-                changed.SetShowUvIndicators(shown);
-                settings.SetModelAidSettings(changed);
-            });
-            return held;
+    return values::boundary(borrowed(prior), values::main_thread_only([uv_indicators] {
+        CRhinoAppSettings& settings = RhinoApp().AppSettings();
+        const auto& aids = settings.ModelAidSettings();
+        const rhino_view_aids held{
+            .axes_icon_length = settings.WorldCoordIconAxisSize(), .axes_icon_label_radius = settings.WorldCoordIconLabelSize(), .uv_indicators = aids.ShowUvIndicators(), .reserved = {}
+        };
+        std::ranges::for_each(borrowed(uv_indicators), [&](bool shown) {
+            CRhinoAppModelAidSettings changed{aids};
+            changed.SetShowUvIndicators(shown);
+            settings.SetModelAidSettings(changed);
         });
-    });
+        return held;
+    }));
 }
 
 }

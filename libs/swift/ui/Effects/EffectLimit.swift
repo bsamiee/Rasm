@@ -1,13 +1,14 @@
 internal import EffectsLayout
+internal import Encoding
 public import Imaging
 internal import MemberwiseInit
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct EffectLimit: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct EffectLimit: Equatable, Sendable {
     public var mix: Varying = 1
     public var blend: Blending_mode_code = .blending_mode_code_normal
     public var space: BlendingSpace = .display()
@@ -25,7 +26,7 @@ public struct Limited<Base: Effect>: Effect {
     public var withoutTransparency: Self { Self(base: base.withoutTransparency, limit: limit) }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
-        base.refusals(in: frame) + [effect_placement.parameter(\.mix)?.refusal(of: limit.mix.value)].compactMap(\.self) + (limit.mix.follows?.field.refusals ?? [])
+        base.refusals(in: frame) + effect_placement.refusals(of: limit.mix.value, at: \.mix) + (limit.mix.follows?.field.refusals ?? [])
     }
 }
 
@@ -41,6 +42,8 @@ extension Effect {
         to mask: Following? = nil, least: Double = 0, mix: Double = 1, blend: Blending_mode_code = .blending_mode_code_normal, space: BlendingSpace = .display(), keepsReach: Bool = false
     ) -> Limited<Self> { Limited(base: self, limit: EffectLimit(mix: Varying(mix, follows: mask, least: least), blend: blend, space: space, keepsReach: keepsReach)) }
 }
+
+extension Limited: WrappedEffect { internal var layer: EffectLayer { .limit(limit) } }
 
 extension EffectLimit {
     internal func within(_ outer: Self?) -> Self {
@@ -144,7 +147,7 @@ extension EffectTextures {
             let under = try isAlike ? source : graph.effectTexture(like: destination, label: "Effects.Limited.Source")
             try graph.transferEffect(source, into: under, context: frame.context)
             try EffectDraw(effect_image(encoding: form.displayEncoding, margin: frame.margin), picture: .texture(altered.destination)).encode(
-                EffectTextures(source: under, picture: picture, destination: destination, session: session, limit: limit), in: frame, into: &graph)
+                with { mixed in mixed.source = under }, in: frame, into: &graph)
         }
     }
 }

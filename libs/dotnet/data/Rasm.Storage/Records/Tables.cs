@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -11,17 +12,6 @@ namespace Rasm.Storage.Records;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum SortOrder {
-    Ascending,
-    Descending,
-}
-
-public enum NullOrder {
-    First,
-    Last,
-    ProviderDefault,
-}
-
 public enum WriteMode {
     Insert,
     Update,
@@ -31,7 +21,7 @@ public enum WriteMode {
     BulkCopy,
 }
 
-public sealed record RowSort<T>(ColumnRef<T> Column, SortOrder Order, NullOrder Nulls = NullOrder.Last) where T : class;
+public sealed record RowSort<T>(ColumnRef<T> Column, ListSortDirection Order, Sql.NullsPosition Nulls = Sql.NullsPosition.Last) where T : class;
 
 public sealed record RowCursor<T>(Seq<(ColumnRef<T> Column, Option<FilterValue> Value)> Values) where T : class;
 
@@ -57,11 +47,11 @@ public sealed record FieldUpdate<T>(ColumnRef<T> Column, Option<FilterValue> Val
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RowSort {
-    public static RowSort<T> Asc<T, TValue>(Expression<Func<T, TValue>> member, NullOrder nulls = NullOrder.Last) where T : class
-        => new(ColumnRef.Of(member), SortOrder.Ascending, nulls);
+    public static RowSort<T> Asc<T, TValue>(Expression<Func<T, TValue>> member, Sql.NullsPosition nulls = Sql.NullsPosition.Last) where T : class
+        => new(ColumnRef.Of(member), ListSortDirection.Ascending, nulls);
 
-    public static RowSort<T> Desc<T, TValue>(Expression<Func<T, TValue>> member, NullOrder nulls = NullOrder.Last) where T : class
-        => new(ColumnRef.Of(member), SortOrder.Descending, nulls);
+    public static RowSort<T> Desc<T, TValue>(Expression<Func<T, TValue>> member, Sql.NullsPosition nulls = Sql.NullsPosition.Last) where T : class
+        => new(ColumnRef.Of(member), ListSortDirection.Descending, nulls);
 }
 
 public static class FieldUpdate {

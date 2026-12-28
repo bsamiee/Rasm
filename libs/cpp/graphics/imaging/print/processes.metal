@@ -30,12 +30,9 @@ struct Plate_steps {
 
     auto lead(const uint index) const -> uint {
         const uint shared = plates[index].shared;
-        const auto first = [&] {
-            return fold(Steps<plate_limit_count>(index), index, [&](const uint at, const uint held) {
-                return held == index && plates[at].tones == plate_source_color && plates[at].shared == shared ? at : held;
-            });
-        };
-        return shared > 0U ? first() : index;
+        return fold(Steps<plate_limit_count>(shared > 0U ? index : 0U), index, [&](const uint at, const uint held) {
+            return held == index && plates[at].tones == plate_source_color && plates[at].shared == shared ? at : held;
+        });
     }
 
     template <typename Step>
@@ -54,7 +51,7 @@ struct Separation {
 
     auto film(const uint index, const float tone) const -> float2 {
         const device Print_plate& plate = job.plates[index];
-        return float2(spread_tone(plate.screen, area_tone(plate.press, tone), compensation * plate.press.spread), tone_film(plate.press, tone));
+        return float2(spread_tone(plate.screen, plate.press.area(tone), compensation * plate.press.spread), plate.press.deepened(tone));
     }
 
     template <typename Tones>
@@ -84,7 +81,7 @@ struct Separation {
             const device Print_plate& plate = job.plates[index];
             const float2 laid = film(index, tone(index, tones, cover));
             const Laid_ink ink = laid_ink(plate, solved_ink(inks, index), held.near, laid.x, laid.y);
-            return Laid_inks{ink_over(held.light, ink, ink, dot_contrast(plate.screen, spread)), ink.wet};
+            return Laid_inks{ink_over(held.light, ink, ink, plate.screen.contrast(spread)), ink.wet};
         }).light;
         return safe_div(printed_reflectance(paper, light).color(), white);
     }
@@ -281,7 +278,10 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     const float4 color = unpremultiply(picture.sample(smooth, uv));
     const float alpha = metal::saturate(color.a);
     const float4 solved = separated(color.rgb, films, separation_table_side, position.z);
-    const auto toned = [&](const uint index, const uint lane) { return plate_tone(print_plates(process)[index], solved[lane], alpha, artwork, uv); };
+    const auto toned = [&](const uint index, const uint lane) {
+        const device Print_plate& plate = print_plates(process)[index];
+        return plate.tinted(plate_tone(plate, solved[lane], alpha, artwork, uv));
+    };
     output.write(plate_lanes(process, position.z, 0.0F, toned), position.xy, position.z);
 }
 
@@ -417,8 +417,7 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     const uint group = position.z;
     const uint groups = print_groups(process);
     const float texel = process.texel_size;
-    const float2 center(process.center);
-    const float2 point = printed_place(places, position.xy, Sheet_window{center, float2(texture_extent(output)) * texel}.place(position.xy, texel));
+    const float2 point = printed_place(process, places, position.xy, texture_extent(output));
     const Paper_relief relief = sheet_tooth(process, tooth, point);
     const Dual<2> level = relief.seen * metal::rsqrt(metal::max(relief.whole.variance, FLT_MIN));
 
@@ -445,11 +444,11 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
         const float edge = edges.read(position.xy, group)[index % 4U];
         const float2 mark = inked(press.chatter.amount > 0.0F ? standing(edge) : edge);
         const auto tone = [&] { return separations.sample(bounded_picture, picture_place(process, plate_place(process, index, point)), group)[index % 4U]; };
-        const float deepened = press.depth > 0.0F ? tone_film(press, tone()) : 1.0F;
-        const float film = deepened * metal::max(0.0F, 1.0F + edge_film(press, mark.y) + press.mottle.amount * mottled + press.streaks.amount * streaked);
+        const float deepened = press.depth > 0.0F ? press.deepened(tone()) : 1.0F;
+        const float film = deepened * press.laid(mark.y, texel, press.mottle.amount * mottled + press.streaks.amount * streaked);
         const float2 pool = washed(press.wash, point, texel, branch(own, 4U));
         const float dried = press.dryness > 0.0F ? share_below(press.dryness, M_SQRT1_2_F * (streaked + level.value), texel / press.streaks.width) : 0.0F;
-        const float reached = mark.x * (1.0F - share_below(press.starvation, level)) * (1.0F - dried);
+        const float reached = mark.x * (1.0F - share_below(press.starved(metal::saturate(picture_place(process, point))), level)) * (1.0F - dried);
         const float thrown = scattered(press.splatter, point, texel, branch(own, 5U)).covered;
         const auto again = [&](const metal::texture2d_array<float, metal::access::read> other) { return inked(other.read(position.xy, group)[index % 4U]).x; };
         const float ghost = press.ghost > 0.0F ? again(ghosts) : 0.0F;

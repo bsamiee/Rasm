@@ -35,6 +35,8 @@ typedef struct SUBJECT(pattern) material_ring {
     float unit PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of a voussoir with its joint halfway through the ring, where no count is given, 0 for one height of a unit") USUAL(0.05F, 0.3F);
     uint32_t voussoirs PARAMETER(parameter_unit_one, 0, 4095, "Voussoirs in the ring, 0 for the odd count nearest to that width, so that a key stands at the crown");
     uint32_t kind WORD("Name of the kind its voussoirs are");
+    uint32_t key WORD("Name of the kind its key is, where an odd count leaves one, that of the others where none is stated");
+    uint32_t springers WORD("Name of the kind its first and last voussoir are, that of the others where none is stated");
     uint32_t joint ENTRY("bond.joints", "Joint between its voussoirs, that of the wall where none is stated");
 } material_ring;
 
@@ -53,7 +55,9 @@ typedef struct SUBJECT(pattern) material_zone {
         parameter_unit_one, 0.0F, 1.0F, "Radius of the arcs at its feet over the span, where no curve is stated. Arcs struck from plumb below the far feet run on from them to the crown. 0 for none")
         USUAL(0.15F, 0.6F);
     float far_center PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Distance of those far centers below the springing line over the span, more for a flatter arch") USUAL(0.3F, 1.6F);
-    uint32_t reserved;
+    float aim PARAMETER(
+        parameter_unit_one, 0.0F, 100.0F, "Depth below its springing line all its beds aim at, over the span, as in a flat arch: 0.866 for skewbacks of 60 degrees. 0 for beds square to the soffit")
+        USUAL(0.0F, 3.0F);
 #ifdef __METAL_VERSION__
     auto struck() const -> bool { return curve.count == 0U && haunch > 0.0F; }
 
@@ -81,6 +85,8 @@ typedef struct SUBJECT(pattern) material_zone {
     auto along_side(const uint side, const float share) const -> struct Curve_station;
 
     auto station(const float along) const -> struct Curve_station;
+
+    MEANING("The same place with the way its bed rises, as long as one step out from the curve") auto bedded(const struct Curve_station at) const -> struct Curve_station;
 
     auto homed(const float2 near, const float2 period, const float2 pitch) const -> material_zone;
 
@@ -114,16 +120,16 @@ struct Unit_wedge {
     uint count;
 
     MEANING("Piece between two places on a curve, from one height over it to another at each") static auto between(
-        const Curve_station from, const Curve_station to, const float2 inner, const float2 outer, const metal::float2x2 stated) -> Unit_wedge {
+        const Curve_station from, const Curve_station to, const float2 inner, const float2 outer, const float turned, const metal::float2x2 stated) -> Unit_wedge {
         const auto raised = [&](const Curve_station at, const float height) { return stated * (at.place + at.outward * height); };
         const float2 low[2] = {raised(from, inner.x), raised(to, inner.y)};
         const float2 high[2] = {raised(from, outer.x), raised(to, outer.y)};
-        const float bulge = metal::tan(0.25F * metal::precise::atan2(wedge(from.outward, to.outward), metal::dot(from.outward, to.outward)));
+        const float bulge = metal::tan(0.25F * turned);
         const float2 radial = safe_normalize(stated * (from.outward + to.outward));
         const float2 chords(metal::distance(low[0], low[1]), metal::distance(high[0], high[1]));
         const float2 foot = 0.5F * (low[0] + low[1] - radial * (metal::max(bulge, 0.0F) * chords.x));
         const float2 head = 0.5F * (high[0] + high[1] + radial * (metal::max(-bulge, 0.0F) * chords.y));
-        const float2 extent = 0.5F * float2(metal::dot(head - foot, radial), metal::max(chords.x, chords.y));
+        const float2 extent = 0.5F * float2(metal::dot(head - foot, radial), metal::max(metal::abs(wedge(radial, low[1] - low[0])), metal::abs(wedge(radial, high[1] - high[0]))));
         const bool upright = extent.x >= extent.y;
         const bool pointed = chords.x <= 0.0F;
         return {
@@ -156,9 +162,16 @@ struct Zone_rings {
 
     auto voussoirs(const uint index, const float turned) const -> uint {
         const material_ring own = zone.rings.first[index];
-        const float middle = length - 0.5F * turned * (built(index, 0.5F * length) + built(index + 1U, 0.5F * length));
+        const float halfway = 0.5F * (built(index, 0.5F * length) + built(index + 1U, 0.5F * length));
+        const float middle = zone.aim > 0.0F ? length * (1.0F + halfway / (zone.aim * zone.span)) : length - turned * halfway;
         const float width = own.unit > 0.0F ? own.unit : pitch.y;
         return own.voussoirs > 0U ? own.voussoirs : 2U * Steps<2047U>(metal::rint(0.5F * (middle / width - 1.0F))).count + 1U;
+    }
+
+    MEANING("Name of the kind a voussoir is. A ring that closes has no key and no springers") auto kind(const uint ring, const uint voussoir, const uint count) const -> uint {
+        const material_ring own = zone.rings.first[ring];
+        const uint apart = zone.closed != 0U ? 0U : 2U * voussoir + 1U == count ? own.key : voussoir == 0U || voussoir + 1U == count ? own.springers : 0U;
+        return apart != 0U ? apart : own.kind;
     }
 
     static auto address(const uint index, const uint ring, const uint voussoir, const uint count) -> int3 {
@@ -168,7 +181,10 @@ struct Zone_rings {
     [[gnu::always_inline]] auto voussoir(const uint ring, const uint index, const uint count, const metal::float2x2 stated) const -> Unit_wedge {
         const float2 along = length * float2(float(index), float(index + 1U)) / float(count);
         const auto heights = [&](const uint rings) { return float2(built(rings, along.x), built(rings, along.y)); };
-        return Unit_wedge::between(zone.station(along.x), zone.station(along.y), heights(ring), heights(ring + 1U), stated);
+        const Curve_station from = zone.station(along.x);
+        const Curve_station to = zone.station(along.y);
+        const float turned = metal::precise::atan2(wedge(from.outward, to.outward), metal::dot(from.outward, to.outward));
+        return Unit_wedge::between(zone.bedded(from), zone.bedded(to), heights(ring), heights(ring + 1U), turned, stated);
     }
 };
 
@@ -266,6 +282,11 @@ inline auto material_zone::station(const float along) const -> Curve_station {
     return along_side(found.side, safe_div(found.left, found.run));
 }
 
+inline auto material_zone::bedded(const Curve_station at) const -> Curve_station {
+    const float2 ray = at.place - float2(place) + rotation(turn) * float2(0.0F, aim * span);
+    return {at.place, aim > 0.0F ? ray / metal::dot(ray, at.outward) : at.outward};
+}
+
 MEANING("The zone in the copy nearest to a place, where the tile holds it whole") inline auto material_zone::homed(const float2 near, const float2 period, const float2 pitch) const -> material_zone {
     const auto wider = [&](const uint index, const float4 held) {
         const float2 at = along_side(index / 2U, 0.5F * float(index % 2U)).place;
@@ -284,12 +305,21 @@ MEANING("The zone in the copy nearest to a place, where the tile holds it whole"
 }
 
 inline auto material_zone::cut(const Surface_location wall, const float2 pitch) const -> Zone_cut {
-    const Curve_place at = placed(wall);
-    const Zone_rings laid{*this, pitch, at.length};
     const Surface_location local = framed(wall);
     const Dual<2> above = plane_axis(local, float2(0.0F, 1.0F));
-    const Dual<2> under = closed != 0U || above.value >= 0.0F ? at.outward : abs(plane_axis(local, float2(1.0F, 0.0F))) - 0.5F * span;
-    const Dual<2> past = closed != 0U ? Dual<2>(-INFINITY) : max(-at.along, at.along - at.length);
+    const Dual<2> across = plane_axis(local, float2(1.0F, 0.0F));
+    const float depth = aim * span;
+    const auto aimed = [&] {
+        const Dual<2> foot = across * depth / max(above + depth, 0.5F * depth);
+        const float2 way = rotation(turn) * float2(1.0F, 0.0F);
+        const Dual_vector<3, 2> springing{{{foot * way.x + place[0], foot * way.y + place[1], Dual<2>()}}};
+        return with<&Curve_place::along>(placed(wall), placed(Surface_location::of(springing, wall.outward)).along);
+    };
+    const Curve_place at = aim > 0.0F ? aimed() : placed(wall);
+    const Zone_rings laid{*this, pitch, at.length};
+    const Dual<2> under = closed != 0U || above.value >= 0.0F ? at.outward : abs(across) - 0.5F * span;
+    const float2 lean = safe_normalize(float2(depth, 0.5F * span));
+    const Dual<2> past = closed != 0U ? Dual<2>(-INFINITY) : aim > 0.0F ? abs(across) * lean.x - (above + depth) * lean.y : max(-at.along, at.along - at.length);
     const Dual<2> band = max(max(at.outward - laid.built(rings.count, at.along), -at.outward), past);
     return {at, laid, band, jamb <= 0.0F || sides() == 0U ? Dual<2>(INFINITY) : closed != 0U ? under : max(under, -above - jamb)};
 }

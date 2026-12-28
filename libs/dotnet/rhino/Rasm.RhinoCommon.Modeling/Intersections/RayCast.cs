@@ -45,7 +45,7 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
             (from reflections in IO.lift(Fault.Unless(Reflections is >= 1 and <= MaximumReflections, RhinoReason.OutOfRange, Reflections))
              from rays in IO.lift(() => Validated)
              from lowered in targets.Map(static (target, index) => (Target: target, Index: index)).MapM(row => row.Target switch {
-                 Extrusion => BrepConversion.Scoped(row.Target).Map(static GeometryBase (brep) => brep),
+                 Extrusion or SubD => BrepConversion.Scoped(row.Target).Map(static GeometryBase (brep) => brep),
                  Mesh or Brep or Surface => IO.pure(row.Target),
                  _ => IO.fail<GeometryBase>(Fault.Of(RhinoReason.Mismatched, row.Target.ObjectType, row.Index)),
              })

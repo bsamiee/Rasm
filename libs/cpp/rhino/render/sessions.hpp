@@ -19,6 +19,7 @@
 
 #include "data/outcomes/requirements.hpp"
 #include "realtime.h"
+#include "rhino/boundary.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
@@ -52,23 +53,12 @@ inline constexpr bool matching_flags = std::cmp_equal(flag_mask<Encoded>, flag_m
 
 // --- [SESSIONS]
 
+auto control_session(const rhino_uuid& id, rhino_render_session_command command) -> std::expected<void, values::Rhino_error>;
+
 struct Dispose_session {
-    static auto operator()(const ON_UUID& session) noexcept -> void { rhino_render_session_control(std::bit_cast<rhino_uuid>(session), rhino_render_session_command_dispose); }
-};
-
-class Display_updates {
-public:
-    static constexpr std::uint32_t pool_count{1U};
-
-    explicit Display_updates(std::uint32_t first_pool)
-        : updates_{first_pool} {}
-
-    auto begin(std::int32_t expected_changes, bool wait_cursor) -> std::expected<rhino_handle, values::Rhino_error>;
-
-    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return data::outcomes::all(updates_.take(handle)); }
-
-private:
-    values::Slot_map<std::unique_ptr<CRhRdkDisplayUpdate>> updates_;
+    static auto operator()(const ON_UUID& session) noexcept -> void {
+        values::contain([&session] { return control_session(std::bit_cast<rhino_uuid>(session), rhino_render_session_command_dispose); });
+    }
 };
 
 // --- [REALTIME_MODES]
@@ -112,9 +102,9 @@ private:
 
 inline auto require_rdk(values::Rhino_error unavailable) noexcept -> std::expected<void, values::Rhino_error> { return data::outcomes::require(RhRdkIsAvailable(), unavailable); }
 
-inline auto Display_updates::begin(std::int32_t expected_changes, bool wait_cursor) -> std::expected<rhino_handle, values::Rhino_error> {
-    return data::outcomes::require(expected_changes >= -1, values::Rhino_error::out_of_range).and_then([] { return require_rdk(values::Rhino_error::declined); }).and_then([&] {
-        return updates_.add([&] { return std::make_unique<CRhRdkDisplayUpdate>(expected_changes, wait_cursor); });
+inline auto hold_content_changes(std::int32_t expected_changes, bool wait_cursor) -> std::expected<values::Lease, values::Rhino_error> {
+    return data::outcomes::require(expected_changes >= -1, values::Rhino_error::out_of_range).and_then([] { return require_rdk(values::Rhino_error::declined); }).transform([&] {
+        return values::Lease{.held = std::make_shared<const CRhRdkDisplayUpdate>(expected_changes, wait_cursor)};
     });
 }
 

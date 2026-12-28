@@ -176,7 +176,7 @@ public closed record GivenOutline {
                 word => names.Find(name => string.Compare(name, word, CultureInfo.InvariantCulture, CompareOptions.IgnoreCase | CompareOptions.IgnoreSymbols) is 0));
             Vector3 spread = Around(pieces.Map(static piece => piece.Outline)).Map(static box => new Vector3((float)box.Size.X, (float)box.Size.Y, 0f)).IfNone(Vector3.Zero);
             return new Drawing(pieces.Map(piece => new DrawnUnit(piece.Outline) { Lot = piece.Words.Head.Map(Entry), Kind = piece.Words.Last.Map(Entry) }).Strict()) {
-                Rule = vector_fill_rule.evenodd, Stock = new Region_stock { spread = spread, seed = seed }, Unmatched = toSeq(known).Filter(static word => word.Value.IsNone).Map(static word => word.Key).Strict(),
+                Rule = vector_fill_rule.even_odd, Stock = new Region_stock { spread = spread, seed = seed }, Unmatched = toSeq(known).Filter(static word => word.Value.IsNone).Map(static word => word.Key).Strict(),
             };
 
             LayoutEntry Entry(string word) => LayoutEntry.Of(known[word].IfNone(word));

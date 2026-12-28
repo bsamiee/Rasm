@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.Versioning;
 using Eto.Drawing;
 using Eto.Forms;
@@ -5,37 +6,38 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
+using SkiaSharp;
 
 namespace Rasm.Skia.Eto;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class EtoTextInput : IDisposable {
+[Description("Text typed into a field drawn on a Drawable, with what an input method composes and the place of its window. Someone else's Drawable gets its own input back when this is disposed")]
+public sealed class EtoTextInput : IDisposable {
     private readonly Drawable _surface;
     private readonly Func<Option<TextSession>> _current;
-    private readonly Func<InputEvent, bool> _typed;
-    private readonly Func<Key, InputEvent, bool> _send;
-    private readonly Func<TextSession, RectangleF?> _bounds;
+    private readonly Func<InputEvent, bool> _send;
+    private readonly Func<Key, SKRect, Option<RectangleF>> _placed;
 
     private Option<(Key Pane, Key Field)> _editor;
     private Option<TextSession> _ending;
     private bool _marked;
     private bool _suppressing;
 
-    internal EtoTextInput(
-        Drawable surface, Func<Option<TextSession>> current, Func<InputEvent, bool> typed, Func<Key, InputEvent, bool> send,
-        Func<TextSession, RectangleF?> bounds) {
-        (_surface, _current, _typed, _send, _bounds) = (surface, current, typed, send, bounds);
-        surface.TextInput += Inserted;
+    [Description("Reads the field that has the keyboard, sends what is typed with its pane where a field has it, and puts an area of a pane on the Drawable")]
+    public EtoTextInput(Drawable surface, Func<Option<TextSession>> current, Func<InputEvent, bool> send, Func<Key, SKRect, Option<RectangleF>> placed) {
+        (_surface, _current, _send, _placed) = (surface, current, send, placed);
         surface.TextComposition += Composed;
         surface.TextInsertionBoundsRequested += Bounded;
     }
 
-    internal Unit Followed(Option<TextSession> next) {
+    [Description("Call it each time the panes show something new")]
+    public Unit Follow() {
+        Option<TextSession> next = _current();
         Option<(Key Pane, Key Field)> editor = next.Map(static session => (session.Pane, session.Field));
         bool retired = editor != _editor || next.ForAll(static session => !session.IsComposing || session.ReadOnly || session.Rules.Secret);
         _editor = editor;
-        if (retired) Cancelled();
+        if (retired) Cancel();
         if (EtoAppearance.Wpf(_surface)) EnableInputMethod(next.Exists(static session => !session.Rules.Secret && !session.ReadOnly));
         return unit;
     }
@@ -48,7 +50,8 @@ internal sealed class EtoTextInput : IDisposable {
         }
     }
 
-    internal void Cancelled() {
+    [Description("Ends what an input method composes, with nothing sent")]
+    public void Cancel() {
         bool marked = _marked;
         (_marked, _ending) = (false, None);
         if (!marked) return;
@@ -60,18 +63,17 @@ internal sealed class EtoTextInput : IDisposable {
         }
     }
 
-    private void Inserted(object? sender, TextInputEventArgs args) {
-        if (_suppressing) {
-            args.Cancel = true;
-            return;
-        }
-
+    [Description("Hands on the text of a TextInput event, and answers whether the panes took it")]
+    public bool Insert(string text) {
+        if (_suppressing) return true;
         (_marked, _ending) = (false, None);
-        InputEvent.Inserted input = new(args.Text) { Modifiers = Keyboard.Modifiers.KeyModifiers };
-        args.Cancel = _current().Match(
-            Some: session => !session.ReadOnly && _send(session.Pane, session.Stamp(input with { Unmark = session.IsComposing })),
-            None: () => _typed(input));
+        InputEvent.Inserted input = new(text) { Modifiers = Keyboard.Modifiers.KeyModifiers };
+        return _current().Match(
+            Some: session => !session.ReadOnly && Sent(session, session.Stamp(input with { Unmark = session.IsComposing })),
+            None: () => _send(input));
     }
+
+    private bool Sent(TextSession session, InputEvent input) => _send(input with { Pane = session.Pane });
 
     private void Composed(object? sender, TextCompositionEventArgs args) {
         if (_suppressing) {
@@ -82,7 +84,7 @@ internal sealed class EtoTextInput : IDisposable {
         Option<TextSession> editable = _current().Filter(static session => !session.ReadOnly && !session.Rules.Secret);
         if (args.IsActive) {
             (_marked, _ending) = (editable.IsSome, None);
-            args.Handled = editable.Exists(session => _send(session.Pane, session.Stamp(new InputEvent.Composed(args.Text, args.Text.Length))));
+            args.Handled = editable.Exists(session => Sent(session, session.Stamp(new InputEvent.Composed(args.Text, args.Text.Length))));
         } else {
             _marked = false;
             _ending = editable.Filter(static session => session.IsComposing);
@@ -96,17 +98,19 @@ internal sealed class EtoTextInput : IDisposable {
         _ending = None;
         _current().Filter(session => session.Pane == ended.Pane && session.Field == ended.Field
             && session.Revision == ended.Revision && session.IsComposing)
-            .Iter(session => ignore(_send(session.Pane, new InputEvent.Perform(InputAction.Cancel))));
+            .Iter(session => ignore(Sent(session, new InputEvent.Perform(InputAction.Cancel))));
     }
 
     private void Bounded(object? sender, TextInsertionBoundsEventArgs args)
-        => args.Bounds = _current().Match(Some: _bounds, None: static () => null);
+        => args.Bounds = (from session in _current()
+                          let range = session.Selection.Marked.IfNone(session.Selection.Range)
+                          from area in _placed(session.Pane, session.FirstLine(range.Start, range.End))
+                          select area).ToNullable();
 
     public void Dispose() {
-        _surface.TextInput -= Inserted;
         _surface.TextComposition -= Composed;
         _surface.TextInsertionBoundsRequested -= Bounded;
-        Cancelled();
+        Cancel();
         _editor = None;
         if (EtoAppearance.Wpf(_surface)) EnableInputMethod(enabled: true);
     }

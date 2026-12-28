@@ -83,9 +83,10 @@ auto instanced(const std::shared_ptr<const Program>& program, std::optional<cons
     const auto& library = *program->library;
     const auto& surfaces = program->surfaces;
     const auto read = [&](Built built) {
-        return each(std::views::concat(built.nodes, built.fields), std::bind_front(shows, std::cref(library))).transform([&] -> std::shared_ptr<const Program> {
-            return std::make_shared<const Program>(library, std::move(built), program->backing);
-        });
+        const auto stated = [&] { return given.empty() ? std::expected<std::vector<float>, Failure>{program->spans} : spans_of(library, built.nodes); };
+        return each(std::views::concat(built.nodes, built.fields), std::bind_front(shows, std::cref(library)))
+            .and_then(stated)
+            .transform([&](std::vector<float> spans) -> std::shared_ptr<const Program> { return std::make_shared<const Program>(library, std::move(built), std::move(spans), program->backing); });
     };
     const auto made = [&] {
         return composed(*library.catalog, surfaces, given)
@@ -185,7 +186,7 @@ auto validate_domain(const Library& library, const material_domain& domain, cons
 Bake::Bake(std::shared_ptr<const Program> stated, const Domain& over, Environment around, double bytes, scheduling_pace paced, bool crosses)
     : domain{over},
       environment{std::move(around)},
-      recorder{.domain = domain, .queue = stated->library->queue, .storing = {.memory = stated->library->queue->memory()}},
+      recorder{domain, stated->library->queue},
       pace_{paced},
       budget_{bytes},
       supplied_{given_maps(domain, environment)},
@@ -621,7 +622,7 @@ auto Bake::adopt(std::shared_ptr<const Program> stated, Host_object owner, const
     });
     auto measured = std::exchange(surveys.held, {});
     surveys.forming.clear();
-    recorder.queue = stated->library->queue;
+    recorder.follow(stated->library->queue);
     stages.open(std::move(stated));
     surveys.plan(*stages.program, stages.evaluations, stages.formings());
     const bool closes_alike = same && seams.stays(*prior, unchanged);

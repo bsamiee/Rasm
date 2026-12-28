@@ -259,6 +259,6 @@ template <typename Target, typename Source, uint... Slice>
 INSTANTIATE("imaging_present_convert", kernel, imaging_present_convert, metal::texture2d<float, metal::access::write>, metal::texture2d<float, metal::access::read>);
 INSTANTIATE("imaging_present_convert_array", kernel, imaging_present_convert, metal::texture2d_array<float, metal::access::write>, metal::texture2d_array<float, metal::access::read>, 2U);
 
-[[stitchable]] auto imaging_present_step(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    return converted(color, parameters_of<Present_color>(step), position);
+[[stitchable]] auto imaging_present_step(const float4 color, const uint2 position, const uint4 part, const device uchar* const step) -> float4 {
+    return converted(color, parameters_of<Present_color>(step), position + part.xy);
 }

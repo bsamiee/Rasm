@@ -47,25 +47,19 @@ typedef struct field_chain_header {
     field_chain_form form MEANING("What a kernel built for this chain alone has to hold");
 } field_chain_header;
 
-typedef enum __attribute__((flag_enum)) field_step_flags : uint8_t {
-    field_step_flags_none = 0U,
-    field_step_flags_linked MEANING("The first two fields it reads vary with one source, so what a pixel hides of them is shared") = 1U << 0U,
-    field_step_flags_piece MEANING("Read once, in the middle of the piece and over its size, for a control that lays a pattern out") = 1U << 1U,
-    field_step_flags_whole MEANING("Read once, in the middle of all it is laid on and over its size") = 1U << 2U
-} field_step_flags;
-
 typedef struct field_step {
     uint32_t stride MEANING("Bytes from this step to the next");
-    uint16_t type MEANING("Place of its record in the list of types the evaluator is given");
+    uint8_t type MEANING("Place of its record in the list of types the evaluator is given");
+    uint8_t reach MEANING("Its field_reach: at a texel, or once in the middle of the piece or of the whole and over its size, for a control that lays a pattern out");
     uint8_t place MEANING("Live place its result takes, field_places where no later step reads it");
-    field_step_flags flags;
+    uint8_t linked MEANING("1 where the first two fields it reads vary with one source, so what a pixel hides of them is shared");
     uint16_t own MEANING("Controls of its own record that follow results held in live places");
     uint16_t followers MEANING("Controls of the caller's record that follow its result");
     uint32_t result MEANING("Place of its result among those the caller reads, counted from 1, 0 where controls alone read it");
 } field_step;
 
 static_assert(sizeof(field_chain_header) == 16U && alignof(field_chain_header) == 4U);
-static_assert(sizeof(field_step) == 16U && alignof(field_step) == 4U && __builtin_offsetof(field_step, flags) == 7U && __builtin_offsetof(field_step, own) == 8U);
+static_assert(sizeof(field_step) == 16U && alignof(field_step) == 4U && __builtin_offsetof(field_step, linked) == 7U && __builtin_offsetof(field_step, own) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -104,7 +98,8 @@ typedef enum __attribute__((enum_extensibility(closed))) field_basis : uint32_t 
 typedef struct field_placement {
     field_basis basis;
     packed_float3 origin PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place the field is laid at, in the lengths of its basis") SUBJECT(pattern);
-    packed_float3 turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading in the plane, tilt out of it, then spin about its own axis") USUAL(-3.1415927F, 3.1415927F) SUBJECT(pattern);
+    packed_float3 turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading in the plane, tilt out of it, then spin about its own axis") USUAL(-3.1415927F, 3.1415927F)
+        SUBJECT(pattern) PER_PIECE;
 #ifdef __METAL_VERSION__
     auto operator()(Field_site at) const -> Field_site;
 #endif

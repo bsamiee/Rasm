@@ -25,6 +25,6 @@ MATERIAL_STAGE(material_pool);
 MATERIAL_STAGE(material_profile);
 MATERIAL_SPACINGS(material_profile);
 MATERIAL_STAGE(material_protective_paint, &material_protective_paint::leaks);
-MATERIAL_STAGE(material_seam);
-MATERIAL_SPACINGS(material_seam);
+MATERIAL_STAGE(material_raised_seam);
+MATERIAL_SPACINGS(material_raised_seam);
 MATERIAL_STAGE(material_tarnish);

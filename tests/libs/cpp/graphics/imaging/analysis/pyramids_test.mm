@@ -30,7 +30,7 @@ using test::metal::Supplied;
 auto reduced(const Operation_stage& stage, const Imaging_pyramid& settings, id<MTLTexture> source, std::uint32_t levels) -> std::vector<std::vector<std::array<float, 4>>> {
     const auto [width, height] = stage.size;
     const auto targets = std::views::indices(levels + 1U) | std::views::transform([&](std::uint32_t level) {
-        return Supplied{.role = imaging_pyramid_role_level + level, .object = stage.plane({.width = pyramid_level_side(width, level), .height = pyramid_level_side(height, level)})};
+        return Supplied{.role = imaging_pyramid_role_level + level, .object = stage.plane({.width = std::max(width >> level, 1U), .height = std::max(height >> level, 1U)})};
     }) | std::ranges::to<std::vector>();
     const Supplied picture{.role = imaging_pyramid_role_picture, .object = source};
     stage.run(imaging_pyramid_plan, settings, targets, std::span{&picture, 1UZ});

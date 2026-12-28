@@ -299,7 +299,7 @@ auto deliver(const Depth_snapshot& snapshot, const CRhinoDib& color, const rhino
     data.bottom_up = snapshot.depths.Array();
     const auto publish = [&](const rhino_pixels* _Nullable picture) {
         data.color = picture;
-        return build_from<values::Rhino_error>([&] { values::deliver(receiver, std::views::single(data)); });
+        return values::answer(receiver, data);
     };
     const auto transfer = [&](const rhino_pixels& picture) {
         return require(picture.region.width == data.pass.frame_width && picture.region.height == data.pass.frame_height, values::Rhino_error::mismatched).and_then([&] {
@@ -351,21 +351,20 @@ auto read_captured(const CRhinoViewport& source, const rhino_depth_view& request
 }
 
 extern "C" rhino_status rhino_depth_read(const rhino_depth_source* source, const rhino_depth_view* view, rhino_rows snapshots) noexcept {
-    return values::boundary(
-        [](const rhino_depth_source& from, const rhino_depth_view& request, const rhino_rows& receiver) static {
-            const bool sized = request.width != 0 || request.height != 0;
-            const auto drawing = [&](CRhinoDisplayPipeline& pipeline) {
-                return require(!sized, values::Rhino_error::invalid).and_then([&] { return read_drawn(pipeline, request, active_viewport_of(pipeline), false, receiver); });
-            };
-            const auto shown = [&] {
-                return resolve_viewport(from.document, from.viewport).and_then([&](const CRhinoViewport& found) {
-                    return sized ? read_captured(found, request, receiver)
-                                 : frame_pipeline(found).and_then([&](CRhinoDisplayPipeline& pipeline) { return read_drawn(pipeline, request, found, true, receiver); });
-                });
-            };
-            const auto lent = borrowed(from.pipeline);
-            return values::require_main_thread().and_then([&] { return lent ? drawing(*lent) : shown(); });
-        },
+    return values::boundary(values::main_thread_only([](const rhino_depth_source& from, const rhino_depth_view& request, const rhino_rows& receiver) static {
+        const bool sized = request.width != 0 || request.height != 0;
+        const auto drawing = [&](CRhinoDisplayPipeline& pipeline) {
+            return require(!sized, values::Rhino_error::invalid).and_then([&] { return read_drawn(pipeline, request, active_viewport_of(pipeline), false, receiver); });
+        };
+        const auto shown = [&] {
+            return viewport_in(from.document, from.viewport).and_then([&](const CRhinoViewport& found) {
+                return sized ? read_captured(found, request, receiver)
+                             : frame_pipeline(found).and_then([&](CRhinoDisplayPipeline& pipeline) { return read_drawn(pipeline, request, found, true, receiver); });
+            });
+        };
+        const auto lent = borrowed(from.pipeline);
+        return lent ? drawing(*lent) : shown();
+    }),
         borrowed(source),
         borrowed(view),
         values::receiver_of(snapshots));
@@ -443,14 +442,11 @@ auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -
 auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool { return seen(pipeline, std::views::single(place)).front(); }
 
 extern "C" rhino_status rhino_visible_points_read(CRhinoDisplayPipeline* pipeline, const rhino_point* points, bool* visible, size_t count) noexcept {
-    return values::boundary(
-        [=](CRhinoDisplayPipeline& target) {
-            return values::require_main_thread().and_then([&] {
-                return build_from([&](const std::vector<ON_3dPoint>& places, std::span<bool> shown) { std::ranges::copy(seen(target, places), shown.begin()); },
-                    values::elements_of(points, count).and_then([](std::span<const rhino_point> given) static { return traverse(given, values::point_of); }),
-                    values::elements_of(visible, count));
-            });
-        },
+    return values::boundary(values::main_thread_only([=](CRhinoDisplayPipeline& target) {
+        return build_from([&](const std::vector<ON_3dPoint>& places, std::span<bool> shown) { std::ranges::copy(seen(target, places), shown.begin()); },
+            values::elements_of(points, count).and_then([](std::span<const rhino_point> given) static { return traverse(given, values::point_of); }),
+            values::elements_of(visible, count));
+    }),
         borrowed(pipeline));
 }
 

@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
 public import Rendering
@@ -7,8 +8,8 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct VoiceActivity: Equatable, Sendable {
-    public enum State: Equatable, Sendable {
+@DefaultedCodable public struct VoiceActivity: Equatable, Sendable {
+    public enum State: String, Codable, Equatable, Sendable {
         case listening
         case thinking
         case speaking
@@ -40,8 +41,8 @@ public struct VoiceActivity: Equatable, Sendable {
     }
 }
 
-@MemberwiseInit(.public) public struct VoiceOrb: SurfaceEffect, ComputeEffect {
-    @MemberwiseInit(.public) public struct Fluid: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct VoiceOrb: SurfaceEffect, ComputeEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Fluid: Equatable, Sendable {
         public var ribbon: EffectColor = .light(SIMD4(0.75, 0.90, 1, 1))
         public var opacity: ClosedRange<Float> = 0.68...0.96
         public var frequency: Float = 2
@@ -78,7 +79,7 @@ public struct VoiceActivity: Equatable, Sendable {
     }
 }
 
-private struct OrbFluid: DrawnEffect {
+private struct OrbFluid: DrawnEffect, UnkeptEffect {
     let orb: VoiceOrb
 
     func draw(in frame: EffectFrame) -> EffectDraw {

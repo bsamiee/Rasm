@@ -48,7 +48,7 @@ namespace {
 // --- [DESIGN]
 
 struct Picture {
-    print_role role;
+    imaging_print_role role;
     const char* file;
     std::uint32_t columns;
     std::uint32_t rows;
@@ -89,8 +89,8 @@ struct Window {
 };
 
 struct Handed {
-    print_role made;
-    print_role read;
+    imaging_print_role made;
+    imaging_print_role read;
 };
 
 struct Neighbor {
@@ -167,7 +167,8 @@ auto proof_of(std::size_t at) -> Print_proof {
 }
 
 auto tables_of(std::size_t at, const std::filesystem::path& folder) -> std::expected<Images, std::string> {
-    const auto wanted = bits(std::array{print_role_inks, print_role_separations, print_role_thresholds}) | (((std::uint64_t{1U} << (2U * screen_tile_fields)) - 1U) << print_role_rows);
+    const auto wanted =
+        bits(std::array{imaging_print_role_inks, imaging_print_role_separations, imaging_print_role_thresholds}) | (((std::uint64_t{1U} << (2U * screen_tile_fields)) - 1U) << imaging_print_role_rows);
     Images pictures{};
     const auto load = [&](const Picture& picture) -> std::expected<void, std::string> {
         const auto& image = pictures.make(picture.role, {.scalar = Image_scalar::float16, .width = picture.columns, .height = picture.rows});
@@ -187,8 +188,8 @@ auto formed(std::span<const Images> given, std::size_t at, const Window& window,
     const auto& sheet = sheets[at];
     const Window behind{.center = {-window.center.x, window.center.y}, .texel = window.texel, .columns = window.columns, .rows = window.rows};
     const std::array neighbors{
-        Neighbor{.sheet = sheet.beneath, .window = window, .planes = {{print_role_reflectance, print_role_beneath}, {print_role_surface, print_role_beneath_relief}}},
-        Neighbor{.sheet = sheet.back, .window = behind, .planes = {{print_role_passed, print_role_back}}}
+        Neighbor{.sheet = sheet.beneath, .window = window, .planes = {{imaging_print_role_reflectance, imaging_print_role_beneath}, {imaging_print_role_surface, imaging_print_role_beneath_relief}}},
+        Neighbor{.sheet = sheet.back, .window = behind, .planes = {{imaging_print_role_passed, imaging_print_role_back}}}
     };
     std::deque<Images> lent{};
     Images images{.supplied = given[at].supplied};
@@ -229,7 +230,7 @@ struct surface {
     std::vector<Images> given;
 };
 
-extern "C" auto surface_open(const char* folder, surface** opened, char* reason, std::size_t capacity) -> std::uint32_t {
+extern "C" auto surface_open(const char* folder, surface** opened, char* reason, std::size_t capacity) noexcept -> std::uint32_t {
     return answered({reason, capacity}, [&] {
         return traverse(std::views::indices(std::size(sheets)), [&](std::size_t at) { return tables_of(at, folder); }).transform([&](std::vector<Images> given) {
             *opened = std::make_unique<surface>(std::move(given)).release();
@@ -237,8 +238,9 @@ extern "C" auto surface_open(const char* folder, surface** opened, char* reason,
     });
 }
 
-extern "C" auto surface_form(const surface* held, const surface_window* window, const std::uint32_t* lanes, std::uint32_t count, float* values, char* reason, std::size_t capacity) -> std::uint32_t {
-    constexpr std::array<std::uint32_t, 4> planes{print_role_reflectance, print_role_surface, print_role_specular, print_role_transmission};
+extern "C" auto surface_form(const surface* held, const surface_window* window, const std::uint32_t* lanes, std::uint32_t count, float* values, char* reason, std::size_t capacity) noexcept
+    -> std::uint32_t {
+    constexpr std::array<std::uint32_t, 4> planes{imaging_print_role_reflectance, imaging_print_role_surface, imaging_print_role_specular, imaging_print_role_transmission};
     return answered({reason, capacity}, [&] {
         const auto top = std::size(sheets) - 1U;
         const auto& proof = *sheets[top].proof;
@@ -264,4 +266,4 @@ extern "C" auto surface_form(const surface* held, const surface_window* window, 
     });
 }
 
-extern "C" auto surface_close(surface* held) -> void { std::unique_ptr<surface>{held}.reset(); }
+extern "C" auto surface_close(surface* held) noexcept -> void { std::unique_ptr<surface>{held}.reset(); }

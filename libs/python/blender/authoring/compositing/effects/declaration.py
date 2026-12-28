@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from enum import auto, Enum, StrEnum
 import inspect
 from types import MappingProxyType
-from typing import Final, final, override, TYPE_CHECKING, TypeGuard
+from typing import Final, final, override, Self, TYPE_CHECKING, TypeGuard
 
 import bpy
 from expression import Error, Ok, Option
@@ -54,6 +54,8 @@ class Mix(Enum):
 
     INPUT = auto()
     """Associated color under the alpha of the picture."""
+    OVER = auto()
+    """Associated color with an alpha of its own, laid over the picture, which shows around and through it."""
     RESULT = auto()
     """Associated color with an alpha of its own, as an effect needs that reads other pixels than its own: their coverage comes with their color."""
     STRAIGHT = auto()
@@ -111,13 +113,22 @@ class CompositorRecord(Case, frozen=True, kw_only=True):
 
     @property
     def requested(self) -> PassRequest | None:
-        """Render passes and precision the graph needs, of the view layer the group reads."""
+        """Render passes the graph needs, of the view layer the group reads."""
         return None
+
+    @property
+    def standalone(self) -> bool:
+        """Whether a picture is all the effect reads, as a strip of the sequencer has no render and no step before it."""
+        return self.requested is None and not needs_preparation(self)
 
     @property
     def operation_space(self) -> Name | None:
         """Colorspace the graph works in, `None` for the scene's working space."""
         return None
+
+    def duplicated(self) -> Self:
+        """Returns the record a copy beside this effect takes, this one unless two effects cannot share one of its values."""
+        return self
 
     @abstractmethod
     def graph(self, inputs: "GraphInputs", /) -> Outcome[Expr | ResultOverBase]:

@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import Darwin
+internal import Encoding
 internal import Imaging
 internal import ImagingLayout
 internal import Interface
@@ -11,13 +12,13 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct NoiseField: DrawnEffect {
-    @MemberwiseInit(.public) public struct Bend: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct NoiseField: DrawnEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Bend: Equatable, Sendable {
         public var noise: Noise = .init()
         public var reach: CGFloat = 0.05
     }
 
-    @MemberwiseInit(.public) public struct Vortex: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Vortex: Equatable, Sendable {
         public var radius: CGFloat = 0.5
         public var twist: Angle = .degrees(180)
         public var tunnel: CGFloat = 0
@@ -25,14 +26,14 @@ internal import simd
         public var turnsPerSecond: Double = 0
     }
 
-    @MemberwiseInit(.public) public struct Sun: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Sun: Equatable, Sendable {
         public var center: UnitPoint = .center
         public var distance: CGFloat = 1
         public var glow: Float = 2
         public var gathering: Float = 0.76
     }
 
-    @MemberwiseInit(.public) public struct Matter: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Matter: Equatable, Sendable {
         public var extinction: SIMD3<Float>? = nil
         public var absorption: Float = 1
         public var light: SIMD2<Float> = SIMD2(-1, 1)
@@ -78,7 +79,7 @@ internal import simd
         let sway = bend?.noise.layout(cell: cell, time: frame.context.time, seed: seeded) ?? .init()
         let light = matter.light == .zero ? .zero : simd_normalize(matter.light) * Float(min(cell.width, cell.height))
         let toward = matter.sun.map { sun in (SIMD2(Float(sun.center.x), Float(sun.center.y)) * pixels - middle, Float(max(sun.distance, 0))) }
-        let sun = toward.map { offset, distance in SIMD3(cosine * offset.x - sine * offset.y, -(sine * offset.x) - cosine * offset.y, distance) } ?? .zero
+        let sun = toward.map { offset, distance in SIMD3<Float>(cosine * offset.x - sine * offset.y, -(sine * offset.x) - cosine * offset.y, distance) } ?? .zero
         let turns = frame.context.time * (vortex?.turnsPerSecond ?? 0)
         let paint = imaging_density_transfer(
             colors: .init(), glow: .init(), extinction: .init(matter.extinction ?? SIMD3(repeating: -1)), absorbed: matter.absorption, toward: .init(SIMD3(light, 0)), shadow: matter.shadow,

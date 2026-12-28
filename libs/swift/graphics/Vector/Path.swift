@@ -1,7 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import MemberwiseInit
-public import Rendering
+internal import Rendering
 public import VectorLayout
 internal import simd
 
@@ -211,11 +211,17 @@ extension VectorSegment {
         let incoming = control - start
         let bend = incoming - (end - control)
         let turns = [(incoming.x, bend.x), (incoming.y, bend.y)].compactMap { speed, change -> Float? in
-            let turn = speed / change
-            return abs(change) > 1e-6 && turn > 1e-4 && turn < 1 - 1e-4 ? turn : nil
+            let (turn, margin): (Float, Float) = (speed / change, 1e-4)
+            let isWithin = turn > margin && turn < 1 - margin
+            return abs(change) > 1e-6 && isWithin ? turn : nil
         }
-        let stops: [Float] = [0] + turns.sorted().uniqued() + [1]
-        func blossom(_ u: Float, _ v: Float) -> SIMD2<Float> { (1 - v) * ((1 - u) * start + u * control) + v * ((1 - u) * control + u * end) }
+        let inner = Array(turns.sorted().uniqued())
+        let stops: [Float] = [[0], inner, [1]].flatMap(\.self)
+        func mixed(_ first: SIMD2<Float>, _ last: SIMD2<Float>, _ share: Float) -> SIMD2<Float> {
+            let rest: Float = 1 - share
+            return rest * first + share * last
+        }
+        func blossom(_ u: Float, _ v: Float) -> SIMD2<Float> { mixed(mixed(start, control, u), mixed(control, end, u), v) }
         return [start, control, end].allSatisfy(\.isFinite) ? stops.adjacentPairs().map { first, last in (blossom(first, first), blossom(first, last), blossom(last, last)) } : []
     }
 
@@ -235,7 +241,8 @@ extension VectorSegment {
 
             mutating func lift(closing: Bool) {
                 let seam: [VectorSegment] = closing && place != start ? [.line(place, start)] : []
-                contours += drawn.isEmpty ? [] : [drawn + seam]
+                let contour: [VectorSegment] = drawn + seam
+                contours += drawn.isEmpty ? [] : [contour]
                 (drawn, place) = ([], start)
             }
         }
@@ -261,13 +268,16 @@ extension VectorSegment {
             let ends = contour.map(\.endpoints)
             let lengths = ends.map { ends in simd_distance(ends.start, ends.end) }.reductions(0, +)
             let whole = lengths.last ?? 0
-            let steps = Int(min(max(1, spacing > 0 ? (whole / spacing).rounded() : 1), 0x1p16))
-            let isClosed = ends.first?.start == ends.last?.end
-            return (0...(isClosed ? steps - 1 : steps)).map { step in
-                let along = whole * Float(step) / Float(steps)
-                let piece = min(max(0, lengths.partitioningIndex { length in length > along } - 1), ends.count - 1)
+            let stated: Float = spacing > 0 ? (whole / spacing).rounded() : 1
+            let steps = Int(min(max(1, stated), 0x1p16))
+            let last: Int = ends.first?.start == ends.last?.end ? steps - 1 : steps
+            return (0...last).map { step in
+                let along: Float = whole * Float(step) / Float(steps)
+                let beyond = lengths.partitioningIndex { length in length > along }
+                let piece = min(max(0, beyond - 1), ends.count - 1)
                 let length = lengths[piece + 1] - lengths[piece]
-                return simd_mix(ends[piece].start, ends[piece].end, SIMD2(repeating: length > 0 ? (along - lengths[piece]) / length : 0))
+                let share: Float = length > 0 ? (along - lengths[piece]) / length : 0
+                return simd_mix(ends[piece].start, ends[piece].end, SIMD2(repeating: share))
             }
         }
     }

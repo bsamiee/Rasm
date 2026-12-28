@@ -23,7 +23,7 @@ using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::texture;
-using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ auto sorted_within_groups(Plan& plan, Resource table, Resource keys, const imagi
         .cut = scheduling_axis_flags_y,
         .weight = static_cast<float>(std::bit_width(entries) * std::bit_width(entries))
     };
-    const auto sorted = content.source == scheduling_source_caller ? plan.result(content.role, content) : plan.scratch(content);
+    const auto sorted = plan.result(content);
     plan.add(
         pass, {texture(0U, sorted, scheduling_access_written), texture(1U, table), texture(2U, keys), memory(0U, std::uint64_t{entries} * 2U * sizeof(std::uint32_t))}, {.records = {Record{sort}}});
     return sorted;
@@ -60,7 +60,7 @@ auto sorted_across_groups(Plan& plan, Resource table, Resource keys, const imagi
 // --- [PLANS]
 
 auto planned(const imaging_row_sort& sort, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within("channel", sort.channel, -4.0, 4.0).transform([&] {
+    return within_limits(sort).transform([&] {
         Plan plan{request, imaging_row_sort_role_sorted};
         const auto content = plan.picture(scheduling_format_any);
         const auto table = plan.supplied(imaging_row_sort_role_table, content);

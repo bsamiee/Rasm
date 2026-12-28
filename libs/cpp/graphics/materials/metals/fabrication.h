@@ -36,7 +36,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mesh {
     STAGE
 } material_mesh;
 
-typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_seam {
+typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_raised_seam {
     material_section crown MEANING("Section across the bead or the flash of a mold over its width, dipping beside it where the toes are undercut");
     material_section ripple MEANING("Section of one ripple along the bead over the distance between ripples");
     material_alloy filler MEANING("Metal of the bead and its drops, as solder or bronze, that of the plate where none is stated");
@@ -67,7 +67,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_seam {
     auto spacings() const -> metal::array<Pattern_steps, 1>;
 #endif
     STAGE
-} material_seam;
+} material_raised_seam;
 
 #ifdef __METAL_VERSION__
 
@@ -184,9 +184,9 @@ inline auto material_mesh::spacings() const -> metal::array<Pattern_steps, 1> { 
 
 // --- [SEAMS]
 
-inline auto material_seam::spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(float2(0.0F, turns() * spacing), direction)}}; }
+inline auto material_raised_seam::spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(float2(0.0F, turns() * spacing), direction)}}; }
 
-[[gnu::always_inline]] inline auto material_seam::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_raised_seam::operator()(const Surface_state held) const -> Surface_state {
     const auto joined = [&] {
         const auto offset = in_plane(held.site) - float2(center);
         const float2 from = (length > 0.0F ? from_nearest(offset, held.period.on(held.site).length) : offset).value();

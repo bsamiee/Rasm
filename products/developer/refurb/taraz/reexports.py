@@ -12,6 +12,8 @@ from refurb_taraz.rules import Rule
 class ErrorReexport(Rule):
     """`__all__` of a module other than a package entry lists a name the module imports, which gives one declaration a second import path.
 
+    A name the module imports in a `with` block passes, as the block holds for its load alone (`warnings.catch_warnings`) and its own module offers no such load.
+
     Bad:
 
     ```

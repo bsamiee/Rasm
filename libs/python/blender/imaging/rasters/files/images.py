@@ -249,10 +249,10 @@ class BandFile(msgspec.Struct, frozen=True, eq=False):
             scope.callback(output.close)
             return held._answered(done=output.open(str(held.stage), _headed(spec, (*stated, *tags)))).map(lambda _: held)
 
-        hidden = catch(TemporaryDirectory, exception=OSError)
-        folder = make_folder(path.parent).bind(lambda parent: hidden(dir=parent, prefix=".", ignore_cleanup_errors=True).map_error(partial(Fault.of, Reason.UNWRITABLE, path)))
+        hidden = catch(lambda: scope.enter_context(TemporaryDirectory(dir=path.parent, prefix=".", ignore_cleanup_errors=True)), exception=OSError)
+        folder = make_folder(path.parent).bind(lambda _: hidden().map_error(partial(Fault.of, Reason.UNWRITABLE, path)))
         prepared = tagged_output(path, colorspace, len(channels), storage, default_config() if config is None else config, straight=True)
-        return combined(folder.map(scope.enter_context), prepared).bind(started)
+        return combined(folder, prepared).bind(started)
 
     def write(self, top: int, pixels: NDArray[numpy.float32], /) -> Outcome[None]:
         """Writes a band whose first row is `top`."""
@@ -596,10 +596,10 @@ def encode_subimages(path: pathlib.Path, stage: pathlib.Path, output: OpenImageI
                 return answered(done=output.copy_image(source))
             case OpenImageIO.DeepData():
                 return answered(done=output.write_deep_image(source))
-            case Iterator():
-                return completed(rows.bind(lambda held, top=top: band(top, len(memoryview(held)), held)) for top, rows in source).map(lambda _: path)
-            case _:
+            case Buffer():
                 return answered(done=output.write_image(source))
+            case _:
+                return completed(rows.bind(lambda held, top=top: band(top, len(memoryview(held)), held)) for top, rows in source).map(lambda _: path)
 
     def append(index: int) -> Outcome[pathlib.Path]:
         ready = answered(done=index == 0 or output.open(name, specs[index], "AppendSubimage"))

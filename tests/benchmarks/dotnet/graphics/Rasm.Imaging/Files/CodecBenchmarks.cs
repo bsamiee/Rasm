@@ -10,7 +10,7 @@ namespace Rasm.Imaging.Benchmarks.Files;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 internal static class EncodedStreams {
-    internal static FileMetadata Metadata { get; } = new(nameof(ImageFile), DateTimeOffset.UnixEpoch, 72d, default);
+    internal static FileMetadata Metadata { get; } = new(nameof(PictureFile), DateTimeOffset.UnixEpoch, 72d, default);
 
     internal static RecyclableMemoryStreamManager Streams { get; } = new();
 
@@ -28,7 +28,7 @@ internal static class EncodedStreams {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
-public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImage : ImageFile where TResult : class {
+public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImage : PictureFile where TResult : class {
     private RecyclableMemoryStream? _stream;
     private TemporaryFolder? _folder;
     private Func<Stream, IO<Unit>>? _write;
@@ -53,7 +53,7 @@ public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImag
         _stream = EncodedStreams.Streams.GetStream();
         try {
             _folder = new TemporaryFolder();
-            _path = Path.Join(_folder.FullName, nameof(ImageFile));
+            _path = Path.Join(_folder.FullName, nameof(PictureFile));
             DigestValidator.Require(nameof(Write), Write() > 0L);
             using (FileStream file = File.Create(_path))
                 _stream.WriteTo(file);

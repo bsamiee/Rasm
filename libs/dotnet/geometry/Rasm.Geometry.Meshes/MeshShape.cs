@@ -35,8 +35,8 @@ public sealed unsafe class MeshShape : IDisposable {
                 nint[] made = Rows<nint>(stated.Length);
                 nuint refused = 0;
                 nuint* at = &refused;
-                return NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => Checked(
-                        NativeMethods.mesh_shapes_create(First(stated), (nuint)stated.Length, cancelled, share, at, (mesh_shape**)First(made)), nameof(MeshBody), (int)*at))
+                return NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => Checked(
+                        NativeMethods.mesh_shapes_create(First(stated), (nuint)stated.Length, cancelled, share, at, (mesh_shape**)First(made)), nameof(MeshBody), (int)*at), token)
                     .Map(_ => bodies.Map((body, index) => new MeshShape(made[index], body)).Strict());
             })
             select shapes).Bracket();
@@ -85,7 +85,7 @@ internal static unsafe class MeshCalls {
     extension(NativeResource native) {
         public IO<T> Walked<T>(Option<IProgress<double>> progress, Walk<T> walk)
             => from token in cancelToken
-               from walked in IO.lift(() => native.Retained(held => NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => walk(held, cancelled, share))))
+               from walked in IO.lift(() => native.Retained(held => NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => walk(held, cancelled, share), token)))
                select walked;
     }
 

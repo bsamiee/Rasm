@@ -125,8 +125,8 @@ auto Surveys::plan(const Program& program, const Evaluations& evaluations, std::
     const auto weathers = [&](std::size_t index) { return surfaces.nodes[index].stage == weathering_stage; };
     held.clear();
     span = program.width();
-    nodes_.assign_range(formings | std::views::transform(&Forming_plan::nodes));
-    exposed = std::ranges::any_of(nodes_.back(), weathers);
+    nodes.assign_range(formings | std::views::transform(&Forming_plan::nodes));
+    exposed = std::ranges::any_of(nodes.back(), weathers);
     const auto add_survey = [&](Relief_survey survey) -> std::size_t {
         const auto found =
             std::ranges::find_if(held, [&](const Relief_survey& known) { return Relief_survey{.source = known.source, .external = known.external, .exposure = known.exposure}.answers(survey); });
@@ -154,8 +154,8 @@ auto Surveys::plan(const Program& program, const Evaluations& evaluations, std::
     };
     sites.assign(surfaces.nodes.size() + 1U, {});
     sites[0].output = external(0U);
-    readings.assign(evaluations.plan.evaluations.size(), {});
-    std::ranges::for_each(nodes_.back(), [&](std::size_t index) {
+    readings.assign(evaluations.plan().evaluations.size(), {});
+    std::ranges::for_each(nodes.back(), [&](std::size_t index) {
         auto& site = sites[index + 1U];
         const auto exposure = [&] {
             auto found = got<material_weathering>(evaluations.record(index));
@@ -164,7 +164,7 @@ auto Surveys::plan(const Program& program, const Evaluations& evaluations, std::
         };
         site.input = weathers(index) && !evaluations.record(index).empty() ? std::optional{exposure()} : std::nullopt;
         std::ranges::for_each(evaluations.needed(index), [&](std::size_t evaluation) {
-            const auto& stated = evaluations.plan.evaluations[evaluation];
+            const auto& stated = evaluations.plan().evaluations[evaluation];
             auto& reads = readings[evaluation];
             reads.append_range(
                 reads.empty() ? stated.measured | std::views::filter(open_to) | std::views::transform([&](std::uint32_t field) { return measured(stated, field); }) | std::ranges::to<std::vector>()
@@ -307,7 +307,7 @@ auto Surveys::covers(const Relief_survey& survey, const Window& need) const -> b
 auto Surveys::needs_of(const Window& window, std::size_t count) const -> std::map<std::size_t, Window> {
     std::map<std::size_t, Window> needs{};
     const auto require = [&](std::size_t before, const Window& need) {
-        const auto surfaces = std::views::concat(std::views::single(0UZ), nodes_[before] | std::views::transform([](std::size_t index) static { return index + 1U; }));
+        const auto surfaces = std::views::concat(std::views::single(0UZ), nodes[before] | std::views::transform([](std::size_t index) static { return index + 1U; }));
         std::ranges::for_each(surfaces, [&](std::size_t surface) {
             std::ranges::for_each(sites[surface].each(), [&](std::size_t survey) {
                 const auto [known, fresh] = needs.try_emplace(survey, need);

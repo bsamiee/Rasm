@@ -18,6 +18,7 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::every;
+using scheduling::inside_whole;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
@@ -25,6 +26,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::standing_whole;
 using scheduling::texels;
+using scheduling::whole_of;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -54,13 +56,11 @@ auto sensels_under(std::uint32_t origin, std::uint32_t pixels, std::uint32_t who
 
 auto planned(const imaging_sensor_capture& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr std::uint16_t neighbors = 2U;
-    const auto whole = stated.whole.x > 0U && stated.whole.y > 0U ? stated.whole : metal_grid_origin{.x = request.width, .y = request.height};
+    const auto whole = whole_of(stated, request);
     const auto sensels = [&](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::round(rows_of(stated, whole.y) * pixels / whole.y)); };
     return carried(stated)
         .and_then([&] {
-            return every(within("rows", sensels(whole.x), 1.0, grid_longest_side),
-                within("origin.x", stated.origin.x, 0.0, static_cast<double>(whole.x) - request.width),
-                within("origin.y", stated.origin.y, 0.0, static_cast<double>(whole.y) - request.height));
+            return every(within("rows", sensels(whole.x), 1.0, grid_longest_side), inside_whole(stated, request));
         })
         .transform([&] {
             Plan plan{request, imaging_sensor_role_picture};

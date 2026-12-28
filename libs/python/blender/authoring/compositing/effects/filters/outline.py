@@ -9,6 +9,7 @@ from expression import NOTHING, Option, Some
 import msgspec
 
 from rasm.compositing.color.curves import ramp
+from rasm.compositing.color.transforms import laid_over, straight
 from rasm.compositing.color.working_space import DisplayColor, Unmanaged
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.graphs import GraphInputs
@@ -18,7 +19,7 @@ from rasm.compositing.operations.masks import centered_stroke, grayscale, stroke
 from rasm.compositing.operations.optics import camera_info
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch
-from rasm.nodes.expressions.values import clamp, combine_color, Expr, Input, math, mix, positive, separate_matrix, vector_math
+from rasm.nodes.expressions.values import clamp, combine_color, Expr, Input, math, mix, positive, separate_matrix, set_alpha, vector_math
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
 from rasm.nodes.settings.curves import ColorRamp
 from rasm.records.faults import accumulated, Outcome, present
@@ -137,7 +138,7 @@ class DepthTaper(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Paper(msgspec.Struct, frozen=True, kw_only=True):
-    """Flat color in place of the picture, with its light and dark shapes showing through."""
+    """Flat color in place of the picture where that covers, with its light and dark shapes showing through."""
 
     use: PanelToggle = False
     color: Annotated[Input[DisplayColor], msgspec.Meta(description="Paper display color")] = (1.0, 1.0, 1.0, 1.0)
@@ -168,8 +169,8 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
         surface = world_scale(nearest, orthographic, inputs.frame.scale)
         kept = ramp(self.taper.width, math("MULTIPLY", self.taper.near, nearest, clamp=True))
         tapered = Expr(kind=bpy.types.CompositorNodeSeparateColor, inputs=(("Image", kept),), members={"mode": "HSV"}, socket="Blue")
-        level = clamp(blurred(grayscale(source), frame.pixel_size(paper.blur), socket_type=bpy.types.NodeSocketFloat))
-        canvas = switch(paper.use, source, mix(paper.underlay, paper.color, combine_color(level, level, level)))
+        level = clamp(grayscale(straight(blurred(source, frame.pixel_size(paper.blur)))))
+        canvas = switch(paper.use, source, set_alpha(mix(paper.underlay, paper.color, combine_color(level, level, level)), source["Alpha"], mask=True))
 
         def reach(line: LineStyle) -> Expr:
             """Line width in pixels at each contour."""
@@ -181,8 +182,7 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
 
         def inked(line: OuterLines | InnerLines, stroke: Expr, below: Expr) -> Expr:
             """Canvas with the line over it."""
-            inputs = (("Background", below), ("Foreground", line.color), ("Fac", antialiased(stroke)))
-            return switch(line.use, below, Expr(kind=bpy.types.CompositorNodeAlphaOver, inputs=inputs, socket="Image", socket_type=bpy.types.NodeSocketColor))
+            return switch(line.use, below, laid_over(below, line.color, antialiased(stroke)))
 
         def drawn(identities: tuple[Expr, ...]) -> Expr:
             objects, materials = map(identity_changes, identities) if identities else (0.0, 0.0)
@@ -211,9 +211,9 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
     @property
     @override
     def requested(self) -> PassRequest:
-        """Requests depth, normals and the identity passes at full precision."""
+        """Requests depth, normals and the identity passes."""
         identities = self.source.requested
-        return msgspec.structs.replace(identities, passes=identities.passes | SURFACE, precise=True)
+        return msgspec.structs.replace(identities, passes=identities.passes | SURFACE)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

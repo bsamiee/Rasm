@@ -17,5 +17,5 @@ def test_a_tile_of_which_nothing_asked_for_varies_still_tells_where_it_is_covere
     owners[4:9, 10:25] = 0
     roughness = numpy.random.default_rng(3).random((40, 40, 1), numpy.float32)
     exemplar = Exemplar(maps=MaterialMaps(listing, {"specular_roughness": roughness}, pitch=pitch))
-    plan = PatchPlan(exemplars=(exemplar,), placements=(Placement.turned(0, of=(0.04, 0.04), at=(0.035, 0.013)),), owners=owners, pitch=pitch, period=(0.06, 0.04))
-    numpy.testing.assert_array_equal(settled(plan.raster().maps(COVERAGE))[COVERAGE][..., 0], owners >= 0)
+    plan = PatchPlan(placements=(Placement.turned(0, of=(0.04, 0.04), at=(0.035, 0.013)),), owners=owners, pitch=pitch, period=(0.06, 0.04))
+    numpy.testing.assert_array_equal(settled(plan.raster((exemplar,)).maps(COVERAGE))[COVERAGE][..., 0], owners >= 0)

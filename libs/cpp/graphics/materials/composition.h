@@ -18,6 +18,8 @@ typedef struct material_contribution {
         "Width under which the first surface keeps its own departures, as the figure of a board under the tone of another. The widest a join states serves all of it, and 0 takes the second whole")
         USUAL(0.0F, 0.05F);
 #ifdef __METAL_VERSION__
+    MEANING("Meters of relief it wants evened out in both surfaces") auto spanned() const -> float { return detail; }
+
     auto lanes() const -> bool4;
     auto broad(const Surface_state held, const Surface_state second, const Surface_state held_level, const Surface_state second_level) const -> Surface_state;
     auto joined(const Surface_state held, const Surface_state second, const Dual<2> share, const Dual<2> lift) const -> Surface_state;
@@ -155,11 +157,10 @@ static inline auto restored(const Field_sample sample, const float2) -> float2 {
 
 static inline auto restored(const Field_sample sample, const float3) -> float3 { return sample.value.xyz; }
 
-static inline auto restored(const Field_sample sample, const Dual<2>) -> Dual<2> { return sample.lane(field_lane_x); }
-
-static inline auto restored(const Field_sample sample, const Differential) -> Differential { return sample.lane(field_lane_x); }
-
-static inline auto restored(const Field_sample sample, const Filtered) -> Filtered { return sample.lane(field_lane_x); }
+template <typename T>
+static inline auto restored(const Field_sample sample, const T) -> T {
+    return sample.lane(field_lane_x);
+}
 
 static inline auto spread_of(const Surface_state first, const Surface_state second, const float4 share, const float4 occupied) -> float4 {
     const float4 step = second.spreading() - first.spreading();
@@ -440,10 +441,15 @@ inline auto material_mixture::operator()(const Surface_state held, const Surface
 
 inline auto material_layer::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
     const float carried = 1.0F - leveling;
-    const Dual<2> lift = held.coat * carried + thickness - held.surroundings.wear().even();
+    const Dual<2> lift = held.coat * carried + thickness - held.surroundings.worn;
     const Dual<2> covering = area * (1.0F - held.surroundings.pierced(second.coat + thickness - held.coat * leveling, blend)) * second.surface.opacity;
-    const auto solid = with<&metal_surface_properties::opacity>(second.surface, 1.0F);
-    const Surface_state over = second.with<&Surface_state::surface>(solid);
+    const Surface_state whole = second.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(second.surface, 1.0F));
+    const auto lying = [&] {
+        const auto around = with<&Surface_surroundings::loose, &Surface_surroundings::matter>(second.surroundings, held.surroundings.loose, held.surroundings.matter);
+        return whole.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden>(
+            around, held.ice.value != 0.0F ? held.bed : second.bed, held.ice, held.overburden);
+    };
+    const Surface_state over = second.surroundings.loose.value > 0.0F ? whole : lying();
     return gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift) : covered(held, over.raised(lift), covering, carried);
 }
 

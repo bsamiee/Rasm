@@ -1,30 +1,32 @@
 public import CoreGraphics
+internal import Encoding
 internal import Interface
 internal import MemberwiseInit
+package import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum LayerPosition: Equatable, Sendable {
-    case fixed(UnitPoint)
-    case at(CGPoint)
+@TaggedCodable(tag: "kind") public enum LayerPosition: Hashable, Sendable {
+    case fixed(_ place: UnitPoint)
+    case at(_ point: CGPoint)
     case pointer(resting: UnitPoint = .center)
     case drag(resting: UnitPoint = .center)
 }
 
-@MemberwiseInit(.public) public struct LayerLamp: Equatable, Sendable {
-    public enum Shape: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerLamp: Hashable, Sendable {
+    @TaggedCodable(tag: "kind") public enum Shape: Hashable, Sendable {
         case sphere(radius: EffectLength)
         case disc(radius: EffectLength)
         case panel(width: EffectLength, height: EffectLength)
         case tube(length: EffectLength, radius: EffectLength)
     }
 
-    public enum Placement: Equatable, Sendable {
+    @TaggedCodable(tag: "kind") public enum Placement: Hashable, Sendable {
         case distant(toward: SIMD3<Float>, radius: Angle)
-        case near(Shape, at: LayerPosition, height: EffectLength, facing: SIMD3<Float> = SIMD3(0, 0, -1), turn: Angle = .zero)
+        case near(_ shape: Shape, at: LayerPosition, height: EffectLength, facing: SIMD3<Float> = SIMD3(0, 0, -1), turn: Angle = .zero)
     }
 
     public static let key = Self(placement: .distant(toward: SIMD3(-0.42, -0.41, 0.81), radius: .radians(0.28)), intensity: 2.4)
@@ -36,7 +38,7 @@ public enum LayerPosition: Equatable, Sendable {
     public var focus: Float = 0
 }
 
-@MemberwiseInit(.public) public struct LayerRoom: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerRoom: Equatable, Sendable {
     public static let photographic = Self()
 
     public var sky: EffectColor = .light(metal_studio.photographic.sky)
@@ -52,6 +54,34 @@ public enum LayerPosition: Equatable, Sendable {
     public var lamps: [LayerLamp] = [.key, .fill]
     public var room: LayerRoom = .photographic
     public var white: Float = 100
+}
+
+// --- [DOCUMENTS] -----------------------------------------------------------------------
+
+extension LayerLamp: SharedPart {
+    package static var section: String { "lamps" }
+
+    package var stem: String { self == .key ? "key" : self == .fill ? "fill" : "lamp" }
+}
+
+extension LayerLighting: Codable {
+    private enum CodingKeys: CodingKey { case lamps, room, white }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let (stated, parts, plain) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.of(decoder.userInfo), Self())
+        let lamps: [JSONValue]? = try stated.decode(forKey: .lamps)
+        self.init(
+            lamps: try lamps?.map { lamp throws(RenderingError) -> LayerLamp in try parts.part(lamp) } ?? plain.lamps, room: try stated.decode(forKey: .room, default: plain.room),
+            white: try stated.decode(forKey: .white, default: plain.white))
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let parts = DesignParts.of(encoder.userInfo)
+        var stated = encoder.container(keyedBy: CodingKeys.self)
+        try stated.encode(lamps.map { lamp throws(RenderingError) in try parts.stated(lamp) }, forKey: .lamps)
+        try stated.encode(room, forKey: .room)
+        try stated.encode(white, forKey: .white)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

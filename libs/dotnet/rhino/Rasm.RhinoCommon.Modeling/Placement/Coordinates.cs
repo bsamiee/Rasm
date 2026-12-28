@@ -3,6 +3,7 @@ using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
 
@@ -64,6 +65,14 @@ public static class Coordinates {
 
     extension(BoundingBox box) {
         public Fin<Bounds> ToBounds() => Bounds.Validated(box.Min.ToVector3D(), box.Max.ToVector3D()).MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, box));
+    }
+
+    extension(Box box) {
+        public Fin<ScalarField.Transformed> ToField()
+            => (from extent in new BoundingBox(box.X.Min, box.Y.Min, box.Z.Min, box.X.Max, box.Y.Max, box.Z.Max).ToBounds()
+                from map in Transform.PlaneToPlane(Plane.WorldXY, box.Plane).ToAffine()
+                from moved in ScalarField.Transformed.Validated(new ScalarField.Box(extent), map, RhinoMath.ZeroTolerance)
+                select moved).MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, box));
     }
 
     extension(Bounds bounds) {

@@ -3,6 +3,7 @@ internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,7 +28,25 @@ public enum PictureMotion: Sendable {
     }
 }
 
+internal final class TimedStream: Sendable {
+    let stream = Pass.Plan.Stream()
+    private let shown = Mutex<Double?>(nil)
+
+    func interval(to time: Double, in graph: inout PassGraph) -> Double {
+        let passed = shown.withLock { shown in shown.map { shown in time - shown } } ?? 0
+        graph.onSubmission(of: self) { [self] in shown.withLock { shown in shown = time } }
+        switch passed {
+        case ..<0:
+            stream.removeAll()
+            return 0
+        default: return passed
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension motion_field { internal func stated(over seconds: Float) -> Self { span == 0 ? motion_field_displacement(seconds) : self } }
 
 extension SimulationStep { internal static let first = Self(index: 0, time: 0, seconds: 0) }
 
@@ -57,27 +76,21 @@ extension EffectTextures {
         decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, in frame: EffectFrame, into graph: inout PassGraph,
         _ plan: (SimulationStep, any MTLTexture, Pass.Plan.Stream, [any MTLTexture], (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> Pass.Plan
     ) throws(RenderingError) -> (picture: any MTLTexture, last: SimulationStep) {
-        func stated(_ step: SimulationStep, into shown: [any MTLTexture], on stream: Pass.Plan.Stream, in graph: inout PassGraph) throws(RenderingError) -> Pass.Plan {
-            let moment = frame.at(step.time)
-            let read = try fields.map { field throws(RenderingError) in try graph.picture(of: field, over: self, format: .rgba16Float, in: moment) }
-            return try plan(step, step.states(in: shown).after, stream, read) { source throws(RenderingError) in try graph.standing(for: source, in: self, of: moment) }
-        }
-        let (state, last, share) = try session.evolve(
+        let run = try session.evolve(
             owner, for: key, over: [picture.width, picture.height], clock: clock, to: frame.context.time, retakes: true, decidedBy: past, into: &graph,
-            make: { allocator throws(RenderingError) in
-                let stream = Pass.Plan.Stream()
-                let made = try (0..<(role == nil ? 2 : 0)).map { _ throws(RenderingError) in
-                    try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Streamed")
+            making: { allocator throws(RenderingError) -> (any MTLTexture)? in
+                switch role {
+                case .some: nil
+                case nil: try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Streamed")
                 }
-                try stream.allocate(plan(.first, made.first ?? picture, stream, []) { _ throws(RenderingError) in picture }, on: allocator.device, reusing: allocator.earlier)
-                allocator.track(stream.allocations)
-                return (stream: stream, shown: role.map { role in (0..<2).compactMap { step in stream.states(of: role, at: step).current?.texture } } ?? made)
-            },
-            step: { pictures, step, graph throws(RenderingError) in
-                let plan = try stated(step, into: pictures.shown, on: pictures.stream, in: &graph)
-                try graph.encode(plan)
-            }, waiting: { pictures, step, graph throws(RenderingError) in _ = try stated(step, into: pictures.shown, on: pictures.stream, in: &graph) })
-        let (before, after) = last.states(in: state.shown)
-        return (share > 0 ? after : before, last)
+            }, opening: { shown, stream throws(RenderingError) in try plan(.first, shown ?? picture, stream, []) { _ throws(RenderingError) in picture } },
+            plan: { step, shown, stream, graph throws(RenderingError) in
+                let moment = frame.at(step.time)
+                let read = try fields.map { field throws(RenderingError) in try graph.picture(of: field, over: self, format: .rgba16Float, in: moment) }
+                return try plan(step, shown.after ?? picture, stream, read) { source throws(RenderingError) in try graph.standing(for: source, in: self, of: moment) }
+            })
+        let kept = try role.map { role throws(RenderingError) in try run.states(of: role) }
+        let shown = run.share > 0 ? kept?.after ?? run.pair.after : kept?.before ?? run.pair.before
+        return (shown ?? picture, run.last)
     }
 }

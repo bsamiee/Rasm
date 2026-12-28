@@ -1,11 +1,13 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Patterns;
+using Rasm.Imaging.Pixels;
 using UnitsNet.Units;
 
 namespace Rasm.Imaging.Video;
@@ -103,7 +105,7 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
 
     private Option<VideoRaster> Raster => Path.Map(static path => path.Standard.Raster).Filter(static raster => raster.Lines > 0);
 
-    private Option<VideoRaster> Interlaced => Raster.Filter(static raster => raster.Scan is not VideoScanMode.Progressive);
+    private Option<VideoRaster> Interlaced => Raster.Filter(static raster => raster.Active.Fields > 1);
 
     [Description("Pictures its stream takes in a second of the shot: one for each frame of the signal, and of the shot where no signal leads to the display")]
     private double Rate(Shot shot) => Raster.Map(raster => double.Abs(Clock.Pace) / ((float)raster.Line.TotalSeconds * (double)raster.Lines)).IfNone(shot.Rate);
@@ -111,23 +113,27 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
     public EffectNeeds Needs
         => Drives.Fold(Clock.Needs with { Images = Wall.ToSeq() + Tile.ToSeq(), Shot = Interlaced.IsSome || Clock.Needs.Time }, static (needs, clip) => needs + EffectNeeds.FromSettings(clip));
 
+    [Description("A signal holds no more than the small copy of the whole picture beside a window, so a window needs nothing around it. A display without one can show more, and is drawn whole")]
+    public Option<EffectReach> Reach(EffectContext context) => Raster.Map(static _ => new EffectReach(0));
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         return from room in Fault.Unless(Drives.Count <= 4, ImagingReason.Range, Drives.Count)
+               from whole in context.Entire(input)
                from frame in context.Time.Bind(_ => context.Shot).Filter(shot => Clock.Pace is not 0f && !shot.Unstated && context.Number >= 0).Match(
-                   Some: shot => Streamed(Rate(shot)),
-                   None: () => Frame(input, context).Map(static StreamFrame (alone) => alone))
+                   Some: shot => Streamed(Rate(shot), whole.Input, whole.Context),
+                   None: () => Frame(whole.Input, whole.Context, context).Map(static StreamFrame (alone) => alone))
                let shown = context.Field(frame).Converted(ColorEncoding.LinearSrgb, context.Encoding)
                select Some<EffectResult>(Display.IsSome ? shown : input.Recolored(shown));
 
-        Fin<StreamFrame> Streamed(double rate) {
+        Fin<StreamFrame> Streamed(double rate, Picture picture, EffectContext known) {
             int last = context.Time.Map(now => int.Max(PictureSequence.At(now, rate), 0)).IfNone(0);
             return StreamFrame.Keys(context, Drives, last + 1, Moment).Bind(keys => {
                 return Built(last).Map(StreamFrame (frame) => View.Exists(static view => view.Shutter > NodaTime.Duration.Zero) ? frame with { Since = Clock.At(context).Held - frame.Held } : frame);
 
                 Fin<PlayedFrame> Built(int number)
-                    => from held in context.Ahead(context.Numbered(Moment(number)), None).BindFail(error => number == last ? (State: (IEffect)this, Input: input, Context: context) : error)
+                    => from held in context.Ahead(context.Numbered(Moment(number)), context.Window.Map(_ => known.Extent)).BindFail(error => number == last ? (State: (IEffect)this, Input: picture, Context: known) : error)
                        let state = (PlayedVideo)held.State
-                       from frame in state.Frame(held.Input, held.Context with { Time = Some(Moment(number)) })
+                       from frame in state.Frame(held.Input, held.Context with { Time = Some(Moment(number)) }, context)
                        select frame with {
                            Number = number,
                            Key = keys[number],
@@ -141,7 +147,8 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
         }
     }
 
-    private Fin<PlayedFrame> Frame(Picture input, EffectContext context) {
+    [Description("One frame of the whole picture on its way, to be drawn in the window of another context")]
+    private Fin<PlayedFrame> Frame(Picture input, EffectContext context, EffectContext drawn) {
         ColorEncoding light = ColorEncoding.LinearSrgb;
         (NodaTime.Duration time, NodaTime.Duration held, _) = Clock.At(context);
         return from drives in Drives.Traverse(Playing).As()
@@ -149,11 +156,11 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
                from tile in Tile.Traverse(Opened).As()
                select new PlayedFrame(this with { Display = Display.Map(display => Fitted ? Shaped(display) : display) }, input.Converted(context.Encoding, light)) {
                    Time = time, Held = held, Runs = Clock.Pace is not 0f && context.Time.IsSome,
-                   Later = Following(context, light), Drives = drives, Wall = wall, Tile = tile,
+                   Later = Following(context, light), Drives = drives, Wall = wall, Tile = tile, Window = drawn.Window,
                };
 
         Display Shaped(Display display)
-            => display with { Screen = display.Screen with { Face = display.Screen.Face with { SizeWidth = display.Screen.Face.SizeHeight * context.Extent.Width / context.Extent.Height } } };
+            => display with { Screen = display.Screen with { Face = display.Screen.Face with { SizeWidth = display.Screen.Face.SizeHeight * drawn.Canvas.Width / drawn.Canvas.Height } } };
 
         Fin<Picture> Opened(string path) => context.Image(path).Map(file => Picture.Of(file, light));
 
@@ -163,11 +170,11 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
                 None: () => new Picture.Point(held.Covering(0, context.Extent), new ColorTransform.Affine(Matrix4x4.CreateScale(0f)))));
     }
 
-    [Description("Picture the second field of an interlaced frame shows, where the shot has moved on by then. The last frame of a shot shows both fields")]
+    [Description("Picture every field of an interlaced frame but the first shows, where the shot has moved on by then. The last frame of a shot shows all its fields")]
     private Option<Picture> Following(EffectContext context, ColorEncoding light)
         => from raster in Interlaced
            from now in context.Time
-           let then = now + raster.Line * (0.5d * raster.Lines / (Clock.Pace is 0f ? 1d : double.Abs(Clock.Pace)))
+           let then = now + raster.Line * ((double)raster.Lines / raster.Active.Fields / (Clock.Pace is 0f ? 1d : double.Abs(Clock.Pace)))
            where context.Numbered(then) != context.Number
            from next in context.At(then).ToOption()
            select next.Input.Converted(next.Context.Encoding, light);
@@ -181,8 +188,11 @@ public sealed record PlayedFrame(PlayedVideo Settings, Picture Picture) : Stream
     [Description("Time from there to the moment a camera films it, which moves the bar its shutter leaves on a tube")]
     public NodaTime.Duration Since { get; init; }
 
-    [Description("Picture a field later, for interlaced scan")]
+    [Description("Picture a field later, which every field but the first shows")]
     public Option<Picture> Later { get; init; }
+
+    [Description("The whole view, and the first pixel of the part that is drawn. None draws all of it")]
+    public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
 
     public Seq<Picture> Drives { get; init; }
 

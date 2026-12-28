@@ -27,7 +27,7 @@ public sealed class FolderQueueTests(Fixtures fixtures) : QueueTests {
 
         Assert.Equal((later, 2), Assert.Single((await store.Run(Work.Lease("jobs", Worker, Minute, Number, Number, 2)).RunAsync(token)).Map(static lease => (lease.Id, lease.Data))));
         MaintenanceStep.Finding found = Assert.IsType<MaintenanceStep.Finding>(Assert.Single(
-            await store.Run(Maintenance.Run(MaintenanceMode.Apply, new Retention(FinishedWork: NodaTime.Duration.Zero))).RunAsync(token)));
+            await store.Run(new Maintenance(FinishedWork: NodaTime.Duration.Zero).Run()).RunAsync(token)));
         Assert.Equal(Row(damaged), found.Subject);
         Assert.True(File.Exists(Row(damaged)));
     }

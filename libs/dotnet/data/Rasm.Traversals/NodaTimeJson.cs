@@ -11,7 +11,8 @@ namespace Rasm.Traversals;
 
 [Description("JSON of the durations, instants, dates, times and zones of NodaTime, in the text its own JSON package writes. A converter in the options for one of these comes first")]
 public sealed class NodaTimeJson : IJsonTypeInfoResolver {
-    private static readonly Seq<JsonConverter> s_converters = toSeq(new JsonSerializerOptions().ConfigureForNodaTime(DateTimeZoneProviders.Tzdb).Converters).Strict();
+    private static readonly Seq<JsonConverter> s_converters = toSeq(
+        new JsonSerializerOptions { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true }.ConfigureForNodaTime(DateTimeZoneProviders.Tzdb).Converters).Strict();
     private static readonly Func<JsonSerializerOptions, JsonConverter, JsonTypeInfo> s_value = JsonMetadataServices.CreateValueInfo<object>;
 
     public static NodaTimeJson Instance { get; } = new();

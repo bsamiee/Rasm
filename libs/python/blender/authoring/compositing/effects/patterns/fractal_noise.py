@@ -16,7 +16,6 @@ from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -82,15 +81,13 @@ class FractalNoise(CompositorRecord, frozen=True, kw_only=True):
 
         return self.glow.emitter(inputs.context.config).map(lambda emit: lit(emit(tone)))
 
-    requested = PassRequest(precise=True)
-
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 fractal_noise: Final = CompositorEffect(
     FractalNoise,
     category="Creative",
-    mix=Mix.RESULT,
+    mix=Mix.OVER,
     main=(FractalNoise.glow, Emission.intensity),
     synonyms=("noise", "fire", "flame", "smoke", "mist", "clouds", "plasma", "flow", "vortex", "tunnel", "procedural", "turbulent noise"),
 )

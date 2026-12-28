@@ -16,6 +16,7 @@ using Rasm.RhinoCommon.UI.Views;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.Commands;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -242,6 +243,14 @@ public abstract class DefinedEnvironment<TSelf, TState> : RenderEnvironment, IDe
     }
 }
 
+public sealed record ContentScope(RenderContentKind Kinds) {
+    public Seq<Guid> Types { get; init; }
+
+    public bool Covers(RenderContent content) => Contents.Covers(Kinds, content) && (Types.IsEmpty || Types.Exists(type => type == content.TypeId));
+
+    internal bool Covers(Seq<RenderContent> selected) => !selected.IsEmpty && selected.ForAll(Covers);
+}
+
 public sealed record ContentSection(HostView.Section View, ContentScope Scope) {
     public IO<Unit> Registered
         => when(View.Presentation.Platforms.IsCurrent,
@@ -292,6 +301,21 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
     }
 }
 
+public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentScope Scope, Func<Seq<RenderContent>, IO<Unit>> Run) {
+    public Seq<RenderContentMenu.Context> Contexts { get; init; }
+    public RenderContentMenu.SeparatorStyle Separator { get; init; }
+    public bool TopLevel { get; init; }
+
+    public static IO<Unit> Register(Seq<ContentMenuRow> rows)
+        => rows.IsEmpty ? unitIO : IO.lift(static () => Session.Product).Bind(product =>
+            Calls.Each(rows.Map((row, order) => Icons.DrawingIcon(row.Icon, IconSlot.Small).Bind(icon => IO.lift(() => RenderContentMenu.AddMenuItem(
+                product, LocalText.Of(row.Caption).Local, order, row.Separator, row.TopLevel, icon,
+                collection => Session.Run(IO.lift(() => Conversions.Rows(collection)).Bind(row.Run).ToResult()).IfFail(Result.Failure),
+                (collection, context) => (row.Contexts.IsEmpty || row.Contexts.Exists(held => held == context))
+                    && Session.Run(IO.lift(() => row.Scope.Covers(Conversions.Rows(collection)))).IfFail(alternative: false))))))
+                .Map(static _ => unit)).OnMainThread;
+}
+
 public sealed record ContentSerializer(FileExtension FileExtension, RenderContentKind ContentKind, string EnglishDescription) {
     public Option<Func<FilePath, RenderContent?>> Read { get; init; }
     public Option<Func<FilePath, RenderContent, Option<CreatePreviewEventArgs>, IO<Unit>>> Write { get; init; }
@@ -328,18 +352,18 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
         => (from key in Keyed
             from owner in IO.lift(() => Optional(content.DocumentOwner))
             from stored in owner.Match(
-                Some: doc => Contents.Restorable(doc, content, Held(content, key), Put(content, key, bytes), (target, prior) => Put(target, key, prior)),
+                Some: doc => Contents.Recorded(doc, content, undo => undo.ModifyContent(content), Held(content, key), Put(content, key, bytes), (target, prior) => Put(target, key, prior)),
                 None: () => Put(content, key, bytes))
-            select stored).OnMainThread;
+            select unit).OnMainThread;
 
     private static unsafe IO<Option<Seq<byte>>> Held(RenderContent content, rhino_content_data_key key)
         => IO.lift(() => Native.Rows<byte, byte>(key.key, identity, rows => HostNative.rhino_content_data_read((CRhRdkContent*)content.CppPointer, key, *rows), content).Map(static bytes => Some(bytes))
             .BindFail(static error => error.Only(RhinoReason.Missing) ? Option<Seq<byte>>.None : error)).OnMainThread;
 
-    private static unsafe IO<Unit> Put(RenderContent content, rhino_content_data_key key, Option<Seq<byte>> bytes)
+    private static unsafe IO<RenderContent> Put(RenderContent content, rhino_content_data_key key, Option<Seq<byte>> bytes)
         => IO.lift(() => Native.Value<byte>(key.key, _ => bytes.Match(
             Some: held => Native.Pinned<byte, rhino_status>(held.ToArray(), data => HostNative.rhino_content_data_write((CRhRdkContent*)content.CppPointer, key, data, (nuint)held.Count)),
-            None: () => HostNative.rhino_content_data_remove((CRhRdkContent*)content.CppPointer, key)), content)).Map(static _ => unit).OnMainThread;
+            None: () => HostNative.rhino_content_data_remove((CRhRdkContent*)content.CppPointer, key)), content)).Map(_ => content).OnMainThread;
 }
 
 internal sealed class DefinedContentSerializer(ContentSerializer row)

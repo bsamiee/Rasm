@@ -138,7 +138,7 @@ internal sealed record StudioState {
     private sealed class Session(RhinoDoc doc) {
         private sealed record Kept(bool Watched, Option<Scene> Scene = default, HashMap<MaterialTarget, Seq<ReachedSurface>> Reached = default);
 
-        private static readonly ReadModel<ContentRows<MaterialEntry>> s_materials = Contents.Rows<RenderMaterial, MaterialEntry>(MaterialEntry.Of);
+        private static readonly ReadModel<Seq<(Guid Id, MaterialEntry Row)>> s_materials = Contents.Rows<RenderMaterial, MaterialEntry>(MaterialEntry.Of);
 
         private readonly Atom<Kept> _kept = Atom(new Kept(Watched: false));
 
@@ -165,7 +165,7 @@ internal sealed record StudioState {
             => (from scene in _kept.ValueIO.Bind(held => held.Scene.Match(Some: IO.pure, None: () => Fresh))
                 from stored in s_materials.State(doc).Read
                 from bench in Bench.ValueIO
-                let model = new StudioState(doc, this, scene, stored.Rows.Filter(static entry => entry.IsShared).Strict()) { Bench = bench }
+                let model = new StudioState(doc, this, scene, stored.Map(static held => held.Row).Filter(static entry => entry.IsShared).Strict()) { Bench = bench }
                 from held in model.Resolved(bench.Subject)
                 from rival in bench.Compared.Traverse(compared => model.Resolved(compared.Other)).As()
                 from tried in (bench.Hovered || bench.Tried).Traverse(subject => model.Resolved(subject)).As()

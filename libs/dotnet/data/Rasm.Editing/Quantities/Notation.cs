@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -184,6 +185,7 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         ["tau"] = double.Tau,
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
+    [Description("How a host writes a number, in plain digits with a point. The digits and the decimal mark of the language are put in afterwards")]
     public Func<Notation, double, Option<(string Figure, Option<string> Unit)>> Written { get; init; } = static (_, _) => None;
     public Func<Notation, string, Option<Fin<double>>> Parsed { get; init; } = static (_, _) => None;
 
@@ -211,7 +213,7 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
     public (string Figure, Option<string> Unit) Parts(Notation notation, double value) {
         Notation shown = notation with { Stored = None };
         double amount = notation.Grounded(value / notation.Raised(SpatialFactor));
-        return Written(shown, amount).Map(held => held with { Figure = Culture.WithDigits(held.Figure) }).IfNone(() => shown switch {
+        return Written(shown, amount).Map(held => held with { Figure = Culture.WithDigits(Marked(held.Figure)) }).IfNone(() => shown switch {
             Notation.Number number => (string.Concat(Figure(amount, number.Decimals, number.Signed), number.Suffix), None),
             Notation.Time { Smallest: var smallest } => (TimeText(smallest), None),
             Notation.Spatial spatial => Labeled(spatial, amount, spatial.Places),
@@ -229,6 +231,8 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
                     : span))
                 : Figure(amount, None);
     }
+
+    private string Marked(string figure) => Culture.NumberFormat.NativeDigits[0] is "٠" or "۰" ? DecimalPoint.Replace(figure, "٫") : figure;
 
     private (string Figure, Option<string> Unit) Labeled(Notation notation, double value, Option<int> places) {
         Seq<UnitInfo> components = notation.Components;
@@ -549,6 +553,9 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
 
     [GeneratedRegex("[^\u0000-\u007F]", RegexOptions.CultureInvariant)]
     private static partial Regex LocalCharacters { get; }
+
+    [GeneratedRegex("(?<=[0-9])\\.(?=[0-9])", RegexOptions.CultureInvariant)]
+    private static partial Regex DecimalPoint { get; }
 
     [GeneratedRegex("⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+", RegexOptions.CultureInvariant)]
     private static partial Regex Superscripts { get; }

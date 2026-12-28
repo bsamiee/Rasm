@@ -8,6 +8,7 @@ import bpy
 from expression import Ok
 import msgspec
 
+from rasm.compositing.color.transforms import straight
 from rasm.compositing.effects.color.exposure import LATER, UNDER_EXPOSURE
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, LightTermEffect, ResultOverBase
 from rasm.compositing.effects.graphs import GraphInputs
@@ -18,7 +19,7 @@ from rasm.compositing.stacks.recombination import LightGroups, Lobes, Recombined
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
-from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
+from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha, vector_math
 from rasm.nodes.groups.definitions import node_group, NodeGroup
 from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
@@ -139,14 +140,14 @@ class Sharpen(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Adds the difference from a blur, held back by the step in luminance under the exposure still to come, and never takes more light than there is."""
+        """Adds the difference from a blur of covered color alone, held back by the step in luminance under the exposure still to come, and never takes more light than there is."""
         source, frame = inputs.color, inputs.space
+        detail = vector_math("SCALE", straight(source) - straight(blurred(source, frame.pixel_size(self.radius))), source["Alpha"])
 
         def sharpened(level: Expr) -> Expr:
             step = vector_math("LENGTH", slope(level, frame, self.radius)) * self.radius
             held = math("SUBTRACT", 1.0, inputs.input(LATER) * step * 0.5, clamp=True)
-            sharp = vector_math("MULTIPLY_ADD", source - blurred(source, frame.pixel_size(self.radius)), held * self.sharpness, source)
-            return vector_math("MAXIMUM", sharp, vector_math("MINIMUM", source, 0.0))
+            return vector_math("MAXIMUM", vector_math("MULTIPLY_ADD", detail, held * self.sharpness, source), vector_math("MINIMUM", source, 0.0))
 
         return luminance(inputs.context.config, source).map(sharpened)
 
@@ -163,7 +164,7 @@ def denoiser(
     settings: Filter,
     fireflies: Fireflies,
 ) -> Mapping[Identifier, Expr]:
-    """Dims fireflies to the fourth brightest pixel two away, then denoises under the guides.
+    """Dims fireflies to the fourth brightest covered pixel two away, then denoises under the guides. The tip of a leaf or a letter, with fewer around it, keeps its light.
 
     Args:
         image: Noisy picture.
@@ -174,15 +175,18 @@ def denoiser(
         fireflies: Settings of the firefly removal.
 
     Returns:
-        The denoised picture, and the picture without fireflies as `noisy`.
+        The denoised picture, empty where it was, and the picture without fireflies as `noisy`.
     """
     rank, dark = 4, 0.0001
-    fourth, valid = ranked(level, RING, rank)
-    marked = (level > fourth * fireflies.threshold) * (1.0 - (level < dark)) * (1.0 - (valid < float(rank)))
-    clean = switch(fireflies.use, image, mix(1.0, image, where(marked, fourth / level, 1.0), blend="MULTIPLY"))
+    alpha = image["Alpha"]
+    shown = where(alpha > 0.0, level / alpha, -1.0)
+    fourth, valid = ranked(shown, RING, rank)
+    marked = (shown > fourth * fireflies.threshold) * (1.0 - (shown < dark)) * (1.0 - (fourth < 0.0)) * (1.0 - (valid < float(rank)))
+    clean = switch(fireflies.use, image, mix(1.0, image, where(marked, fourth / shown, 1.0), blend="MULTIPLY"))
     color = menu_switch(settings.guides, {DenoisingGuides.NONE: NEUTRAL[0], DenoisingGuides.ALBEDO: albedo, DenoisingGuides.ALBEDO_AND_NORMAL: albedo})
     direction = switch(color.at(MenuItem.of(DenoisingGuides.ALBEDO_AND_NORMAL).name), NEUTRAL[1], normal)
-    return {"color": denoised(clean, albedo=color, normal=direction, hdr=settings.hdr, prefilter=settings.prefilter, quality=settings.quality), "noisy": clean}
+    smooth = denoised(clean, albedo=color, normal=direction, hdr=settings.hdr, prefilter=settings.prefilter, quality=settings.quality)
+    return {"color": set_alpha(smooth, (alpha + vector_math("LENGTH", image)) > 0.0, mask=True), "noisy": clean}
 
 
 def guide_passes(render: Expr, outputs: Mapping[str, str], family: Family | None = None) -> tuple[Input[tuple[float, float, float, float]], Input[tuple[float, float, float]]]:

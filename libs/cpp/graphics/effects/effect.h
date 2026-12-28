@@ -226,24 +226,6 @@ struct Texture_layer {
     }
 };
 
-struct Texture_levels {
-    blurs::Overlapping_levels levels;
-    float2 extent;
-    Texture_layer layer;
-    Site site;
-
-    auto top() const -> float { return levels.top(); }
-
-    auto size(const uint level) const -> float2 { return levels.size(level); }
-
-    auto held(const uint level) const -> float2 { return levels.held(level); }
-
-    auto operator()(const float2 at, const uint level) const -> float4 {
-        const float2 cell = extent / size(level);
-        return layer.held(levels.picture, with<&Site::pixel>(site, metal::max(cell.x, cell.y)), layer.canvas.xy + at, level);
-    }
-};
-
 template <typename Layer>
 static inline auto held(const Site site, const Layer layer, const float2 at) -> float4 {
     return layer.sample(site.within(at));
@@ -371,13 +353,11 @@ static inline auto lit(const shading_color_encoding encoding, const float4 matte
     return display_encoded(float4(matter.rgb + attenuated(light, float3(matter.a)), matter.a), encoding);
 }
 
-static inline auto lit_matter(const shading_color_encoding encoding, const float4 matter, const float3 light) -> float4 {
-    return lit(encoding, matter, light) + float4(attenuated(display_encoded(light, encoding), float3(1.0F - matter.a)), 0.0F);
-}
-
 static inline auto lit_surface(const shading_color_encoding encoding, const float4 base, const float3 light) -> float4 { return lit(encoding, display_decoded(base, encoding), light); }
 
-inline auto Site::shown(const Lit_layer drawn) const -> float4 { return lit_matter(encoding, drawn.matter, drawn.light); }
+inline auto Site::shown(const Lit_layer drawn) const -> float4 {
+    return lit(encoding, drawn.matter, drawn.light) + float4(attenuated(display_encoded(drawn.light, encoding), float3(1.0F - drawn.matter.a)), 0.0F);
+}
 
 static inline auto convert_display_encoding(const float4 color, const shading_color_encoding source, const shading_color_encoding destination) -> float4 {
     return source == destination ? color : display_encoded(display_decoded(color, source), destination);
@@ -386,55 +366,50 @@ static inline auto convert_display_encoding(const float4 color, const shading_co
 // --- [SOFTENING]
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto softened(const Layer_site<Layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
-    return blurs::gathered(at.clamped_linear(), place, spread, at.site.reads, at.site.draw());
-}
-
-[[gnu::always_inline]] static inline auto softened(const Layer_site<Texture_layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
-    const auto measured = [&] {
-        const Texture_levels levels{{at.layer.levels, at.layer.canvas.zw}, at.layer.canvas.zw, at.layer, at.site};
-        const float4 color = blurs::softened(levels, place - at.layer.canvas.xy, blurs::spread_of(spread), at.site.reads, imaging_blur_edge_clamp);
-        return float4(gamut_converted(color.rgb, at.site.encoding, {}), color.a);
-    };
-    return !metal::is_null_texture(at.layer.levels) && at.layer.levels.get_num_mip_levels() > 1U ? measured() : blurs::gathered(at.clamped_linear(), place, spread, at.site.reads, at.site.draw());
-}
-
-template <typename Layer>
-[[gnu::always_inline]] static inline auto softened_alone(const Layer_site<Layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
-    return blurs::gathered([=](const float2 point) __attribute__((always_inline)) { return at.site.linear(at.layer.sample(point)); }, place, spread, at.site.reads, at.site.draw());
-}
-
-[[gnu::always_inline]] static inline auto softened_alone(const Layer_site<Texture_layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
-    const auto ended = with<&Texture_layer::across, &Texture_layer::down>(at.layer, metal_wrap_mode_code_black, metal_wrap_mode_code_black);
-    return softened(Layer_site<Texture_layer>{with<&Site::bounds>(at.site, at.layer.canvas), ended}, place, spread);
-}
-
-template <typename Layer>
 inline auto Layer_site<Layer>::soft(const float2 at, const metal::float2x2 spread) const -> float4 {
-    return metal::any(spread[0] != 0.0F) || metal::any(spread[1] != 0.0F) ? softened(*this, at, spread) : clamped_linear()(at);
+    struct Levels {
+        blurs::Overlapping_levels levels;
+        Texture_layer layer;
+        Site site;
+
+        auto top() const -> float { return levels.top(); }
+
+        auto size(const uint level) const -> float2 { return levels.size(level); }
+
+        auto held(const uint level) const -> float2 { return levels.held(level); }
+
+        auto operator()(const float2 place, const uint level) const -> float4 {
+            const float2 cell = layer.canvas.zw / size(level);
+            return layer.held(levels.picture, with<&Site::pixel>(site, metal::max(cell.x, cell.y)), layer.canvas.xy + place, level);
+        }
+    };
+
+    const auto gathered = [&]() __attribute__((always_inline)) { return blurs::gathered(clamped_linear(), at, spread, site.reads, site.draw()); };
+    const auto softened = [&]() __attribute__((always_inline)) {
+        if constexpr (metal::is_same_v<Layer, Texture_layer>) {
+            const auto measured = [&] {
+                const float4 color = blurs::softened(Levels{{layer.levels, layer.canvas.zw}, layer, site}, at - layer.canvas.xy, blurs::spread_of(spread), site.reads, imaging_blur_edge_clamp);
+                return float4(gamut_converted(color.rgb, site.encoding, {}), color.a);
+            };
+            return !metal::is_null_texture(layer.levels) && layer.levels.get_num_mip_levels() > 1U ? measured() : gathered();
+        } else {
+            return gathered();
+        }
+    };
+    return metal::any(spread[0] != 0.0F) || metal::any(spread[1] != 0.0F) ? softened() : clamped_linear()(at);
 }
 
 template <typename Layer>
 inline auto Layer_site<Layer>::alone(const float2 at, const metal::float2x2 spread) const -> float4 {
-    return softened_alone(*this, at, spread);
+    if constexpr (metal::is_same_v<Layer, Texture_layer>) {
+        const auto ended = with<&Texture_layer::across, &Texture_layer::down>(layer, metal_wrap_mode_code_black, metal_wrap_mode_code_black);
+        return Layer_site{with<&Site::bounds>(site, layer.canvas), ended}.soft(at, spread);
+    } else {
+        return blurs::gathered([own = *this](const float2 point) __attribute__((always_inline)) { return own.site.linear(own.layer.sample(point)); }, at, spread, site.reads, site.draw());
+    }
 }
 
 // --- [MASKING]
-
-static inline auto dissolved_share(const Site site, const Blending_parameters blending, const float share) -> float {
-    const auto threshold = [&] { return dissolve_threshold(as_type<uint2>(int2(metal::floor(site.texel()))), 0U); };
-    return blending.mode == blending_mode_code_dissolve ? float(threshold() < share) : share;
-}
-
-static inline auto effect_mixed(const shading_color_encoding encoding, const Blending_parameters blending, const float4 under, const float4 over, const float share) -> float4 {
-    const bool stored = blending.space == blending_space_code_signal;
-    const auto entered = [&](const float4 color) { return stored ? color : display_decoded(color, encoding); };
-    const float4 backdrop = entered(under);
-    const float4 source = entered(over);
-    const float4 joined(blended_emission(blending, backdrop, packed_layer(source)), source.a);
-    const float4 color = crossfaded(backdrop, joined, share);
-    return stored ? color : display_encoded(color, encoding);
-}
 
 template <typename T>
 static inline auto stored(const Site, const metal::vec<T, 4> color) -> float4 {
@@ -474,33 +449,18 @@ template <typename Effect, typename At, typename Read, typename Element>
     return {stored(at, drawn(effect, at)), mask.amount};
 }
 
-template <typename Effect, typename At, typename Read, typename Element>
-[[gnu::always_inline]] static inline auto effect_masked(
-    const thread Effect& effect, const At at, const Effect_mask<Read> mask, const Effect_elements<Element> elements, const Blending_parameters blending, const bool keeps_reach) -> float4 {
-    const Site site(at);
-    const bool applies = mask.amount > 0.0F;
-    const auto in_quad = [&]() __attribute__((always_inline)) {
-        const Altered found = altered(effect, at, mask, elements, keeps_reach, 0, 0, 0);
-        const float share = dissolved_share(site, blending, found.share);
-        const auto joined = [&] { return effect_mixed(site.encoding, blending, at.center(), found.color, share); };
-        return !applies ? at.center() : share >= 1.0F && replaces(blending.mode) ? found.color : joined();
-    };
-    return metal::quad_any(applies) ? in_quad() : at.center();
-}
-
-static inline auto content_at(const Site at, const float2) -> float4 { return at.color; }
-
-template <typename Layer>
-[[gnu::always_inline]] static inline auto content_at(const Layer_site<Layer> at, const float2 place) -> float4 {
-    return at.clamped(place);
-}
-
 template <typename Effect, bool Varied, typename At, typename Pictures>
 [[gnu::always_inline]] static inline auto applied(
     const At at, const device void* const record, const int size, const thread effect_placement& placed, const device uchar* const chain, const Field_textures textures, const Pictures pictures)
     -> float4 {
     const Site site(at);
-    const auto content = [&](const float2 place) __attribute__((always_inline)) { return unpremultiply(site.linear(content_at(at, place))); };
+    const auto content = [&](const float2 place) __attribute__((always_inline)) {
+        if constexpr (metal::is_same_v<At, Site>) {
+            return unpremultiply(site.linear(at.color));
+        } else {
+            return unpremultiply(site.linear(at.clamped(place)));
+        }
+    };
     const Effect_fields fields{site.bounds, site.pixel, placed.time, placed.shutter, textures, content, pictures};
     const auto share = [&](const float2 place) __attribute__((always_inline)) -> float {
         if constexpr (Varied) {
@@ -512,7 +472,22 @@ template <typename Effect, bool Varied, typename At, typename Pictures>
     const auto laid = [&](const thread effect_placement& here, const thread Effect& effect) __attribute__((always_inline)) {
         const float amount = site.touches(site.position, float2(here.spread)) ? metal::saturate(here.mix) : 0.0F;
         const Followed_effect<Effect, Varied, decltype(fields)> element{fields, chain, placed, effect};
-        return effect_masked(effect, at, Effect_mask{amount, Varied && placed.masked != 0U, share}, Effect_elements{element}, here.blending, placed.keeps_reach != 0U);
+        const Blending_parameters blending = here.blending;
+        const auto in_quad = [&]() __attribute__((always_inline)) {
+            const Altered found = altered(effect, at, Effect_mask{amount, Varied && placed.masked != 0U, share}, Effect_elements{element}, placed.keeps_reach != 0U, 0, 0, 0);
+            const auto dissolved = [&] { return float(dissolve_threshold(as_type<uint2>(int2(metal::floor(site.texel()))), 0U) < found.share); };
+            const float shown = blending.mode == blending_mode_code_dissolve ? dissolved() : found.share;
+            const auto joined = [&] {
+                const bool as_stored = blending.space == blending_space_code_signal;
+                const auto entered = [&](const float4 color) { return as_stored ? color : display_decoded(color, site.encoding); };
+                const float4 backdrop = entered(at.center());
+                const float4 source = entered(found.color);
+                const float4 color = crossfaded(backdrop, float4(blended_emission(blending, backdrop, packed_layer(source)), source.a), shown);
+                return as_stored ? color : display_encoded(color, site.encoding);
+            };
+            return amount <= 0.0F ? at.center() : shown >= 1.0F && replaces(blending.mode) ? found.color : joined();
+        };
+        return metal::quad_any(amount > 0.0F) ? in_quad() : at.center();
     };
     const auto held = [&](const thread Effect& effect) __attribute__((always_inline)) -> float4 {
         if constexpr (Varied) {
@@ -559,11 +534,6 @@ static inline auto effect_site(const Layer_site<Layer> at, long, long, long, lon
     return at;
 }
 
-static inline auto texture_site(const uint2 pixel, const uint2 extent, const float width, const shading_color_encoding encoding, const Effect_picture image = {}, const float4 margin = float4(0.0F))
-    -> Site {
-    return {float4(float2(0.0F), float2(extent) * width - margin.xy - margin.zw), shading::sample_position(pixel) * width - margin.xy, width, encoding, image};
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Effect, bool Varied>
@@ -580,7 +550,13 @@ template <typename Effect, bool Varied>
     const Placed_rows rows(placement);
     const float4 margin(placed.margin);
     const auto picture = [&](const uint index) { return rows.picture(images[index].texture, index); };
-    const Site place = texture_site(pixel, extent, placed.pixel, placed.encoding, placed.image != 0U ? picture(placed.image - 1U) : Effect_picture{}, margin);
+    const Site place{
+        float4(float2(0.0F), float2(extent) * placed.pixel - margin.xy - margin.zw),
+        shading::sample_position(pixel) * placed.pixel - margin.xy,
+        placed.pixel,
+        placed.encoding,
+        placed.image != 0U ? picture(placed.image - 1U) : Effect_picture{}
+    };
     const float4 color = metal::is_null_texture(source) ? float4(1.0F) : source.read(pixel);
     const Site site = with<&Site::color, &Site::colors, &Site::payload, &Site::reads>(place, color, colors, step_after<Effect>(record), placed.reads);
     const Texture_layer layer{source, levels, float4(-margin.xy, float2(extent) * placed.pixel), placed.across, placed.down};
@@ -588,10 +564,8 @@ template <typename Effect, bool Varied>
     output.write(applied<Effect, Varied>(at, record, int(sizeof(Effect)), placed, rows.chain(placed.chain), Field_textures{images, place.bounds.zw}, picture), pixel);
 }
 
-#define INSTANTIATE_NAMED_EFFECT(name, ...) \
-    INSTANTIATE(name, kernel, effect_drawn, __VA_ARGS__, false); \
-    INSTANTIATE(name "_varied", kernel, effect_drawn, __VA_ARGS__, true)
-
-#define INSTANTIATE_EFFECT(record) INSTANTIATE_NAMED_EFFECT(#record, record)
+#define INSTANTIATE_EFFECT(record) \
+    INSTANTIATE(#record, kernel, effect_drawn, record, false); \
+    INSTANTIATE(#record "_varied", kernel, effect_drawn, record, true)
 
 #endif

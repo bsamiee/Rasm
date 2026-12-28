@@ -496,7 +496,7 @@ auto check_values(const reconstruction_frame& frame, Effect effect) -> std::expe
             {.holds = !moving || (frame.view.depth.scale != 0.0F && std::isfinite(frame.view.depth.scale) && std::isfinite(frame.view.depth.offset)),
                 .reason = "must state how depth is stored",
                 .control = "view.depth"},
-            {.holds = !moving || (vectors.span < 0.0F && vectors.moment == 0.0F && vectors.across.y == 0.0F && vectors.down.x == 0.0F && finite({vectors.across.x, vectors.down.y})),
+            {.holds = !moving || (vectors.span < 0.0F && vectors.moment == 0.0F && vectors.across.y == 0.0F && vectors.down.x == 0.0F && finite(packed_float2{vectors.across.x, vectors.down.y})),
                 .reason = "must lead from this frame to the one before, along the sides of the picture",
                 .control = "vectors"},
             {.holds = !moving || (frame.pre_exposure >= 0.0F && std::isfinite(frame.pre_exposure)), .reason = "must be positive, or 0 for none", .control = "pre_exposure"},

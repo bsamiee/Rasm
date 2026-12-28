@@ -64,19 +64,23 @@ public struct Design: Equatable, Sendable {
 // --- [VALUES]
 
 extension Design {
-    private func parts(knowing catalog: DesignCatalog) -> DesignParts { DesignParts(knowing: catalog, relativeTo: directory, fields: content["fields"]?.entries ?? [:], holding: held) }
+    private func parts(knowing catalog: DesignCatalog) -> DesignParts { DesignParts(knowing: catalog, relativeTo: directory, within: content, holding: held) }
 
     private func gathering(_ parts: DesignParts, _ write: (DesignParts) throws(RenderingError) -> JSONValue) throws(RenderingError) -> Self {
         let written = try write(parts)
-        let added = parts.fields.filter { name, _ in content["fields"]?[name] == nil }
-        let fields = (written["fields"]?.entries ?? [:]).merging(added) { written, _ in written }
-        return Self(fields.isEmpty ? written : written.stating("fields", fields), relativeTo: directory, holding: parts.held)
+        let whole: JSONValue = parts.added.reduce(written) { whole, added -> JSONValue in
+            let entries: [String: JSONValue] = whole[added.key]?.entries ?? [:]
+            return whole.stating(added.key, entries.merging(added.value) { held, _ in held })
+        }
+        let settled = whole.settled(since: content, by: parts)
+        let named = settled.mentions
+        return Self(settled, relativeTo: directory, holding: parts.held.filter { name, _ in named.contains(name) })
     }
 
     private func encoded(_ value: some Encodable, at place: String, by parts: DesignParts) throws(RenderingError) -> JSONValue {
         let steps = DesignPlace(place).steps
         let stated = try parts.encoded(value)
-        return steps.count == 2 && steps.first == .name("fields") ? parts.releasing(stated) : stated
+        return steps.count == 2 && steps.first == .name(Field.section) ? parts.releasing(stated) : stated
     }
 
     public func value<Value: Decodable>(_ type: Value.Type = Value.self, at place: String = "", knowing catalog: DesignCatalog = [:]) throws(RenderingError) -> Value {
@@ -86,9 +90,9 @@ extension Design {
     public func setting<Value: Codable>(_ place: String = "", to value: Value, knowing catalog: DesignCatalog = [:]) throws(RenderingError) -> Self {
         try requireOpen(place)
         return try gathering(parts(knowing: catalog)) { parts throws(RenderingError) in
-            let made = try encoded(value, at: place, by: parts)
             let earlier = content.value(at: DesignPlace(place).steps[...])
             let read = earlier.flatMap { earlier in try? encoded(parts.decoded(Value.self, from: earlier, at: place), at: place, by: parts) }
+            let made = try encoded(value, at: place, by: parts)
             let kept = earlier.flatMap { earlier in read.map { read in made.keeping(earlier, readAs: read) } } ?? made
             return try writing(kept, at: place, in: content)
         }
@@ -176,15 +180,22 @@ extension Design {
 
 extension Design {
     public var pictures: [Picture] {
-        content.paths().compactMap { place, path in
+        content.files(under: "path").compactMap { place, path in
             let picture = try? parts(knowing: [:]).picture(content.value(at: DesignPlace(place).steps[...]) ?? .null)
-            return path.isEmpty ? nil : picture.map { picture in Picture(place: place, path: path, picture: picture) }
+            return picture.map { picture in Picture(place: place, path: path, picture: picture) }
         }
     }
 
+    public var clips: [String: URL] {
+        Dictionary(content.files(under: "clip").map { file in (file.path, URL(naming: file.path, relativeTo: directory)) }) { first, _ in first }
+    }
+
     package func naming(_ paths: [String: String], relativeTo directory: URL) throws(RenderingError) -> Self {
-        let moved = try pictures.compactMap { shown in paths[shown.path].map { path in (place: "\(shown.place).path", path: path) } }
-        let content = try moved.reduce(Result<JSONValue, RenderingError>.success(content)) { held, move in
+        func moved(_ key: String) -> [(place: String, path: String)] {
+            content.files(under: key).compactMap { file in paths[file.path].map { path in (place: DesignPlace.inner(key, of: file.place), path: path) } }
+        }
+        let moves: [(place: String, path: String)] = moved("path") + moved("clip")
+        let content = try moves.reduce(Result<JSONValue, RenderingError>.success(content)) { held, move in
             held.flatMap { held in Result { () throws(RenderingError) in try writing(.string(move.path), at: move.place, in: held) } }
         }.get()
         return Self(content, relativeTo: directory, holding: held.filter { path, _ in paths[path] == nil })
@@ -201,18 +212,16 @@ extension Design {
 }
 
 extension JSONValue {
-    fileprivate func stating(_ name: String, _ entries: [String: Self]) -> Self { .object((self.entries ?? [:]).merging([name: .object(entries)]) { _, stated in stated }) }
-
-    fileprivate func paths(at place: String = "") -> [(place: String, path: String)] {
+    fileprivate func files(under key: String, at place: String = "") -> [(place: String, path: String)] {
         switch self {
         case .object(let entries):
             let own: [(place: String, path: String)] =
-                switch (entries["path"], entries["content"]) {
-                case (.string(let path)?, .some): [(place, path)]
-                case (_, _): []
+                switch entries[key] {
+                case .string(let path)? where !path.isEmpty && (key != "path" || entries["content"] != nil): [(place, path)]
+                case .some, nil: []
                 }
-            return own + entries.sorted { one, other in one.key < other.key }.flatMap { name, value in value.paths(at: DesignPlace.inner(name, of: place)) }
-        case .array(let list): return list.enumerated().flatMap { index, value in value.paths(at: "\(place)[\(index)]") }
+            return own + entries.sorted { one, other in one.key < other.key }.flatMap { name, value in value.files(under: key, at: DesignPlace.inner(name, of: place)) }
+        case .array(let list): return list.enumerated().flatMap { index, value in value.files(under: key, at: "\(place)[\(index)]") }
         case .null, .bool, .integer, .unsignedInteger, .number, .string: return []
         }
     }

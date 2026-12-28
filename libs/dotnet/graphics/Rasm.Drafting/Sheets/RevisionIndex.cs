@@ -35,7 +35,7 @@ public sealed record RevisionScheme {
     [MethodShape]
     public static Fin<RevisionScheme> Validated(string letters, int minWidth, int maxWidth, int draftDigits, params Seq<string> stages)
         => (Fault.Unless(letters.Length is not 1 && letters.All(char.IsUpper) && stages.ForAll(static stage => stage.All(char.IsLetter)), DraftingReason.Characters, (letters, stages)),
-            Fault.Unless(letters.Distinct().Count() == letters.Length && stages.Distinct().Count == stages.Count, DraftingReason.Repeated, (letters, stages)),
+            Fault.Unless(toSeq(letters).Distinct().Count == letters.Length && stages.Distinct().Count == stages.Count, DraftingReason.Repeated, (letters, stages)),
             Fault.Unless(!stages.IsEmpty, DraftingReason.Empty, nameof(Stages)),
             Fault.Unless(minWidth >= 1 && minWidth <= maxWidth && maxWidth <= (letters.Length > 0 ? 5 : 8) && draftDigits is >= 0 and <= 8, DraftingReason.Range, (minWidth, maxWidth, draftDigits)))
             .Apply((_, _, _, _) => new RevisionScheme(letters, minWidth, maxWidth, draftDigits, stages.Strict())).As();
@@ -158,14 +158,14 @@ public sealed record RevisionTableForm {
         SheetBounds Cell(UnitsNet.Length left, UnitsNet.Length width, int row) => new(left, RowHeight * -(row + 1), left + width, RowHeight * -row);
         UnitsNet.Length height = UnitMath.Min(style.Height, RowHeight / 2);
         Seq<UnitsNet.Length> lefts = Columns.Scan(UnitsNet.Length.Zero, static (at, column) => at + column.Width).Strict();
-        Seq<(SheetBounds Area, string Text, LabelAnchor Anchor)> cells =
-            (Area: Cell(UnitsNet.Length.Zero, Width, 0), Text: Title, Anchor: LabelAnchor.Center)
-                .Cons(Columns.Map((column, index) => (Area: Cell(lefts[index], column.Width, 1), Text: column.Heading, Anchor: LabelAnchor.Center)))
+        Seq<(SheetBounds Area, Option<string> Text, LabelAnchor Anchor)> cells =
+            (Area: Cell(UnitsNet.Length.Zero, Width, 0), Text: Some(Title), Anchor: LabelAnchor.Center)
+                .Cons(Columns.Map((column, index) => (Area: Cell(lefts[index], column.Width, 1), Text: Some(column.Heading), Anchor: LabelAnchor.Center)))
             + revisions.Map((revision, row) => Columns.Map((column, index) => (
-                Area: Cell(lefts[index], column.Width, row + 2), Text: column.Text(revision).IfNone(""), column.Anchor))).Flatten();
+                Area: Cell(lefts[index], column.Width, row + 2), Text: column.Text(revision), column.Anchor))).Flatten();
         return new(
             cells.Map(cell => (thin, cell.Area.Outline)),
-            cells.Filter(static cell => cell.Text.Length > 0).Map(cell => cell.Anchor is LabelAnchor.Center
-                ? (cell.Text, At: cell.Area.Center, Height: height, cell.Anchor) : style.Written(cell.Text, cell.Area, cell.Area.Center.Y, height)));
+            cells.Choose(cell => cell.Text.Filter(static text => text.Length > 0).Map(text => cell.Anchor is LabelAnchor.Center
+                ? (Text: text, At: cell.Area.Center, Height: height, cell.Anchor) : style.Written(text, cell.Area, cell.Area.Center.Y, height))));
     }
 }

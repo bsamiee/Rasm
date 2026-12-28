@@ -24,7 +24,9 @@ namespace Rasm.Imaging.Filters;
 
 public closed record PointSpread {
     [Description("Star a point in focus becomes as its light bends around the opening and all that stands in it")]
-    public sealed record Diffraction(Cameras.Diffraction Star, Gamut Working) : PointSpread;
+    public sealed record Diffraction(Cameras.Diffraction Star, Gamut Working) : PointSpread {
+        [Description("Picture hung in the opening, by which light passes")] public Option<Picture> Opening { get; init; }
+    }
     [Description("Light of a point out of focus, by the blur of red, green, blue and alpha in pixels")]
     public sealed record Bokeh(LensPupil Pupil, Vector4 Radii) : PointSpread {
         public LensGlass Glass { get; init; } = LensGlass.Default;
@@ -59,7 +61,15 @@ public closed record ImageFilter {
     public sealed record AdaptiveSharpen(float Amount, float Radius, float Onset, float Ceiling, Gamut Working) : ImageFilter;
     public sealed record Dilate(int Width, int Height, ImmutableArray<float> Probe) : ImageFilter;
     public sealed record Crop(Rectangle Region) : ImageFilter;
-    public sealed record Scale(PixelExtent Extent, Sampling Sampling) : ImageFilter;
+    [Description("The picture at another size, averaged as light. An axis with fewer pixels than the picture has takes the first filter, one with more the second")]
+    public sealed record Scale(PixelExtent Extent, Resampling Shrinking, Resampling Growing) : ImageFilter {
+        public Scale(PixelExtent extent, Resampling filter) : this(extent, filter, filter) { }
+
+        [Description("Part of the picture the whole result shows. All of it when empty")] public Option<Rectangle> Region { get; init; }
+        [Description("Size of the whole result and the first pixel of this part in it, which holds the same pixels there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("What lies beyond the sides of that part")] public (WrapMode Across, WrapMode Down) Border { get; init; } = (WrapMode.Clamp, WrapMode.Clamp);
+        [Description("Averages the four lanes apart, as light that covers nothing needs. Pictures of numbers always are")] public bool Apart { get; init; }
+    }
     public sealed record Residual(Picture Reference, Picture Estimate) : ImageFilter;
     public sealed record Transpose : ImageFilter;
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;
@@ -97,10 +107,28 @@ public closed record ImageFilter {
         public Vector2 Strength { get; init; } = Vector2.One;
         public Vector4 ChannelScale { get; init; } = Vector4.One;
         public LensGlass Glass { get; init; } = LensGlass.Default;
+        [Description("Picture hung in the opening, by which light passes")] public Option<Picture> Opening { get; init; }
         [Description("Stops by which clipped white was brighter than the picture holds")] public float Highlights { get; init; }
         [Description("Most pixels from the middle of a blur to its rim")] public float Detail { get; init; } = 8f;
         [Description("The same for a light so bright that its blur shows by itself")] public float HighlightDetail { get; init; } = 32f;
         public WrapMode Border { get; init; } = WrapMode.Clamp;
+        [Description("Size of the whole picture and the first pixel of this part in it. The radius and the view of the lens are those of the whole")]
+        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Light that spreads wide on either side of the focus and the blur of it, as this filter gives them of the whole picture. A part then reads what is near to it alone")]
+        public HashMap<(bool Front, bool Radius), Picture> Far { get; init; }
+        [Description("Times the whole picture was halved to that light")] public int Halvings { get; init; }
+        [Description("Gives one of those pictures in place of the blurred one")] public Option<(bool Front, bool Radius)> Gives { get; init; }
+
+        [Description("Every picture of far light it reads")]
+        internal Seq<(bool Front, bool Radius)> Spreading {
+            get {
+                bool stated = Depth.IsSome || Radii.IsSome;
+                bool before = stated ? Radii.IsSome || Strength.X > 0f : Radius < 0d;
+                bool behind = stated || Share.IsSome || !before;
+                return Seq((Front: true, Blurs: before), (Front: false, Blurs: behind)).Filter(static side => side.Blurs)
+                    .Bind(static side => Seq((side.Front, Radius: false), (side.Front, Radius: true))).Strict();
+            }
+        }
     }
     [Description("Light smeared along a path through each place, in pixels from its middle to its end: one way everywhere, away from a center, around it, or along a picture of motion")]
     public sealed record Smeared(Vector2 Travel, Gamut Working) : ImageFilter {
@@ -143,6 +171,11 @@ public closed record ImageFilter {
         public Option<Picture> Infrared { get; init; }
         [Description("Part of the light a flickering lamp gives")]
         public Option<Picture> Lamp { get; init; }
+        [Description("Mean light of each column of the whole picture, which a smear lays over it, as this filter gives it of a small copy")]
+        public Option<Picture> Columns { get; init; }
+        public SensorResult Result { get; init; } = SensorResult.Picture;
+
+        internal bool Measures => Result == SensorResult.Raw || Result == SensorResult.Columns;
     }
     public sealed record LocalTone(
         [property: Description("Gains on detail by its width as a share of the short side, narrowest first. A width between two takes a gain between theirs, one past the ends the nearest")]
@@ -220,6 +253,7 @@ public closed record ImageFilter {
     }
     public sealed record CoherentLines(float Width, float Threshold, float Softness, float Coherence, Vector4 Ink, Vector4 Paper, Gamut Working, double Smoothing = 1.5d) : ImageFilter {
         [Description("Light below which the paper fills with ink, 0 for lines alone")][Range(0d, 65504d)] public float Fill { get; init; }
+        [Description("Directions the lines join along, as Printing.Form measures them. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
     }
     public sealed record EdgeMatte(PositionalOperation.ThresholdMatte Matte, [property: Description("Pixels each way over which the slope of light is measured")] float Reach = 1f) : ImageFilter;
     public sealed record Hatched(Seq<Hatch_layer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
@@ -238,6 +272,9 @@ public closed record ImageFilter {
     public sealed record Stippled(Stipple Dots, Gamut Working) : ImageFilter {
         [Description("What dots are drawn out along and move with")] public FormLead Lead { get; init; } = new();
         [Description("Shape of a dot in red over its square, drawn to the right, in place of a disc")] public Option<Picture> Stamp { get; init; }
+        [Description("Places to begin from, as this filter gives them")] public Option<Picture> Start { get; init; }
+        [Description("Gives a texel for each dot in place of the drawing: its place in pixels right and down, below 0 where there is none, and the pixels of full darkness it stands for")]
+        public bool Places { get; init; }
     }
     [Description("Paint on a sheet. The picture and the painting are linear light of Rec.709")]
     public sealed record Painted(PaintedSheet Work) : ImageFilter {
@@ -329,6 +366,14 @@ public sealed partial class RepairStage {
     [Description("Noise of the electronics, as strong in shadow as in light")] public static readonly RepairStage Light = new("light");
     [Description("Grain of counted light, even in the square root")] public static readonly RepairStage Photons = new("photons");
     [Description("Grain of film and texture of a surface, which are shares of the light")] public static readonly RepairStage Density = new("density");
+}
+
+[SmartEnum]
+public sealed partial class SensorResult {
+    [Description("The finished picture")] public static readonly SensorResult Picture = new();
+    [Description("Share of full scale each sensel reads, below 0 where noise falls under black")] public static readonly SensorResult Raw = new();
+    [Description("Linear light at the rows of the raw picture")] public static readonly SensorResult Developed = new();
+    [Description("Mean light of each column, which a smear lays over the picture")] public static readonly SensorResult Columns = new();
 }
 
 [SmartEnum]

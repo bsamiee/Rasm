@@ -26,6 +26,7 @@ from rasm.nodes.trees.links import endpoints
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import grouped, reachable
+from rasm.render.compositor_effects import render_effects
 from rasm.render.view_layers.selection import layer_of, rendered_layers
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -67,7 +68,7 @@ UNSEEN: Final = frozenset(
 
 UNSEEN_LEAVES: Final = frozenset({
     *("active_index", "active_material", "active_material_index", "active_shape_key_index", "hide_select", "hide_viewport", "select", "show_expanded"),
-    *("stamp_note_text", "use_overwrite", "use_placeholder", "use_stamp_note"),
+    *("stamp_note_text", "use_lock_interface", "use_overwrite", "use_placeholder", "use_single_layer", "use_stamp_note"),
 })
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -90,6 +91,11 @@ def dependencies(*parts: tuple[bpy.types.Scene, str | None]) -> Outcome[tuple[Ma
     return accumulated(
         (Ok(rendered_layers(scene)) if name is None else layer_of(scene, name).map(lambda layer: (layer,))).bind(lambda layers, scene=scene: pictured(scene, layers)) for scene, name in parts
     )
+
+
+def settings_fingerprint(scene: bpy.types.Scene, /) -> Outcome[ContentHash]:
+    """Hashes the settings of a scene that a picture shows, those of its layers and all it refers to left out."""
+    return _reader()(scene).map(lambda held: held.digest)
 
 
 @overload
@@ -134,10 +140,10 @@ def _by_name(found: Mapping[Reached, ContentHash | None], /) -> Mapping[str, str
     trees = {tree: owner for owner in owners.values() if isinstance(tree := getattr(owner, "node_tree", None), bpy.types.NodeTree) and tree.is_embedded_data}
 
     def name(owner: bpy.types.ID | bpy.types.ViewLayer) -> str:
-        return f"{owner.bl_rna.name} {owner.name_full if isinstance(owner, bpy.types.ID) else owner.name}"
+        return f"{owner.bl_rna.name} {owner.name_full if isinstance(owner, bpy.types.ID) else f'{owner.name} of {owner.id_data.name_full}'}"
 
     joined = grouped((name(trees.get(owners[subject], owners[subject])), digest) for subject, digest in found.items())
-    return {key: None if None in digests else content_hash(_Content, *digests).hex() for key, digests in joined.items()}
+    return {key: None if None in digests else content_hash(_Content, *dict.fromkeys(digests)).hex() for key, digests in joined.items()}
 
 
 # --- [CONTENT]
@@ -176,13 +182,14 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
             case bpy.types.Scene() if roots:
                 return Ok(UNKNOWN)
             case bpy.types.Scene() as scene:
-                effects = (effect for effect in scene.compositor_effects if effect.enable_for_render) if scene.render.use_compositing else ()
                 cameras = (camera for marker in scene.timeline_markers if (camera := marker.camera) is not None)
-                return _sealed(scene, ((scene, _seen(scene)),), refers=(*effects, *cameras, *rendered_layers(scene)))
+                return _sealed(scene, ((scene, _seen(scene)),), refers=(*render_effects(scene), *cameras, *rendered_layers(scene)))
             case bpy.types.ViewLayer(id_data=bpy.types.Scene() as scene) as layer:
                 items = tuple(item for item in layer.objects if not item.hide_render or item.animation_data is not None)
                 world = option.of_optional(layer.world_override or scene.world).to_list()
-                return _sealed(layer, ((layer, _seen(layer)),), refers=(*(items if layer.material_override is None else ((item,) for item in items)), *world))
+                return _sealed(
+                    layer, ((layer, _seen(layer)),), tuple(sorted(item.name_full for item in items)), refers=(*(items if layer.material_override is None else ((item,) for item in items)), *world)
+                )
             case bpy.types.Object() as item:
                 earlier = tuple(takewhile(lambda modifier: item not in roots or modifier.name != before_modifier, item.modifiers))
                 own = Descriptor.saved(item, lambda prop: prop != bpy.types.Object.bl_rna.properties["modifiers"])

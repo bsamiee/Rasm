@@ -481,7 +481,12 @@ auto mark_of(const Ruler_context& context, const Rank& rank, std::size_t major, 
     const ON_2dPoint on{across.screen};
     const Anchor anchor = anchor_of(run, shifted(on + (normal * (tick + (lettering.gap * context.dpi) + extent)), angle, -ON_2dVector{plate.Center()}), angle, lettering, context.dpi);
     return Mark{
-        .anchor = anchor, .reach = ON_PlaneEquation::CreateFromPointAndNormal(on, outward_of(across, normal)).MaximumValueAt(anchor.box), .fade = fade, .graduation = rank.index, .major = major
+        .anchor = anchor,
+        .root = rooted(view, across.point),
+        .reach = ON_PlaneEquation::CreateFromPointAndNormal(on, outward_of(across, normal)).MaximumValueAt(anchor.box),
+        .fade = fade,
+        .graduation = rank.index,
+        .major = major
     };
 }
 

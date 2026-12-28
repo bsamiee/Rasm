@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 public import Interface
 internal import MemberwiseInit
@@ -10,8 +11,8 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LiquidLevel: DrawnEffect {
-    public enum Depth: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LiquidLevel: DrawnEffect {
+    public enum Depth: String, Codable, Equatable, Sendable {
         case flat
         case round
     }
@@ -70,7 +71,7 @@ internal import simd
         (record.amplitude, record.meniscus) = (isStill ? 0 : Float(frame.points(amplitude)), Float(frame.points(meniscus)))
         (record.noise, record.crest, record.seed, record.colors) = (Float(noise), Float(crest), seed, UInt32(palette.count))
         (record.source, record.flow, record.regions) = (edge.source, Float(edge.flow), UInt32(edge.regions.count))
-        return EffectDraw(record, payload: edge.rows(), colors: palette, picture: edge.image.map(FieldPicture.image))
+        return EffectDraw(record, payload: edge.rows(), colors: palette, picture: edge.picture)
     }
 }
 

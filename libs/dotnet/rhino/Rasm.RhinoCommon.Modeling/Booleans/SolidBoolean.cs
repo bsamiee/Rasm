@@ -115,7 +115,7 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
                .Fold(new BoundingBox(Point3d.Origin, Point3d.Origin), static (held, box) => BoundingBox.Union(held, box))
            let boxes = read.Map(row => row.Box.IsValid ? row.Box : everywhere).Strict()
            let contents = read.Map(static row => row.Content).Strict()
-           from pairs in Search.Overlaps(boxes.Take(inputs).Strict(), LooserTolerance.IfNone(tolerances.Absolute),
+           from pairs in SpatialSearch.Overlaps(boxes.Take(inputs).Strict(), LooserTolerance.IfNone(tolerances.Absolute),
                Conversions.Present(Operation != SetOperation.Union, boxes.Skip(inputs).Strict()))
            select (Operation == SetOperation.Union ? Connected(inputs, pairs) : Reaching(inputs, pairs)).Map(solid => new SolidGroup(solid.Inputs, solid.Cutters, (tolerances,
                solid.Inputs.Map(at => contents[at]).Strict(), solid.Cutters.Map(at => contents[inputs + at]).Strict()))).Strict();

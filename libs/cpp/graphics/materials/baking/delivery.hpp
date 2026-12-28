@@ -1,9 +1,6 @@
 #pragma once
 
-#import <Metal/MTLBuffer.h>
-#import <Metal/MTLPixelFormat.h>
-#import <Metal/MTLTexture.h>
-#import <Metal/MTLTypes.h>
+#include <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <algorithm>
@@ -74,6 +71,8 @@ struct Padded_output {
 struct Delivery {
     explicit Delivery(Seams& closed)
         : recorder{closed.recorder}, stages{closed.stages}, seams{closed} {}
+
+    Delivery(const Delivery&) = delete;
 
     Recorder& recorder;
     Stages& stages;

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Data.Common;
 using ClickHouse.Driver.ADO;
 using LinqToDB.Mapping;
@@ -234,7 +235,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
     }
 
     [Fact]
-    public Task AReadPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush() => SeesFlushedWritesAsync(Tables.Select(new RowQuery<Sample>(Order: [new(s_id, SortOrder.Ascending)])));
+    public Task AReadPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush() => SeesFlushedWritesAsync(Tables.Select(new RowQuery<Sample>(Order: [new(s_id, ListSortDirection.Ascending)])));
 
     [Fact]
     public Task AQueryPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush()

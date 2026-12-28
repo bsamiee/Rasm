@@ -33,7 +33,7 @@ internal import simd
         let moved = side * (simd_abs(held.shift) * max(1, abs(held.follow.x), abs(held.follow.y), abs(held.follow.z)) + slid)
         return EffectDraw(
             glitch, members: blocks.members(at: \.blocks), picture: motion.map { motion in .texture(motion) }, reach: CGSize(width: CGFloat(moved.x), height: CGFloat(moved.y)),
-            refusal: frame.refusal(of: glitch, by: imaging_glitch_fits))
+            refusal: frame.refusal(of: glitch, by: unsafe imaging_glitch_fits))
     }
 }
 

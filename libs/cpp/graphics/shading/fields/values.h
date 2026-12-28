@@ -66,7 +66,7 @@ typedef struct LANES("length", "share") field_ramp {
     field_repeat past MEANING("What follows past its ends") SUBJECT(pattern);
     field_basis basis;
     packed_float3 start PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place it starts at, in the lengths of its basis") SUBJECT(pattern);
-    packed_float3 end PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place it reaches its whole length at") SUBJECT(pattern);
+    packed_float3 end PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place it reaches its whole length at") SUBJECT(pattern) PER_PIECE;
     uint32_t along FIELD("Field whose first lane it measures in place of the way from its start, so that any field repeats at its length, counted from 1, 0 for that way");
 #ifdef __METAL_VERSION__
     template <typename Read>
@@ -177,41 +177,41 @@ MEANING("Length and share a ramp measures at a number, as along another field th
 // --- [COMBINATIONS]
 
 MEANING("What two numbers make, a comparison turning and a least or a greatest rounding its corner over a width") static inline float field_combination_joined(
-    const field_operation operation, const float a, const float b, const float width) {
-    const float apart = SCALAR(fabs)(a - b);
+    const field_operation operation, const float first, const float second, const float width) {
+    const float apart = SCALAR(fabs)(first - second);
     const float overlap = width > apart ? 1.0F - apart / width : 0.0F;
     const float corner = 0.25F * width * overlap * overlap;
-    const float level = width > 0.0F ? SCALAR(fmin)(SCALAR(fmax)((a - b) / width + 0.5F, 0.0F), 1.0F) : a > b ? 1.0F : a < b ? 0.0F : 0.5F;
-    const float turned = PRECISE(atan2)(b, a) / 6.2831853F;
+    const float level = width > 0.0F ? SCALAR(fmin)(SCALAR(fmax)((first - second) / width + 0.5F, 0.0F), 1.0F) : first > second ? 1.0F : first < second ? 0.0F : 0.5F;
+    const float turned = PRECISE(atan2)(second, first) / 6.2831853F;
     switch (operation) {
     case field_operation_over:
-        return b;
+        return second;
     case field_operation_sum:
-        return a + b;
+        return first + second;
     case field_operation_difference:
-        return a - b;
+        return first - second;
     case field_operation_product:
-        return a * b;
+        return first * second;
     case field_operation_quotient:
-        return b != 0.0F ? a / b : 0.0F;
+        return second != 0.0F ? first / second : 0.0F;
     case field_operation_power:
-        return SCALAR(pow)(SCALAR(fmax)(a, 0.0F), b);
+        return SCALAR(pow)(SCALAR(fmax)(first, 0.0F), second);
     case field_operation_least:
-        return SCALAR(fmin)(a, b) - corner;
+        return SCALAR(fmin)(first, second) - corner;
     case field_operation_greatest:
-        return SCALAR(fmax)(a, b) + corner;
+        return SCALAR(fmax)(first, second) + corner;
     case field_operation_apart:
         return apart;
     case field_operation_above:
         return level * level * (3.0F - 2.0F * level);
     case field_operation_united:
-        return a + b - a * b;
+        return first + second - first * second;
     case field_operation_length:
-        return SCALAR(sqrt)(a * a + b * b);
+        return SCALAR(sqrt)(first * first + second * second);
     case field_operation_heading:
         return turned < 0.0F ? turned + 1.0F : turned;
     }
-    return b;
+    return second;
 }
 
 #ifdef __METAL_VERSION__

@@ -28,7 +28,6 @@ from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier, NonNegative
 from rasm.render.cameras import camera_type
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -157,8 +156,6 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
         view, blur = self.perspective, self.motion_blur
         amounts = (*(math("ABSOLUTE", amount) for amount in (view.heading, view.elevation, blur.turn, blur.zoom)), vector_math("LENGTH", blur.travel))
         return reduce(mul, (*(math("COMPARE", amount, 0.0, 0.0) for amount in amounts), *(switch(use, 1.0, 0.0) for use in (self.corner_pin.use, self.shake.use))))
-
-    requested = PassRequest(precise=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

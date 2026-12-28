@@ -152,9 +152,10 @@ inline auto material_margin::inside(const Surface_state held) const -> Dual<2> {
     return area.value > 0.0F ? dressed() : Dressed_face{};
 }
 
-[[gnu::always_inline]] inline auto material_dressing::lost(const Surface_state held) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_dressing::lost(const Surface_state held) const -> Surface_loss {
     const Dual<2> body = held.body_hardness > 0.0F ? Dual<2>(held.body_hardness) : held.hardness;
-    return max(worked(held.with<&Surface_state::hardness, &Surface_state::constituent_breadth>(body, INFINITY)).loss, 0.0F);
+    const Dressed_face own = worked(held.with<&Surface_state::hardness, &Surface_state::constituent_breadth>(body, INFINITY));
+    return {max(own.loss, 0.0F), own.reached.value};
 }
 
 [[gnu::always_inline]] inline auto material_dressing::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {

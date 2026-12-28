@@ -95,7 +95,7 @@ internal sealed record LookLibrary {
            from unread in presets.IterM(Unread)
            select unit;
 
-    private static IO<Unit> Noticed((Option<Preset<SavedLook>> Before, Option<Preset<SavedLook>> After) change) {
+    private static IO<Unit> Noticed((Option<PresetEntry<SavedLook>> Before, Option<PresetEntry<SavedLook>> After) change) {
         string message = (change.Before.Map(static held => held.Name), change.After.Map(static held => held.Name)) switch {
             ( { IsNone: true }, _) => "Notice.Look.ExternalAdd",
             (_, { IsNone: true }) => "Notice.Look.ExternalRem",
@@ -105,7 +105,7 @@ internal sealed record LookLibrary {
             ("name", preset.Name), ("place", Wording.Place(preset.Location, LocalText.Culture)))) >> Unread(preset));
     }
 
-    private static IO<Unit> Unread(Preset<SavedLook> preset)
+    private static IO<Unit> Unread(PresetEntry<SavedLook> preset)
         => Look.Of(preset).Match(Succ: static _ => unitIO, Fail: static error => IO.lift(() => Session.Failed(error)));
 
     // --- [EDITS]
@@ -146,7 +146,7 @@ internal sealed record LookLibrary {
 
     internal static IO<Unit> Export(Look look, FilePath path) => IO.lift(look.Preset).Bind(preset => Saved.Export(preset, path));
 
-    private static IO<Unit> Kept(RhinoDoc doc, string said, IO<Preset<SavedLook>> save, bool regraded)
+    private static IO<Unit> Kept(RhinoDoc doc, string said, IO<PresetEntry<SavedLook>> save, bool regraded)
         => Commits.Commit(doc, said,
             from saved in save
             from current in ReadWithGrade(doc)

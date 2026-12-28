@@ -113,8 +113,7 @@ internal static class QueuePlanning {
             };
         }, PanelLayout.Thumbnails(62f, 40f) with { ScrollChosenIntoView = true },
             workspace.View.Entry, entry => ViewRows.Stand(workspace, entry));
-        IO<Unit> compare = Workspace.Write(workspace.Document, view =>
-            view.Sheet is SheetState.Compare ? (workspace with { View = view }).CloseSheet().View : view with { Sheet = new SheetState.Compare(view.Sheet.Seen) });
+        IO<Unit> compare = workspace.Write(static live => live.Everywhere());
         View title = new Heading(Wording.Write(LocalText.Culture, "Views.CountTitle")) {
             Summary = Wording.Write(LocalText.Culture, "Views.Count", ("chosen", chosen.Count), ("total", entries.Count)),
             Actions = [

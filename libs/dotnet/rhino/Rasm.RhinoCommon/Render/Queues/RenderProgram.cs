@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
@@ -48,6 +49,7 @@ public abstract record RenderProgram {
 public sealed record RenderProgram<TWork, TKept>(string Name, int Version, Func<RhinoDoc, RenderTurn<TWork, TKept>, IO<JobPlan>> Open) : RenderProgram(Name, Version) {
     public StoreCodec<TWork> Work { get => field ?? RhinoJson.Info<TWork>(); init; }
     public StoreCodec<TKept> Kept { get => field ?? RhinoJson.Info<TKept>(); init; }
+    [Description("Runs once a job has ended, whatever became of it, with the model still open")]
     public Func<RhinoDoc, RenderTurn<TWork, TKept>, IO<Unit>> Finish { get; init; } = static (_, _) => unitIO;
 
     public Fin<QueuedJob> Job(string title, int frames, TWork work) => Work.Encode(work).Map(encoded => new QueuedJob(Name, Version, title, frames, encoded));

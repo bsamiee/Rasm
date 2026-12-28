@@ -1,4 +1,4 @@
-#include "graphics/effects/charts.h"
+#include "graphics/effects/imaging/scaled_colors.h"
 #include "view.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

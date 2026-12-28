@@ -51,6 +51,8 @@ typedef struct Material_region {
     metal_grid_origin mapped MEANING("Place of the first texel in the maps measured around it");
     Relief_domain measured MEANING("Domain of those maps, which can end before the wall does");
     float spanned MEANING("Meters of relief the surface is formed without, by steps as wide as half of it, 0 for the steps of a texel");
+    uint32_t solid MEANING("1 where positions state an object, which has no flat whole");
+    uint32_t reserved;
 } Material_region;
 
 typedef struct Material_supply {
@@ -63,14 +65,14 @@ typedef struct Material_supply {
     float bias[material_supply_lanes];
 } Material_supply;
 
-static_assert(sizeof(Material_region) == 184U && __builtin_offsetof(Material_region, rows) == 96U);
+static_assert(sizeof(Material_region) == 192U && __builtin_offsetof(Material_region, rows) == 96U);
 static_assert(sizeof(Material_supply) == 64U);
 
 #ifdef __METAL_VERSION__
 
 constant uint material_supplies_stated [[function_constant(material_supplies_constant)]];
-constant uint material_supply_count = metal::is_function_constant_defined(material_supplies_stated) ? material_supplies_stated : 0U;
-constant bool material_has_supplies = material_supply_count > 0U;
+
+static inline auto material_supply_count() -> uint { return is_function_constant_defined(material_supplies_stated) ? material_supplies_stated : 0U; }
 
 static inline auto extent_of(const constant Material_region& region) -> uint2 { return uint2(region.extent.x, region.extent.y); }
 
@@ -110,7 +112,7 @@ struct Raster_place {
 
 // --- [TEXELS]
 
-static inline auto window_origin(const constant Material_region& region) -> int2 { return int2(region.mapped.x, region.mapped.y) - int2(region.first.x, region.first.y); }
+static inline auto window_origin(const constant Material_region& region) -> int2 { return int2(uint2(region.mapped.x, region.mapped.y)) - int2(uint2(region.first.x, region.first.y)); }
 
 static inline auto coverage_at(metal::texture2d<float, metal::access::read> positions, metal::texture2d<uint, metal::access::read> slots, const constant Material_region& region, const uint2 pixel)
     -> float {
@@ -218,7 +220,7 @@ struct Supplies {
 
     MEANING("A property within a radius, over what the relief alone has: between the supplies next below and above that size, the later over the earlier of one size, each where it covers") auto
     within(const uint property, const float radius, const metal::array<Dual<2>, 4> relief) const -> metal::array<Dual<2>, 4> {
-        const Steps<material_supplies_most> count(material_supply_count);
+        const Steps<material_supplies_most> count(material_supply_count());
         const float2 sizes = fold(count, float2(-1.0F), [&](const uint index, const float2 held) {
             const float own = rows[index].radius;
             return rows[index].property == property ? metal::select(held, float2(own), bool2(held.x < 0.0F || own <= radius, held.y < radius)) : held;

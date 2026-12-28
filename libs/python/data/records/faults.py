@@ -186,10 +186,9 @@ def typed[T](kind: type[T], subject: object, value: object, /) -> Outcome[T]:
 def converted_value[T](kind: TypeForm[T], subject: object, value: object, /) -> Outcome[T]:
     """Returns value converted to a type msgspec reads, `INVALID` fault holding the type or constraint it misses."""
     try:
-        held: T = msgspec.convert(value, kind)
+        return Ok(msgspec.convert(value, kind))
     except msgspec.ValidationError as error:
         return Error(Fault.of(Reason.INVALID, subject, error))
-    return Ok(held)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -291,10 +291,9 @@ internal static class KeptFrames {
             (from kept in use(() => frame)
              from run in GradeEffect.Run(Some(doc), stack)
              from pixels in kept.Proxy(1280, proxy => (run with { Depth = Some(OutputDepth.UInt8), Camera = Some(kept.Camera) }).Rendered(proxy))
-             from codec in IO.lift(JpegCodec.Validated(82, JpegColor.Ratio420))
              from metadata in OutputTarget.Metadata(doc, Some(frame.Camera))
              from bytes in use(static () => new MemoryStream())
-             from written in new ImageFile.Jpeg(pixels, codec).Write(metadata, bytes)
+             from written in new PictureFile.Raster(pixels, ImageFormat.Jpeg, OutputDepth.UInt8) { Quality = 82 }.Write(metadata, bytes)
              select new PushAttachment($"{print.Entry:N}{ImageFormat.Jpeg.Extension}", MediaTypeNames.Image.Jpeg, bytes.ToArray())).Bracket()).As());
 }
 

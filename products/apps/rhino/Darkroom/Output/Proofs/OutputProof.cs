@@ -190,7 +190,7 @@ internal closed record OutputProof(FilePath Path) {
 
     private static IO<Inspection> Inspected(Reading file, FileStamp stamp, CultureInfo culture)
         => from accepted in file.Publication.Traverse(published => published.Confirm(file.Path)).As()
-           from metadata in ImageFile.Metadata(file.Path.To())
+           from metadata in PictureFile.Metadata(file.Path.To())
            from sheets in ProofImages.Read(file, stamp, metadata.Fields.ContainsKey(nameof(OutputExport.StMap)), culture)
            let camera = metadata.Fields.Find(nameof(CameraView)).Bind(static text => RhinoJson.Decoded<CameraView>(nameof(CameraView), text).ToOption())
            let units = metadata.Fields.Find(nameof(Rhino.Render.RenderSettings.ImageUnitSystem)).Bind(static text =>

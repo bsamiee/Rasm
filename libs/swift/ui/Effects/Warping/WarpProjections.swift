@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Encoding
 internal import Foundation
 internal import Imaging
 internal import ImagingLayout
@@ -13,7 +14,7 @@ internal import simd
 // --- [HOMOGRAPHIES]
 
 extension Warp {
-    @MemberwiseInit(.public) public struct Affine: WarpStep {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Affine: WarpStep {
         public var transform: CGAffineTransform = CGAffineTransform(a: 1.02, b: 0, c: 0, d: 1.02, tx: -0.01, ty: -0.01)
         public var share: Varying = 1
 
@@ -26,7 +27,7 @@ extension Warp {
         }
     }
 
-    @MemberwiseInit(.public) public struct CornerPin: WarpStep {
+    @DefaultedCodable @MemberwiseInit(.public) public struct CornerPin: WarpStep {
         public var topLeft: UnitPoint = UnitPoint(x: 0.03, y: 0.02)
         public var topRight: UnitPoint = UnitPoint(x: 0.97, y: 0.02)
         public var bottomRight: UnitPoint = .bottomTrailing
@@ -47,7 +48,7 @@ extension Warp {
         }
     }
 
-    @MemberwiseInit(.public) public struct Tilt: WarpStep {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Tilt: WarpStep {
         public var across: CGFloat = 0
         public var down: CGFloat = 0.15
         public var zoom: CGFloat = 1
@@ -65,7 +66,7 @@ extension Warp {
         }
     }
 
-    @MemberwiseInit(.public) public struct Shake: WarpStep {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Shake: WarpStep {
         public var travel: SIMD2<Float> = SIMD2(repeating: 0.001)
         public var turn: Angle = .degrees(0.05)
         public var zoom: Float = 0
@@ -93,7 +94,7 @@ extension Warp {
 // --- [LENSES]
 
 extension Warp {
-    public enum Projection: Equatable, Sendable {
+    @TaggedCodable(tag: "kind") public enum Projection: Equatable, Sendable {
         case rectilinear(fieldOfView: Angle = .degrees(60))
         case equirectangular
         case cylindrical(sweep: Angle = .degrees(180), height: Float = 0)
@@ -137,7 +138,7 @@ extension Warp {
         }
     }
 
-    @MemberwiseInit(.public) public struct Panorama: WarpStep {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Panorama: WarpStep {
         public var output: Projection = .rectilinear()
         public var input: Projection = .rectilinear()
         public var heading: Angle = .degrees(5)
@@ -158,8 +159,8 @@ extension Warp {
         }
     }
 
-    @MemberwiseInit(.public) public struct Lens: WarpStep {
-        public enum Direction: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Lens: WarpStep {
+        public enum Direction: String, Codable, Equatable, Sendable {
             case distort
             case correct
         }

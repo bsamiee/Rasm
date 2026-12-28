@@ -1,6 +1,9 @@
 """Compositor effects placed on a scene and the pixels they give, for suites naming this module in `pytest_plugins`."""
 
 from collections.abc import Mapping
+from contextlib import ExitStack
+import sys
+from types import MappingProxyType
 
 import bpy
 import msgspec
@@ -9,9 +12,10 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.addons.addon import Addon
+from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import Extension
-from rasm.compositing.effects.catalog import SceneEffects
-from rasm.compositing.effects.declaration import CompositorEffect, Entry
+from rasm.compositing.effects.catalog import EffectCatalog, Phase, SceneEffects
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.datablocks.rna.values import Value
@@ -61,7 +65,36 @@ class PreviewSampler(msgspec.Struct, frozen=True):
         return settled(self.preview.sampled(self.addon, self.scene, entries, numpy.ascontiguousarray(plane, dtype=numpy.float32), viewpoint=viewpoint))
 
 
+class EffectPreview(msgspec.Struct, frozen=True):
+    """Shows what records of effects do to a plane of pixels, with no extension that offers them."""
+
+    sampler: PreviewSampler
+
+    def offering(self, *records: type[CompositorRecord]) -> SceneEffects:
+        """Find the effects of the scene, by a catalog of what the modules of these records make of them, in this order."""
+        found = (held for record in records for held in vars(sys.modules[record.__module__]).values() if isinstance(held, CompositorEffect) and held.record is record)
+        return SceneEffects(self.sampler.scene, EffectCatalog(phases=(Phase(key="shown", members=tuple(found)),)), self.sampler.addon.manifest.id)
+
+    def __call__(
+        self, plane: NDArray[numpy.float32], /, *records: CompositorRecord, viewpoint: CameraPose | bpy.types.Object = CameraPose.TOP, hidden: Mapping[Identifier, Value] = MappingProxyType({})
+    ) -> NDArray[numpy.float32]:
+        """Pass a plane through effects in the order given, which the scene has for as long. `hidden` enters inputs of the last one that no record shows."""
+        scene, effects = self.sampler.scene, self.offering(*dict.fromkeys(map(type, records)))
+        scene.render.resolution_y, scene.render.resolution_x = plane.shape[:2]
+        with ExitStack() as scope:
+            *_, last = [settled(effects.place(Entry(record), scope=scope)) for record in records]
+            settled(last.enter(hidden, scope=scope))
+            return self.sampler(tuple(scene.compositor_effects), plane, viewpoint=viewpoint)
+
+
 # --- [FIXTURES] -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def shown(registered: Registered, camera_scene: bpy.types.Scene) -> EffectPreview:
+    """Show what effects do to a plane, seen by the preview of an extension that registers nothing else."""
+    preview = PreviewScene()
+    return EffectPreview(PreviewSampler(registered((preview,)), camera_scene, preview))
 
 
 @pytest.fixture
@@ -72,4 +105,4 @@ def sampler(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene) -
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["EffectPlacement", "PreviewSampler"]
+__all__ = ["EffectPlacement", "EffectPreview", "PreviewSampler"]

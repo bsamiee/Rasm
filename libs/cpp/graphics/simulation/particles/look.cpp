@@ -69,7 +69,10 @@ auto shown(const simulation_particle_drawing& drawing) -> std::expected<Shown, s
 }
 
 auto planned(const simulation_particle_drawing& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within("capacity", drawing.capacity, 1.0, 0x1p26).and_then([&] { return shown(drawing); }).transform([&](const Shown& made) {
+    const auto drawable = [](Shown made) static {
+        return within("fields", static_cast<double>(pictures_in(made.rows).size()), 0.0, simulation_particles_picture_limit).transform([&] { return std::move(made); });
+    };
+    return within("capacity", drawing.capacity, 1.0, 0x1p26).and_then([&] { return shown(drawing); }).and_then(drawable).transform([&](const Shown& made) {
         Plan plan{request, simulation_particle_sprites_role_sprites};
         const auto supplied = [&](simulation_particle_sprites_role role, std::uint64_t bytes) { return plan.supplied(role, buffer(bytes)); };
         const auto store = supplied(simulation_particle_sprites_role_store, sizeof(simulation_particle_store));
@@ -83,7 +86,7 @@ auto planned(const simulation_particle_drawing& drawing, const scheduling_reques
                         store,
                         plan.supplied(simulation_particle_sprites_role_fluence, {.kind = scheduling_resource_kind_volume})},
                 .records = {Record{made.rows.bytes}, Record{made.record}},
-                .handles = handles_of(plan, made.rows, simulation_particle_sprites_role_pictures)},
+                .handles = Bound_pictures{plan, simulation_particle_sprites_role_pictures, pictures_in(made.rows)}.handles(made.rows, 0U)},
             scheduling_access_written);
         return plan;
     });
@@ -97,7 +100,7 @@ extern "C" auto simulation_particle_sprites_plan(const simulation_particle_drawi
 }
 
 extern "C" auto simulation_particle_sprites_pictures_read(const simulation_particle_drawing* drawing, field_picture_slot* slots, std::size_t count) noexcept -> std::size_t {
-    return named([&] { return shown(*drawing).transform([](const auto& made) static { return slots_of(made.rows); }); }, slots, count);
+    return named([&] { return shown(*drawing).transform([](const auto& made) static { return pictures_in(made.rows); }); }, slots, count);
 }
 
 }

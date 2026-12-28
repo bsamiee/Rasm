@@ -43,8 +43,8 @@ public sealed class ClosestTests {
         using LineCurve farther = new(new Point3d(8, 5, 9), new Point3d(8, 5, 12));
         using LineCurve closer = new(new Point3d(3, 0, 2), new Point3d(3, 0, 4));
         Seq<GeometryBase> candidates = [farther, closer];
-        ClosestPair found = Assert.Single((await RhinoHost.RunAsync(new Closest(candidates).Run(source))).ToSeq());
-        Assert.Equal(Some(1), found.Candidate);
+        ClosestPair found = Assert.Single((await RhinoHost.RunAsync(new Closest(candidates).Run(ModelGrid.Model, source))).ToSeq());
+        Assert.Equal(1, found.Candidate);
         RhinoHost.PointsClose(new Point3d(3, 0, 0), found.OnSubject.Point, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new Point3d(3, 0, 2), found.OnOther.Point, ModelGrid.Model.Absolute);
     }
@@ -55,6 +55,17 @@ public sealed class ClosestTests {
     [InlineData(double.NaN)]
     public async Task AnInvalidDistanceLimitCannotSilentlyBecomeAnUnboundedSearch(double limit) {
         using LineCurve line = new(Point3d.Origin, new Point3d(8, 0, 0));
-        _ = await Expect.FailReasonAsync(new Closest(new Point3d(2, 0, 1)) { Within = Some(limit) }.Run(line), RhinoReason.OutOfRange);
+        using Point beside = new(new Point3d(2, 0, 1));
+        _ = await Expect.FailReasonAsync(new Closest(beside) { Within = Some(limit) }.Run(ModelGrid.Model, line), RhinoReason.OutOfRange);
+    }
+
+    [Fact]
+    public async Task CurveDistanceUsesTheClosestPointIncludingPastTheEndpoint() {
+        using LineCurve line = new(new Point3d(1, 3, 5), new Point3d(9, 3, 5));
+        (double beside, double past, double on) = await RhinoHost.RunAsync(Closest.Field(line, static field =>
+            IO.pure((field.Distance(new(4, 0, 1)), field.Distance(new(21, 0, 1)), field.Distance(new(7, 3, 5))))));
+        Assert.Equal(5d, beside, ModelGrid.Model.Absolute);
+        Assert.Equal(13d, past, ModelGrid.Model.Absolute);
+        Assert.Equal(0d, on, ModelGrid.Model.Absolute);
     }
 }

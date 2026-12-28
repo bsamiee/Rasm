@@ -233,6 +233,6 @@ internal static class MeshingFidelity {
         internal IO<T> Meshing<T>(Option<MeshingParameters> given, Func<MeshingParameters, IO<T>> work)
             => given.Match(
                 Some: work,
-                None: () => use(() => conditions.Fidelity == Fidelity.Draft ? MeshingParameters.FastRenderMesh : MeshingParameters.Default).Bind(work).Bracket());
+                None: () => use(() => conditions.Quality == Quality.Draft ? MeshingParameters.FastRenderMesh : MeshingParameters.Default).Bind(work).Bracket());
     }
 }

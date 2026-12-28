@@ -141,6 +141,12 @@ inline auto plane_record(const ON_Plane& plane) -> rhino_plane {
     };
 }
 
+inline auto line_record(const ON_Line& line) -> rhino_line { return {.from = std::bit_cast<rhino_point>(line.from), .to = std::bit_cast<rhino_point>(line.to)}; }
+
+inline auto circle_record(const ON_Circle& circle) -> rhino_circle { return {.plane = plane_record(circle.plane), .radius = circle.radius}; }
+
+inline auto arc_record(const ON_Arc& arc) -> rhino_arc { return {.plane = plane_record(arc.plane), .radius = arc.radius, .angle_radians = std::bit_cast<rhino_interval>(arc.DomainRadians())}; }
+
 inline auto bounding_box_of(const rhino_bounding_box& box) -> std::expected<ON_BoundingBox, Rhino_error> { return check(std::bit_cast<ON_BoundingBox>(box)); }
 
 inline auto line_of(const rhino_line& line) -> std::expected<ON_Line, Rhino_error> { return check(ON_Line{std::bit_cast<ON_3dPoint>(line.from), std::bit_cast<ON_3dPoint>(line.to)}); }

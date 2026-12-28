@@ -141,7 +141,7 @@ public struct MaterialPreview: View {
         return drag.simultaneously(with: pinch)
     }
 
-    private func angles(_ translation: CGSize, over height: CGFloat) -> SIMD2<Double> { SIMD2(translation.width, translation.height) / max(1, height) * .pi }
+    private func angles(_ translation: CGSize, over height: CGFloat) -> SIMD2<Double> { SIMD2(Double(translation.width), Double(translation.height)) * (.pi / Double(max(1, height))) }
 
     private func moved(by angles: SIMD2<Double>, magnified magnification: CGFloat) -> CameraPose? {
         pose?.orbited(by: angles, vertical: SIMD3(0, 1, 0)).dollied(by: 1 / max(magnification, 0.01))

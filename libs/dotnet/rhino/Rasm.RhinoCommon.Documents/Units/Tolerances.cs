@@ -36,13 +36,13 @@ public sealed partial class Tolerances {
 }
 
 [SmartEnum]
-public sealed partial class Fidelity {
-    public static readonly Fidelity Final = new();
-    public static readonly Fidelity Draft = new();
+public sealed partial class Quality {
+    public static readonly Quality Final = new();
+    public static readonly Quality Draft = new();
 }
 
 public sealed record Conditions(Tolerances Tolerances) {
-    public Fidelity Fidelity { get; init; } = Fidelity.Final;
+    public Quality Quality { get; init; } = Quality.Final;
 
     public Option<IProgress<double>> Progress { get; init; }
 

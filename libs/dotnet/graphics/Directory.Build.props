@@ -20,7 +20,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Typed Records">
-        <RecordHeader Include="$(NativeSources)imaging/color/dither.h" Namespace="Rasm.Imaging.Color" />
+        <RecordHeader Include="$(NativeSources)imaging/color/dither.h;$(NativeSources)shading/color/transfers.h" Namespace="Rasm.Imaging.Color" />
+        <RecordHeader Include="$(NativeSources)imaging/filters/resizing.h" Namespace="Rasm.Imaging.Pixels" />
         <RecordHeader Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/diffraction.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/flares.h;$(NativeSources)imaging/camera/glare.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/sensors.h;$(NativeSources)shading/color/spectra.h" Namespace="Rasm.Imaging.Cameras" />
         <RecordHeader Include="$(NativeSources)imaging/analysis/stripes.h;$(NativeSources)imaging/painting/glyphs.h;$(NativeSources)imaging/painting/kuwahara.h;$(NativeSources)imaging/painting/mosaics.h;$(NativeSources)imaging/painting/paint.h;$(NativeSources)imaging/painting/stippling.h;$(NativeSources)shading/color/pigment.h" Namespace="Rasm.Imaging.Painting" />
         <RecordHeader Include="$(NativeSources)imaging/print/copying.h;$(NativeSources)imaging/print/halftones.h;$(NativeSources)imaging/print/inks.h;$(NativeSources)imaging/print/paper.h;$(NativeSources)imaging/print/processes.h;$(NativeSources)imaging/print/proof.h;$(NativeSources)imaging/print/sheet_light.h;$(NativeSources)imaging/print/variation.h;$(NativeSources)shading/fields/paper.h;$(NativeSources)shading/surfaces/folding.h" Namespace="Rasm.Imaging.Print" />
@@ -32,6 +33,9 @@
         <RecordHeader Include="$(NativeSources)effects/volumes/fire.h;$(NativeSources)effects/volumes/froxels.h;$(NativeSources)effects/volumes/lit_scene.h;$(NativeSources)shading/light/media.h;$(NativeSources)shading/light/transport.h;$(NativeSources)shading/visibility.h" Namespace="Rasm.Imaging.Volumes" />
         <RecordHeader Include="$(NativeSources)effects/layers/indirect_light.h" Namespace="Rasm.Imaging.Filters" />
         <RecordHeader Include="$(NativeSources)effects/transitions/scene.h;$(NativeSources)shading/fields/star_crack.h;$(NativeSources)shading/textures.h" Namespace="Rasm.Imaging.Transitions" />
+        <RecordType Include="Rasm.Imaging.Color.Transfer" Declaration="shading_transfer" Looks="true" />
+        <RecordType Include="Rasm.Imaging.Color.LogCurve" Declaration="Log_curve_parameters" />
+        <RecordType Include="Wacton.Unicolour.DynamicRange" Declaration="Dynamic_range_parameters" />
         <RecordType Include="Rasm.Imaging.Patterns.NoiseSource" Declaration="field_noise" />
         <RecordType Include="Rasm.Imaging.Skies.Aurora" Declaration="effect_aurora" />
     </ItemGroup>

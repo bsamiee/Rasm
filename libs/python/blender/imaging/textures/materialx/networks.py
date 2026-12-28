@@ -18,7 +18,23 @@ _TEXT: Final = frozenset((FILENAME_TYPE_STRING, STRING_TYPE_STRING))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Operand = Node | Input | bool | float | str | tuple[float, ...]
+type Operand = Node | Input | bool | float | str | tuple[float, ...] | Stated
+
+
+class Stated(msgspec.Struct, frozen=True):
+    """A value with what an input states beside it.
+
+    Attributes:
+        value: Literal, or the node or interface input behind it.
+        unit: MaterialX unit of a length.
+        space: MaterialX color space of a color or a file.
+        output: Output of a node that has several.
+    """
+
+    value: Node | Input | bool | float | str | tuple[float, ...]
+    unit: str = ""
+    space: str = ""
+    output: str = ""
 
 
 class Network(msgspec.Struct, frozen=True):
@@ -53,31 +69,19 @@ class Network(msgspec.Struct, frozen=True):
                 raise MaterialXError(category, kind, "no overload reads", {name: _shape(value) for name, value in inputs.items()})
 
     @staticmethod
-    def connect(node: InterfaceElement, port: Input, value: Operand, /) -> Input:
+    def connect(node: InterfaceElement, port: Input, operand: Operand, /) -> None:
         """Writes a value on an input of a node by its definition, or connects the node or interface input behind it."""
-        held = node.addInput(port.getName(), port.getType())
-        match value:
-            case Node():
-                held.setConnectedNode(value)
-            case Input():
-                held.setInterfaceName(value.getName())
-            case _:
+        held, stated = node.addInput(port.getName(), port.getType()), operand if isinstance(operand, Stated) else Stated(operand)
+        match stated.value:
+            case Node() as source:
+                held.setConnectedNode(source)
+            case Input() as source:
+                held.setInterfaceName(source.getName())
+            case value:
                 held.setValueString(_text(value))
-        return held
-
-    @staticmethod
-    def stated(node: InterfaceElement, name: str, /) -> Input:
-        """Finds an input a node states.
-
-        Returns:
-            The input as the node holds it.
-
-        Raises:
-            MaterialXError: The node leaves it to its default.
-        """
-        if (held := node.getInput(name)) is None:
-            raise MaterialXError(node.getNamePath(), "states no input", name)
-        return held
+        for name, text in (("output", stated.output), ("colorspace", stated.space), ("unittype", "distance" if stated.unit else ""), ("unit", stated.unit)):
+            if text:
+                held.setAttribute(name, text)
 
     @staticmethod
     def port(node: Node, name: str, /) -> Input:
@@ -93,13 +97,6 @@ class Network(msgspec.Struct, frozen=True):
         if (held := next(found, None)) is None:
             raise MaterialXError(node.getNamePath(), "has no input", name)
         return held
-
-    @staticmethod
-    def measure(port: Input, unit: str, /) -> Input:
-        """States the unit of a length."""
-        port.setUnitType("distance")
-        port.setUnit(unit)
-        return port
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -126,6 +123,8 @@ def _accepts(definition: NodeDef, inputs: Mapping[str, Operand], /) -> bool:
 def _shape(value: Operand, /) -> str | int:
     """Type of a connected operand, or the number of components of a value, none for text."""
     match value:
+        case Stated(value=held):
+            return _shape(held)
         case Node() | Input():
             return value.getType()
         case str():
@@ -151,18 +150,6 @@ def unwrap[T](subject: object, outcome: Outcome[T], /) -> T:
 def component_count(kind: str, /) -> int:
     """Counts the numeric components of a MaterialX type, zero for a shader or text type."""
     return int(kind[-1]) if kind[:-1] in {"color", "vector"} else int(kind in {"float", "integer", "boolean"})
-
-
-def component_index(operation: str, output: str, width: int, /, *, index: object = None) -> int | None:
-    """Resolves an extraction or a named separate output to its component, absent for any other operation."""
-    match operation, output:
-        case "extract", _ if isinstance(index, int) and 0 <= index < width:
-            return index
-        case "separate2" | "separate3" | "separate4", "outr" | "outg" | "outb" | "outa" | "outx" | "outy" | "outz" | "outw":
-            position = "rgbaxyzw".index(output[-1]) % 4
-            return position if position < width else None
-        case _:
-            return None
 
 
 def selected_output(definition: InterfaceElement, name: str, /) -> Output:
@@ -243,4 +230,4 @@ def graph_values[T](
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Network", "component_count", "component_index", "graph_values", "selected_output", "unwrap"]
+__all__ = ["Network", "Stated", "component_count", "graph_values", "selected_output", "unwrap"]

@@ -91,7 +91,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particles_ro
     simulation_particles_role_store MEANING("Their count, first in the buffer, the births so far and what is owed"),
     simulation_particles_role_weights MEANING("Sums over the cells of every shape that gives birth, kept while the shapes stay as they are"),
     simulation_particles_role_moments MEANING("Times at which the cells of every grid give birth, kept while the grids stay as they are"),
-    simulation_particles_role_pictures MEANING("The first of the pictures and volumes that fields read, one role each")
+    simulation_particles_role_pictures MEANING("The first of the pictures and volumes that fields read, one role each however many fields read it")
 } simulation_particles_role;
 
 enum { simulation_particles_picture_limit = 48 };

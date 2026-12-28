@@ -1,6 +1,6 @@
 #include "lines.h"
 
-#include <embree4/rtcore.h>
+#include <embree4/rtcore_geometry.h>
 #include <oneapi/tbb/enumerable_thread_specific.h>
 
 #include <Eigen/Core>
@@ -24,33 +24,26 @@
 
 #include "atlas.hpp"
 #include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "graphics/shading/primitives.h"
 #include "lines.hpp"
 #include "scene.hpp"
-#include "topology.hpp"
 
 namespace geometry::meshes {
 
 namespace {
 
 using data::outcomes::borrowed;
-using data::outcomes::Overloaded;
 using data::outcomes::require;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Texel_place {
-    Eigen::Vector3f place;
-    Eigen::Vector3f facing;
-};
 
 struct Reading {
     float distance{std::numeric_limits<float>::max()};
     float height{std::numeric_limits<float>::max()};
     std::array<float, 4> stroke{};
     std::uint32_t line{absent};
+    std::uint32_t segment{absent};
 };
 
 struct Meetings {
@@ -76,20 +69,18 @@ auto drawn(std::span<const mesh_line_point> points, bool closed, std::uint32_t l
     }) | std::ranges::to<std::vector>();
 }
 
-auto bare_piece(const Eigen::Vector3f& start, const Eigen::Vector3f& end, std::uint32_t line, const Eigen::Vector3f& first, const Eigen::Vector3f& second) -> Piece {
-    return {
-        .segment =
-            {.start = {.place = packed(start), .width = 0.0F, .pressure = 1.0F}, .end = {.place = packed(end), .width = 0.0F, .pressure = 1.0F}, .along = {0.0F, (end - start).norm()}, .line = line},
-        .facings = {first, second}
-    };
+auto bare_piece(const std::array<Eigen::Vector3f, 2>& ends, std::uint32_t line, const Eigen::Vector3f& first, const Eigen::Vector3f& second) -> Piece {
+    const auto point = [](const Eigen::Vector3f& place) static { return mesh_line_point{.place = packed(place), .width = 0.0F, .pressure = 1.0F}; };
+    return {.segment = {.start = point(ends[0]), .end = point(ends[1]), .along = {0.0F, (ends[1] - ends[0]).norm()}, .line = line}, .facings = {first, second}};
 }
 
 // --- [CONTACTS]
 
-auto over(const Eigen::Vector3f& start, const Eigen::Vector3f& end, const Eigen::Matrix3f& corners, const Eigen::Vector3f& face, float gap) -> std::optional<std::array<Eigen::Vector3f, 2>> {
-    const auto limit = [&](float from, float to) -> Eigen::Vector2f {
-        const float crossing = from / (from - to);
-        return {from >= 0.0F ? 0.0F : to > from ? crossing : 2.0F, to >= 0.0F ? 1.0F : from > to ? crossing : -1.0F};
+auto over(const std::array<Eigen::Vector3f, 2>& ends, const Eigen::Matrix3f& corners, const Eigen::Vector3f& face, float gap) -> std::optional<std::array<Eigen::Vector3f, 2>> {
+    const auto& [start, end] = ends;
+    const auto limit = [&](float from, float into) -> Eigen::Vector2f {
+        const float crossing = from / (from - into);
+        return {from >= 0.0F ? 0.0F : into > from ? crossing : 2.0F, into >= 0.0F ? 1.0F : from > into ? crossing : -1.0F};
     };
     const auto beside = [&](int corner) -> Eigen::Vector2f {
         const Eigen::Vector3f inward = face.cross(corners.col((corner + 1) % 3) - corners.col(corner)).stableNormalized();
@@ -123,9 +114,8 @@ auto meetings(const Scene& scene, std::uint32_t receiver, std::uint32_t triangle
         const Eigen::Matrix3f other = scene.bodies[body].corners(index);
         const Eigen::Vector3f across = scene.bodies[body].face(index).stableNormalized();
         const auto side = [&](const Eigen::Matrix3f& from, int corner, const Eigen::Matrix3f& onto, const Eigen::Vector3f& face) {
-            return over(from.col(corner), from.col((corner + 1) % 3), onto, face, gap);
+            return over({from.col(corner), from.col((corner + 1) % 3)}, onto, face, gap);
         };
-        const auto clipped = [&](const std::array<Eigen::Vector3f, 2>& ends) { return over(ends[0], ends[1], other, across, gap); };
         const auto found = [&] {
             return std::array{
                        side(own, 0, other, across),
@@ -134,16 +124,16 @@ auto meetings(const Scene& scene, std::uint32_t receiver, std::uint32_t triangle
                        side(other, 0, own, out),
                        side(other, 1, own, out),
                        side(other, 2, own, out),
-                       crossing(own, other, across).and_then(clipped)
+                       crossing(own, other, across).and_then([&](const std::array<Eigen::Vector3f, 2>& ends) { return over(ends, other, across, gap); })
                    }
                    | std::views::join
-                   | std::views::transform([&](const std::array<Eigen::Vector3f, 2>& ends) { return bare_piece(ends[0], ends[1], body, out, Eigen::Vector3f::Zero()); })
+                   | std::views::transform([&](const std::array<Eigen::Vector3f, 2>& ends) { return bare_piece(ends, body, out, Eigen::Vector3f::Zero()); })
                    | std::ranges::to<std::vector>();
         };
         pieces.append_range(body != receiver && !out.isZero() && !across.isZero() ? found() : std::vector<Piece>{});
         return radius;
     };
-    scene.near(center, (own.colwise() - center).colwise().norm().maxCoeff() + gap, std::ref(meet));
+    each_near(*scene.tree, center, (own.colwise() - center).colwise().norm().maxCoeff() + gap, std::ref(meet));
     return pieces;
 }
 
@@ -163,133 +153,69 @@ auto contacts(const Scene& scene, const mesh_edge_search& search, const Progress
     });
 }
 
-// --- [NEAREST]
+// --- [EDGES]
 
-auto away_from(const Lines& lines, std::uint32_t segment, const Eigen::Vector3f& axis) -> float {
-    const auto& facings = lines.facings[segment];
-    const bool any_way = (facings[0].isZero() && facings[1].isZero()) || axis.isZero();
-    return any_way ? 0.0F : std::acos(std::clamp(std::max(facings[0].dot(axis), facings[1].dot(axis)), -1.0F, 1.0F));
+auto edges_found(const Placed& body, const mesh_edge_search& search) -> std::vector<Piece> {
+    const Shape& shape = *body.shape;
+    const auto& edges = shape.edges();
+    const auto kept = [&](std::uint32_t edge) -> bool {
+        const auto& stated = edges.edges[edge];
+        const float turn = edges.dihedrals[edge].turn;
+        switch (search.kind) {
+        case mesh_edge_kind_convex:
+            return stated.faces[1] != absent && turn > search.crease;
+        case mesh_edge_kind_concave:
+            return stated.faces[1] != absent && turn < -search.crease;
+        case mesh_edge_kind_boundary:
+            return stated.faces[1] == absent && stated.ends[0] != stated.ends[1] && edges.areas[stated.faces[0]] > 0.0F;
+        case mesh_edge_kind_contact:
+            return false;
+        }
+    };
+    const auto piece = [&](std::uint32_t edge) {
+        const auto& [ends, faces] = edges.edges[edge];
+        const Eigen::Vector3f second = faces[1] != absent ? edges.normals[faces[1]] : Eigen::Vector3f{Eigen::Vector3f::Zero()};
+        return bare_piece({body.outside(shape.points[ends[0]]), body.outside(shape.points[ends[1]])}, search.body, body.turn * edges.normals[faces[0]], body.turn * second);
+    };
+    return std::views::indices(static_cast<std::uint32_t>(edges.edges.size())) | std::views::filter(kept) | std::views::transform(piece) | std::ranges::to<std::vector>();
 }
 
-constexpr auto same_way = 1.4F;
+// --- [NEAREST]
+
+auto faces_away(const Lines& lines, std::uint32_t segment, const Eigen::Vector3f& facing) -> bool {
+    constexpr auto same_way = 1.4F;
+    const auto& facings = lines.facings[segment];
+    const bool any_way = (facings[0].isZero() && facings[1].isZero()) || facing.isZero();
+    return !any_way && std::min(angle_between(facings[0], facing), angle_between(facings[1], facing)) >= same_way;
+}
 
 auto nearer(const Nearest& first, const Nearest& second) -> Nearest { return second.outside < first.outside || (second.outside <= first.outside && second.segment > first.segment) ? second : first; }
 
-auto found_nearest(const Nearest& found) -> std::optional<Nearest> { return std::isfinite(found.distance) ? std::optional{found} : std::nullopt; }
-
-auto bound(const RTCBoundsFunctionArguments* arguments) -> void {
-    const auto& segment = static_cast<const Lines*>(arguments->geometryUserPtr)->segments[arguments->primID];
+constexpr auto bound = [](const RTCBoundsFunctionArguments* const arguments) static {
+    const auto& segment = static_cast<const mesh_lines*>(arguments->geometryUserPtr)->segments[arguments->primID];
     const Eigen::Vector3f reach = Eigen::Vector3f::Constant(0.5F * std::max(segment.start.width, segment.end.width));
-    const Eigen::Vector3f low = vector_of(segment.start.place).cwiseMin(vector_of(segment.end.place)) - reach;
-    const Eigen::Vector3f high = vector_of(segment.start.place).cwiseMax(vector_of(segment.end.place)) + reach;
-    *arguments->bounds_o = bounds_between(low, high);
-}
+    const Eigen::Vector3f low = lifted(vector_of(segment.start.place).cwiseMin(vector_of(segment.end.place)) - reach, Eigen::Vector3f::Constant(-1.0F));
+    const Eigen::Vector3f high = lifted(vector_of(segment.start.place).cwiseMax(vector_of(segment.end.place)) + reach, Eigen::Vector3f::Constant(1.0F));
+    *arguments->bounds_o = {.lower_x = low.x(), .lower_y = low.y(), .lower_z = low.z(), .upper_x = high.x(), .upper_y = high.y(), .upper_z = high.z()};
+};
 
-auto reading(const Lines& lines, const Nearest& found, const Texel_place& at, const Eigen::Vector3f& up) -> Reading {
+auto reading(const Lines& lines, const Nearest& found, const Surface_point& at, const Eigen::Vector3f& up) -> Reading {
     const auto& segment = lines.segments[found.segment];
-    const Eigen::Vector3f away = at.place - lines.place(found);
+    const Eigen::Vector3f away = at.place() - lines.place(found);
     const Eigen::Vector3f side = vector_of(segment.end.place) - vector_of(segment.start.place);
     return {
         .distance = found.distance,
         .height = away.dot(up),
         .stroke =
             {std::lerp(segment.along.x, segment.along.y, found.share),
-                side.isZero() ? 0.0F : std::copysign(1.0F, away.dot(at.facing.cross(side))),
+                side.isZero() ? 0.0F : std::copysign(1.0F, away.dot(at.face().cross(side))),
                 std::lerp(segment.start.width, segment.end.width, found.share),
                 std::lerp(segment.start.pressure, segment.end.pressure, found.share)},
-        .line = segment.line
+        .line = segment.line,
+        .segment = found.segment
     };
 }
 
-inline constexpr auto each_nearest = [](this const auto& self,
-                                         const Lines& lines,
-                                         const std::vector<std::optional<Texel_place>>& places,
-                                         std::uint32_t across,
-                                         const Block& block,
-                                         const std::vector<std::uint32_t>& members,
-                                         float reach,
-                                         const auto& visit) -> void {
-    constexpr auto most_candidates = 24UZ;
-    const auto place = [&](std::uint32_t member) -> Eigen::Vector3f { return places[member]->place; };
-    const auto box = std::ranges::fold_left(members, Eigen::AlignedBox3f{}, [&](Eigen::AlignedBox3f held, std::uint32_t member) { return held.extend(place(member)); });
-    const float radius = 0.5F * box.sizes().norm();
-    const Eigen::Vector3f axis = std::ranges::fold_left(members, Eigen::Vector3f{Eigen::Vector3f::Zero()}, [&](const Eigen::Vector3f& sum, std::uint32_t member) -> Eigen::Vector3f {
-        return sum + places[member]->facing;
-    }).stableNormalized();
-    const float spread =
-        std::acos(std::clamp(std::ranges::fold_left(members, 1.0F, [&](float least, std::uint32_t member) { return std::min(least, axis.dot(places[member]->facing)); }), -1.0F, 1.0F));
-    std::vector<Nearest> candidates;
-    float bound = reach + radius;
-    const auto gather = [&](const Nearest& found, float held) {
-        const float turn = away_from(lines, found.segment, axis);
-        candidates.append_range(std::views::single(found) | std::views::take(turn - spread < same_way && found.outside <= held ? 1 : 0));
-        bound = turn + spread < same_way ? std::min(bound, found.outside + 2.0F * radius) : bound;
-        return std::min(held, bound);
-    };
-    lines.near(box.center(), bound, std::ref(gather));
-    std::erase_if(candidates, [&](const Nearest& found) { return found.outside > bound; });
-    const bool read = candidates.size() <= most_candidates || block.side <= 2U;
-    std::ranges::for_each(members | std::views::take(read ? std::ssize(members) : 0Z), [&](std::uint32_t member) {
-        const auto& at = *places[member];
-        std::invoke(visit, member, found_nearest(std::ranges::fold_left(candidates, Nearest{}, [&](const Nearest& held, const Nearest& candidate) {
-            const auto here = lines.from(candidate.segment, at.place);
-            return here.outside <= reach && away_from(lines, here.segment, at.facing) < same_way ? nearer(held, here) : held;
-        })));
-    });
-    parted(block, block.side / 2U, std::span{members}.first(read ? 0UZ : members.size()), across, [&](const Block& part, const std::vector<std::uint32_t>& inside) {
-        self(lines, places, across, part, inside, reach, visit);
-    });
-};
-
-// --- [FINDING]
-
-auto edges_found(const Shape& shape, mesh_edge_kind kind, float crease) -> std::vector<Piece> {
-    const auto matching = [&](const auto& matches) {
-        const auto& edges = shape.edges();
-        return edges.edges | std::views::filter(matches) | std::views::transform([&](const Edge& edge) {
-            const Eigen::Vector3f second = edge.shared() ? edges.normals[edge.faces[1]] : Eigen::Vector3f{Eigen::Vector3f::Zero()};
-            return bare_piece(shape.points[edge.ends[0]], shape.points[edge.ends[1]], 0U, edges.normals[edge.faces[0]], second);
-        }) | std::ranges::to<std::vector>();
-    };
-    switch (kind) {
-    case mesh_edge_kind_convex:
-        return matching([&](const Edge& edge) { return edge.shared() && edge.turn > crease; });
-    case mesh_edge_kind_concave:
-        return matching([&](const Edge& edge) { return edge.shared() && edge.turn < -crease; });
-    case mesh_edge_kind_boundary:
-        return matching([&](const Edge& edge) { return !edge.shared() && edge.ends[0] != edge.ends[1] && shape.edges().areas[edge.faces[0]] > 0.0F; });
-    case mesh_edge_kind_contact:
-        return {};
-    }
-}
-
-auto lines_found(const Scene& scene, const mesh_edge_search& search, const Progress& progress) -> std::expected<std::vector<Piece>, mesh_status> {
-    const auto& body = scene.bodies[search.body];
-    const auto outside = [&](const Piece& piece) {
-        const auto end = [&](const mesh_line_point& point) { return mesh_line_point{.place = packed(body.outside(vector_of(point.place))), .width = point.width, .pressure = point.pressure}; };
-        return Piece{
-            .segment = {.start = end(piece.segment.start), .end = end(piece.segment.end), .along = piece.segment.along, .line = search.body},
-            .facings = {body.turn * piece.facings[0], body.turn * piece.facings[1]}
-        };
-    };
-    const auto edges = [&] { return edges_found(*body.shape, search.kind, search.crease) | std::views::transform(outside) | std::ranges::to<std::vector>(); };
-    return search.kind == mesh_edge_kind_contact ? contacts(scene, search, progress) : body.shape->connect(progress).transform(edges);
-}
-
-}
-
-Lines::Lines(const std::vector<Piece>& pieces)
-    : segments(std::from_range, pieces | std::views::transform(&Piece::segment)),
-      facings(std::from_range, pieces | std::views::transform(&Piece::facings)),
-      device(rtcNewDevice(nullptr)),
-      tree(rtcNewScene(device.get())) {
-    const std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>> shape{rtcNewGeometry(device.get(), RTC_GEOMETRY_TYPE_USER)};
-    rtcSetGeometryUserPrimitiveCount(shape.get(), static_cast<unsigned int>(segments.size()));
-    rtcSetGeometryUserData(shape.get(), this);
-    rtcSetGeometryBoundsFunction(shape.get(), bound, nullptr);
-    rtcCommitGeometry(shape.get());
-    rtcAttachGeometry(tree.get(), shape.get());
-    rtcCommitScene(tree.get());
 }
 
 auto Lines::from(std::uint32_t segment, const Eigen::Vector3f& point) const -> Nearest {
@@ -300,18 +226,18 @@ auto Lines::from(std::uint32_t segment, const Eigen::Vector3f& point) const -> N
 }
 
 auto Lines::near(const Eigen::Vector3f& point, float reach, const std::function<float(const Nearest&, float)>& visit) const -> void {
-    each_near(tree.get(), point, reach, [&](std::uint32_t segment, float radius) { return visit(from(segment, point), radius); });
+    each_near(*tree, point, reach, [&](std::uint32_t, std::uint32_t segment, float radius) { return visit(from(segment, point), radius); });
 }
 
-auto Lines::nearest(const Eigen::Vector3f& point, const Eigen::Vector3f& facing, float reach) const -> std::optional<Nearest> {
+auto Lines::nearest(const Eigen::Vector3f& point, const Eigen::Vector3f& facing, float reach, std::uint32_t guess) const -> std::optional<Nearest> {
     Nearest held;
     const auto closer = [&](const Nearest& found, float radius) {
-        const bool counts = found.outside <= radius && away_from(*this, found.segment, facing) < same_way;
+        const bool counts = found.outside <= radius && !faces_away(*this, found.segment, facing);
         held = nearer(held, counts ? found : Nearest{});
         return counts ? found.outside : radius;
     };
-    near(point, reach, std::ref(closer));
-    return found_nearest(held);
+    near(point, guess < segments.size() ? closer(from(guess, point), reach) : reach, std::ref(closer));
+    return std::isfinite(held.distance) ? std::optional{held} : std::nullopt;
 }
 
 auto Lines::place(const Nearest& found) const -> Eigen::Vector3f {
@@ -320,29 +246,48 @@ auto Lines::place(const Nearest& found) const -> Eigen::Vector3f {
     return start + found.share * (vector_of(segment.end.place) - start);
 }
 
+auto strung(std::span<const Piece> pieces, const Progress& progress) -> std::expected<std::unique_ptr<mesh_lines>, mesh_status> {
+    auto made = std::make_unique<mesh_lines>();
+    made->segments.assign_range(pieces | std::views::transform(&Piece::segment));
+    made->facings.assign_range(pieces | std::views::transform(&Piece::facings));
+    const std::array geometry{std::unique_ptr<RTCGeometryTy, std::constant_wrapper<rtcReleaseGeometry>>{rtcNewGeometry(device().get(), RTC_GEOMETRY_TYPE_USER)}};
+    rtcSetGeometryUserPrimitiveCount(geometry[0].get(), static_cast<unsigned int>(pieces.size()));
+    rtcSetGeometryUserData(geometry[0].get(), made.get());
+    rtcSetGeometryBoundsFunction(geometry[0].get(), bound, nullptr);
+    return tree_over(geometry, progress).transform([&](auto tree) {
+        made->tree = std::move(tree);
+        return std::move(made);
+    });
+}
+
 extern "C" mesh_status mesh_lines_create(const mesh_line* _Nullable lines, size_t count, mesh_lines* _Nullable* _Nonnull made) noexcept {
-    return boundary({}, [&](const Progress&) {
+    return boundary({}, [&](const Progress& progress) {
         const auto make = [&](std::span<const mesh_line> rows) {
-            const auto stated = [&] { return std::ranges::all_of(rows, [](const mesh_line& line) static { return line.points != nullptr || line.count == 0UZ; }); };
-            return require(count < absent && stated(), mesh_status_invalid).transform([&] {
-                const auto pieces = std::views::indices(static_cast<std::uint32_t>(count))
-                                    | std::views::transform([&](std::uint32_t index) { return drawn(borrowed(rows[index].points, rows[index].count), rows[index].closed != 0U, index); })
-                                    | std::views::join
-                                    | std::ranges::to<std::vector>();
-                *made = std::make_unique<mesh_lines>(pieces).release();
+            const bool stated = count < absent && std::ranges::all_of(rows, [](const mesh_line& line) static { return line.points != nullptr || line.count == 0UZ; });
+            return require(stated, mesh_status_invalid).and_then([&] {
+                return strung(std::views::indices(static_cast<std::uint32_t>(count))
+                                  | std::views::transform([&](std::uint32_t index) { return drawn(borrowed(rows[index].points, rows[index].count), rows[index].closed != 0U, index); })
+                                  | std::views::join
+                                  | std::ranges::to<std::vector>(),
+                    progress);
             });
         };
-        return elements(lines, count).and_then(make);
+        return elements(lines, count).and_then(make).transform([&](std::unique_ptr<mesh_lines> held) { *made = held.release(); });
     });
 }
 
 extern "C" mesh_status mesh_lines_find(
     const mesh_scene* scene, const mesh_edge_search* search, const uint32_t* _Nullable cancelled, double* _Nullable share, mesh_lines* _Nullable* _Nonnull found) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
-        const bool stated = search->body < scene->held->bodies.size() && search->kind <= mesh_edge_kind_contact && search->crease >= 0.0F && search->gap >= 0.0F;
-        return require(stated, mesh_status_invalid).and_then([&] { return lines_found(*scene->held, *search, progress); }).transform([&](const std::vector<Piece>& pieces) {
-            *found = std::make_unique<mesh_lines>(pieces).release();
-        });
+        const auto find = [&] {
+            const auto& body = scene->held->bodies[search->body];
+            return search->kind == mesh_edge_kind_contact ? contacts(*scene->held, *search, progress.part(0.9))
+                                                          : body.shape->connect(progress.part(0.9)).transform([&] { return edges_found(body, *search); });
+        };
+        return require(search->body < scene->held->bodies.size() && search->kind <= mesh_edge_kind_contact && search->crease >= 0.0F && search->gap >= 0.0F, mesh_status_invalid)
+            .and_then(find)
+            .and_then([&](const std::vector<Piece>& pieces) { return strung(pieces, progress.part(0.1)); })
+            .transform([&](std::unique_ptr<mesh_lines> made) { *found = made.release(); });
     });
 }
 
@@ -363,47 +308,24 @@ extern "C" mesh_status mesh_lines_measure(const mesh_lines* lines,
     uint32_t* _Nullable numbers) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
         const auto measure = [&](const Places& held) {
-            const auto lengths = borrowed(distances, held.count());
-            const auto rises = borrowed(heights, held.count());
-            const auto drawn = borrowed(lanes(strokes), held.count());
-            const auto names = borrowed(numbers, held.count());
+            const auto lengths = borrowed(distances, held.count);
+            const auto rises = borrowed(heights, held.count);
+            const auto marks = lanes<4>(strokes, held.count);
+            const auto names = borrowed(numbers, held.count);
             const Eigen::Vector3f above = vector_of(up).stableNormalized();
-            const auto placed = [](const Surface_point& point) static { return Texel_place{.place = point.place(), .facing = point.face()}; };
-            const auto read = [&](const std::optional<Nearest>& found, const Texel_place& at) {
-                return found.transform([&](const Nearest& nearest) { return reading(*lines, nearest, at, above); }).value_or(Reading{});
-            };
-            const auto write = [&](std::size_t place, const Reading& found) {
-                put(lengths, place, [&] { return found.distance; });
-                put(rises, place, [&] { return found.height; });
-                put(drawn, place, [&] { return found.stroke; });
-                put(names, place, [&] { return found.line; });
-            };
-            const auto listed = [&](const Listed_places&) {
-                return each_place(held, progress, [&](std::size_t index, const mesh_site&, const std::optional<Surface_point>& point) {
-                    write(index, point.transform(placed).transform([&](const Texel_place& at) { return read(lines->nearest(at.place, at.facing, reach), at); }).value_or(Reading{}));
-                });
-            };
-            const auto charted = [&](const Charted_places& window) {
-                const Atlas& atlas = window.atlas;
-                const auto cells = atlas.cells(window.window);
-                return each(cells.size(), 1UZ, progress, [&](std::size_t index) {
-                    constexpr std::uint32_t largest = 16U;
-                    const auto patch = atlas.patch(cells[index]);
-                    const auto across = patch.drawn.window.width;
-                    std::vector<std::optional<Texel_place>> texels(patch.drawn.sites.size());
-                    std::vector<Reading> readings(texels.size());
-                    over(patch, window.window, [&](std::size_t, std::size_t texel) { texels[texel] = patch.drawn.point(texel, window.body).transform(placed); });
-                    const auto shown = std::views::indices(static_cast<std::uint32_t>(texels.size()))
-                                       | std::views::filter([&](std::uint32_t texel) { return texels[texel].has_value(); })
-                                       | std::ranges::to<std::vector>();
-                    const auto visit = [&](std::uint32_t texel, const std::optional<Nearest>& found) { readings[texel] = read(found, *texels[texel]); };
-                    parted({.x = 0U, .y = 0U, .side = cell_side}, largest, shown, across, [&](const Block& block, const std::vector<std::uint32_t>& members) {
-                        each_nearest(*lines, texels, across, block, members, reach, visit);
-                    });
-                    over(patch, window.window, [&](std::size_t place, std::size_t texel) { write(place, readings[texel]); });
-                });
-            };
-            return held.held.visit(Overloaded{listed, charted});
+            oneapi::tbb::enumerable_thread_specific<std::uint32_t> last{absent};
+            return each_place(held, progress, [&](std::size_t index, const Place& at) {
+                auto& guess = last.local();
+                const auto read = [&](const Surface_point& point) {
+                    return lines->nearest(point.place(), point.face(), reach, guess).transform([&](const Nearest& nearest) { return reading(*lines, nearest, point, above); });
+                };
+                const auto found = at.point.and_then(read).value_or(Reading{});
+                guess = found.segment;
+                put(lengths, index, [&] { return found.distance; });
+                put(rises, index, [&] { return found.height; });
+                put(marks, index, [&] { return found.stroke; });
+                put(names, index, [&] { return found.line; });
+            });
         };
         return require(reach >= 0.0F, mesh_status_invalid).and_then([&] { return places_of(*places, true); }).and_then(measure);
     });
