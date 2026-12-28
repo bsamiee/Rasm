@@ -6,13 +6,13 @@
         "type": "Direct",
         "requested": "[2.6.1, )",
         "resolved": "2.6.1",
-        "contentHash": "wFFvDHne7d0mzh70dnryCyCs2YhBG5xGOlKPtObLF7SmtNEqNz3RXKffOcrjpi0IcqrvRgsL/MtH5rU\u002B\u002BuK17g=="
+        "contentHash": "wFFvDHne7d0mzh70dnryCyCs2YhBG5xGOlKPtObLF7SmtNEqNz3RXKffOcrjpi0IcqrvRgsL/MtH5rU++uK17g=="
       },
       "ErrorProne.NET.CoreAnalyzers": {
         "type": "Direct",
         "requested": "[0.9.0-beta.4, )",
         "resolved": "0.9.0-beta.4",
-        "contentHash": "YTYfAB8r5VuAJLuQF/sgTy\u002BiRVM5AW0vXyVWp\u002BBRNqNBjddLZdxc1rBFa2E4EM92uSxa8FraDw6pRw4tf5/qwA=="
+        "contentHash": "YTYfAB8r5VuAJLuQF/sgTy+iRVM5AW0vXyVWp+BRNqNBjddLZdxc1rBFa2E4EM92uSxa8FraDw6pRw4tf5/qwA=="
       },
       "LanguageExt.Core": {
         "type": "Direct",
@@ -24,7 +24,7 @@
         "type": "Direct",
         "requested": "[5.0.0-beta-78, )",
         "resolved": "5.0.0-beta-78",
-        "contentHash": "32ZYTd\u002BYP2jyauqxW709EFJ4wj/9RAQVpwH8OGwCQDQr4IBo2P7BoDTv6hcz\u002BG8d/Vkbea/dEZtAPiZeESoaBg==",
+        "contentHash": "32ZYTd+YP2jyauqxW709EFJ4wj/9RAQVpwH8OGwCQDQr4IBo2P7BoDTv6hcz+G8d/Vkbea/dEZtAPiZeESoaBg==",
         "dependencies": {
           "LanguageExt.Core": "5.0.0-beta-78"
         }
@@ -33,31 +33,31 @@
         "type": "Direct",
         "requested": "[6.0.0-beta2, )",
         "resolved": "6.0.0-beta2",
-        "contentHash": "ew55vr5MqCEokG0jRsndoRSPNxdDvSgGwhWyxEFhzc8EuGn3TNtSGKRppCcpHnwXtjFiUvFBN\u002BBBo75yrdKOrQ=="
+        "contentHash": "ew55vr5MqCEokG0jRsndoRSPNxdDvSgGwhWyxEFhzc8EuGn3TNtSGKRppCcpHnwXtjFiUvFBN+BBo75yrdKOrQ=="
       },
       "MessageFormat": {
         "type": "Direct",
         "requested": "[8.0.1, )",
         "resolved": "8.0.1",
-        "contentHash": "EUOS4aygMzagE5QE3NeEavtobCseSgiSFUEBL4GO3WM/CdqEcLYVFLhqkMKnQCarcjCse\u002Bhoi36jyr9Y36RCTw=="
+        "contentHash": "EUOS4aygMzagE5QE3NeEavtobCseSgiSFUEBL4GO3WM/CdqEcLYVFLhqkMKnQCarcjCse+hoi36jyr9Y36RCTw=="
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
         "requested": "[3.0.362, )",
         "resolved": "3.0.362",
-        "contentHash": "/HeB5mHXr5oL0TjU/96jCDMh7KDNrmxJQbSSeActdpv\u002B4wK6NfB\u002BHPwEXPAr5fG44V/3BYm3VdjTJXYPwvyORQ=="
+        "contentHash": "/HeB5mHXr5oL0TjU/96jCDMh7KDNrmxJQbSSeActdpv+4wK6NfB+HPwEXPAr5fG44V/3BYm3VdjTJXYPwvyORQ=="
       },
       "Meziantou.Polyfill": {
         "type": "Direct",
         "requested": "[1.0.177, )",
         "resolved": "1.0.177",
-        "contentHash": "TAyxkkuL9TQKKnGj3U3eghSXQkHnZ/cRAMbVb3d7LZnhyty3R3vij\u002BvzBpZkBA5yi8/VJgpt2Qs0toEf017SDQ=="
+        "contentHash": "TAyxkkuL9TQKKnGj3U3eghSXQkHnZ/cRAMbVb3d7LZnhyty3R3vij+vzBpZkBA5yi8/VJgpt2Qs0toEf017SDQ=="
       },
       "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
         "type": "Direct",
         "requested": "[5.6.0, )",
         "resolved": "5.6.0",
-        "contentHash": "Kcobt3pnOdO0A\u002B6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
+        "contentHash": "Kcobt3pnOdO0A+6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
       },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
@@ -69,7 +69,7 @@
         "type": "Direct",
         "requested": "[7.7.0, )",
         "resolved": "7.7.0",
-        "contentHash": "lCwQ8vmPiBIiNmScBUM8MyYuFTAMrxSKL3wFDqhpk5a7\u002BrgXZFjaGv77g/jsQUdzJK7G8OF760XW/W1dgo6Bpg==",
+        "contentHash": "lCwQ8vmPiBIiNmScBUM8MyYuFTAMrxSKL3wFDqhpk5a7+rgXZFjaGv77g/jsQUdzJK7G8OF760XW/W1dgo6Bpg==",
         "dependencies": {
           "Microsoft.Extensions.Logging.Abstractions": "10.0.15",
           "NCalc.Parser": "7.7.0"
@@ -79,37 +79,37 @@
         "type": "Direct",
         "requested": "[3.3.7, )",
         "resolved": "3.3.7",
-        "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm\u002BRkDvxrFDJfIxi7nr32ZgzVW\u002BzCTBr827\u002BKG/4r5owpchUjqx8tO4K2ZtpOw=="
+        "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm+RkDvxrFDJfIxi7nr32ZgzVW+zCTBr827+KG/4r5owpchUjqx8tO4K2ZtpOw=="
       },
       "PolyType": {
         "type": "Direct",
         "requested": "[2.0.0-rc.4, )",
         "resolved": "2.0.0-rc.4",
-        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI\u002ByOHDCianZBBewVZ3tDhZQ=="
+        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI+yOHDCianZBBewVZ3tDhZQ=="
       },
       "Roslynator.Analyzers": {
         "type": "Direct",
         "requested": "[5.1.0, )",
         "resolved": "5.1.0",
-        "contentHash": "hNU0wdJkQpr3VUAYwOboaIReWSLKmKH6kybXggES3dLZ9J9vtfVsZvCRyl7QMaKgsOMgjPwVc9BiUCth\u002BtmefQ=="
+        "contentHash": "hNU0wdJkQpr3VUAYwOboaIReWSLKmKH6kybXggES3dLZ9J9vtfVsZvCRyl7QMaKgsOMgjPwVc9BiUCth+tmefQ=="
       },
       "SuperLinq": {
         "type": "Direct",
         "requested": "[6.5.0, )",
         "resolved": "6.5.0",
-        "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA\u002BhOE\u002BzJkFHA=="
+        "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA+hOE+zJkFHA=="
       },
       "System.Numerics.Tensors": {
         "type": "Direct",
         "requested": "[11.0.1, )",
         "resolved": "11.0.1",
-        "contentHash": "uPSmX\u002Bcg54OfWRVcMgadiGC7UaZ4GE06YraiR0AFKbwafCq95qCJq\u002BapW7BU2cgN3CDp4jJhKNCStTukRSeX9Q=="
+        "contentHash": "uPSmX+cg54OfWRVcMgadiGC7UaZ4GE06YraiR0AFKbwafCq95qCJq+apW7BU2cgN3CDp4jJhKNCStTukRSeX9Q=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "Direct",
         "requested": "[11.0.0-beta02, )",
         "resolved": "11.0.0-beta02",
-        "contentHash": "F7c3yYBqQerQ\u002BdsS4Z2uGFpzBaZBbOGQF9kVaI/nRMwefytN74vdDgome7a2pTd4YsB7lElVkElnwjXUlg2Q9g==",
+        "contentHash": "F7c3yYBqQerQ+dsS4Z2uGFpzBaZBbOGQF9kVaI/nRMwefytN74vdDgome7a2pTd4YsB7lElVkElnwjXUlg2Q9g==",
         "dependencies": {
           "Thinktecture.Runtime.Extensions.Analyzers": "11.0.0-beta02",
           "Thinktecture.Runtime.Extensions.Refactorings": "11.0.0-beta02",
@@ -120,7 +120,7 @@
         "type": "Direct",
         "requested": "[11.0.0-beta02, )",
         "resolved": "11.0.0-beta02",
-        "contentHash": "k\u002BgPm3wUhCqZ7nRx24HSsxKgqdZIAp2BiGSauMB1xx5bTE9tWHzB2OZyIVQ3aGX3Pna2OdUiHgkE8vUoxvoh2A==",
+        "contentHash": "k+gPm3wUhCqZ7nRx24HSsxKgqdZIAp2BiGSauMB1xx5bTE9tWHzB2OZyIVQ3aGX3Pna2OdUiHgkE8vUoxvoh2A==",
         "dependencies": {
           "Thinktecture.Runtime.Extensions": "11.0.0-beta02"
         }
@@ -135,7 +135,7 @@
         "type": "Direct",
         "requested": "[6.0.0-pre021, )",
         "resolved": "6.0.0-pre021",
-        "contentHash": "B9PaXwcmjMNlcaLYoVg2q57A8/85E8EkDPQIRDwwXuSWiP\u002BoPKP7TaABaYmx/qb1hyjw4rTqO4TOLAhTncZQ/Q==",
+        "contentHash": "B9PaXwcmjMNlcaLYoVg2q57A8/85E8EkDPQIRDwwXuSWiP+oPKP7TaABaYmx/qb1hyjw4rTqO4TOLAhTncZQ/Q==",
         "dependencies": {
           "UnitsNet": "6.0.0-pre021"
         }
@@ -144,13 +144,13 @@
         "type": "Direct",
         "requested": "[8.0.0, )",
         "resolved": "8.0.0",
-        "contentHash": "BOTEJsSzwVGM4ovknAtOwY0SlfHQ2C4rjEhVPX6JeshVYzxr3iJiDHH4e\u002BjX0iSujgqHuByOudIrXiHMgQabWA=="
+        "contentHash": "BOTEJsSzwVGM4ovknAtOwY0SlfHQ2C4rjEhVPX6JeshVYzxr3iJiDHH4e+jX0iSujgqHuByOudIrXiHMgQabWA=="
       },
       "Wacton.Unicolour.Datasets": {
         "type": "Direct",
         "requested": "[5.0.0, )",
         "resolved": "5.0.0",
-        "contentHash": "as/MNZG8GXeU14Jbm6YQ4Z6mA0K6V6TYFJ2ZE/j7J6OqAGYdGpiQVNWyaQSRb9\u002BvmArLtuP4Oj5ysADrVLhqvA==",
+        "contentHash": "as/MNZG8GXeU14Jbm6YQ4Z6mA0K6V6TYFJ2ZE/j7J6OqAGYdGpiQVNWyaQSRb9+vmArLtuP4Oj5ysADrVLhqvA==",
         "dependencies": {
           "Wacton.Unicolour": "8.0.0"
         }
@@ -158,12 +158,12 @@
       "NCalc.Domain": {
         "type": "Transitive",
         "resolved": "7.7.0",
-        "contentHash": "Hqnrz3yLtui6\u002B1RAMSb8ILq73uZAxRSfPlBTKnrB\u002Bv3eE1qg8ZEFWi\u002BODHNkLvh01V5AqSdJTmIvurh75\u002B4xGQ=="
+        "contentHash": "Hqnrz3yLtui6+1RAMSb8ILq73uZAxRSfPlBTKnrB+v3eE1qg8ZEFWi+ODHNkLvh01V5AqSdJTmIvurh75+4xGQ=="
       },
       "NCalc.Parser": {
         "type": "Transitive",
         "resolved": "7.7.0",
-        "contentHash": "aOMGf/CEE\u002B4smPliQGtRoph7EzBGfKDSiKig6tvU7jxlbKoJdb273bNpB7wBmv2EWleBjB/BjHNmbpHz79J5KQ==",
+        "contentHash": "aOMGf/CEE+4smPliQGtRoph7EzBGfKDSiKig6tvU7jxlbKoJdb273bNpB7wBmv2EWleBjB/BjHNmbpHz79J5KQ==",
         "dependencies": {
           "NCalc.Domain": "7.7.0"
         }
@@ -171,7 +171,7 @@
       "Thinktecture.Runtime.Extensions.Analyzers": {
         "type": "Transitive",
         "resolved": "11.0.0-beta02",
-        "contentHash": "1V4XLO6yBOT8M9KfxMJUo\u002BhsM4NKr21gWtbqbgdPx4wY7brLhAs1aLsCXQQ6k\u002BhHpoVIbTkqbq3B6ANoNraMSA=="
+        "contentHash": "1V4XLO6yBOT8M9KfxMJUo+hsM4NKr21gWtbqbgdPx4wY7brLhAs1aLsCXQQ6k+hHpoVIbTkqbq3B6ANoNraMSA=="
       },
       "Thinktecture.Runtime.Extensions.Refactorings": {
         "type": "Transitive",
@@ -200,7 +200,7 @@
         "type": "CentralTransitive",
         "requested": "[11.1.0, )",
         "resolved": "11.1.0",
-        "contentHash": "7dwf\u002B1jIu8UhUDTfalHKus\u002Bs2X6Vt1aA/3SrGTaKsk1ArGWXOMgCld4tIjr2Sn2iJm/8QQX4ytQQotxx7mk8Sg==",
+        "contentHash": "7dwf+1jIu8UhUDTfalHKus+s2X6Vt1aA/3SrGTaKsk1ArGWXOMgCld4tIjr2Sn2iJm/8QQX4ytQQotxx7mk8Sg==",
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.16",
           "Microsoft.Extensions.ObjectPool": "10.0.16"
@@ -225,13 +225,13 @@
         "type": "CentralTransitive",
         "requested": "[10.0.16, )",
         "resolved": "10.0.16",
-        "contentHash": "kPpmkzKGwPO9YZOCzsUhJCjEDGXTQVMKZKag1qRG18Fhj\u002B0A2PJbROzjzwfxVsNqA44FH6EJwNzNI42GEY\u002BNWg=="
+        "contentHash": "kPpmkzKGwPO9YZOCzsUhJCjEDGXTQVMKZKag1qRG18Fhj+0A2PJbROzjzwfxVsNqA44FH6EJwNzNI42GEY+NWg=="
       },
       "Microsoft.Extensions.Options": {
         "type": "CentralTransitive",
         "requested": "[10.0.16, )",
         "resolved": "10.0.16",
-        "contentHash": "PIYQLRwj8UAXFl\u002BLzzt5XxqEsUvVoNcreVg4n42k9bcSdsxISgg/9uER\u002B2d0vRvDc/fHVes4BOjP3NUT4KDWdg==",
+        "contentHash": "PIYQLRwj8UAXFl+Lzzt5XxqEsUvVoNcreVg4n42k9bcSdsxISgg/9uER+2d0vRvDc/fHVes4BOjP3NUT4KDWdg==",
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.16",
           "Microsoft.Extensions.Primitives": "10.0.16"
@@ -241,13 +241,13 @@
         "type": "CentralTransitive",
         "requested": "[10.0.16, )",
         "resolved": "10.0.16",
-        "contentHash": "AsbSnJ2d\u002B0jNwsFl5ifd1L69l0NHk7vyT7cE1nANIblfny2\u002BRRftIoCGEQ7ZmPchgVWKgNbzPa1nPGXO5/AYGA=="
+        "contentHash": "AsbSnJ2d+0jNwsFl5ifd1L69l0NHk7vyT7cE1nANIblfny2+RRftIoCGEQ7ZmPchgVWKgNbzPa1nPGXO5/AYGA=="
       },
       "Microsoft.Extensions.Telemetry.Abstractions": {
         "type": "CentralTransitive",
         "requested": "[11.1.0, )",
         "resolved": "11.1.0",
-        "contentHash": "7DNtZVxihWDdqE8pXrD1T/lZ5o49rv1u12wdD\u002BJv/PIRDfE5nA6UCFk6PUwH2/gdZAv3QIciSZEI/PTEwBxZxQ==",
+        "contentHash": "7DNtZVxihWDdqE8pXrD1T/lZ5o49rv1u12wdD+Jv/PIRDfE5nA6UCFk6PUwH2/gdZAv3QIciSZEI/PTEwBxZxQ==",
         "dependencies": {
           "Microsoft.Extensions.Compliance.Abstractions": "11.1.0",
           "Microsoft.Extensions.Logging.Abstractions": "10.0.16",
@@ -259,7 +259,7 @@
         "type": "CentralTransitive",
         "requested": "[1.4.0, )",
         "resolved": "1.4.0",
-        "contentHash": "jGe0WLNAoRb3efOgsa5iecmMuzP\u002BLNdtw2Rs4N9\u002B2pS4YN\u002Bkg8e9Z48Jk47WWebcpqF81YdWT2KNInbXZXTS7w==",
+        "contentHash": "jGe0WLNAoRb3efOgsa5iecmMuzP+LNdtw2Rs4N9+2pS4YN+kg8e9Z48Jk47WWebcpqF81YdWT2KNInbXZXTS7w==",
         "dependencies": {
           "NodaTime": "[3.0.0, 4.0.0)"
         }
@@ -268,7 +268,7 @@
         "type": "CentralTransitive",
         "requested": "[2.5.0, )",
         "resolved": "2.5.0",
-        "contentHash": "sG\u002BmrPpXwxlXknRK5VqWUGiOmDACa9X\u002B3ftlkQIMgOZUqxVOQSe0\u002BHIU9PTjwqazy0pqSf8MPDXYFGl0GYWcKw=="
+        "contentHash": "sG+mrPpXwxlXknRK5VqWUGiOmDACa9X+3ftlkQIMgOZUqxVOQSe0+HIU9PTjwqazy0pqSf8MPDXYFGl0GYWcKw=="
       },
       "Thinktecture.Runtime.Extensions.SourceGenerator": {
         "type": "CentralTransitive",
