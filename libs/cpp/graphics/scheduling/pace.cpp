@@ -27,7 +27,6 @@
 #include <optional>
 #include <ranges>
 #include <utility>
-#include <vector>
 
 #include "data/outcomes/traversal.hxx"
 #include "errors.hxx"
@@ -173,17 +172,15 @@ auto Timing::read(bool direct) const -> scheduling_cost {
     return direct ? (cost_.proven >= trial_.proven ? cost_ : trial_) : known(cost_) ? cost_ : guessed;
 }
 
-auto Timings::begun() const -> std::shared_ptr<Timing> {
-    const auto costs = recent_ | std::views::transform([](const Entry& prior) static { return prior.timing->measured(); }) | std::views::filter(known) | std::ranges::to<std::vector>();
-    const auto dearest = std::ranges::max_element(costs, {}, dearness);
-    return dearest != costs.end() ? std::make_shared<Timing>(*dearest) : std::make_shared<Timing>();
-}
-
 auto Timings::timing(std::uint64_t workload) -> std::shared_ptr<Timing> {
     const std::unique_lock held{lock_};
     const auto found = std::ranges::find(recent_, workload, &Entry::workload);
     const auto begin = [&] {
-        auto timing = begun();
+        const auto neighbor = std::ranges::fold_left(recent_, scheduling_cost{}, [](const scheduling_cost& held, const Entry& entry) static {
+            const auto cost = entry.timing->measured();
+            return dearness(cost) > dearness(held) ? cost : held;
+        });
+        auto timing = std::make_shared<Timing>(neighbor);
         recent_.resize(std::min(recent_.size(), most_timings - 1U));
         return recent_.insert(recent_.begin(), Entry{.workload = workload, .timing = std::move(timing)});
     };
@@ -241,7 +238,7 @@ extern "C" auto scheduling_clock_occupied(scheduling_clock* clock, std::int64_t 
 }
 
 extern "C" auto scheduling_clock_land(scheduling_clock* clock, scheduling_pace pace, std::int64_t ended, std::int64_t claim, double seconds) noexcept -> void {
-    const auto counted = std::fmin(seconds, static_cast<double>(scheduling_pace_most.command));
+    const auto counted = std::fmin(std::fmax(seconds, 0.0), static_cast<double>(scheduling_pace_most.command));
     const auto rest = counted * (1.0 / static_cast<double>(scheduling_pace_resolve(pace).share) - 1.0);
     advance(clock->completed, ended);
     const auto next = claim == 0 ? 0 : -ended - static_cast<std::int64_t>(rest * nanoseconds);
@@ -269,7 +266,8 @@ extern "C" auto scheduling_cost_observe(scheduling_cost cost, double work, doubl
         const auto combined = std::lerp(cost.rate * (duration / expected), slope, second ? 1.0 : distance);
         return scheduling_cost{.work = work, .seconds = duration, .rate = std::clamp(combined, 0.0, duration / work), .largest = std::fmax(cost.largest, work), .proven = std::fmax(cost.proven, work)};
     };
-    return known(cost) ? revised() : scheduling_cost{.work = work, .seconds = seconds, .rate = 0.0, .largest = work, .proven = work};
+    const bool measured = work > 0.0 && seconds > 0.0 && std::isfinite(work) && std::isfinite(seconds);
+    return !measured ? cost : known(cost) ? revised() : scheduling_cost{.work = work, .seconds = seconds, .rate = 0.0, .largest = work, .proven = work};
 }
 
 extern "C" auto scheduling_cost_scale(scheduling_cost cost, double change, double work) noexcept -> scheduling_cost {

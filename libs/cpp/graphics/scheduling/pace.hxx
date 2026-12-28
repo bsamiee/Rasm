@@ -97,8 +97,6 @@ private:
         std::shared_ptr<Timing> timing;
     };
 
-    auto begun() const -> std::shared_ptr<Timing>;
-
     std::mutex lock_{};
     std::vector<Entry> recent_{};
 };
