@@ -29,7 +29,8 @@ constexpr auto step = 50.0F;
 constexpr auto ceiling_height = 20000.0F;
 constexpr auto surface_layer = 100.0F;
 constexpr auto saturated_spread = 2.0F;
-constexpr auto overcome = 0.5F;
+constexpr auto crossed_deficit = 3.0F;
+constexpr auto crossed_depth = 2000.0F;
 constexpr auto first_ice = 258.15F;
 constexpr auto last_drops = 235.15F;
 constexpr auto cirrus_air = 253.15F;
@@ -113,9 +114,10 @@ auto risen(const Sounding& air, float base) -> Ascent {
     return std::ranges::fold_left(air.heights(base), start, [&](const Ascent& held, float height) {
         const auto outside = air.at(height).temperature;
         const auto warmer = held.temperature - outside;
-        const bool rising = held.rising && (warmer > -overcome || height < base + 2.0F * step);
-        return rising ? Ascent{held.temperature - moist_cooling(held.temperature, height) * step, height + step, held.energy + std::max(gravity * warmer / outside, 0.0F) * step, true}
-                      : Ascent{held.temperature, held.top, held.energy, false};
+        const bool pushed = held.energy == 0.0F && warmer > -crossed_deficit && height < base + crossed_depth;
+        return held.rising && (warmer > 0.0F || pushed)
+                   ? Ascent{.temperature = held.temperature - moist_cooling(held.temperature, height) * step, .top = warmer > 0.0F ? height + step : held.top, .energy = held.energy + std::max(gravity * warmer / outside, 0.0F) * step, .rising = true}
+                   : Ascent{.temperature = held.temperature, .top = held.top, .energy = held.energy, .rising = false};
     });
 }
 
