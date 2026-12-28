@@ -76,8 +76,6 @@ struct Rows {
     std::span<const simd_half4> colors;
     std::span<const std::byte> tile;
 
-    static constexpr auto tile_step = 16UZ;
-
     static auto of(const effect_layer& layer) -> Rows {
         return {
             .regions = borrowed(layer.regions, layer.body.regions),
@@ -116,29 +114,24 @@ struct Rows {
         body.styles = static_cast<std::uint32_t>(styles.size());
         body.lines = static_cast<std::uint32_t>(lines.size());
         body.light.lamps = static_cast<std::uint32_t>(lamps.size());
-        body.tile = tile.empty() ? 0U : static_cast<std::uint32_t>(steps(before_tile(), tile_step)) + 1U;
+        body.tile = tile.empty() ? 0U : static_cast<std::uint32_t>(before_tile()) + 1U;
         return body;
     }
-
-    static constexpr auto steps(std::size_t bytes, std::size_t step) -> std::size_t { return (bytes + step - 1U) / step; }
 
     auto before_corners() const -> std::size_t { return regions.size_bytes() + styles.size_bytes() + lines.size_bytes() + lamps.size_bytes() + knots.size_bytes(); }
 
     auto before_sides() const -> std::size_t { return before_corners() + front.size_bytes() + back.size_bytes() + rim.size_bytes(); }
 
-    auto before_tile() const -> std::size_t { return sides.empty() ? before_sides() : (steps(before_sides(), sizeof(effect_layer_side)) * sizeof(effect_layer_side)) + sides.size_bytes(); }
+    auto before_tile() const -> std::size_t { return before_sides() + sides.size_bytes(); }
 
-    auto size_bytes() const -> std::size_t { return tile.empty() ? before_tile() : (steps(before_tile(), tile_step) * tile_step) + tile.size(); }
+    auto size_bytes() const -> std::size_t { return before_tile() + tile.size(); }
 
     auto behind(const auto&... record) const -> Record {
-        const auto place = steps(before_sides(), sizeof(effect_layer_side));
-        const std::vector<std::byte> gap(before_tile() - before_sides() - sides.size_bytes());
-        const std::vector<std::byte> last(tile.empty() ? 0U : (steps(before_tile(), tile_step) * tile_step) - before_tile());
-        const auto counted = regions | std::views::transform([&](effect_layer_region region) {
-            region.first_side += static_cast<std::uint32_t>(place);
+        const auto counted = regions | std::views::transform([place = before_sides()](effect_layer_region region) {
+            region.first_side = static_cast<std::uint32_t>(place + (region.first_side * sizeof(effect_layer_side)));
             return region;
         }) | std::ranges::to<std::vector>();
-        return Record{record..., counted, styles, lines, lamps, knots, front, back, rim, gap, sides, last, tile};
+        return Record{record..., counted, styles, lines, lamps, knots, front, back, rim, sides, tile};
     }
 
     auto shown() const {

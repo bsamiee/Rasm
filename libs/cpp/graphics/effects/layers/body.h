@@ -68,7 +68,7 @@ typedef struct SUBJECT(light) effect_layer_body {
     uint32_t styles PARAMETER(parameter_unit_one, 0U, effect_layer_most_styles, "effect_layer_style rows after the regions, drawn in order from the bottom up");
     uint32_t lines MEANING("effect_layer_line rows after the styles, before the lamps. The knots of the styles follow the lamps");
     packed_float2 lean MEANING("Slope the whole sheet leans by, right and down, as a card turned in the hand") USUAL(-0.5F, 0.5F);
-    uint32_t tile MEANING("Place of the metal_surface_tile behind all other rows, in steps of 16 bytes from the first row, counted from 1. 0 for an even material");
+    uint32_t tile MEANING("Place of the metal_surface_tile behind all other rows, in bytes from the first row, counted from 1. 0 for an even material");
     float rise MEANING("Greatest slope in that tile, by which the host knows how far it bends the view");
 } effect_layer_body;
 
@@ -366,7 +366,7 @@ template <bool Bodied, typename Layer, typename Finish = Unfinished>
             const effect_layer_backing backing = body.backing;
             const float plain = backing.legibility > 0.0F ? 1.0F - backing.legibility * lettered(backing, point, site.pixel, sharp) : 1.0F;
             const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, edge.plate, layer_place(point, site.pixel), read, site.payload);
-            const auto varied = [&]() __attribute__((always_inline)) { return tiled(body.material, reinterpret_cast<const device metal_surface_tile*>(site.payload + 16U * (body.tile - 1U)), point); };
+            const auto varied = [&]() __attribute__((always_inline)) { return tiled(body.material, reinterpret_cast<const device metal_surface_tile*>(site.payload + body.tile - 1U), point); };
             const Tiled_surface worn = body.tile != 0U ? varied() : Tiled_surface{body.material, float2(0.0F)};
             const Dual<2> lean(0.0F, float2(body.lean));
             const Layer_form form{flattened(raised.front + Dual<2>(0.0F, worn.slope), plain) + lean, flattened(raised.back, plain) - lean, raised.shown};

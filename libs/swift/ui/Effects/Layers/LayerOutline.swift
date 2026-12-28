@@ -112,8 +112,6 @@ extension effect_layer_region {
     fileprivate func mirrored(in context: EffectContext) -> Self {
         context.isRTL ? with { region in (region.radii, region.arc.x) = (SIMD4(radii.y, radii.x, radii.w, radii.z), -arc.x) } : self
     }
-
-    fileprivate func counting(sidesFrom first: Int) -> Self { with { region in region.first_side = sides > 0 ? first_side + UInt32(first) : 0 } }
 }
 
 // --- [EDGES]
@@ -152,18 +150,16 @@ extension LayerOutline {
 extension Collection<LayerEdge> {
     internal func joined(source: effect_layer_outline_source) -> LayerEdge {
         let firsts = reductions(0) { count, edge in count + edge.sides.count }
-        let regions = zip(self, firsts).flatMap { edge, first in edge.regions.map { region in region.counting(sidesFrom: first) } }
+        let regions = zip(self, firsts).flatMap { edge, first in edge.regions.map { region in region.with { region in region.first_side += UInt32(first) } } }
         return LayerEdge(source: source, regions: regions, sides: flatMap(\.sides))
     }
 }
 
 extension LayerEdge {
     internal func rows(after head: RecordRows = RecordRows(), followedBy rest: RecordRows = RecordRows()) -> RecordRows {
-        let stride = MemoryLayout<effect_layer_side>.stride
-        let written = head.bytes.count + regions.count * MemoryLayout<effect_layer_region>.stride + rest.bytes.count
-        let place = (written + stride - 1) / stride
-        let rows = head + RecordRows(regions.map { region in region.counting(sidesFrom: place) }) + rest
-        return sides.isEmpty ? rows : rows + RecordRows(bytes: Data(count: place * stride - written)) + RecordRows(sides)
+        let before = UInt32(head.bytes.count + regions.count * MemoryLayout<effect_layer_region>.stride + rest.bytes.count)
+        let placed = regions.map { region in region.with { region in region.first_side = before + region.first_side * UInt32(MemoryLayout<effect_layer_side>.stride) } }
+        return head + RecordRows(placed) + rest + RecordRows(sides)
     }
 
     internal func widest(in frame: EffectFrame) -> EffectFrame {
