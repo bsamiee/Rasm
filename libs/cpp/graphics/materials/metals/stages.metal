@@ -3,7 +3,6 @@
 #include "finishes.h"
 #include "grain_structure.h"
 #include "graphics/materials/forming.h"
-#include "graphics/materials/stated_steps.h"
 #include "heat.h"
 #include "liquid.h"
 #include "mail.h"

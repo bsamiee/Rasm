@@ -3,7 +3,6 @@
 #include "fluorescence.h"
 #include "glazing.h"
 #include "graphics/materials/forming.h"
-#include "graphics/materials/stated_steps.h"
 #include "mirror.h"
 #include "sheet.h"
 #include "temper.h"

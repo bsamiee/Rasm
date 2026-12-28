@@ -2,7 +2,6 @@
 #include "corrugation.h"
 #include "finishing.h"
 #include "graphics/materials/forming.h"
-#include "graphics/materials/stated_steps.h"
 #include "impression.h"
 #include "marbling.h"
 #include "mounting.h"

@@ -1,5 +1,4 @@
 #include "graphics/materials/forming.h"
-#include "graphics/materials/stated_steps.h"
 #include "graphics/shading/fields/outlines.h"
 #include "graphics/shading/kernel.h"
 #include "joints.h"

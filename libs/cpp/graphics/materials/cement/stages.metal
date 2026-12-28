@@ -1,6 +1,5 @@
 #include "concrete.h"
 #include "graphics/materials/forming.h"
-#include "graphics/materials/stated_steps.h"
 #include "printed.h"
 #include "terrazzo.h"
 

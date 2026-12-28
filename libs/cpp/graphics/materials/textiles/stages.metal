@@ -1,6 +1,5 @@
 #include "finishing.h"
 #include "graphics/materials/forming.h"
-#include "graphics/materials/stated_steps.h"
 #include "hairs.h"
 #include "knit.h"
 #include "laid_work.h"

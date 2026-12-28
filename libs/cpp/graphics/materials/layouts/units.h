@@ -8,7 +8,6 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/loss.h"
-#include "graphics/materials/stated_steps.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"

@@ -7,7 +7,6 @@
 #include "folding.h"
 #include "fractures.h"
 #include "graphics/materials/forming.h"
-#include "graphics/materials/stated_steps.h"
 #include "impressions.h"
 #include "layering.h"
 #include "nap.h"

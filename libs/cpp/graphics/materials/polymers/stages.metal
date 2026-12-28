@@ -3,7 +3,6 @@
 #include "compounds.h"
 #include "foams.h"
 #include "graphics/materials/forming.h"
-#include "graphics/materials/stated_steps.h"
 #include "molding.h"
 #include "pressing.h"
 #include "printing.h"
