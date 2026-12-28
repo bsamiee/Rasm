@@ -42,11 +42,7 @@ public sealed partial class LineType {
     public IterableNE<UnitsNet.Length> Pattern(LineWidth width, bool rounded = false) => _pattern.Map(multiple => width.Width * Drawn(multiple, rounded));
 
     private static QuantityValue Drawn(QuantityValue multiple, bool rounded)
-        => (rounded, multiple > QuantityValue.Zero && multiple <= QuantityValue.One) switch {
-            (false, _) => multiple,
-            (true, true) => QuantityValue.Zero,
-            (true, false) => multiple - 1,
-        };
+        => !rounded ? multiple : multiple > QuantityValue.Zero && multiple <= QuantityValue.One ? QuantityValue.Zero : multiple - 1;
 
     [Description("Factor on a dash pattern that ends a line of this many periods on a mark of this share of a period. Without a mark the line holds whole periods")]
     public static double Fit(double periods, double mark = 0d, int minimum = 1) {

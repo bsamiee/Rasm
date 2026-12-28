@@ -61,10 +61,8 @@ public sealed record Sheet {
            where DrawingSpace.Contains(x, y)
            select grid.Row(_rows.Count(at => at <= y), _rows.Count + 1) + Column(grid, _columns.Count(at => at <= x));
 
-    public Option<SheetBounds> ZoneBounds(string reference) {
-        string wanted = reference.Trim();
-        return Zones.Find(zone => string.Equals(zone.Reference, wanted, StringComparison.OrdinalIgnoreCase)).Map(static zone => zone.Bounds);
-    }
+    public Option<SheetBounds> ZoneBounds(string reference)
+        => Zones.Find(zone => string.Equals(zone.Reference, reference.Trim(), StringComparison.OrdinalIgnoreCase)).Map(static zone => zone.Bounds);
 
     private string Column(ZoneGrid grid, int index) => (ZoneGrid.Ordered(grid.Columns, _columns.Count + 1, index) + 1).ToString(CultureInfo.InvariantCulture);
 

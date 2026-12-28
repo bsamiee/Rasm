@@ -67,14 +67,10 @@ public sealed record DimensionRule {
 
     public static readonly DimensionRule Iso129 = new(Terminator.ClosedArrow, unidirectional: false, 8) { Source = Publication.Iso129.At("5.4") };
     public static readonly DimensionRule AsmeY14 = new(
-        Terminator.SlenderArrow, unidirectional: true, 8, UnitsNet.Length.FromMillimeters(10), UnitsNet.Length.FromMillimeters(6)) {
-        Source = Publication.AsmeY14Part5.At("1.7.1.2"),
-    };
+        Terminator.SlenderArrow, unidirectional: true, 8, UnitsNet.Length.FromMillimeters(10), UnitsNet.Length.FromMillimeters(6)) { Source = Publication.AsmeY14Part5.At("1.7.1.2") };
     public static readonly DimensionRule Ncs = new(
         Terminator.Oblique, unidirectional: false, 8,
-        UnitsNet.Length.FromInches(QuantityValue.FromTerms(9, 16)), UnitsNet.Length.FromInches(QuantityValue.FromTerms(3, 8))) {
-        Source = Publication.Ncs.At("UDS 4.2, Dimensions"),
-    };
+        UnitsNet.Length.FromInches(QuantityValue.FromTerms(9, 16)), UnitsNet.Length.FromInches(QuantityValue.FromTerms(3, 8))) { Source = Publication.Ncs.At("UDS 4.2, Dimensions") };
 
     [MethodShape]
     public static Fin<DimensionRule> Validated(

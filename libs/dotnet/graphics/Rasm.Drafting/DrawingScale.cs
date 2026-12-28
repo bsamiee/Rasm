@@ -36,9 +36,6 @@ public sealed partial class DrawingScale {
     public QuantityValue RelativeError(DrawingScale other)
         => QuantityValue.Abs(_value - other._value) / (_value <= other._value ? _value : other._value);
 
-    internal DrawingScale ClosestBetween(DrawingScale lower, DrawingScale upper)
-        => _value * _value <= lower._value * upper._value ? lower : upper;
-
     [MethodShape]
     public static Fin<DrawingScale> Validated(QuantityValue ratio) => TryCreate(ratio, out DrawingScale? scale, out Fault<DraftingReason>? fault) ? scale : fault;
 
@@ -82,10 +79,7 @@ public sealed partial class DrawingScale {
         RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex Imperial { get; }
 
-    public override string ToString() {
-        (BigInteger paper, BigInteger model) = Terms;
-        return string.Create(CultureInfo.InvariantCulture, $"{paper}:{model}");
-    }
+    public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Terms.Paper}:{Terms.Model}");
 
     static partial void ValidateFactoryArguments(ref Fault<DraftingReason>? validationError, ref QuantityValue value)
         => (validationError, value) = QuantityValue.IsFinite(value) && value > QuantityValue.Zero
@@ -155,7 +149,7 @@ public sealed partial record ScaleSeries {
             ? Some(Bracket(target) switch {
                 ( < 0, _) => Smallest,
                 (_, var above) when above == _ordered.Length => Largest,
-                (var below, var above) => target.ClosestBetween(_ordered[below], _ordered[above]),
+                (var below, var above) => target.RelativeTo(_ordered[below]) <= _ordered[above].RelativeTo(target) ? _ordered[below] : _ordered[above],
             }).Filter(scale => target.RelativeError(scale) <= tolerance)
             : None;
 
