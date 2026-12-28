@@ -62,6 +62,41 @@ TEST_CASE("a shader library built from other headers than its host is refused an
     }
 }
 
+TEST_CASE("one slow command leaves its kernel usable once it runs fast again", "[scheduling]") {
+    constexpr auto work = 1.0e6;
+    constexpr auto budget = 0.008;
+    const auto slow = Cost{}.observed(work, 0.002).observed(work, 0.02);
+    const auto recovered = slow.observed(work, 0.002).observed(work, 0.002).observed(work, 0.002).observed(work, 0.002);
+    CHECK(slow.estimate(work) > budget);
+    CHECK(recovered.estimate(work) < budget);
+    CHECK(recovered.permits(work, budget));
+}
+
+TEST_CASE("a new setting of a kernel predicts what its neighbor took and starts in small parts", "[scheduling]") {
+    constexpr auto work = 1.0e6;
+    constexpr auto budget = 0.008;
+    const auto neighbor = Cost{}.observed(work, 0.004);
+    const auto fresh = Timing{neighbor}.read();
+    CHECK(fresh.estimate(work) <= neighbor.estimate(work));
+    CHECK_FALSE(fresh.permits(work, budget));
+    CHECK(fresh.permits(work / 8.0, budget));
+}
+
+TEST_CASE("work its caller stopped reaches no queue", "[scheduling]") {
+    @autoreleasepool {
+        constexpr std::uint32_t cancelled{1U};
+        const auto device = test::metal::checked(test::metal::default_device());
+        const auto machine = held(Pipelines::open(device).and_then([](std::unique_ptr<Pipelines> pipelines) static { return Machine::open(std::move(pipelines)); }));
+        TSTSilentQueue* const silent = [TSTSilentQueue new];
+        const id<NSObject> queue = silent;
+        Schedule schedule{*machine, static_cast<id<MTL4CommandQueue>>(queue), scheduling_pace_shared, nil, {.cancelled = &cancelled}};
+        const auto stopped = work(schedule);
+        REQUIRE_FALSE(stopped.has_value());
+        CHECK(stopped.error().cause == Cause::cancelled);
+        CHECK(silent.committed == 0U);
+    }
+}
+
 TEST_CASE("a queue that never answers is reported within its patience and gets no second command", "[native][scheduling]") {
     @autoreleasepool {
         constexpr scheduling_pace pace{.command = 0.008F, .share = 0.5F, .timeout = 0.1F};

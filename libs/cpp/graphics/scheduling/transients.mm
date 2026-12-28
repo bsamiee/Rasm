@@ -1,5 +1,8 @@
 #include "transients.hpp"
 
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
+
 #pragma clang assume_nonnull begin
 
 namespace graphics::scheduling {
@@ -45,15 +48,15 @@ auto describe_texture(const Shape& shape, MTLResourceOptions options) -> MTLText
 // --- [DEVICE_MEMORY]
 
 template <typename Object>
-auto allocate_within_budget(id<MTLDevice> device, std::size_t length, std::invocable auto make) -> std::expected<Object, Failure> {
-    const bool fits = length > 0U && length <= std::saturating_sub<std::uint64_t>(device.recommendedMaxWorkingSetSize, device.currentAllocatedSize);
+auto allocate_within_budget(const Memory& memory, std::size_t length, std::invocable auto make) -> std::expected<Object, Failure> {
+    const bool fits = length > 0U && length <= memory.room(length);
     return required<Object>(fits ? make() : nil, nil, std::format("{} bytes do not fit in the memory of the GPU", length), Cause::out_of_memory);
 }
 
 // --- [HEAP_PLACEMENT]
 
 auto describe_heap_block(id<MTLDevice> device, const Transient& request) -> Heap_block {
-    return request.content.visit<Heap_block>(Overloaded{
+    return request.content.visit<Heap_block>(data::outcomes::Overloaded{
         [&](const Shape& shape) {
             MTLTextureDescriptor* const descriptor = describe_texture(shape, transient_options);
             const auto [length, alignment] = [device heapTextureSizeAndAlignWithDescriptor:descriptor];
@@ -89,18 +92,24 @@ auto pack(std::span<Heap_block> blocks) -> void {
 
 // --- [RESOURCE_ALLOCATION]
 
-auto texture(id<MTLDevice> device, const Shape& shape, MTLResourceOptions options) -> std::expected<id<MTLTexture>, Failure> {
+auto Memory::room(std::uint64_t bytes) const -> std::uint64_t {
+    return host.room != nullptr ? host.room(host.context, bytes) : std::saturating_sub<std::uint64_t>(device.recommendedMaxWorkingSetSize, device.currentAllocatedSize);
+}
+
+auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions options) -> std::expected<id<MTLTexture>, Failure> {
+    const auto device = memory.device;
     MTLTextureDescriptor* const descriptor = describe_texture(shape, options);
-    return allocate_within_budget<id<MTLTexture>>(device, [device heapTextureSizeAndAlignWithDescriptor:descriptor].size, [&] { return [device newTextureWithDescriptor:descriptor]; });
+    return allocate_within_budget<id<MTLTexture>>(memory, [device heapTextureSizeAndAlignWithDescriptor:descriptor].size, [&] { return [device newTextureWithDescriptor:descriptor]; });
 }
 
-auto buffer(id<MTLDevice> device, std::size_t length, MTLResourceOptions options) -> std::expected<id<MTLBuffer>, Failure> {
+auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions options) -> std::expected<id<MTLBuffer>, Failure> {
+    const auto device = memory.device;
     const auto wanted = std::max(length, minimum_buffer_length);
-    return allocate_within_budget<id<MTLBuffer>>(device, wanted, [&] { return wanted <= device.maxBufferLength ? [device newBufferWithLength:wanted options:options] : nil; });
+    return allocate_within_budget<id<MTLBuffer>>(memory, wanted, [&] { return wanted <= device.maxBufferLength ? [device newBufferWithLength:wanted options:options] : nil; });
 }
 
-auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure> {
-    return buffer(device, contents.size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
+auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure> {
+    return buffer(memory, contents.size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
 #pragma clang unsafe_buffer_usage begin
         std::ranges::copy(contents, static_cast<std::byte*>(made.contents));
 #pragma clang unsafe_buffer_usage end
@@ -108,7 +117,8 @@ auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> std::e
     });
 }
 
-auto Transients::open(id<MTLDevice> device, std::span<const Transient> requests) -> std::expected<Transients, Failure> {
+auto Transients::open(const Memory& memory, std::span<const Transient> requests) -> std::expected<Transients, Failure> {
+    const auto device = memory.device;
     auto blocks = requests | std::views::transform([device](const Transient& request) { return describe_heap_block(device, request); }) | std::ranges::to<std::vector>();
     const auto packed = [&] {
         pack(blocks);
@@ -119,9 +129,9 @@ auto Transients::open(id<MTLDevice> device, std::span<const Transient> requests)
     descriptor.type = MTLHeapTypePlacement;
     descriptor.resourceOptions = transient_options;
     descriptor.size = length;
-    return allocate_within_budget<id<MTLHeap>>(device, length, [&] { return [device newHeapWithDescriptor:descriptor]; }).and_then([&](id<MTLHeap> heap) {
+    return allocate_within_budget<id<MTLHeap>>(memory, length, [&] { return [device newHeapWithDescriptor:descriptor]; }).and_then([&](id<MTLHeap> heap) {
         Transients made{.heap = heap, .resources = {}};
-        return each(blocks, [&](const Heap_block& block) {
+        return data::outcomes::each(blocks, [&](const Heap_block& block) {
             return required<id<MTLResource>>(block.place(heap, block.offset), nil, "a heap holds no more resources", Cause::out_of_memory).transform([&](id<MTLResource> placed) {
                 made.resources.push_back(placed);
             });

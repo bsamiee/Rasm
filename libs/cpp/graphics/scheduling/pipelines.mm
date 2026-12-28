@@ -42,6 +42,11 @@ struct Archive_file {
 
 auto file_url(const std::filesystem::path& path) -> NSURL* { return [NSURL fileURLWithFileSystemRepresentation:path.c_str() isDirectory:NO relativeToURL:nil]; }
 
+auto string_of(const std::string& words) -> NSString* {
+    NSString* const made = @(words.c_str());
+    return made;
+}
+
 auto archive_files(const std::filesystem::path& folder) -> std::vector<Archive_file> {
     std::error_code error{};
     const auto archive = [](const std::filesystem::directory_entry& entry) static -> std::optional<Archive_file> {
@@ -267,11 +272,11 @@ auto Pipelines::library(const std::string& name) const -> id<MTLLibrary> _Nullab
 }
 
 auto Pipelines::function(const Kernel& kernel, const std::string& name, std::span<const Constant> constants) const -> std::expected<MTL4FunctionDescriptor*, Failure> {
-    const bool own = [kernel.library.functionNames containsObject:@(name.c_str())];
+    const bool own = [kernel.library.functionNames containsObject:string_of(name)];
     return required<id<MTLLibrary>>(own ? kernel.library : library(name), nil, std::format("no shader library holds '{}'", name), Cause::missing)
         .transform([&](id<MTLLibrary> holder) -> MTL4FunctionDescriptor* {
             MTL4LibraryFunctionDescriptor* const found = [MTL4LibraryFunctionDescriptor new];
-            found.name = @(name.c_str());
+            found.name = string_of(name);
             found.library = holder;
             const auto specialize = [&] {
                 MTLFunctionConstantValues* const values = [MTLFunctionConstantValues new];
@@ -295,7 +300,7 @@ auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std:
     called.erase(std::string{});
     const auto graph = [&] {
         const auto node = [](const std::string& name, NSArray<id<MTLFunctionStitchingNode>>* arguments) static {
-            return [[MTLFunctionStitchingFunctionNode alloc] initWithName:@(name.c_str()) arguments:arguments controlDependencies:@[]];
+            return [[MTLFunctionStitchingFunctionNode alloc] initWithName:string_of(name) arguments:arguments controlDependencies:@[]];
         };
         const auto inputs = std::views::indices(chain.inputs)
                             | std::views::transform([](std::uint32_t at) static -> id<MTLFunctionStitchingNode> { return [[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:at]; })
@@ -325,7 +330,7 @@ auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std:
             const auto record = advanced(held.record);
             return Link{.output = call(step, held.output, record), .record = record};
         });
-        return [[MTLFunctionStitchingGraph alloc] initWithFunctionName:@(chain.name.c_str()) nodes:nodes outputNode:last.output attributes:@[ [MTLFunctionStitchingAttributeAlwaysInline new] ]];
+        return [[MTLFunctionStitchingGraph alloc] initWithFunctionName:string_of(chain.name) nodes:nodes outputNode:last.output attributes:@[ [MTLFunctionStitchingAttributeAlwaysInline new] ]];
     };
     return data::outcomes::each(called, [&](const std::string& name) {
         return function(kernel, name).transform([&](MTL4FunctionDescriptor* found) { [functions addObject:found]; });
@@ -357,8 +362,9 @@ auto Pipelines::archived(MTL4ComputePipelineDescriptor* descriptor) -> id<MTLCom
     };
 
     const auto lookup = [descriptor](const Archive& archive) -> std::optional<Hit> {
-        const auto state = [archive.stored newComputePipelineStateWithDescriptor:descriptor error:nil];
-        return state.reflection != nil ? std::optional{Hit{.state = state, .path = archive.path}} : std::nullopt;
+        return filled([archive.stored newComputePipelineStateWithDescriptor:descriptor error:nil]).and_then([&](id<MTLComputePipelineState> state) {
+            return state.reflection != nil ? std::optional{Hit{.state = state, .path = archive.path}} : std::nullopt;
+        });
     };
     auto hits = archives_ | std::views::transform(lookup) | std::views::join;
     const auto first = hits.begin();

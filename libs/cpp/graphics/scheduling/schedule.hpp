@@ -14,11 +14,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string_view>
 #include <thread>
@@ -26,6 +26,7 @@
 #include <variant>
 #include <vector>
 
+#include "clock.hpp"
 #include "outcome.hpp"
 #include "pace.h"
 #include "pipelines.hpp"
@@ -42,6 +43,7 @@ struct Range {
     id<MTLBuffer> buffer;
     std::size_t offset{};
     std::size_t stride{};
+    std::size_t length{};
 };
 
 struct Argument {
@@ -85,6 +87,16 @@ struct Access {
     bool written{};
 };
 
+struct Fill {
+    Range range;
+    std::uint8_t value{};
+};
+
+struct Copy {
+    std::variant<id<MTLTexture>, Range> from;
+    std::variant<id<MTLTexture>, Range> into;
+};
+
 struct Command {
     std::vector<Access> touched;
     std::function<void(id<MTL4ComputeCommandEncoder>)> encode;
@@ -103,6 +115,10 @@ struct Mapping {
     std::vector<MTL4UpdateSparseTextureMappingOperation> tiles;
 };
 
+struct Step : std::variant<Pass, Fill, Copy, Command, Framework, Mapping> {
+    using variant::variant;
+};
+
 // --- [REQUIREMENTS]
 
 struct Demand {
@@ -119,8 +135,14 @@ struct Demand {
 
 struct Command_slot;
 
+struct Transfer;
+
+struct Portion {
+    double first{0.0};
+    double last{1.0};
+};
+
 struct Timeline {
-    std::chrono::steady_clock::time_point (*now)() noexcept {std::chrono::steady_clock::now};
     const std::uint32_t* _Nullable cancelled{};
     double* _Nullable share{};
 };
@@ -136,6 +158,7 @@ public:
     auto usage() const -> scheduling_usage;
 
 private:
+    friend class Queue;
     friend class Schedule;
 
     static constexpr auto max_pending_buffers = 1UZ;
@@ -152,7 +175,7 @@ private:
     __weak id<MTL4CommandQueue> _Nullable last_queue_{};
     dispatch_queue_t submissions_{dispatch_queue_create(nullptr, DISPATCH_QUEUE_SERIAL)};
     std::thread::id owner_{};
-    std::map<std::uint64_t, bool> line_{};
+    std::set<std::uint64_t> line_{};
     std::uint64_t arrivals_{};
     std::uint64_t turns_{};
     std::condition_variable available_{};
@@ -170,13 +193,16 @@ public:
 
     Schedule(Schedule&&) = delete;
 
-    auto run(const Pass& pass) -> std::expected<void, Failure>;
-    auto run(std::span<const Pass> passes) -> std::expected<void, Failure>;
-    auto run(const Command& command) -> std::expected<void, Failure>;
-    auto run(const Framework& framework) -> std::expected<void, Failure>;
-    auto run(const Mapping& mapping) -> std::expected<void, Failure>;
-    auto copy(id<MTLTexture> from, id<MTLTexture> into) -> std::expected<void, Failure>;
-    auto fill(Range range, std::uint8_t value = 0U) -> std::expected<void, Failure>;
+    auto run(const Step& step, Portion portion = {}) -> std::expected<void, Failure> { return run(std::span{&step, 1UZ}, portion); }
+
+    auto run(std::span<const Pass> passes, Portion portion = {}) -> std::expected<void, Failure>;
+    auto run(std::span<const Step> steps, Portion portion = {}) -> std::expected<void, Failure>;
+
+    auto copy(id<MTLTexture> from, id<MTLTexture> into) -> std::expected<void, Failure> { return run(Copy{.from = from, .into = into}); }
+
+    auto fill(Range range, std::uint8_t value = 0U) -> std::expected<void, Failure> { return run(Fill{.range = range, .value = value}); }
+
+    auto wait() -> std::expected<void, Failure>;
     auto finish(std::expected<void, Failure> recorded = {}) -> std::expected<void, Failure>;
 
     auto finish(std::invocable auto work) -> std::expected<void, Failure> { return finish(contain(std::move(work))); }
@@ -186,29 +212,38 @@ private:
         auto operator()(Machine* machine) const noexcept -> void;
     };
 
-    struct Step;
-    struct Transfer;
+    struct Charge;
 
-    auto step(std::span<const Access> accesses, std::shared_ptr<Timing> timing = {}) -> Step;
-    auto encode_partition(const Step& step, const Pass& pass, const Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure>;
-    auto encode_transfer(const Transfer& transfer, NSRange part) -> std::expected<void, Failure>;
-    auto encode_within_budget(const Step& step, double work, std::invocable auto encode, std::function<std::expected<void, Failure>()> split = {}) -> std::expected<void, Failure>;
-    auto encode_in_separate_buffer(const Step& step, std::invocable auto encode) -> std::expected<void, Failure>;
+    auto charge(std::span<const Access> accesses, std::shared_ptr<Timing> timing, double work) -> Charge;
+
+    auto perform(std::ranges::random_access_range auto steps, Portion portion) -> std::expected<void, Failure>;
+
+    auto encode(const Pass& pass) -> std::expected<void, Failure>;
+    auto encode(const Step& step) -> std::expected<void, Failure>;
+    auto encode(const Command& command) -> std::expected<void, Failure>;
+    auto encode(const Framework& framework) -> std::expected<void, Failure>;
+    auto encode(const Mapping& mapping) -> std::expected<void, Failure>;
+
+    auto encode_partition(const Charge& charge, const Pass& pass, const Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure>;
+    auto encode_transfer(const Charge& charge, const Transfer& transfer, NSRange part) -> std::expected<void, Failure>;
+    auto encode_within_budget(const Charge& charge, double work, std::invocable auto operation, std::function<std::expected<void, Failure>()> split = {}) -> std::expected<void, Failure>;
+    auto encode_in_separate_buffer(const Charge& charge, std::invocable auto operation) -> std::expected<void, Failure>;
     auto record(std::invocable auto operation) -> std::expected<void, Failure>;
     auto abandon() -> void;
 
     auto proceeds() const -> std::expected<void, Failure>;
-    auto claim(bool resting) -> std::expected<void, Failure>;
+    auto claim(bool draining) -> std::expected<void, Failure>;
     auto begin() -> std::expected<void, Failure>;
     auto submit(bool settled = false) -> std::expected<void, Failure>;
     auto release(std::size_t remaining) -> std::expected<void, Failure>;
     auto settle(std::size_t remaining) -> std::expected<void, Failure>;
-    auto crowded(const Step& step) const -> bool;
+    auto crowded(const Charge& charge) const -> bool;
     auto drain() -> std::expected<void, Failure>;
+    auto report(double share) -> void;
 
     Machine& machine_;
     id<MTL4CommandQueue> queue_;
-    NSMutableData* clock_;
+    Clock clock_;
     std::unique_ptr<Machine, Release> turn_{};
     std::shared_ptr<std::expected<void, Failure>> completion_result_{std::make_shared<std::expected<void, Failure>>()};
     std::shared_ptr<Command_slot> frame_{};
@@ -216,7 +251,9 @@ private:
     Timeline timeline_;
     scheduling_pace pace_{};
     std::uint64_t memory_;
-    std::size_t steps_{};
+    std::size_t charges_{};
+    double portion_{};
+    double landed_{};
     std::atomic_flag recording_{};
 };
 
