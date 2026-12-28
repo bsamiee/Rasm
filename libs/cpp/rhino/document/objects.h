@@ -48,39 +48,6 @@ typedef struct rhino_decal_edit {
     rhino_decal_edit_data data;
 } rhino_decal_edit;
 
-typedef enum __attribute__((flag_enum)) rhino_iterator_flags : uint32_t {
-    rhino_iterator_flags_none = 0U,
-    rhino_iterator_flags_normal = 1U << 0U,
-    rhino_iterator_flags_locked = 1U << 1U,
-    rhino_iterator_flags_hidden = 1U << 2U,
-    rhino_iterator_flags_idef = 1U << 3U,
-    rhino_iterator_flags_deleted = 1U << 4U,
-    rhino_iterator_flags_reference = 1U << 5U,
-    rhino_iterator_flags_exclude_active = 1U << 6U,
-    rhino_iterator_flags_selected = 1U << 7U,
-    rhino_iterator_flags_subobjects = 1U << 8U,
-    rhino_iterator_flags_fast_selection = 1U << 9U,
-    rhino_iterator_flags_lights = 1U << 10U,
-    rhino_iterator_flags_markups = 1U << 11U,
-    rhino_iterator_flags_grips = 1U << 12U,
-    rhino_iterator_flags_phantoms = 1U << 13U,
-    rhino_iterator_flags_visible = 1U << 14U,
-    rhino_iterator_flags_material = 1U << 15U,
-    rhino_iterator_flags_active_in_viewport = 1U << 16U,
-    rhino_iterator_flags_inactive_in_viewport = 1U << 17U
-} rhino_iterator_flags;
-
-typedef struct rhino_object_filter {
-    const int32_t* _Nullable layers;
-    size_t layer_count;
-    rhino_iterator_flags flags;
-    uint32_t types;
-    int32_t space;
-    int32_t material;
-    rhino_uuid viewport;
-    rhino_uuid markup;
-} rhino_object_filter;
-
 typedef enum rhino_captive_change_kind : uint32_t { rhino_captive_change_kind_capture, rhino_captive_change_kind_release, rhino_captive_change_kind_show_grips } rhino_captive_change_kind;
 
 typedef struct rhino_captive_change {
@@ -106,8 +73,6 @@ typedef struct rhino_captive_link {
 
 [[gnu::nothrow]] rhino_status rhino_default_override_remove(rhino_archive staged, rhino_rows edited);
 
-[[gnu::nothrow]] rhino_status rhino_decal_edit_apply(rhino_archive staged, const rhino_decal_edit* edit, uint32_t* crc, rhino_rows edited);
-
 [[gnu::nothrow]] rhino_status rhino_attributes_decal_edit(void* attributes, const rhino_decal_edit* edit, uint32_t* crc);
 
 [[gnu::nothrow]] rhino_status rhino_attributes_display_modes_read(const void* attributes, rhino_rows entries);
@@ -131,12 +96,6 @@ typedef struct rhino_captive_link {
 // --- [TABLE]
 
 [[gnu::nothrow]] rhino_status rhino_object_replace_keep_grips(uint32_t document, rhino_uuid id, const void* geometry, bool ignore_modes, bool keep_grips);
-
-[[gnu::nothrow]] rhino_status rhino_object_iterator_read(uint32_t document, const rhino_object_filter* filter, rhino_rows serials);
-
-[[gnu::nothrow]] rhino_status rhino_object_ids_read(uint32_t document, const rhino_object_filter* filter, rhino_rows ids);
-
-[[gnu::nothrow]] rhino_status rhino_object_count_read(uint32_t document, const rhino_object_filter* filter, size_t* count);
 
 // --- [CAGES]
 
