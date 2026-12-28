@@ -128,7 +128,7 @@ class _StagedJob:
                 directory = Path(scope.enter_context(TemporaryDirectory(dir=bpy.app.tempdir)))
                 rollback.callback(self.staging.addon.log.logging_faults(self.restored), authored)
 
-                def completed() -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+                def replayed() -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
                     def framed(_: tuple[None, ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
                         seq.iter(SceneFrame(frames[0], subframe).apply)(self.staging.sources)
                         return NativeRenderer().rendered(self.staging.addon, scene, msgspec.structs.replace(call, raw=None))
@@ -144,7 +144,7 @@ class _StagedJob:
                         staged_frames = completed(map(stage, frames)).map(lambda _: None)
                     finally:
                         loaded.cache_clear()
-                    return staged_frames.bind(lambda _: engined(self.staging.sources, name, completed))
+                    return staged_frames.bind(lambda _: engined(self.staging.sources, name, replayed))
 
                 return engine.bind(delivered)
 

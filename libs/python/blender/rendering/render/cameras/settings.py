@@ -51,7 +51,7 @@ def _recovered(cameras: Iterable[bpy.types.Camera], namespace: str, scope: ExitS
         done = completed(written(camera, held, reported) for camera in cameras).map(lambda _: None)
         if done.is_ok():
             rollback.pop_all()
-    return done.map_error(lambda faults: (*faults, *refused))
+    return done.map_error(lambda faults: (faults[0], *faults[1:], *refused))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

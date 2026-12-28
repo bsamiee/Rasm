@@ -77,7 +77,7 @@ class Authored(msgspec.Struct, frozen=True, kw_only=True):
 class StagedScene:
     """Owns one scene and its render dependencies during compositor staging."""
 
-    __slots__ = ("config", "identity", "scene", "scope", "sources")
+    __slots__ = ("addon", "config", "scene", "scope", "sources")
 
     def __init__(self, addon: Addon, scene: bpy.types.Scene) -> None:
         """Track the authored scene and its temporary compositor groups."""
