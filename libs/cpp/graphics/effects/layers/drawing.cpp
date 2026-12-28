@@ -347,7 +347,7 @@ auto measured(Plan& plan, Resource layer, const scheduling_request& request, flo
         .texel_size = {pixel, pixel},
         .antialiased = 1U
     };
-    return imaging::Nearest_sites::of(plan, transform, layer, request.width, request.height).field(plan, as_role(effect_layer_role_beside, plan.picture(scheduling_format_rgba16_float)));
+    return imaging::Nearest_sites::of(plan, transform, layer, request.width, request.height).field(plan, scheduling::as_role(effect_layer_role_beside, plan.picture(scheduling_format_rgba16_float)));
 }
 
 auto softened(Plan& plan, Resource layer, const effect_layer_drawing& drawing, float octave) -> Resource {
