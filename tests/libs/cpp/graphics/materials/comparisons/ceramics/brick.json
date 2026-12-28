@@ -390,7 +390,7 @@
         "reference": "Old Running Bond Brick Wall, Red_12401_Poliigon",
         "width": 2.5,
         "formed": [
-            { "base": "weathered_clamp", "stage": "material_fired_clay", "units": { "size": [0.288, 0.092], "joint": [0.025, 0.022], "bond": "running" }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.133, 0.046, 0.024] } } } } }, "kiln": { "lots": { "red": { "streak": 0 } } } },
+            { "base": "weathered_clamp", "stage": "material_fired_clay", "units": { "size": [0.288, 0.092], "joint": [0.025, 0.022], "bond": "running" }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.133, 0.046, 0.024] } } } } } },
             { "stage": "material_pointing", "base": "receded_lime", "smear": 0.52, "reach": 0.044, "joint": { "recess": 0.0045 }, "mortar": { "matrix": { "body": { "color": [0.214, 0.162, 0.136] } } } },
             { "chain": "exposed_masonry", "fields": { "years": { "stage": "field_value", "unit": "year", "value": 140, "least": 0, "most": 1000 } } }
         ]
