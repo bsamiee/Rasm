@@ -39,7 +39,7 @@ public static class HostedGroups {
         where TState : notnull where T : notnull {
         return presets.Read.Map(listed =>
             Seq(Command<TState>("Back", Stepped(-1), s_presets), Command<TState>("Next", Stepped(1), s_presets))
-            + listed.Map(preset => Command<TState>((string)preset.Name, Applied(preset), s_presets)));
+            + listed.Map(preset => Command<TState>(preset.Name, Applied(preset), s_presets)));
 
         IO<Unit> Stepped(int steps)
             => from listed in presets.Read

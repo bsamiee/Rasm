@@ -286,9 +286,9 @@ extern "C" rhino_status rhino_construction_z_axis_set(void* viewport, bool visib
 
 auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Offscreen_shot& shot) -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error> {
     const auto& [camera, attributes, subjects, sections, focus, mask, conduits, in_frame, after_frame] = shot;
-    const auto size = camera.ScreenPortSize();
+    const auto size = camera.get().ScreenPortSize();
     const auto render = [&](const ON_ClassId& requested) {
-        CDisplayPipelineAttributes style{attributes};
+        CDisplayPipelineAttributes style{attributes.get()};
         style.m_bDisableConduits = !conduits && !in_frame;
         style.m_bIgnoreHighlights = !subjects || style.m_bIgnoreHighlights;
         CRhinoViewport posed;
@@ -309,7 +309,7 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
                 return values::require(ON_CreateUuid(clip.m_plane_id), values::Rhino_error::failed);
             }).transform([&] { posed.SetView(view); });
         };
-        const auto point = camera.TargetPoint();
+        const auto point = camera.get().TargetPoint();
         const auto parent = borrowed(source.DisplayPipeline());
         const bool clone = parent && parent->GetRhinoVP() == &source && parent->ClassId() == &requested;
         std::unique_ptr<CRhinoDisplayPipeline> active;
@@ -380,7 +380,7 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
                 return std::ref(bitmap_);
             });
     };
-    return values::require(drawable(size), values::Rhino_error::out_of_range).and_then([&] { return values::present(attributes.Pipeline(), values::Rhino_error::unsupported); }).and_then(render);
+    return values::require(drawable(size), values::Rhino_error::out_of_range).and_then([&] { return values::present(attributes.get().Pipeline(), values::Rhino_error::unsupported); }).and_then(render);
 }
 
 namespace {

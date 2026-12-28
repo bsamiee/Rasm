@@ -102,7 +102,7 @@ internal closed record MaterialTile {
     internal string Name
         => this switch {
             Stored { Entry.Name: var name } => name,
-            Saved { Preset.Name: var name } => (string)name,
+            Saved { Preset.Name: var name } => name,
             Stock { Material.Title: var title } => title,
             Layered { Title: var title, Layers: var layers } => string.Join(", ", title.Cons(layers)),
         };

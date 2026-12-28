@@ -16,13 +16,11 @@ using Rasm.RhinoCommon.Modeling.Booleans;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.UI.Notices;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
-using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
 
@@ -100,11 +98,7 @@ internal static class WallOpening {
            let hidden = Seq(new ObjectLook(new ObjectScope { Objects = [wall.Id] }) { Hidden = true })
            from shown in atomIO(Option<Brep>.None)
            from looks in atomIO(Seq<ObjectLook>())
-           from enabled in new ViewConduit {
-               Binding = new ConduitBinding(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true)),
-               InCaptures = false,
-               Looks = Some(looks),
-           }.Enable(new Redraw.AllViews(Deferred: true))
+           from enabled in new ViewConduit(doc) { Presence = ConduitPresence.LiveOnly, Looks = looks }.Enable()
            let cut = fun((Arch arch) =>
                from made in Carved(solid, standing.Add(arch), tolerances).Map(static piece => Some(piece))
                    | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Option<Brep>.None))

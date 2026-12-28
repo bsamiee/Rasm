@@ -204,11 +204,8 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
     const ON_SimpleArray<const ON_Mesh*>& second,
     const rhino_mesh_boolean& request,
     const MxBooleanOptions& options,
-    values::Cancellation& cancellation,
     std::optional<ON_TextLog&> log,
     Boolean_output& output) -> std::expected<bool, values::Rhino_error> {
-    const auto stop = cancellation.terminator();
-    auto* const cancel = stop ? &*stop : nullptr;
     ON_ProgressReporter reporter;
     reporter.SetSynchronousProgressCallbackFunction(
         [](ON__UINT_PTR context, double fraction) static noexcept {
@@ -216,43 +213,45 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
             values::contain([&] { progress.report(progress.context, fraction); });
         },
         std::bit_cast<ON__UINT_PTR>(&request.progress));
-    const auto run = [&](auto operation) {
-        return operation(request.tolerance,
-            request.overlap_tolerance,
-            &output.changed,
-            std::ref(output.meshes.items),
-            nullptr,
-            nullptr,
-            log ? &*log : nullptr,
-            cancel,
-            request.progress.report == nullptr ? nullptr : &reporter,
-            &output.sources,
-            &options);
-    };
-    const auto pair = [&](auto operation) { return values::require(second.Count() > 0, values::Rhino_error::invalid).transform([&] { return run(operation); }); };
-    return values::visit_enumerator(request.kind,
-        Overloaded{
-            [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_union>) {
-                return values::simple_array_of(std::views::concat(first, second)).transform([&](const ON_SimpleArray<const ON_Mesh*>& all) {
-                    return run([&all](auto... arguments) { return MX_MeshMeshBooleanUnion(all, arguments...); });
-                });
-            },
-            [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_intersection>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanIntersection(first, second, arguments...); }); },
-            [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_difference>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanDifference(first, second, arguments...); }); },
-            [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_split>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanSplit(first, second, arguments...); }); },
-            [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_self_union>) {
-                return values::require(first.Count() == 1 && second.Count() == 0, values::Rhino_error::mismatched)
-                    .and_then([&] { return values::require(first[0]->IsClosed() && first[0]->IsValid(), values::Rhino_error::invalid); })
-                    .and_then([&] { return values::assign_range(output.sources.AppendNew(), std::array{0}); })
-                    .transform([&] {
-                        const auto resolved = borrowed(MX_MeshBooleanSelfUnion(*first[0], request.tolerance, cancel, &output.changed));
-                        const bool accepted = resolved || !output.changed;
-                        output.changed = output.changed || resolved;
-                        std::ranges::for_each(resolved, [&output](ON_Mesh& mesh) { output.meshes.items.Append(&mesh); });
-                        return accepted;
+    return values::Cancellation{request.cancellation}.run([&](ON_Terminator* stop) {
+        const auto run = [&](auto operation) {
+            return operation(request.tolerance,
+                request.overlap_tolerance,
+                &output.changed,
+                std::ref(output.meshes.items),
+                nullptr,
+                nullptr,
+                log ? &*log : nullptr,
+                stop,
+                request.progress.report == nullptr ? nullptr : &reporter,
+                &output.sources,
+                &options);
+        };
+        const auto pair = [&](auto operation) { return values::require(second.Count() > 0, values::Rhino_error::invalid).transform([&] { return run(operation); }); };
+        return values::visit_enumerator(request.kind,
+            Overloaded{
+                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_union>) {
+                    return values::simple_array_of(std::views::concat(first, second)).transform([&](const ON_SimpleArray<const ON_Mesh*>& all) {
+                        return run([&all](auto... arguments) { return MX_MeshMeshBooleanUnion(all, arguments...); });
                     });
-            }
-        });
+                },
+                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_intersection>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanIntersection(first, second, arguments...); }); },
+                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_difference>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanDifference(first, second, arguments...); }); },
+                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_split>) { return pair([&](auto... arguments) { return MX_MeshMeshBooleanSplit(first, second, arguments...); }); },
+                [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_self_union>) {
+                    return values::require(first.Count() == 1 && second.Count() == 0, values::Rhino_error::mismatched)
+                        .and_then([&] { return values::require(first[0]->IsClosed() && first[0]->IsValid(), values::Rhino_error::invalid); })
+                        .and_then([&] { return values::assign_range(output.sources.AppendNew(), std::array{0}); })
+                        .transform([&] {
+                            const auto resolved = borrowed(MX_MeshBooleanSelfUnion(*first[0], request.tolerance, stop, &output.changed));
+                            const bool accepted = resolved || !output.changed;
+                            output.changed = output.changed || resolved;
+                            std::ranges::for_each(resolved, [&output](ON_Mesh& mesh) { output.meshes.items.Append(&mesh); });
+                            return accepted;
+                        });
+                }
+            });
+    });
 }
 
 auto facts_of(const Boolean_output& output, bool accepted) -> std::vector<rhino_mesh_boolean_fact> {
@@ -285,8 +284,6 @@ auto create_boolean(const ON_SimpleArray<const ON_Mesh*>& first,
     const rhino_rows& meshes,
     std::optional<const rhino_rows&> facts,
     std::optional<const rhino_rows&> notes) -> std::expected<rhino_mesh_boolean_outcome, values::Rhino_error> {
-    values::Cancellation cancellation{request.cancellation};
-    const auto active = [&cancellation] { return values::require(!cancellation.requested(), values::Rhino_error::declined); };
     Boolean_output output;
     const MxBooleanOptions options{
         .m_open_cut_ends = facts ? &output.open_cut_ends : nullptr,
@@ -310,9 +307,8 @@ auto create_boolean(const ON_SimpleArray<const ON_Mesh*>& first,
             .transform([outcome] { return outcome; });
     };
     return values::all(values::positive(request.tolerance), values::require(ON_IsValid(request.overlap_tolerance) && request.overlap_tolerance >= 0.0, values::Rhino_error::out_of_range))
-        .and_then(active)
-        .and_then([&] { return combine(first, second, request, options, cancellation, log ? std::optional<ON_TextLog&>{*log} : std::nullopt, output); })
-        .and_then([&](bool accepted) { return active().and_then([&] { return publish(accepted); }); });
+        .and_then([&] { return combine(first, second, request, options, log ? std::optional<ON_TextLog&>{*log} : std::nullopt, output); })
+        .and_then(publish);
 }
 
 }
@@ -424,13 +420,14 @@ auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool thr
         });
 }
 
-auto build_tree(const ON_Geometry& geometry, values::Cancellation& cancellation) -> std::expected<bool, values::Rhino_error> {
-    const auto stop = cancellation.terminator();
-    auto* const cancel = stop ? &*stop : nullptr;
-    return values::as<ON_Mesh>(geometry)
-        .transform([cancel](const ON_Mesh& mesh) { return mesh.MeshTree(true, cancel) != nullptr; })
-        .or_else([&](values::Rhino_error) { return values::as<ON_Curve>(geometry).transform([](const ON_Curve& curve) static { return curve.SharedCurveTree() != nullptr; }); })
-        .or_else([&](values::Rhino_error) { return values::as<ON_Surface>(geometry).transform([](const ON_Surface& surface) static { return surface.SharedSurfaceTree() != nullptr; }); });
+auto build_tree(const ON_Geometry& geometry, rhino_cancellation cancellation) -> std::expected<void, values::Rhino_error> {
+    return values::Cancellation{cancellation}.run([&geometry](ON_Terminator* stop) {
+        return values::as<ON_Mesh>(geometry)
+            .transform([stop](const ON_Mesh& mesh) { return mesh.MeshTree(true, stop) != nullptr; })
+            .or_else([&](values::Rhino_error) { return values::as<ON_Curve>(geometry).transform([](const ON_Curve& curve) static { return curve.SharedCurveTree() != nullptr; }); })
+            .or_else([&](values::Rhino_error) { return values::as<ON_Surface>(geometry).transform([](const ON_Surface& surface) static { return surface.SharedSurfaceTree() != nullptr; }); })
+            .and_then([](bool built) static { return values::require(built, values::Rhino_error::declined); });
+    });
 }
 
 }
@@ -442,11 +439,7 @@ extern "C" rhino_status rhino_meshes_closest_points_read(const void* first, cons
 }
 
 extern "C" rhino_status rhino_search_tree_build(const void* geometry, rhino_cancellation cancellation) noexcept {
-    return values::boundary([=] {
-        values::Cancellation asked{cancellation};
-        const auto active = [&asked](bool built) { return values::require(built && !asked.requested(), values::Rhino_error::declined); };
-        return piece_of<ON_Geometry>(geometry).and_then([&](const ON_Geometry& lent) { return active(true).and_then([&] { return build_tree(lent, asked); }); }).and_then(active);
-    });
+    return values::boundary([=] { return piece_of<ON_Geometry>(geometry).and_then([cancellation](const ON_Geometry& lent) { return build_tree(lent, cancellation); }); });
 }
 
 // --- [EDGE_SLIDING]

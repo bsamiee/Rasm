@@ -35,16 +35,11 @@ typedef struct rhino_gumball_frame {
     rhino_plane plane;
     rhino_vector scale_grip_distance;
     rhino_gumball_scale_mode scale_mode;
-    uint32_t reserved;
+    uint32_t extend_axes;
 } rhino_gumball_frame;
 
-typedef struct rhino_gumball_subject {
-    rhino_object_component target;
-    uint32_t runtime_serial;
-} rhino_gumball_subject;
-
 typedef struct rhino_gumball_placement {
-    const rhino_gumball_subject* _Nullable subjects;
+    const rhino_object_reference* _Nullable subjects;
     size_t subject_count;
     const size_t* _Nullable reference_index;
     const rhino_plane* _Nullable plane;
@@ -65,7 +60,7 @@ typedef struct rhino_gumball_placed_frame {
     rhino_bounding_box local_bounds;
 } rhino_gumball_placed_frame;
 
-typedef struct rhino_gumball_directions {
+typedef struct rhino_gumball_uvn {
     rhino_vector east;
     rhino_vector west;
     rhino_vector north;
@@ -75,7 +70,7 @@ typedef struct rhino_gumball_directions {
     size_t edge_count;
     int32_t active_edge;
     uint32_t reserved;
-} rhino_gumball_directions;
+} rhino_gumball_uvn;
 
 // --- [APPEARANCE]
 
@@ -145,8 +140,6 @@ typedef enum __attribute__((flag_enum)) rhino_gumball_menu_flags : uint32_t {
     rhino_gumball_menu_flags_align_view = 1U << 15U
 } rhino_gumball_menu_flags;
 
-typedef enum rhino_gumball_drag_kind : uint32_t { rhino_gumball_drag_kind_stepped, rhino_gumball_drag_kind_whole } rhino_gumball_drag_kind;
-
 typedef enum rhino_gumball_object_snap : uint32_t { rhino_gumball_object_snap_host, rhino_gumball_object_snap_off, rhino_gumball_object_snap_on } rhino_gumball_object_snap;
 
 typedef enum rhino_gumball_drag_style : uint32_t { rhino_gumball_drag_style_host, rhino_gumball_drag_style_smooth, rhino_gumball_drag_style_snappy } rhino_gumball_drag_style;
@@ -176,12 +169,8 @@ typedef enum rhino_gumball_direction_kind : uint32_t { rhino_gumball_direction_k
 
 typedef struct rhino_gumball_drag {
     rhino_gumball_frame frame;
-    rhino_xform xform;
-    rhino_gumball_mode mode;
-    int32_t direction;
-    uint32_t relocating;
-    uint32_t reserved;
     rhino_gumball_frame baseline;
+    rhino_xform xform;
     rhino_xform prior;
     rhino_xform delta;
     rhino_uuid viewport;
@@ -189,10 +178,13 @@ typedef struct rhino_gumball_drag {
     rhino_vector factors;
     rhino_vector along;
     double radians;
+    rhino_gumball_mode mode;
     rhino_gumball_action action;
     rhino_gumball_edit_flags edits;
     rhino_gumball_direction_kind direction_kind;
     int32_t direction_slot;
+    bool relocating;
+    uint8_t reserved[3];
 } rhino_gumball_drag;
 
 typedef struct rhino_gumball_preview {
@@ -201,47 +193,40 @@ typedef struct rhino_gumball_preview {
     void* _Nullable context;
 } rhino_gumball_preview;
 
-typedef struct rhino_gumball_drag_scope {
-    rhino_uuid viewport;
-    const rhino_gumball_subject* _Nullable subjects;
-    size_t subject_count;
-    const rhino_gumball_directions* _Nullable uvn;
-    uint32_t scale_axes;
-    bool measure_scale;
-    bool geometry_actions;
-    uint8_t reserved[2];
-} rhino_gumball_drag_scope;
-
-typedef struct rhino_gumball {
-    rhino_gumball_frame frame;
-    rhino_gumball_appearance appearance;
-    const rhino_uuid* _Nullable objects;
-    const rhino_vector* _Nullable directions;
-    size_t object_count;
-    size_t direction_count;
-    double move_step;
-    double turn_step;
-    double scale_step;
-    uint32_t document;
+typedef struct rhino_gumball_steps {
+    double move;
+    double turn;
+    double scale;
     rhino_gumball_menu_flags menu;
-    rhino_gumball_drag_kind kind;
     rhino_gumball_object_snap object_snap;
     rhino_gumball_drag_style style;
     bool prefer_geometry;
     uint8_t reserved[3];
-    rhino_gumball_preview preview;
+} rhino_gumball_steps;
+
+typedef struct rhino_gumball {
+    rhino_gumball_frame frame;
+    rhino_gumball_appearance appearance;
+    const rhino_object_reference* _Nullable objects;
+    size_t object_count;
+    const rhino_gumball_uvn* _Nullable uvn;
+    const rhino_gumball_steps* _Nullable steps;
     const rhino_xform* _Nullable pre_transform;
+    rhino_gumball_preview preview;
     rhino_text prompt;
-    const rhino_gumball_drag_scope* _Nullable scope;
+    rhino_uuid viewport;
+    uint32_t document;
+    uint32_t scale_axes;
+    bool measure_scale;
+    bool geometry_actions;
+    uint8_t reserved[6];
 } rhino_gumball;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_gumball_frame_read(uint32_t document, const rhino_uuid* _Nullable objects, size_t object_count, const rhino_plane* _Nullable plane, rhino_gumball_frame* frame);
+[[gnu::nothrow]] rhino_status rhino_gumball_frames_read(const rhino_gumball_placement* placement, rhino_rows frames);
 
-[[gnu::nothrow]] rhino_status rhino_gumball_placement_read(const rhino_gumball_placement* placement, rhino_rows frames);
-
-[[gnu::nothrow]] rhino_status rhino_gumball_frame_xform(const rhino_gumball_frame* from, const rhino_gumball_frame* to, rhino_gumball_scale_mode mode, rhino_xform* transform);
+[[gnu::nothrow]] rhino_status rhino_gumball_frame_xform_read(const rhino_gumball_frame* from, const rhino_gumball_frame* to, rhino_gumball_scale_mode mode, rhino_xform* xform);
 
 [[gnu::nothrow]] rhino_status rhino_gumball_drag_run(const rhino_gumball* gumball, rhino_gumball_drag* drag, rhino_rows command_text);
 

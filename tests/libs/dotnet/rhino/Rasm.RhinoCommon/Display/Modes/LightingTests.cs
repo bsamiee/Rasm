@@ -29,17 +29,11 @@ public sealed class LightingTests(Fixtures fixtures) {
                 port.DisplayMode = mode;
                 Assert.True(port.ZoomBoundingBox(bounds));
             })
-            let conduit = new ViewConduit {
-                Binding = new ConduitBinding(doc, new ViewportTarget.Serial(view.RuntimeSerialNumber)),
-                CalculateBoundingBox = [args => args.IncludeBoundingBox(bounds)],
-                PostDrawObjects = [new(args => {
-                    args.Display.DrawMeshShaded(first, material);
-                    ignore(new DrawState { Lights = Seq<Light>() }.Around(unlit => {
-                        unlit.DrawMeshShaded(middle, material);
-                        return unit;
-                    })(args.Display).ThrowIfFail());
-                    args.Display.DrawMeshShaded(last, material);
-                })],
+            let conduit = new ViewConduit(doc) {
+                Views = [new ViewportTarget.Serial(view.RuntimeSerialNumber)],
+                Figures = Atom(Seq<Figure>(
+                    new Figure.Geometry(material, first, last),
+                    new Figure.Held(new DrawState { Lights = Seq<Light>() }, new Figure.Geometry(material, middle)))),
             }
             from enabled in conduit.Enable(new Redraw.Silent())
             from rendered in IO.lift(() => {

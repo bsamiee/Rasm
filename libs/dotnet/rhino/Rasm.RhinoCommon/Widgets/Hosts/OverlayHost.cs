@@ -176,10 +176,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                IO.lift(_focus.Release).Map(static _ => true)).ExistsM(identity).Map(unit).OnMainThread)
            from pointed in Register(_control.Value)
            from grips in Regripped
-           from drawn in new ViewConduit {
-               PostDrawObjects = [new(args => Draw(args, DrawFrameStages.PostDrawObjects))],
-               DrawOverlay = [new(args => Draw(args, DrawFrameStages.DrawOverlay))],
-           }.Enable(new Redraw.AllViews(Deferred: true))
+           from drawn in overlay.Document.Match(Some: Drawn, None: () => DocumentEvents.Each(Drawn))
            select unit;
 
     private IO<Unit> Scoped(WidgetHost.Overlay overlay)
@@ -446,9 +443,14 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         }).Strict())).Map(unit);
     }
 
-    private void Draw(DrawEventArgs args, DrawFrameStages stage)
-        => ignore(args.Display is { } pipeline && Shows(pipeline, args.RhinoDoc)
-            ? _current.Value.Paint(pipeline, Some(stage)) : unit);
+    private IO<Unit> Drawn(RhinoDoc doc) {
+        Figure Layer(FigureStage stage, DrawFrameStages layer)
+            => new Figure.Custom(static () => BoundingBox.Empty, pipeline => Shows(pipeline, doc) ? _current.Value.Paint(pipeline, Some(layer)) : unit) { Stage = stage };
+
+        return new ViewConduit(doc) {
+            Figures = Atom(Seq(Layer(FigureStage.AfterObjects, DrawFrameStages.PostDrawObjects), Layer(FigureStage.Overlay, DrawFrameStages.DrawOverlay))),
+        }.Enable();
+    }
 
     private bool Shows(DisplayPipeline pipeline, RhinoDoc? document = null)
         => pipeline.Viewport is { ParentView: var view, Id: var id } && (ViewportIdentity.Of(view, id).Exists(Shows)

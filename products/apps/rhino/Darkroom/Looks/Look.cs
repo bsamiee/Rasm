@@ -21,13 +21,14 @@ internal sealed partial class LookPlace {
 
     public bool Writable => this != Included;
 
-    internal static LookPlace Of<T>(PresetLocation<T> location) where T : notnull
-        => location switch {
-            PresetLocation<T>.Stock => Included,
-            PresetLocation<T>.Document => Document,
-            PresetLocation<T>.User => Library,
-            PresetLocation<T>.Shared => Studio,
-        };
+    internal static LookPlace Of(Option<PresetLocation> location)
+        => location.Match(
+            Some: static at => at switch {
+                PresetLocation.Document => Document,
+                PresetLocation.User => Library,
+                PresetLocation.Shared => Studio,
+            },
+            None: static () => Included);
 }
 
 internal closed record Look(Guid Id, string Name, LookPlace Place) {
@@ -45,22 +46,19 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
 
     internal static Fin<Look> Of(Preset<SavedLook> preset)
         => from saved in preset.Value
-           from location in preset.Location.ToFin(Fault.Of(FinishingReason.Missing, preset.Name))
-           let place = LookPlace.Of(location)
+           let place = LookPlace.Of(preset.Location)
            from look in saved switch {
-               { Single: false } => Fin.Succ<Look>(new Stack(preset.Id, (string)preset.Name, place, saved.Effects) { Basis = saved.Basis, Controls = saved.Controls }),
-               { Effects: { Effects: [var effect], Unread.IsEmpty: true } } => new Single(preset.Id, (string)preset.Name, place, effect),
+               { Single: false } => Fin.Succ<Look>(new Stack(preset.Id, preset.Name, place, saved.Effects) { Basis = saved.Basis, Controls = saved.Controls }),
+               { Effects: { Effects: [var effect], Unread.IsEmpty: true } } => new Single(preset.Id, preset.Name, place, effect),
                _ => Fault.Of(RhinoReason.Unreadable, preset.Name),
            }
            select look;
 
     internal Fin<Preset<SavedLook>> Preset
-        => from name in PresetName.Validated(Name)
-           from saved in this switch {
-               Stack stack => new SavedLook(stack.Effects, Basis: stack.Basis, Controls: stack.Controls),
-               Single single => EffectChain.Validated([single.Effect]).Map(static effects => new SavedLook(effects, Single: true)),
-           }
-           select new Preset<SavedLook>(Id, name, saved);
+        => (this switch {
+            Stack stack => Fin.Succ(new SavedLook(stack.Effects, Basis: stack.Basis, Controls: stack.Controls)),
+            Single single => EffectChain.Validated([single.Effect]).Map(static effects => new SavedLook(effects, Single: true)),
+        }).Map(saved => new Preset<SavedLook>(Id, Name, saved));
 
     private sealed record Grade(JsonElement Value);
 

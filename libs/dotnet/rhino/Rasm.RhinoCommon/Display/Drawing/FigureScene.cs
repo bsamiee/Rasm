@@ -10,14 +10,20 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class FigureScene : IDisposable {
-    private sealed class Frame(Scoped<EnvIO> resources, BoundingBox bounds,
-        FrozenDictionary<DisplayImage, Image> images, Func<DisplayPipeline, Fin<Unit>> paint) {
-        private readonly Lock _gate = new();
-        private (Guid View, Rectangle Area, Error Failure)? _last;
+    private sealed class Frame(Scoped<EnvIO> resources, Seq<Figure> figures,
+        FrozenDictionary<DisplayImage, Image> images, FrozenDictionary<FigureStage, Painting> stages) {
+        private readonly BoundingBox _still = Figure.Joined(figures.Filter(static figure => !figure.ReadsBounds), Transform.Identity);
+        private readonly Seq<Figure> _moving = figures.Filter(static figure => figure.ReadsBounds).Strict();
 
         internal Scoped<EnvIO> Resources { get; } = resources;
-        internal BoundingBox Bounds { get; } = bounds;
+        internal BoundingBox Bounds => BoundingBox.Union(_still, Figure.Joined(_moving, Transform.Identity));
         internal FrozenDictionary<DisplayImage, Image> Images { get; } = images;
+        internal FrozenDictionary<FigureStage, Painting> Stages { get; } = stages;
+    }
+
+    private sealed class Painting(Func<DisplayPipeline, Fin<Unit>> paint) {
+        private readonly Lock _gate = new();
+        private (Guid View, Rectangle Area, Error Failure)? _last;
 
         internal void Draw(DisplayPipeline pipeline) {
             (Guid, Rectangle, Error)? next = Try.lift(() => paint(pipeline)).Run().Match<(Guid, Rectangle, Error)?>(
@@ -54,12 +60,20 @@ internal sealed class FigureScene : IDisposable {
     private Frame? _frame;
     private bool _closed;
 
+    internal static IO<FigureScene> Open(Seq<Figure> figures)
+        => from scene in Scopes.Acquired(IO.lift(static () => new FigureScene()), static held => IO.lift(held.Dispose).OnMainThread)
+           from prepared in scene.Update(figures)
+           select scene;
+
     internal BoundingBox Bounds => Volatile.Read(ref _frame)?.Bounds ?? BoundingBox.Empty;
 
-    internal void Draw(DisplayPipeline pipeline) {
+    internal bool Draws => Volatile.Read(ref _frame) is { Stages.Count: > 0 };
+
+    internal void Draw(DisplayPipeline pipeline, params ReadOnlySpan<FigureStage> stages) {
         (Frame? frame, Lifetime<EnvIO>? lifetime) = Read();
         using (lifetime)
-            frame?.Draw(pipeline);
+            foreach (FigureStage stage in stages)
+                frame?.Stages.GetValueOrDefault(stage)?.Draw(pipeline);
     }
 
     internal IO<Unit> Update(Seq<Figure> figures)
@@ -74,8 +88,7 @@ internal sealed class FigureScene : IDisposable {
         static Seq<DisplayImage> Pictures(Seq<Figure> nodes) => nodes.Bind(static node => node switch {
             Figure.Picture picture => Seq(picture.Image),
             Figure.Held held => Pictures(held.Figures),
-            Figure.Shaded or Figure.Wires or Figure.Points or Figure.Arrows or Figure.Annotation or Figure.Words or Figure.Dot or Figure.Panel
-                or Figure.Sprites or Figure.Object or Figure.Block or Figure.Outlined or Figure.Directions or Figure.Custom => Seq<DisplayImage>(),
+            _ => Seq<DisplayImage>(),
         });
         IEqualityComparer<DisplayImage> identity = ReferenceEqualityComparer.Instance;
         IO<(DisplayImage Source, Image Image)> PrepareImage(DisplayImage source)
@@ -87,9 +100,11 @@ internal sealed class FigureScene : IDisposable {
         return Retained(
                 from loaded in toSeq(Pictures(figures).AsEnumerable().Distinct(identity)).MapM(PrepareImage)
                 let images = loaded.ToFrozenDictionary(static row => row.Source, static row => row.Image, identity)
-                from draw in new FigureDrawing(source => IO.pure(images[source].Draw)).Compile(figures)
-                select (Images: images, Draw: draw),
-                (scene, resources) => new Frame(new Scoped<EnvIO>(resources), Figure.Joined(figures, Transform.Identity), scene.Images, scene.Draw))
+                let drawing = new FigureDrawing(source => IO.pure(images[source].Draw))
+                from stages in toSeq(figures.Bind(static figure => figure.Staged(FigureStage.AfterObjects)).GroupBy(static row => row.Stage))
+                    .MapM(stage => drawing.Compile(toSeq(stage).Map(static row => row.Figure).Strict()).Map(paint => (stage.Key, Painting: new Painting(paint))))
+                select (Images: images, Stages: stages.ToFrozenDictionary(static row => row.Key, static row => row.Painting)),
+                (scene, resources) => new Frame(new Scoped<EnvIO>(resources), figures, scene.Images, scene.Stages))
             .Bind(next => IO.lift(() => {
                 Frame? retired;
                 lock (_gate)

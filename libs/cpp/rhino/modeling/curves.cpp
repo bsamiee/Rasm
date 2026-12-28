@@ -280,17 +280,14 @@ auto deliver_fates(const ON_ClassArray<CRhinoOverlapFate>& fates, const rhino_ro
 }
 
 auto overlaps(const ON_SimpleArray<const ON_Geometry*>& pieces, const rhino_overlap& options, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
-    values::Cancellation cancellation{options.cancellation};
-    const auto active = [&cancellation] { return values::require(!cancellation.requested(), values::Rhino_error::declined); };
     return values::build_from(
         [&](const ON_SimpleArray<const ON_Geometry*>& locked, const ON_Plane& plane, double tolerance, rhino_overlap_mode mode) {
             ON_ClassArray<CRhinoOverlapFate> fates;
-            return active()
-                .transform([&] {
-                    const auto stop = cancellation.terminator();
-                    RhinoGetOverlaps(pieces, plane, tolerance, static_cast<RhinoOverlapMode>(mode), locked, options.locked_alone, fates, stop ? &*stop : nullptr);
+            return values::Cancellation{options.cancellation}
+                .run([&](ON_Terminator* stop) {
+                    RhinoGetOverlaps(pieces, plane, tolerance, static_cast<RhinoOverlapMode>(mode), locked, options.locked_alone, fates, stop);
+                    return std::expected<void, values::Rhino_error>{};
                 })
-                .and_then(active)
                 .and_then([&] { return deliver_fates(fates, receiver); });
         },
         pieces_of<ON_Geometry>(options.locked, options.locked_count),

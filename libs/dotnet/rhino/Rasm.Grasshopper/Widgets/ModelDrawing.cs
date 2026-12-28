@@ -1,11 +1,9 @@
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
-using Rasm.RhinoCommon.Viewport;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -72,8 +70,8 @@ internal sealed record MaterialSurfaces(MaterialAppearance Appearance, bool Rais
                 ZBiasMode = Conversions.Present(Raised, ZBiasMode.TowardsCamera),
             },
             [surface.Layout.Bind(meshes).Bind(placed => placed.Find(surface.Piece)).Match(
-                Some: placed => new Figure.Shaded(placed.Map(static GeometryBase (mesh) => mesh), material),
-                None: () => new Figure.Shaded([surface.Piece.Shape], material) { Faces = surface.Piece.Faces })]));
+                Some: placed => new Figure.Geometry(material, placed.Map(static GeometryBase (mesh) => mesh)),
+                None: () => new Figure.Geometry(material, surface.Piece.Shape) { Faces = surface.Piece.Faces })]));
 }
 
 internal sealed class ModelDrawing {
@@ -117,10 +115,7 @@ internal sealed class ModelDrawing {
             shown.Figures(material.Value, layout => _meshes.Value.Find(layout).Map(static meshes => meshes.Value)))).Strict()));
 
     private IO<uint> Attached(RhinoDoc document)
-        => new ViewConduit {
-            Binding = new ConduitBinding(document, new ViewportSet.Every(ViewTypeFilter.All, Details: true)),
-            PostDrawObjects = [_figures],
-        }.Enable(new Redraw.AllViews(Deferred: true)).Map(_ => document.RuntimeSerialNumber);
+        => new ViewConduit(document) { Figures = _figures }.Enable().Map(_ => document.RuntimeSerialNumber);
 
     // --- [RESOURCES]
 

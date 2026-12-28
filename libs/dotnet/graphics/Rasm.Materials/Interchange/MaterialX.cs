@@ -185,7 +185,7 @@ public sealed record MaterialX : MaterialFormat {
                     (1, _) => "float",
                     (var size, var color) => string.Create(CultureInfo.InvariantCulture, $"{(color ? "color" : "vector")}{size}"),
                 };
-                PackedTexture texture = new(file, maps, file.Channels.Bind(static lane => Sources(lane.Stored.Property)).Distinct().Strict(), folding.Folded, Ranges(file));
+                PackedTexture texture = new(file, maps, file.Channels.Bind(lane => Sources(lane.Stored.Property)).Distinct().Strict(), folding.Folded, Ranges(file));
                 return new Picture(texture, name, type, Opened(name, type, file, chart));
             }).Strict();
             _signals = _pictures.Bind(static picture => picture.Texture.File.Channels.Map((lane, index) => (lane.Address, Signal: new Signal(picture, index))))

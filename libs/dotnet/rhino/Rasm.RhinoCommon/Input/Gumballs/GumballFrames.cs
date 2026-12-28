@@ -21,9 +21,9 @@ public sealed record GumballSubject(Guid ObjectId, Option<ComponentIndex> Compon
     public static GumballSubject Of(ObjRef reference)
         => new(reference.ObjectId, Conversions.Present(reference.GeometryComponentIndex)) { RuntimeSerial = Conversions.Present(reference.RuntimeSerialNumber) };
 
-    internal rhino_gumball_subject Lowered(uint document)
+    internal rhino_object_reference Lowered(uint document)
         => new() {
-            target = new() { @object = new() { id = ObjectId, document = document }, component = Conversions.Unset(Component) },
+            component = new() { @object = new() { id = ObjectId, document = document }, component = Conversions.Unset(Component) },
             runtime_serial = RuntimeSerial.IfNone(0u),
         };
 }
@@ -141,7 +141,7 @@ public static class GumballFrames {
         => IO.lift(() => Native.Available ? Native.Value<Transform>(mode, transform => {
             rhino_gumball_frame first = Lowered(from);
             rhino_gumball_frame last = Lowered(to);
-            return HostNative.rhino_gumball_frame_xform(&first, &last, mode, transform);
+            return HostNative.rhino_gumball_frame_xform_read(&first, &last, mode, transform);
         }) : Fault.Of(RhinoReason.Unavailable, mode)).OnMainThread;
 
     internal static GumballFrame Raised(rhino_gumball_frame frame) => new() { Plane = frame.plane, ScaleGripDistance = frame.scale_grip_distance, ScaleMode = frame.scale_mode };
@@ -149,10 +149,10 @@ public static class GumballFrames {
     internal static rhino_gumball_frame Lowered(GumballFrame frame, Option<Axes> extend = default)
         => new() {
             plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode,
-            reserved = extend.Filter(static axis => axis.Single).Map(static axis => 1u + (uint)System.Numerics.BitOperations.TrailingZeroCount(axis.Mask)).IfNone(0u),
+            extend_axes = extend.Filter(static axis => axis.Single).Map(static axis => axis.Mask).IfNone(0u),
         };
 
-    internal static Option<Axes> Extension(rhino_gumball_frame frame) => Optional(Seq(Axes.X, Axes.Y, Axes.Z).AsEnumerable().ElementAtOrDefault((int)frame.reserved - 1));
+    internal static Option<Axes> Extension(rhino_gumball_frame frame) => Seq(Axes.X, Axes.Y, Axes.Z).Find(axis => axis.Mask == frame.extend_axes);
 
     // --- [SUBJECTS]
 
@@ -272,8 +272,8 @@ public static class GumballFrames {
         Point3d at = Conversions.Unset(options.Pivot);
         GumballScaleMode scaleMode = options.Scale.Mode.IfNone(GumballScaleMode.Independent);
         nuint index = (nuint)options.ReferenceIndex.IfNone(0);
-        ReadOnlySpan<rhino_gumball_subject> targets = subjects.Map(held => held.Lowered(document)).AsSpan();
-        fixed (rhino_gumball_subject* pinned = targets) {
+        ReadOnlySpan<rhino_object_reference> targets = subjects.Map(held => held.Lowered(document)).AsSpan();
+        fixed (rhino_object_reference* pinned = targets) {
             rhino_gumball_placement placement = new() {
                 subjects = pinned, subject_count = (nuint)targets.Length, reference_index = options.ReferenceIndex.IsSome ? &index : null,
                 basis = alignment, plane = basis is Plane ? &plane : null, pivot = options.Pivot.IsSome ? &at : null,
@@ -281,7 +281,7 @@ public static class GumballFrames {
                 scale_mode = options.Scale.Mode.IsSome ? &scaleMode : null, scale_distance = options.Scale.Sized(Vector3d.Zero), scale_axes = options.Scale.Specified,
                 individual = individual,
             };
-            return HostNative.rhino_gumball_placement_read(&placement, rows);
+            return HostNative.rhino_gumball_frames_read(&placement, rows);
         }
     }
 }
