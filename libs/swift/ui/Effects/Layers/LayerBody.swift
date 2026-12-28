@@ -61,7 +61,7 @@ public import SwiftUI
         let reach = unsafe CGSize.square(max(lowered.reach, pixel))
         let spread = unsafe lowered.spread(in: frame.bounds.size, over: pixel)
         let picture = unsafe (lowered.edge.image ?? heights).map(FieldPicture.image)
-        let refusal: InlinePass.Requirement? = unsafe lowered.edge.image != nil && heights != nil && lowered.edge.image != heights ? .distinctImages : nil
+        let refusal: RenderingError? = unsafe lowered.edge.image != nil && heights != nil && lowered.edge.image != heights ? .distinctImages : nil
         let driven = flakes?.scatter.members(at: \effect_layer_finish.flakes) ?? []
         return switch unsafe (finish(over: record, in: frame), surface) {
         case (let finish?, _):
@@ -72,10 +72,9 @@ public import SwiftUI
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.given()
         switch flakes?.scatter.members(at: \effect_layer_finish.flakes).first {
-        case .some: try draw(in: frame).encode(source: source, destination: textures.destination, in: frame, into: &graph, image: textures.image)
-        case nil: try graph.encode(plan(from: source, beside: textures.picture, into: textures.destination, in: frame))
+        case .some: try draw(in: frame).encode(textures, in: frame, into: &graph)
+        case nil: try graph.encode(plan(from: textures.source, beside: textures.picture, into: textures.destination, in: frame))
         }
     }
 
