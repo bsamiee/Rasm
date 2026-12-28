@@ -163,7 +163,7 @@ internal sealed class GltfAsset {
             : _maps.Any(material_property.geometry_opacity, [], static (_, opacity) => opacity.X is > 0f and < 1f) ? AlphaMode.BLEND : AlphaMode.MASK;
         material.DoubleSided = !solid;
         material.IndexOfRefraction = _maps.Range(material_property.specular_ior).Most.X;
-        foreach ((Slot slot, SharpGLTF.Schema2.MaterialChannel channel, MeasuredPicture picture) in s_slots.Choose(slot =>
+        foreach ((Slot slot, SharpGLTF.Schema2.MaterialChannel channel, MeasuredPicture picture) in Slots.Choose(slot =>
             from channel in Optional(material.FindChannel(slot.Channel))
             from picture in Optional(_pictures.GetValueOrDefault(slot.Picture))
             select (slot, channel, picture))) {
