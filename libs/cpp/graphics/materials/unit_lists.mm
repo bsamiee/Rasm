@@ -571,44 +571,50 @@ auto extent_of(const Set_units& found, const material_set_unit& unit, std::size_
 auto layout_record(const material_design& design, std::span<const material_node> given, std::uint32_t object, std::size_t node, const std::function<bool(std::string_view)>& published)
     -> std::expected<Layout_record, Failure> {
     const auto& graph = design.graph;
-    const auto laid = [&](const Node& held, std::size_t surface, const Followed_stage& followed) -> std::optional<Layout_record> {
+    const auto laid = [&](const Node& held, std::size_t surface, const Followed_stage& followed) -> std::expected<std::optional<Layout_record>, Failure> {
         const auto kernels = [](const Part& part) static { return part.definition->name + "_units"; };
         const auto& stage = *design.catalog->record(held.stage);
         const auto fields = stated_fields(graph);
-        const auto made = settled(fields, followed.settled, held.made);
-        const auto parts = parts_of(stage, made, {}, {});
-        const auto layout = std::ranges::find_if(parts, [&](const Part& part) { return std::invoke(published, kernels(part) + "_listed"); });
-        const auto found = [&] {
-            const auto inner = parts_of(*layout->definition, made, layout->at, layout->place);
-            const auto places = [&](std::string_view record) {
-                return inner | std::views::filter([=](const Part& part) { return part.definition->name == record; }) | std::views::transform(&Part::at) | std::ranges::to<std::vector>();
+        return settled(fields, followed.settled, held.made).transform([&](const Record_bytes& made) {
+            const auto parts = parts_of(stage, made, {}, {});
+            const auto layout = std::ranges::find_if(parts, [&](const Part& part) { return std::invoke(published, kernels(part) + "_listed"); });
+            const auto found = [&] {
+                const auto inner = parts_of(*layout->definition, made, layout->at, layout->place);
+                const auto places = [&](std::string_view record) {
+                    return inner | std::views::filter([=](const Part& part) { return part.definition->name == record; }) | std::views::transform(&Part::at) | std::ranges::to<std::vector>();
+                };
+                const auto objects = places("material_unit_object");
+                const auto joint = [&](const Address& at) { return got<material_joint_width>(made.at(at)).name; };
+                const auto entries = data::outcomes::borrowed(design.graph.described[surface - 1U].entries, design.graph.described[surface - 1U].entry_count);
+                return Layout_record{
+                    .stage = &stage,
+                    .made = made,
+                    .at = layout->at,
+                    .kernels = kernels(*layout),
+                    .objects = objects,
+                    .choices = places("material_unit_choice"),
+                    .edges = edges_of(made, objects, object),
+                    .names = entries | std::views::filter(&material_entry::name) | std::views::transform([](const material_entry& entry) static {
+                        return std::pair<const std::uint32_t, const char* _Nullable>{word_number(entry.name), entry.name};
+                    }) | std::ranges::to<std::map<std::uint32_t, const char* _Nullable>>(),
+                    .joints = places("material_joint_width") | std::views::transform(joint) | std::ranges::to<std::vector>(),
+                };
             };
-            const auto objects = places("material_unit_object");
-            const auto joint = [&](const Address& at) { return got<material_joint_width>(made.at(at)).name; };
-            const auto entries = data::outcomes::borrowed(design.graph.described[surface - 1U].entries, design.graph.described[surface - 1U].entry_count);
-            return Layout_record{
-                .stage = &stage,
-                .made = made,
-                .at = layout->at,
-                .kernels = kernels(*layout),
-                .objects = objects,
-                .choices = places("material_unit_choice"),
-                .edges = edges_of(made, objects, object),
-                .names = entries | std::views::filter(&material_entry::name) | std::views::transform([](const material_entry& entry) static {
-                    return std::pair<const std::uint32_t, const char* _Nullable>{word_number(entry.name), entry.name};
-                }) | std::ranges::to<std::map<std::uint32_t, const char* _Nullable>>(),
-                .joints = places("material_joint_width") | std::views::transform(joint) | std::ranges::to<std::vector>(),
-            };
-        };
-        return layout != parts.end() ? std::optional{found()} : std::nullopt;
+            return layout != parts.end() ? std::optional{found()} : std::nullopt;
+        });
     };
     const auto searched = [&](const Built& built) {
-        return followed_stages(graph).and_then([&](const std::vector<Followed_stage>& followed) -> std::expected<Layout_record, Failure> {
-            const auto first = [&](std::optional<Layout_record> held, std::size_t surface) { return held ? std::move(held) : laid(built.nodes[surface - 1U], surface, followed[surface - 1U]); };
-            auto found = std::ranges::fold_left(node != 0U ? std::vector{node} : shown(graph), std::optional<Layout_record>{}, first);
-            return found ? std::expected<Layout_record, Failure>{*std::move(found)}
-                         : failure(Cause::missing, node != 0U ? graph.nodes[node - 1U].place + " lays no units that can be listed" : "no stage of the design lays units that can be listed");
-        });
+        return followed_stages(graph)
+            .and_then([&](const std::vector<Followed_stage>& followed) {
+                const auto first = [&](std::optional<Layout_record> held, std::size_t surface) {
+                    return held ? std::expected<std::optional<Layout_record>, Failure>{std::move(held)} : laid(built.nodes[surface - 1U], surface, followed[surface - 1U]);
+                };
+                return data::outcomes::fold(node != 0U ? std::vector{node} : shown(graph), std::optional<Layout_record>{}, first);
+            })
+            .and_then([&](std::optional<Layout_record> found) -> std::expected<Layout_record, Failure> {
+                return found ? std::expected<Layout_record, Failure>{*std::move(found)}
+                             : failure(Cause::missing, node != 0U ? graph.nodes[node - 1U].place + " lays no units that can be listed" : "no stage of the design lays units that can be listed");
+            });
     };
     const auto handed = [&] { return composed(*design.catalog, graph, given).transform_error([](Failure held) static { return held; }); };
     return node > graph.nodes.size() ? failure(Cause::invalid, std::format("the design has {} stages, and stage {} is asked for", graph.nodes.size(), node)) : handed().and_then(searched);

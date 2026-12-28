@@ -156,6 +156,8 @@ struct Definition {
     std::vector<material_preset> presets{};
 
     auto preset(std::string_view wanted) const [[clang::lifetimebound]] -> std::optional<const material_preset&>;
+
+    auto index(std::string_view wanted) const -> std::optional<std::size_t>;
 };
 
 struct Part {
