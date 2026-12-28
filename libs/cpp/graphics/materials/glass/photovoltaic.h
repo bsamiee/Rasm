@@ -29,7 +29,6 @@ typedef struct material_electrode {
     uint32_t count PARAMETER(parameter_unit_one, 0, 400, "Lines across a cell");
     float overhang PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Length a line runs on past the edge of the cell, below 0 where it stops short") USUAL(-0.002F, 0.02F);
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto line(const Dual<2> across, const Dual<2> along, const float2 extent) const -> Dual<2>;
     auto surface(const float3 stained = float3(1.0F)) const -> metal_surface_properties;
 #endif
@@ -100,6 +99,7 @@ typedef struct ROLE(substance, 1.0F) material_photovoltaic {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/weathering/liquids.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"

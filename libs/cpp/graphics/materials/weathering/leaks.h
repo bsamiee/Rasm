@@ -17,7 +17,6 @@ typedef struct material_run {
     float fall PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction water runs in, 1.5708 down the picture");
     float filling PARAMETER(parameter_unit_year, 0.001F, 500.0F, "Time in which a run builds up");
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto operator()(const struct Front_ground ground, const struct Surface_state held, const Dual<2> years, const float retention = 0.0F) const -> Dual<2>;
 
     auto operator()(const material_line_source line, const struct Surface_state held, const Dual<2> years, const float clustering, const uint seed) const -> Dual<2>;
@@ -47,6 +46,7 @@ static_assert(sizeof(material_leaks) == 464U);
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 

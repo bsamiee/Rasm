@@ -13,7 +13,6 @@ typedef struct material_marbling_throw {
     float cover PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the bath its drops take. They push the colors thrown before aside, down to veins") USUAL(0.1F, 0.6F);
     uint32_t rings PARAMETER(parameter_unit_one, 1, 63, "Drops let fall one after another in each place, every other one clear, which leaves rings");
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto lifted(const struct Floating_paint above, const uint field) const -> Floating_paint;
 #endif
 } material_marbling_throw;
@@ -52,6 +51,7 @@ typedef struct ROLE(finish, 0.2F) material_marbling {
 
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"

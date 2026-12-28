@@ -13,7 +13,6 @@ typedef struct material_contribution {
     material_property property MEANING("Stored property the second surface gives. A slope comes with its height, and a distance or an identity is taken as it is");
     field_operation operation MEANING("How it meets what the first surface holds");
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto joined(const Surface_state held, const Surface_state second, const Dual<2> share, const Dual<2> lift) const -> Surface_state;
 #endif
 } material_contribution;
@@ -43,6 +42,7 @@ static_assert(sizeof(material_contribution) == 8U && sizeof(material_mixture) ==
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/sample.h"
 #include "graphics/shading/fields/site.h"
 #include "graphics/shading/numerics/dual.h"

@@ -25,7 +25,6 @@ typedef struct material_forging {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the billet was drawn out in");
     uint32_t seed SEED("Draw of the marks, bars and tiles");
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto pressed(const Dual<2> along, const Dual<2> across) const -> Dual<2>;
     auto undone(const struct Surface_location at, const bool beyond) const -> struct Billet_place;
 #endif
@@ -44,6 +43,7 @@ typedef struct ROLE(finish, 0.08F) material_pattern_weld {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
