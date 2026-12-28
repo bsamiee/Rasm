@@ -195,8 +195,10 @@ struct Contact {
     geometry[index].sphere = float4(bounds.center, shard.radius > 0.0F ? bounds.radius : 0.0F);
     geometry[index].sweep = bounds.sweep;
     each(Steps<effect_transition_limit_corners>(shard.corners), [&](const uint corner) {
-        const Shard_edge edge = Shard_edge::of(shard, corner);
-        geometry[index].edges[corner] = float4(edge.outward, edge.distance, float(shard.cracked >> corner & 1U));
+        const float2 from = shard.outline[corner];
+        const float2 along = safe_normalize(float2(shard.outline[corner + 1U < shard.corners ? corner + 1U : 0U]) - from);
+        const float2 outward(along.y, -along.x);
+        geometry[index].edges[corner] = float4(outward, metal::dot(outward, from), float(shard.cracked >> corner & 1U));
     });
 }
 

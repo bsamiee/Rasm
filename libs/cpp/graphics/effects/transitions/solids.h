@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 
 #include "exposure.h"
+#include "fronts.h"
 #include "graphics/shading/primitives.h"
 #include "scene.h"
 
@@ -183,6 +184,13 @@ template <typename Walk>
 template <typename Solid, typename Shown>
 [[gnu::always_inline]] static inline auto printed(const Transition_location at, const float perspective, const Traced<Solid> found, const Shown shown) {
     return printed(at, perspective, [&](const Eye_ray eye) { return found.solid.source(eye.met(found.hit.normal, found.point), found.hit.face); }, shown);
+}
+
+template <typename Pictures>
+[[gnu::always_inline]] static inline auto second_behind(
+    const effect_transition_scene& scene, const Transition_location at, const float perspective, const float height, const Sheet_layer sheet, const float shade, const Pictures& pictures) -> float4 {
+    const auto shown = [&](const float2 uv, const metal::float2x2 steps) { return pictures.second(uv + sheet.beyond, steps); };
+    return bared(scene, at, printed(at, perspective, [&](const Eye_ray eye) { return eye.at(height).xy; }, shown), shade);
 }
 
 #endif

@@ -66,20 +66,7 @@ static_assert(sizeof(effect_transition_shard_grid) == 32U && alignof(effect_tran
 
 #ifdef __METAL_VERSION__
 
-// --- [GEOMETRY]
-
-struct Shard_edge {
-    float2 outward;
-    float distance;
-
-    static auto of(const effect_transition_shard& shard, const uint index) -> Shard_edge {
-        const float2 from = shard.outline[index];
-        const float2 to = shard.outline[index + 1U < shard.corners ? index + 1U : 0U];
-        const float2 along = safe_normalize(to - from);
-        const float2 outward(along.y, -along.x);
-        return {outward, metal::dot(outward, from)};
-    }
-};
+// --- [TILES]
 
 struct Shard_tile_masks {
     enum : uint { bits = metal::numeric_limits<uint>::digits, most_words = (effect_transition_limit_shards + bits - 1U) / bits };
@@ -200,18 +187,9 @@ struct Shard_instance {
 
     auto after(const float time) const -> Shard_instance {
         const float3 pull(0.0F, shard->fall * time, 0.0F);
-        return {
-            shard,
-            geometry,
-            position + (velocity + 0.5F * pull) * time,
-            shading::quaternion_product(quaternion_about(spin * time), attitude),
-            velocity + pull,
-            spin,
-            thickness,
-            loose + time,
-            0.0F,
-            0.0F
-        };
+        const float4 turned = shading::quaternion_product(quaternion_about(spin * time), attitude);
+        return with<&Shard_instance::position, &Shard_instance::attitude, &Shard_instance::velocity, &Shard_instance::loose, &Shard_instance::half_time, &Shard_instance::still>(
+            *this, position + (velocity + 0.5F * pull) * time, turned, velocity + pull, loose + time, 0.0F, 0.0F);
     }
 
     auto bounds() const -> Solid_bounds {
