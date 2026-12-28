@@ -44,7 +44,10 @@
                 "emission": [{ "as": "emission_luminance", "unit": "cd/m2", "fidelity": "kept" }],
                 "slope": [{ "as": "geometry_normal", "fidelity": "kept" }],
                 "coat_slope": [{ "as": "geometry_coat_normal", "fidelity": "kept" }],
-                "height": [{ "as": "displacement", "unit": "m", "fidelity": "kept" }],
+                "height": [
+                    { "when": "covered", "fidelity": "dropped", "reason": "A document moves the surface once, to the top of the coat. The body beneath keeps its relief in its normal map" },
+                    { "as": "displacement", "unit": "m", "fidelity": "kept" }
+                ],
                 "coat_height": [{ "as": "displacement", "unit": "m", "fidelity": "kept" }],
                 "visibility": [{ "fidelity": "dropped", "reason": "The renderer works out the shade in the relief from the relief itself" }]
             }
@@ -102,7 +105,11 @@
                 "film_ior": [{ "fidelity": "dropped", "reason": "Thin films make no colors here" }],
                 "emission": [{ "as": "emissiveColor", "unit": "cd/m2", "fidelity": "approximated", "reason": "Light has no unit here. The numbers are candela per square meter, which a viewer can read as brighter or darker" }],
                 "slope": [{ "as": "normal", "fidelity": "kept" }],
-                "height": [{ "as": "displacement", "unit": "m", "fidelity": "kept" }],
+                "height": [
+                    { "when": "covered", "fidelity": "dropped", "reason": "The surface moves once here, to the top of the coat. The body beneath keeps its relief in its normal map" },
+                    { "as": "displacement", "unit": "m", "fidelity": "kept" }
+                ],
+                "coat_height": [{ "as": "displacement", "unit": "m", "fidelity": "kept" }],
                 "visibility": [{ "as": "occlusion", "fidelity": "kept" }]
             }
         },
@@ -186,6 +193,7 @@
                 "emission": [{ "as": "emissiveTexture", "unit": "cd/m2", "extension": "KHR_materials_emissive_strength", "fidelity": "kept" }],
                 "slope": [{ "as": "normalTexture", "fidelity": "kept" }],
                 "height": [{ "fidelity": "dropped", "reason": "Surfaces have no real depth here. The normal map still lights the relief" }],
+                "coat_height": [{ "fidelity": "dropped", "reason": "Surfaces have no real depth here, so the outline stays flat. The coat's own normal map still lights it" }],
                 "visibility": [
                     { "when": "even", "fidelity": "dropped", "reason": "Shade in the relief needs a map here, and this material has one value" },
                     { "as": "occlusionTexture", "fidelity": "kept" }
