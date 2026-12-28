@@ -39,15 +39,16 @@ public static class GlyphFonts {
     internal static IO<Unit> Drawn(CommandScope scope, Tiling.Glyphs field, MPSImage destination)
         => IO.lift(() => Sheet(field)).Bind(sheet => scope.Drawn(Picture.Of(sheet), destination));
 
-    private static Fin<PixelFrame> Sheet(Tiling.Glyphs field)
-        => from space in Optional(CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb)).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpaceNames.ExtendedLinearSrgb)))
-           from fonts in field.Fonts.IsEmpty ? Open(None, field.Side).Map(static font => Seq(font)) : field.Fonts.TraverseM(font => Open(font, field.Side)).As()
-           from sheet in Try.lift(() => new PixelFrame(default, field.Extent, field.Extent, new PixelContent.Values(), block => Fill(field, fonts.Strict(), space, block))).Run()
-           select sheet;
+    private static Fin<PixelFrame> Sheet(Tiling.Glyphs field) {
+        using CGColorSpace? colors = CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb);
+        return from space in Optional(colors).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpaceNames.ExtendedLinearSrgb)))
+               from fonts in field.Fonts.IsEmpty ? Open(None, field.Side).Map(static font => Seq(font)) : field.Fonts.TraverseM(font => Open(font, field.Side)).As()
+               from sheet in Try.lift(() => new PixelFrame(default, field.Extent, field.Extent, new PixelContent.Values(), block => Fill(field, fonts.Strict(), space, block))).Run()
+               select sheet;
+    }
 
-    private static void Fill(Tiling.Glyphs field, Seq<NSFont> fonts, CGColorSpace space, Span<float> block) {
+    private static void Fill(Tiling.Glyphs field, Seq<NSFont> fonts, CGColorSpace colors, Span<float> block) {
         using NSAutoreleasePool pool = new();
-        using CGColorSpace colors = space;
         int side = field.Side;
         int rows = field.Extent.Height / side;
         Seq<(Point Cell, NSAttributedString Text)> ink = toSeq(fonts.Bind(font => field.Elements.Map(text => (Font: font, Text: text))).Index())
@@ -58,15 +59,17 @@ public static class GlyphFonts {
         block.Clear();
         fixed (float* texels = block) {
             using CGBitmapContext context = new(
-                (nint)texels, field.Extent.Width, field.Extent.Height, 8 * sizeof(float), 4 * sizeof(float) * field.Extent.Width, colors,
+                (nint)texels, field.Extent.Width, field.Extent.Height, 8 * sizeof(float), (nint)field.Extent.Width * 4 * sizeof(float), colors,
                 CGBitmapFlags.PremultipliedLast | CGBitmapFlags.FloatComponents | CGBitmapFlags.ByteOrder32Little);
             NSGraphicsContext.GlobalSaveGraphicsState();
             NSGraphicsContext.CurrentContext = NSGraphicsContext.FromCGContext(context, initialFlippedState: false);
             ignore(ink.Iter(held => {
                 CGSize size = held.Text.GetSize();
                 context.SaveState();
-                context.ClipToRect(new CGRect(held.Cell.X * side, held.Cell.Y * side, side, side));
-                context.TranslateCTM((NFloat)(held.Cell.X * side + Margin(size.Width)), (NFloat)(held.Cell.Y * side + Margin(size.Height)));
+                double x = (double)held.Cell.X * side;
+                double y = (double)held.Cell.Y * side;
+                context.ClipToRect(new CGRect(x, y, side, side));
+                context.TranslateCTM((NFloat)(x + Margin(size.Width)), (NFloat)(y + Margin(size.Height)));
                 context.ScaleCTM((NFloat)scale, (NFloat)scale);
                 held.Text.DrawAtPoint(CGPoint.Empty);
                 context.RestoreState();
