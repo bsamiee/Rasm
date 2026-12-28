@@ -167,7 +167,7 @@ struct Stage_history {
 
     [[gnu::always_inline]] auto given(const device Surface_state& before) const -> Surface_state {
         const Surface_state held = before;
-        const auto below = [&] { return entry.worn[texel]; };
+        const auto below = [&]() -> material_worn_depth { return entry.worn[texel]; };
         const material_worn_depth shown = entry.worn != nullptr ? below() : material_worn_depth::of(entry.sunk, 1.0F);
         const Dual<2> later = shown.field();
         const Surface_state opened = entry.taken != nullptr ? lowered(held, taken()) : held;
