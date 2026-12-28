@@ -664,7 +664,7 @@ auto cvs_of(const CRhinoGripObject& grip) -> std::vector<rhino_grip_cv> {
         return id == absent ? std::nullopt : std::optional{rhino_grip_cv{.kind = kind, .i = static_cast<std::int32_t>(id), .j = 0, .k = 0}};
     };
     std::vector<rhino_grip_cv> cvs;
-    cvs.append_range(curve | std::views::transform([](int i) static { return rhino_grip_cv{.kind = rhino_grip_cv_kind_curve, .i = i, .j = 0, .k = 0}; }));
+    cvs.append_range(curve | std::views::transform([](int at) static { return rhino_grip_cv{.kind = rhino_grip_cv_kind_curve, .i = at, .j = 0, .k = 0}; }));
     cvs.append_range(surface | std::views::transform([](const ON_2dex& at) static { return rhino_grip_cv{.kind = rhino_grip_cv_kind_surface, .i = at.i, .j = at.j, .k = 0}; }));
     cvs.append_range(cage | std::views::transform([](const ON_3dex& at) static { return rhino_grip_cv{.kind = rhino_grip_cv_kind_cage, .i = at.i, .j = at.j, .k = at.k}; }));
     cvs.append_range(identified(rhino_grip_cv_kind_mesh, grip.MeshVertexIndex(), ON_UNSET_UINT_INDEX));

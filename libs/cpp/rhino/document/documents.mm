@@ -53,7 +53,7 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr ON_UUID snapshots_plug_in{0x73B88F43U, 0xC32CU, 0x4306U, {0x93U, 0xB5U, 0x1DU, 0x00U, 0x82U, 0xFFU, 0xFEU, 0xE8U}};
+constexpr ON_UUID snapshots_plug_in{.Data1 = 0x73B88F43U, .Data2 = 0xC32CU, .Data3 = 0x4306U, .Data4 = {0x93U, 0xB5U, 0x1DU, 0x00U, 0x82U, 0xFFU, 0xFEU, 0xE8U}};
 
 constexpr auto write_states = values::Correspondence{
     values::Row{.encoded = rhino_write_state_idle, .decoded = CRhinoFileWriteOptions::kNotWriting},

@@ -96,11 +96,9 @@ auto strided(const double* values, std::size_t stride, std::size_t index) -> ON_
 auto fragments_of(const ON_SubDMesh& mesh) -> std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> {
     std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> fragments;
     fragments.reserve(mesh.FragmentCount());
-    std::ranges::for_each(borrowed(mesh.FirstFragment()), [&fragments](const ON_SubDMeshFragment& first) {
-        iterate(std::cref(first), [&fragments](std::reference_wrapper<const ON_SubDMeshFragment> fragment) {
-            fragments.push_back(fragment);
-            return borrowed(static_cast<const ON_SubDMeshFragment*>(fragment.get().m_next_fragment)).transform([](const ON_SubDMeshFragment& next) static { return std::cref(next); });
-        });
+    const auto _ = iterate(borrowed(mesh.FirstFragment()), [&fragments](const std::optional<const ON_SubDMeshFragment&>& fragment) {
+        fragments.append_range(fragment);
+        return fragment.transform([](const ON_SubDMeshFragment& held) static { return borrowed(static_cast<const ON_SubDMeshFragment*>(held.m_next_fragment)); });
     });
     return fragments;
 }
