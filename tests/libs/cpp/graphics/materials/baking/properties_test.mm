@@ -183,13 +183,19 @@ auto specimens() {
                 0x1p-9F),
             observe(
                 @{@"stage" : @"material_bark",
-                    @"base" : @"oak_mossy",
+                    @"base" : @"oak",
                     @"cork" : cork,
-                    @"rough" : @{@"skin" : cork},
-                    @"growth" : @{@"lifetime" : @0.5}},
+                    @"rough" : @{@"skin" : cork}},
                 0x1p-11F,
                 {},
                 "material_sawing/quarter"),
+            observe(
+                @{@"stage" : @"material_growth",
+                    @"base" : @"moss",
+                    @"lifetime" : @0.5},
+                0x1p-11F,
+                {},
+                "material_sawing/quarter+material_bark/oak"),
             observe(
                 @{@"stage" : @"material_panel",
                     @"base" : @"oak_veneered",

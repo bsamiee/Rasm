@@ -1,7 +1,39 @@
 [
-    { "name": "polyhaven-bark-brown-02", "title": "Bark Brown 02_Poly Haven", "width": 1.0, "formed": [{ "stage": "material_bark", "base": "oak_mossy" }] },
-    { "name": "king-palm", "title": "King Palm Bark 1_Textures", "width": 1.2, "formed": [{ "stage": "material_bark", "base": "palm" }] },
+    {
+        "name": "polyhaven-bark-brown-02",
+        "title": "Bark Brown 02_Poly Haven",
+        "width": 1.0,
+        "formed": [
+            { "stage": "material_bark", "base": "oak" },
+            { "stage": "material_growth", "base": "moss" }
+        ]
+    },
+    {
+        "name": "king-palm",
+        "title": "King Palm Bark 1_Textures",
+        "width": 1.2,
+        "formed": [
+            { "stage": "material_bark", "base": "palm" },
+            { "stage": "material_growth", "base": "lichen" }
+        ]
+    },
     { "name": "polyhaven-pine-bark", "title": "Pine Bark_Poly Haven", "width": 2.0, "formed": [{ "stage": "material_bark", "base": "pine" }] },
-    { "name": "tree-fern", "title": "Tropical Bark (Cyathea Arborea)_Textures", "width": 0.4, "formed": [{ "stage": "material_bark", "base": "fern" }] },
-    { "name": "tropical-furrowed", "title": "Tropical Bark_Textures", "width": 0.9, "formed": [{ "stage": "material_bark", "base": "tropical" }] }
+    {
+        "name": "tree-fern",
+        "title": "Tropical Bark (Cyathea Arborea)_Textures",
+        "width": 0.4,
+        "formed": [
+            { "stage": "material_bark", "base": "fern" },
+            { "stage": "material_growth", "base": "lichen" }
+        ]
+    },
+    {
+        "name": "tropical-furrowed",
+        "title": "Tropical Bark_Textures",
+        "width": 0.9,
+        "formed": [
+            { "stage": "material_bark", "base": "tropical" },
+            { "stage": "material_growth", "base": "algae" }
+        ]
+    }
 ]
