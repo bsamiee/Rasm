@@ -466,7 +466,7 @@ inline auto material_bark_rings::around(const Strata_point& stem, const uint fie
     const metal::float2x3 pixel(float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F));
     const auto spread = [&](const Dual<2> at) __attribute__((always_inline)) { return at.pulled_back(metal::transpose(pixel)); };
     const Strata_point upright{spread(point[1]), spread(point[2]), spread(point[0]), 0.0F, pixel};
-    const Dual<2> ring = rings.around({upright.along, upright.strike, upright.depth, 0.0F, pixel}, branch(seed, ringed));
+    const Dual<2> ring = rings.around(Strata_point::framed({.strike = -0.25F * math_tau}, seated), branch(seed, ringed));
     const Strand_sample string = strings.sampled(straight_guide(seated, 0.0F, held.period));
     const Dual<2> swell = crack.lift(motion, 1.0F - open) + crack.settled + healing.rise + ring * rings.rise + string.height * (1.0F - open);
     const auto arrived = [&](const float radius, const float changing, const uint index) -> Dual<2> {
