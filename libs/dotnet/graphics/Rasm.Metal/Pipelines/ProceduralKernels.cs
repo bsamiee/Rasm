@@ -95,19 +95,19 @@ internal static class ProceduralKernels {
             ProceduralField.SkyProfile profile => Skies.Encode(profile, generated.Extent),
             ProceduralField.SkyKey sky => Skies.Encode(sky, generated.Extent),
             ProceduralField.LevelKey level => Fault.Unless(level.Softness is >= 0f and < float.PositiveInfinity, ImagingReason.Range, level.Softness)
-                .Map(_ => level.Channel.Code() switch {
-                    var measure and (Selection_measure.hue or Selection_measure.saturation or Selection_measure.coverage) => new Selection_key {
-                        measure = measure, low = level.Levels.Low, high = level.Levels.High, softness = level.Softness * (measure is Selection_measure.hue ? 0.125f : 0.25f),
+                .Map(_ => Selected(level.Input, FieldChain.Selected(level.Input, [(None, level.Channel.Code() switch {
+                    var measure and (imaging_measure.hue or imaging_measure.saturation or imaging_measure.coverage) => new imaging_key {
+                        measure = measure, low = level.Levels.Low, high = level.Levels.High, softness = level.Softness * (measure is imaging_measure.hue ? 0.125f : 0.25f),
                     },
-                    var light => new Selection_key {
-                        measure = light, low = Stops(level.Levels.Low), high = Stops(level.Levels.High), softness = level.Softness * 0.75f,
-                        axis = level.Channel is EdgeSource.Luma luma ? luma.Working.Luminance : Vector3.Zero,
+                    var light => new imaging_key {
+                        measure = light, stops = 1u, low = Stops(level.Levels.Low), high = Stops(level.Levels.High), softness = level.Softness * 0.75f,
+                        light = level.Channel is EdgeSource.Luma luma ? FieldChain.Weights(luma.Working) : default,
                     },
-                }).Map(key => Selected(level.Input, [Parameters.Of(new Selection_term { key = key, share = 1f })])),
+                })]))),
             ProceduralField.GeometryKey geometry => Fault.Unless(float.IsFinite(geometry.Low) && float.IsFinite(geometry.High), ImagingReason.Range, (geometry.Low, geometry.High))
                 .Map(_ => Selected(geometry.Guide, Ramp(geometry))),
             ProceduralField.Peaks peaks => new Work.Kernel(
-                Parameters.Of(new Peak_key { luminance = peaks.Working.Luminance, stops = peaks.Stops, within = peaks.Within }).Called("imaging_peak_key"),
+                Parameters.Of(new Peak_key { light = FieldChain.Weights(peaks.Working), stops = peaks.Stops, within = peaks.Within }).Called("imaging_peak_key"),
                 [peaks.Input, peaks.Finest, peaks.Fine, peaks.Coarse, peaks.Coarsest, peaks.Brightest]),
             ProceduralField.DepthMeters depth => new Work.Kernel(Parameters.Of(new metal_depth_coding { scale = depth.Meters }).Called("depth_meters"), [depth.Distances]),
             ProceduralField.UnitNormals normals => new Work.Kernel(Parameters.NoArguments.Called(normals), [normals.Sums]),
@@ -374,27 +374,25 @@ internal static class ProceduralKernels {
             => (channel.loss, channel.carrier_noise, channel.noise, channel.bandwidth, channel.echo, channel.beat, channel.hum) is not (0f, 0f, 0f, 0f, 0f, 0f, 0f);
     }
 
-    private static Work Selected(Picture input, Seq<Parameters> terms)
-        => new Work.Kernel(Parameters.Of(new Selection { terms = (uint)terms.Count }).Record(terms).Called("imaging_selection", terms.Count), [input]);
+    internal static Work.Kernel Selected(Picture input, FieldChain chain)
+        => new(chain.Parameters.Called("imaging_selection_matte", chain.Steps.Count) with { Companion = Parameters.Of(new imaging_canvas()).Bytes }, [input]);
 
-    private static Seq<Parameters> Ramp(ProceduralField.GeometryKey key) {
+    private static FieldChain Ramp(ProceduralField.GeometryKey key) {
         float middle = (key.Low + key.High) * 0.5f;
-        Selection_key rising = new() {
+        imaging_key rising = new() {
             measure = (key.Axis.IsSome, key.Depth.IsSome) switch {
-                (false, _) => Selection_measure.value,
-                (true, true) => Selection_measure.height,
-                (true, false) => Selection_measure.facing,
+                (false, _) => imaging_measure.red,
+                (true, true) => imaging_measure.light,
+                (true, false) => imaging_measure.facing,
             },
+            alpha = metal_pixel_alpha.opaque, light = new Light_weights { rgb = key.Axis.IfNone(Vector3.Zero) }, softness = float.Abs(key.High - key.Low) * 0.5f,
             low = key.Low <= key.High ? middle : float.NegativeInfinity, high = key.Low <= key.High ? float.PositiveInfinity : middle,
-            softness = float.Abs(key.High - key.Low) * 0.5f, axis = key.Axis.IfNone(Vector3.Zero),
         };
-        return Parameters.Of(new Selection_term { key = rising, share = 1f }).Cons(key.Depth.Filter(_ => key.Axis.IsSome).ToSeq().Map(static depth => Parameters.Of(bind => new Selection_term {
-            key = new Selection_key { picture = bind(depth), measure = Selection_measure.distance, low = float.NegativeInfinity, high = float.PositiveInfinity },
-            join = Selection_join.intersect, share = 1f,
-        })));
+        imaging_key seen = new() { measure = imaging_measure.distance, alpha = metal_pixel_alpha.opaque, low = float.NegativeInfinity, high = float.PositiveInfinity };
+        return FieldChain.Selected(key.Guide, (Option<Picture>.None, rising).Cons(key.Depth.Filter(_ => key.Axis.IsSome).ToSeq().Map(depth => (Some(depth), seen))));
     }
 
-    private static float Stops(float light) => float.IsFinite(light) ? float.Log2(float.Max(light, 1e-6f)) : light;
+    private static float Stops(float light) => float.IsFinite(light) ? float.Log2(float.Max(light, float.ScaleB(1f, -24))) : light;
 
     internal static KernelDispatch NormalDispatch(ProceduralField.Normals normals)
         => Parameters.Of(new metal_normals_parameters {

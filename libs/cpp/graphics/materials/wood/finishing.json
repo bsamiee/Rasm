@@ -126,16 +126,18 @@
     "material_oiling": {
         "linseed": { "tint": [0.97, 0.86, 0.66], "uptake": 0.8, "deepening": 1.2, "roughness": 0.34, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0008 },
         "hardwax": { "tint": [0.99, 0.94, 0.83], "uptake": 0.55, "deepening": 0.9, "roughness": 0.4, "haze": 0.83, "haze_spread": 1.0, "depth": 0.0002 },
-        "amber": { "tint": [0.97, 0.55, 0.22], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "honey": { "tint": [0.75, 0.68, 0.45], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "golden": { "tint": [0.98, 0.64, 0.28], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "ebonized": { "tint": [0.086, 0.076, 0.093], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "brown": { "tint": [0.52, 0.45, 0.37], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "smoked": { "tint": [0.12, 0.12, 0.13], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "red_brown": { "tint": [0.19, 0.1, 0.09], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
-        "antique": { "tint": [0.12, 0.05, 0.018], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
+        "wax": { "tint": [0.99, 0.96, 0.88], "uptake": 0.25, "depth": 5e-5, "deepening": 0.5, "roughness": 0.3, "haze": 0.5, "haze_spread": 0.8 },
+        "soap": { "tint": [1.0, 1.0, 0.99], "uptake": 0.15, "depth": 0.0001, "deepening": 0.15, "roughness": 0.62, "haze": 0.9, "haze_spread": 1.0 },
         "clear": { "tint": [1.0, 0.98, 0.94], "uptake": 0.35, "depth": 0.0002, "deepening": 0.5, "roughness": 0.45, "haze": 0.8, "haze_spread": 1.0 },
-        "gray_stain": { "tint": [0.42, 0.45, 0.52], "uptake": 0.6, "depth": 0.0003, "deepening": 0.9, "roughness": 0.5, "haze": 0.75, "haze_spread": 1.0 }
+        "brown": { "tint": [0.52, 0.45, 0.37], "uptake": 0.8, "deepening": 0.9, "roughness": 0.36, "haze": 0.75, "haze_spread": 1.0, "depth": 0.0005 },
+        "amber": { "base": "brown", "tint": [0.97, 0.55, 0.22] },
+        "honey": { "base": "brown", "tint": [0.75, 0.68, 0.45] },
+        "golden": { "base": "brown", "tint": [0.98, 0.64, 0.28] },
+        "smoked": { "base": "brown", "tint": [0.12, 0.12, 0.13] },
+        "red_brown": { "base": "brown", "tint": [0.19, 0.1, 0.09] },
+        "antique": { "base": "brown", "tint": [0.12, 0.05, 0.018] },
+        "ebonized": { "base": "brown", "tint": [0.086, 0.076, 0.093] },
+        "gray_stain": { "base": "brown", "tint": [0.42, 0.45, 0.52], "uptake": 0.6, "depth": 0.0003, "roughness": 0.5 }
     },
     "material_grain_filling": {
         "lime": { "filler": { "color": [0.72, 0.7, 0.66], "roughness": 0.9, "ior": 1.5, "hardness": 0.2 }, "share": 0.7 },
@@ -149,5 +151,7 @@
         "orbital_sander": { "base": "sanding_block", "bridging": 0.02, "pad": 0.125, "stroke": 0.006, "swirl": 0.0025, "fan": 3.1416, "seed": 53 }
     },
     "material_abrasion": { "wire_brushed": { "passes": ["wire_on_wood"], "load": 1.0 }, "block_sanded": { "passes": ["sanding_block"], "load": 1.0 }, "orbital_sanded": { "passes": ["orbital_sander"], "load": 1.0 } },
-    "material_fading": { "sunned_pine": { "undyed": [0.52, 0.26, 0.1], "years": 3.0, "brightness": 0.17, "filtered": 0.5, "lightfastness": 3.6, "unevenness": 0.1, "reach": 0.6, "seed": 54 } }
+    "material_fading": { "sunned_pine": { "undyed": [0.52, 0.26, 0.1], "years": 3.0, "brightness": 0.17, "filtered": 0.5, "lightfastness": 3.6, "unevenness": 0.1, "reach": 0.6, "seed": 54 } },
+    "material_filling": { "white_lye": { "filler": { "color": [0.78, 0.76, 0.72], "roughness": 0.9, "ior": 1.5, "hardness": 0.2 }, "place": { "share": 1.0 }, "sinking": 0.8, "veil": 0.3 } },
+    "material_coating": { "french_polish": { "base": "lacquer", "film": { "thickness": 2e-5, "leveling": 0.01, "cling": 0.9, "roughness": 0.03, "ior": 1.52 } } }
 }

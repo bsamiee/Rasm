@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -80,7 +81,7 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
                 },
             ],
             Strokes strokes => Crossed(new HatchLines(Angle, 2f * strokes.Width) {
-                Length = strokes.Length, Jitter = strokes.Jitter, Shortening = strokes.Shortening, Thinning = strokes.Thinning, Taper = strokes.Taper,
+                Length = strokes.Length, Jitter = strokes.Jitter, Shortening = strokes.Shortening, Thinning = strokes.Thinning, Taper = new Vector2(0.5f * strokes.Taper),
             }, strokes.CrossThreshold, strokes.CrossSoftness),
         };
 

@@ -198,7 +198,9 @@ auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::exp
         .and_then([&](std::unique_ptr<Pipelines> pipelines) {
             return data::outcomes::each(opening.shaders, [&](const scheduling_shaders& shaders) {
                 return loaded(device, shaders).and_then([&](id<MTLLibrary> library) { return pipelines->add(library); });
-            }).and_then([&] { return Machine::open(std::move(pipelines)); });
+            }).and_then([&] {
+                  return data::outcomes::each(opening.libraries, [&](id<MTLLibrary> library) { return pipelines->add(library); });
+              }).and_then([&] { return Machine::open(std::move(pipelines)); });
         })
         .transform([&](std::unique_ptr<Machine> machine) { return std::shared_ptr<Queue>{new Queue{queue, std::move(machine), opening.memory, std::make_shared<Lending>(device)}}; });
 }
@@ -206,6 +208,14 @@ auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::exp
 auto Queue::add(const scheduling_shaders& shaders) const -> std::expected<id<MTLLibrary>, Failure> { return loaded(device(), shaders); }
 
 // --- [PIPELINES] -----------------------------------------------------------------------
+
+auto Queue::begin(std::span<const Kernel> kernels) const -> void { machine_->pipelines().begin(kernels); }
+
+auto Queue::built(const Kernel& kernel) const -> std::optional<Built> {
+    auto exact = kernel;
+    exact.omitted.reset();
+    return std::as_const(machine_->pipelines()).known(exact).transform([](const Pipeline& found) static { return Built{.state = found.state(), .took = found.built()}; });
+}
 
 auto Queue::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) const -> std::expected<void, Failure> { return machine_->pipelines().prepare(kernels, cancelled); }
 

@@ -158,20 +158,6 @@ struct Sweep {
     }
 };
 
-struct Glare {
-    shader_glare record;
-
-    auto operator()(const Site at) const -> float4 {
-        const float2 offset = safe_div((at.uv() - record.center) * at.extent(), float2(record.radius));
-        const float radius = metal::length(offset);
-        const float reach = radius / record.core;
-        const float window = metal::saturate(1.0F - radius);
-        const float arm = metal::powr(metal::abs(metal::cos(0.5F * record.arms * metal::precise::atan2(offset.y, offset.x))), record.sharpness);
-        const float spread = metal::exp(-0.5F * reach * reach) + window * window * (1.0F / (1.0F + reach * reach) + record.star * arm / (1.0F + reach));
-        return record.radius > 0.0F ? lit_surface(at.encoding, at.color, record.intensity * spread * at.linear(at.colors[0]).rgb) : at.color;
-    }
-};
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_NAMED_VIEW("foil", Foil);
@@ -182,5 +168,3 @@ INSTANTIATE_NAMED_VIEW("metallic_coat", Coat);
 INSTANTIATE_NAMED_EFFECT("image_metallic_coat", Coat);
 INSTANTIATE_NAMED_VIEW("specular_sweep", Sweep);
 INSTANTIATE_NAMED_EFFECT("image_specular_sweep", Sweep);
-INSTANTIATE_NAMED_VIEW("point_glare", Glare);
-INSTANTIATE_NAMED_EFFECT("image_point_glare", Glare);

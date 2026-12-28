@@ -188,7 +188,7 @@ internal sealed class PictureGraph {
             => (inner.Work, outer) switch {
                 (Work.FusedChain before, Work.FusedChain after) when before.Steps.Count + after.Steps.Count <= (int)Color_program_limit.steps && Reads(after.Source) && !after.Steps.Exists(Binds)
                     => new Work.FusedChain(before.Source, Joined(before.Steps, after.Steps)),
-                (Work.Layers below, Work.Layers above) when below.Drawn.Count + above.Drawn.Count <= (int)Layer_limit.layers && Reads(above.Backdrop) && !above.Drawn.Exists(drawn => Reads(drawn.Layer) || Binds(drawn.Blend))
+                (Work.Layers below, Work.Layers above) when Reads(above.Backdrop) && !above.Drawn.Exists(drawn => Reads(drawn.Layer) || Binds(drawn.Blend))
                     => new Work.Layers(below.Backdrop, below.Drawn + above.Drawn),
                 _ => None,
             };
@@ -274,11 +274,11 @@ internal sealed class PictureGraph {
                 Some: optical => Scattered(optical).Bind(work => Lower(convolved, work)),
                 None: () => Lower(convolved, Work.Transform(convolved.Input, convolved, static (scope, pass, source, destination) =>
                     scope.Image(pass.Spread).Bind(spread => Fourier.Convolved(scope, source, spread, pass, destination))))),
-            Picture.Composited composited => Fault.Unless(composited.Masks.Count <= (int)Selection_limit.terms
-                    && composited.Space is { White: > 0f and < float.PositiveInfinity } and (BlendingSpace.Display or BlendingSpace.Signal
+            Picture.Composited composited => Fault.Unless(composited.Space is { White: > 0f and < float.PositiveInfinity } and (BlendingSpace.Display or BlendingSpace.Signal
                         or BlendingSpace.SceneLinear { Grey: > 0f and < float.PositiveInfinity } or BlendingSpace.Logarithmic { Grey: > 0f and < float.PositiveInfinity, Latitude: > 1f }),
-                ImagingReason.Range, (composited.Masks.Count, composited.Space))
+                ImagingReason.Range, composited.Space)
                 .Bind(_ => Lower(composited, new Work.Layers(composited.Backdrop, [(PixelKernels.Composited(composited), composited.Layer)]))),
+            Picture.Masked masked => Lower(masked, ProceduralKernels.Selected(masked.Input, FieldChain.Masked(masked))),
             Picture.Measured measured => Lower(measured, Statistics.Plan(measured)),
             Picture.Quantized owner => owner.Scheme switch {
                 QuantizationScheme.Uniform uniform => Lower(owner, Uniform(owner.Input, uniform)),

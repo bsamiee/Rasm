@@ -71,11 +71,6 @@ public import ShadingLayout
         public let width: Float
     }
 
-    public struct Match: Sendable {
-        public let stage: Stage
-        public let presets: [String]
-    }
-
     public struct Channel: Sendable {
         public let name: String
         public let exchange: String
@@ -190,8 +185,6 @@ extension MaterialLibrary.Preset {
         self.record = unsafe Data(bytes: node.record, count: node.size)
         entries = unsafe UnsafeBufferPointer(start: node.entries, count: node.entry_count).map { entry in unsafe MaterialDesign.Entry(entry) }
     }
-
-    fileprivate var words: [String] { [title, family] + synonyms + [source].compactMap(\.self) + entries.compactMap(\.name) }
 }
 
 extension MaterialLibrary.Stage {
@@ -264,13 +257,9 @@ extension material_interface {
     @unsafe func settled(_ call: (UnsafeMutablePointer<UnsafePointer<material_error>?>) -> material_status) throws(RenderingError) {
         var error: UnsafePointer<material_error>?
         defer { unsafe error_destroy(error) }
-        let status = unsafe call(&error)
-        var refusal: MaterialRefusal { unsafe MaterialRefusal(status, error?.pointee) }
-        switch status {
+        switch unsafe call(&error) {
         case .done: ()
-        case .cancelled: throw .cancelled
-        case .stalled: throw .renderStalled(refusal as NSError)
-        default: throw .renderFailed(refusal as NSError)
+        case let status: throw unsafe RenderingError(status, error?.pointee)
         }
     }
 
@@ -286,24 +275,7 @@ extension material_interface {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension MaterialLibrary.Stage { fileprivate var words: [String] { [name, title, family] + synonyms } }
-
 extension MaterialLibrary {
-    public func search(_ text: String) -> [Match] {
-        let words = text.split(whereSeparator: \.isWhitespace)
-        func holds(_ texts: [String]) -> Bool { words.allSatisfy { word in texts.contains { held in held.localizedStandardContains(word) } } }
-        let found = stages.values.filter { stage in stage.role != .part }.compactMap { stage -> (isNamed: Bool, match: Match)? in
-            let stated = stage.words + stage.parameters.values.flatMap { parameter in [parameter.title, parameter.meaning, parameter.subject] }
-            let presets = stage.presets.filter { name, preset in holds(stage.words + [name] + preset.words) }.keys.elements
-            return switch (holds(stated), presets.isEmpty) {
-            case (false, true): nil
-            case (true, true): (holds(stage.words), Match(stage: stage, presets: stage.presets.keys.elements))
-            case (_, false): (holds(stage.words) || presets.contains { name in holds(stage.words + [name]) }, Match(stage: stage, presets: presets))
-            }
-        }
-        return (found.filter(\.isNamed) + found.filter { entry in !entry.isNamed }).map(\.match)
-    }
-
     @unsafe func opaque(_ resource: any MTLResource) throws(RenderingError) -> UnsafeMutableRawPointer {
         try RenderingError.require(resource.device === device, .sameDevice)
         return unsafe Unmanaged.passUnretained(resource as AnyObject).toOpaque()

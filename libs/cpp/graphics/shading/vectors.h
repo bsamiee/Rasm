@@ -2,7 +2,13 @@
 
 #ifndef __METAL_VERSION__
 #if __STDC_HOSTED__ && __has_include(<simd/base.h>)
+#ifdef __cplusplus
+extern "C++" {
 #include <simd/simd.h> // IWYU pragma: export
+}
+#else
+#include <simd/simd.h> // IWYU pragma: export
+#endif
 #else
 #include <stdint.h>
 

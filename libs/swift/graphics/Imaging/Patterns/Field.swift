@@ -214,18 +214,6 @@ extension imaging_density_picture {
     }
 }
 
-extension Flame: ImageKernel {
-    public static let function = "flame"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        let limit = Flame_limit.flame_limit_slices.rawValue
-        try RenderingError.require(slices <= limit, .capacity(Int(slices), limit: Int(limit)))
-        try RenderingError.require([width, height, stretch, sheet, soot, cooling].allSatisfy { $0.isFinite && $0 >= 0 } && width > 0 && height > 0, .parameters)
-    }
-
-    public func passes(glow: ImageColorTable, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, attaching: [(\.glow, glow.texture)])] }
-}
-
 extension Embers: ImageKernel {
     public static let function = "embers"
 

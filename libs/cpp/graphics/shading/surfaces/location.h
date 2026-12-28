@@ -100,6 +100,12 @@ static inline auto surface_axes(const Surface_location at) -> metal::float3x3 {
     return metal::length_squared(cross) > FLT_EPSILON ? metal::float3x3(along, metal::cross(normal, along), normal) : metal::float3x3(0.0F);
 }
 
+static inline auto planar_normal(const Surface_location at, const Dual<2> edge) -> float2 {
+    const float2 across(edge.slope.x * at.dy.y - edge.slope.y * at.dx.y, edge.slope.y * at.dx.x - edge.slope.x * at.dy.x);
+    const float determinant = at.dx.x * at.dy.y - at.dx.y * at.dy.x;
+    return safe_normalize(across * metal::sign(determinant));
+}
+
 template <typename Connected>
 static inline auto surface_steps(const metal::texture2d<float, metal::access::read> positions, const uint2 pixel, const float4 point, const Connected connected) -> Surface_location {
     const auto sampled = [&]() -> Surface_location {

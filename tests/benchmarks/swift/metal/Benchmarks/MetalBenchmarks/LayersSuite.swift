@@ -89,12 +89,6 @@ private func region(_ origin: CGFloat, _ share: CGFloat) -> SurfaceRegion {
 
 private let strokePositions: KeyValuePairs<String, shader_stroke_position> = ["inside": .inside, "center": .center, "outside": .outside]
 
-private let carried: LayerStyle = {
-    var style = LayerStyle.fill(.white)
-    style.ink = .content(pull: 64)
-    return style
-}()
-
 private let joints: [EffectCase] = {
     let joined = LayerOutline.joined([region(0.1, 0.3), region(0.3, 0.3)], flow: 64)
     return [
@@ -102,7 +96,7 @@ private let joints: [EffectCase] = {
             LayerBody(outline: joined, surface: nil, styles: [.fill(regions: [.blue, .red]), rim]), ["variant": "joined"],
             answer: changes(light: 0.7...1.3, detail: 0.6...1.05, touched: 0.05...0.4, balance: 0.3...1.4)),
         EffectCase(
-            LayerBody(outline: joined, surface: nil, styles: [carried, rim]), ["variant": "carried"], answer: changes(light: 0.05...1.1, detail: 0.05...1.2, touched: 0.0005...0.98, balance: nil))
+            LayerBody(outline: joined, surface: nil, styles: [.fill(carrying: 64), rim]), ["variant": "carried"], answer: changes(light: 0.05...1.1, detail: 0.05...1.2, touched: 0.0005...0.98, balance: nil))
     ]
 }()
 

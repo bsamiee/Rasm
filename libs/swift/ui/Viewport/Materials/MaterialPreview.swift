@@ -158,8 +158,11 @@ struct MaterialFailure: View {
     var isBrief = false
 
     var body: some View {
-        let refusal = error.materialRefusal
-        let description = [refusal?.place, refusal?.message ?? error.localizedDescription].compactMap(\.self).joined(separator: "\n")
+        let description =
+            switch error {
+            case .refused(let refusal): refusal.description
+            default: error.localizedDescription
+            }
         switch isBrief {
         case true:
             Label { Text(verbatim: description).textSelection(.enabled) } icon: { Image(systemName: "exclamationmark.triangle") }.padding(theme.spacing.sm).background(

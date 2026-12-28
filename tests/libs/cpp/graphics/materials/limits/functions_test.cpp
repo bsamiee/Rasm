@@ -125,6 +125,23 @@ TEST_CASE("a ground face shows the same share of stone near and far, however lit
     CHECK(std::abs(far / near - 1.0F) < 0.12F);
 }
 
+TEST_CASE("lays brushed across each other keep their places wherever one is worn a little smoother", "[limits]") {
+    constexpr std::size_t moment = 18;
+    const auto [along, across] = GENERATE(table<float, float>({{0.33F, 0.35F}, {0.34F, 0.34F}, {0.35F, 0.33F}}));
+    const auto share = GENERATE(0.2F, 0.5F, 0.8F);
+    auto one = surface(1U);
+    auto other = one;
+    one.lanes[haze] = other.lanes[haze] = 0.0F;
+    one.lanes[roughness] = along;
+    other.lanes[roughness] = across;
+    one.lanes[moment] = 0.9F;
+    other.lanes[moment] = -0.9F;
+    one.lanes[moment + 1] = other.lanes[moment + 1] = 0.0F;
+    CAPTURE(along, across, share);
+    CHECK(std::abs(functions::mixed(one, other, share).lanes[moment] - 0.9F) < 1e-3F);
+    CHECK(std::abs(functions::mixed(other, one, share).lanes[moment] - 0.9F) < 1e-3F);
+}
+
 TEST_CASE("marks press the same mean depth into a face whatever share of one a texel spans", "[limits]") {
     constexpr std::size_t side = 192;
     constexpr float width = 96.0F;

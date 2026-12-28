@@ -205,16 +205,16 @@ internal static class ColorKernels {
 
     private static KernelDispatch Selective(HueRange range, GradingStyle style, Gamut working, Imaging_selective_grade grade) {
         bool encoded = style.Encoding.IsSome;
-        Seq<Parameters> terms = Seq(
-            Window(Selection_measure.hue, range.Center.X, range.Width.X, range.Softness.X),
-            Window(encoded ? Selection_measure.relative_colorfulness : Selection_measure.colorfulness, range.Center.Y, range.Width.Y, range.Softness.Y, scale: 1f / style.SaturationScale),
-            Window(encoded ? Selection_measure.light : Selection_measure.level, range.Center.Z, range.Width.Z, range.Softness.Z, offset: encoded ? float.Log2(Metering.MiddleGray) : 0f))
-            .Somes().Map(key => Parameters.Of(new Selection_term { key = key with { axis = working.Luminance }, join = Selection_join.intersect, share = 1f })).Strict();
-        return Parameters.Of(grade with { terms = (uint)terms.Count, light = new Light_weights { rgb = working.Luminance }, style = style.Parameters() })
-            .Record(terms).Called("imaging_selective_grade", 1L + terms.Count);
+        Seq<imaging_key> keys = Seq(
+            Window(imaging_measure.hue, range.Center.X, range.Width.X, range.Softness.X),
+            Window(encoded ? imaging_measure.relative_colorfulness : imaging_measure.colorfulness, range.Center.Y, range.Width.Y, range.Softness.Y, scale: 1f / style.SaturationScale),
+            Window(imaging_measure.light, range.Center.Z, range.Width.Z, range.Softness.Z, offset: encoded ? float.Log2(Metering.MiddleGray) : 0f).Map(key => key with { stops = encoded.Flag }))
+            .Somes().Map(key => key with { light = FieldChain.Weights(working) }).Strict();
+        return Parameters.Of(grade with { fields = (!keys.IsEmpty).Flag, light = FieldChain.Weights(working), style = style.Parameters() })
+            .Followed(FieldChain.Selected(keys).Parameters).Called("imaging_selective_grade", 1L + keys.Count);
 
-        static Option<Selection_key> Window(Selection_measure measure, float center, float width, float softness, float scale = 1f, float offset = 0f)
-            => float.IsPositiveInfinity(width) ? None : new Selection_key {
+        static Option<imaging_key> Window(imaging_measure measure, float center, float width, float softness, float scale = 1f, float offset = 0f)
+            => float.IsPositiveInfinity(width) ? None : new imaging_key {
                 measure = measure, low = (center - (width + softness) * 0.5f) * scale + offset, high = (center + (width + softness) * 0.5f) * scale + offset, softness = softness * 0.5f * scale,
             };
     }

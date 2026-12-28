@@ -43,6 +43,14 @@ static inline packed_float2 imaging_shutter_blades(const imaging_shutter shutter
     return blades;
 }
 
+static inline float imaging_shutter_open(const imaging_shutter shutter, const float passed) {
+    const packed_float2 blades = imaging_shutter_blades(shutter);
+    const float left = 1.0F - passed;
+    const float opened = passed < blades.x ? passed / blades.x : 1.0F;
+    const float closed = left < blades.y ? left / blades.y : 1.0F;
+    return opened < closed ? opened : closed;
+}
+
 static inline float imaging_shutter_light(const imaging_shutter shutter) {
     const packed_float2 blades = imaging_shutter_blades(shutter);
     return shutter.seconds * (1.0F - 0.5F * (blades.x + blades.y));

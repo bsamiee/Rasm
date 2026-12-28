@@ -58,16 +58,6 @@ public struct Aperture: Hashable, Sendable {
 }
 
 public enum OpticsEffect: Sendable {
-    public enum ChromaticMode: CaseIterable, Sendable {
-        case radial
-        case directional
-    }
-
-    public enum Velocity: Equatable, Sendable {
-        case authored(CGVector)
-        case drag
-    }
-
     // --- [EFFECTS]
 
     @MemberwiseInit(.public) public struct BokehDoF: RenderedEffect {
@@ -112,35 +102,6 @@ public enum OpticsEffect: Sendable {
                 }
                 return try [radii] + ImageOptics.defocus(input, radius: coverage, settings: settings, into: output, signedRadii: false, levels: levels)
             }
-        }
-    }
-
-    @MemberwiseInit(.public) public struct VelocityMotionBlur: SurfaceBlurEffect {
-        public var source: Velocity = .authored(CGVector(dx: 0.04, dy: 0))
-        public var shutter: Double = 0.5
-        public var taper: CGFloat = 0.5
-
-        public var drivers: EffectDriver { source == .drag ? .drag : [] }
-
-        private func record(in frame: EffectFrame) -> shader_directional_blur {
-            let velocity: SIMD2<Float> =
-                switch source {
-                case .authored(let velocity): SIMD2(Float(velocity.dx), Float(velocity.dy)) * Float(frame.bounds.size.shortSide)
-                case .drag: SIMD2(Float(frame.context.interaction.velocity.dx), Float(frame.context.interaction.velocity.dy))
-                }
-            return shader_directional_blur(
-                travel: velocity * (Float(min(max(shutter, 0), 2)) * 0.5), center: SIMD2(repeating: 0.5), zoom: 0, spin: 0, order: 1, roundness: 1, taper: Float(min(max(0, taper), 1)), dispersion: 0,
-                taps: Float(frame.reads()), edge: .clamp)
-        }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = record(in: frame)
-            return EffectDraw(BlurFunction.directional, record, reach: CGSize(width: CGFloat(abs(record.travel.x)), height: CGFloat(abs(record.travel.y))))
-        }
-
-        public func recipe(in frame: EffectFrame) -> BlurEffect.Recipe {
-            let record = record(in: frame)
-            return .init(passes: record.travel == .zero ? .copy : .single(.init(.directional, record)), scalars: [record.travel.x, record.travel.y])
         }
     }
 
@@ -280,31 +241,6 @@ public enum OpticsEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct ChromaticFringe: SurfaceBlurEffect {
-        public var separation: CGFloat = 4
-        public var angle: Angle = .zero
-        public var mode: ChromaticMode = .radial
-        public var order: CGFloat = 2
-        public var center: UnitPoint = .center
-
-        private func record(in frame: EffectFrame) -> shader_directional_blur {
-            let length = Float(separation).isFinite ? Float(separation) : 0
-            return shader_directional_blur(
-                travel: mode == .radial ? .zero : length * angle.direction, center: SIMD2(Float(center.x), Float(center.y)), zoom: mode == .radial ? length : 0, spin: 0,
-                order: Float(min(max(0, order), 8)), roundness: 0, taper: 0, dispersion: 1, taps: Float(frame.reads()), edge: .clamp)
-        }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = record(in: frame)
-            return EffectDraw(BlurFunction.directional, record, reach: CGSize(width: CGFloat(abs(record.travel.x) + abs(record.zoom)), height: CGFloat(abs(record.travel.y) + abs(record.zoom))))
-        }
-
-        public func recipe(in frame: EffectFrame) -> BlurEffect.Recipe {
-            let record = record(in: frame)
-            return .init(passes: record.travel == .zero && record.zoom == 0 ? .copy : .single(.init(.directional, record)), scalars: [record.travel.x, record.travel.y, record.zoom])
-        }
-    }
-
     // --- [ENCODING]
 
     private static func radius(_ radius: Varying, source: any MTLTexture, image: (any MTLTexture)?, context: EffectContext) throws(RenderingError) -> (record: shader_varying, maximum: Float) {
@@ -422,9 +358,7 @@ extension metal_iris_parameters {
 extension CGSize { fileprivate var shortSide: Double { max(1, min(width, height)) } }
 
 extension SurfaceEffect where Self == OpticsEffect.BokehDoF { public static var bokehDoF: Self { Self() } }
-extension SurfaceEffect where Self == OpticsEffect.VelocityMotionBlur { public static var velocityMotionBlur: Self { Self() } }
 extension SurfaceEffect where Self == OpticsEffect.AnisotropicKuwahara { public static var anisotropicKuwahara: Self { Self() } }
 extension SurfaceEffect where Self == OpticsEffect.AdaptiveSharpen { public static var adaptiveSharpen: Self { Self() } }
 extension SurfaceEffect where Self == OpticsEffect.Bilateral { public static var bilateral: Self { Self() } }
 extension SurfaceEffect where Self == OpticsEffect.DiffractionPSF { public static var diffractionPSF: Self { Self() } }
-extension SurfaceEffect where Self == OpticsEffect.ChromaticFringe { public static var chromaticFringe: Self { Self() } }

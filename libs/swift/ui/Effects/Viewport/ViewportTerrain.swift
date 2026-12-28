@@ -26,10 +26,7 @@ public struct ViewportTerrain: Sendable {
 
     // --- [SURFACES]
 
-    public func mapped(into surface: ViewportSurfaces, identities: (any MTLTexture)? = nil) throws(RenderingError) -> Pass {
-        try surface.worldPosition.requireExtent(of: surface.textures + [identities].compactMap(\.self))
-        return EffectLibrary.pass("viewport_terrain_mapped", textures: surface.textures + [heights, identities], buffers: [.value(record)])
-    }
+    public func mapped(into surface: ViewportSurfaces) throws(RenderingError) -> Pass { try written("viewport_terrain_mapped", record, into: surface, reading: [heights]) }
 
     public func ceilings(session: ComputeEffectSession, in graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         let highest = try graph.effectTexture(like: heights, format: .r32Float, label: "Viewport.TerrainCeiling")
@@ -39,10 +36,15 @@ public struct ViewportTerrain: Sendable {
         return pyramid.texture
     }
 
-    public func drawn(under ceilings: any MTLTexture, camera: Camera, into surface: ViewportSurfaces, identities: (any MTLTexture)? = nil) throws(RenderingError) -> Pass {
-        try surface.worldPosition.requireExtent(of: surface.textures + [identities].compactMap(\.self))
-        let seen = try record.seen(from: camera, in: surface.worldPosition)
-        return EffectLibrary.pass(viewport_terrain.function, textures: surface.textures + [heights, ceilings, identities], buffers: [.value(seen)])
+    public func drawn(under ceilings: any MTLTexture, camera: Camera, into surface: ViewportSurfaces) throws(RenderingError) -> Pass {
+        try written(viewport_terrain.function, try record.seen(from: camera, in: surface.worldPosition), into: surface, reading: [heights, ceilings])
+    }
+
+    private func written(_ function: String, _ ground: viewport_terrain, into surface: ViewportSurfaces, reading pictures: [(any MTLTexture)?]) throws(RenderingError) -> Pass {
+        let targets: [(any MTLTexture)?] = [surface.worldPosition, surface.worldNormal, surface.identity]
+        try surface.worldPosition.requireFormat(in: [.rgba32Float, .rgba16Float])
+        try surface.worldPosition.requireExtent(of: targets.compactMap(\.self))
+        return EffectLibrary.pass(function, textures: targets + pictures, buffers: [.value(ground)])
     }
 
     // --- [EXPOSURE]
@@ -53,7 +55,7 @@ public struct ViewportTerrain: Sendable {
     ) throws(RenderingError) -> Pass {
         let most = Int(viewport_exposure_most_rays)
         try RenderingError.require(suns.count <= most, .capacity(suns.count, limit: most))
-        try target.requireExtent(of: [total] + surface.textures + [previous].compactMap(\.self))
+        try target.requireExtent(of: ([total, previous] + surface.textures).compactMap(\.self))
         try total.requireFormat(in: [.rg32Float])
         let settings = try exposure.seen(from: camera, in: target).with { $0.suns = UInt32(suns.count) }
         return EffectLibrary.pass(

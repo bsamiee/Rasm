@@ -277,8 +277,9 @@ public enum ParticleLayers: Sendable {
         let settings = SIMD3(UInt32(length), seed, UInt32(count))
         let constants: FunctionConstants = [0: .bool(domain.velocity != nil && !volume), 1: .bool(volume)]
         let encoding = startGuide.map { frame.context.destination.stored(in: $0.pixelFormat) } ?? frame.context.destination
-        let (history, last, _) = try session.evolve(
-            RibbonFlow.self, for: (domain.minimum, domain.extent, count, length, seed), clock: clock, in: frame, into: &graph,
+        let (history, last, share) = try session.evolve(
+            RibbonFlow.self, for: (domain.minimum, volume ? domain.extent : .zero, count, length, seed), over: volume ? [] : [destination.width, destination.height], clock: clock,
+            to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in try allocator.buffer(of: shader_ribbon_sample.self, count: count * length, label: "Ribbons.Samples") },
             step: { history, step, graph throws(RenderingError) in
                 switch step.index {
@@ -305,7 +306,7 @@ public enum ParticleLayers: Sendable {
         let threads = MTLSize(width: Int(ribbon_lanes), height: 1, depth: 1)
         let batches = stride(from: 0, to: total, by: limit).map { first in
             let grid = SIMD3(UInt32(length), UInt32(pieces), UInt32(first))
-            let buffers: [Pass.Argument?] = [.buffer(history), .value(ribbonHead(after: last.index, length: length)), .value(grid), .value(style), view]
+            let buffers: [Pass.Argument?] = [.buffer(history), .value(ribbonHead(after: last.index, length: length)), .value(grid), .value(style), view, .value(Float(share))]
             let groups = MTLSize(width: min(limit, total - first), height: 1, depth: 1)
             return Pass.RenderCommand.mesh(.compiled(pipeline), .threadgroups(groups), meshThreads: threads, meshBindings: Pass.bindings(buffers: buffers))
         }

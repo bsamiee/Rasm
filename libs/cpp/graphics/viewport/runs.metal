@@ -98,7 +98,7 @@ static inline auto row_holding(const device uint* const starts, const uint rows,
 static inline auto stroke_of(const viewport_pen pen, const viewport_line_state state) -> viewport_pen_stroke {
     switch (state) {
     case viewport_line_state_gone:
-        return {viewport_none, viewport_none, 0U, 0U};
+        return {viewport_none, viewport_none, viewport_none, 0U, 0U};
     case viewport_line_state_shown:
         return pen.visible;
     case viewport_line_state_hidden:
@@ -330,6 +330,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
             ribbons[ribbon].path = segment.chain;
             ribbons[ribbon].stroke = stroke.stroke;
             ribbons[ribbon].beneath = stroke.beneath;
+            ribbons[ribbon].beneath_paint = stroke.beneath_paint;
             ribbons[ribbon].paint = stroke.paint + (segment.material < stroke.paints ? segment.material : 0U);
             ribbons[ribbon].identity = segment.object;
         };

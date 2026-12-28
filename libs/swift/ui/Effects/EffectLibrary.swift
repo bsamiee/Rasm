@@ -20,8 +20,9 @@ public enum EffectLibrary: Sendable {
     internal static let shaderLibrary = ShaderLibrary.bundle(bundle.resources)
 
     private static let families: [any EffectFunction.Type] = [
-        CoverageFunction.self, MediaFunction.self, ColorDrawing.Function.self, ColorFunction.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self,
-        LightFunction.self, WarpFunction.self, InterfaceFunction.self, InterfaceMark.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, FilmFunction.self, ProceduralFunction.self
+        CoverageFunction.self, MediaFunction.self, ColorDrawing.Function.self, ColorFunction.self, FilterFunction.self, CameraFunction.self, OpticsFunction.self, LiquidFunction.self, LayerFunction.self, FinishFunction.self,
+        LightFunction.self, WarpFunction.self, InterfaceFunction.self, InterfaceMark.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, FilmFunction.self,
+        ProceduralFunction.self
     ]
 
     // --- [PIPELINES]

@@ -308,19 +308,31 @@ internal static class Filtering {
                }).Called(PixelKernel.DefaultEntry<Convolution_edges>()) with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
            select responded;
 
-    internal static IO<MPSTemporaryImage> Structure(Target target, double smoothing, Seq<(Structure_source Kind, Picture Picture)> guides = default) {
+    internal static IO<MPSImage> Structure(Target target, double smoothing, Seq<(Structure_source Kind, Picture Picture)> guides = default) {
+        const float Faint = 0.01f;
+        (int width, int height) = (target.Extent.Width, target.Extent.Height);
+        int levels = 32 - BitOperations.LeadingZeroCount((uint)(int.Max(width, height) - 1));
         return from pictures in guides.MapM(guide => target.Scope.Image(guide.Picture).Map(picture => (guide.Kind, Picture: picture))).As()
-               from measured in (pictures.IsEmpty ? Seq((Kind: Structure_source.picture, Picture: target.Source)) : pictures)
-                   .FoldM(Option<MPSImage>.None, (held, guide) => Measured(held, guide).Map(Some)).As()
-               from structure in target.Scratch
-               from smoothed in Blur(new Target(target.Scope, measured.IfNone(target.Source), structure, target.Extent), smoothing, smoothing, WrapMode.Clamp)
-               select structure;
+               from structure in (pictures.IsEmpty ? Seq((Kind: Structure_source.picture, Picture: target.Source)) : pictures).Rev()
+                   .FoldM(Option<MPSImage>.None, (under, guide) => Followed(under, guide)).As()
+               select structure.IfNone(target.Source);
 
-        IO<MPSImage> Measured(Option<MPSImage> held, (Structure_source Kind, MPSImage Picture) guide)
+        IO<Option<MPSImage>> Followed(Option<MPSImage> under, (Structure_source Kind, MPSImage Picture) guide)
             => from tensor in target.Scratch
                from measured in target.Scope.DispatchSlots(
-                   Parameters.NoArguments.Called("imaging_structure_tensor", 9L) with { Constants = [((int)MediaTypes.structure_constant_source, (uint)guide.Kind)] }, tensor, [Some(guide.Picture), held])
-               select (MPSImage)tensor;
+                   Parameters.NoArguments.Called("imaging_structure_tensor", 9L) with { Constants = [((int)MediaTypes.structure_constant_source, (uint)guide.Kind)] }, tensor, [Some(guide.Picture)])
+               from gathered in toSeq(Range(1, levels)).FoldM(Seq((MPSImage)tensor), (held, level) => Leveled("imaging_structure_gather", level, [Some(held[level - 1])]).Map(held.Add)).As()
+               from spread in toSeq(Range(0, levels + 1)).Rev().FoldM(Option<MPSImage>.None, (above, level) =>
+                   Leveled("imaging_structure_spread", level, [Some(gathered[level]), above, None, level == 0 ? under : None]).Map(Some)).As()
+               select spread;
+
+        IO<MPSImage> Leveled(string entry, int level, Seq<Option<MPSImage>> read)
+            => from size in IO.lift(PixelExtent.Validated((width + (1 << level) - 1) >> level, (height + (1 << level) - 1) >> level))
+               from image in target.Scope.Scratch(size)
+               from written in target.Scope.DispatchSlots(Parameters.Of(new Imaging_structure_level {
+                   structure = new Imaging_structure { deviation = (float)smoothing, faint = Faint }, level = (uint)level, width = (uint)width, height = (uint)height,
+               }).Called(entry, 5L), image, read)
+               select (MPSImage)image;
     }
 
     private static IO<Unit> Inked(Target target, ImageFilter.CoherentLines lines) {

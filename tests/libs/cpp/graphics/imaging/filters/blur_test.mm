@@ -51,10 +51,7 @@ auto along(packed_float2 travel, float phase) -> Imaging_path_blur {
         .spin = 0.0F,
         .order = 1.0F,
         .roundness = 1.0F,
-        .seconds = 0.0F,
-        .opening = 0.0F,
-        .closing = 0.0F,
-        .phase = phase,
+        .shutter = {.seconds = 0.0F, .opening = 0.0F, .closing = 0.0F, .phase = phase, .readout = {}},
         .dispersion = 0.0F,
         .edge = imaging_blur_edge_transparent
     };

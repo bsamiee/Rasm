@@ -208,7 +208,7 @@ auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::u
     Storage storage{};
     const auto place = [&](const scheduling_resource& resource) -> std::expected<void, std::string> {
         const auto found = std::ranges::find(supplied, resource.role, &Supplied::role);
-        const bool given = resource.role != 0U && found != supplied.end();
+        const bool given = (resource.role != 0U || resource.source == scheduling_source_caller) && found != supplied.end();
         const auto own = [&] { storage.held.push_back(given ? Held{.image = found->image, .buffer = found->buffer} : stored(storage, resource)); };
         const auto prepared = [&](const scheduling_plan& made) {
             std::vector<Supplied> known{std::from_range, supplied};

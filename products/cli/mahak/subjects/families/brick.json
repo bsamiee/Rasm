@@ -84,7 +84,13 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.832, 0.306], "joint": [0.004, 0.006], "depth": 0.012, "cell": "running", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4] },
-            { "stage": "material_banded_stone", "base": "sandstone_chiseled", "rock": { "minerals": [{ "body": { "color": [0.557, 0.488, 0.42] } }, { "body": { "color": [0.265, 0.233, 0.2] } }, { "body": { "color": [0.318, 0.279, 0.24] } }, { "body": { "color": [0.795, 0.698, 0.6] } }] } },
+            {
+                "stage": "material_banded_stone",
+                "base": "sandstone",
+                "quarry": [2.0, 2.1, 1.0],
+                "minerals": { "quartz": { "body": { "color": [0.557, 0.488, 0.42] } }, "iron": { "body": { "color": [0.265, 0.233, 0.2] } }, "clay": { "body": { "color": [0.318, 0.279, 0.24] } }, "feldspar": { "body": { "color": [0.795, 0.698, 0.6] } } },
+                "strata": { "sand": { "content": [0.24, 0.07, 0.18] } }
+            },
             { "stage": "material_pointing", "base": "cement", "mortar": { "body": { "color": [0.2, 0.18, 0.15] } }, "joint": { "recess": 0.008 } }
         ]
     },

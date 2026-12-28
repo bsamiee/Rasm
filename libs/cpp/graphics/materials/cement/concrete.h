@@ -142,7 +142,6 @@ typedef struct ROLE(substance, 1.5F) material_concrete {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/aggregates/matrix.h"
-#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"

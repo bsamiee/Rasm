@@ -283,7 +283,7 @@ extension MaterialDesign {
             case .choice:
                 let held = numbers.first.map { number in Int64(number) }
                 return parameter.cases.first { _, value in value == held }.map { name, _ in .choice(name) } ?? .numbers(numbers)
-            case .entry, .surface: return .reference(Int(numbers.first ?? 0))
+            case .entry, .surface, .field: return .reference(Int(numbers.first ?? 0))
             case .picture: return .picture(design.images.first { image in image.place == "\(self.place).\(position.path)" })
             case .word: return .word
             case .guide: return .guide

@@ -29,7 +29,6 @@ extern "C" {
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/camera/bloom.h"
 #include "graphics/imaging/camera/defocus.h"
-#include "graphics/imaging/camera/flares.h"
 #include "graphics/imaging/camera/point_spread.h"
 #include "graphics/imaging/camera/vignetting.h"
 #include "graphics/imaging/filters/convolution.h"
@@ -67,10 +66,8 @@ constexpr std::array<std::int64_t, 3> convolution_sides{3, 9, 15};
 constexpr std::array<std::int64_t, 2> edge_filter_counts{2, 4};
 constexpr std::array<std::int64_t, 2> bloom_levels{4, 8};
 constexpr std::array<std::int64_t, 1> timing_bloom_levels{8};
-constexpr std::array<std::int64_t, 2> ghost_copy_counts{2, 4};
 constexpr std::array<std::int64_t, 3> bokeh_caps{4, 16, 48};
 constexpr std::array<std::int64_t, 2> diffraction_blade_counts{5, 9};
-constexpr std::array<std::int64_t, 2> flare_ghost_counts{4, 12};
 constexpr std::array<std::int64_t, 3> sector_radii{4, 8, 12};
 constexpr std::array<std::int64_t, 2> warp_sample_counts{1, 4};
 
@@ -124,56 +121,6 @@ auto gaussian_of(std::uint32_t reach, float sigma) -> std::vector<float> {
                          | std::ranges::to<std::vector>();
     const float total = std::ranges::fold_left(weights, 0.0F, std::plus{});
     return weights | std::views::transform([total](float weight) { return weight / total; }) | std::ranges::to<std::vector>();
-}
-
-auto anchor_of(Extent extent, float target_x) noexcept -> Anchor_parameters {
-    return Anchor_parameters{
-        .camera = default_camera(extent), .target = {target_x, 0.4F, -5.0F, 1.0F}, .position = {static_cast<float>(extent.width) * 0.45F, static_cast<float>(extent.height) * 0.42F}, .projected = 1U
-    };
-}
-
-auto flare_layer_of(Anchor_parameters anchor, float gain, std::int32_t ghosts) noexcept -> Flare_layer {
-    return Flare_layer{
-        .reflections = {},
-        .lens = {.projection = {}, .focus = {}, .pupil = {.iris = default_iris, .axial_color = 0.08F, .spherical = -0.2F, .coma = 0.0F, .astigmatism = 0.0F, .barrel = 0.35F, .swirl = 0.0F}, .exposure = {}},
-        .anchor = anchor,
-        .streaks = default_noise(),
-        .field = default_seed(0U),
-        .draws = default_seed(1U),
-        .frame = identity_frame(),
-        .spectra =
-            {.hotspot = {.first = 0U, .count = 8U, .offset = 0.0F},
-                .starburst = {.first = 8U, .count = 8U, .offset = 0.0F},
-                .bar = {.first = 16U, .count = 8U, .offset = 0.0F},
-                .ring = {.first = 24U, .count = 8U, .offset = 0.0F},
-                .ghosts = {.first = 32U, .count = 16U, .offset = 0.0F}},
-        .hotspot_gain = gain,
-        .hotspot_size = 0.14F,
-        .hotspot_band = 0.04F,
-        .starburst_gain = 0.8F,
-        .starburst_length = 0.35F,
-        .starburst_density = 6.0F,
-        .starburst_sharpness = 2.0F,
-        .shimmer = 0.2F,
-        .bar_gain = 0.5F,
-        .bar_length = 0.6F,
-        .bar_thickness = 0.02F,
-        .bar_turn = {1.0F, 0.0F},
-        .ring_gain = 0.4F,
-        .ring_radius = 0.32F,
-        .ring_width = 0.05F,
-        .ring_band = 0.03F,
-        .ring_magnification = 1.0F,
-        .ghost_gain = 0.6F,
-        .ghost_size = 0.09F,
-        .ghost_first = -0.8F,
-        .ghost_last = 1.4F,
-        .ghost_variation = 0.3F,
-        .ghost_softness = 0.25F,
-        .ghost_count = ghosts,
-        .bar_falloff = 2.0F,
-        .ghost_spacing = 1.0F
-    };
 }
 
 auto map_of(Coordinate_map_code kind) noexcept -> Map_parameters {
@@ -284,19 +231,6 @@ auto bloom_workload(const Compute_harness& harness, const benchmark::State& stat
         image_of(harness, extent, 1U));
 }
 
-auto ghosts_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    const auto copies = static_cast<std::int32_t>(state.range(2));
-    return lift(
-        [&](id<MTLBuffer> settings, id<MTLTexture> target, id<MTLTexture> wide) {
-            return sampled_workload(
-                harness, extent, target, {}, [&](id<MTLTexture> narrow) -> std::vector<Step> { return {kernel({.entry = "ghost_copies"}, extent, target, {narrow, wide}, {settings})}; });
-        },
-        harness.upload(std::views::single(Ghost_copies{.count = copies, .first = -1.0F, .last = 0.5F, .modulation = 0.35F, .shift = 0.01F})),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        image_of(harness, extent, 2U));
-}
-
 auto bokeh_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto cap = static_cast<float>(state.range(2));
@@ -390,62 +324,6 @@ auto diffraction_workload(const Compute_harness& harness, const benchmark::State
         star(2.0F),
         star(2.5F),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float));
-}
-
-auto flare_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    const auto ghosts = static_cast<std::int32_t>(state.range(2));
-    const auto opening = flare_layer_of(anchor_of(extent, 3.0F), 1.2F, ghosts);
-    const auto closing = flare_layer_of(anchor_of(extent, -3.0F), 1.5F, ghosts);
-    const float radius = opening.hotspot_size * static_cast<float>(std::min(extent.width, extent.height));
-    const auto span = 1U + static_cast<std::uint32_t>(std::ceil(2.0F * radius));
-    const Extent aperture{.width = span, .height = span};
-    const Extent columns{.width = span, .height = 1U};
-    constexpr Extent mean{.width = 1U, .height = 1U};
-    const auto inputs = [&](const Flare_layer& layer, std::uint32_t frame) {
-        return lift([](id<MTLBuffer> occlusion, id<MTLBuffer> light, id<MTLTexture> depth) static { return std::tuple{occlusion, light, depth}; },
-            harness.upload(std::views::single(Flare_occlusion{.anchor = layer.anchor, .radius = radius})),
-            harness.upload(std::views::single(layer)),
-            image_of(harness, extent, frame, Content::depth));
-    };
-    return lift(
-        [&](const auto& first, const auto& second, id<MTLTexture> table, id<MTLTexture> weights, id<MTLTexture> column_totals, id<MTLTexture> visibility, id<MTLTexture> output) {
-            const auto frame = [&](id<MTLBuffer> occluded, id<MTLBuffer> layer, id<MTLTexture> depth) -> std::vector<Step> {
-                return {
-                    kernel({.entry = "flare_occlusion"}, aperture, weights, {depth}, {occluded}),
-                    kernel({.entry = "image_sum"}, columns, column_totals, {weights}),
-                    kernel({.entry = "image_sum"}, mean, visibility, {column_totals}),
-                    kernel({.entry = "flare_layer"}, extent, output, {table, visibility}, {layer})
-                };
-            };
-            return Gpu_workload{.frames = {std::apply(frame, first), std::apply(frame, second)}, .output = output};
-        },
-        inputs(opening, 0U),
-        inputs(closing, 1U),
-        ramp_of(harness, 48U, 0U),
-        plane_of(harness, aperture, MTLPixelFormatRGBA32Float),
-        plane_of(harness, columns, MTLPixelFormatRGBA32Float),
-        plane_of(harness, mean, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
-}
-
-auto rays_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    const Anchor_parameters anchor = anchor_of(extent, 1.2F);
-    const Ray_march settings{.anchor = anchor, .seed = default_seed(0U), .reach = 0.65F, .jitter = 0.5F, .gain = 1.1F, .falloff = 1.0F, .samples = 32U, .density = 1.0F};
-    return lift(
-        [&](id<MTLBuffer> occlusion, id<MTLBuffer> march, id<MTLTexture> tint, id<MTLTexture> occluded, id<MTLTexture> output, id<MTLTexture> depth) {
-            const auto frame = [&](id<MTLTexture> light) -> std::vector<Step> {
-                return {kernel({.entry = "ray_occlusion"}, extent, occluded, {light, depth}, {occlusion}), kernel({.entry = "ray_march"}, extent, output, {occluded, tint}, {march})};
-            };
-            return sampled_workload(harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, frame);
-        },
-        harness.upload(std::views::single(Ray_occlusion{.anchor = anchor})),
-        harness.upload(std::views::single(settings)),
-        texel_of(harness, {1.0F, 0.92F, 0.78F, 1.0F}),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        image_of(harness, extent, 0U, Content::depth));
 }
 
 auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
@@ -721,11 +599,8 @@ auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::st
     register_workload(context, "imaging/optics/convolution_edges", convolution_edges_workload, Parameter{.name = "filters", .values = edge_filter_counts});
     register_workload(context, "imaging/optics/bloom", std::bind_back(bloom_workload, Commit_mode::unmeasured), Parameter{.name = "levels", .values = bloom_levels});
     full_hd("imaging/optics/bloom/pass_timing", std::bind_back(bloom_workload, Commit_mode::pass_timestamps), {.name = "levels", .values = timing_bloom_levels});
-    register_workload(context, "imaging/optics/ghosts", ghosts_workload, Parameter{.name = "copies", .values = ghost_copy_counts});
     full_hd("imaging/optics/bokeh", bokeh_workload, {.name = "cap", .values = bokeh_caps});
     register_workload(context, "imaging/optics/diffraction", diffraction_workload, Parameter{.name = "blades", .values = diffraction_blade_counts});
-    register_workload(context, "imaging/optics/flare", flare_workload, Parameter{.name = "ghosts", .values = flare_ghost_counts});
-    register_workload(context, "imaging/optics/rays", rays_workload);
     full_hd("imaging/optics/kuwahara/sectors", kuwahara_sectors_workload, {.name = "radius", .values = sector_radii});
     register_workload(context, "imaging/optics/outlines", outlines_workload);
     register_workload(context, "imaging/optics/local_tone", local_tone_workload);

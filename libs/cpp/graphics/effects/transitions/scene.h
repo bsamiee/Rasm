@@ -102,8 +102,10 @@ typedef struct effect_transition_camera {
     float defocus PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Radius of the blur at the middle") USUAL(0.0F, 0.1F);
     float exposure PARAMETER(parameter_unit_stop, -16.0F, 16.0F, "Exposure gained at the middle");
     float mosaic PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Pitch of the sensor at the middle. Below one pixel keeps every pixel") USUAL(0.0F, 0.1F);
+    uint32_t mosaic_steps PARAMETER(parameter_unit_one, 0U, 64U, "Sizes that pitch steps through on its way to the middle. 0 for an even change");
     uint32_t steps PARAMETER(parameter_unit_one, 4U, effect_transition_limit_steps, "Depths each ray visits for the parallax");
     effect_transition_border border MEANING("What the camera sees beside a picture");
+    uint32_t reserved[3];
 } effect_transition_camera;
 
 // --- [CHANGE]
@@ -226,7 +228,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_edge 
 
 typedef struct effect_transition_prisms {
     simd_float4 ground MEANING("Wall and floor behind the prisms, linear, clear at alpha 0");
-    simd_float2 count PARAMETER(parameter_unit_one, 1.0F, effect_transition_limit_prisms, "Prisms across and down, in rows that follow the angle");
+    simd_float2 count PARAMETER(parameter_unit_one, 0.0F, effect_transition_limit_prisms, "Prisms across and down, in rows that follow the angle. 0 down for square ones");
     simd_float2 extent MEANING("Size of the drawing surface used to place the prism delays");
     float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading each prism turns toward");
     float turn PARAMETER(parameter_unit_radian, 0.1F, 3.1415927F, "Angle between the pictures: a quarter turn is a cube, a half turn a card");
@@ -354,13 +356,13 @@ typedef struct effect_transition {
 static_assert(sizeof(effect_transition_frame) == 96U && alignof(effect_transition_frame) == 16U);
 static_assert(sizeof(effect_transition_timing) == 60U && alignof(effect_transition_timing) == 4U);
 static_assert(sizeof(effect_transition_dissolve) == 16U && alignof(effect_transition_dissolve) == 4U);
-static_assert(sizeof(effect_transition_camera) == 112U && alignof(effect_transition_camera) == 16U);
+static_assert(sizeof(effect_transition_camera) == 128U && alignof(effect_transition_camera) == 16U);
 static_assert(sizeof(effect_transition_wipe) == 160U && alignof(effect_transition_wipe) == 16U);
 static_assert(sizeof(effect_transition_front) == 64U && alignof(effect_transition_front) == 16U);
 static_assert(sizeof(effect_transition_flow) == 64U && alignof(effect_transition_flow) == 8U);
 static_assert(sizeof(effect_transition_stock) == 64U && alignof(effect_transition_stock) == 16U);
 static_assert(sizeof(effect_transition_light) == 48U && alignof(effect_transition_light) == 16U);
-static_assert(sizeof(effect_transition_scene) == 864U && alignof(effect_transition_scene) == 16U);
+static_assert(sizeof(effect_transition_scene) == 880U && alignof(effect_transition_scene) == 16U);
 static_assert(sizeof(effect_transition_prisms) == 64U && alignof(effect_transition_prisms) == 16U);
 static_assert(sizeof(effect_transition_panels) == 16U && alignof(effect_transition_panels) == 4U);
 static_assert(sizeof(effect_transition_page) == 16U && alignof(effect_transition_page) == 8U);
@@ -371,9 +373,22 @@ static_assert(sizeof(effect_transition_container) == 64U && alignof(effect_trans
 static_assert(sizeof(effect_transition_morph) == 12U && alignof(effect_transition_morph) == 4U);
 static_assert(sizeof(effect_transition_sand) == 40U && alignof(effect_transition_sand) == 8U);
 static_assert(sizeof(effect_transition_shatter) == 72U && alignof(effect_transition_shatter) == 8U);
-static_assert(sizeof(effect_transition) == 960U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 880U);
+static_assert(sizeof(effect_transition) == 976U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 896U);
 
 #undef COSTS
+
+// --- [SHARED]
+
+static inline float effect_transition_stepped(const float share, const uint32_t steps) {
+    const float scaled = share * (float)steps;
+    const uint32_t passed = (uint32_t)scaled;
+    return steps > 0U ? (float)(passed + (scaled > (float)passed ? 1U : 0U)) / (float)steps : share;
+}
+
+static inline simd_float2 effect_transition_counted(const simd_float2 count, const simd_float2 extent) {
+    const simd_float2 squared = {count.x, (float)(uint32_t)(count.x * extent.y / extent.x + 0.5F)};
+    return count.y > 0.0F ? count : squared;
+}
 
 #ifndef __METAL_VERSION__
 
@@ -723,7 +738,7 @@ static inline float effect_transition_footprint(const effect_transition* _Nonnul
     const float middle = 4.0F * progress * (1.0F - progress);
     const float unit = __builtin_fminf(extent.x, extent.y) / (scene->frame.side > 0.0F ? scene->frame.side : 1.0F);
     const float taps = __builtin_fmaxf((float)scene->frame.taps, 1.0F);
-    const float blurred = unit * middle * __builtin_fmaxf(camera->mosaic, camera->defocus * __builtin_sqrtf(3.1415927F / taps));
+    const float blurred = unit * __builtin_fmaxf(camera->mosaic * effect_transition_stepped(middle, camera->mosaic_steps), camera->defocus * middle * __builtin_sqrtf(3.1415927F / taps));
     const float zoomed = __builtin_exp2f(__builtin_fmaxf(-camera->zoom * progress, camera->zoom * (1.0F - progress)));
     const simd_float4 rectangle = transition->container.from_rect + (transition->container.to_rect - transition->container.from_rect) * progress;
     switch (transition->geometry) {

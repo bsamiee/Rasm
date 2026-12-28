@@ -84,11 +84,13 @@ inline auto material_rammed_earth::operator()(const Surface_state substrate) con
             return layered && foot > 0.0F ? own() : Dual<2>(1.0F);
         };
         const Dual<2> openness = 1.0F - compaction * through(closing);
+        const Dual<2> washed = openness * stones.exposure.recess;
         const Dual<2> bowed = swell(wall.stock, branch(soil.seed, 3U));
-        const Particle_bed packed = soil.colored(float3(earth.color))
-                                        .formed(wall.raised(bowed), {.diameter = stones.aggregate.packing.grading.diameter(), .pressed = through(closing), .openness = openness, .standing = openness});
+        const Particle_bed packed =
+            soil.colored(float3(earth.color))
+                .formed(wall.raised(bowed), {.diameter = stones.aggregate.packing.grading.diameter(), .lost = washed, .pressed = through(closing), .openness = openness, .standing = openness});
         const Particle_bed ground = with<&Particle_bed::state>(packed, packed.state.with<&Surface_state::hardness, &Surface_state::lot>(earth.hardness * through(1.0F), earth.name));
-        const Dual<2> open = max(openness * stones.exposure.recess - packed.skin, 0.0F);
+        const Dual<2> open = washed * (1.0F - packed.covered);
         const Surface_state exposed = stones.aggregate.packing.volume > 0.0F ? stones.settled(ground, open, stones.exposure.hold * openness) : ground.surface();
         return exposed >> lifts >> ties;
     };

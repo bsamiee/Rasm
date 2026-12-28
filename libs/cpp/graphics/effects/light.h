@@ -99,21 +99,10 @@ typedef struct shader_sweep {
     float intensity;
 } shader_sweep;
 
-typedef struct shader_glare {
-    simd_float2 center;
-    float radius;
-    float intensity;
-    float arms;
-    float sharpness MEANING("Power that narrows an arm");
-    float core MEANING("Radius of the bright middle as a share of the whole");
-    float star MEANING("Light of the arms beside that of the halo");
-} shader_glare;
-
 static_assert(sizeof(shader_foil_relief) == 68U && sizeof(shader_foil) == 640U && alignof(shader_foil) == 16U);
 static_assert(sizeof(shader_glitter) == 544U && alignof(shader_glitter) == 16U);
 static_assert(sizeof(shader_coat) == 132U && alignof(shader_coat) == 4U);
 static_assert(sizeof(shader_sweep) == 24U && alignof(shader_sweep) == 8U);
-static_assert(sizeof(shader_glare) == 32U && alignof(shader_glare) == 8U);
 
 // --- [LIGHTING]
 
@@ -134,8 +123,14 @@ typedef struct shader_light_spread {
 
 typedef struct shader_god_rays {
     shader_light_source source;
-    Ray_march march MEANING("Shafts, with the position of the light and the reach in points from the corner of the view");
+    imaging_shafts shafts MEANING("Shafts, with the place of the lamp in points from the corner of the view");
 } shader_god_rays;
+
+typedef struct shader_lens_flare {
+    imaging_flare flare;
+    imaging_lamp lamp MEANING("Lamp, its place in points from the corner of the view");
+    uint32_t colors MEANING("Colors that come before the elements in the payload");
+} shader_lens_flare;
 
 typedef struct shader_rim_light {
     simd_float2 facing;
@@ -155,7 +150,8 @@ typedef struct shader_backlit_tile {
 static_assert(sizeof(shader_light_source) == 64U && alignof(shader_light_source) == 16U);
 static_assert(sizeof(shader_light_spread) == 112U && alignof(shader_light_spread) == 16U);
 static_assert(__builtin_offsetof(shader_light_spread, join) == 64U && __builtin_offsetof(shader_light_spread, shares) == 84U);
-static_assert(sizeof(shader_god_rays) == 288U && alignof(shader_god_rays) == 16U && __builtin_offsetof(shader_god_rays, march) == 64U);
+static_assert(sizeof(shader_god_rays) == 304U && alignof(shader_god_rays) == 16U && __builtin_offsetof(shader_god_rays, shafts) == 64U);
+static_assert(sizeof(shader_lens_flare) == 536U && alignof(shader_lens_flare) == 4U && __builtin_offsetof(shader_lens_flare, lamp) == 332U);
 static_assert(sizeof(shader_rim_light) == 16U && alignof(shader_rim_light) == 8U);
 static_assert(sizeof(shader_backlit_tile) == 32U && alignof(shader_backlit_tile) == 8U);
 

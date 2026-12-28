@@ -158,6 +158,10 @@ struct Worked_relief {
     float depth MEANING("Depth of the deepest marks below it") = 0.0F;
     float breadth MEANING("Width of those marks, 0 where no tool states it, which every tool spans") = 0.0F;
 
+    static auto found(const Surface_state held) -> Worked_relief { return {-held.recess, 0.0F, held.recess_extent.x, held.recess_extent.y}; }
+
+    auto left(const Surface_state held) const -> Surface_state { return held.with<&Surface_state::recess, &Surface_state::recess_extent>(crest - height, float2(depth, breadth)); }
+
     auto followed(const float span) const -> float {
         constexpr float widest = 16.0F;
         const float ratio = metal::min(safe_div(span, breadth, widest), widest);

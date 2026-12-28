@@ -63,7 +63,11 @@ public sealed record HatchLines(UnitsNet.Angle Angle, [property: Range(0f, 1.414
     [Range(0f, 1f)] public float Jitter { get; init; }
     [Range(0f, 1f)] public float Shortening { get; init; }
     [Range(0f, 1f)] public float Thinning { get; init; }
-    [Range(0f, 1f)] public float Taper { get; init; }
+
+    [Description("Share of the spacing in which a whole row of strokes lies away from its place")][Range(0f, 1f)] public float Unevenness { get; init; }
+    [Description("Farthest a stroke turns away from its row to either side")] public UnitsNet.Angle Leaning { get; init; } = UnitsNet.Angle.Zero;
+    [Description("Share of its width a stroke has where it begins and where it ends")] public Vector2 Pressure { get; init; }
+    [Description("Share of its length over which a stroke gains its full width, and over which it loses it")] public Vector2 Taper { get; init; }
 }
 
 [Description("Lines in one ink, on every surface or on those of one material and one cutting plane")]

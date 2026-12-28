@@ -97,7 +97,6 @@ Enumerators:
     - { Name: jpeg_color_code_ratio411, SwiftName: yCbCr411 }
     - { Name: jpeg_color_code_ratio410, SwiftName: yCbCr410 }
     - { Name: lens_face_limit, SwiftName: Lens_prescription.maximumFaces }
-    - { Name: flare_reflection_columns, SwiftName: Lens_prescription.reflectionColumns }
     - { Name: fourier_tile_side, SwiftName: Fourier_tiles.side }
     - { Name: fourier_samples_per_lane, SwiftName: Fourier_tiles.samplesPerLane }
     - { Name: fourier_lines_per_group, SwiftName: Fourier_tiles.linesPerGroup }

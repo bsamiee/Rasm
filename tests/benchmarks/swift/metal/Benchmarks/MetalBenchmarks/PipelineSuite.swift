@@ -85,7 +85,7 @@ internal func registerPipelines() {
         }
     }
 
-    ["image_layer_styles", "viewport_reflected"].forEach { function in
+    ["effect_layer_body", "effect_layer_styles", "viewport_reflected"].forEach { function in
         let configuration = Measurement.current.configuration(tags: ["function": function], timing: [MetalMetrics.archiveBytes, MetalMetrics.libraryBytes])
         Benchmark("Pipeline.compileUncached", configuration: configuration) { (benchmark: Benchmark, compiler: Compiler) in
             blackHole(try await compiler.compile(function, iteration: benchmark.currentIteration))
