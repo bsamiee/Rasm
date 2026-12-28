@@ -76,19 +76,13 @@ private let finishes = [
 
 // --- [OUTLINES]
 
-private let extent = CGSize(width: Resolution.fullHD.width, height: Resolution.fullHD.height)
 private let rim = LayerStyle.stroke(RegionLine(thickness: 1.5), color: .white)
-private let marker = Image(size: CGSize(width: 1, height: 1)) { _ in }
 private let distances: KeyValuePairs<String, (picture: DistancePicture, range: CGFloat)> = ["signed": (.signed, 0), "normalized": (.normalized(range: 8), 8)]
-
-private func region(_ origin: CGFloat, _ share: CGFloat) -> SurfaceRegion {
-    SurfaceRegion(CGRect(x: origin * extent.width, y: origin * extent.height, width: share * extent.width, height: share * extent.height), radius: 12)
-}
 
 private let strokePositions: KeyValuePairs<String, AlphaOutline.Position> = ["inside": .inside, "center": .center, "outside": .outside]
 
 private let joints: [EffectCase] = {
-    let joined = LayerOutline.joined([region(0.1, 0.3), region(0.3, 0.3)], flow: 64)
+    let joined = LayerOutline.joined([0.1, 0.3].map { origin in SurfaceRegion(Resolution.fullHD.part(from: origin, spanning: 0.3), radius: 12) }, flow: 64)
     return [
         EffectCase(
             LayerBody(outline: joined, surface: nil, styles: [.fill(regions: [.blue, .red]), rim]), ["variant": "joined"],
@@ -100,7 +94,7 @@ private let joints: [EffectCase] = {
 
 private let ants = distances.map { name, stated in
     EffectCase(
-        LayerBody(outline: .shape(marker, range: stated.range), surface: nil, styles: .ants()), ["variant": "ants", "distance": name],
+        LayerBody(outline: .shape(blankImage, range: stated.range), surface: nil, styles: .ants()), ["variant": "ants", "distance": name],
         reading: { surfaces throws(RenderingError) in try stated.picture.mask(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0) },
         answer: changes(light: 0.98...1.02, detail: 0.98...1.05, touched: 0.0003...0.01, balance: 0.97...1.03))
 }

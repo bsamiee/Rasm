@@ -11,6 +11,7 @@ internal import simd
 // --- [VALUES] --------------------------------------------------------------------------
 
 internal let workloadSeed: UInt32 = 0x5F1F_2026
+internal let blankImage = Image(size: CGSize(width: 1, height: 1)) { _ in }
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,6 +22,11 @@ internal struct Resolution: Sendable {
     internal static let fullHD = Self(width: 1_920, height: 1_080)
 
     internal var label: String { "\(width)x\(height)" }
+
+    internal func part(from origin: CGFloat, spanning share: CGFloat) -> CGRect {
+        let extent = CGSize(width: width, height: height)
+        return CGRect(x: origin * extent.width, y: origin * extent.height, width: share * extent.width, height: share * extent.height)
+    }
 
     internal func output<Value>(_ texels: Texels<Value> = Texels<SIMD4<Float16>>.rgba16) throws(RenderingError) -> any MTLTexture {
         let device = try Renderer.shared.device
@@ -129,7 +135,7 @@ internal func makeBuffer<Value: BitwiseCopyable>(_ values: [Value], device: any 
 
 // --- [TEXTURES]
 
-private func sampledTexture<Value>(device: any MTLDevice, width: Int, height: Int, texels: Texels<Value>, texel: (Int, Int) -> Value) throws(RenderingError) -> any MTLTexture {
+internal func sampledTexture<Value>(device: any MTLDevice, width: Int, height: Int, texels: Texels<Value>, texel: (Int, Int) -> Value) throws(RenderingError) -> any MTLTexture {
     do { return try device.texture(texels, width, height, usage: .shaderRead, texel) } catch { throw .unavailable(.texture(width: width, height: height)) }
 }
 
