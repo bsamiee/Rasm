@@ -188,7 +188,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             .Bind(blended => Made(_run, Camera, blended, stamp));
 
     private static IO<GradedFrame> Made(StackRun run, CameraView camera, FrameSource source, Option<DocumentStamp> stamp, Option<Option<PixelFrame>> clean = default)
-        => MetalRenderer.Default.Bind(renderer => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
+        => run.Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default).Bind(renderer => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
                Scopes.Transfer(Exposure.Open(renderer, source, camera.Window.Far), held =>
                    IO.lift(() => new GradedFrame(run, camera, stamp, clean, scope, renderer, held)))));
 
@@ -393,7 +393,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            }
            from result in IO.lift(denoise.Pass(new Picture.Frame(), context))
            from filtered in result.Bind(static effect => effect is EffectResult.Replacement picture ? Some(picture.Pass) : None)
-               .Traverse(pass => MetalRenderer.Rendered(pass, source.Pixels(Extent)).Map(frame => frame.As(frame.Content.Encoded(source.Light.Content.Encoding)))).As()
+               .Traverse(pass => _renderer.Render(pass, source.Pixels(Extent)).Map(frame => frame.As(frame.Content.Encoded(source.Light.Content.Encoding)))).As()
            select filtered;
 
     private IO<Picture> Pictured(Exposure frame, FramePicture picture, PixelExtent size, Option<ColorEncoding> output = default)

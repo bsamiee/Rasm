@@ -3,6 +3,8 @@ using System.Runtime.Versioning;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal;
+using Rasm.Metal.Denoising;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -96,12 +98,20 @@ internal static class EffectStack {
 [CustomPostEffect(PostEffectType.Early, nameof(Darkroom), PostEffectStyles.ExecuteForProductionRendering | PostEffectStyles.ExecuteForRealtimeRendering
     | PostEffectStyles.DefaultShown | PostEffectStyles.DefaultOn)]
 internal sealed class GradeEffect : StackEffect<GradeEffect>, IDefined<StackDefinition> {
+    private static readonly Lazy<Fin<MetalRenderer>> s_renderer = new(static () => MetalRenderer.Default.Map(static shared => shared.With(OpenImageDenoise.Open)).RunSafe());
+
+    internal static IO<MetalRenderer> Renderer { get; } = IO.lift(static () => s_renderer.Value);
+
     public static StackDefinition Definition { get; } = new(EffectCatalog.Standard) {
         Sections = [EffectRows.Section],
-        Run = static (document, stack) => PlugInSettings.Stored.Read.Map(settings => new StackRun(document, stack) {
-            Samples = settings.Samples,
-            SourceDenoise = Conversions.Present(settings.DenoiseCompleted, new Denoise()),
-        }),
+        Run = static (document, stack) =>
+            from settings in PlugInSettings.Stored.Read
+            from renderer in Renderer
+            select new StackRun(document, stack) {
+                Samples = settings.Samples,
+                Renderer = renderer,
+                SourceDenoise = Conversions.Present(settings.DenoiseCompleted, new Denoise()),
+            },
     };
 
     internal static IO<Unit> Snapshots

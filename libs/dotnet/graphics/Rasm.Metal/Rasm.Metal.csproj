@@ -6,7 +6,6 @@
         <Version>0.1.0</Version>
         <Description>Run image effects and your own shaders on a Metal GPU, on pixels or textures</Description>
         <EmbedMetalLibrary>true</EmbedMetalLibrary>
-        <InterfaceLibrary>rasm-denoising</InterfaceLibrary>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -44,17 +43,12 @@
             Exclude="$(NativeSources)effects/simulation/simulation.h" />
     </ItemGroup>
 
-    <ItemGroup Label="Native Library">
-        <NativeLibrary Include="oidn-metal;oidn-metal_core;oidn-metal_device_metal" NxImplicitDependency="$(InterfaceLibrary)" />
-    </ItemGroup>
-
     <ItemGroup Label="Bindings">
         <BindingHeader Include="$(NativeSources)effects/particles/populations.h" MethodClassName="PopulationTypes" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Procedural;Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeSources)effects/coverage.h;$(NativeSources)effects/transitions.h" MethodClassName="TransitionTypes" Layout="true" Namespace="$(RootNamespace)" Using="Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeSources)imaging/**/*.h;$(NativeSources)viewport/**/*.h;$(NativeSources)effects/environment/stars.h" Exclude="@(ImageRecord)"
             MethodClassName="InternalMetalTypes" Access="Internal" Layout="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Effects.Atmosphere;Rasm.Imaging.Media;Rasm.Imaging.Procedural;Rasm.Imaging.Relief;Rasm.Imaging.Shading" Presets="false" />
         <BindingHeader Include="$(NativeSources)pacing/pace.h" MethodClassName="PaceTypes" Namespace="$(RootNamespace).Commands" />
-        <BindingHeader Include="$(NativeSources)denoising/denoiser.h" Access="Internal" Namespace="$(RootNamespace).Pipelines" LibraryPath="$(InterfaceLibrary)" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files">

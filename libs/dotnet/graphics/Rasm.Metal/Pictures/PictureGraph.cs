@@ -11,7 +11,6 @@ using Rasm.Imaging.Print;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
-using Rasm.Metal.Denoising;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Reconstruction;
@@ -287,8 +286,8 @@ internal sealed class PictureGraph {
             },
             Picture.Sorted { Order: SortOrder.Spans { Direction.Transposed: true } spans } sorted => Digest(spans.Pass(sorted.Input)),
             Picture.Sorted sorted => Lower(sorted, Work.Transform(sorted.Input, sorted.Order, Sorting.Sorted)),
-            Picture.Denoised denoised => Lower(denoised, Work.Transform(denoised.Input, denoised, Denoiser.Denoised,
-                retain: denoised.Filter is DenoiseFilter.Beauty or DenoiseFilter.Lightmap)),
+            Picture.Denoised denoised => Lower(denoised, Work.Transform(denoised.Input, denoised, DenoisedPicture.Encode,
+                retain: denoised.Filter is DenoiseFilter<Picture>.Beauty or DenoiseFilter<Picture>.Lightmap)),
             Picture.Upscaled upscaled => Lower(upscaled, Work.Transform(upscaled.Input, upscaled, Upscaling.Encode,
                 static (pass, _) => pass.Extent, stable: upscaled.Method is UpscaleMethod.Spatial)),
             Picture.Kernel kernel => Lower(kernel, KernelPrograms.Kernel(kernel.Function, kernel.Arguments) with { Extent = Some(kernel.Extent) }),

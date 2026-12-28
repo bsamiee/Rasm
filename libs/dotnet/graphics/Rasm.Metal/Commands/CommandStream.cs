@@ -334,8 +334,6 @@ internal sealed class CommandStream : MPSCommandBuffer {
         _predicted = [];
     }
 
-    internal bool Awaits(Func<Fin<Unit>> completion) => _completions.Contains(completion);
-
     internal Unit Awaiting(Func<Fin<Unit>> completion) {
         _completions.Add(completion);
         return unit;

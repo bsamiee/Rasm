@@ -1,14 +1,11 @@
 using System.Numerics;
-using Metal;
-using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
-using Rasm.Metal.Frames;
-using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
 
@@ -16,7 +13,7 @@ namespace Rasm.Metal.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class PictureGraphTests(TestHost host) {
+public sealed class PictureGraphTests {
     [Fact]
     public void ACompositeReportsTheRangeFaultOfItsProceduralChild() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
@@ -93,30 +90,14 @@ public sealed class PictureGraphTests(TestHost host) {
     }
 
     [Fact]
-    public void RewritingTheSameTextureRefreshesItsDenoisedPixelsWithoutAContentHint() {
-        PixelExtent extent = PixelExtent.Validated(32, 32).ThrowIfFail();
-        PixelContent.Colors colors = new(AlphaConvention.Associated);
-        Vector4[] first = PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.5f, 0.375f, 0.25f, 1f));
-        PixelFrame replacement = new(default, extent, extent, colors,
-            PixelSamples.Fill(extent.Width, extent.Height, new Vector4(0.125f, 0.75f, 0.5f, 1f)));
-        Picture pass = new Picture.Denoised(new Picture.Frame(), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
-        Picture reference = new Picture.Denoised(Picture.Of(replacement), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
-        Vector4[] detached = [.. MetalRenderer.Rendered(reference, extent).Run().View.Span];
-        using IMTLTexture input = TextureSamples.Texture(host.Device, extent, first);
-        using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[first.Length]);
-        MetalRenderer renderer = MetalRenderer.For(host.Device).Run();
-        FrameTextures supplied = new(input, output, []);
-        using MPSCommandBuffer before = renderer.Encode(pass, supplied).Run();
-        before.Commit();
-        before.WaitUntilCompleted();
-        int center = extent.Height / 2 * extent.Width + extent.Width / 2;
-        Assert.True(Vector3.Distance(TextureSamples.Read(output)[center].AsVector3(), detached[center].AsVector3()) > 0.125f);
+    public void APictureThatNeedsADenoiserNamesTheEffectBeforeItIsDrawn() {
+        PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
+        Picture picture = new Picture.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, Vector4.One), extent),
+            new DenoiseFilter<Picture>.Lightmap(Directional: false), DenoiseQuality.Fast);
 
-        _ = TexturePool.Written(input, replacement).ThrowIfFail();
-        using MPSCommandBuffer after = renderer.Encode(pass, supplied).Run();
-        after.Commit();
-        after.WaitUntilCompleted();
+        Fault<MetalReason> refusal = Expect.FailedReason(MetalRenderer.Rendered(picture, extent).RunSafe(), MetalReason.NoDenoiser);
 
-        Expect.Close(detached, TextureSamples.Read(output), 1e-4f);
+        Assert.Equal(nameof(Denoise), refusal.Subject);
+        Assert.False(MetalRenderer.Default.Run().Support.Denoising);
     }
 }

@@ -24,6 +24,7 @@
         <Project Path="libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Metal.Materials/Rasm.Metal.Materials.csproj" />
+        <Project Path="libs/dotnet/graphics/Rasm.Metal.Denoising/Rasm.Metal.Denoising.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Metal.Simulation/Rasm.Metal.Simulation.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
     </Folder>
@@ -99,6 +100,7 @@
         <Project Path="tests/libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal.Materials/Rasm.Metal.Materials.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/graphics/Rasm.Metal.Denoising/Rasm.Metal.Denoising.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/observability/">

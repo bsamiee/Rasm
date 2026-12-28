@@ -219,9 +219,6 @@ public static partial class ShaderTypes {
     [MapEnum(EnumMappingStrategy.ByName)]
     internal static partial MTLFXSpatialScalerColorProcessingMode Code(this UpscaleColorMode value);
 
-    [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
-    internal static partial metal_denoise_quality Code(this DenoiseQuality value);
-
     public static partial metal_seed_parameters Parameters(this HashSeed source);
 
     [MapNestedProperties(nameof(Octaves.Slope))]

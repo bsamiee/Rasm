@@ -38,9 +38,9 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
         Picture Filtered() {
             Picture source = Scaled(input);
             HashMap<GuideRole, Picture> found = context.Guides.Intersect(Guides.Roles);
-            Option<DenoiseGuides> guides = found.Find(GuideRole.Albedo).Map(albedo =>
-                Prefilter.Cleaned(new DenoiseGuides(Scaled(albedo), found.Find(GuideRole.Normal).Map(Scaled), Clean: false), Quality, MemoryBudgetMiB));
-            Picture filtered = new Picture.Denoised(source, new DenoiseFilter.Beauty(guides) {
+            Option<DenoiseGuides<Picture>> guides = found.Find(GuideRole.Albedo).Map(albedo =>
+                Prefilter.Cleaned(new DenoiseGuides<Picture>(Scaled(albedo), found.Find(GuideRole.Normal).Map(Scaled), Clean: false), Quality, MemoryBudgetMiB));
+            Picture filtered = new Picture.Denoised(source, new DenoiseFilter<Picture>.Beauty(guides) {
                 InputScale = size == context.Extent ? 0f : float.Exp2((float)-context.Exposure),
             }, Quality) { MemoryBudgetMiB = MemoryBudgetMiB };
             return size == context.Extent ? filtered : new Picture.Filtered(input, new ImageFilter.Residual(source, filtered));
@@ -63,10 +63,12 @@ public sealed partial class DenoisePasses {
 public sealed partial class GuidePrefilter {
     public static readonly GuidePrefilter Off = new("off", static (guides, _, _) => guides with { Clean = true });
     public static readonly GuidePrefilter Fast = new("fast", static (guides, _, _) => guides);
-    public static readonly GuidePrefilter Accurate = new("accurate", static (guides, quality, budget) => guides.Prefiltered(quality, budget));
+    public static readonly GuidePrefilter Accurate = new("accurate", static (guides, quality, budget) => guides.Clean ? guides : new DenoiseGuides<Picture>(
+        new Picture.Denoised(guides.Albedo, new DenoiseFilter<Picture>.Albedo(), quality) { MemoryBudgetMiB = budget },
+        guides.Normal.Map(Picture (normal) => new Picture.Denoised(normal, new DenoiseFilter<Picture>.Normal(), quality) { MemoryBudgetMiB = budget }), Clean: true));
 
     [UseDelegateFromConstructor]
-    public partial DenoiseGuides Cleaned(DenoiseGuides guides, DenoiseQuality quality, Option<uint> memoryBudgetMiB = default);
+    public partial DenoiseGuides<Picture> Cleaned(DenoiseGuides<Picture> guides, DenoiseQuality quality, Option<uint> memoryBudgetMiB = default);
 }
 
 public sealed record Sharpen(float Sharpness = 0.5f) : IEffect<Sharpen>, IDomains<Sharpen> {

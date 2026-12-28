@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Numerics;
@@ -47,6 +48,9 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public Gamut Working { get; init; } = Gamut.StandardRgb;
     public Option<int> Samples { get; init; }
     public bool Rendering { get; init; }
+
+    [Description("Renderer that draws the pictures, one that denoises where an effect asks for it. Leave unset for the shared one")]
+    public Option<MetalRenderer> Renderer { get; init; }
     public Option<Denoise> SourceDenoise { get; init; }
     public Option<HashMap<Guid, ushort>> OwnerIds { get; init; }
     public Option<PipelinePosition> Position { get; init; }
@@ -170,7 +174,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                select buffer;
 
         IO<Option<IMTLCommandBuffer>> EncodedGraph(EffectGraph graph, Seq<GuideRole> held)
-            => from renderer in MetalRenderer.For(channels.Write.Device)
+            => from renderer in Renderer.Match(Some: IO.pure, None: () => MetalRenderer.For(channels.Write.Device))
                from buffer in renderer.Encode(frame.Position.Left(graph),
                    new FrameTextures(channels.Read, channels.Write, held.ToFrozenDictionary(static role => role, role => channels.Guides[role.Channel.Id])) {
                        Region = Conversions.Present(frame.Region.Size != frame.Extent, frame.Region),
@@ -180,7 +184,10 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     }
 
     public IO<PixelFrame> Rendered(IRenderedFrame frame, Option<PixelExtent> size = default)
-        => Prepared(frame, size).Bind(static prepared => MetalRenderer.Rendered(prepared.Graph.Root, prepared.Pixels));
+        => from prepared in Prepared(frame, size)
+           from renderer in Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default)
+           from rendered in renderer.Render(prepared.Graph.Root, prepared.Pixels)
+           select rendered;
 
     public IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(IRenderedFrame frame, Option<PixelExtent> size = default)
         => OperatingSystem.IsMacOS() && frame is GradedFrame kept ? kept.Prepared(this, size) :

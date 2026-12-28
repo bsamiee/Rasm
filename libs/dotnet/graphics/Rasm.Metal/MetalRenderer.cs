@@ -22,7 +22,6 @@ using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Tone;
 using Rasm.Metal.Commands;
-using Rasm.Metal.Denoising;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
@@ -79,7 +78,6 @@ public sealed class MetalRenderer : IDisposable {
     internal GraphCache Graphs { get; }
     internal ScalerCache Scalers { get; }
     internal HeldResource<CIContext> Context { get; }
-    internal OidnDevice Oidn { get; }
     internal Fin<IDenoiser> Denoiser => _denoiser.Value;
 
     private MetalRenderer(IMTLDevice device, IMTLCommandQueue queue) {
@@ -92,15 +90,14 @@ public sealed class MetalRenderer : IDisposable {
         Graphs = new GraphCache(device);
         Scalers = new ScalerCache(device);
         Context = new HeldResource<CIContext>(() => CoreImageRendering.Context(queue));
-        Oidn = new OidnDevice(queue);
         Support = GpuSupport.Of(device, denoising: false);
         _denoiser = new HeldResource<IDenoiser>(static () => Fault.Of(MetalReason.NoDenoiser, nameof(Denoise)));
-        _shared = new DeviceResources(Seq<IDisposable>(Oidn, Scalers, Graphs, MpsKernels, Pipelines, Textures, Context, Queue));
+        _shared = new DeviceResources(Seq<IDisposable>(Scalers, Graphs, MpsKernels, Pipelines, Textures, Context, Queue));
     }
 
     private MetalRenderer(MetalRenderer first, Func<MetalRenderer, Fin<IDenoiser>> denoiser) {
         (Device, Queue, Paced, Pipelines, Textures) = (first.Device, first.Queue, first.Paced, first.Pipelines, first.Textures);
-        (MpsKernels, Graphs, Scalers, Context, Oidn) = (first.MpsKernels, first.Graphs, first.Scalers, first.Context, first.Oidn);
+        (MpsKernels, Graphs, Scalers, Context) = (first.MpsKernels, first.Graphs, first.Scalers, first.Context);
         Support = first.Support with { Denoising = true };
         _denoiser = new HeldResource<IDenoiser>(() => denoiser(this));
         (_shared, _disposed) = (first._shared, first._disposed);
@@ -254,9 +251,10 @@ public sealed class MetalRenderer : IDisposable {
 
     // --- [READ_BACKS]
 
-    public static IO<PixelFrame> Rendered(Picture pass, FramePixels frame)
-        => Default.Bind(renderer => renderer.ReadBack(pass, frame))
-            .Bind(read => IO.lift(Fault.Unless(read.Extent == frame.Extent, MetalReason.Mismatch, (read.Extent, frame.Extent)).Map(_ => read)));
+    public static IO<PixelFrame> Rendered(Picture pass, FramePixels frame) => Default.Bind(renderer => renderer.Render(pass, frame));
+
+    public IO<PixelFrame> Render(Picture pass, FramePixels frame)
+        => ReadBack(pass, frame).Bind(read => IO.lift(Fault.Unless(read.Extent == frame.Extent, MetalReason.Mismatch, (read.Extent, frame.Extent)).Map(_ => read)));
 
     public static IO<MeasuredValue> Measure(Picture pass, Measurement measurement)
         => Default.Bind(renderer => renderer.Measured(new Picture.Measured(pass, measurement)));
