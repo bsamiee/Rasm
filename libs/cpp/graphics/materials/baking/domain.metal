@@ -83,8 +83,7 @@
             const material_set_unit row = rows[edge.unit];
             const Drawn_unit unit = Drawn_unit::of(row, *stock, own, edge.copy);
             const auto middle = [&] { return placed(Surface_location{plane.lifted(float2(row.middle) * float2(1.0F, -1.0F)), float3(0.0F), float3(0.0F)}, region).point; };
-            const Surface_unit own_unit =
-                with<&Surface_unit::period, &Surface_unit::center>(unit.laid, period.length, meshed ? metal::packed_float3(middle()) : unit.laid.center);
+            const Surface_unit own_unit = with<&Surface_unit::period, &Surface_unit::center>(unit.laid, period.length, meshed ? metal::packed_float3(middle()) : unit.laid.center);
             return risen
                 .with<&Surface_state::stock, &Surface_state::element, &Surface_state::lot, &Surface_state::unit>(
                     pictured ? placed(unit.stock, region) : unit.stock, uint(row.element), uint(row.lot), own_unit)

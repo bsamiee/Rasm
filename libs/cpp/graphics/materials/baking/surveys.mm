@@ -392,7 +392,12 @@ auto Surveys::measure(imaging_relief asked, const Window& over, const Window& ne
     const auto& domain = recorder.domain;
     const auto [origin, grid] = domain.interior(over, need);
     asked.domain = domain.over(over);
-    asked.part = {.x = static_cast<std::uint32_t>(origin.width), .y = static_cast<std::uint32_t>(origin.height), .width = static_cast<std::uint32_t>(grid.width), .height = static_cast<std::uint32_t>(grid.height)};
+    asked.part = {
+        .x = static_cast<std::uint32_t>(origin.width),
+        .y = static_cast<std::uint32_t>(origin.height),
+        .width = static_cast<std::uint32_t>(grid.width),
+        .height = static_cast<std::uint32_t>(grid.height)
+    };
     const auto map = recorder.run<imaging_relief_plan>(asked, MTLSizeMake(levels.width, levels.height, 1U), {{imaging_relief_role_levels, levels}}, {{role, nil}}).texture(role);
     const simd_float2 joined{role == imaging_relief_role_sky ? 1.0F : 0.0F, asked.curvature.radius};
     std::ranges::for_each(filled(environment.supplies.empty() ? nil : map), [&](id<MTLTexture> relief) {
@@ -401,9 +406,11 @@ auto Surveys::measure(imaging_relief asked, const Window& over, const Window& ne
             .grid = grid,
             .origin = origin,
             .textures = {relief},
-            .arguments = {{.slot = 0U, .value = bytes(joined)},
+            .arguments = {
+                {.slot = 0U, .value = bytes(joined)},
                 {.slot = 1U, .value = bytes(asked.domain)},
-                {.slot = 2U, .value = bytes(std::array{domain.origin_of(over), metal_grid_origin{.x = domain.bounds.width, .y = domain.bounds.height}})}},
+                {.slot = 2U, .value = bytes(std::array{domain.origin_of(over), metal_grid_origin{.x = domain.bounds.width, .y = domain.bounds.height}})}
+            },
         }));
     });
     return map;
