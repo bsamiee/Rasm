@@ -87,7 +87,7 @@ struct Stage_controls {
         });
     }
 
-    MEANING("Writes what its fields say here into a copy of the record, the controls of one of them moved on by a step of it") [[gnu::noinline]] auto apply(
+    MEANING("Writes what its fields say here into a copy of the record, the controls of one of them moved on by a step of it") auto apply(
         thread Stage& own, const uint moved, const float step) const -> void {
         thread uchar* const bytes = reinterpret_cast<thread uchar*>(&own);
         each(controls(), [&](const uint index) {
