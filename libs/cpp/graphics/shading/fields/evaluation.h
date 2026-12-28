@@ -11,8 +11,6 @@
 #include "pressing.h"
 #include "scatter.h"
 #include "values.h"
-#ifdef __METAL_VERSION__
-#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
