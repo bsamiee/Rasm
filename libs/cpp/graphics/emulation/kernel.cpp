@@ -1,7 +1,6 @@
 #include "kernel.hxx"
 
 #ifdef _WIN32
-#define NOMINMAX 1
 #include <windows.h>
 #else
 #include <dlfcn.h>
