@@ -160,14 +160,25 @@ internal sealed class RowConverter : JsonConverterFactory {
 
 internal static class EffectChainJson {
     private static readonly ConditionalWeakTable<Effect, StrongBox<UInt128>> s_digests = [];
+    private static readonly ConditionalWeakTable<Effect, StrongBox<UInt128>> s_names = [];
 
-    internal static UInt128 Digest(Effect effect)
-        => s_digests.GetOrAdd(effect, static held => {
-            JsonSerializerOptions options = EffectCatalog.Standard.Info.Options;
-            JsonElement entry = JsonSerializer.SerializeToElement(EffectEntry.Of(held, options), options);
-            return new StrongBox<UInt128>(XxHash128.HashToUInt128(JsonSerializer.SerializeToUtf8Bytes(entry.EnumerateObject()
-                .Where(static property => !property.NameEquals(nameof(EffectEntry.Id))).ToDictionary(static property => property.Name, static property => property.Value, StringComparer.Ordinal))));
-        }).Value;
+    internal static UInt128 Digest(Effect effect) => s_digests.GetOrAdd(effect, Hashed).Value;
+
+    internal static UInt128 Named(Effect effect)
+        => s_names.GetOrAdd(effect, static held => Hashed(held with {
+            Mix = 1f,
+            Exposure = 0f,
+            Blend = BlendingMode.Normal,
+            Logarithmic = false,
+            Where = Coverage.Whole,
+        })).Value;
+
+    private static StrongBox<UInt128> Hashed(Effect effect) {
+        JsonSerializerOptions options = EffectCatalog.Standard.Info.Options;
+        JsonElement entry = JsonSerializer.SerializeToElement(EffectEntry.Of(effect, options), options);
+        return new(XxHash128.HashToUInt128(JsonSerializer.SerializeToUtf8Bytes(entry.EnumerateObject()
+            .Where(static property => !property.NameEquals(nameof(EffectEntry.Id))).ToDictionary(static property => property.Name, static property => property.Value, StringComparer.Ordinal))));
+    }
 
     internal static JsonTypeInfo<EffectChain> TypeInfo(EffectCatalog catalog)
         => (JsonTypeInfo<EffectChain>)new JsonSerializerOptions(JsonSerializerDefaults.Strict) {

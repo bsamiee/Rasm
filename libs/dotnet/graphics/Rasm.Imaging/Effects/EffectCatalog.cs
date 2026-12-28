@@ -25,11 +25,13 @@ namespace Rasm.Imaging.Effects;
 
 public sealed class EffectCatalog {
     private readonly FrozenDictionary<string, EffectKind> _byKey;
+    private readonly FrozenDictionary<Type, EffectKind> _firstByType;
     private readonly Lazy<JsonTypeInfo<EffectChain>> _info;
 
     private EffectCatalog(Seq<EffectKind> kinds, EffectChain initial) {
         (Kinds, Initial) = (kinds, initial);
         _byKey = kinds.ToFrozenDictionary(static kind => kind.Key, StringComparer.Ordinal);
+        _firstByType = kinds.AsEnumerable().DistinctBy(static kind => kind.StateType).ToFrozenDictionary(static kind => kind.StateType);
         _info = new(() => EffectChainJson.TypeInfo(this));
     }
 
@@ -339,6 +341,9 @@ public sealed class EffectCatalog {
             .Bind(static placed => EffectChain.Validated(placed));
 
     public Option<EffectKind> Find(string key) => _byKey.TryGetValue(key, out EffectKind? kind) ? Some(kind) : None;
+
+    internal Option<EffectKind<T>> Find<T>() where T : class, IEffect<T>
+        => _firstByType.TryGetValue(typeof(T), out EffectKind? kind) && kind is EffectKind<T> typed ? Some(typed) : None;
 
     private static Property<Effect> Dusted<T>(Expression<Func<CoverageSource.Dust, T>> setting) where T : notnull
         => Effect.Setting(Property.Of(setting).Under<Healing>(
