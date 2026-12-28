@@ -348,12 +348,12 @@ typedef struct SUBJECT(motion) effect_transition_shatter {
 
 // --- [TRANSITION]
 
-typedef struct __attribute__((swift_attr("BitwiseCopyable"))) effect_transition {
+typedef struct effect_transition {
     effect_transition_scene scene;
     effect_transition_geometry geometry MEANING("How the sheet that bears the first picture moves");
     uint32_t reserved[3];
 
-    union {
+    union __attribute__((swift_attr("BitwiseCopyable"))) {
         effect_transition_prisms prisms;
         effect_transition_panels panels;
         effect_transition_page page;

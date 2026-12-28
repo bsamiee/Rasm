@@ -192,7 +192,7 @@ typedef struct SUBJECT(color) effect_cloud_paint {
 
 // --- [DECKS]
 
-typedef struct __attribute__((swift_attr("BitwiseCopyable"))) SUBJECT(form) effect_cloud_deck {
+typedef struct SUBJECT(form) effect_cloud_deck {
     effect_cloud_body body MEANING("Which of the bodies below the deck holds");
     uint32_t seed SEED("Draw of its clouds");
     float base_height PARAMETER(
@@ -212,7 +212,7 @@ typedef struct __attribute__((swift_attr("BitwiseCopyable"))) SUBJECT(form) effe
         return value;
     }
 #else
-    union {
+    union __attribute__((swift_attr("BitwiseCopyable"))) {
         effect_cloud_updrafts updrafts;
         effect_cloud_sheet sheet;
         effect_cloud_streaks streaks;
