@@ -11,8 +11,6 @@
 #include "heights.h"
 #include "padding.h"
 
-namespace {
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Border_height {
@@ -31,6 +29,8 @@ struct Chart_height {
 
 static_assert(sizeof(Border_height) == imaging_relief_border_words * sizeof(uint));
 static_assert(sizeof(Chart_height) == imaging_relief_chart_words * sizeof(uint));
+
+namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
