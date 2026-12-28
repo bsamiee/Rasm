@@ -30,28 +30,28 @@ public closed record TitleSource {
     public sealed record SheetFact(Func<Sheet, string> Read) : TitleSource;
 
     public static HashMap<TitleField, TitleSource> Iso7200 { get; } = HashMap<TitleField, TitleSource>(
-        (TitleField.Iso7200.LegalOwner, new DocumentText("legal-owner")),
-        (TitleField.Iso7200.IdentificationNumber, new PageName()),
-        (TitleField.Iso7200.RevisionIndex, new LayoutText("revision-index")),
-        (TitleField.Iso7200.DateOfIssue, new LayoutText("date-of-issue")),
-        (TitleField.Iso7200.SegmentNumber, new LayoutText("segment-number")),
-        (TitleField.Iso7200.SegmentCount, new LayoutText("segment-count")),
-        (TitleField.Iso7200.LanguageCode, new DocumentText("language-code")),
-        (TitleField.Iso7200.Title, new LayoutText("title")),
-        (TitleField.Iso7200.SupplementaryTitle, new LayoutText("supplementary-title")),
-        (TitleField.Iso7200.ResponsibleDepartment, new DocumentText("responsible-department")),
-        (TitleField.Iso7200.TechnicalReference, new DocumentText("technical-reference")),
-        (TitleField.Iso7200.ApprovalPerson, new LayoutText("approval-person")),
-        (TitleField.Iso7200.Creator, new LayoutText("creator")),
-        (TitleField.Iso7200.DocumentType, new DocumentText("document-type")),
-        (TitleField.Iso7200.Classification, new DocumentText("classification")),
-        (TitleField.Iso7200.DocumentStatus, new DocumentText("document-status")),
-        (TitleField.Iso7200.PageNumber, new LayoutText("page-number")),
-        (TitleField.Iso7200.PageCount, new LayoutText("page-count")),
-        (TitleField.Iso7200.PaperSize, new SheetFact(static sheet => sheet.Size.Name)),
-        (TitleField.Custom.ProjectName, new DocumentText("project-name")),
-        (TitleField.Custom.Client, new DocumentText("client")),
-        (TitleField.Custom.Checker, new LayoutText("checker")));
+        (TitleField.LegalOwner, new DocumentText("legal-owner")),
+        (TitleField.IdentificationNumber, new PageName()),
+        (TitleField.RevisionIndex, new LayoutText("revision-index")),
+        (TitleField.DateOfIssue, new LayoutText("date-of-issue")),
+        (TitleField.SegmentNumber, new LayoutText("segment-number")),
+        (TitleField.SegmentCount, new LayoutText("segment-count")),
+        (TitleField.LanguageCode, new DocumentText("language-code")),
+        (TitleField.Title, new LayoutText("title")),
+        (TitleField.SupplementaryTitle, new LayoutText("supplementary-title")),
+        (TitleField.ResponsibleDepartment, new DocumentText("responsible-department")),
+        (TitleField.TechnicalReference, new DocumentText("technical-reference")),
+        (TitleField.ApprovalPerson, new LayoutText("approval-person")),
+        (TitleField.Creator, new LayoutText("creator")),
+        (TitleField.DocumentType, new DocumentText("document-type")),
+        (TitleField.Classification, new DocumentText("classification")),
+        (TitleField.DocumentStatus, new DocumentText("document-status")),
+        (TitleField.PageNumber, new LayoutText("page-number")),
+        (TitleField.PageCount, new LayoutText("page-count")),
+        (TitleField.PaperSize, new SheetFact(static sheet => sheet.Size.Name)),
+        (TitleField.ProjectName, new DocumentText("project-name")),
+        (TitleField.Client, new DocumentText("client")),
+        (TitleField.Checker, new LayoutText("checker")));
 
     public Option<string> Key
         => this switch {
@@ -82,7 +82,7 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
         => IO.lift(() => toSeq(Numbered(Viewports.Pages(doc.Views.GetPageViews())).OrderBy(static sheet => sheet.Number)).Strict()).OnMainThread;
 
     public IO<Unit> Write(RhinoDoc doc, Option<Seq<RhinoPageView>> order = default)
-        => (from fields in IO.lift(Calls.Each(Seq(TitleField.Iso7200.SegmentNumber, TitleField.Iso7200.SegmentCount),
+        => (from fields in IO.lift(Calls.Each(Seq(TitleField.SegmentNumber, TitleField.SegmentCount),
                 (field, index) => Fault.Unless(Sources.Find(field).ForAll(static source => source is not TitleSource.DocumentText),
                     RhinoReason.Mismatched, field, index)))
             from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()))
@@ -106,8 +106,8 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
 
     private IO<Unit> Placed(RhinoDoc doc, RhinoPageView page, Option<(int Ordinal, int Count)> position)
         => Stored(doc, page, Seq(
-                (Field: TitleField.Iso7200.SegmentNumber, Text: position.Map(static at => at.Ordinal.ToString(CultureInfo.InvariantCulture))),
-                (Field: TitleField.Iso7200.SegmentCount, Text: position.Map(static at => at.Count.ToString(CultureInfo.InvariantCulture))))
+                (Field: TitleField.SegmentNumber, Text: position.Map(static at => at.Ordinal.ToString(CultureInfo.InvariantCulture))),
+                (Field: TitleField.SegmentCount, Text: position.Map(static at => at.Count.ToString(CultureInfo.InvariantCulture))))
             .Choose(entry => Sources.Find(entry.Field).Map(source => (source, entry.Text))));
 
     private Seq<(RhinoPageView Page, StandardName Number)> Numbered(Seq<RhinoPageView> pages)
@@ -119,7 +119,7 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
         => (from local in IO.lift(() => Fault.Unless(Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber), RhinoReason.Mismatched, page.RuntimeSerialNumber))
             from block in IO.lift(TitleBlock.Validated(toSeq(Sources.Filter(static source => source.Key.IsSome).Keys), convention.Revisions, entries))
             from written in Stored(doc, page, toSeq(entries.Keys).Choose(field =>
-                Sources.Find(field).Map(source => (source, block.Values.Find(field).Map(static value => VisualOrder.Of(value.Text, CultureInfo.InvariantCulture))))))
+                Sources.Find(field).Map(source => (source, block.Values.Find(field).Map(static value => VisualOrder.Of(value, CultureInfo.InvariantCulture))))))
             select unit).OnMainThread;
 
     public IO<Seq<(TextFields.InstanceAttributeField Attribute, Option<TitleField> Field)>> Fields(InstanceDefinition block)

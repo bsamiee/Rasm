@@ -70,21 +70,19 @@ public sealed class LetteringTests {
         StyleMetrics asme = new(SheetSize.Standard.AnsiB, DrawingScale.Full);
         StyleMetrics ncs = new(SheetSize.Standard.ArchD, DrawingScale.Full);
 
-        DimensionPlacement inside = iso.PlaceDimension(UnitsNet.Length.FromMillimeters(50), (UnitsNet.Length.FromMillimeters(8), iso.Height), Angle.FromDegrees(135));
-        DimensionPlacement arrowsOut = iso.PlaceDimension(UnitsNet.Length.FromMillimeters(9), (UnitsNet.Length.FromMillimeters(6), iso.Height), Angle.Zero);
-        DimensionPlacement textOut = iso.PlaceDimension(UnitsNet.Length.FromMillimeters(7), (UnitsNet.Length.FromMillimeters(10), iso.Height), Angle.Zero);
-        DimensionPlacement bothOut = iso.PlaceDimension(UnitsNet.Length.FromMillimeters(2), (UnitsNet.Length.FromMillimeters(10), iso.Height), Angle.Zero);
-        DimensionPlacement unidirectional = asme.PlaceDimension(UnitsNet.Length.FromInches(4), (UnitsNet.Length.FromInches(0.5m), asme.Height), Angle.FromDegrees(45));
-        DimensionPlacement obliqueInside = ncs.PlaceDimension(UnitsNet.Length.FromInches(4), (UnitsNet.Length.FromInches(0.5m), ncs.Height), Angle.Zero);
+        UnitsNet.Length above = iso.Height / 2 + iso.Dimensions.TextGap;
+        UnitsNet.Length tail = iso.Dimensions.ArrowLength + iso.Dimensions.ExtensionOverrun;
 
-        Assert.Equal((false, false, Angle.FromDegrees(-45), UnitsNet.Length.Zero), (inside.ArrowsOutside, inside.TextOutside, inside.TextAngle, inside.TailExtension));
-        Assert.Equal(iso.Height / 2 + iso.Dimensions.TextGap, inside.TextOffset);
-        Assert.Equal((true, false), (arrowsOut.ArrowsOutside, arrowsOut.TextOutside));
-        Assert.Equal(iso.Dimensions.ArrowLength + iso.Dimensions.ExtensionOverrun, arrowsOut.TailExtension);
-        Assert.Equal((false, true), (textOut.ArrowsOutside, textOut.TextOutside));
-        Assert.Equal((true, true), (bothOut.ArrowsOutside, bothOut.TextOutside));
-        Assert.Equal((Angle.Zero, UnitsNet.Length.Zero), (unidirectional.TextAngle, unidirectional.TextOffset));
-        Assert.Equal(ncs.Dimensions.ExtensionOverrun, obliqueInside.TailExtension);
+        Assert.Equal((false, false, Angle.FromDegrees(-45), above, UnitsNet.Length.Zero),
+            iso.PlaceDimension(UnitsNet.Length.FromMillimeters(50), (UnitsNet.Length.FromMillimeters(8), iso.Height), Angle.FromDegrees(135)));
+        Assert.Equal((true, false, Angle.Zero, above, tail), iso.PlaceDimension(UnitsNet.Length.FromMillimeters(9), (UnitsNet.Length.FromMillimeters(6), iso.Height), Angle.Zero));
+        Assert.Equal((false, true, Angle.Zero, above, UnitsNet.Length.Zero),
+            iso.PlaceDimension(UnitsNet.Length.FromMillimeters(7), (UnitsNet.Length.FromMillimeters(10), iso.Height), Angle.Zero));
+        Assert.Equal((true, true, Angle.Zero, above, tail), iso.PlaceDimension(UnitsNet.Length.FromMillimeters(2), (UnitsNet.Length.FromMillimeters(10), iso.Height), Angle.Zero));
+        Assert.Equal((false, false, Angle.Zero, UnitsNet.Length.Zero, UnitsNet.Length.Zero),
+            asme.PlaceDimension(UnitsNet.Length.FromInches(4), (UnitsNet.Length.FromInches(0.5m), asme.Height), Angle.FromDegrees(45)));
+        Assert.Equal((false, false, Angle.Zero, ncs.Height / 2 + ncs.Dimensions.TextGap, ncs.Dimensions.ExtensionOverrun),
+            ncs.PlaceDimension(UnitsNet.Length.FromInches(4), (UnitsNet.Length.FromInches(0.5m), ncs.Height), Angle.Zero));
         Assert.Equal(UnitsNet.Length.FromMillimeters(10) + iso.Dimensions.BaselineSpacing * 2, iso.Dimensions.TierOffset(UnitsNet.Length.FromMillimeters(10), 2));
         Assert.Equal(UnitsNet.Length.FromMillimeters(-10) - iso.Dimensions.BaselineSpacing * 2, iso.Dimensions.TierOffset(UnitsNet.Length.FromMillimeters(-10), 2));
     }

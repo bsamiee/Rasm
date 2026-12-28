@@ -59,7 +59,7 @@ public sealed class LinesTests {
             toSeq(hidden.Pattern).Map(static seg => seg * 50),
             toSeq(hidden.PatternAt(DrawingScale.FromTerms(1, 50).ThrowIfFail())));
         Assert.Equal(LineType.LongDashedDotted, center.Type);
-        Assert.Equal(LineGroup.Group050.Stroke(LineRole.Hatching).Width.MinimumGap, LineGroup.Group050.HatchingFor(UnitsNet.Length.FromMillimeters(1)).Pitch);
+        Assert.Equal(LineGroup.Group050.Stroke(LineRole.Hatching).Width.MinimumGap, LineGroup.Group050.Hatching(UnitsNet.Length.FromMillimeters(1)).Pitch);
     }
 
     [Fact]

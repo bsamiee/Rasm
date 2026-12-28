@@ -52,7 +52,7 @@ public sealed class NamingTests {
 
     [Fact]
     public void ASecondSequenceWouldLeaveSheetRenumberingAmbiguous() {
-        NameField floor = new("floor", "0123456789", MinWidth: 1, MaxWidth: 2, Role: FieldRole.Sequence);
+        NameField floor = new("floor", "0123456789", MinWidth: 1, MaxWidth: 2) { FirstNumber = 0 };
 
         Assert.Equal(Some("floor, sheet"), Expect.FailedReason(NamingStandard.Validated("Tower", new NameLayout.Delimited('-'), [floor, floor with { Key = "sheet" }]),
             DraftingReason.Repeated).SubjectAs<string>());

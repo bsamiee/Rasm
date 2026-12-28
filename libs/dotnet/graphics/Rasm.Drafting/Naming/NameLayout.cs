@@ -4,7 +4,6 @@ namespace Rasm.Drafting.Naming;
 
 public closed record NameLayout {
     public sealed record Delimited(char Separator) : NameLayout {
-        internal override (int Kind, char Symbol, Option<char> Suffix) Order => (0, Separator, None);
         internal override bool CanReplace(ReadOnlySpan<char> value, bool unambiguousPrefix) => unambiguousPrefix && !value.Contains(Separator);
 
         internal override string Compose(Seq<NameField> fields, HashMap<string, string> entries) => string.Join(Separator, fields.Map(field => entries.Find(field.Key)).Somes());
@@ -47,7 +46,6 @@ public closed record NameLayout {
     }
 
     public sealed record Positional(char Pad, Option<char> SuffixSeparator = default) : NameLayout {
-        internal override (int Kind, char Symbol, Option<char> Suffix) Order => (1, Pad, SuffixSeparator);
         internal override bool CanReplace(ReadOnlySpan<char> value, bool unambiguousPrefix) => value is [.., var last] && last != Pad;
 
         internal override string Compose(Seq<NameField> fields, HashMap<string, string> entries) {
@@ -106,7 +104,6 @@ public closed record NameLayout {
     }
 
     internal abstract Seq<NameRefusal> Refusals(Seq<NameField> fields, string text);
-    internal abstract (int Kind, char Symbol, Option<char> Suffix) Order { get; }
     internal abstract bool CanReplace(ReadOnlySpan<char> value, bool unambiguousPrefix);
     internal abstract string Compose(Seq<NameField> fields, HashMap<string, string> entries);
     internal abstract Option<Seq<(System.Range Slot, Option<int> Rank)>> Parse(NamingStandard standard, string text);

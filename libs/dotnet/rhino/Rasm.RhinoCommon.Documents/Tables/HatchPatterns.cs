@@ -74,7 +74,7 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
 
     public static string Name(SectionMaterial material, DrawingScale scale) => $"{material.Name} {scale}";
 
-    public static RowSpec<HatchPattern> Standard(LineGroup lines) => Filled(Name(lines), lines.Hatching.Families, HatchPatternFillType.Lines);
+    public static RowSpec<HatchPattern> Standard(LineGroup lines) => Filled(Name(lines), lines.Hatching().Families, HatchPatternFillType.Lines);
 
     public static Option<RowSpec<HatchPattern>> Standard(SectionMaterial material, DrawingScale scale, LineWidth pen)
         => material.At(scale, pen).Bind(fill => fill switch {

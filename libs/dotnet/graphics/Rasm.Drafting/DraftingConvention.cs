@@ -21,7 +21,7 @@ public sealed record DraftingConvention {
     public required RevisionScheme Revisions { get; init; }
     public Option<NamingStandard> SheetNames { get; init; }
     public Option<NamingStandard> LayerNames { get; init; }
-    public Seq<TitleField> TitleFields { get; init; } = TitleField.Iso7200.All;
+    public Seq<TitleField> TitleFields { get; init; } = TitleField.Iso7200;
     public Option<SizeTable<TitleBlockForm>> TitleBlocks { get; init; }
     public Seq<SectionMaterial> Materials { get; init; }
     public Seq<PlantSymbol> Plants { get; init; }

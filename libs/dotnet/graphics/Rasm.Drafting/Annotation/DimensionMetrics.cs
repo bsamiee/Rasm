@@ -88,5 +88,3 @@ public sealed record DimensionMetrics {
     public UnitsNet.Length TierOffset(UnitsNet.Length firstOffset, int tier)
         => firstOffset < UnitsNet.Length.Zero ? firstOffset - BaselineSpacing * tier : firstOffset + BaselineSpacing * tier;
 }
-
-public sealed record DimensionPlacement(bool ArrowsOutside, bool TextOutside, Angle TextAngle, UnitsNet.Length TextOffset, UnitsNet.Length TailExtension);

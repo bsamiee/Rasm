@@ -63,7 +63,7 @@ public sealed record StyleMetrics {
 
     // --- [PLACEMENT]
 
-    public DimensionPlacement PlaceDimension(
+    public (bool ArrowsOutside, bool TextOutside, Angle TextAngle, UnitsNet.Length TextOffset, UnitsNet.Length TailExtension) PlaceDimension(
         UnitsNet.Length modelSpan, (UnitsNet.Length Width, UnitsNet.Length Height) paperText, Angle lineAngle, Option<TextOrientation> orientation = default) {
         UnitsNet.Length span = QuantityValue.IsFinite(modelSpan.Value)
             ? Scale.ToPaper(UnitsNet.Length.From(QuantityValue.Abs(modelSpan.Value), modelSpan.Unit))
@@ -87,7 +87,7 @@ public sealed record StyleMetrics {
             (false, false, true) => (false, true),
             (false, false, false) => (true, true),
         };
-        return new(arrowsOutside, textOutside, textAngle, offset, arrowsOutside
+        return (arrowsOutside, textOutside, textAngle, offset, arrowsOutside
             ? Dimensions.ArrowLength + Dimensions.ExtensionOverrun
             : Dimensions.Start.HasLineExtension || Dimensions.End.HasLineExtension ? Dimensions.ExtensionOverrun : UnitsNet.Length.Zero);
     }

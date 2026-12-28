@@ -21,7 +21,7 @@ public sealed partial class DraftingReason : IFaultReason {
     public static readonly DraftingReason Undeclared = new("is not declared");
     public static readonly DraftingReason Width = new("has the wrong number of characters");
     public static readonly DraftingReason Characters = new("holds a character its field refuses");
-    public static readonly DraftingReason Unlisted = new("names no discipline");
+    public static readonly DraftingReason Unlisted = new("opens with none of the codes listed");
     public static readonly DraftingReason Surplus = new("follows the last field");
     public static readonly DraftingReason Ambiguous = new("cannot be read back from the name");
     public static readonly DraftingReason Taken = new("already numbers a sheet");

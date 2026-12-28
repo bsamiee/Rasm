@@ -9,9 +9,8 @@ public sealed record NamingStandard {
     private NamingStandard(string name, NameLayout layout, Seq<NameField> fields) {
         (Name, Layout, Fields) = (name, layout, fields.Strict());
         _allowed = [.. Fields.Select(static field => SearchValues.Create(field.Characters))];
-        SequenceAt = Fields.TakeWhile(static field => field.Role is not FieldRole.Sequence).Count();
+        SequenceAt = Fields.TakeWhile(static field => field.FirstNumber.IsNone).Count();
         UnambiguousSequencePrefix = Fields.Take(SequenceAt).ForAll(static field => field.Required);
-        DesignatorAt = Fields.Choose(static (index, field) => field.Role is FieldRole.Designator ? Some(index) : None).Head;
         _fieldIndices = Fields.Index().ToFrozenDictionary(static row => row.Item.Key, static row => row.Index, StringComparer.Ordinal);
         _hashCode = HashCode.Combine(name, layout, Fields);
     }
@@ -23,7 +22,6 @@ public sealed record NamingStandard {
     private readonly ImmutableArray<SearchValues<char>> _allowed;
     internal int SequenceAt { get; }
     internal bool UnambiguousSequencePrefix { get; }
-    internal Option<int> DesignatorAt { get; }
     private readonly FrozenDictionary<string, int> _fieldIndices;
     private readonly int _hashCode;
 
@@ -44,7 +42,7 @@ public sealed record NamingStandard {
 
     [MethodShape]
     public static Fin<NamingStandard> Validated(string name, NameLayout layout, Seq<NameField> fields) {
-        Seq<string> sequences = fields.Filter(static field => field.Role is FieldRole.Sequence).Map(static field => field.Key).Strict();
+        Seq<string> sequences = fields.Filter(static field => field.FirstNumber.IsSome).Map(static field => field.Key).Strict();
         Seq<string> repeated = (toSeq(fields.CountBy(static field => field.Key, StringComparer.Ordinal).Where(static held => held.Value > 1).Select(static held => held.Key))
             + (sequences.Count > 1 ? sequences : [])).Distinct().Strict();
         return (Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, nameof(Name)),
@@ -53,7 +51,7 @@ public sealed record NamingStandard {
                 fields.Map((field, index) => Fault.Unless(
                     field.MinWidth >= 1 && field.MaxWidth.ForAll(max => max >= field.MinWidth)
                     && !string.IsNullOrEmpty(field.Characters)
-                    && (field.Role, field.FirstNumber) is (FieldRole.Sequence, >= 0) or (FieldRole.Code or FieldRole.Designator, 0)
+                    && field.FirstNumber.ForAll(first => first >= 0 && field.Codes.IsEmpty) && field.Codes.ForAll(static row => row.Code.Length > 0)
                     && !string.IsNullOrWhiteSpace(field.Key)
                     && (layout is NameLayout.Delimited || field.MaxWidth.IsSome || index == fields.Count - 1),
                     DraftingReason.Range, field.Key, index)).Traverse(static held => held).As())
@@ -61,30 +59,44 @@ public sealed record NamingStandard {
     }
 
     internal int CompareTo(NamingStandard other)
-        => ReferenceEquals(this, other) ? 0
-        : string.CompareOrdinal(Name, other.Name) is var name and not 0 ? name
-        : (Layout.Order, Fields.Count).CompareTo((other.Layout.Order, other.Fields.Count)) is var shape and not 0 ? shape
-        : Fields.Zip(other.Fields, static (left, right) => left.CompareTo(right)).FirstOrDefault(static order => order is not 0);
+        => ReferenceEquals(this, other) ? 0 : string.CompareOrdinal((Name, Layout, Fields).ToString(), (other.Name, other.Layout, other.Fields).ToString());
 
     private const string Upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     private const string Letter = Upper + "abcdefghijklmnopqrstuvwxyz";
     private const string Digit = "0123456789";
     private const string UpperDigit = Upper + Digit;
     private const string LetterDigit = Letter + Digit;
-    private static readonly NameField s_discipline = new("discipline", Upper, MaxWidth: 2, Role: FieldRole.Designator);
+
+    // --- [CODES]
+
+    public static Seq<(string Code, string Meaning)> Disciplines { get; } = [
+        ("G", "General"), ("H", "Hazardous Materials"), ("V", "Survey/Mapping"), ("B", "Geotechnical"), ("C", "Civil"), ("L", "Landscape"), ("S", "Structural"),
+        ("A", "Architectural"), ("I", "Interiors"), ("Q", "Equipment"), ("F", "Fire Protection"), ("P", "Plumbing"), ("D", "Process"), ("M", "Mechanical"),
+        ("E", "Electrical"), ("W", "Distributed Energy"), ("T", "Telecommunications"), ("R", "Resource"), ("X", "Other Disciplines"),
+        ("Z", "Contractor/Shop Drawings"), ("O", "Operations"),
+    ];
+
+    public static Seq<(string Code, string Meaning)> SheetTypes { get; } = [
+        ("0", "General"), ("1", "Plans"), ("2", "Elevations"), ("3", "Sections"), ("4", "Large-Scale Views"), ("5", "Details"),
+        ("6", "Schedules and Diagrams"), ("7", "User Defined"), ("8", "User Defined"), ("9", "3D Representations"),
+    ];
+
+    private static readonly NameField s_discipline = new("discipline", Upper, MaxWidth: 2) {
+        Codes = Disciplines, Source = Publication.Ncs.At("UDS 1.3, Level 1 Discipline Designators"),
+    };
 
     // --- [SHEETS]
 
     public static readonly NamingStandard Uds = new("UDS", new NameLayout.Positional('-', '-'), [
         s_discipline,
-        new("sheet-type", Digit, MaxWidth: 1),
-        new("sequence", Digit, MinWidth: 2, MaxWidth: 2, Role: FieldRole.Sequence) { FirstNumber = 1 },
+        new("sheet-type", Digit, MaxWidth: 1) { Codes = SheetTypes, Source = Publication.Ncs.At("UDS 1.3, Sheet Type Designators") },
+        new("sequence", Digit, MinWidth: 2, MaxWidth: 2) { FirstNumber = 1 },
         new("suffix", UpperDigit, MaxWidth: 3, Required: false),
     ]) { Source = Publication.Ncs.At("UDS 1.3, Standard Sheet Identification") };
 
     public static readonly NamingStandard Iso19650 = new("ISO 19650", new NameLayout.Delimited('-'), [
         .. Seq("project", "originator", "functional", "spatial", "form", "discipline").Map(static key => new NameField(key, UpperDigit)),
-        new("number", Digit, MaxWidth: 9, Role: FieldRole.Sequence),
+        new("number", Digit, MaxWidth: 9) { FirstNumber = 0 },
     ]) { Source = Publication.BsEnIso19650Part2.At("UK National Annex") };
 
     // --- [LAYERS]

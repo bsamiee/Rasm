@@ -105,9 +105,7 @@ public sealed record LineGroup {
 
     // --- [HATCHING]
 
-    public HatchFill.Lined Hatching => HatchingFor(UnitsNet.Length.Zero);
-
-    public HatchFill.Lined HatchingFor(UnitsNet.Length span, Option<Angle> angle = default) {
+    public HatchFill.Lined Hatching(UnitsNet.Length span = default, Option<Angle> angle = default) {
         LineWidth pen = Stroke(LineRole.Hatching).Width;
         UnitsNet.Length spacing = pen.Width * 10;
         return HatchFill.Lined.Ruled(

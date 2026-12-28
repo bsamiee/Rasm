@@ -11,12 +11,10 @@ namespace Rasm.Drafting.Sheets;
 
 public closed record RevisionScheme {
     public sealed record Lettered : RevisionScheme {
-        private Lettered(string symbols, int maxLetters) => (Symbols, MaxLetters) = (symbols, maxLetters);
+        internal Lettered(string symbols, int maxLetters) => (Symbols, MaxLetters) = (symbols, maxLetters);
 
         public string Symbols { get; }
         public int MaxLetters { get; }
-
-        internal static Lettered Published(string symbols, int maxLetters, Clause source) => new(symbols, maxLetters) { Source = source };
 
         [MethodShape]
         public static Fin<Lettered> Validated(string symbols, int maxLetters)
@@ -27,16 +25,13 @@ public closed record RevisionScheme {
     }
 
     public sealed record Numbered : RevisionScheme {
-        private Numbered(Seq<string> stages, int minDigits, int maxDigits, int draftDigits)
+        internal Numbered(Seq<string> stages, int minDigits, int maxDigits, int draftDigits)
             => (Stages, MinDigits, MaxDigits, DraftDigits) = (stages, minDigits, maxDigits, draftDigits);
 
         public Seq<string> Stages { get; }
         public int MinDigits { get; }
         public int MaxDigits { get; }
         public int DraftDigits { get; }
-
-        internal static Numbered Published(Seq<string> stages, int minDigits, int maxDigits, int draftDigits, Clause source)
-            => new(stages, minDigits, maxDigits, draftDigits) { Source = source };
 
         [MethodShape]
         public static Fin<Numbered> Validated(Seq<string> stages, int minDigits, int maxDigits, int draftDigits)
@@ -51,10 +46,10 @@ public closed record RevisionScheme {
 
     // --- [PUBLISHED]
 
-    public static readonly Lettered Iso7200 = Lettered.Published("ABCDEFGHJKLMNPQRSTUVWXYZ", 2, Publication.Iso7200.At("5.1.4"));
-    public static readonly Lettered AsmeY14 = Lettered.Published("ABCDEFGHJKLMNPRTUVWY", 2, Publication.AsmeY14Part35.At("5.1"));
-    public static readonly Numbered Numbers = Numbered.Published([""], 1, 3, 0, Publication.Iso7200.At("5.1.4"));
-    public static readonly Numbered Preliminary = Numbered.Published(["P", "C"], 2, 2, 2, Publication.BsEnIso19650Part2.At("UK National Annex"));
+    public static readonly Lettered Iso7200 = new("ABCDEFGHJKLMNPQRSTUVWXYZ", 2) { Source = Publication.Iso7200.At("5.1.4") };
+    public static readonly Lettered AsmeY14 = new("ABCDEFGHJKLMNPRTUVWY", 2) { Source = Publication.AsmeY14Part35.At("5.1") };
+    public static readonly Numbered Numbers = new([""], 1, 3, 0) { Source = Publication.Iso7200.At("5.1.4") };
+    public static readonly Numbered Preliminary = new(["P", "C"], 2, 2, 2) { Source = Publication.BsEnIso19650Part2.At("UK National Annex") };
 
     // --- [FORMS]
 
@@ -151,41 +146,30 @@ public sealed record RevisionIndex : IComparable<RevisionIndex> {
 
 public sealed record Revision(RevisionIndex Index, LocalDate Date, string Description, Option<string> Approval = default, Option<string> Zone = default);
 
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class RevisionColumn {
-    public static readonly RevisionColumn Zone = new(LabelAnchor.Center, static revision => revision.Zone);
-    public static readonly RevisionColumn Index = new(LabelAnchor.Center, static revision => revision.Index.ToString());
-    public static readonly RevisionColumn Description = new(LabelAnchor.Left, static revision => revision.Description);
-    public static readonly RevisionColumn Date = new(LabelAnchor.Center, static revision => LocalDatePattern.Iso.Format(revision.Date));
-    public static readonly RevisionColumn Approval = new(LabelAnchor.Center, static revision => revision.Approval);
-
-    public LabelAnchor Anchor { get; }
-
-    [UseDelegateFromConstructor]
-    public partial Option<string> Text(Revision revision);
-}
-
 public sealed record RevisionTableForm {
-    private RevisionTableForm(string title, UnitsNet.Length rowHeight, Seq<(RevisionColumn Column, string Heading, UnitsNet.Length Width)> columns)
+    private RevisionTableForm(string title, UnitsNet.Length rowHeight, Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<Revision, Option<string>> Text)> columns)
         => (Title, RowHeight, Columns) = (title, rowHeight, columns);
 
     public string Title { get; }
     public UnitsNet.Length RowHeight { get; }
-    public Seq<(RevisionColumn Column, string Heading, UnitsNet.Length Width)> Columns { get; }
+    public Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<Revision, Option<string>> Text)> Columns { get; }
     public UnitsNet.Length Width => Columns.Fold(UnitsNet.Length.Zero, static (total, column) => total + column.Width);
     public Option<Clause> Source { get; private init; }
 
-    public static Fin<RevisionTableForm> AsmeY14(UnitsNet.Length description, bool zoned = true)
-        => Validated("REVISION HISTORY", UnitsNet.Length.FromInches(0.25m), [
-            .. zoned ? Seq((RevisionColumn.Zone, "ZONE", UnitsNet.Length.FromInches(0.6m))) : [],
-            (RevisionColumn.Index, "REV", UnitsNet.Length.FromInches(0.4m)),
-            (RevisionColumn.Description, "DESCRIPTION", description),
-            (RevisionColumn.Date, "DATE", UnitsNet.Length.FromInches(1.2m)),
-            (RevisionColumn.Approval, "APPROVED", UnitsNet.Length.FromInches(1.2m)),
-        ]).Map(static form => form with { Source = Publication.AsmeY14Part1.At("Fig. 7-1") });
+    public static Fin<RevisionTableForm> AsmeY14(UnitsNet.Length description, bool zoned = true) {
+        Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<Revision, Option<string>> Text)> columns = [
+            ("ZONE", UnitsNet.Length.FromInches(0.6m), LabelAnchor.Center, static revision => revision.Zone),
+            ("REV", UnitsNet.Length.FromInches(0.4m), LabelAnchor.Center, static revision => revision.Index.ToString()),
+            ("DESCRIPTION", description, LabelAnchor.Left, static revision => revision.Description),
+            ("DATE", UnitsNet.Length.FromInches(1.2m), LabelAnchor.Center, static revision => LocalDatePattern.Iso.Format(revision.Date)),
+            ("APPROVED", UnitsNet.Length.FromInches(1.2m), LabelAnchor.Center, static revision => revision.Approval),
+        ];
+        return Validated("REVISION HISTORY", UnitsNet.Length.FromInches(0.25m), zoned ? columns : columns.Tail)
+            .Map(static form => form with { Source = Publication.AsmeY14Part1.At("Fig. 7-1") });
+    }
 
     [MethodShape]
-    public static Fin<RevisionTableForm> Validated(string title, UnitsNet.Length rowHeight, Seq<(RevisionColumn Column, string Heading, UnitsNet.Length Width)> columns)
+    public static Fin<RevisionTableForm> Validated(string title, UnitsNet.Length rowHeight, Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<Revision, Option<string>> Text)> columns)
         => (Fault.Unless(SheetBounds.Positive(rowHeight), DraftingReason.Range, rowHeight),
             Fault.Unless(!columns.IsEmpty, DraftingReason.Empty, nameof(Columns)),
             columns.Map(static (column, index) => Fault.Unless(SheetBounds.Positive(column.Width), DraftingReason.Range, column.Width, index)).Traverse(static held => held).As())
@@ -201,7 +185,7 @@ public sealed record RevisionTableForm {
             (Area: Cell(UnitsNet.Length.Zero, Width, 0), Text: Title, Anchor: LabelAnchor.Center)
                 .Cons(Columns.Map((column, index) => (Area: Cell(lefts[index], column.Width, 1), Text: column.Heading, Anchor: LabelAnchor.Center)))
             + revisions.Map((revision, row) => Columns.Map((column, index) => (
-                Area: Cell(lefts[index], column.Width, row + 2), Text: column.Column.Text(revision).IfNone(""), column.Column.Anchor))).Flatten();
+                Area: Cell(lefts[index], column.Width, row + 2), Text: column.Text(revision).IfNone(""), column.Anchor))).Flatten();
         return new(
             cells.Map(cell => (style.Lines.Narrow, cell.Area.Outline)),
             cells.Filter(static cell => cell.Text.Length > 0).Map(cell => (

@@ -50,9 +50,9 @@ public sealed class TitleBlocksTests {
 
     [Fact]
     public void ARejectedIssueIdentifiesEveryMissingOrInvalidField() {
-        TitleField title = TitleField.Iso7200.Title;
-        TitleField date = TitleField.Iso7200.DateOfIssue;
-        TitleField revision = TitleField.Iso7200.RevisionIndex;
+        TitleField title = TitleField.Title;
+        TitleField date = TitleField.DateOfIssue;
+        TitleField revision = TitleField.RevisionIndex;
 
         Error refused = TitleBlock.Validated([title, date, revision], RevisionScheme.AsmeY14, HashMap((title, "  "), (date, "2100-02-29"), (revision, "Q"))).RequireFailure();
 
@@ -63,27 +63,27 @@ public sealed class TitleBlocksTests {
 
     [Fact]
     public void AnUndeclaredFieldCannotDisappearSilentlyFromAnIssue()
-        => Assert.Equal(Some(TitleField.Custom.Checker.Name), Expect.FailedReason(TitleBlock.Validated([TitleField.Iso7200.DateOfIssue], RevisionScheme.Iso7200,
-            HashMap<TitleField, string>((TitleField.Iso7200.DateOfIssue, "2000-02-29"), (TitleField.Custom.Checker, "JS"))), DraftingReason.Undeclared).SubjectAs<string>());
+        => Assert.Equal(Some(TitleField.Checker.Name), Expect.FailedReason(TitleBlock.Validated([TitleField.DateOfIssue], RevisionScheme.Iso7200,
+            HashMap<TitleField, string>((TitleField.DateOfIssue, "2000-02-29"), (TitleField.Checker, "JS"))), DraftingReason.Undeclared).SubjectAs<string>());
 
     [Fact]
     public void BlankOptionalEntriesAreOmittedWhenAnIssueIsDated() {
-        TitleField date = TitleField.Iso7200.DateOfIssue;
-        TitleField checker = TitleField.Custom.Checker;
+        TitleField date = TitleField.DateOfIssue;
+        TitleField checker = TitleField.Checker;
 
-        Assert.Equal(HashMap<TitleField, TitleValue>((date, new LocalDate(2000, 2, 29))),
+        Assert.Equal(HashMap((date, "2000-02-29")),
             TitleBlock.Validated([date, checker], RevisionScheme.Iso7200, HashMap((date, " 2000-02-29 "), (checker, " "))).ThrowIfFail().Values);
     }
 
     [Fact]
     public void EachIssueAdvancesTheRevisionAndDateAndStaysInTheHistory() {
-        TitleField date = TitleField.Iso7200.DateOfIssue;
-        TitleField checker = TitleField.Custom.Checker;
-        TitleBlock initial = TitleBlock.Validated([date, TitleField.Iso7200.RevisionIndex, checker], RevisionScheme.Iso7200,
+        TitleField date = TitleField.DateOfIssue;
+        TitleField checker = TitleField.Checker;
+        TitleBlock initial = TitleBlock.Validated([date, TitleField.RevisionIndex, checker], RevisionScheme.Iso7200,
             HashMap((date, "2026-01-15"), (checker, "AB"))).ThrowIfFail();
         TitleBlock second = initial.NextIssue(new LocalDate(2026, 2, 1), "Stair widened").Bind(static block => block.NextIssue(new LocalDate(2026, 3, 1))).ThrowIfFail();
 
-        Assert.Equal((Some("B"), Some(new LocalDate(2026, 3, 1)), Some("AB")), (second.Text(TitleField.Iso7200.RevisionIndex), second.IssueDate, second.Text(checker)));
+        Assert.Equal((Some("B"), Some(new LocalDate(2026, 3, 1)), Some("AB")), (second.Text(TitleField.RevisionIndex), second.IssueDate, second.Text(checker)));
         Assert.Equal([("A", "Stair widened"), ("B", "")], second.History.Map(static revision => (revision.Index.ToString(), revision.Description)));
         _ = Expect.FailedReason(second.Issue(second.History[0]), DraftingReason.Order);
     }
