@@ -5,7 +5,7 @@ public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
-public import ShadingLayout
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

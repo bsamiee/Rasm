@@ -3,7 +3,7 @@ internal import Darwin
 public import EffectsLayout
 internal import Encoding
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
 internal import simd
