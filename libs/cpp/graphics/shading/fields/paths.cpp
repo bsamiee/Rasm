@@ -213,7 +213,7 @@ struct Paths {
     std::vector<std::uint32_t> before;
     std::vector<std::uint32_t> after;
 
-    explicit Paths(std::span<const field_waypoint> waypoints)
+    explicit Paths(std::span<const field_waypoint> waypoints [[clang::lifetimebound]])
         : rows{waypoints}, roots(waypoints.size()), contours(waypoints.size()), before(waypoints.size(), field_none), after(waypoints.size(), field_none) {
         std::uint32_t begun{};
         std::ranges::for_each(indices(), [&](std::uint32_t row) {
