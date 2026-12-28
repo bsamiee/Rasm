@@ -270,8 +270,8 @@ auto value_json(const material_parameter& parameter, const Value& value) -> glz:
     const auto control = [&](const Control& held) { return control_json(parameter, held); };
     const auto slot = Overloaded{
         [](const Picture& held) static {
-            return json_object(
-                {{"path", held.path}, {"page", held.page > 0U ? std::optional{glz::generic(double{held.page})} : std::nullopt}, {"layer", text_json(held.layer)}, {"content", name_of(held.content)}});
+            const auto page = held.page > 0U ? std::optional{glz::generic(static_cast<double>(held.page))} : std::nullopt;
+            return json_object({{"path", held.path}, {"page", page}, {"layer", text_json(held.layer)}, {"content", name_of(held.content)}});
         },
         [&](const Guide& held) {
             return json_object(
@@ -756,10 +756,9 @@ struct Record_decoder {
         const auto file = [&](const glz::generic& stated, const std::string& at) { return write_text(held.path, stated, at); };
         const auto layer = [&](const glz::generic& stated, const std::string& at) { return write_text(held.layer, stated, at); };
         const auto page = [&](const glz::generic& stated, const std::string& at) {
-            const material_parameter index{.name = "page", .code = "1", .least = 0.0, .most = double{std::numeric_limits<std::int32_t>::max()}, .scalar = parameter_scalar_uint32, .lanes = 1U};
-            return lane_of(index, stated, at).and_then([&](double value_at) {
-                return fits(index, value_at) ? accepted().transform([&] { held.page = static_cast<std::uint32_t>(value_at); }) : unfit(stated, at, ", no page number");
-            });
+            const auto* const index = stated.get_if<double>();
+            const bool fits_page = index != nullptr && *index >= 0.0 && *index <= double{std::numeric_limits<std::int32_t>::max()} && std::is_eq(std::trunc(*index) <=> *index);
+            return fits_page ? accepted().transform([&] { held.page = static_cast<std::uint32_t>(*index); }) : unfit(stated, at, ", no page number");
         };
         return object != nullptr ? read_object(*object,
                                        place,
