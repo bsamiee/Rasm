@@ -331,7 +331,7 @@ auto decode_localizer(const ON_Localizer& localizer) -> std::optional<rhino_loca
             return point.IsValid() ? shaped(rhino_localizer_kind_sphere, {.center = std::bit_cast<rhino_point>(point)}) : std::nullopt;
         case ON_Localizer::cylinder_type: {
             const ON_Line axis{point, point + direction};
-            return oriented() && axis.IsValid() ? shaped(rhino_localizer_kind_cylinder, {.axis = std::bit_cast<rhino_line>(axis)}) : std::nullopt;
+            return oriented() && axis.IsValid() ? shaped(rhino_localizer_kind_cylinder, {.axis = values::line_record(axis)}) : std::nullopt;
         }
         case ON_Localizer::plane_type: {
             ON_Plane plane;

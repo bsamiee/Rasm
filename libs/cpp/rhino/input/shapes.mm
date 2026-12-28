@@ -184,10 +184,7 @@ auto arc(const rhino_shape_request& request, const CRhinoDoc& document) -> std::
             ON_Arc made;
             const auto encode = [&](CRhinoCommand::result result) {
                 const auto mode = reported_mode(args.ArcMode(), rhino_arc_mode_center_start_end, CArgsRhinoGetArc::center_start_end);
-                return answer(result, made, [&](const ON_Arc& geometry) {
-                    return answered(
-                        args, {.arc = {.plane = values::plane_record(geometry.plane), .radius = geometry.radius, .angle_radians = std::bit_cast<rhino_interval>(geometry.Domain())}}, {.arc = mode});
-                });
+                return answer(result, made, [&](const ON_Arc& geometry) { return answered(args, {.arc = values::arc_record(geometry)}, {.arc = mode}); });
             };
             const auto construct = [&] {
                 const bool interior_second = stated.mode == rhino_arc_mode_start_mid_end;
@@ -200,8 +197,6 @@ auto arc(const rhino_shape_request& request, const CRhinoDoc& document) -> std::
             return supplied ? construct() : radial_document(document).and_then([&] { return encode(RhinoGetArc(args, made)); });
         });
 }
-
-auto circle_of(const ON_Circle& circle) -> rhino_circle { return {.plane = values::plane_record(circle.plane), .radius = circle.radius}; }
 
 auto circle_getter(rhino_circle_mode mode) -> CRhinoCommand::result (&)(CArgsRhinoGetCircle&, ON_Circle&) {
     switch (mode) {
@@ -242,7 +237,7 @@ auto circle(const rhino_shape_request& request, const CRhinoDoc& document) -> st
             std::ranges::for_each(borrowed(stated.vertical_circle), [&](bool value) { args.SetVerticalCircle(value); });
             const bool supplied = stated.mode == rhino_circle_mode_three_point && args.UsePoint0() && args.UsePoint1() && stated.radial.third != nullptr && !args.UsePlane() && !args.VerticalCircle();
             const auto encoded = [&](CRhinoCommand::result result, const ON_Circle& made, rhino_circle_mode mode) {
-                return answer(result, made, [&](const ON_Circle& geometry) { return answered(args, {.circle = circle_of(geometry)}, {.circle = mode}); });
+                return answer(result, made, [&](const ON_Circle& geometry) { return answered(args, {.circle = values::circle_record(geometry)}, {.circle = mode}); });
             };
             const auto given = [&] {
                 ON_Circle made;
@@ -259,7 +254,7 @@ auto circle(const rhino_shape_request& request, const CRhinoDoc& document) -> st
                     const auto draw = [&](const ON_Circle& shown) {
                         feedback = feedback.and_then([&] {
                             return values::contain(std::expected<void, values::Rhino_error>{std::unexpect, values::Rhino_error::failed}, [&] {
-                                const auto wire = circle_of(shown);
+                                const auto wire = values::circle_record(shown);
                                 const auto outcome = values::outcome_of(stated.preview.update(stated.preview.context, &wire));
                                 return !outcome && outcome.error() != values::Rhino_error::declined ? outcome : std::expected<void, values::Rhino_error>{};
                             });

@@ -93,9 +93,9 @@ typedef struct rhino_realtime_event {
 } rhino_realtime_event;
 
 typedef struct rhino_realtime_callbacks {
-    rhino_status (*on)(void* context, const rhino_realtime_event* event);
-    void (*released)(void* context);
-    void* context;
+    rhino_status (*on)(void* _Nullable context, const rhino_realtime_event* event);
+    void (*_Nullable released)(void* _Nullable context);
+    void* _Nullable context;
 } rhino_realtime_callbacks;
 
 typedef struct rhino_realtime_state {

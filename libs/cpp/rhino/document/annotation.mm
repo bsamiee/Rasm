@@ -843,10 +843,6 @@ extern "C" rhino_status rhino_dimension_layer_set(uint32_t document, const rhino
 
 namespace {
 
-auto line_record(const ON_Line& line) -> rhino_line { return {.from = std::bit_cast<rhino_point>(line.from), .to = std::bit_cast<rhino_point>(line.to)}; }
-
-auto arc_record(const ON_Arc& arc) -> rhino_arc { return {.plane = values::plane_record(arc.plane), .radius = arc.radius, .angle_radians = std::bit_cast<rhino_interval>(arc.DomainRadians())}; }
-
 struct Drawing {
     std::array<ON_3dPoint, 4> text{};
     std::array<ON_Line, 3> lines{};
@@ -893,8 +889,8 @@ auto display_of(const Drawing& drawn) -> rhino_annotation_display {
     rhino_annotation_display display{};
     std::ranges::transform(drawn.text, std::ranges::begin(display.text), [](const ON_3dPoint& corner) static { return std::bit_cast<rhino_point>(corner); });
     display.has_text = drawn.has_text;
-    display.line_count = encode_drawn(drawn.lines, drawn.lined, std::span{display.lines}, line_record);
-    display.arc_count = encode_drawn(drawn.arcs, drawn.arced, std::span{display.arcs}, arc_record);
+    display.line_count = encode_drawn(drawn.lines, drawn.lined, std::span{display.lines}, values::line_record);
+    display.arc_count = encode_drawn(drawn.arcs, drawn.arced, std::span{display.arcs}, values::arc_record);
     return display;
 }
 

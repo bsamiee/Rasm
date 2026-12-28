@@ -79,15 +79,15 @@ struct Session final : values::Protected_region::Retire_node {
     const std::unique_ptr<rhino::shading::Shadings> shading;
     const std::unique_ptr<rhino::widgets::State> widgets;
 
-    explicit Session(const ON_UUID& product);
+    Session(const ON_UUID& product, std::uint32_t& next_pool);
     ~Session() noexcept;
 };
 
 class Sessions {
 public:
     static auto open(const ON_UUID& product) -> rhino_session* {
-        const auto owner = std::make_shared<Session>(product);
         auto& sessions = registry();
+        const auto owner = std::make_shared<Session>(product, sessions.next_pool_);
         return sessions.gate_.run([&] {
             auto* const identity = std::bit_cast<rhino_session*>(++sessions.last_);
             sessions.live_.emplace(identity, owner);
@@ -122,6 +122,7 @@ private:
     }
 
     std::uintptr_t last_{};
+    std::uint32_t next_pool_{1U};
     ankerl::unordered_dense::map<const rhino_session*, std::shared_ptr<Session>> live_{};
     values::Unfair_lock gate_{};
 };
@@ -132,22 +133,21 @@ private:
 
 namespace {
 
-auto reserve_pools(std::uint32_t count) -> std::uint32_t {
-    static constinit std::uint32_t next{1U};
-    const auto end = values::bounded_count<std::uint32_t>(std::uint64_t{next} + count).value();
-    return std::exchange(next, end);
+template <typename Owner>
+auto pools_of(std::uint32_t& next) -> std::uint32_t {
+    return std::exchange(next, next + Owner::pool_count);
 }
 
 }
 
-Session::Session(const ON_UUID& product)
-    : document{std::make_unique<rhino::document::Leases>(reserve_pools(rhino::document::Leases::pool_count))},
-      events{std::make_unique<rhino::events::Watchers>(product, reserve_pools(rhino::events::Watchers::pool_count), closing.get_token())},
-      render{std::make_unique<rhino::render::Display_updates>(reserve_pools(rhino::render::Display_updates::pool_count))},
-      realtime{std::make_unique<rhino::render::Realtime_modes>(reserve_pools(rhino::render::Realtime_modes::pool_count), closing.get_token())},
-      viewport{std::make_shared<rhino::viewport::Displays>(reserve_pools(rhino::viewport::Displays::pool_count), closing.get_token())},
-      shading{std::make_unique<rhino::shading::Shadings>(reserve_pools(rhino::shading::Shadings::pool_count), closing.get_token())},
-      widgets{std::make_unique<rhino::widgets::State>(product, viewport, reserve_pools(rhino::widgets::State::pool_count))} {}
+Session::Session(const ON_UUID& product, std::uint32_t& next_pool)
+    : document{std::make_unique<rhino::document::Leases>(pools_of<rhino::document::Leases>(next_pool))},
+      events{std::make_unique<rhino::events::Watchers>(product, pools_of<rhino::events::Watchers>(next_pool), closing.get_token())},
+      render{std::make_unique<rhino::render::Display_updates>(pools_of<rhino::render::Display_updates>(next_pool))},
+      realtime{std::make_unique<rhino::render::Realtime_modes>(pools_of<rhino::render::Realtime_modes>(next_pool), closing.get_token())},
+      viewport{std::make_shared<rhino::viewport::Displays>(pools_of<rhino::viewport::Displays>(next_pool), closing.get_token())},
+      shading{std::make_unique<rhino::shading::Shadings>(pools_of<rhino::shading::Shadings>(next_pool), closing.get_token())},
+      widgets{std::make_unique<rhino::widgets::State>(product, viewport, pools_of<rhino::widgets::State>(next_pool))} {}
 
 Session::~Session() noexcept = default;
 

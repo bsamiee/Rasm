@@ -15,6 +15,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -244,17 +245,14 @@ extern "C" rhino_status rhino_document_file_write_read(uint32_t document, rhino_
 
 extern "C" rhino_status rhino_undo_records_cull(uint32_t document, uint32_t kept, size_t budget, rhino_undo_records* records) noexcept {
     return values::boundary(borrowed(records), [document, kept, budget] {
-        return build_from(
-            [budget](int floor, CRhinoDoc& found) {
-                const auto before = found.UndoRecordCount();
-                found.CullUndoRecords(floor, budget);
-                const auto count = found.UndoRecordCount();
-                return rhino_undo_records{
-                    .bytes = found.UndoRecordMemorySize(), .count = static_cast<std::uint32_t>(std::max(0, count)), .culled = static_cast<std::uint32_t>(std::max(0, before - count))
-                };
-            },
-            values::bounded_count<int>(kept),
-            values::document_of(document));
+        return values::document_of(document).transform([kept, budget](CRhinoDoc& found) {
+            const auto before = found.UndoRecordCount();
+            found.CullUndoRecords(std::saturating_cast<int>(kept), budget);
+            const auto count = found.UndoRecordCount();
+            return rhino_undo_records{
+                .bytes = found.UndoRecordMemorySize(), .count = static_cast<std::uint32_t>(std::max(0, count)), .culled = static_cast<std::uint32_t>(std::max(0, before - count))
+            };
+        });
     });
 }
 

@@ -768,9 +768,8 @@ extern "C" rhino_status rhino_shading_snapshot_show(rhino_shading_snapshot* snap
                 return traverse(rows, [&](const rhino_shading_material& row) { return Material::of(visibility, row); });
             };
             const auto show = [&](std::vector<Material> shown) {
-                auto deliver = [weak = held.shading, view = held.view, rows = std::move(shown)]() mutable {
-                    std::ranges::for_each(borrowed(weak.lock().get()), [&](Shading& shading) { shading.show(*view, std::move(rows)); });
-                };
+                auto deliver = [weak = held.shading, view = held.view, rows = std::move(shown)](
+                                   this auto&) { std::ranges::for_each(borrowed(weak.lock().get()), [&](Shading& shading) { shading.show(*view, std::move(rows)); }); };
                 values::on_main_thread() ? deliver() : values::post(std::move(deliver));
             };
             return build_from(decode, held.visibility(), values::elements_of(materials, count)).and_then([&](std::vector<Material> decoded) {

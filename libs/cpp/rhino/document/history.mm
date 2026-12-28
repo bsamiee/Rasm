@@ -1,7 +1,6 @@
 #include "history.h"
 
 #include <algorithm>
-#include <atomic>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -318,16 +317,16 @@ auto write_obj_refs(CRhinoHistory& history, int slot, std::span<const rhino_obje
 // --- [RECORDS]
 
 auto record_of(const ON_UUID& id, const CRhinoDoc& doc) -> std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error> {
-    static constinit std::atomic<int> latest;
+    thread_local constinit int latest{};
     const auto& table = doc.m_history_record_table;
     const auto count = std::max(0, table.HistoryRecordCount());
-    const auto first = std::clamp(latest.load(std::memory_order::relaxed), 0, count);
+    const auto first = std::clamp(latest, 0, count);
     auto records = std::views::concat(std::views::iota(first, std::min(first + 1, count)), std::views::indices(count))
                    | std::views::transform([&table](int index) { return borrowed(table[index]); })
                    | std::views::join;
     const auto found = std::ranges::find(records, id, &CRhinoHistoryRecord::HistoryRecordId);
     return present(found == records.end() ? nullptr : &*found, values::Rhino_error::missing).transform([](const CRhinoHistoryRecord& record) static {
-        latest.store(record.RecordIndex(), std::memory_order::relaxed);
+        latest = record.RecordIndex();
         return std::cref(record);
     });
 }

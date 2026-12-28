@@ -92,7 +92,6 @@ auto edge_of(const CRhinoObjRef& reference, std::optional<const ON_BrepEdge&> ed
 
 auto snap_of(const CRhinoSnapEvent& event, const ON_3dPoint& resolved, std::optional<ON_Line> locked = {}, std::optional<ON_Line> elevator = {}, std::optional<Snap_edge> accepted = {})
     -> std::expected<rhino_snap, values::Rhino_error> {
-    const auto line = [](const ON_Line& held) { return rhino_line{.from = std::bit_cast<rhino_point>(held.from), .to = std::bit_cast<rhino_point>(held.to)}; };
     const bool snapped = widgets::Snap_mark::observed(event);
     const auto edge = accepted.or_else([&] { return snapped ? edge_of(event.m_objref, borrowed(event.m_objref.Edge()), event.m_snap_t, borrowed(event.m_objref.Trim())) : std::nullopt; });
     return require(snapped || locked || edge || elevator, values::Rhino_error::declined).transform([&] {
@@ -104,8 +103,8 @@ auto snap_of(const CRhinoSnapEvent& event, const ON_3dPoint& resolved, std::opti
             .across = snapped ? values::component_of(event.m_second_objref) : rhino_object_component{},
             .edge = edge.transform(&Snap_edge::reference).value_or(rhino_object_component{}),
             .reserved0 = 0U,
-            .locked = locked.transform(line).value_or(rhino_line{}),
-            .elevator = elevator.transform(line).value_or(rhino_line{}),
+            .locked = locked.transform(values::line_record).value_or(rhino_line{}),
+            .elevator = elevator.transform(values::line_record).value_or(rhino_line{}),
             .parameter = snapped ? event.m_snap_t : ON_UNSET_VALUE,
             .near_parameter = snapped ? event.m_near_t : ON_UNSET_VALUE,
             .edge_parameter = edge.transform(&Snap_edge::parameter).value_or(ON_UNSET_VALUE),
