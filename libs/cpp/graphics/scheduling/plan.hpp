@@ -32,12 +32,12 @@ enum class Resource : std::uint32_t { none };
 
 struct Record {
     std::vector<std::byte> bytes;
-    scheduling_stage stage{scheduling_stage_main};
+    std::vector<scheduling_stage> stages{scheduling_stage_main};
 
     explicit Record(const auto&... parts) { (append(parts), ...); }
 
-    auto read_by(scheduling_stage reader) && -> Record {
-        stage = reader;
+    auto read_by(std::same_as<scheduling_stage> auto... readers) && -> Record {
+        stages = {readers...};
         return std::move(*this);
     }
 
@@ -177,19 +177,17 @@ public:
         std::vector<Stored> records{};
         std::ranges::for_each(std::views::zip(slots, reads.records) | std::views::filter([](const auto& row) static { return !std::get<1>(row).bytes.empty(); }), [&](const auto& row) {
             const auto& [slot, record] = row;
-            records.push_back({.slot = slot, .bytes = record.bytes});
+            records.push_back({.slot = slot, .record = record});
             std::ranges::transform(record.stages, std::back_inserter(arguments), [&](scheduling_stage stage) {
                 return scheduling_argument{.kind = scheduling_argument_kind_record, .slot = slot, .stage = stage, .size = record.bytes.size()};
             });
         });
-        std::ranges::transform(reads.handles, std::back_inserter(arguments), [&](const Handle& handle) {
-            return scheduling_argument{
-                .kind = scheduling_argument_kind_handle,
-                .slot = slots[handle.record],
-                .resource = std::to_underlying(handle.texture),
-                .stage = reads.records[handle.record].stage,
-                .offset = handle.offset
-            };
+        std::ranges::for_each(reads.handles, [&](const Handle& handle) {
+            std::ranges::transform(reads.records[handle.record].stages, std::back_inserter(arguments), [&](scheduling_stage stage) {
+                return scheduling_argument{
+                    .kind = scheduling_argument_kind_handle, .slot = slots[handle.record], .resource = std::to_underlying(handle.texture), .stage = stage, .offset = handle.offset
+                };
+            });
         });
         steps_.push_back(
             {.pass = pass,
@@ -246,7 +244,11 @@ private:
 
     struct Stored {
         std::uint32_t slot;
-        std::vector<std::byte> bytes;
+        Record record;
+
+        auto is_read_at(const scheduling_argument& argument) const -> bool {
+            return argument.kind == scheduling_argument_kind_record && argument.slot == slot && std::ranges::contains(record.stages, argument.stage);
+        }
     };
 
     struct Step {
@@ -315,15 +317,17 @@ private:
     }
 
     static auto free_slots(std::span<const scheduling_argument> arguments, std::span<const Record> records) -> std::vector<std::uint32_t> {
-        const auto slot_of = [&](std::size_t index) {
-            const auto stage = records[index].stage;
-            auto free = std::views::iota(0U) | std::views::filter([&](std::uint32_t slot) {
-                return std::ranges::none_of(
-                    arguments, [&](const scheduling_argument& argument) { return argument.kind == scheduling_argument_kind_buffer && argument.stage == stage && argument.slot == slot; });
-            });
-            return *std::ranges::next(free.begin(), std::ranges::count(records.first(index), stage, &Record::stage));
-        };
-        return std::views::indices(records.size()) | std::views::transform(slot_of) | std::ranges::to<std::vector>();
+        std::vector<std::uint32_t> slots{};
+        std::ranges::transform(records, std::back_inserter(slots), [&](const Record& record) {
+            const auto is_shared = [&](scheduling_stage stage) { return std::ranges::contains(record.stages, stage); };
+            const auto is_taken = [&](std::uint32_t slot) {
+                const auto binds = [&](const scheduling_argument& argument) { return argument.kind == scheduling_argument_kind_buffer && argument.slot == slot && is_shared(argument.stage); };
+                const auto holds = [&](const auto& earlier) { return std::get<0>(earlier) == slot && std::ranges::any_of(std::get<1>(earlier).stages, is_shared); };
+                return std::ranges::any_of(arguments, binds) || std::ranges::any_of(std::views::zip(slots, records), holds);
+            };
+            return *std::ranges::find_if_not(std::views::iota(0U), is_taken);
+        });
+        return slots;
     }
 
     static constexpr auto present(const scheduling_resource& output) -> bool { return output.extent[0] != 0U || output.bytes != 0U; }
@@ -412,9 +416,9 @@ private:
         auto arguments = step.arguments;
         std::ranges::for_each(arguments, [&](scheduling_argument& argument) { argument.resource = places[argument.resource]; });
         std::ranges::for_each(step.records, [&](const Stored& record) {
-            const auto* const bytes = arena.store(record.bytes, record_alignment);
-            const auto is_reader = [&](const scheduling_argument& argument) { return argument.kind == scheduling_argument_kind_record && argument.slot == record.slot; };
-            std::ranges::for_each(arguments | std::views::filter(is_reader), [&](scheduling_argument& argument) { argument.bytes = bytes; });
+            const auto* const bytes = arena.store(record.record.bytes, record_alignment);
+            std::ranges::for_each(
+                arguments | std::views::filter([&](const scheduling_argument& argument) { return record.is_read_at(argument); }), [&](scheduling_argument& argument) { argument.bytes = bytes; });
         });
         const auto targets = [&](std::vector<scheduling_target> drawn_into) {
             std::ranges::for_each(drawn_into, [&](scheduling_target& target) { target.resource = places[target.resource]; });
@@ -480,7 +484,7 @@ private:
                 held.add(std::string_view{stitched.name}).add(std::string_view{stitched.advance}).add(std::uint64_t{stitched.chain.inputs}).add(std::uint64_t{stitched.steps.size()});
                 std::ranges::for_each(stitched.steps, [&](const std::string& function) { held.add(std::string_view{function}); });
             });
-            std::ranges::for_each(with_records ? step.records : std::vector<Stored>{}, [&](const Stored& record) { held.add(std::span{std::as_const(record.bytes)}); });
+            std::ranges::for_each(with_records ? step.records : std::vector<Stored>{}, [&](const Stored& record) { held.add(std::span{std::as_const(record.record.bytes)}); });
             std::ranges::for_each(step.draw ? std::vector{*step.draw} : std::vector<Drawn>{}, [&](const Drawn& drawn) {
                 held.add(std::string_view{drawn.vertex}).add(std::string_view{drawn.object});
                 held.add(std::as_bytes(std::span{drawn.targets})).add(std::as_bytes(std::span{drawn.depth})).add(std::uint64_t{drawn.draw.primitive}).add(std::uint64_t{drawn.draw.comparison});
