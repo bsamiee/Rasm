@@ -15,7 +15,7 @@ typedef struct SUBJECT(motion) imaging_shutter {
 
 typedef struct SUBJECT(tone) imaging_exposure {
     imaging_shutter shutter;
-    float sensitivity PARAMETER(parameter_unit_one, 0.0F, 1.0e+7F, "ISO speed of the sensor or the film") USUAL(50.0F, 25600.0F);
+    float sensitivity PARAMETER(parameter_unit_one, 0x1p-126F, 1.0e+7F, "ISO speed of the sensor or the film") USUAL(50.0F, 25600.0F);
     float transmission PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light the glass passes, by which a T-stop differs from the f-number") USUAL(0.6F, 0.95F);
 } imaging_exposure;
 
