@@ -337,11 +337,11 @@ inline auto material_clefts::over(const Surface_state held, const material_mediu
     const auto cracked = [&] {
         const float ragged = fraying / farthest_deviation;
         const float reach = depth * (1.0F + fraying);
-        const Fracture_frame frame = framed(cracks, held.stock, reach);
+        const Fracture_frame frame = framed(cracks, held.stock, reach, 0.0F, 1.0F, held.pieces);
         const float3 pole = held.stock.normal();
         const Fractured sound{.edge = INFINITY, .stock = held.stock, .gathering = frame.gathering, .gap = frame.gap};
-        const auto veiled = [&](const Fracture at, const float radius, const Veiled before) {
-            const Fractured found = opened(cracks, frame, at, radius, before.face);
+        const auto veiled = [&](const Fracture_approach near, const auto resolved, const float radius, const Veiled before) {
+            const Fractured found = opened(cracks, frame, near, resolved, radius, before.face);
             const Fractured face = before.face.joined(found, radius);
             const float facing = -metal::dot(found.normal, pole);
             const float run = (found.edge.value + found.opening.value) / metal::max(facing, FLT_EPSILON);

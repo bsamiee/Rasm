@@ -245,7 +245,7 @@
                         "aperture": 0.0004,
                         "aperture_spread": 0.6,
                         "scaling": 0.7,
-                        "divisions": 5,
+                        "finest": 0.0066,
                         "division": 1.0,
                         "seed": 84
                     },
@@ -299,7 +299,7 @@
                         "aperture": 0.0004,
                         "aperture_spread": 0.6,
                         "scaling": 0.7,
-                        "divisions": 4,
+                        "finest": 0.013,
                         "division": 1.0,
                         "seed": 84
                     },

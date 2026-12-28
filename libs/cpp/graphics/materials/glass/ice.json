@@ -22,7 +22,7 @@
                                 "aperture": 0.004,
                                 "aperture_spread": 0.8,
                                 "scaling": 0.8,
-                                "divisions": 7,
+                                "finest": 0.15,
                                 "division": 0.8
                             }
                         },

@@ -38,7 +38,7 @@
             },
             "swell": { "amplitude": 0.035, "reach": 0.5, "hurst": 0.75, "ductility": 0.7 },
             "cracks": {
-                "network": { "walls": { "amplitude": 0.02, "reach": 0.15, "hurst": 0.7, "ductility": 0.35 }, "across": 0.35, "along": 0.35, "turn": 0.4, "spread": 0.7, "bend": 0.4, "share": 1.0, "aperture": 0.009, "aperture_spread": 0.7, "scaling": 0.8, "divisions": 6, "division": 0.88, "rounding": 0.05, "seed": 23 },
+                "network": { "walls": { "amplitude": 0.02, "reach": 0.15, "hurst": 0.7, "ductility": 0.35 }, "across": 0.35, "along": 0.35, "turn": 0.4, "spread": 0.7, "bend": 0.4, "share": 1.0, "aperture": 0.009, "aperture_spread": 0.7, "scaling": 0.8, "finest": 0.044, "division": 0.88, "rounding": 0.05, "seed": 23 },
                 "filling": { "body": { "color": [0.05, 0.03, 0.025], "roughness": 0.5, "ior": 1.6, "relief": -0.02 }, "opacity": 1.0, "batter": 0.5 }
             },
             "core": 1380.0,

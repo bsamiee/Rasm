@@ -3,7 +3,7 @@
     "material_coating": {
         "lacquer": { "film": { "thickness": 5e-5, "leveling": 0.004, "cling": 0.6, "roughness": 0.04, "ior": 1.5 }, "strokes": { "stipple": [0.006, 0.006], "relief": 1.5e-6, "persistence": 0.574, "seed": 16 }, "seed": 16 },
         "varnish": { "film": { "colorants": [{ "pigment": { "color": [0.55, 0.2, 0.03], "scattering": 100.0 }, "share": 0.5 }], "thickness": 0.00012, "leveling": 0.005, "cling": 0.35, "unevenness": 0.12, "reach": 0.2, "roughness": 0.12, "ior": 1.52 }, "strokes": "brush", "seed": 17 },
-        "checked_varnish": { "base": "varnish", "cracks": { "base": "stained_crazing", "network": { "walls": { "amplitude": 0.0006, "reach": 0.006 }, "across": 0.006, "along": 0.012, "aperture": 9e-5, "divisions": 4, "turn": 0.6, "seed": 101 } }, "loss": { "cut": 7e-5 } },
+        "checked_varnish": { "base": "varnish", "cracks": { "base": "stained_crazing", "network": { "walls": { "amplitude": 0.0006, "reach": 0.006 }, "across": 0.006, "along": 0.012, "aperture": 9e-5, "finest": 0.0021, "turn": 0.6, "seed": 101 } }, "loss": { "cut": 7e-5 } },
         "dipped_enamel": { "base": "white_enamel", "film": { "drainage": 0.003, "gathering": 0.25 }, "runs": { "base": "drips", "width": 0.0032, "rise": 0.00035 } },
         "whitewash": {
             "film": { "colorants": [{ "name": "lime", "pigment": "pigment_lime", "share": 0.4 }], "thickness": 0.0003, "cling": 0.1, "unevenness": 0.5, "reach": 0.12, "roughness": 0.9, "ior": 1.5, "chalking": 0.9 },
@@ -48,9 +48,9 @@
                     "scaling": 0.8,
                     "zone": 0.24,
                     "zoning": 0.8,
-                    "divisions": 4,
+                    "finest": 0.03,
                     "division": 0.75,
-                    "healing": 0.6,
+                    "maturity": 0.6,
                     "rounding": 0.025,
                     "sheets": 1,
                     "ratio": 0.45,
@@ -88,7 +88,7 @@
             },
             "strokes": "spray",
             "cracks": {
-                "network": { "walls": { "amplitude": 0.0008, "reach": 0.012, "hurst": 0.8 }, "across": 0.018, "along": 0.026, "turn": 0.7, "spread": 0.8, "bend": 0.4, "share": 1.0, "aperture": 0.0003, "aperture_spread": 0.7, "scaling": 0.8, "divisions": 4, "division": 1.0, "seed": 66 },
+                "network": { "walls": { "amplitude": 0.0008, "reach": 0.012, "hurst": 0.8 }, "across": 0.018, "along": 0.026, "turn": 0.7, "spread": 0.8, "bend": 0.4, "share": 1.0, "aperture": 0.0003, "aperture_spread": 0.7, "scaling": 0.8, "finest": 0.0054, "division": 1.0, "seed": 66 },
                 "motion": { "curl": 0.0011, "curl_reach": 0.004 }
             },
             "blisters": { "spacing": 0.03, "share": 0.12, "radius": 0.006, "rise": 0.0009, "spread": 3.0, "mouth": 0.8, "burst": 0.2 },
@@ -318,7 +318,7 @@
                 },
                 "strokes": { "marks": "bristles", "pass": [0.5, 0.06], "overlap": 0.1, "swing": 0.05, "feather": 0.006, "bead": 4e-5, "load": 0.2, "seed": 51 },
                 "cracks": {
-                    "network": { "walls": { "amplitude": 0.0012, "reach": 0.03, "hurst": 0.9 }, "across": 0.014, "along": 0.16, "turn": 0.2, "spread": 0.8, "bend": 0.5, "share": 1.0, "aperture": 0.0006, "aperture_spread": 0.6, "scaling": 0.7, "zone": 0.3, "zoning": 0.6, "divisions": 6, "division": 1.0, "seed": 52 },
+                    "network": { "walls": { "amplitude": 0.0012, "reach": 0.03, "hurst": 0.9 }, "across": 0.014, "along": 0.16, "turn": 0.2, "spread": 0.8, "bend": 0.5, "share": 1.0, "aperture": 0.0006, "aperture_spread": 0.6, "scaling": 0.7, "zone": 0.3, "zoning": 0.6, "finest": 0.0059, "division": 1.0, "seed": 52 },
                     "motion": { "curl": 0.0022, "curl_reach": 0.007 }
                 },
                 "loss": { "fronts": { "preference": { "reach": 0.01, "clustering": 1.2, "cluster": 0.5 }, "sites": { "spacing": 0.3, "delay": 3.0, "speed": 0.05, "speed_spread": 1.5, "raggedness": 0.4, "generations": 5 }, "seed": 53 }, "dose": 1.4, "breakage": 0.5, "scatter": 0.02, "crazing": 0.05, "refuge": 1.5 },
@@ -384,9 +384,9 @@
                         "aperture": 0.0032,
                         "aperture_spread": 0.4,
                         "scaling": 1.0,
-                        "divisions": 4,
+                        "finest": 0.01,
                         "division": 1.0,
-                        "healing": 0.6,
+                        "maturity": 0.6,
                         "rounding": 0.05,
                         "seed": 64
                     },
