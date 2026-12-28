@@ -81,7 +81,7 @@ internal sealed record LookLibrary {
 
     public static Fin<EffectChain> ForFrame(Look.Stack look, EffectChain current, GradedFrame frame)
         => from graded in look.On(current)
-           let absent = graded.Needs.Guides.Filter(guide => !frame.Channels.Exists(channel => channel == guide.Channel)).Strict()
+           let absent = toSeq(graded.Needs.Guides.AsEnumerable().Except(frame.Source.Roles)).Strict()
            from supported in Fault.Unless(absent.IsEmpty, FinishingReason.LookChannels, absent)
            select graded;
 
