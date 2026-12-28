@@ -58,7 +58,8 @@ private let visibilityPasses: [NamedPass<VisibilityFrame>] = {
     return [
         NamedPass(name: "ambientOcclusion", tags: ["steps": "\(occlusion.occlusion.steps)"]) { view, target throws(RenderingError) in
             try occlusion.with { $0.occlusion.frame = view.sequence }.passes(view.surface, camera: view.camera, through: view.intermediate, into: target)
-        }, NamedPass(name: "relief", tags: ["reading": "depth"]) { view, target throws(RenderingError) in
+        },
+        NamedPass(name: "relief", tags: ["reading": "depth"]) { view, target throws(RenderingError) in
             [try viewport_relief.edged.pass(ViewportSurfaces(depth: view.depth), color: view.color, camera: view.camera, into: target)]
         },
         NamedPass(name: "contactShadow", tags: ["steps": "\(shadow.contact.steps)"]) { view, target throws(RenderingError) in
@@ -99,6 +100,7 @@ private struct StyleFrame {
     let sphere: any MTLTexture
     let ramp: any MTLTexture
     let colors: VisualizationRamp
+    let contours: ColorScale
     let camera: Camera
     let plane: ViewportPlane
     let rotation: Float
@@ -122,21 +124,13 @@ private let stylePasses: [NamedPass<StyleFrame>] = [
         let rows = viewport_mark.grid(
             every: 10, minor: SIMD4(0.4, 0.4, 0.45, 0.4), heavy: SIMD4(0.6, 0.6, 0.7, 0.7), horizontal: SIMD4(0.9, 0.2, 0.2, 1), vertical: SIMD4(0.2, 0.85, 0.3, 1), width: 1, heavyWidth: 1.4)
         return [try viewport_marks.grid.with { $0.reach = 30 }.pass(rows, on: view.plane, behind: view.surface.worldPosition, camera: view.camera, into: target)]
-    },
-    NamedPass(name: "isolineBands", tags: ["labels": "off"]) { view, target throws(RenderingError) in
-        [try IsolineMap.standard.with { $0.interval = 0.08 }.pass(view.scalar, ramp: view.colors, into: target)]
-    },
-    NamedPass(name: "isolineBands", tags: ["labels": "on"]) { view, target throws(RenderingError) in
-        [try IsolineMap.standard.with { $0.interval = 0.08 }.pass(view.scalar, ramp: view.colors, labels: view.labels, into: target)]
-    },
+    }, NamedPass(name: "isolineBands", tags: ["labels": "off"]) { view, target throws(RenderingError) in [try view.contours.pass(view.scalar, into: target)] },
+    NamedPass(name: "isolineBands", tags: ["labels": "on"]) { view, target throws(RenderingError) in [try view.contours.pass(view.scalar, around: view.labels, into: target)] },
     NamedPass(name: "capturedTones") { view, target throws(RenderingError) in
         [try viewport_tone_table.captured.with { $0.turn = view.rotation }.pass(view.surface, table: view.sphere, object: view.shade, camera: view.camera, into: target)]
     }, angleMap("slope", .slope), angleMap("aspect", .aspect(north: SIMD3(0, 0, -1))), angleMap("draft", .draft),
-    NamedPass(name: "litTones") { view, target throws(RenderingError) in
-        [try viewport_tone_table.lit.pass(view.surface, table: view.ramp, object: view.shade, camera: view.camera, into: target)]
-    },
-    NamedPass(name: "reflectionLines") { view, target throws(RenderingError) in
-        try ReflectionLines(axis: SIMD3(0, 1, 0)).passes(view.surface, camera: view.camera, through: view.angles, into: target)
+    NamedPass(name: "litTones") { view, target throws(RenderingError) in [try viewport_tone_table.lit.pass(view.surface, table: view.ramp, object: view.shade, camera: view.camera, into: target)] },
+    NamedPass(name: "reflectionLines") { view, target throws(RenderingError) in try ReflectionLines(axis: SIMD3(0, 1, 0)).passes(view.surface, camera: view.camera, through: view.angles, into: target)
     }
 ]
 
@@ -191,10 +185,7 @@ internal enum ViewportSuite {
                 let output = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
                 let paths = [sunPath(from: SIMD3(0.5, 0.4, 0.7), samples: samples), sunPath(from: SIMD3(-0.5, 0.4, 0.7), samples: samples)]
                 return WorkloadDescriptor(label: "Viewport.sunlight", outputTexture: output, inputs: daylight.tracking(accumulation)) { frame, graph throws(RenderingError) in
-                    try graph.encode([
-                        daylight.sunlight(along: paths[frame], measure: .energy, into: accumulation),
-                        ViewportDaylight.map(accumulation, range: 0...sunHours, ramp: ramp, into: output)
-                    ])
+                    try graph.encode([daylight.sunlight(along: paths[frame], measure: .energy, into: accumulation), ViewportDaylight.map(accumulation, range: 0...sunHours, ramp: ramp, into: output)])
                 }
             }
         }
@@ -271,13 +262,14 @@ internal enum ViewportSuite {
                 let sphere = try naturalTexture(device: surfaces.device, width: 256, height: 256, frame: 0)
                 let ramp = try makeRampTexture(device: surfaces.device)
                 let colors = try defaultVisualizationRamp()
+                let contours = ColorScale(0...1, colors: colors.stops).contoured(every: 0.08)
                 let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)
                 let plane = try defaultViewportPlane()
                 return WorkloadDescriptor(label: "Viewport.\(pass.name)", outputTexture: surfaces.output, inputs: surfaces.natural + positions + normals + scalars + [angles, labels, sphere, ramp]) {
                     frame, graph throws(RenderingError) in
                     let view = StyleFrame(
                         surface: ViewportSurfaces(worldPosition: positions[frame], worldNormal: normals[frame]), shade: surfaces.natural[frame], angles: angles, scalar: scalars[frame], labels: labels,
-                        sphere: sphere, ramp: ramp, colors: colors, camera: camera, plane: plane, rotation: Float(frame) * 0.4)
+                        sphere: sphere, ramp: ramp, colors: colors, contours: contours, camera: camera, plane: plane, rotation: Float(frame) * 0.4)
                     try graph.encode(pass.passes(view, surfaces.output))
                 }
             }
