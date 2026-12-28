@@ -1,10 +1,11 @@
 """Pictures of one thing with their origin, the conditions of each and what a camera, a scanner or a ruler in the picture says of its width."""
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+import copy
 from enum import auto, StrEnum
-from functools import cache, reduce
-from itertools import chain
+from functools import cache
+from itertools import batched, chain, groupby
 import math
 from pathlib import Path
 from typing import Annotated, Final, override
@@ -87,7 +88,7 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
             return ", ".join(dict.fromkeys(texts)) if all(texts) else ""
 
         routes, first = {origin.route for origin in found}, next(iter(found), Provenance())
-        return msgspec.structs.replace(
+        return copy.replace(
             self,
             route=first.route if self.route is Route.PICTURE and len(routes) == 1 else self.route,
             producer=self.producer or told(tuple(origin.producer for origin in found)),
@@ -235,9 +236,8 @@ class ListedShot(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
     @override
     def __str__(self) -> str:
-        capture, (columns, rows) = self.capture, self.pixels
-        amounts = ((capture.width, "m across"), (capture.elevation, "degrees above the surface"), (capture.thickness, "m thick"), (self.seconds, "s"), (capture.rate, "frames a second"))
-        return f"{capture.file}: {', '.join((f'{columns} by {rows} px', *(f'{amount:g} {unit}' for amount, unit in amounts if amount is not None)))}"
+        columns, rows = self.pixels
+        return f"{self.capture.file}: {', '.join((f'{columns} by {rows} px', *self.capture.amounts, *(f'{seconds:g} s long' for seconds in (self.seconds,) if seconds is not None)))}"
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -255,7 +255,7 @@ def shots(medium: Medium, /, *, thickness: PositiveFloat | None = None) -> tuple
     """
 
     def listed(frame: Frame, /) -> ListedShot:
-        still = msgspec.structs.replace(frame, index=None, time=None)
+        still = copy.replace(frame, index=None, time=None)
         held = {name: getattr(still, name) for name in Capture.__struct_fields__ if name in Frame.__struct_fields__}
         capture = Capture(**{**held, "file": f"{still.match}.{'png' if frame.rate is None else 'mov'}", "rig": frame.lighting})
         return ListedShot(capture=capture, pixels=(frame.columns, frame.rows), seconds=frame.shot.seconds or None)
@@ -288,7 +288,7 @@ def described(capture: Capture, cache: Path, /, *, width: float | Ruler | None =
         ruled = None if ruler is None else ruler.width(columns)
         known = ((ruled, Scale.STATED), (capture.width, capture.scale), (given, Scale.STATED), (scanned, Scale.STATED), (estimated, Scale.ESTIMATED))
         span, scale = next(((meters, scale) for meters, scale in known if meters is not None), (None, Scale.STATED))
-        return msgspec.structs.replace(capture, width=span, scale=scale, ruler=ruler)
+        return copy.replace(capture, width=span, scale=scale, ruler=ruler)
 
     def moving(clip: Clip, /) -> Reading:
         camera = clip.camera.name
@@ -308,7 +308,7 @@ def described(capture: Capture, cache: Path, /, *, width: float | Ruler | None =
         )
         said = {"lens": photo.lens, "taken": photo.taken, **{name: form.format(amount) for name, form, amount in amounts if amount is not None}}
         return Reading(
-            capture=msgspec.structs.replace(held, distance=held.distance or photo.focus),
+            capture=copy.replace(held, distance=held.distance or photo.focus),
             origin=Provenance(route=route, producer=camera or photo.software, output_transform=photo.profile, settings={name: text for name, text in said.items() if text}),
             bracket=photo.bias if photo.bracketed else None,
         )
@@ -316,8 +316,8 @@ def described(capture: Capture, cache: Path, /, *, width: float | Ruler | None =
     def developed(digest: bytes, /) -> Outcome[Reading]:
         target = cache / "photos" / digest.hex() / f"{file.name}.tif"
         ready = Ok(target) if target.is_file() else develop(file, target)
-        return ready.bind(lambda held: described(msgspec.structs.replace(capture, file=str(held)), cache, width=width)).map(
-            lambda reading: msgspec.structs.replace(reading, origin=msgspec.structs.replace(reading.origin, settings={**reading.origin.settings, "developed from": file.suffix.lower()}))
+        return ready.bind(lambda held: described(copy.replace(capture, file=str(held)), cache, width=width)).map(
+            lambda reading: copy.replace(reading, origin=copy.replace(reading.origin, settings={**reading.origin.settings, "developed from": file.suffix.lower()}))
         )
 
     match file.suffix.lower():
@@ -329,21 +329,10 @@ def described(capture: Capture, cache: Path, /, *, width: float | Ruler | None =
             return Photograph.read(file).map(still)
 
 
-def metered(readings: tuple[Reading, ...], /) -> tuple[tuple[Reading, ...], ...]:
+def metered(readings: tuple[Reading, ...], /) -> Iterator[tuple[Reading, ...]]:
     """Gathers the exposures a camera took of one thing in a row, the metered one first. Every other picture stands alone."""
-
-    def alike(first: Capture, second: Capture, /) -> bool:
-        return msgspec.structs.replace(first, file="") == msgspec.structs.replace(second, file="")
-
-    def joined(rows: tuple[tuple[Reading, ...], ...], reading: Reading, /) -> tuple[tuple[Reading, ...], ...]:
-        match rows:
-            case (*earlier, row) if None not in {reading.bracket, *(held.bracket for held in row)} and all(held.bracket != reading.bracket and alike(held.capture, reading.capture) for held in row):
-                return (*earlier, (*row, reading))
-            case _:
-                return (*rows, (reading,))
-
-    def ordered(row: tuple[Reading, ...], /) -> tuple[Reading, ...]:
-        middle = sorted(row, key=lambda reading: reading.bracket or 0.0)[len(row) // 2]
-        return middle, *(reading for reading in row if reading is not middle)
-
-    return tuple(map(ordered, reduce(joined, readings, ())))
+    for (bracketed, _), group in groupby(readings, key=lambda reading: (reading.bracket is not None, copy.replace(reading.capture, file=""))):
+        alike = tuple(group)
+        for row in batched(alike, len({reading.bracket for reading in alike}) if bracketed else 1, strict=False):
+            middle = sorted(row, key=lambda reading: reading.bracket or 0.0)[len(row) // 2]
+            yield middle, *(reading for reading in row if reading is not middle)

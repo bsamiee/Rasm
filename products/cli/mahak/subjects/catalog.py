@@ -255,7 +255,7 @@ def _captured(catalog: Catalog, held: Captures, path: Path, word: str, /) -> Out
     folder, name, medium = path if path.is_dir() else path.parent, held.name or f"{path.parent.name}/{path.name}", held.medium or catalog.medium
 
     def subject(readings: tuple[Reading, ...], /) -> Subject:
-        rows = metered(readings)
+        rows = tuple(metered(readings))
         captures, aside = tuple(first.capture for first, *_ in rows), tuple(Path(reading.capture.file).name for _, *others in rows for reading in others)
         origin = held.provenance.filled(*(first.origin for first, *_ in rows))
         settings = {**origin.settings, **({"exposures": f"metered, with {', '.join(aside)} set aside"} if aside else {})}

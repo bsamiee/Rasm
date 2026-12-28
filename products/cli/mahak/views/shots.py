@@ -208,6 +208,14 @@ class Conditions(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         return tuple(filter(None, (self.view, self.light, self.channel, self.setting)))
 
     @property
+    def amounts(self) -> tuple[str, ...]:
+        """What is measured of it, each number with its unit."""
+        slowdown = None if self.slowdown == 1.0 else self.slowdown
+        numbers = (self.width, self.elevation, self.thickness, self.time, self.rate, slowdown, self.index)
+        units = ("m across", "° elevation", "m thick", "s", "fps", "times slower than life", "frame")
+        return tuple(f"{number:g} {unit}" for number, unit in zip(numbers, units, strict=True) if number is not None)
+
+    @property
     def shot(self) -> Shot:
         """The shot of its view, or one that can show anything where it names none and shows no map."""
         view = self.view or (None if self.channel is None else View.MAPS)

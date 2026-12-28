@@ -122,21 +122,8 @@ class Frame(Conditions, frozen=True, kw_only=True):
     @property
     def description(self) -> str:
         """Observable viewing conditions without producer identity or attribution."""
-        amounts = (
-            ("m across", self.width),
-            ("° elevation", self.elevation),
-            ("m thick", self.thickness),
-            ("s", self.time),
-            ("fps", self.rate),
-            ("times slower than life", None if self.slowdown == 1.0 else self.slowdown),
-            ("frame", self.index),
-        )
-        return ", ".join((
-            f"{self.columns} by {self.rows} px",
-            *filter(None, (self.view, self.light, self.form, self.channel, self.setting)),
-            *(f"{amount:g} {unit}" for unit, amount in amounts if amount is not None),
-            *(f"crop {number}" for number in (self.crop,) if number),
-        ))
+        crop = f"crop {self.crop}" if self.crop else ""
+        return ", ".join(filter(None, (f"{self.columns} by {self.rows} px", self.view, self.light, self.form, self.channel, self.setting, *self.amounts, crop)))
 
     # --- [CAMERA]
 
