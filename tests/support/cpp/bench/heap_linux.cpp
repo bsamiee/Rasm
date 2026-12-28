@@ -40,7 +40,7 @@ struct Tracing {
 };
 
 struct Walk {
-    std::uintptr_t caller;
+    std::uintptr_t caller{};
     bench::Call_stack stack{};
     std::size_t depth{};
 };
@@ -58,8 +58,8 @@ static auto visit_frame(_Unwind_Context* const context, void* const argument) no
 }
 }
 
-auto stack_from(const void* caller) noexcept -> bench::Call_stack {
-    Walk walk{.caller = std::bit_cast<std::uintptr_t>(caller)};
+auto stack_from(std::uintptr_t caller) noexcept -> bench::Call_stack {
+    Walk walk{.caller = caller};
     Tracing::walking = true;
     static_cast<void>(_Unwind_Backtrace(&visit_frame, &walk));
     Tracing::walking = false;
@@ -72,13 +72,18 @@ extern "C" {
 static auto changed(std::optional<std::uint64_t> began, void* taken, std::size_t released, const void* caller) noexcept -> void {
     std::ranges::for_each(began, [=](std::uint64_t open) noexcept {
         const bench::Saved_errno saved;
-        bench::record(open, {.taken = malloc_usable_size(taken), .released = released}, taken == nullptr ? bench::Call_stack{} : stack_from(caller));
+        bench::record(open, {.taken = malloc_usable_size(taken), .released = released}, taken == nullptr ? bench::Call_stack{} : stack_from(std::bit_cast<std::uintptr_t>(caller)));
     });
 }
 
 static auto allocated(void* const block [[clang::lifetimebound]], const void* caller) noexcept -> void* {
     changed(interval(), block, 0U, caller);
     return block;
+}
+
+static auto release(void* block) noexcept -> void {
+    changed(interval(), nullptr, malloc_usable_size(block), nullptr);
+    system_free(block);
 }
 }
 
@@ -113,7 +118,7 @@ auto aligned_alloc(std::size_t alignment, std::size_t size) noexcept -> void* {
 auto posix_memalign(void** block, std::size_t alignment, std::size_t size) noexcept -> int {
     const bool valid = alignment >= sizeof(void*) && std::has_single_bit(alignment);
     auto* const made = valid ? allocated(system_memalign(alignment, size), __builtin_return_address(0)) : nullptr;
-    *block = made != nullptr ? made : *block;
+    std::ranges::fill_n(block, made != nullptr ? 1 : 0, made);
     return made != nullptr ? 0 : valid ? ENOMEM : EINVAL;
 }
 
@@ -125,14 +130,11 @@ auto realloc(void* block, std::size_t size) noexcept -> void* {
     return made;
 }
 
-auto free(void* block) noexcept -> void {
-    changed(interval(), nullptr, malloc_usable_size(block), nullptr);
-    system_free(block);
-}
+auto free(void* block) noexcept -> void { release(block); }
 
-auto free_sized(void* block, std::size_t) noexcept -> void { free(block); }
+auto free_sized(void* block, std::size_t) noexcept -> void { release(block); }
 
-auto free_aligned_sized(void* block, std::size_t, std::size_t) noexcept -> void { free(block); }
+auto free_aligned_sized(void* block, std::size_t, std::size_t) noexcept -> void { release(block); }
 
 // --- [CONTENTION]
 
