@@ -605,7 +605,7 @@ inline auto material_fracture_network::spaced(const float scale) const -> materi
     const bool beside = laid.neighbor.element != 0U;
     const bool rounds = (set.sheets > 0U || set.divides()) && laid.own.element != 0U && metal::min(adhesion.x, beside ? adhesion.y : adhesion.x) < 1.0F;
     const auto unit_at = [&](const float3 center, const float3 half_extent, const float3 along, const float strength) {
-        const float2 period(laid.period);
+        const float2 period = stock.period().xy;
         const float2 away = float2(center.x, -center.y) - stock.point.xy;
         const float3 middle(stock.point.xy + away - period * metal::rint(safe_div(away, period)), stock.point.z);
         const float3 lengthwise(along.x, -along.y, 0.0F);

@@ -217,7 +217,7 @@ inline auto material_glass_forming::operator()(const Surface_location at, const 
             return own(path.across / own.pitch, path.along * float(arcs), int2(0, arcs), field);
         };
         const auto straight = [&] {
-            const Repeating_lattice tile = repeating(metal::float2x2(float2(own.pitch, 0.0F), float2(0.0F, own.run)), period, direction + M_PI_2_F);
+            const Repeating_lattice tile = repeating(metal::float2x2(float2(own.pitch, 0.0F), float2(0.0F, own.run)), period.on(at), direction + M_PI_2_F);
             const metal::float2x2 axes = metal::transpose(tile.stated);
             return own(plane_axis(at, axes[0]) / own.pitch, plane_axis(at, axes[1]) * safe_div(1.0F, own.run), tile.cells(), field);
         };
