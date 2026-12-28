@@ -16,7 +16,7 @@ import pytest
 
 from rasm.records.faults import Reason
 from rasm.render_jobs.queues.files import RunFile
-from rasm.render_jobs.queues.inventory import Frames, Job, RENDER_QUEUE_DECODER, RenderQueue
+from rasm.render_jobs.queues.inventory import Frames, Job, RenderQueue
 from rasm.render_jobs.workers.commands import HostCommands, Program
 from rasm.render_jobs.workers.processes import spawned
 from rasm.render_jobs.workers.supervision import Machine, Run
@@ -79,7 +79,7 @@ def test_machine_sent_writes_queue_and_launches_detached_supervisor(render_worke
     host, written, payload = _captured_submission(render_worker, target, queue)
     assert written == str(host.files.path(queue.stem, RunFile.LOG))
     path = host.files.inventory(queue.stem).path
-    assert RENDER_QUEUE_DECODER.decode(path.read_bytes()) == queue
+    assert settled(host.files.inventory(queue.stem).read()) == queue
     assert msgspec.json.Decoder(Run).decode(base64.b64decode(payload)) == Run(queue=str(path), target=target)
 
 
@@ -103,7 +103,7 @@ def test_job_file_writes_into_override_folder_and_relays_command_output(make_job
     submit = JobFile(folder=str(export_dir), command=sys.executable, arguments=("-c", "import sys; print(sys.argv[-1])"))
     written = Path(settled(submit.sent(queue, host)))
     assert written.parent == export_dir
-    assert RENDER_QUEUE_DECODER.decode(written.read_bytes()) == queue
+    assert settled(Run(queue=str(written), target=Machine()).inventory.read()) == queue
     assert str(written) in output.getvalue()
 
     reject = msgspec.structs.replace(submit, arguments=("-c", "import sys; sys.exit(7)"))

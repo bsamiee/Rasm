@@ -141,4 +141,4 @@ def observed(path: Path) -> Outcome[Option[tuple[Progress, datetime.datetime]]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PROGRESS_DECODER", "Ending", "Forecast", "FrameTime", "Liveness", "Progress", "observed"]
+__all__ = ["Ending", "Forecast", "FrameTime", "Liveness", "Progress", "observed"]
