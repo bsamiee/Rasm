@@ -59,10 +59,7 @@ internal static class MaterialFiles {
             => (name, appearance.Create(doc, Some(name)).Map(static material => (RenderContent)material), Some(appearance));
     }
 
-    private static IO<Unit> Browse(StudioState state)
-        => StockDialog.Files("Open Materials", new FileRules(FileChoice.Open) {
-            Kinds = [("Materials", [DesignExtension.To(), LibraryExtension.To(), WeavingExtension.To(), .. MaterialFormat.Listed.Bind(static format => format.Extensions)])],
-        }, state.Document).Bind(paths => Import(state, paths));
+
 
     internal static IO<Unit> Import(StudioState state, Seq<FilePath> paths) {
         (Seq<FilePath> materials, Seq<FilePath> textures) = paths.Partition(static file =>
@@ -166,12 +163,12 @@ internal static class MaterialFiles {
 
     private static IO<Unit> Repeat(StudioState state, OfferedFile offered)
         => offered.Format.Match(
-            None: () => Library(state.Document, offered.Finish.Physical(state.Document, state.Name)),
             Some: format => Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Written)
                          .Bind(file => (format, offered.Finish.Width == offered.Finish.Formed && DesignMaterial.Forming.IsSucc) switch {
                              (MaterialExr, true) => Streamed(state.Document, offered.Finish, state.Bench.Delivery.Texels, file),
                              _ => Tiled(state, offered.Finish, format, file),
-                         }));
+                         }),
+            None: () => Library(state.Document, offered.Finish.Physical(state.Document, state.Name)));
 
     private static IO<Unit> Tiled(StudioState state, MaterialFinish finish, MaterialFormat format, FilePath file)
         => from read in Maps(state, finish, state.Bench.Delivery.Texels, format.Properties)
@@ -214,7 +211,9 @@ internal static class MaterialFiles {
     // --- [CONTROLS]
 
     internal static Seq<Command<StudioState>> Sources { get; } = [
-        Row.Run<StudioState>("Open…", static state => Browse(state)) with {
+        Row.Run<StudioState>("Open…", static state => StockDialog.Files("Open Materials", new FileRules(FileChoice.Open) {
+            Kinds = [("Materials", [DesignExtension.To(), LibraryExtension.To(), WeavingExtension.To(), .. MaterialFormat.Listed.Bind(static format => format.Extensions)])],
+        }, state.Document).Bind(paths => Import(state, paths))) with {
             Help = "A design, a Rhino material, a MaterialX, glTF or USD file, an EXR with every channel, a ZIP of maps, or a weaving file. A weaving file weaves the cloth in hand, or makes a new one.",
         },
         Row.Run<StudioState>("From Maps…", static state => TextureImport.Browse(state)) with {

@@ -122,6 +122,6 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
             (var left, var close) => LocalText.Write("Leaves out {left}, approximates {close}", ("left", left), ("close", close)),
         };
 
-        static string Named(Seq<PropertyFidelity> rows) => string.Join(", ", rows.Map(static loss => loss.Property.Title.ToLowerInvariant()).Distinct());
+        static string Named(Seq<PropertyFidelity> rows) => string.Join(", ", rows.Map(static loss => loss.Property.Title).Distinct());
     }
 }
