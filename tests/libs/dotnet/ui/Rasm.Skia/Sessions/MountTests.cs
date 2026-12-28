@@ -61,7 +61,7 @@ public sealed class MountTests(RasterFixture raster) {
     public void APanelBelowItsMinimumHeightCannotReceiveFocusAndCanReturn() {
         Key edit = new Key.Named("edit");
         PaneContent inspector = Floating(Pane, Button(edit, unitIO)) with {
-            Height = Fixed(140f) with { Limits = new Limits(Some(new StyleLength(120f)), None) },
+            Height = Fixed(140f) with { Min = new StyleLength(120f) },
         };
         Mount closed = Over(height: 100f).Show([inspector], NodaTime.Duration.Zero).ThrowIfFail().Next;
 

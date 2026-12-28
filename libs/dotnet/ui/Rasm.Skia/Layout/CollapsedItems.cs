@@ -3,14 +3,6 @@ using Rasm.Traversals;
 
 namespace Rasm.Skia.Layout;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-[SmartEnum]
-public sealed partial class CollapseEnd {
-    public static readonly CollapseEnd Start = new();
-    public static readonly CollapseEnd End = new();
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class CollapsedItems {
@@ -57,11 +49,11 @@ internal static class CollapsedItems {
         (Seq<(LayoutNode Item, Key Key, float Extent)> kept, Seq<(LayoutNode Item, Key Key, float Extent)> loose) = measured.Partition(item => view.Kept.Contains(item.Key));
         double spare = room - kept.Sum(static item => (double)item.Extent) - rest.Basis(along, float.PositiveInfinity);
         HashSet<Key> dropped = measured.Sum(static item => (double)item.Extent) - gap <= room ? []
-            : toHashSet(view.From.Map(start: loose.Rev(), end: loose)
+            : toHashSet((view.FromStart ? loose.Rev() : loose)
                 .Offsets(0d, static (end, item) => end + item.Extent, static (item, start) => (item.Key, End: start + item.Extent))
                 .SkipWhile(item => item.End <= spare).Select(static item => item.Key));
         Seq<Key> hidden = loose.Map(static item => item.Key).Filter(dropped.Contains).Strict();
-        Option<(Key At, LayoutNode Layout)> shown = view.From.Map(start: hidden.Head, end: hidden.Last).Map(at => (at, Triggered(available, view, hidden, rest)));
+        Option<(Key At, LayoutNode Layout)> shown = (view.FromStart ? hidden.Head : hidden.Last).Map(at => (at, Triggered(available, view, hidden, rest)));
         return layout with {
             Members = items.Add(rest) + shown.Map(static held => held.Layout).ToSeq(),
             Children = FlexLines.Along(available, measured.Choose(item => dropped.Contains(item.Key)

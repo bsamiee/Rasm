@@ -33,7 +33,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
     public Option<Bound<string>> Query { get; init; }
     public Option<Bound<Key>> Selected { get; init; }
     public bool Headers { get; init; } = true;
-    public Sizing Column { get; init; } = Sizing.Content with { Limits = new Limits(new StyleLength { Controls = 14f }, None) };
+    public Sizing Column { get; init; } = Sizing.Content with { Min = new StyleLength { Controls = 14f } };
 
     public override View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;

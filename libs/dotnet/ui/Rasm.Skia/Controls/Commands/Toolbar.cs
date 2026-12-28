@@ -43,7 +43,7 @@ public sealed record ToolbarStyle : Monoid<ToolbarStyle> {
 
     public Option<LabelPresentation> Labels { get; init; }
     public Option<OverflowBehavior> Overflow { get; init; }
-    public Option<CollapseEnd> CollapseFrom { get; init; }
+    public Option<bool> CollapsesFromStart { get; init; }
     public Option<GroupPresentation> Grouping { get; init; }
     public Option<StyleLength> Gap { get; init; }
     public Option<UnitPoint> Align { get; init; }
@@ -53,7 +53,7 @@ public sealed record ToolbarStyle : Monoid<ToolbarStyle> {
         => new() {
             Labels = rhs.Labels | Labels,
             Overflow = rhs.Overflow | Overflow,
-            CollapseFrom = rhs.CollapseFrom | CollapseFrom,
+            CollapsesFromStart = rhs.CollapsesFromStart | CollapsesFromStart,
             Grouping = rhs.Grouping | Grouping,
             Gap = rhs.Gap | Gap,
             Align = rhs.Align | Align,
@@ -114,7 +114,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
             return buttons.Menu(CommandState.GroupedBySection(slots.Filter(slot => keys.Contains(slot.Entry.Key))
                 .Map(static slot => (slot.Entry.Scope, slot.Entry.Section, slot.Entry.Row))));
         }, context.Format.Culture)) {
-            From = stated.CollapseFrom.IfNone(CollapseEnd.End),
+            FromStart = stated.CollapsesFromStart.IfNone(noneValue: false),
             Align = align,
             Kept = toHashSet(slots.Filter(slot => slot.Entry.In(Pinned) || slot.Entry.In(Chosen)).Map(static slot => slot.Entry.Key)),
         });

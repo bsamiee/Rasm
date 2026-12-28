@@ -120,12 +120,12 @@ public sealed record Animation<T>(T From, T To, NodaTime.Duration Start, TimingC
         => From.Equals(To) ? 0d : Curve.At(now - Start).Map(static sample => sample.Rate).Filter(double.IsFinite).IfNone(0d);
 
     public T At(NodaTime.Duration now)
-        => From.Equals(To) ? To : Curve.At(now - Start).Bind(at => From.Toward(To, (float)at.Progress)).IfNone(To);
+        => From.Equals(To) ? To : Curve.At(Elapsed(now)).Bind(at => From.Toward(To, (float)at.Progress)).IfNone(To);
 
-    public bool Settled(NodaTime.Duration now) => From.Equals(To) || Curve.Settled(now - Start);
+    public bool Settled(NodaTime.Duration now) => From.Equals(To) || Curve.Settled(Elapsed(now));
 
     public Animation<T> Retargeted(T to, NodaTime.Duration now, TimingCurve curve, bool retime = false)
-        => To.Equals(to) && !retime ? this : Curve.At(now - Start)
+        => To.Equals(to) && !retime ? this : Curve.At(Elapsed(now))
             .Filter(_ => !From.Equals(To))
             .Bind(sample => From.Toward(To, (float)sample.Progress).Map(here => {
                 double step = sample.Progress > 0.5d ? -Probe : Probe;

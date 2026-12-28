@@ -203,7 +203,7 @@ internal static class ViewportStyleEditor {
         }.Styled(new FormStyle { Sections = [static section => section with { Divided = true }] });
         View header = Header(workspace, comparison, active, scope, form);
         View narrow = Column([header, settings], Sizing.Fill);
-        Sizing half = Sizing.Fill with { Limits = new(new StyleLength { Controls = 7f }, None) };
+        Sizing half = Sizing.Fill with { Min = new StyleLength { Controls = 7f } };
         View content = axis == PhysicalAxis.Vertical ? narrow
             : new View.Fitted(new View.Flex(PhysicalAxis.Horizontal, Column([header], half), Column([settings], half)) { Gap = Gap.Group }.Grown(), narrow).Grown();
         View footer = new View.Flex(PhysicalAxis.Horizontal, [

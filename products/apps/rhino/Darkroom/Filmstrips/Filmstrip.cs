@@ -80,7 +80,7 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
         return collection with {
             Arrangement = new Arrangement.Frames {
                 Height = PanelInterface.Fixed(Height),
-                Rest = PanelInterface.Fixed(Rest) with { Limits = new Limits(new StyleLength(gallery ? Rest : 1f), None) },
+                Rest = PanelInterface.Fixed(Rest) with { Min = new StyleLength(gallery ? Rest : 1f) },
                 Chosen = new StyleLength(float.Clamp(workspace - hover - (count > 1 ? Rest + Spacing : 0f), Rest, Chosen)),
                 Widths = gallery ? FramePolicy.Preserved : FramePolicy.Adaptive,
                 Hovered = new StyleLength(!gallery && selected ? 0f : hover),

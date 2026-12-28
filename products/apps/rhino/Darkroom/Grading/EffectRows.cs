@@ -197,7 +197,7 @@ internal static class EffectRows {
             },
         }.Styled(arrangement: new Arrangement.List() {
             ExpandSelection = true,
-            RowHeight = Sizing.Content with { Limits = new(new StyleLength { Controls = 1.5f }, None) },
+            RowHeight = Sizing.Content with { Min = new StyleLength { Controls = 1.5f } },
         });
     }
 

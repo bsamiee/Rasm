@@ -104,7 +104,7 @@ internal static class PanelInterface {
         new SKMatrix(0.86f, -0.60f, 0f, 0.19f, 0.36f, 0f, 0.02f, -0.06f, 1f),
         new StyleLength(470f),
         Factor.Unit,
-        new Limits(Some(new StyleLength(36f)), Some(new StyleLength(94f)))) {
+        Sizing.Content with { Min = new StyleLength(36f), Max = new StyleLength(94f) }) {
         Callout = Side.Trailing,
     };
 

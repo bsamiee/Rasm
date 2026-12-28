@@ -35,7 +35,7 @@ internal static class ViewComparison {
                 (View.Arranged a, View.Arranged b) => a.Rule == b.Rule && a.Views.Count == b.Views.Count,
                 (View.Canvas a, View.Canvas b) => a.Drawing.Equals(b.Drawing),
                 (View.Fitted a, View.Fitted b) => a.Along == b.Along && a.Others.Count == b.Others.Count,
-                (View.Overflowing a, View.Overflowing b) => a.Axis == b.Axis && a.From == b.From && a.Align == b.Align && a.Kept == b.Kept
+                (View.Overflowing a, View.Overflowing b) => a.Axis == b.Axis && a.FromStart == b.FromStart && a.Align == b.Align && a.Kept == b.Kept
                     && a.Views.Count == b.Views.Count && ReferenceEquals(a.Rest, b.Rest),
                 (View.Opening a, View.Opening b) => a.Trigger == b.Trigger && a.Tier == b.Tier && a.Side == b.Side && a.Gap == b.Gap && a.Flips == b.Flips,
                 (View.Plotted a, View.Plotted b) => a.Plane == b.Plane && a.Guides == b.Guides && a.Views.Count == b.Views.Count
