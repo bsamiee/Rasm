@@ -135,7 +135,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Finishing` `FinishingEngraving.encode`: `Line_engraving` takes a multi-tap gradient in place of one central difference (`gpu_ns`)
 - `Finishing` `ColorMatch.fit`: `ColorMatch.fit` ignores its count of samples (`gpu_ns`)
 - `Materials` `MaterialEffect.encode`: `material` drops its threadgroup height tile (`gpu_ns`)
-- `Materials` `BackgroundEffect.encode`: `BackgroundEffect.draw` loops to its limit at every count (`gpu_ns`)
+- `Backgrounds` `Ornament.encode`: `OrnamentDesign.rows` builds its rows again for each frame (`wall_ns`), or a background loops to its limit at every count (`gpu_ns`)
 - `Materials` `ClearSky.encode`: `clear_sky` integrates scattering per pixel in place of its lookup table (`gpu_ns`)
 - `Materials` `WorldTexture.encode`: `WorldTexture` samples every projection where weights are 0 (`gpu_ns`)
 - `Pipeline` `Pipeline.passTimings`: one pass of a chart does more work while the others stay level (`pass_<label>_ns`), or `Renderer.run` splits timestamped passes into encoders (`gpu_ns`)
