@@ -24,7 +24,9 @@
 #include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/primitives.h"
 #include "light_leaks.h"
+#include "stocks.h"
 
 using graphics::imaging::burned;
 using graphics::imaging::downsampled;
