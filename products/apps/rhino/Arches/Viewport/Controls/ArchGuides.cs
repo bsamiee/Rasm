@@ -1,11 +1,10 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
-using Arches.Modeling.Profiles;
+using Arches.Placement;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing.Properties;
@@ -43,9 +42,9 @@ internal static class ArchGuides {
         Option<RingSection> section = arch.Section;
         Option<Arc> radial = section.Bind(static held => held.Aim).Map(focus => {
             Point3d center = arch.At(focus);
-            Vector3d radius = arch.At(Strokes.Foot) - center;
+            Vector3d radius = arch.At(ArchProfile.Foot) - center;
             Rhino.Geometry.Plane swing = new(center, radius, Vector3d.CrossProduct(outward.ZAxis, radius));
-            return new Arc(swing, radius.Length, 2d * double.Atan2(-Strokes.Foot.Real, -focus.Imaginary));
+            return new Arc(swing, radius.Length, 2d * double.Atan2(-ArchProfile.Foot.Real, -focus.Imaginary));
         });
         Rail bedding = radial.Filter(static arc => arc.IsValid).Match(Rail.Along, () =>
             new Rail(new Primitive.Path(arch.Shape.Profile.Bedding.Sampled().Map(at => (ScalarPoint)arch.At(at)).Strict()), 0d, 1d));
@@ -58,7 +57,7 @@ internal static class ArchGuides {
         return new Ray3d(foot, arch.At(section.Outer(station)) - foot);
     }
 
-    public static (Rhino.Geometry.Plane Plane, Point3d End) SlopeGuide(Arch arch, RingSection section) => (new Rhino.Geometry.Plane(arch.At(-Strokes.Foot), arch.Span.Frame.XAxis, arch.Up), arch.At(section.Outer(2d)));
+    public static (Rhino.Geometry.Plane Plane, Point3d End) SlopeGuide(Arch arch, RingSection section) => (new Rhino.Geometry.Plane(arch.At(-ArchProfile.Foot), arch.Span.Frame.XAxis, arch.Up), arch.At(section.Outer(2d)));
 
     public static Seq<(Point3d Corner, Ray3d Ray, double Scale)> DepthGuides(Arch arch, RingSection section) {
         Func<Point3d, Point3d> back = arch.AtDepth(1d);
@@ -78,26 +77,26 @@ internal static class ArchGuides {
         => s_jointRails.GetOrAdd((arch, section, scale.High.At, scale.Low.At), static key => JointGuides(key.Arch, key.Section, key.From, key.To));
 
     private static Seq<(int Index, Rail Rail, Line Bed)> JointGuides(Arch arch, RingSection section, double from, double least) {
-        double adjustment = section.Ring.BeddingAdjustment;
+        double extra = section.Widths - section.Ring.Count;
         return section.Beds.Map(static (along, joint) => (Along: along, Joint: joint))
             .Filter(row => row.Joint > 0 && row.Joint < section.Ring.Count
                 && !(section.Ring.Keystone && section.Middle.Exists(stone => row.Joint == stone || row.Joint == stone + 1)))
             .Choose(row => {
                 int stones = int.Min(row.Joint, section.Ring.Count - row.Joint);
-                double to = double.Max(least, stones - adjustment);
-                return BedRail(arch, section, section.Bedding(row.Joint), from, to)
+                double to = double.Max(least, stones - extra);
+                return BedRail(arch, section, row.Joint, extra, from, to)
                     .Map(rail => (row.Joint, rail, BedLine(arch, section, row.Along)));
             }).Strict();
     }
 
-    private static Option<Rail> BedRail(Arch arch, RingSection section, (Func<double, double> At, Func<double, double> Value) bedding,
-        double from, double to) {
-        (double start, double end) = (bedding.At(from), bedding.At(to));
+    private static Option<Rail> BedRail(Arch arch, RingSection section, int bed, double others, double from, double to) {
+        (Func<double, double> station, Func<double, double> widths) = section.Bedding(bed);
+        (double start, double end) = (station(from + others), station(to + others));
         double low = double.Min(start, end);
         double high = double.Max(start, end);
         Seq<(double Value, Point3d At)> interior = section.Stations.Zip(section.Sections)
             .Filter(row => row.First > low + ArchProfile.Tolerance && row.First < high - ArchProfile.Tolerance)
-            .Map(row => (bedding.Value(row.First), arch.At(row.Second.Middle))).Strict();
+            .Map(row => (widths(row.First) - others, arch.At(row.Second.Middle))).Strict();
         return Rail.Through([(At: from, Point: arch.At(section.Across(start).Middle)),
             .. start < end ? interior : interior.Rev(), (At: to, Point: arch.At(section.Across(end).Middle))]);
     }
@@ -118,12 +117,8 @@ internal static class ArchGuides {
 
     public static Seq<(int Index, Rail Rail, Line Bed)> KeySideGuides(Arch arch, RingSection section, int middle, Scale width) {
         (double low, double high) = (width.Low.At, width.High.At);
-        double neighbours = 2d * middle - section.Ring.BeddingAdjustment;
-        return Seq(middle, middle + 1).Choose(index => {
-            (Func<double, double> station, Func<double, double> count) = section.Bedding(index);
-            return BedRail(arch, section, (value => station(value + neighbours), along => count(along) - neighbours), low, high)
-                .Map(rail => (index, rail, BedLine(arch, section, section.Beds[index])));
-        }).Strict();
+        return Seq(middle, middle + 1).Choose(index => BedRail(arch, section, index, 2d * middle, low, high)
+            .Map(rail => (index, rail, BedLine(arch, section, section.Beds[index])))).Strict();
     }
 
     public static (Ray3d Ray, double Pitch) RowGuide(Arch arch) {

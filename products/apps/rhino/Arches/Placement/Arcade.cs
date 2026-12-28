@@ -1,4 +1,4 @@
-namespace Arches.Modeling.Placement;
+namespace Arches.Placement;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

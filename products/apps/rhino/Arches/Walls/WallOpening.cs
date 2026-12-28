@@ -1,3 +1,4 @@
+using Arches.Modeling;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -18,7 +19,7 @@ using Rhino.Collections;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
 
-namespace Arches.Modeling.Masonry;
+namespace Arches.Walls;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,26 +37,12 @@ internal static class WallOpening {
                         RhinoReason.Unreadable, source.Id).Map(_ => link)).As());
     }
 
-    private closed record WallCut(RhinoObject Source) {
-        internal sealed record Recorded(RhinoObject Source, Opening Link) : WallCut(Source);
-        internal sealed record Earlier(RhinoObject Source, Seq<RhinoObject> Pieces) : WallCut(Source);
-    }
+    private sealed record WallCut(RhinoObject Source, Opening Link);
 
-    private sealed record Earlier((PickCapture Target, Either<Interior.Solid, Extrusion> Held) Wall, (PickCapture Target, Arch Held) Owner, Tolerances Tolerances) {
-        public static HistoryKey<Earlier> Key { get; } = HistoryKey.Object(WallFit.Material).Zip(HistoryKey.Object(ArchObjects.Definition.State)).Zip(s_tolerance)
-            .Map(static held => Fin.Succ(new Earlier(held.First.First, held.First.Second, held.Second)),
-                static opened => ((opened.Wall, opened.Owner), opened.Tolerances));
-    }
-
-    private sealed record OpeningHistory() : HistoryReplay(2) {
+    private sealed record OpeningHistory() : HistoryReplay(1) {
         private const int Wall = 0;
         private const int References = 3;
         private static readonly HistoryKey<(int First, Tolerances Second)> s_layout = HistoryKey.Int.Zip(s_tolerance).At(1);
-
-        private static readonly HistoryDefinition<Earlier> s_earlier = new(1, Earlier.Key, static opened =>
-            (from wall in WallFit.Solid(opened.Wall.Held)
-             from pieces in CutComponent(wall, [opened.Owner.Held], opened.Tolerances)
-             select pieces.Map(static piece => new GeometryPair(piece, None)).Strict()).Bracket());
 
         public static IO<Unit> Record(RhinoDoc doc, HistoryRecord record, Guid wall, Seq<Guid> owners, Tolerances tolerances)
             => from parent in Reference(doc, record, Wall, wall)
@@ -69,14 +56,8 @@ internal static class WallOpening {
                 select unit).Bracket();
 
         public override IO<Unit> Replay(ReplayHistoryData data)
-            => data.HistoryVersion switch {
-                1 => s_earlier.Replay(data),
-                var version when version == Version => ReplayOpening(data),
-                var version => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, (version, Version))),
-            };
-
-        private static IO<Unit> ReplayOpening(ReplayHistoryData data)
-            => (from reference in use(Calls.Of(() => data.GetRhinoObjRef(Wall)))
+            => (from version in IO.lift(() => Fault.Unless(data.HistoryVersion == Version, RhinoReason.Mismatched, (data.HistoryVersion, Version)))
+                from reference in use(Calls.Of(() => data.GetRhinoObjRef(Wall)))
                 from source in IO.lift(() => Conversions.Required(reference.Object(), subject: reference.ObjectId).Bind(WallFit.Material))
                 from layout in s_layout.Read(data)
                 from count in IO.lift(Fault.Unless(layout.First > 0, RhinoReason.Unreadable, data.RecordId))
@@ -160,26 +141,15 @@ internal static class WallOpening {
                 None: () => wall.HistoryParents().Contains(id) ? Fault.Of(RhinoReason.Missing, id) : wall),
             None: () => wall);
 
-    private static Seq<(Guid Source, Fin<Option<WallCut>> Cut)> Links(RhinoDoc doc, Guid owner, Arch arch) {
-        Seq<Guid> sources = arch.OpeningSources.IsEmpty ? arch.Wall.Map(static wall => wall.Source).ToSeq() : arch.OpeningSources;
-        Lazy<HashSet<Guid>> children = new(() => Live(doc, owner).Map(static parent => toHashSet(parent.HistoryChildren())).IfNone([]));
-        return sources.Distinct().Choose(id => Live(doc, id)).Map(source => (source.Id,
-            Opening.Read(source).Map(opening => opening.Match(
-                Some: link => Conversions.Present<WallCut>(link.Owners.Exists(owner.Equals), new WallCut.Recorded(source, link)),
-                None: () => {
-                    Seq<RhinoObject> pieces = toSeq(source.HistoryChildren()).Filter(children.Value.Contains).Choose(id => Live(doc, id)).Strict();
-                    return Conversions.Present<WallCut>(!pieces.IsEmpty, new WallCut.Earlier(source, pieces));
-                })))).Strict();
-    }
+    private static Seq<(Guid Source, Fin<Option<WallCut>> Cut)> Links(RhinoDoc doc, Guid owner, Arch arch)
+        => arch.OpeningSources.Distinct().Choose(id => Live(doc, id)).Map(source => (source.Id,
+            Opening.Read(source).Map(opening => opening.Filter(link => link.Owners.Exists(owner.Equals)).Map(link => new WallCut(source, link))))).Strict();
 
     private static Fin<Seq<WallCut>> Linked(RhinoDoc doc, Guid owner, Arch arch)
         => Links(doc, owner, arch).TraverseM(static row => row.Cut).As().Map(static linked => linked.Somes().Strict());
 
     private static bool Published(RhinoDoc doc, WallCut cut)
-        => cut switch {
-            WallCut.Recorded recorded => Live(doc, recorded.Link.Result).Exists(result => Parent(result).Exists(recorded.Source.Id.Equals)),
-            WallCut.Earlier => true,
-        };
+        => Live(doc, cut.Link.Result).Exists(result => Parent(result).Exists(cut.Source.Id.Equals));
 
     public static bool CutExists(RhinoDoc doc, Guid owner, Arch arch)
         => Links(doc, owner, arch).Exists(static row => row.Cut.Match(Succ: static cut => cut.IsSome, Fail: static _ => true));
@@ -324,13 +294,7 @@ internal static class WallOpening {
         => IO.lift(() => Fault.Unless(piece.HistoryChildren().All(id => Live(doc, id).IsNone), ArchReason.WallLaterOpenings, piece.Id));
 
     private static IO<Unit> Unlink(CommandRun run, EditTransaction transaction, Guid owner, WallCut cut)
-        => cut switch {
-            WallCut.Recorded recorded => Publish(run, transaction, recorded.Source, Some(recorded.Link), recorded.Link.Owners.Filter(id => id != owner).Strict()),
-            WallCut.Earlier earlier => from checkedPieces in earlier.Pieces.MapM(piece => Independent(run.Document, piece))
-                                       from removed in earlier.Pieces.MapM(piece => Delete(run.Document, transaction, piece))
-                                       from shown in Visibility(run.Document, transaction, earlier.Source, hidden: false)
-                                       select unit,
-        };
+        => Publish(run, transaction, cut.Source, Some(cut.Link), cut.Link.Owners.Filter(id => id != owner).Strict());
 
     private static IO<Unit> Restored(CommandRun run, Guid target, bool remove = false)
         => run.Commit(remove ? "Remove arch and restore wall" : "Restore wall", EditTransaction.Run(transaction =>

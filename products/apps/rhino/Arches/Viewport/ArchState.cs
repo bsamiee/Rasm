@@ -2,9 +2,10 @@ using System.ComponentModel.DataAnnotations;
 using System.Runtime.CompilerServices;
 using Arches.Commands;
 using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
-using Arches.Modeling.Profiles;
+using Arches.Placement;
+using Arches.Viewport.Controls;
+using Arches.Walls;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -54,9 +55,9 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
 
     private bool Named => Draft.Exists(static draft => draft.Named);
 
-    public Option<Scale> Reach => Named ? Type.Own : Type.Reach;
+    public Option<Scale> Reach => (Named ? Type.Own : Type.Reach).Map(static range => range.ToScale());
 
-    public ArchRing Stone => Arch.Ring.IfNone(() => Walled(ArchRing.Shares(Arch.Shape).Sized(Span, Metres)));
+    public ArchRing Stone => Arch.Ring.IfNone(() => Walled(RingProportions.Of(Type).Sized(Span, Metres)));
 
     public ArchRing Walled(ArchRing ring) => ring with { Depth = Arch.Wall.Map(static wall => wall.Depth).IfNone(ring.Depth) };
 

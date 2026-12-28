@@ -1,11 +1,11 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Arches.Commands;
-using Arches.Modeling.Profiles;
 using Arches.Viewport.Controls;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Geometry.Curves;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
@@ -114,11 +114,11 @@ internal static class Construction {
             + new WidgetPart(new Primitive.Path(new Point3d(10d, 0d, 0d), new Point3d(10d, 10d, 0d), new Point3d(0d, 10d, 0d))) {
                 Frame = new PartFrame.Sized(face), Style = s_line with { Opacity = Some<Scalar>(0.72d) }, Shown = Some(height > 20d * unit),
             };
-        Widget levels = held.Type.Focus.IsNone ? Levels(held, scale, rise) : Widget.Empty;
+        Widget levels = !held.Type.HasSkewback ? Levels(held, scale, rise) : Widget.Empty;
         Seq<WidgetPart> targets = levels.Parts.Filter(static part => part.Input is PartInput.Choose).Strict();
         Scalar preview = targets.Fold((Scalar)0d, static (any, part) => any.Max(new Scalar.StateWeight(part, WidgetStyleState.Hover, WidgetStyleState.Focused)));
         Widget drawing = datums + levels + s_settingOut.GetValue(arch, SettingOutOf).While(1d - preview);
-        Seq<Handle> pulls = held.Reach.IsSome && !arch.Shape.Profile.Foiled && held.Type.Focus.IsNone
+        Seq<Handle> pulls = held.Reach.IsSome && !arch.Shape.Profile.Foiled && !held.Type.HasSkewback
             ? CompassPulls(state, rise, scale, unit, follows)
             : [];
         Scalar approach = targets.Fold(near.Max(crown.Grip.In(WidgetStyleState.Hover)), static (any, part) => any.Max(new Scalar.Proximity(part) < 96d));
@@ -287,12 +287,14 @@ internal static class Construction {
 
     private static Seq<Handle> Centers(Arch arch, Bound<double> rise, Scale scale, Scalar unit, Func<Complex, ColorBinding> paint) {
         Seq<(double Rise, Complex Center)> samples = s_centers.GetOrAdd((arch.Shape, scale.Rescaled(1d / arch.Length)),
-            static key => SettingOut.Centers(key.Shape, key.Rise));
+            static key => SettingOut.Centers(key.Shape, new RiseRange(key.Rise.Low.At, key.Rise.High.At) {
+                Proportions = key.Rise.Landmarks.Map(static mark => (mark.At, mark.Name)).Strict(),
+            }));
         return samples.Map(static (sample, index) => (Sample: sample, Index: index))
             .Find(row => row.Sample.Rise == double.Abs(arch.Shape.Rise))
             .Filter(_ => samples.Count > 1)
             .ToSeq()
-            .Bind(current => (SettingOut.Axis(current.Sample.Center) ? Seq(1d) : Seq(1d, -1d)).Choose(side =>
+            .Bind(current => (OnAxis(current.Sample.Center) ? Seq(1d) : Seq(1d, -1d)).Choose(side =>
                 Pinned(arch, rise, unit, samples, current, side, paint(current.Sample.Center))))
             .Strict();
     }
@@ -300,7 +302,7 @@ internal static class Construction {
     private static Option<Handle> Pinned(Arch arch, Bound<double> rise, Scalar unit, Seq<(double Rise, Complex Center)> samples,
         ((double Rise, Complex Center) Sample, int Index) current, double side, ColorBinding ink) {
         double signed = double.CopySign(arch.Length, arch.Rise);
-        Seq<Point3d> points = samples.Map(sample => arch.At(SettingOut.Reflect(sample.Center, side))).Strict();
+        Seq<Point3d> points = samples.Map(sample => arch.At(Reflect(sample.Center, side))).Strict();
         Vector3d tangent = points[int.Min(current.Index + 1, points.Count - 1)] - points[int.Max(current.Index - 1, 0)];
         Scalar separate = side > 0d ? 1d : double.Abs(current.Sample.Center.Real) * arch.Length >= 8d * unit;
         return Rail.Through(samples.Zip(points).Map(row => (row.First.Rise * signed, row.Second)).Strict()).Map(rail => Marked(
@@ -327,8 +329,8 @@ internal static class Construction {
                 : ArchParameters.Radius(state.Value, scale, row.Index).Map(property => {
                     Bound<double> radius = state.Of(property);
                     return Seq(1d, -1d).Map(side => {
-                        Point3d start = arch.At(SettingOut.Reflect(arc.Center, side));
-                        Vector3d vector = arch.At(SettingOut.Reflect(arc.Center + spoke, side)) - start;
+                        Point3d start = arch.At(Reflect(arc.Center, side));
+                        Vector3d vector = arch.At(Reflect(arc.Center + spoke, side)) - start;
                         Vector3d along = vector / vector.Length;
                         Point3d origin = start - 0.38d * vector;
                         Rhino.Geometry.Plane plane = new(origin, along, Vector3d.CrossProduct(arch.Facing.ZAxis, along));

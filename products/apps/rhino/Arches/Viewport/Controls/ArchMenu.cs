@@ -3,12 +3,12 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Arches.Commands;
 using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Profiles;
 using Arches.Viewport.Drawing;
+using Arches.Walls;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Geometry.Statics;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -177,13 +177,13 @@ internal static class ArchMenu {
         }).Strict();
 
         StripArtwork Sketch(Seq<Complex> outline) {
-            double span = 2d * double.Max(-Strokes.Foot.Real, outline.Map(static point => double.Abs(point.Real)).Max(0d));
+            double span = 2d * double.Max(-ArchProfile.Foot.Real, outline.Map(static point => double.Abs(point.Real)).Max(0d));
             double low = double.Min(0d, outline.Map(static point => point.Imaginary).Min(0d));
             double high = double.Max(0d, outline.Map(static point => point.Imaginary).Max(0d));
             return new(PhysicalAxis.Horizontal, illustration, Vector2d.Zero, 0d, (at, frame) => {
                 double scale = double.Min(frame.X / span, frame.Y / double.Max(high - low, RhinoMath.ZeroTolerance));
                 ScalarPoint On(Complex point) => new(at.X + point.Real * scale, at.Y + (point.Imaginary - (low + high) / 2d) * scale, 0d);
-                return [new Primitive.Path(On(Strokes.Foot), On(-Strokes.Foot)), new Primitive.Path(outline.Map(On).Strict())];
+                return [new Primitive.Path(On(ArchProfile.Foot), On(-ArchProfile.Foot)), new Primitive.Path(outline.Map(On).Strict())];
             }) { Style = new WidgetStyle { Width = Some<Scalar>(1.05d) } };
         }
 
@@ -377,7 +377,7 @@ internal static class ArchMenu {
             FontSize = Some<Scalar>(11d), Inset = new Vector2d(4d, 2d), Reveal = WidgetReveal.Always,
         };
         Seq<Option<Point3d>> positions = arch.Stood.Bind(bay => bay.Section.ToSeq().Bind(section => {
-            Seq<Complex>[] faces = [.. ArchGeometry.Faces(bay, section)];
+            Seq<Complex>[] faces = [.. section.FacesTo(bay.Floor)];
             return ArchEditing.StoneOrder(section, toSeq(faces))
                 .Map(index => Load.Region(faces[index], 1d).Map(load => bay.At(load.At)).ToOption());
         }));

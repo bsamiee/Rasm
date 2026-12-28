@@ -1,10 +1,10 @@
 using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
-using Arches.Modeling.Profiles;
+using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
+using Arches.Walls;
 using Rasm.Geometry.Curves;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;

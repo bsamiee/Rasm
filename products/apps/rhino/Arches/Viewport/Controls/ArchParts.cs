@@ -1,10 +1,9 @@
 using System.Globalization;
 using System.Linq.Expressions;
-using Arches.Commands;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Profiles;
+using Arches.Placement;
 using Arches.Viewport.Drawing;
 using Arches.Viewport.Inspection;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -149,7 +148,7 @@ internal static class ArchParts {
         : Handles.Paired(KeyModifiers.Primary, [Footed(arch, state, 0d, 1d), Footed(arch, state, 1d, -1d)], [Footed(arch, state, 0.5, 1d), Footed(arch, state, 0.5, -1d)])) with {
         Matched = Matches(static (_, other) => Caught(other.Span.Start, other.Span.End, 2.6d)),
         Follows = static state => state.Arch.Row.Rail.IsSome ? ArchReason.CurveSetsSpan.Message
-            : state.Type.Focus.IsSome ? new Readout() : Readout.Of($"rise {Readout.Length(double.Abs(state.Rise))}"),
+            : state.Type.HasSkewback ? new Readout() : Readout.Of($"rise {Readout.Length(double.Abs(state.Rise))}"),
     };
 
     private static Handle Footed(Arch arch, WidgetState<ArchState> state, double still, double side) {
@@ -359,7 +358,7 @@ internal static class ArchParts {
         Option<(WidgetPart NegativeY, WidgetPart PositiveY)> transverse) {
         (Plane plane, double scale) = ArchGuides.StoneGuide(arch, section, stone);
         bool middle = section.Middle == Some(stone);
-        bool foot = !middle && arch.Shape.Type.Focus.IsNone && (stone is 0 || stone == section.Ring.Count - 1);
+        bool foot = !middle && !arch.Shape.Type.HasSkewback && (stone is 0 || stone == section.Ring.Count - 1);
         Bound<double> pull = state.Of(middle ? ArchParameters.KeyProjection : foot ? ArchParameters.Foot : ArchParameters.Ring);
         double pace = middle || foot ? 1d : scale;
         Point3d origin = plane.Origin - plane.XAxis * (pull.Value.IfNone(0d) * pace);
@@ -418,9 +417,9 @@ internal static class ArchParts {
         Readout Measured() {
             (double inside, double outside) = section.EdgeLengths(stone);
             Readout measured = Readout.Of($"Inside {Readout.Length(inside * arch.Length)}   Outside {Readout.Length(outside * arch.Length)}\n");
-            return state.Value.Thrust ? measured : measured + Standing.Known(arch).Map(result => result.Match(
+            return state.Value.Thrust ? measured : measured + ThrustSolutions.Known(arch).Map(result => result.Match(
                 Succ: solution => (Readout)(ThrustReadout.Status(solution, arch) + "\n"),
-                Fail: error => (Readout)(Standing.Unavailable(arch, error) + "\n")))
+                Fail: error => (Readout)(ThrustSolutions.Unavailable(arch, error) + "\n")))
                 .IfNone((Readout)"Calculating thrust\n");
         }
     }
@@ -433,7 +432,7 @@ internal static class ArchParts {
     public static Seq<Handle<ArchState>> Controls { get; } = [
         s_springings,
         Part(ArchParameters.Stilt, SpringingLine) with {
-            Matched = Matches(static (arch, other) => Caught(other.Facing.PointAt(other.Length / 2d, 0d), arch.Facing.PointAt(-arch.Length / 2d, 0d), 1.4d, Mark.Drawn)),
+            Matched = Matches(static (arch, other) => Caught(other.Facing.PointAt(other.Length / 2d, 0d), arch.Facing.PointAt(-arch.Length / 2d, 0d), 1.4d, GuideDrawing.Broken)),
             Follows = static state => Readout.Of($"crown at {Readout.Length(state.Arch.Stilt + state.Arch.Shape.Profile.Rise * state.Span)}"),
         },
         Part(ArchParameters.Ring, Ring) with {
@@ -446,10 +445,10 @@ internal static class ArchParts {
                     Style = Square(120d, 12d),
                     HoverInstance = new Key.Ordinal(station is 0d ? 0U : (uint)section.Ring.Count),
                 }))) with {
-            Offered = static state => state.Arch.Ring.IsSome && state.Type.Focus.IsNone,
+            Offered = static state => state.Arch.Ring.IsSome && !state.Type.HasSkewback,
         },
         RingPart(ArchParameters.Slope, Slope) with {
-            Offered = static state => state.Arch.Ring.IsSome && state.Type.Focus.IsSome,
+            Offered = static state => state.Arch.Ring.IsSome && state.Type.HasSkewback,
             Explanation = static state => GuideDrawing.SettingOutOf(state.Arch),
             Alongside = static state => GuideDrawing.SettingOutBeside(state.Arch),
             Follows = static state => Readout.Of($"joints meet {Readout.Length(state.Span / 2d * double.Tan(state.Stone.Slope))} below"),
@@ -488,7 +487,7 @@ internal static class ArchParts {
         Typed(ArchParameters.Lobes) with { Offered = static state => state.Type.Lobes.IsSome },
         Typed(ArchParameters.Keystone) with { Offered = static state => state.Arch.Ring.IsSome },
         Typed(ArchParameters.Joint) with { Offered = static state => state.Arch.Ring.IsSome },
-        Typed(ArchParameters.Corner) with { Offered = static state => state.Arch.Ring.IsSome && state.Arch.Shape.Profile.Pointed && state.Type.Focus.IsNone },
+        Typed(ArchParameters.Corner) with { Offered = static state => state.Arch.Ring.IsSome && state.Arch.Shape.Profile.Pointed && !state.Type.HasSkewback },
     ];
 
     public static Seq<Handle<ArchState>> All { get; } = Crown(None).Cons(Controls);

@@ -1,17 +1,16 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
-using Arches.Modeling.Profiles;
+using Arches.Commands;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 
-namespace Arches.Commands;
+namespace Arches.Placement;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -67,7 +66,7 @@ internal sealed record PlacedArch(PlacementSession Settings, Arch Arch, Seq<Plac
     public Option<ObjectRevision> Wall => Settings.CuttingWall;
 }
 
-internal sealed record PlacementSession(ArchShape Shape, ArchRing Ring) {
+internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
     private static readonly ConditionalWeakTable<PlacementSession, Lazy<Option<ArchState>>> s_shown = [];
 
     public double Metres { get; init; } = 1d;
@@ -92,7 +91,7 @@ internal sealed record PlacementSession(ArchShape Shape, ArchRing Ring) {
 
     public static PlacementSession First(ArchFamily family) {
         ArchShape shape = ArchShape.First(family.Types[0]);
-        return new PlacementSession(shape, ArchRing.Shares(shape));
+        return new PlacementSession(shape, RingProportions.Of(shape.Type));
     }
 
     private Option<ArchGround> Ground => Site.Map(static site => site.Ground);
@@ -134,7 +133,7 @@ internal sealed record PlacementSession(ArchShape Shape, ArchRing Ring) {
         return this with {
             Named = true,
             Shape = shape,
-            Ring = Type.Focus.IsSome == type.Focus.IsSome ? Ring : Ring with { Crown = ArchRing.Shares(shape).Crown },
+            Ring = Type.HasSkewback == type.HasSkewback ? Ring : Ring.Taking(type),
         };
     }
 
@@ -144,13 +143,8 @@ internal sealed record PlacementSession(ArchShape Shape, ArchRing Ring) {
             Stones = arch.Ring.IsSome,
             Row = arch.Row with { Rail = None },
             StiltRatio = arch.Stilt / arch.Length,
-            Ring = arch.Ring.Map(ring => {
-                ArchRing share = ring.Shared(arch.Length, Metres);
-                return arch.Wall.IsSome || (Ring.Deepest.IsSome && ring.Depth.Equals(Ring.Sized(arch.Length, Metres).Depth)
-                        && !Edits.ContainsKey(ArchParameters.Depth.Key))
-                    ? share with { Depth = Ring.Depth, Deepest = Ring.Deepest }
-                    : share;
-            }).IfNone(Ring),
+            Ring = arch.Ring.Map(ring => Ring.Remembered(ring, arch.Length, Metres,
+                walled: arch.Wall.IsSome, typed: Edits.ContainsKey(ArchParameters.Depth.Key))).IfNone(Ring),
         };
 
     // --- [STAGES]

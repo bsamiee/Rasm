@@ -1,0 +1,51 @@
+namespace Rasm.Masonry;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[SmartEnum]
+public sealed partial class MasonryReason : IFaultReason {
+    public string Message { get; }
+
+    // --- [PROFILES]
+
+    public static readonly MasonryReason Sunk = new("An arch has to rise above its springing line");
+    public static readonly MasonryReason HalfCirclePassed = new("Past the half circle an arch is a horseshoe");
+    public static readonly MasonryReason HalfCircleMissed = new("Lower than a half circle an arch is segmental");
+    public static readonly MasonryReason NothingReturns = new("Lower and nothing returns: it is a pointed third");
+    public static readonly MasonryReason LobeUnfooted = new("Lower than a half circle the foot has no lobe to stand on");
+    public static readonly MasonryReason HaunchSinks = new("Lower and the haunch turns down before it meets the crown");
+    public static readonly MasonryReason HaunchStraightens = new("Higher and the haunch turns less than 45°");
+    public static readonly MasonryReason HaunchFolds = new("Higher and the hollow haunch folds under itself");
+    public static readonly MasonryReason CentersMiss = new("Flatter and its five centers no longer meet");
+    public static readonly MasonryReason ShortOfEquilateral = new("Lower than the equilateral, take Drop");
+    public static readonly MasonryReason PastEquilateral = new("Higher than the equilateral, take Lancet");
+    public static readonly MasonryReason HalfEllipse = new("Higher than a half circle, take Elliptical");
+    public static readonly MasonryReason CrownLevel = new("Lower and the crown flattens to a level line");
+    public static readonly MasonryReason PersianPassed = new("Higher and it is the Persian arch");
+    public static readonly MasonryReason StonesHang = new("Lower than level the stones hang");
+    public static readonly MasonryReason CamberPassed = new("More camber and it is a segmental arch");
+    public static readonly MasonryReason LobesFew = new("Two lobes is the fewest");
+    public static readonly MasonryReason LobesMany = new("The profile has too many lobes");
+    public static readonly MasonryReason RiseMissing = new("The rise is no length");
+
+    // --- [RINGS]
+
+    public static readonly MasonryReason HollowPassed = new("Thicker and the ring passes the center of a hollow arc");
+    public static readonly MasonryReason FootBreaks = new("Thinner than a quarter of the crown and the foot breaks");
+    public static readonly MasonryReason NoStone = new("One stone is the least");
+    public static readonly MasonryReason KeystoneAlone = new("A keystone needs a stone on each side");
+    public static readonly MasonryReason StonesThin = new("More and a stone is thinner than its joints");
+    public static readonly MasonryReason CamberExposed = new("The ring crown must stand above the camber");
+    public static readonly MasonryReason JointsWide = new("Wider and a joint is thicker than its stones");
+    public static readonly MasonryReason KeystoneSunk = new("A keystone ends level with the ring");
+    public static readonly MasonryReason KeystoneNarrow = new("Half a stone is the narrowest keystone");
+    public static readonly MasonryReason KeystoneWide = new("Two stones is the widest keystone");
+    public static readonly MasonryReason AbutmentFlat = new("Flatter and the end stones break off");
+    public static readonly MasonryReason AbutmentSteep = new("Steeper and the stones slide down");
+
+    // --- [LOADS]
+
+    public static readonly MasonryReason GravityOutsideSection = new("Gravity acts across the arch face");
+    public static readonly MasonryReason WallGravityOutsideSection = new("Wall load requires gravity toward the ring in its plane");
+    public static readonly MasonryReason LoadBroken = new("The wall load has no finite height or thickness");
+}

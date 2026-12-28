@@ -1,4 +1,4 @@
-using Arches.Modeling.Masonry;
+using Arches.Walls;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Units;
@@ -6,7 +6,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
 using Rhino.DocObjects;
 
-namespace Arches.Modeling.Placement;
+namespace Arches.Placement;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,9 +1,9 @@
 using System.Collections.Generic;
 using System.Globalization;
-using Arches.Modeling.Profiles;
 using Arches.Viewport.Inspection;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Widgets;

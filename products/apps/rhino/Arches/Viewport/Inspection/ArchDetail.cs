@@ -1,13 +1,12 @@
 using System.Globalization;
 using System.Numerics;
-using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Profiles;
 using Arches.Viewport.Controls;
 using Arches.Viewport.Drawing;
 using MathNet.Numerics;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Statics;
+using Rasm.Masonry.Arches;
+using Rasm.Masonry.Stability;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Details;
@@ -146,8 +145,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
             _ when plotBed.IsSome => (from picked in plotBed
                                       from bay in State.Arch.Stood.At(picked.Bay)
                                       from section in bay.Section
-                                      from standing in Standing.Known(bay).Bind(static result => result.ToOption())
-                                      from bed in standing.AtBed(picked.Bed)
+                                      from standing in ThrustSolutions.Known(bay).Bind(static result => result.ToOption())
+                                      from bed in standing.Beds.At(picked.Bed)
                                       select ForceDetail(widget, bay, section, picked.Bay, standing, bed)).Flatten(),
             (_, true) when widget.Active(ArchParameters.Tilt) => Moved(State.Placed, widget),
             _ when row && (widget.Held || widget.Inspecting || foreshortened) && State.Arch.Row.Rail.IsSome => RowPlan(widget, cursor),
@@ -170,8 +169,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
     private Option<DetailPlacement> Plan(WidgetState<ArchState> widget, Arch bay, double side, bool depthActive) {
         double end = (side + 1d) / 2d;
         return (from ring in bay.Ring
-                from plan in SettingOut.Footprint(bay)
-                from outside in SettingOut.Footprint(bay, outsideRing: true)
+                from plan in bay.Footprint()
+                from outside in bay.Footprint(outsideRing: true)
                 select Draw(ring, plan, outside)).Flatten();
 
         Option<DetailPlacement> Draw(ArchRing ring, (Line Front, Line Back) plan, (Line Front, Line Back) outside) {
@@ -215,7 +214,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
         Point2d Project(Point3d point) => new((point - arch.Span.Frame.Origin) * arch.Span.Frame.XAxis, (point - arch.Span.Frame.Origin) * arch.Inward);
         Seq<(Line Front, Line Back)> plans = arch.Stood.Map(bay => {
             Line span = new(bay.Span.Start, bay.Span.End);
-            return SettingOut.Footprint(bay, outsideRing: true).IfNone((Front: span, Back: span));
+            return bay.Footprint(outsideRing: true).IfNone((Front: span, Back: span));
         }).Strict();
         Seq<Point2d> corners = plans.Bind(plan => Seq(plan.Front.From, plan.Front.To, plan.Back.From, plan.Back.To).Map(Project));
         Seq<(double Distance, int Index)> candidates = plans.Map((plan, index) => (cursor.DistanceTo(Client(plan.Front.PointAt(0.5d))), index));
@@ -264,7 +263,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
                 new DetailMark.Path(outline.Map(project), GuideDrawing.Faded(GuideDrawing.Ink, 0.6d), 0.8d) { Dash = DashPattern.Of(3d, 3d) });
             Seq<DetailMark> faces = bays.Bind(bay => {
                 Point2d Front(Complex point) => At(bay.At(point));
-                return bay.Section.ToSeq().Bind(section => ArchGeometry.Faces(bay, section).Map(DetailMark (face, at) => bay == subject && selected == Some(at)
+                return bay.Section.ToSeq().Bind(section => section.FacesTo(bay.Floor).Map(DetailMark (face, at) => bay == subject && selected == Some(at)
                         ? new DetailMark.Path(face.Map(Front), GuideDrawing.Active, 1.5d) { Fill = GuideDrawing.Faded(GuideDrawing.Active, 0.18d) }
                         : new DetailMark.Path(face.Map(Front), GuideDrawing.Ink, 0.9d) { Fill = GuideDrawing.Faded(GuideDrawing.Ink, 0.07d) }))
                     .Add(new DetailMark.Path(bay.Shape.Profile.Line.Sampled().Map(Front), rising && bay == subject ? GuideDrawing.Active : GuideDrawing.Ink, 1.35d));
@@ -366,7 +365,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
                     ? Some(projection.Model(radius) with { Objects = [State.Owner] }) : None;
                 ColorBinding ink = GuideDrawing.Faded(GuideDrawing.Ink, image.IsSome ? 0.32d : 0.59d);
                 Option<ColorBinding> fill = image.IsNone ? Some(GuideDrawing.Faded(GuideDrawing.Ink, 0.34d)) : None;
-                Seq<DetailMark> context = ArchGeometry.Faces(arch, section).Map(face => face.Map(Face).Strict())
+                Seq<DetailMark> context = section.FacesTo(arch.Floor).Map(face => face.Map(Face).Strict())
                     .Filter(points => points.Min(static point => point.X) <= radius && points.Max(static point => point.X) >= -radius
                         && points.Min(static point => point.Y) <= radius && points.Max(static point => point.Y) >= -radius)
                     .Map<DetailMark>(points => new DetailMark.Path(points, ink, 0.9d) { Closed = true, Fill = fill });
@@ -506,15 +505,15 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
         }
     }
 
-    private Option<DetailPlacement> ForceDetail(WidgetState<ArchState> widget, Arch bay, RingSection section, int bayIndex, Standing standing, Standing.Bed selected) {
+    private Option<DetailPlacement> ForceDetail(WidgetState<ArchState> widget, Arch bay, RingSection section, int bayIndex, RingStability standing, BedThrust selected) {
         Joint joint = selected.Governing.Joint;
         int index = selected.Ordinal;
         Point3d anchor = bay.At(joint.Middle);
         return DetailProjection.Fit(bay.Facing, anchor, [bay.At(joint.Intrados), bay.At(joint.Extrados)], 0.47d * Radius).Bind(fit => {
             Point2d Face(Complex point) => fit.Project(bay.At(point));
-            Seq<DetailMark> context = Seq(index - 1, index).Choose(stone => stone >= 0 && stone < section.Ring.Count ? Some(section.Face(stone)) : None)
+            Seq<DetailMark> context = Seq(index - 1, index).Choose(stone => stone >= 0 && stone < section.Ring.Count ? Some(section.Faces[stone]) : None)
                 .Map<DetailMark>(face => new DetailMark.Path(face.Map(Face), GuideDrawing.Faded(GuideDrawing.Ink, 0.67d), 0.9d) { Closed = true, Fill = GuideDrawing.Faded(GuideDrawing.Ink, 0.08d) });
-            string name = selected.Name(CultureInfo.CurrentCulture) + (selected.Result.Faces.IsEmpty ? "" : " · Governing face");
+            string name = ThrustReadout.Name(selected, CultureInfo.CurrentCulture) + (selected.Result.Faces.IsEmpty ? "" : " · Governing face");
             Readout title = State.Bays > 1 ? string.Create(CultureInfo.CurrentCulture, $"Bay {bayIndex + 1} · {name}") : name;
             return Drawn(widget, anchor, Radius, title, fit.PointsPerUnit, [
                 Grid(widget.Units, fit.PointsPerUnit, Face(Complex.Zero)), .. context, .. ThrustDetail.At(bay, Face, joint, "Bed", Radius, s_paper, Some((standing, selected))),
@@ -539,7 +538,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
             => (upright
                 ? Seq(arch.Span.Frame.Origin, arch.Top, arch.Top + arch.Inward * arch.Ring.Map(static ring => ring.Depth).IfNone(0d),
                     arch.Span.Frame.Origin + arch.Inward * arch.Ring.Map(static ring => ring.Depth).IfNone(0d))
-                : SettingOut.Footprint(arch).Map(static plan => Seq(plan.Front.From, plan.Front.To, plan.Back.To, plan.Back.From))
+                : arch.Footprint().Map(static plan => Seq(plan.Front.From, plan.Front.To, plan.Back.To, plan.Back.From))
                     .IfNone(() => Seq(arch.Span.Start, arch.Span.End))).Map(Project).Strict();
         (Seq<Point2d> previous, Seq<Point2d> live) = (Outline(before), Outline(State.Arch));
         int index = upright ? 1 : 0;

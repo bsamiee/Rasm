@@ -1,9 +1,9 @@
 using System.Runtime.CompilerServices;
 using Arches.Commands;
 using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Profiles;
 using Arches.Viewport;
+using Arches.Walls;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -29,6 +29,11 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     private static readonly CommandPresentation s_title = new(nameof(Arches));
 
+    private static readonly Seq<Seq<ArchFamily>> s_families = [
+        [ArchFamily.Circular, ArchFamily.Horseshoe], [ArchFamily.Gothic, ArchFamily.Ogee],
+        [ArchFamily.ThreeCentered, ArchFamily.FourCentered], [ArchFamily.Multifoil, ArchFamily.Catenary, ArchFamily.Flat],
+    ];
+
     private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Edit, ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones];
 
     public static PlugInDefinition Definition { get; } = new() {
@@ -47,7 +52,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         ],
         Toolbars = new RuiFile {
             Toolbars = [new ToolbarDefinition(s_title, [
-                .. ArchFamily.Items.GroupBy(static family => family.Group).OrderBy(static group => group.Key).Select(static group => toSeq(group).Bind(Items).Strict()),
+                .. s_families.Map(static group => group.Bind(Items).Strict()),
                 Seq<CommandItem<Macro>>(ArchIncrements.Item) + s_actions.Map<CommandItem<Macro>>(static action => action.Item),
             ])],
         },

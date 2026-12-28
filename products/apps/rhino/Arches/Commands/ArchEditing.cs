@@ -1,12 +1,12 @@
 using System.Globalization;
 using System.Numerics;
 using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
-using Arches.Modeling.Profiles;
+using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
+using Arches.Walls;
 using Rasm.Geometry.Statics;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -130,7 +130,7 @@ internal static class ArchEditing {
                        .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, piece).Map(_ => member))).As()).OnMainThread
            from bays in IO.lift(arch.Bays.Bind(arches => arches.Traverse(bay =>
                bay.Section.ToFin(Fault.Of(ArchReason.Line, id)).Map(section =>
-                   (Bay: bay, Section: section, Faces: ArchGeometry.Faces(bay, section).Strict()))).As()))
+                   (Bay: bay, Section: section, Faces: section.FacesTo(bay.Floor).Strict()))).As()))
            let offsets = bays.Scan(0, static (start, bay) => start + bay.Faces.Count)
            let layout = bays.Zip(offsets).Map((pair, bay) => StoneOrder(pair.First.Section, pair.First.Faces).Map(member =>
                (Index: pair.Second + member, Bay: bay, Member: member, Layout: pair.First))).Flatten().Strict()

@@ -1,11 +1,11 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
-using Arches.Modeling.Profiles;
+using Arches.Placement;
+using Arches.Walls;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
@@ -44,6 +44,9 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public double Rise => Shape.Rise * Length;
 
     [JsonIgnore]
+    public double Floor => -Stilt / Length;
+
+    [JsonIgnore]
     public Vector3d Up => Span.Frame.YAxis * double.CopySign(1d, Shape.Rise);
 
     [JsonIgnore]
@@ -67,20 +70,17 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public Point3d Top => Facing.PointAt(0d, Shape.Profile.Rise * Length);
 
     [JsonIgnore]
-    public Option<double> Above => Wall.Map(wall => (wall.Top - Stilt) / Length);
-
-    [JsonIgnore]
     public bool Plumb => Up.IsParallelTo(Vector3d.ZAxis) is not 0;
 
     // --- [OUTLINES]
 
     [JsonIgnore]
     public Seq<Point3d> Contour
-        => s_contours.GetValue(this, static arch => new(() => arch.At(s_envelopes.GetOrAdd((arch.Shape, arch.Section, -arch.Stilt / arch.Length),
+        => s_contours.GetValue(this, static arch => new(() => arch.At(s_envelopes.GetOrAdd((arch.Shape, arch.Section, arch.Floor),
             static key => key.Section.Map(section => section.Outline(key.Floor)).IfNone(() => {
                 Seq<Complex> line = key.Shape.Profile.Line.Sampled();
                 Complex floor = new(0d, key.Floor);
-                return key.Floor < 0d ? (Strokes.Foot + floor).Cons(line).Add(floor - Strokes.Foot) : line;
+                return key.Floor < 0d ? (ArchProfile.Foot + floor).Cons(line).Add(floor - ArchProfile.Foot) : line;
             }))))).Value;
 
     public Point3d At(Complex at) => Facing.PointAt(at.Real * Length, at.Imaginary * Length);
@@ -103,6 +103,15 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         (Transform crown, Transform jamb) = (Deep(depth), Deep(depth, belowSpringing: true));
         return point => ((point - frame.Origin) * frame.YAxis < 0d ? jamb : crown) * point;
     }
+
+    public Option<(Line Front, Line Back)> Footprint(bool outsideRing = false)
+        => Ring.Map(ring => {
+            Vector3d extension = Span.Frame.XAxis * Section.Filter(_ => outsideRing)
+                .Map(section => double.Max(0d, ArchProfile.Foot.Real - section.JambAt(Floor).Real) * Length).IfNone(0d);
+            Line front = new(Span.Start - extension, Span.End + extension);
+            Transform deep = Deep(ring.Depth, belowSpringing: true);
+            return (front, new Line(deep * front.From, deep * front.To));
+        });
 
     // --- [BAYS]
 
@@ -145,25 +154,13 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
                    .Bind(_ => bay.Ring.Traverse(held => bay.Accepted(held, tolerance)).As())).As()
            select accepted;
 
-    private Fin<ArchRing> Accepted(ArchRing ring, double tolerance) {
-        double thickest = Shape.Profile.Thickest * Length;
-        return from width in Fault.Unless(ring.Crown > tolerance && ring.Crown <= thickest && ring.Foot <= thickest && double.IsFinite(ring.Foot),
-                   ArchReason.HollowPassed, (ring.Crown, ring.Foot))
-               from taper in Fault.Unless(ring.Taper >= 0.25, ArchReason.FootBreaks, ring.Foot)
-               from camber in Fault.Unless(Shape.Type.Focus.IsNone || ring.Crown > double.Abs(Rise), ArchReason.CamberExposed, ring.Crown)
-               from depth in Fault.Unless(ring.Depth > tolerance && double.IsFinite(ring.Depth), ArchReason.DepthClosed, ring.Depth)
-               from jambs in Fault.Unless(1d + ring.Splay(ring.Depth) / Length is > 0d and < double.PositiveInfinity && double.IsFinite(ring.Skew(ring.Depth)),
-                   ArchReason.JambsCross, ring.Depth)
-               from count in Fault.Unless(ring.Count >= (ring.Keystone ? 3 : 1) && ring.Count <= ArchRing.MaximumStones,
-                   ring.Keystone ? ArchReason.KeystoneAlone : ArchReason.StonesThin, ring.Count)
-               from key in Fault.Unless(ring.KeyProjection is >= 0d and < double.PositiveInfinity && (!ring.Keystone || ring.KeyWidth is >= 0.5 and <= 2d),
-                   ArchReason.KeystoneWide, (ring.KeyWidth, ring.KeyProjection))
-               from slope in Fault.Unless(Shape.Type.Focus.IsNone || ring.Slope is > 0d and < double.Pi / 2d, ArchReason.AbutmentFlat, ring.Slope)
-               let section = SectionOf(ring)
-               from beds in Fault.Unless(section.JointsFit, ArchReason.JointsWide, ring.Joint)
-               from pier in Fault.Unless(Row.Bays is 1 || Pier >= 2d * ring.Foot, ArchReason.RingsOverlap, Pier)
-               select section.Ring.Projection == ring.Projection ? ring : ring with { Projection = section.Ring.Projection };
-    }
+    private Fin<ArchRing> Accepted(ArchRing ring, double tolerance)
+        => from section in SectionOf(ring).Accepted(tolerance / Length)
+           from depth in Fault.Unless(ring.Depth > tolerance && double.IsFinite(ring.Depth), ArchReason.DepthClosed, ring.Depth)
+           from jambs in Fault.Unless(1d + ring.Splay(ring.Depth) / Length is > 0d and < double.PositiveInfinity && double.IsFinite(ring.Skew(ring.Depth)),
+               ArchReason.JambsCross, ring.Depth)
+           from pier in Fault.Unless(Row.Bays is 1 || Pier >= 2d * ring.Foot, ArchReason.RingsOverlap, Pier)
+           select section.Ring.Projection == ring.Projection ? ring : ring with { Projection = section.Ring.Projection };
 
     // --- [CHANGES]
 

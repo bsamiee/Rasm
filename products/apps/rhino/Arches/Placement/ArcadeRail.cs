@@ -7,7 +7,7 @@ using Rhino;
 using Rhino.FileIO;
 using Rhino.Runtime;
 
-namespace Arches.Modeling.Placement;
+namespace Arches.Placement;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

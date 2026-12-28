@@ -1,113 +1,16 @@
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using System.Text.Json.Serialization;
-using Arches.Modeling.Profiles;
+using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
 using Rasm.Geometry.Curves;
-using Rasm.Geometry.Sections;
 using Rasm.Geometry.Statics;
-using Rasm.RhinoCommon.Documents.Host;
 
-namespace Arches.Modeling.Masonry;
+namespace Rasm.Masonry.Arches;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record ArchRing(double Crown, double Depth) {
-    internal const int MaximumStones = 99;
-
-    public double Depth { get; init { field = value; Deepest = None; } } = Depth;
-
-    [JsonIgnore]
-    public Option<double> Deepest { get; init; }
-
-    public ArcCorner Corner { get; init; } = ArcCorner.Extended;
-
-    public double Taper { get; init; } = 1d;
-
-    [JsonIgnore]
-    [Display(Name = "Ring at the foot")]
-    public double Foot => Crown * Taper;
-
-    // --- [STONES]
-
-    [Display(Name = "Stones")]
-    public int Count { get; init => field = Keystone ? value | 1 : value; } = 13;
-
-    public double Joint { get; init; }
-
-    [Display(Name = "Abutment")]
-    public double Slope { get; init; } = double.Pi / 3d;
-
-    // --- [KEYSTONE]
-
-    public bool Keystone { get; init => (field, Count) = (value, value ? Count | 1 : Count); }
-
-    [Display(Name = "Keystone")]
-    public double KeyWidth { get; init; } = 1.25;
-
-    internal double BeddingAdjustment => Keystone ? KeyWidth - 1d : 0d;
-
-    public double Projection { get; init; } = 0.25;
-
-    [JsonIgnore]
-    [Display(Name = "Above the ring")]
-    public double KeyProjection => Keystone ? Crown * Projection : 0d;
-
-    // --- [JAMBS]
-
-    [Display(Name = "Jamb")]
-    public double LeftJamb { get; init; }
-
-    [Display(Name = "Jamb")]
-    public double RightJamb { get; init; }
-
-    [JsonIgnore]
-    public bool Square => LeftJamb is 0d && RightJamb is 0d;
-
-    public ArchRing Facing() => this with { Depth = 0d, LeftJamb = 0d, RightJamb = 0d };
-
-    public double Splay(double depth) => depth * (double.Tan(LeftJamb) + double.Tan(RightJamb));
-
-    public double Skew(double depth) => depth * (double.Tan(RightJamb) - double.Tan(LeftJamb)) / 2d;
-
-    // --- [SIZE]
-
-    private double MinimumCrown { get; init; }
-
-    public static ArchRing Shares(ArchShape shape) {
-        bool flat = shape.Type.Focus.IsSome;
-        return new ArchRing(flat ? 0.1 : 1d / 12d, 0.25) { MinimumCrown = flat ? 0.22 : 0d, Deepest = Some(0.8) };
-    }
-
-    public ArchRing Sized(double span, double metres)
-        => this with {
-            Crown = double.Max(Crown * span, MinimumCrown / metres),
-            MinimumCrown = 0d,
-            Joint = Joint / metres,
-            Depth = Deepest.Map(deepest => double.Min(Depth * span, deepest / metres)).IfNone(Depth * span),
-        };
-
-    public ArchRing Shared(double span, double metres) => this with { Crown = Crown / span, Joint = Joint * metres, Depth = Depth / span };
-
-    public ArchRing Scaled(double along, double up, double through) => this with { Crown = Crown * up, Joint = Joint * along, Depth = Depth * through };
-}
-
-internal closed record WallFill {
-    internal sealed record Uniform(double Height, double Depth) : WallFill;
-    internal sealed record Profile(Seq<(double At, double Height, double Depth)> Stations) : WallFill;
-
-    internal bool Valid => this switch {
-        Uniform { Height: var height, Depth: > 0d and < double.PositiveInfinity } => double.IsFinite(height),
-        Uniform => false,
-        Profile { Stations: var stations } => stations.Count > 1
-            && stations.ForAll(static station => double.IsFinite(station.At) && double.IsFinite(station.Height) && station.Depth is >= 0d and < double.PositiveInfinity)
-            && stations.Zip(stations.Tail).ForAll(static pair => pair.First.At < pair.Second.At),
-    };
-}
-
-internal sealed class RingSection {
+public sealed class RingSection {
     private readonly Lazy<Option<(double Inner, double Outer)>> _crownCut;
     private readonly Lazy<(Seq<double> Stations, Seq<Joint> Joints)> _sections;
     private readonly Lazy<Seq<((double Inner, double Outer) Start, (double Inner, double Outer) End)>> _stoneLimits;
@@ -129,11 +32,13 @@ internal sealed class RingSection {
 
     public double KeystoneLimit { get; }
 
+    public double Widths => Ring.Widths;
+
     public Seq<double> Beds { get; }
 
     public Seq<(double From, double To)> Stones { get; }
 
-    internal bool JointsFit { get; }
+    public bool JointsFit { get; }
 
     private Func<double, double> Cut { get; }
 
@@ -143,10 +48,10 @@ internal sealed class RingSection {
         double gap = ring.Joint / Length;
         Beds = count >= (ring.Keystone ? 3 : 1) && count <= ArchRing.MaximumStones
             ? toSeq(Range(0, count + 1)).Map(bed => Station(bed <= count / 2,
-                2d * int.Min(bed, count - bed) / (count + ring.BeddingAdjustment))).Strict()
+                2d * int.Min(bed, count - bed) / ring.Widths)).Strict()
             : [];
         Stones = Beds.Zip(Beds.Tail).Map((pair, stone) => (From: pair.First + (stone is 0 ? 0d : gap), To: pair.Second - (stone == count - 1 ? 0d : gap))).Strict();
-        Middle = Conversions.Present(int.IsOddInteger(Stones.Count), Stones.Count / 2);
+        Middle = int.IsOddInteger(Stones.Count) ? Some(Stones.Count / 2) : None;
         KeystoneLimit = Middle.Map(stone => Profile.ThickestFrom(Stones[stone].From)).IfNone(double.PositiveInfinity);
         Ring = ring.Keystone && ring.Crown > 0d && ring.Crown + ring.KeyProjection > KeystoneLimit
             ? ring with { Projection = double.Max(0d, KeystoneLimit / ring.Crown - 1d) }
@@ -169,8 +74,8 @@ internal sealed class RingSection {
     }
 
     private Func<double, double> FoilCuts(ArcChain arcs) {
-        BitFaster.Caching.ICache<double, double> cache = new ConcurrentLruBuilder<double, double>()
-            .WithCapacity(4 * Stones.Count + arcs.Arcs.Count).WithAtomicGetOrAdd().Build();
+        ICache<double, double> cache = new ConcurrentLruBuilder<double, double>()
+            .WithCapacity(int.Max(3, 4 * Stones.Count + arcs.Arcs.Count)).WithAtomicGetOrAdd().Build();
         return station => station is 0d or 1d or 2d ? station : cache.GetOrAdd(station, along => {
             double share = double.Min(along, 2d - along);
             (Complex point, Complex outward) = Bed(share);
@@ -181,17 +86,30 @@ internal sealed class RingSection {
 
     public double Length => 2d * Profile.Bedding.Length;
 
+    public Fin<RingSection> Accepted(double tolerance)
+        => from width in Fault.Unless(Ring.Crown > tolerance && double.Max(Ring.Crown, Ring.Foot) <= Profile.Thickest * (1d + ArchProfile.Tolerance) && double.IsFinite(Ring.Foot),
+               MasonryReason.HollowPassed, (Ring.Crown, Ring.Foot))
+           from taper in Fault.Unless(Ring.Taper >= 0.25, MasonryReason.FootBreaks, Ring.Foot)
+           from camber in Fault.Unless(Aim.IsNone || Ring.Crown > double.Abs(Shape.Rise), MasonryReason.CamberExposed, Ring.Crown)
+           from count in Fault.Unless(Ring.Count >= (Ring.Keystone ? 3 : 1) && Ring.Count <= ArchRing.MaximumStones,
+               Ring.Keystone ? MasonryReason.KeystoneAlone : MasonryReason.StonesThin, Ring.Count)
+           from key in Fault.Unless(Ring.KeyProjection is >= 0d and < double.PositiveInfinity && (!Ring.Keystone || Ring.KeyWidth is >= 0.5 and <= 2d),
+               MasonryReason.KeystoneWide, (Ring.KeyWidth, Ring.KeyProjection))
+           from slope in Fault.Unless(Aim.IsNone || Ring.Slope is > 0d and < double.Pi / 2d, MasonryReason.AbutmentFlat, Ring.Slope)
+           from beds in Fault.Unless(JointsFit, MasonryReason.JointsWide, Ring.Joint)
+           select this;
+
     // --- [STONES]
 
     public Seq<Joint> Sections => _sections.Value.Joints;
 
-    internal Seq<double> Stations => _sections.Value.Stations;
+    public Seq<double> Stations => _sections.Value.Stations;
 
     public Joint Across(double along) => new(Inner(along), Outer(along));
 
     public double Raised(int stone) => Middle == Some(stone) ? Ring.KeyProjection : 0d;
 
-    internal ((double Inner, double Outer) Start, (double Inner, double Outer) End) StoneStations(int stone) => _stoneLimits.Value[stone];
+    public ((double Inner, double Outer) Start, (double Inner, double Outer) End) StoneStations(int stone) => _stoneLimits.Value[stone];
 
     private ((double Inner, double Outer) Start, (double Inner, double Outer) End) Limits((double From, double To) range, int stone) {
         (double from, double to) = range;
@@ -218,11 +136,10 @@ internal sealed class RingSection {
         return (point, Aim.Map(aim => (point - aim) / Complex.Abs(point - aim)).IfNone(outward));
     }
 
-    public (Func<double, double> AtCount, Func<double, double> CountAt) Bedding(int bed) {
+    public (Func<double, double> AtWidths, Func<double, double> WidthsAt) Bedding(int bed) {
         bool left = bed <= Ring.Count / 2;
         double divisions = 2d * int.Min(bed, Ring.Count - bed);
-        double adjustment = Ring.BeddingAdjustment;
-        return (count => Station(left, divisions / (count + adjustment)), along => divisions / Station(left, along) - adjustment);
+        return (widths => Station(left, divisions / widths), along => divisions / Station(left, along));
     }
 
     private static double Station(bool left, double towardCrown) => left ? towardCrown : 2d - towardCrown;
@@ -276,8 +193,7 @@ internal sealed class RingSection {
         ArcCorner corner = Ring.Corner == ArcCorner.Extended && Profile.Pointed && Profile.Arcs is [.., { Sweep: > 0d } hollow]
             && hollow.Radius - height < double.Abs(hollow.Center.Real) ? ArcCorner.ByCurvature : Ring.Corner;
         Option<ArcChain> exact = Profile.Bedding is ProfileLine.Struck struck && Aim.IsNone && Ring.Taper is 1d
-            ? struck.Whole.Bind(whole => whole.ToOption()
-                .Bind(chain => chain.Offset(height, corner).ToOption() || chain.Offset(height, ArcCorner.ByCurvature).ToOption()))
+            ? struck.Whole.Bind(chain => chain.Offset(height, corner).ToOption() || chain.Offset(height, ArcCorner.ByCurvature).ToOption())
             : None;
         return exact.Match<(Option<ArcChain>, Func<double, Complex>, double, Seq<double>)>(
             Some: chain => (exact, along => chain.At(along / 2d).Point, 2d,
@@ -392,13 +308,13 @@ internal sealed class RingSection {
     public Complex Haunch {
         get {
             Complex foot = Outer(0d);
-            return foot.Real < Strokes.Foot.Real ? foot : Strokes.Foot - Ring.Foot;
+            return foot.Real < ArchProfile.Foot.Real ? foot : ArchProfile.Foot - Ring.Foot;
         }
     }
 
     public Complex JambAt(double floor) {
         Complex haunch = Haunch;
-        return new(floor > haunch.Imaginary ? double.Lerp(Strokes.Foot.Real, haunch.Real, floor / haunch.Imaginary) : haunch.Real, floor);
+        return new(floor > haunch.Imaginary ? double.Lerp(ArchProfile.Foot.Real, haunch.Real, floor / haunch.Imaginary) : haunch.Real, floor);
     }
 
     public Seq<(double From, double To, double Raised)> RoofParts
@@ -409,7 +325,7 @@ internal sealed class RingSection {
 
     public Seq<Complex> Roof => _roof.Value;
 
-    private Seq<Complex> RoofBetween(Seq<(double From, double To, double Raised)> parts, double start, double end)
+    internal Seq<Complex> RoofBetween(Seq<(double From, double To, double Raised)> parts, double start, double end)
         => parts.Bind(part => {
             double from = double.Max(start, part.From);
             double to = double.Min(end, part.To);
@@ -417,61 +333,35 @@ internal sealed class RingSection {
         }).Strict();
 
     public Seq<Complex> Outline(double floor) {
-        Seq<Complex> jamb = floor < 0d ? [JambAt(floor), new(Strokes.Foot.Real, floor)] : [];
-        return (Profile.Line.Sampled() + jamb.Rev().Map(static at => -Complex.Conjugate(at)) + Roof.Rev() + jamb + Strokes.Foot).Strict();
+        Seq<Complex> jamb = floor < 0d ? [JambAt(floor), new(ArchProfile.Foot.Real, floor)] : [];
+        return (Profile.Line.Sampled() + jamb.Rev().Map(static at => -Complex.Conjugate(at)) + Roof.Rev() + jamb + ArchProfile.Foot).Strict();
     }
 
     public Seq<Seq<Complex>> Faces => _stoneFaces.Value;
 
-    public Seq<Complex> Face(int stone) => Faces[stone];
+    public Seq<Seq<Complex>> FacesTo(double floor) => JointsFit ? Faces + JambFaces(floor) : [];
 
-    // --- [LOADS]
+    public Seq<Seq<Complex>> JambFaces(double floor) {
+        return floor < 0d ? Laid() : [];
 
-    public Fin<MasonryRing> Masonry(Option<double> top, CancellationToken token = default)
-        => Masonry(top.Map<WallFill>(static height => new WallFill.Uniform(height, 1d)), new Complex(0d, Shape.Rise < 0d ? 1d : -1d), token);
-
-    public Fin<MasonryRing> Masonry(Option<WallFill> wall, Complex gravity, CancellationToken token = default)
-        => from projected in Fault.Unless(Complex.Abs(gravity) > ArchProfile.Tolerance && Complex.IsFinite(gravity), ArchReason.GravityOutsideSection, gravity)
-           from count in Fault.Unless(!Stones.IsEmpty, ArchReason.StonesThin, Ring.Count)
-           from gaps in Fault.Unless(JointsFit, ArchReason.JointsWide, Ring.Joint)
-           from loaded in Fault.Unless(wall.ForAll(static fill => fill.Valid),
-               ArchReason.Degenerate, wall)
-           from active in guard<Error>(!token.IsCancellationRequested, static () => Errors.Cancelled).ToFin()
-           let rise = Complex.ImaginaryOne * gravity / Complex.Abs(gravity)
-           let fill = wall.Filter(_ => rise.Real > ArchProfile.Tolerance)
-               .Map(spandrel => WallLoads(rise, spandrel)).IfNone(HashMap<int, Load>())
-           from blocks in Faces.Map((face, index) =>
-               from ready in guard<Error>(!token.IsCancellationRequested, static () => Errors.Cancelled).ToFin()
-               from stone in Load.Region(face, 1d)
-               let loads = fill.Find(index).ToSeq().Add(stone)
-               select toSeq(loads.OrderBy(load => (Complex.Conjugate(rise) * load.At).Real))
-                   .Map(load => load with { Force = -load.Force.Imaginary * gravity }).Strict()).Traverse(identity).As()
-           let beds = Beds.Map(Across).Strict()
-           let ends = Stones.Map((_, stone) => StoneEnds(stone)).Strict()
-           let left = Option<Joint>.None.Cons(ends.Map(static stone => Some(stone.End)))
-           let right = ends.Map(static stone => Some(stone.Start)).Add(None)
-           let faces = beds.Zip(left.Zip(right), static (bed, sides) => (sides.First.ToSeq() + sides.Second.ToSeq())
-               .Filter(face => face != bed).Distinct().Strict()).Strict()
-           from ring in MasonryRing.Validated(beds, blocks, ArchProfile.Tolerance, faces)
-           select ring;
-
-    private HashMap<int, Load> WallLoads(Complex rise, WallFill fill) {
-        Complex horizontal = Complex.Conjugate(rise);
-        Seq<(double From, double To, double Raised)> parts = RoofParts;
-        Seq<Seq<Complex>> edges = Beds.Zip(Beds.Tail, (start, end) => RoofBetween(parts, start, end)).Strict();
-        Seq<Option<Complex>> joints = edges.Zip(edges.Skip(1), static (left, right) =>
-            from end in left.Last from start in right.Head select (end + start) / 2d).Strict();
-        Seq<(int Owner, SectionSegment Edge)> roofs = edges.Zip(Option<Complex>.None.Cons(joints).Zip(joints.Add(None))).Map((row, stone) => {
-            Seq<Complex> roof = row.Second.First.ToSeq() + row.First + row.Second.Second.ToSeq();
-            return roof.Zip(roof.Tail, (first, last) => (Owner: stone, Edge: new SectionSegment(horizontal * first, horizontal * last)));
-        }).Flatten().Strict();
-        Seq<(int Owner, SectionSegment Edge)> exposed = SectionLoads.UpperEnvelope(roofs);
-        Seq<SectionCover> cover = fill switch {
-            WallFill.Uniform uniform => exposed.Head.Bind(first => exposed.Last.Map(last =>
-                new SectionCover((first.Edge.Start.Real, uniform.Height, uniform.Depth), (last.Edge.End.Real, uniform.Height, uniform.Depth)))).ToSeq(),
-            WallFill.Profile profile => profile.Stations.Zip(profile.Stations.Tail, static (start, end) => new SectionCover(start, end)).Strict(),
-        };
-        return toHashMap(SectionLoads.Covered(exposed, cover).Map(row =>
-            (row.Owner, new Load(rise * row.FirstMoment / row.Volume, new Complex(0d, -row.Volume)))));
+        Seq<Seq<Complex>> Laid() {
+            double reach = double.Max(Ring.Foot, EdgeLengths(0).Outer);
+            int rows = int.CreateSaturating(double.Clamp(double.Round(-floor / reach, MidpointRounding.ToEven), 1d, ArchRing.MaximumStones));
+            double toe = JambAt(floor).Real;
+            double outerTop = double.Max(floor, Haunch.Imaginary);
+            double gap = double.Min(Ring.Joint / 2d, double.Min(-floor, outerTop - floor) / (3d * rows));
+            return from row in toSeq(Range(0, rows))
+                   let baseShare = row / (double)rows
+                   let topShare = (row + 1d) / rows
+                   let bottom = row is 0 ? 0d : gap
+                   let innerFrom = double.Lerp(floor, 0d, baseShare) + bottom
+                   let outerFrom = double.Lerp(floor, outerTop, baseShare) + bottom
+                   let innerTo = double.Lerp(floor, 0d, topShare) - gap
+                   let outerTo = double.Lerp(floor, outerTop, topShare) - gap
+                   from side in Seq(1d, -1d)
+                   let start = new Complex(side * ArchProfile.Foot.Real, innerFrom)
+                   let peak = outerTo > outerFrom ? Some(new Complex(side * toe, outerTo)) : None
+                   select Seq(start, new Complex(side * ArchProfile.Foot.Real, innerTo)) + peak.ToSeq() + Seq(new Complex(side * toe, outerFrom), start);
+        }
     }
 }

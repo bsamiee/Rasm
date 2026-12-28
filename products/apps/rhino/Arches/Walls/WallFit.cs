@@ -1,8 +1,10 @@
 using System.Numerics;
+using Arches.Modeling;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using Rasm.Geometry.Sections;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -10,7 +12,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rhino.DocObjects;
 
-namespace Arches.Modeling.Masonry;
+namespace Arches.Walls;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -89,7 +91,7 @@ internal static class WallFit {
         Interval depth = face.ZAxis * bay.Inward > 0d ? new Interval(bound.Min.Z, bound.Max.Z) : new Interval(-bound.Max.Z, -bound.Min.Z);
         return from frame in Fault.Unless(face.IsValid && bay.Length is > 0d and < double.PositiveInfinity && double.IsFinite(floor),
                    RhinoReason.Invalid, bay.Span)
-               from gaps in Fault.Unless(bay.Section.ForAll(static section => section.JointsFit), ArchReason.JointsWide, bay.Ring)
+               from gaps in Fault.Unless(bay.Section.ForAll(static section => section.JointsFit), MasonryReason.JointsWide, bay.Ring)
                from contacts in bound.IsValid && bound.Min.Z <= tolerances.Absolute && bound.Max.Z >= -tolerances.Absolute
                    && bound.Max.Y > floor * bay.Length
                    ? Samples(wall, bay, bound, floor, depth, tolerances)

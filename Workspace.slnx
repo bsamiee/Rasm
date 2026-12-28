@@ -7,6 +7,9 @@
             <BuildType Solution="Release|*" Project="Interface" />
         </ProjectType>
     </Configurations>
+    <Folder Name="/libs/dotnet/construction/">
+        <Project Path="libs/dotnet/construction/Rasm.Masonry/Rasm.Masonry.csproj" />
+    </Folder>
     <Folder Name="/libs/dotnet/data/">
         <Project Path="libs/dotnet/data/Rasm.Databases/Rasm.Databases.csproj" />
         <Project Path="libs/dotnet/data/Rasm.S3/Rasm.S3.csproj" />
@@ -79,6 +82,9 @@
     </Folder>
     <Folder Name="/tests/e2e/rhino/">
         <Project Path="tests/e2e/rhino/Darkroom/Darkroom.Installed.Tests.csproj" />
+    </Folder>
+    <Folder Name="/tests/libs/dotnet/construction/">
+        <Project Path="tests/libs/dotnet/construction/Rasm.Masonry/Rasm.Masonry.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/data/">
         <Project Path="tests/libs/dotnet/data/Rasm.Databases/Rasm.Databases.Tests.csproj" />

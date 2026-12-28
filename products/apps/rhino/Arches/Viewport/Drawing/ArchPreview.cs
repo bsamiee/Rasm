@@ -1,8 +1,7 @@
-using Arches.Commands;
 using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
+using Arches.Placement;
 using Rasm.Geometry.Statics;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling;
@@ -135,7 +134,7 @@ internal static class ArchPreview {
         => Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() => {
             bay.Section.Iter(section => {
                 Func<Point3d, Point3d> back = bay.AtDepth(bay.Ring.Map(static ring => ring.Depth).IfNone(0d));
-                ArchGeometry.Faces(bay, section).Iter(face => Append(mesh, bay.At(face), bay.Inward, back));
+                section.FacesTo(bay.Floor).Iter(face => Append(mesh, bay.At(face), bay.Inward, back));
             });
             mesh.Unweld(Rhino.RhinoMath.DefaultAngleTolerance, modifyNormals: true);
             mesh.Normals.ComputeNormals();
@@ -162,7 +161,7 @@ internal static class ArchPreview {
     }
 
     private static Seq<WidgetPart> OutlineStones(Arch bay, RingSection section, WidgetStyle seams, WidgetStyle rear) {
-        Seq<Seq<Point3d>> faces = ArchGeometry.Faces(bay, section).Map(bay.At).Strict();
+        Seq<Seq<Point3d>> faces = section.FacesTo(bay.Floor).Map(bay.At).Strict();
         double depth = bay.Ring.Map(static ring => ring.Depth).IfNone(0d);
         return (double.Abs(depth) > Rhino.RhinoMath.ZeroTolerance ? Seq(Back()) : [])
             .Add(Linework(seams, faces.Map(static face => (Primitive)Outline(face))));

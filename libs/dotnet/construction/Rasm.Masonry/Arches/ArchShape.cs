@@ -2,11 +2,11 @@ using System.Text.Json.Serialization;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 
-namespace Arches.Modeling.Profiles;
+namespace Rasm.Masonry.Arches;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record ArchShape {
+public sealed record ArchShape {
     public const int MaximumLobes = 4096;
 
     private static readonly ICache<(ArchType Type, ArchCrown Crown, int Lobes, double Rise), ArchProfile> s_profiles =
@@ -21,13 +21,13 @@ internal sealed record ArchShape {
         Type = type;
         Crown = type.Crowns.Find(crown.Equals).IfNone(type.Crowns[0]);
         Lobes = type.Lobes.IsNone ? 1 : lobes switch {
-            < 2 => throw new ArgumentOutOfRangeException(nameof(lobes), lobes, ArchReason.LobesFew.Message),
-            > MaximumLobes => throw new ArgumentOutOfRangeException(nameof(lobes), lobes, ArchReason.LobesMany.Message),
+            < 2 => throw new ArgumentOutOfRangeException(nameof(lobes), lobes, MasonryReason.LobesFew.Message),
+            > MaximumLobes => throw new ArgumentOutOfRangeException(nameof(lobes), lobes, MasonryReason.LobesMany.Message),
             _ => lobes,
         };
         Rise = double.IsFinite(rise)
-            ? double.CopySign(type.Rises.Map(scale => scale.Nearest(double.Abs(rise)).At).IfNone(() => ProfileAt(0d).Rise), rise)
-            : throw new ArgumentOutOfRangeException(nameof(rise), rise, ArchReason.Degenerate.Message);
+            ? double.CopySign(type.Rises.Map(range => range.Nearest(double.Abs(rise))).IfNone(() => ProfileAt(0d).Rise), rise)
+            : throw new ArgumentOutOfRangeException(nameof(rise), rise, MasonryReason.RiseMissing.Message);
     }
 
     public static ArchShape First(ArchType type) => new(type, type.Crowns[0], type.Lobes.IfNone(1), type.Start);
@@ -40,7 +40,7 @@ internal sealed record ArchShape {
 
     public ArchShape Taking(ArchType type)
         => new(type, Crown, type.Lobes.Exists(_ => Lobes > 1) ? Lobes : type.Lobes.IfNone(1),
-            double.CopySign(type.Rises.Exists(ends => double.Abs(Rise) >= ends.Low.At && double.Abs(Rise) <= ends.High.At) ? double.Abs(Rise) : type.Start, Rise));
+            double.CopySign(type.Rises.Exists(range => range.Holds(double.Abs(Rise))) ? double.Abs(Rise) : type.Start, Rise));
 
     public ArchShape Risen(double rise) => new(Type.At(double.Abs(rise)), Crown, Lobes, rise);
 
