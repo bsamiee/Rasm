@@ -513,7 +513,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
             bool coarse = active.Keys.HasFlag(HeldKey.Shift);
             Option<Primitive.Ruler> ruler = Ruler.Filter(held => held.SnapTo.Match(Some: bound => bound.Key == motion.By.Key, None: () => primary));
             bool uncalibrated = ruler.Exists(held => motion is Motion.Along { Rail: var track } && !motion.Spans.IsEmpty && held.Rail == track);
-            Option<RailMapping> mapping = uncalibrated ? motion.Spans.Head.Map(span => new RailMapping(scale.Curve, row.Range, span.From, span.To)) : None;
+            Option<RailMapping> mapping = uncalibrated ? motion.Spans.Head.Map(span => new RailMapping(scale.Curve, row.Finite, span.From, span.To)) : None;
             Option<Point3d> startLocal = Returned(motion, scope).ToOption().Map(inverse => inverse * start);
             Option<ViewportScreen> projection = Viewports.Screen(active.Viewport);
             Option<Point2d> Project(double value)
