@@ -19,11 +19,14 @@ from rasm.mahak.rendering.cameras import Camera
 from rasm.mahak.rendering.drawings import Job, opened, Report
 from rasm.mahak.rendering.lighting import lit, located
 from rasm.mahak.rendering.stages import NAMESPACE, square, staged, traced
-from rasm.mahak.rendering.surfaces import coded, formed, plotted, scanned, Surface
+from rasm.mahak.rendering.surfaces import coded, formed, plotted, scanned, Surface, TEXELS
 from rasm.mahak.views.shots import Form
 from rasm.mahak.views.windows import Window
 from rasm.materials.surfaces.fields import Medium, SurfaceFields
+from rasm.materials.surfaces.inputs import value_or
+from rasm.materials.surfaces.normals import uv_frame
 from rasm.materials.surfaces.outputs import install_surface
+from rasm.materials.texture_maps.sampling import ImagePlane, image_texture
 from rasm.nodes.expressions import values
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.geometry.fields import shader_attribute
@@ -35,7 +38,6 @@ from rasm.textures.materials.maps import MaterialMaps
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-TEXELS: Final = 2**23
 RULING: Final = 0.01
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -48,9 +50,10 @@ def laid(surface: Surface, window: Window, maps: MaterialMaps, /) -> tuple[Body,
     first, across = window.frames[0], window.across
     whole = surface.body or (solid(across[0], first.thickness) if first.form is Form.OBJECT else None)
     crossed = Medium.of(maps, first.thickness if whole is None else whole.depth)
-    medium = crossed if not crossed.dispersion or fringed(window, maps, crossed) else msgspec.structs.replace(crossed, dispersion=0.0)
+    medium = crossed if not crossed.dispersion or fringed(window, maps, crossed, whole) else msgspec.structs.replace(crossed, dispersion=0.0)
     around = 0.0 if first.shot.whole else max(0.25 * max(across), 4.0 * medium.depth)
-    return whole or sheet(across, across if surface.tiled else surface.covered, around, medium.depth), medium
+    samples = (min(window.texels[0], 2 * CELLS), min(window.texels[1], 2 * CELLS)) if surface.tiled else surface.samples
+    return whole or sheet(across, across if surface.tiled else surface.covered, samples, around, medium.depth), medium
 
 
 def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
@@ -61,19 +64,27 @@ def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
     square(scene, "backdrop", 4.0 * span, Expr.of(bpy.types.ShaderNodeBsdfTranslucent, paper)).location = (0.0, 0.0, -depth)
 
 
-def fringed(window: Window, maps: MaterialMaps, medium: Medium, /) -> bool:
-    """Tells whether red and blue part by a pixel behind a body, as in a bead or cut glass, by the slant nine tenths of its face stay under.
+def fringed(window: Window, maps: MaterialMaps, medium: Medium, body: Body | None, /) -> bool:
+    """Estimates whether red and blue part by a pixel across a pane and beyond a tilted face.
 
-    Where they do not, dispersion adds the grain of rays of one color each and nothing else.
+    The shift through the pane follows Snell's law. Beyond it, a wedge turns the ray by about the change of
+    index times its angle. Take the angle nine tenths of the relief and of a rounded rim stay under, and the
+    camera distance for a background without a stated distance.
 
     Returns:
         Whether to trace it.
     """
-    first, facing = window.frames[0], maps["geometry_coat_normal"]
-    camera, index = Camera.of(first, window), float(numpy.median(maps["specular_ior"]))
-    lean, slant = math.cos(camera.elevation) / math.sqrt(index**2 - math.cos(camera.elevation) ** 2), float(numpy.quantile(numpy.hypot(facing[..., 0], facing[..., 1]) / facing[..., 2], 0.9))
-    parted = medium.depth * lean * (1.0 + lean**2) / index + (first.backdrop or camera.away) * slant
-    return first.form is Form.OBJECT or medium.dispersion * (index - 1.0) * parted > window.pitch
+    def slant(facing: Plane, /) -> float:
+        return float(numpy.quantile(numpy.arctan2(numpy.hypot(facing[..., 0], facing[..., 1]), numpy.abs(facing[..., 2])), 0.9))
+
+    first, index = window.frames[0], float(numpy.median(maps["specular_ior"]))
+    if index <= 1.0:
+        return False
+    camera = Camera.of(first, window)
+    lean = math.cos(camera.elevation) / math.sqrt(index**2 - math.cos(camera.elevation) ** 2)
+    through = medium.depth * lean * (1.0 + lean**2) / index * abs(math.sin(camera.elevation))
+    wedge = max(slant(maps["geometry_coat_normal"]), slant(body.normals) if body is not None else 0.0)
+    return medium.dispersion * (index - 1.0) * (through + (first.backdrop or camera.away) * wedge) > window.pitch
 
 
 # --- [PICTURES]
@@ -100,12 +111,17 @@ def layer(body: Body, name: str, maps: MaterialMaps, extent: Extent, /) -> Surfa
 def divided(surface: Surface, body: Body, maps: MaterialMaps, heights: Plane, camera: Camera, /) -> Iterable[tuple[Box, Box]]:
     """Divides the picture of a camera so that each part has at full texels the cells it sees and those relief and light inside reach over."""
     inside = float(maps["subsurface_radius_scale"][..., :3].max()) * (maps["subsurface_color"][..., 3].max() > 0.0)
-    across, down = (math.ceil(2.0 * (float(numpy.ptp(heights)) + inside) * CELLS / span) for span in surface.covered)
-    return camera.parts(camera.faced(body.points[body.inner]), body.raised(heights), TEXELS * CELLS**2 / math.prod(surface.shape), (across, down))
+    points = body.raised(heights)
+    rows, columns = points.shape[:2]
+    reach = 2.0 * (float(numpy.ptp(heights)) + inside)
+    across, down = (math.ceil(reach * count / span) for count, span in zip((columns - 1, rows - 1), surface.covered, strict=True))
+    faced = numpy.ones((rows - 1, columns - 1), numpy.bool) if body.bottom is None else camera.faced(points)
+    most = TEXELS * (rows - 1) * (columns - 1) / math.prod(surface.shape)
+    return camera.parts(faced, points, most, (across, down))
 
 
 def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
-    """Draws every lit picture of a window. A surface of more texels than fit lies at one a vertex, and each part of a picture lays the full ones it needs over it."""
+    """Draws every lit picture of a window. Its parts share the whole relief, each shading at full resolution the area it sees."""
     first, scene = window.frames[0], staged(NAMESPACE)
     spent, marks = defaultdict[str, float](float), [perf_counter()]
 
@@ -114,13 +130,19 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         marks.append(perf_counter())
         spent[step] += marks[-1] - marks[-2]
 
-    maps, extent, *heights = surface.fine(((0, CELLS), (0, CELLS))) if surface.tiled or math.prod(surface.shape) <= TEXELS else surface.rough()
+    split = not surface.tiled and math.prod(surface.shape) > TEXELS
+    maps = surface.coarse(surface.samples) if split else surface.fine(surface.extent)[0]
+    heights = None if first.form is Form.OBJECT or surface.tiled else surface.relief(maps)
     passed("forming")
     body, medium = laid(surface, window, maps)
     unwrap(create_object(NAMESPACE, body.mesh, scene.collection))
     if first.backdrop is not None:
         ruled(scene, max(window.across), first.backdrop + body.depth)
-    ground, limits = layer(body, "ground", medium.face(maps), extent), [maps.surveyed.limits]
+    ground, limits = layer(body, "ground", medium.face(maps), surface.extent), [maps.surveyed.limits]
+    if heights is not None:
+        chart, _ = uv_frame(ground.uv_map)
+        relief = image_texture(ImagePlane("mesh height", (heights,)), chart, members={"extension": "EXTEND", "interpolation": "Linear"})
+        ground = msgspec.structs.replace(ground, mesh_height=relief["Red"])
     backs: dict[str, SurfaceFields] = {}
     if surface.back is not None:
         behind = surface.back()
@@ -130,11 +152,12 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
 
     def near(cells: Box, /) -> SurfaceFields:
         """Lays the surface at its own texels over some cells."""
-        held, reach = surface.fine(cells)
+        area = body.extent(cells)
+        held, reach = surface.fine(area)
         limits.append(held.surveyed.limits)
         passed("forming")
-        body.marked("near", body.reading(cells))
-        return msgspec.structs.replace(layer(body, "near", medium.face(held), reach), mesh_height=ground.outermost)
+        body.marked("near", body.reading(area))
+        return msgspec.structs.replace(layer(body, "near", medium.face(held), reach), mesh_height=value_or(ground.mesh_height, ground.outermost))
 
     @lru_cache(maxsize=1)
     def shaded(cells: Box | None, /) -> None:
@@ -149,7 +172,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
     for camera, frames in grouped((Camera.of(frame, window), frame) for frame in taken).items():
         camera.placed(scene)
         canvases = {frame.source: numpy.empty((frame.rows, frame.columns, 3), numpy.uint8) for frame in frames}
-        shares = tuple(divided(surface, body, maps, heights[0], camera)) if heights else ((((0, camera.size[0]), (0, camera.size[1])), None),)
+        shares = tuple(divided(surface, body, maps, value_or(heights, maps.outermost), camera)) if split else ((((0, camera.size[0]), (0, camera.size[1])), None),)
         parts.append(len(shares))
         for part, cells in shares:
             shaded(cells)

@@ -1,6 +1,7 @@
 """Cameras over a window: where each stands, the pixels in which it sees a place, and the parts its picture is drawn in."""
 
 from collections.abc import Iterator
+from functools import reduce
 from itertools import chain
 import math
 from typing import Self
@@ -71,7 +72,7 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True):
         return 0.5 * self.size[0] + across * scale, 0.5 * self.size[1] - (along * sine + up * cosine) * scale
 
     def faced(self, points: NDArray[numpy.float64], /) -> NDArray[numpy.bool]:
-        """Tells the cells that lie open to the camera before relief tilts them."""
+        """Tells the cells that lie open to the camera."""
         normal = numpy.cross(points[1:, 1:] - points[:-1, :-1], points[:-1, 1:] - points[1:, :-1])
         sight = numpy.add(self.direction, self.nearness * numpy.subtract((*self.target, 0.0), points[1:, 1:]))
         return numpy.asarray((normal * sight).sum(-1) > 0.0, numpy.bool)
@@ -83,8 +84,8 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True):
             Columns and rows of a part in pixels, and of the cells it takes at full texels: those `faced` it sees at `points`, and as many of a `margin` around them as `most` allows.
         """
         corners = numpy.stack(self.seen(points))
-        around = numpy.stack((corners[:, :-1, :-1], corners[:, 1:, :-1], corners[:, :-1, 1:], corners[:, 1:, 1:]))
-        lows, highs = around.min(0), around.max(0)
+        around = corners[:, :-1, :-1], corners[:, 1:, :-1], corners[:, :-1, 1:], corners[:, 1:, 1:]
+        lows, highs = reduce(numpy.minimum, around), reduce(numpy.maximum, around)
 
         def cells(part: Box, /) -> Box:
             inside = ((high >= first - 1) & (low <= last + 1) for (first, last), low, high in zip(part, lows, highs, strict=True))

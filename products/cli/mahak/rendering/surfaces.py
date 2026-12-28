@@ -9,7 +9,6 @@ from typing import Final
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from scipy.ndimage import map_coordinates
 
 from rasm.mahak.rendering.bodies import Body, Box, CELLS, Extent, solid
 from rasm.mahak.rendering.drawings import Report
@@ -17,6 +16,7 @@ from rasm.mahak.views import windows
 from rasm.mahak.views.shots import Channel, Form
 from rasm.materials.baking.positions import UnwrappedMesh
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_oklab
+from rasm.rasters.files.buffers import reduced
 from rasm.records.transactions import unwrap
 from rasm.textures.geometry import MeshPlacement, MeshScene, MeshShape, Openness, Rain
 from rasm.textures.materials.listing import Plane
@@ -29,6 +29,8 @@ from rasm.textures.materials.texture_sets import TextureSet
 
 PACE: Final[Mapping[str, float]] = {"share": 1.0}
 """All of the processor, as Blender waits while a surface is formed."""
+TEXELS: Final = 2**23
+"""Most texels of a surface to form together."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -39,7 +41,7 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     - `body`, `back`: Object it was measured on, and what a shader reads over its far side
     - `plots`: Property each map of a study shows
     - `baked`: Properties named, or all a shader reads without a name, over some columns and rows
-    - `coarse`: What a shader reads, at one texel a vertex of the body
+    - `coarse`: What a shader reads beyond the part drawn at full resolution
     - `found`: What makes it void by some of its texels and the limits of all that were drawn, and what moves in it as the camera does
     """
 
@@ -50,25 +52,42 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     back: Callable[[], MaterialMaps] | None = None
     plots: Mapping[Channel, str]
     baked: Callable[[Box, Collection[str]], MaterialMaps]
-    coarse: Callable[[], MaterialMaps]
+    coarse: Callable[[tuple[int, int]], MaterialMaps]
     found: Callable[[MaterialMaps, Iterable[Mapping[str, Plane]]], Report] = lambda *_: Report()
 
-    def fine(self, cells: Box, /) -> tuple[MaterialMaps, Extent]:
+    @property
+    def extent(self) -> Extent:
+        """Meters covered by the whole surface."""
+        return (0.0, self.covered[0]), (0.0, self.covered[1])
+
+    @property
+    def samples(self) -> tuple[int, int]:
+        """Columns and rows of heights on a sheet, a vertex per texel up to twice the side of the object grid."""
+        return min(self.shape[0], 2 * CELLS), min(self.shape[1], 2 * CELLS)
+
+    def fine(self, cells: Extent, /) -> tuple[MaterialMaps, Extent]:
         """Reads it at its own texels under some cells and one beside them, with the meters those span."""
         spans = zip(cells, self.shape, self.covered, strict=True)
-        columns, rows = ((max(first * count // CELLS - 1, 0), min(-(-last * count // CELLS) + 1, count), span / count) for (first, last), count, span in spans)
+        columns, rows = ((max(math.floor(first * count / span) - 1, 0), min(math.ceil(last * count / span) + 1, count), span / count) for (first, last), count, span in spans)
         across, down = ((first * texel, last * texel) for first, last, texel in (columns, rows))
         return self.baked((columns[:2], rows[:2]), ()), (across, down)
 
-    def rough(self) -> tuple[MaterialMaps, Extent, Plane]:
-        """Reads all of it at one texel a vertex, the meters those span, and the height of each vertex."""
-        maps = self.coarse()
-        if self.body is not None:
-            rows, columns = (numpy.linspace(-0.5, count - 0.5, CELLS + 1) for count in maps.extent)
-            heights = map_coordinates(numpy.broadcast_to(maps.outermost[..., 0], maps.extent), numpy.meshgrid(rows, columns, indexing="ij"), order=1, mode="nearest")
-            return maps, ((0.0, self.covered[0]), (0.0, self.covered[1])), heights
-        wide, high = ((-0.5 * span / CELLS, span + 0.5 * span / CELLS) for span in self.covered)
-        return maps, (wide, high), numpy.broadcast_to(maps.outermost[..., 0], (CELLS + 1, CELLS + 1))
+    def relief(self, maps: MaterialMaps, /) -> Plane | None:
+        """Averages height under each vertex once for all parts, unless the maps already hold those means."""
+        (columns, rows), (wide, high) = self.shape, self.samples
+        if maps.extent == (high, wide):
+            return None
+        if maps.extent == (rows, columns):
+            height = maps.outermost
+            return None if height.size == 1 else unwrap(reduced(height, (0.0, 0.0, columns, rows), self.samples))
+        heights = numpy.empty((high, wide, 1), numpy.float32)
+        for band in Window.cut((high, wide), (max(1, TEXELS * high // (rows * columns)), wide)):
+            top, bottom = (edge * rows / high for edge in (band.top, band.top + band.height))
+            first, last = math.floor(top), math.ceil(bottom)
+            held = self.baked(((0, columns), (first, last)), ("coat_height",))
+            height = numpy.broadcast_to(held.outermost, (last - first, columns, 1))
+            heights[band.texels()] = unwrap(reduced(height, (0.0, top - first, columns, bottom - top), (wide, band.height)))
+        return heights
 
     def planes(self) -> dict[Channel, Plane]:
         """Color, roughness and height in meters, as far as it states them."""
@@ -132,11 +151,14 @@ def formed(former: SurfaceLibrary | Program, window: windows.Window, /) -> Surfa
     def raster(pitch: float, shape: tuple[int, int], right: float = 0.0, down: float = 0.0, /) -> Raster:
         return unwrap(laid(Tile(shape, pitch=pitch, across="clamp", down="clamp", given=given), origin=(x + right, y + down)))
 
-    def coarse() -> MaterialMaps:
-        """Takes texels as wide as the narrower side of a cell, the middle of the first on the first vertex."""
-        pitch = min(window.across) / CELLS
-        wide, high = (round(span / pitch) for span in window.across)
-        return picked(faced(unwrap(raster(pitch, (high + 1, wide + 1), -0.5 * pitch, -0.5 * pitch).maps(shading))), (high, wide), 0.5)
+    def coarse(size: tuple[int, int], /) -> MaterialMaps:
+        """Takes the means of whole squares when the mesh fits them, else forms the surroundings at a coarser pitch."""
+        step = columns // size[0]
+        if isinstance(former, Program) and (step * size[0], step * size[1]) == window.texels:
+            return faced(unwrap(whole.maps(shading, reduction=step)))
+        pitch = max(window.across) / CELLS
+        wide, high = (max(1, round(span / pitch)) for span in window.across)
+        return faced(unwrap(raster(pitch, (high, wide)).maps(shading)))
 
     def moved() -> dict[str, float]:
         """Measures the mean color of one area between texels of 0.25, 1 and 4 mm, in shares of it, and the lightness of a texel over 16 shifts of a sixteenth of its width."""
@@ -152,7 +174,7 @@ def formed(former: SurfaceLibrary | Program, window: windows.Window, /) -> Surfa
     match former, first.form:
         case Program(), Form.OBJECT:
             body, around = wrapped(former, window, up)
-            whole, rough, back = around(0, columns), lambda: faced(unwrap(around(0, CELLS).maps(shading))), lambda: faced(unwrap(around(1, CELLS).maps(shading)))
+            whole, rough, back = around(0, columns), lambda _: faced(unwrap(around(0, CELLS).maps(shading))), lambda: faced(unwrap(around(1, CELLS).maps(shading)))
         case _:
             body, whole, rough, back = None, raster(window.pitch, (rows, columns)), coarse, None
     shading = *OpenPBR.properties(whole.listing), "slope", "coat_slope", "color"
@@ -175,13 +197,18 @@ def scanned(files: Iterable[Path], spans: tuple[float, float, float], /, *, tile
     maps = msgspec.structs.replace(read, limits={name: read.reach(name) for name in read.values}, uv_map=None if tiled else "")
     rows, columns = maps.extent
     named = (Channel.COLOR, "base_color"), (Channel.ROUGHNESS, "specular_roughness"), (Channel.HEIGHT, "height")
+
+    def coarse(size: tuple[int, int], /) -> MaterialMaps:
+        held = {name: unwrap(reduced(plane, (0.0, 0.0, columns, rows), size)) for name, plane in maps.varying.items()}
+        return msgspec.structs.replace(maps, values={**maps.values, **held}, shape=(size[1], size[0]))
+
     return Surface(
         shape=(columns, rows),
         covered=(across, down),
         tiled=tiled,
         plots={channel: name for channel, name in named if name in maps.values},
         baked=lambda area, _: maps.window(windowed(area)),
-        coarse=lambda: picked(maps, (rows, columns), 0.0),
+        coarse=coarse,
     )
 
 
@@ -198,12 +225,6 @@ def faced(maps: MaterialMaps, /) -> MaterialMaps:
     """Faces the body and what lies on it by their slopes at each texel, in place of the steps between two heights."""
     facings = {name: maps[name] for name in ("geometry_normal", "geometry_coat_normal")}
     return msgspec.structs.replace(maps, values={**{name: plane for name, plane in maps.values.items() if name not in {"slope", "coat_slope"}}, **facings})
-
-
-def picked(maps: MaterialMaps, counts: tuple[int, int], lead: float, /) -> MaterialMaps:
-    """Takes one texel for each vertex over some rows and columns, the corner some texels into the first."""
-    under = numpy.ix_(*(numpy.minimum((numpy.arange(CELLS + 1) * count / CELLS + lead).astype(numpy.intp), most - 1) for count, most in zip(counts, maps.extent, strict=True)))
-    return msgspec.structs.replace(maps, values={**maps.values, **{name: plane[under] for name, plane in maps.varying.items()}}, shape=(CELLS + 1, CELLS + 1))
 
 
 def plotted(channel: Channel, plane: Plane, /) -> NDArray[numpy.uint8]:
