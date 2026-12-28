@@ -4,7 +4,7 @@ import datetime
 from pathlib import Path
 
 import bpy
-from expression import Error, Ok
+from expression import Error, Ok, option
 
 from rasm.addons.operators.operator import Call
 from rasm.addons.operators.results import Finished
@@ -14,39 +14,32 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.render.paths.templates import OutputPath
 from rasm.render.queues.queue import Dispatcher
-from rasm.render_jobs.queues.control import Request
-from rasm.render_jobs.queues.files import RunFile
-from rasm.render_jobs.queues.inventory import RenderQueue
+from rasm.render_jobs.queues.files import QueueFile, Watched
 from rasm.render_jobs.queues.notices import Test
-from rasm.render_jobs.queues.progress import Ending, Liveness, Progress
-from rasm.render_jobs.workers.supervision import Run
+from rasm.render_jobs.workers.targets import Machines, Submission
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def resume(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
-    """Renders the remaining frames of a stopped, failed, or canceled queue."""
+    """Renders what is left of a queue on its machines, starting those that have left it."""
 
-    def resent(held: tuple[Run, RenderQueue, Progress, datetime.datetime, bool]) -> Outcome[Finished]:
-        run, queue, progress, _, active = held
-        host = dispatcher.state.host
-        phase = progress.phase(alive=active)
-        resumable = Liveness.STOPPED, Ending.FAILED, Ending.CANCELLED
-        return (
-            run.started(queue, host).map(lambda log: Finished(reports=(("INFO", log),)))
-            if phase in resumable
-            else Error(Fault.of(Reason.OUTSIDE, run.progress(queue, host).path, phase.name, member=", ".join(value.name for value in resumable)))
-        )
+    def resumed(held: tuple[Submission, QueueFile, Watched]) -> Outcome[Finished]:
+        sent, file, run = held
+        if not run.progress.remaining(run.queue):
+            return Error(Fault.of(Reason.ABSENT, file.path, member="frames left to render"))
+        started = sent.target.resume(file, dispatcher.state.host) if isinstance(sent.target, Machines) else file.resume().map(lambda _: sent)
+        return started.map(lambda submission: Finished(reports=(("INFO", submission.file), *(("WARNING", message) for message in submission.away))))
 
-    return dispatcher.local_run(call.context).bind(resent).bind(lambda done: dispatcher.watched().map(lambda _: done))
+    return dispatcher.current(call.context).bind(resumed).bind(lambda done: dispatcher.watched().map(lambda _: done))
 
 
 def stop(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
-    """Stops the queue, terminates any in-flight preparation subprocess, and cancels active renders."""
+    """Stops the queue on every machine that renders it, or its preparation while that runs."""
     state = dispatcher.state
 
     def requested() -> Outcome[Finished]:
-        return dispatcher.local_run(call.context).bind(lambda held: held[2].requested(Request.STOP).map(lambda _: Finished(reports=(("INFO", f"Stop requested for {held[0].stem}"),))))
+        return dispatcher.current(call.context).bind(lambda held: held[1].stop().map(lambda _: Finished(reports=(("INFO", f"Stop requested for {held[1].key}"),))))
 
     match state.preparing:
         case arguments, _:
@@ -62,14 +55,14 @@ def stop(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
 
 
 def open_log(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
-    """Opens the render log of the last sent queue, else the folder holding the logs of the `prepare` command its plan ran."""
+    """Opens this machine's log of the last sent queue, the folder with those of others where it renders none, or the logs of the `prepare` command its plan ran."""
 
     def opened(_plan: str) -> Outcome[Finished]:
         log = (
             dispatcher.state.observed
             .bind(lambda held: held.sent)
-            .bind(lambda record: record.local(dispatcher.state.host))
-            .map(lambda run: dispatcher.state.host.files.path(run.stem, RunFile.LOG))
+            .bind(lambda sent: option.of_optional(sent.queue))
+            .map(lambda file: own if (own := file.log(dispatcher.state.host.machine)).is_file() else file.folder)
             .default_value(call.addon.log.folder)
         )
         return call_operator(bpy.ops.wm.path_open, {"filepath": str(log)}).map(lambda _: Finished())
@@ -82,8 +75,8 @@ def open_log(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
 
 
 def cancel_shutdown(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
-    """Cancels the shutdown scheduled after the local queue."""
-    return dispatcher.local_run(call.context).bind(lambda held: held[2].requested(Request.CANCEL_SHUTDOWN).map(lambda _: Finished(reports=(("INFO", "Shutdown canceled"),))))
+    """Calls off the shutdown of the machines that would follow the queue."""
+    return dispatcher.current(call.context).bind(lambda held: held[1].keep_on()).map(lambda _: Finished(reports=(("INFO", "Shutdown canceled"),)))
 
 
 def pack_blend(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:

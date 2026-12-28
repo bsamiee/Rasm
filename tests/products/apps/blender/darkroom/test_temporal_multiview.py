@@ -16,7 +16,7 @@ from rasm.render.queues.plans import RenderScope
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.commands import HostCommands
-from rasm.render_jobs.workers.supervision import Machine, Run
+from rasm.render_jobs.workers.supervision import Run, RunSettings
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -29,14 +29,14 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
     camera_scene: bpy.types.Scene,
     motion_scene: tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]],
     tmp_path: Path,
-    prepare_queue: Callable[[Path, RenderScope, Machine], tuple[RenderQueue, Run, HostCommands]],
+    prepare_queue: Callable[[Path, RenderScope, RunSettings], tuple[RenderQueue, Run, HostCommands]],
 ) -> None:
     """Sparse and dense delivery pixels match across two layers and stereo views."""
     layer = bpy.context.view_layer
     assert layer is not None
     succeeded = extension.module(Progress.__module__).Ending.SUCCEEDED
     scope = RenderScope.SCENE
-    machine = extension.vendored(Machine)(retries=0, sampled=False)
+    settings = extension.vendored(RunSettings)(retries=0, lead_frames=0, interval=timedelta(seconds=1))
 
     use_cycles(camera_scene, threads=2)
     quad, _ = motion_scene
@@ -71,8 +71,8 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
         source = output / "Motion_001.blend"
         camera_scene.frame_start, camera_scene.frame_end, camera_scene.frame_step = (frames.start, frames[-1], frames.step)
         camera_scene.frame_set(frames.start)
-        queue, run, host = prepare_queue(source, scope, machine)
-        progress = settled(extension.module(Machine.__module__).supervise(run, queue, host, timedelta(seconds=1)))
+        _, run, host = prepare_queue(source, scope, settings)
+        progress = settled(extension.module(Run.__module__).supervise(run, host))
         assert progress.ending is succeeded, progress
 
         root = output / source.stem

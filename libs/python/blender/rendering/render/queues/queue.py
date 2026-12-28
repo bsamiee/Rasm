@@ -2,9 +2,11 @@
 
 from collections.abc import Callable
 import datetime
+from functools import partial
+from pathlib import Path
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -21,16 +23,13 @@ from rasm.render.files.routing import PassRouting
 from rasm.render.queues.plans import Dispatch, Plan, plan_scenes
 from rasm.render.queues.preferences import Queued, QueuePreferences
 from rasm.render.queues.progress import Observed, QueueState
-from rasm.render.queues.records import Refused, REFUSED_DECODER, Sent, SENT_DECODER
+from rasm.render.queues.records import Refused, REFUSED_DECODER
 from rasm.render.queues.temporal import Temporal
 from rasm.render.resolution.overscan import Framed
 from rasm.render.sets.members import Members
-from rasm.render_jobs.queues.files import RunFile
-from rasm.render_jobs.queues.inventory import RenderQueue
-from rasm.render_jobs.queues.notices import Listener, Notice, published
-from rasm.render_jobs.queues.progress import observed, Progress
-from rasm.render_jobs.workers.supervision import Machine, Run
-from rasm.render_jobs.workers.targets import JobFile
+from rasm.render_jobs.queues.files import QueueFile, QueueFiles, RunFile, Watched
+from rasm.render_jobs.queues.notices import Listener, Notice, publish
+from rasm.render_jobs.workers.targets import Submission, SUBMISSION_DECODER
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -61,7 +60,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
     @staticmethod
     def posted(listener: Outcome[Listener], notice: Notice) -> Outcome[None]:
         """Posts notice to the listener the preferences hold, requiring online access for an enabled topic."""
-        return listener.bind(lambda held: (Dispatcher.connected() if held.topic is not None else Ok(None)).bind(lambda _: published(held, notice)))
+        return listener.bind(lambda held: (Dispatcher.connected() if held.topic is not None else Ok(None)).bind(lambda _: publish(held, notice)))
 
     def planned(self, context: bpy.types.Context, dispatch: Dispatch, moment: datetime.datetime, *, revising: Option[Callable[[Addon, Plan], Outcome[Plan]]]) -> Outcome[Plan]:
         """Plans native scenes and applies the selected queue phase."""
@@ -70,46 +69,37 @@ class Dispatcher(msgspec.Struct, frozen=True):
     # --- [OBSERVATION]
 
     def observation(self, context: bpy.types.Context) -> Outcome[Option[Observed]]:
-        """Reads the selected plan's submission and persisted frame receipts."""
-        host = self.state.host
+        """Reads where the selected plan went, and its run on whatever machines render it. A run whose drive is away stays as it was last read."""
+        state = self.state
+        beside = QueueFiles(folder=Path(bpy.data.filepath).absolute().parent / "snapshots")
 
-        def progress(sent: Sent) -> Outcome[tuple[Option[tuple[Progress, datetime.datetime]], bool]]:
-            match sent.target, sent.issued:
-                case Machine(), _:
-                    target, owned = host, True
-                case JobFile(), (file,):
-                    target, owned = host.beside(file), False
-                case _:
-                    return Ok((NOTHING, False))
-            key = sent.queue.key
-            stem = key.hex()
-            return observed(target.files.progress(stem).path).map(lambda receipt: (receipt.filter(lambda pair: pair[0].queue == key), owned and target.files.active(stem)))
+        def watched(plan: str, sent: Submission) -> Outcome[Option[Watched]]:
+            earlier = state.observed.filter(lambda held: held.plan == plan).bind(lambda held: held.run)
+            return Ok(NOTHING) if sent.queue is None else sent.queue.watch(earlier.to_optional()).map(Some).or_else_with(lambda _: Ok(earlier))
+
+        def submitted(plan: str) -> Outcome[Option[Submission]]:
+            def found(files: QueueFiles) -> Outcome[Option[Submission]]:
+                return RecordFile(path=files.path(plan, RunFile.SENT), decoder=SUBMISSION_DECODER).found()
+
+            return found(state.host.files).bind(lambda here: Ok(here) if here.is_some() else found(beside))
 
         def read(plan: str) -> Outcome[Observed]:
-            return combined(
-                RecordFile(path=host.files.path(plan, RunFile.SENT), decoder=SENT_DECODER).found(), RecordFile(path=host.files.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).found()
-            ).bind(
+            return combined(submitted(plan), RecordFile(path=state.host.files.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).found()).bind(
                 lambda sent, refused: (
                     sent
-                    .map(progress)
-                    .default_value(Ok((NOTHING, False)))
-                    .map(lambda held: Observed(plan=plan, sent=sent, progress=held[0], active=held[1], refused=refused.map(lambda item: item.messages).default_value(())))
+                    .map(partial(watched, plan))
+                    .default_value(Ok(NOTHING))
+                    .map(lambda run: Observed(plan=plan, sent=sent, run=run, refused=refused.map(lambda item: item.messages).default_value(())))
                 )
             )
 
         return context_member(context, bpy.types.WindowManager).bind(lambda manager: self.queued.struct(manager).dispatched.map(lambda plan: read(plan).map(Some)).default_value(Ok(NOTHING)))
 
-    def local_run(self, context: bpy.types.Context) -> Outcome[tuple[Run, RenderQueue, Progress, datetime.datetime, bool]]:
-        """Reads the current local supervisor and its latest receipt."""
+    def current(self, context: bpy.types.Context) -> Outcome[tuple[Submission, QueueFile, Watched]]:
+        """Reads the queue of the selected plan with its run."""
         return self.observation(context).bind(
             lambda found: next(
-                (
-                    Ok((run, sent.queue, progress, beat, held.active))
-                    for held in found.to_list()
-                    for sent in held.sent.to_list()
-                    for run in sent.local(self.state.host).to_list()
-                    for progress, beat in held.progress.to_list()
-                ),
+                (Ok((sent, file, run)) for held in found.to_list() for sent in held.sent.to_list() for file in option.of_optional(sent.queue).to_list() for run in held.run.to_list()),
                 Error(Fault.of(Reason.ABSENT, self.queued, member=RunFile.PROGRESS)),
             )
         )
@@ -127,8 +117,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
                     return state.refused(plan, refusal).map(lambda _: False)
                 case _:
                     state.observed = fresh
-                    now = datetime.datetime.now(datetime.UTC)
-                    return Ok(fresh.map(lambda held: held.next(preferences.stale, now)).default_value(value=False))
+                    return Ok(fresh.map(lambda held: held.next(preferences.settings.silence)).default_value(value=False))
 
         return combined(self.observation(bpy.context), self.preference.read(self.addon)).bind(refreshed)
 

@@ -1,4 +1,4 @@
-"""Renders the frames a supervisor or an outside tool asks for, and reports each delivery."""
+"""Renders the frames a supervisor or an outside tool asks for, and reports each finished one."""
 
 from collections.abc import Callable, Mapping
 import datetime
@@ -19,8 +19,8 @@ from rasm.render.paths.templates import today
 from rasm.render.queues.plans import ranged, scene_of
 from rasm.render.queues.queue import Dispatcher
 from rasm.render.queues.records import no_trailing
-from rasm.render_jobs.queues.inventory import Frames, Job, RenderFrames
-from rasm.render_jobs.workers.batches import Batch, Delivery, receive_batch
+from rasm.render_jobs.queues.inventory import Frames, Job, RenderFrames, Task
+from rasm.render_jobs.workers.batches import Batch, receive_batch
 from rasm.render_jobs.workers.commands import RunCommand
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -36,8 +36,8 @@ def commanded(dispatcher: Dispatcher, arguments: RenderFrames, trailing: tuple[s
 
 
 def worked(dispatcher: Dispatcher, trailing: tuple[str, ...]) -> Outcome[int]:
-    """Renders the batch a supervisor sends on standard input."""
-    return no_trailing(RunCommand.WORK, trailing).bind(lambda _: receive_batch(partial(render_batch, dispatcher))).map(lambda _: 0)
+    """Renders the tasks a supervisor sends on standard input."""
+    return no_trailing(RunCommand.WORK, trailing).bind(lambda _: receive_batch(partial(open_batch, dispatcher))).map(lambda _: 0)
 
 
 def render_frames(
@@ -75,15 +75,19 @@ def render_frames(
     return placed.bind(lambda _: completed(starmap(render, deliveries)).map(lambda _: None))
 
 
-def render_batch(dispatcher: Dispatcher, batch: Batch, /) -> Outcome[None]:
+def open_batch(dispatcher: Dispatcher, batch: Batch, /) -> Outcome[Callable[[Task], Outcome[tuple[str, ...]]]]:
+    """Resolves the scene of a job with the frames it replays, and returns what renders one of its tasks."""
     job = batch.job
 
-    def delivered(scene: bpy.types.Scene, frames: Frames, elapsed: datetime.timedelta) -> Outcome[None]:
-        return clear_render(dispatcher, job, scene, frames).map(lambda _: Delivery(frames=frames, elapsed=elapsed).report())
+    def rendering(scene: bpy.types.Scene, raw: Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]] | None) -> Callable[[Task], Outcome[tuple[str, ...]]]:
+        def render(task: Task) -> Outcome[tuple[str, ...]]:
+            numbers = tuple(job.frames.numbers) if job.whole_output else (task.frame,)
+            cleared = partial(clear_render, dispatcher, job, scene)
+            return render_frames(dispatcher, scene, numbers, lambda frames, _: cleared(frames), layer=option.of_optional(job.layer), raw=raw).map(lambda _: ())
 
-    return combined(scene_of(job.scene), replay_source(dispatcher, batch)).bind(
-        lambda scene, raw: render_frames(dispatcher, scene, batch.frames, partial(delivered, scene), layer=option.of_optional(job.layer), raw=raw)
-    )
+        return render
+
+    return combined(scene_of(job.scene), replay_source(dispatcher, batch)).map(rendering)
 
 
 def clear_render(dispatcher: Dispatcher, job: Job, scene: bpy.types.Scene, frames: Frames, /) -> Outcome[None]:

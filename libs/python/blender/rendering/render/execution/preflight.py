@@ -33,7 +33,7 @@ from rasm.render.session_errors import SessionReason
 from rasm.render.view_layers.selection import used
 from rasm.render_jobs.outputs import NumberKey, Output, TextKey
 from rasm.render_jobs.queues.inventory import Frames
-from rasm.render_jobs.workers.processes import reaped, spawned
+from rasm.render_jobs.workers.processes import reap, spawn
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -126,7 +126,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def opened(block: bpy.types.ID) -> Outcome[OperatorResult]:
             match block if isinstance(block, bpy.types.Library) else block.library:
                 case bpy.types.Library() as library:
-                    return spawned((bpy.app.binary_path, str(absolute_path(library, library.filepath))), detached=True).map(partial(reaped, Finished()))
+                    return spawn((bpy.app.binary_path, str(absolute_path(library, library.filepath))), detached=True).map(partial(reap, Finished()))
                 case None:
                     return Error(Fault.of(Reason.ABSENT, block, member="library"))
 

@@ -10,7 +10,6 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 import pytest
-from rasm.rasters.frames import Raster
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement
@@ -20,13 +19,14 @@ from rasm.compositing.effects.records import Stage
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.values import Value
+from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.fields import Identifier
 from rasm.render.queues.commands import QueueRun
 from rasm.render.queues.plans import RenderScope
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.workers.commands import HostCommands
-from rasm.render_jobs.workers.supervision import Machine, Run
+from rasm.render_jobs.workers.supervision import Run, RunSettings
 from rasm.render_jobs.workers.targets import JobFile
 from rasm.testing.outcomes import settled
 
@@ -67,7 +67,7 @@ def build_stage(
 
 
 @pytest.fixture
-def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterator[Callable[[Path, RenderScope, Machine], tuple[RenderQueue, Run, HostCommands]]]:
+def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterator[Callable[[Path, RenderScope, RunSettings], tuple[RenderQueue, Run, HostCommands]]]:
     """Owns the preference mutations and preparation subprocess for one case."""
     queue_kind = extension.vendored(QueueRun)
     row = next(row for row in extension.module("render.queue").rows if isinstance(row, queue_kind))
@@ -90,7 +90,7 @@ def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterato
             setattr(options, key, value)
         cleanup.callback(state.close)
 
-        def prepared(source: Path, scope: RenderScope, machine: Machine, /) -> tuple[RenderQueue, Run, HostCommands]:
+        def prepared(source: Path, scope: RenderScope, settings: RunSettings, /) -> tuple[RenderQueue, Run, HostCommands]:
             assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
             paths.render_output_directory = str(source.parent)
             assert bpy.ops.wm.save_userpref() == {"FINISHED"}
@@ -104,8 +104,8 @@ def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterato
             assert code == 0, observed
             assert not observed.refused, observed
             (sent,) = observed.sent.to_list()
-            (file,) = sent.issued
-            return sent.queue, run_type(queue=file, target=machine), state.host
+            run = run_type(queue=sent.file, settings=settings)
+            return settled(run.file.inventory.read()), run, state.host
 
         yield prepared
 

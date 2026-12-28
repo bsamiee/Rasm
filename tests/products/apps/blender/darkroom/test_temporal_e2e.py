@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
+from datetime import timedelta
 from pathlib import Path
 import subprocess
 from typing import TypedDict
@@ -18,12 +19,11 @@ from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import add_file_output, use_cycles
 from rasm.render.queues.plans import RenderScope
-from rasm.render_jobs.queues.control import Request
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 from rasm.render_jobs.workers.processes import terminate_child
-from rasm.render_jobs.workers.supervision import Machine, Run
+from rasm.render_jobs.workers.supervision import Run, RunSettings
 from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -45,21 +45,19 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     camera_scene: bpy.types.Scene,
     motion_scene: tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]],
     tmp_path: Path,
-    prepare_queue: Callable[[Path, RenderScope, Machine], tuple[RenderQueue, Run, HostCommands]],
+    prepare_queue: Callable[[Path, RenderScope, RunSettings], tuple[RenderQueue, Run, HostCommands]],
 ) -> None:
     """Dispatches a sparse temporal queue, cancels after job 0, corrupts two raw receipts, resumes with auto-repair, and verifies witness pixels."""
     layer = bpy.context.view_layer
     assert layer is not None
     ending = extension.module(Progress.__module__).Ending
     scope = RenderScope.LAYER
-    request = extension.vendored(Request).STOP
     command_kind = RunCommand.WORK
-    machine = extension.vendored(Machine)(retries=0)
+    settings = extension.vendored(RunSettings)(retries=0, interval=timedelta(seconds=0.2))
 
     _, samples = motion_scene
     frames = range(min(samples), max(samples) + 1, 2)
     delivery = tuple(frames)
-    expected_marks = tuple((0, frame) for frame in delivery)
     camera_scene.frame_start, camera_scene.frame_end, camera_scene.frame_step = (frames.start, max(samples), frames.step)
     use_cycles(camera_scene)
     camera_scene.view_layers.new("Unused").use = False
@@ -75,8 +73,8 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     log = addon.log.folder / f"{addon.identifier(command_kind)}.log"
     prior_log_size = catch(log.read_bytes, exception=FileNotFoundError)().map(len).default_value(0)
 
-    queue, run, host = prepare_queue(source, scope, machine)
-    command, progress = host.argv(extension.vendored(RunCommand).SUPERVISE, run), run.progress(queue, host)
+    queue, run, host = prepare_queue(source, scope, settings)
+    command, progress = host.argv(extension.vendored(RunCommand).SUPERVISE, run), run.file.progress
     assert "--offline-mode" in command
     assert (camera_scene.frame_current, camera_scene.frame_subframe, layer.use_pass_vector, camera_scene.view_layers["Unused"].use) == (3, 0.25, False, False)
 
@@ -86,6 +84,9 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     assert base.raw_frames == (1, 2, 3, 4, 5, 6, 7, 9, 10)
     assert temporal.raw_source == 0
 
+    def rendered(state: Progress) -> tuple[tuple[int, ...], ...]:
+        return tuple(tuple(mark.frame for mark in state.finished.get(key, ())) for key in queue.keys)
+
     interrupted = tmp_path / "interrupted.stdout"
     with interrupted.open("wb") as output, subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT) as supervisor, ExitStack() as cleanup:
         cleanup.callback(terminate_child, supervisor, owned=False)
@@ -93,13 +94,10 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
         async def stop_after_base_job() -> None:
             with anyio.fail_after(60.0):
                 while supervisor.poll() is None:
-                    current = settled(progress.found()).to_optional()
-                    match current:
-                        case candidate if candidate is not None and tuple((mark.job, mark.frame) for mark in candidate.marks) == expected_marks:
-                            settled(candidate.requested(request))
-                            return
-                        case _:
-                            await anyio.sleep(0.01)
+                    if settled(progress.found()).filter(lambda state: rendered(state) == (delivery, ())).is_some():
+                        settled(run.file.stop())
+                        return
+                    await anyio.sleep(0.01)
             pytest.fail(f"Supervisor exited before cancellation at {progress.path}: {progress.found()}\n{interrupted.read_text(encoding='utf-8')}")
 
         anyio.run(stop_after_base_job)
@@ -107,7 +105,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
 
     cancelled = settled(progress.read())
     assert cancelled.ending is ending.CANCELLED
-    assert tuple((mark.job, mark.frame) for mark in cancelled.marks) == expected_marks
+    assert rendered(cancelled) == (delivery, ())
 
     receipts = base.raw_path
     saved = {int(path.stem.rpartition("-")[0]): path for path in receipts.glob("*/*.exr")}
@@ -115,14 +113,15 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     saved[3].write_bytes(saved[1].read_bytes())
     saved[5].write_bytes(b"interrupted native receipt")
 
+    settled(run.file.resume())
     with (tmp_path / "resumed.stdout").open("wb") as output:
         resumed = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, timeout=120)
     assert resumed.returncode == 0, (tmp_path / "resumed.stdout").read_text(encoding="utf-8")
 
     done = settled(progress.read())
     assert done.ending is ending.SUCCEEDED
-    assert done.marks[: len(cancelled.marks)] == cancelled.marks
-    assert tuple((mark.job, mark.frame) for mark in done.marks) == tuple((part, frame) for part in range(2) for frame in delivery)
+    assert done.finished[queue.keys[0]] == cancelled.finished[queue.keys[0]]
+    assert rendered(done) == (delivery, delivery)
     assert not receipts.exists()
 
     native_frames = sorted(

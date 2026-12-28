@@ -71,15 +71,6 @@ def ranged(scene: bpy.types.Scene) -> Frames:
     return Frames(start=scene.frame_start, end=scene.frame_end, step=scene.frame_step)
 
 
-def cameras_of(bound: JobCamera) -> tuple[str, ...]:
-    """Camera names the planned render can evaluate in any frame."""
-    match bound:
-        case FixedCamera(camera=name) | MarkedCamera(camera=str(name), markers=()):
-            return (name,)
-        case MarkedCamera(markers=markers):
-            return tuple(dict.fromkeys(marker.camera for marker in markers))
-
-
 def plan_scenes(context: bpy.types.Context, dispatch: Dispatch, moment: datetime.datetime, members: Members, /) -> Outcome[Plan]:
     """Plans the selected scenes, layer, or cameras from the active Blender context."""
 

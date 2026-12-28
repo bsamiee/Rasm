@@ -28,14 +28,15 @@ from rasm.render.execution.samples import samples
 from rasm.render.paths.templates import OutputPath
 from rasm.render.queues.plans import JobScope, Plan, PLAN_DECODER, ranged, scene_of
 from rasm.render.queues.queue import Dispatcher
-from rasm.render.queues.records import no_trailing, PrepareArguments, Refused, Sent, SENT_DECODER
+from rasm.render.queues.records import no_trailing, PrepareArguments, Refused
 from rasm.render.queues.versions import reserved
 from rasm.render.view_layers.passes import PassFlags
 from rasm.render.view_layers.selection import assign_use, layer_of, solo_uses, used
 from rasm.render_jobs.outputs import NumberKey, Output
-from rasm.render_jobs.queues.files import RunFile
+from rasm.render_jobs.queues.files import QueueFiles, RunFile
 from rasm.render_jobs.queues.inventory import FixedCamera, Job, RenderQueue
 from rasm.render_jobs.workers.commands import RunCommand
+from rasm.render_jobs.workers.targets import Machines, SUBMISSION_DECODER
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -52,7 +53,9 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
         return (
             option
             .of_optional(arguments.output_directory)
-            .map(lambda directory: context_member(bpy.context, bpy.types.Preferences).bind(lambda preferences: write(preferences.filepaths, {"render_output_directory": directory})))
+            .map(
+                lambda directory: context_member(bpy.context, bpy.types.Preferences).bind(lambda preferences: write(preferences.filepaths, {"render_output_directory": directory})).map(lambda _: None)
+            )
             .default_value(Ok(None))
         )
 
@@ -61,18 +64,24 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
             lambda held: accumulated(snapshot_job(dispatcher, capture, source, staging, held.moment.astimezone().date(), part, scope) for part, scope in enumerate(held.scopes))
         )
 
-    def sent(jobs: tuple[Job, ...]) -> Outcome[Path]:
+    def sent(jobs: tuple[Job, ...]) -> Outcome[tuple[Path, ...]]:
+        """Submits the queue. One for other machines too is saved beside the job files, where each of them and anyone who opens this file finds it."""
         queue = RenderQueue(jobs=jobs, blender=bpy.app.version_string, extension=dispatcher.addon.manifest.version)
         folder = staging.with_name(arguments.plan)
-        receipt = RecordFile(path=host.files.path(arguments.plan, RunFile.SENT), decoder=SENT_DECODER)
+        beside = QueueFiles(folder=folder.parent)
+        match arguments.target:
+            case Machines(machines=machines, folder=None) as target if any(machine.command for machine in machines):
+                submit, stores = msgspec.structs.replace(target, folder=str(beside.folder)).submit, (host.files, beside)
+            case target:
+                submit, stores = target.submit, (host.files,)
         return (
             catch(staging.rename, exception=OSError)(folder)
             .map_error(partial(Fault.of, Reason.UNWRITABLE, folder))
-            .bind(lambda _: arguments.target.sent(queue, host))
-            .bind(lambda issued: receipt.write(Sent(queue=queue, target=arguments.target, issued=(issued,))))
+            .bind(lambda _: submit(queue, host))
+            .bind(lambda submission: accumulated(RecordFile(path=files.path(arguments.plan, RunFile.SENT), decoder=SUBMISSION_DECODER).write(submission) for files in stores))
         )
 
-    def refused(faults: Faults) -> Outcome[Path]:
+    def refused(faults: Faults) -> Outcome[tuple[Path, ...]]:
         return dispatcher.state.refused(arguments.plan, Refused(messages=tuple(fault.message for fault in faults))).bind(lambda _: Error(faults))
 
     def held() -> Outcome[int]:
@@ -88,7 +97,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
                 .map(lambda _: 0)
             )
 
-    return with_lock(host.files.lease(arguments.plan), held, timeout=datetime.timedelta())
+    return with_lock(host.files.queue(arguments.plan).lease(host.machine), held, timeout=datetime.timedelta())
 
 
 def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: Path, day: datetime.date, part: int, scope: JobScope, /) -> Outcome[Job]:

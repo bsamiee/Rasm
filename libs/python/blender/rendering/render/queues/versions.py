@@ -16,7 +16,7 @@ from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
 from rasm.records.locks import with_lock
 from rasm.render.paths.templates import OutputPath, Pathed
-from rasm.render.queues.plans import cameras_of, JobScope, Plan, scene_of
+from rasm.render.queues.plans import JobScope, Plan, scene_of
 from rasm.render.view_layers.selection import used
 from rasm.render_jobs.outputs import NumberKey, OutputName, TextKey
 
@@ -42,7 +42,7 @@ def reserved(plan: Plan, pathed: Pathed, *, source: Option[Path] = NOTHING) -> O
         def written_ledger(ledger: RecordFile[VersionReservations], found: VersionReservations) -> Outcome[Option[int]]:
             fixed = keys - {TextKey.DATE}
             layers = tuple(layer.name for layer in used(scene)) if scope.layer is None else (scope.layer,)
-            varied = (tuple((key, name) for name in names) for key, names in ((TextKey.CAMERA, cameras_of(scope.camera)), (TextKey.LAYER, layers)) if names and key in keys)
+            varied = (tuple((key, name) for name in names) for key, names in ((TextKey.CAMERA, scope.camera.names), (TextKey.LAYER, layers)) if names and key in keys)
             selections = tuple(copy.replace(path.fields, texts={**path.fields.texts, **dict(row)}) for row in product(*varied))
             ledger_keys = tuple(content_hash(OutputName, path.name, tuple(sorted((key, value) for key, value in fields.texts.items() if key in fixed))).hex() for fields in selections)
             floor = scope.version if scope.version is not None else path.fields.numbers.get(NumberKey.VERSION, 1)

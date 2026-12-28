@@ -45,7 +45,7 @@ from rasm.render.queues.plans import Dispatch, JobScope, Plan, PLAN_DECODER, ran
 from rasm.render.queues.preferences import Queued, QueuePreferences
 from rasm.render.queues.progress import Observed, QUEUES
 from rasm.render.queues.queue import Dispatcher
-from rasm.render.queues.records import PrepareArguments, Sent
+from rasm.render.queues.records import PrepareArguments
 from rasm.render.queues.snapshots import prepared
 from rasm.render.queues.supervision import supervised
 from rasm.render.queues.temporal import Temporal
@@ -53,12 +53,11 @@ from rasm.render.queues.worker import commanded, worked
 from rasm.render.resolution.overscan import FrameSize
 from rasm.render.sets.sets import RenderSet
 from rasm.render.view_layers.selection import layer_of
-from rasm.render_jobs.queues.files import RunFile
+from rasm.render_jobs.queues.files import RunFile, Watched
 from rasm.render_jobs.queues.inventory import FixedCamera, MarkedCamera, RenderFrames
-from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.commands import Program, RunCommand
 from rasm.render_jobs.workers.supervision import Run
-from rasm.render_jobs.workers.targets import JobFile, Renderon
+from rasm.render_jobs.workers.targets import JobFile, Machines, Renderon, Submission
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -139,30 +138,35 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     # --- [SECTIONS]
 
     def draw_progress(self, layout: bpy.types.UILayout, _context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
-        """Draws a progress bar per run from the extension's cached observation alone, its text and fraction of items done."""
-        now = datetime.datetime.now(datetime.UTC)
+        """Draws a progress bar per run from the extension's cached observation alone, its text and the share of its work done."""
 
-        def local(sent: Sent, progress: Progress, *, alive: bool) -> tuple[str, float]:
-            phase = progress.phase(alive=alive)
-            remaining = next((sent.queue.jobs[part].title for part, _ in progress.remaining(sent.queue)), None)
-            finish = progress.forecast(sent.queue, now).bind(lambda forecast: forecast.finish).map(lambda moment: f"finishing {moment.astimezone():%H:%M}").to_list()
-            return " · ".join((*option.of_optional(remaining).to_list(), label(phase.name.lower()), *finish)), float(progress.done(sent.queue))
+        def rendered(run: Watched, stale: datetime.timedelta) -> tuple[str, float]:
+            queue, progress, machines = run.queue, run.progress, run.machines(stale)
+            title = next((queue.keyed[task.job].title for task in progress.remaining(queue)), None)
+            finish = progress.forecast(queue, datetime.datetime.now(datetime.UTC)).bind(lambda forecast: forecast.finish).map(lambda moment: f"finishing {moment.astimezone():%H:%M}").to_list()
+            on = (f"{len(machines)} machines",) if len(machines) > 1 else ()
+            return " · ".join((*option.of_optional(title).to_list(), label(run.phase(stale).name.lower()), *on, *(finish if machines else ()))), progress.done(queue)
 
-        def issued(sent: Sent) -> tuple[str, float]:
+        def issued(sent: Submission) -> tuple[str, float]:
             exported = (isinstance(sent.target, JobFile) and sent.target.command is None) or (isinstance(sent.target, Renderon) and sent.target.executable is None)
             status = bpy.app.translations.pgettext_iface("Exported") if exported else bpy.app.translations.pgettext_iface("Submitted")
-            return " · ".join((label(type(sent.target).__name__), status, *sent.issued)), 0.0
+            return " · ".join((label(type(sent.target).__name__), status, sent.file)), 0.0
 
         def work(held: Observed, stale: datetime.timedelta) -> tuple[str, float]:
             match held.sent, held.refused:
                 case Some(sent), _:
-                    return held.progress.map(lambda pair: local(sent, pair[0], alive=held.alive(stale, now))).default_with(partial(issued, sent))
+                    return (
+                        held.run
+                        .filter(lambda run: bool(run.progress.machines or run.progress.finished or isinstance(sent.target, Machines)))
+                        .map(partial(rendered, stale=stale))
+                        .default_with(partial(issued, sent))
+                    )
                 case _, (message, *_):
                     return message, 0.0
                 case _:
                     return bpy.app.translations.pgettext_iface("Preparing"), 0.0
 
-        runs = addon.log.to_option(self.preference.read(addon)).map(lambda preferences: tuple(work(held, preferences.stale) for held in QUEUES[addon].observed.to_list())).default_value(())
+        runs = addon.log.to_option(self.preference.read(addon)).map(lambda preferences: tuple(work(held, preferences.settings.silence) for held in QUEUES[addon].observed.to_list())).default_value(())
         for text, done in runs:
             layout.progress(text=text, translate=False, factor=done)
 
@@ -266,7 +270,7 @@ def launched(dispatcher: Dispatcher, plan: Plan, preferences: QueuePreferences, 
             child = (
                 save_blend(capture, copy=True, compress=True)
                 .bind(lambda _: RecordFile(path=host.files.path(stem, RunFile.PLAN), decoder=PLAN_DECODER).write(plan))
-                .bind(lambda _: host.files.pruned(lambda keys: (stem, *tuple(key for key in keys if key != stem)[: preferences.kept - 1])))
+                .bind(lambda _: host.files.prune(lambda keys: (stem, *tuple(key for key in keys if key != stem)[: preferences.kept - 1])))
                 .bind(lambda _: write(queued, {"plan": stem}))
                 .bind(lambda _: host.launch(host.argv(RunCommand.PREPARE, arguments, file=str(capture)), detached=True))
             )
