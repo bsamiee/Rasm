@@ -63,8 +63,10 @@ MEANING("Thin sheet a renderer lights, from what the planes of a finished one ho
         return with<&shading_surface_properties::fluorescence, &shading_surface_properties::fluorescence_band>(
             bare, float4(tint, share > 1.0F ? metal::saturate(needed(width)) : share), float2(center, width));
     };
-    const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::conductor>(
-        glow > 0.0F ? fluorescent() : bare, specular.a, float4(safe_div(specular.rgb - open * shading_surface_index_reflect(bare.ior), float3(plated), bare.conductor.rgb), plated));
+    constexpr float rounding = 0x1p-12F;
+    const float3 mirrored = specular.rgb - open * shading_surface_index_reflect(bare.ior);
+    const float3 metal_color = (plated * mirrored + rounding * rounding * float3(bare.conductor.rgb)) / (plated * plated + rounding * rounding);
+    const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::conductor>(glow > 0.0F ? fluorescent() : bare, specular.a, float4(metal_color, plated));
     return graphics::shading::lit_through(face, graphics::shading::Sheet{metal::saturate(safe_div(color, float3(open)) - given), metal::saturate(transmission.rgb)});
 }
 
