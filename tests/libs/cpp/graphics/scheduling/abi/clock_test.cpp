@@ -89,7 +89,7 @@ TEST_CASE("work behind a command that never ends learns that none of it ran, and
     REQUIRE(endless->commit().has_value());
     constexpr std::uint32_t raised{1U};
     CHECK(cause(clock.enter(hurried)) == Cause::interrupted);
-    CHECK(cause(clock.enter(patient, &raised)) == Cause::cancelled);
+    CHECK(cause(clock.enter(patient, raised)) == Cause::cancelled);
     CHECK(clock.enter(scheduling_pace_frame).has_value());
     endless->land(std::chrono::steady_clock::now(), {});
     CHECK(clock.enter(patient).has_value());

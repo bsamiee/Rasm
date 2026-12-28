@@ -31,7 +31,7 @@ struct alignas(16) Block {
 struct Written {
     std::vector<Block> storage;
 
-    auto plan() const [[clang::lifetimebound]] -> const scheduling_plan& { return *reinterpret_cast<const scheduling_plan*>(storage.data()); }
+    auto plan() const [[clang::lifetimebound]] -> const scheduling_plan& { return *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))); }
 };
 
 auto written(std::invocable<void*, std::size_t> auto planner, std::vector<Block> storage) -> Written {
