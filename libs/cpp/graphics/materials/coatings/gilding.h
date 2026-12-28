@@ -79,7 +79,7 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
         const auto shown = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::specular>(
             held.surface, held.surface.base * tint, held.surface.conductor * tint, held.surface.specular * tint);
 
-        const Dual<2> rise = (leaf.height + wrinkles.relief(straight_guide(stock, 0.0F)) + hand.rise + gauge) * kept;
+        const Dual<2> rise = (leaf.height + wrinkles.relief(straight_guide(stock, 0.0F, leaf.period)) + hand.rise + gauge) * kept;
         const Dual<2> bed = mix(held.height, held.coat, kept);
         const auto surface = phase_mixed(shown, bright.surface, 1.0F - clear);
         const bool covered = held.dominated_by(surface, kept.value);

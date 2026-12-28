@@ -164,7 +164,7 @@ struct Plaster_sample {
         const Surface_state set = checked && loss.crazed.value < 1.0F ? blended(whole, cracked, loss.crazed) : cracked;
         const Dual<2> dry = (set.height + fill) * (1.0F - shrunk * drying.loss);
         const Dual<2> film = dry - ground.surroundings.worn;
-        const Strand_guide lie = straight_guide(crack.stock, tool.direction);
+        const Strand_guide lie = straight_guide(crack.stock, tool.direction, ground.period);
         const Surface_state shown = fibers.bared(set.with<&Surface_state::height, &Surface_state::coat>(film, film), lie, ground.surroundings.worn);
         const auto broken = [&] {
             const Dual<2> edged = detachment.profile(loss, shown.height) + loss.lift;

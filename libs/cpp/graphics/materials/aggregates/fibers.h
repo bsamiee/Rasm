@@ -80,6 +80,6 @@ typedef struct ROLE(finish, 0.1F) material_embedded_fibers {
     return strands.active() && inside.value < 0.0F && inside.value > -0.5F * strands.length ? hanging() : held;
 }
 
-inline auto material_embedded_fibers::operator()(const Surface_state held) const -> Surface_state { return bared(held, straight_guide(held.site, 0.0F), held.surroundings.worn); }
+inline auto material_embedded_fibers::operator()(const Surface_state held) const -> Surface_state { return bared(held, straight_guide(held.site, 0.0F, held.period), held.surroundings.worn); }
 
 #endif

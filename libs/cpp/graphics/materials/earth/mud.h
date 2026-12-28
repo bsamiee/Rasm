@@ -25,7 +25,7 @@ typedef struct ROLE(substance, 0.5F) material_mud {
 
 [[gnu::always_inline]] inline auto material_mud::operator()(const Surface_state held) const -> Surface_state {
     const Dual<2> lost = max(held.surroundings.worn, 0.0F);
-    return drying.parted(held, 1.0F, [&](const Surface_state host, const Fractured&) { return fibers.bared(mix(host), straight_guide(host.stock, 0.0F), lost); });
+    return drying.parted(held, 1.0F, [&](const Surface_state host, const Fractured&) { return fibers.bared(mix(host), straight_guide(host.stock, 0.0F, host.period), lost); });
 }
 
 #endif

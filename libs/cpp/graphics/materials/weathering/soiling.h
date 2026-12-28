@@ -108,7 +108,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
         1.0F,
         speck,
         [](const float clear, const float drawn_clear, const Boolean_level sieve) { return clear * metal::mix(metal::exp(-M_LN2_F * sieve.share), drawn_clear, sieve.seen); });
-    const Strand_contact hairs = lint.contact<4U * material_strand_visits>(straight_guide(held.site, 0.0F));
+    const Strand_contact hairs = lint.contact<4U * material_strand_visits>(straight_guide(held.site, 0.0F, held.period));
     const float open = metal::exp(-shadow * (1.0F - specks)) * bare * hairs.clear;
     const Dual<2> loose = around.loose + depth;
     const float3 matter = safe_div(around.matter * around.loose.value + float3(color) * depth.value, float3(loose.value), around.matter);

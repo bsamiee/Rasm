@@ -83,7 +83,7 @@ inline auto material_drywall::operator()(const Surface_state substrate) const ->
     const Surface_state filler = filled.value > 0.0F ? compound(hung) : hung;
     const Dual<2> bedded = hung.bed + (filler.height - hung.height) + build + (butted ? crown : 0.0F);
     const Dual<2> taping = taped && print > 0.0F ? shape_coverage(away - 0.5F * tape, 0.1F * tape) * print : Dual<2>();
-    const Dual<2> rubbed = sanding.active() && filled.value > 0.0F ? sanding.relief(straight_guide(at, 0.0F)) * filled : Dual<2>();
+    const Dual<2> rubbed = sanding.active() && filled.value > 0.0F ? sanding.relief(straight_guide(at, 0.0F, hung.period)) * filled : Dual<2>();
     const Dual<2> body = mix(sheet, bedded, joint.build, 1.0F) + joint.ridges + taping + spotted * metal::mix(dish, pop, fixed) + rubbed;
     const Surface_state finished = hung.with<&Surface_state::surface,
         &Surface_state::stock,

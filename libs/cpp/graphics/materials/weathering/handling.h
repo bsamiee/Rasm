@@ -34,7 +34,7 @@ typedef struct ROLE(wear, 0.1F) material_scratches {
 inline auto material_scratches::cut(const Surface_state held) const -> Strand_contact {
     constexpr float softest = 0.05F;
     constexpr float sinking = 0.85F;
-    const Strand_contact marks = strokes.contact(sweep > 0.0F ? arc_guide(held.site, direction, sweep) : straight_guide(held.site, direction));
+    const Strand_contact marks = strokes.contact(sweep > 0.0F ? arc_guide(held.site, direction, sweep) : straight_guide(held.site, direction, held.period));
     const auto scored = [&] { return with<&Strand_contact::height>(marks, marks.height * powr(reference / max(held.hardness.without_unresolved_variance(), softest), sinking)); };
     return reference > 0.0F ? scored() : marks;
 }

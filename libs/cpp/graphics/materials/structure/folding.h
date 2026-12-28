@@ -139,7 +139,7 @@ inline auto material_folding::operator()(const Surface_state held) const -> Surf
         return own.relief(Strand_guide{found.run, found.away, false}) * nearing(companion_reach) * (1.0F - nearing(0.25F * companion_reach));
     };
     const Dual<2> beside = companions.density > 0.0F && within(companion_reach) ? accompanied() : Dual<2>();
-    const Dual<2> fallen = creases.density > 0.0F ? creases.relief(straight_guide(at, direction)) : Dual<2>();
+    const Dual<2> fallen = creases.density > 0.0F ? creases.relief(straight_guide(at, direction, held.period)) : Dual<2>();
     const float caliper = 0.5F * sheet.thickness;
     const Dual<2> proud = max(min(held.height, caliper), -caliper);
     const Dual<2> pressed = pressing > 0.0F && within(sheet.crossing) ? proud * nearing(sheet.crossing) * pressing : Dual<2>();
