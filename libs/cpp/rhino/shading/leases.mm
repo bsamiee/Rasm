@@ -27,7 +27,7 @@
 #include "engine.hpp"
 #include "graphics/materials/texel.h"
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "pixels.hpp"
 #include "rhino/arguments.hpp"
@@ -162,11 +162,12 @@ auto Pixels::of(Engine& engine, std::shared_ptr<const Sight> sight) -> std::expe
         .and_then([&](id<MTL4ArgumentTable> table) {
             std::expected<void, graphics::scheduling::Failure> drawn{};
             const auto encode = [&](id<MTL4CommandBuffer> commands) {
-                drawn = graphics::scheduling::with_encoder(
-                    [commands renderCommandEncoderWithDescriptor:target_pass(triangles, depth)], "the visible surfaces opened no render pass", [&](id<MTL4RenderCommandEncoder> encoder) {
-                        draw_triangles(engine, *sight, encoder, table);
-                        return std::expected<void, graphics::scheduling::Failure>{};
-                    });
+                drawn = graphics::scheduling::required<id<MTL4RenderCommandEncoder>>(
+                    [commands renderCommandEncoderWithDescriptor:target_pass(triangles, depth)], nil, "the visible surfaces opened no render pass")
+                            .transform([&](id<MTL4RenderCommandEncoder> encoder) {
+                                draw_triangles(engine, *sight, encoder, table);
+                                [encoder endEncoding];
+                            });
             };
             const graphics::scheduling::Pass measure{
                 .kernel = {.name = "rhino_shading_bounds"},
@@ -178,9 +179,8 @@ auto Pixels::of(Engine& engine, std::shared_ptr<const Sight> sight) -> std::expe
                     {.slot = 2U, .value = graphics::scheduling::Range{.buffer = bounds}}
                 }
             };
-            auto schedule = engine.schedule();
-            return schedule.finish([&] { return schedule.run(graphics::scheduling::Framework{.touched = std::move(touched), .encode = encode}).and_then([&] { return schedule.run(measure); }); })
-                .and_then([&] { return drawn; });
+            const std::array<graphics::scheduling::Step, 2> steps{graphics::scheduling::Framework{.touched = std::move(touched), .encode = encode}, measure};
+            return engine.queue().submit([&](graphics::scheduling::Schedule& schedule) { return schedule.run(steps); }, {.pace = scheduling_pace_frame}).and_then([&] { return drawn; });
         })
         .transform_error(refusal_of)
         .transform([&] {
@@ -217,10 +217,7 @@ auto Pixels::read(Engine& engine, const rhino_shading_pixels& wanted) const -> s
     return values::all(values::require(first != nil, values::Rhino_error::invalid),
         values::require(wanted.pixels_per_texel > 0U, values::Rhino_error::out_of_range),
         values::require(fits, values::Rhino_error::mismatched))
-        .and_then([&] {
-            auto schedule = engine.schedule();
-            return schedule.finish([&] { return schedule.run(pass); }).transform_error(refusal_of);
-        });
+        .and_then([&] { return engine.queue().submit([&](graphics::scheduling::Schedule& schedule) { return schedule.run(pass); }, {.pace = scheduling_pace_frame}).transform_error(refusal_of); });
 }
 
 // --- [FINISHES]

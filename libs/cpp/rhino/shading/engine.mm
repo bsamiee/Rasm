@@ -10,11 +10,11 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <utility>
 
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/pipelines.hpp"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "pixels.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
@@ -26,7 +26,7 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto raster_state(const graphics::scheduling::Pipelines& pipelines, id<MTLLibrary> library, NSString* fragment) -> std::expected<id<MTLRenderPipelineState>, graphics::scheduling::Failure> {
+auto raster_state(id<MTL4Compiler> compiler, id<MTLLibrary> library, NSString* fragment) -> std::expected<id<MTLRenderPipelineState>, graphics::scheduling::Failure> {
     const auto named = [library](NSString* name) {
         MTL4LibraryFunctionDescriptor* const function = [MTL4LibraryFunctionDescriptor new];
         function.library = library;
@@ -39,7 +39,7 @@ auto raster_state(const graphics::scheduling::Pipelines& pipelines, id<MTLLibrar
     description.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
     description.colorAttachments[0].pixelFormat = MTLPixelFormatR32Uint;
     NSError* error = nil;
-    const auto state = [pipelines.compiler() newRenderPipelineStateWithDescriptor:description compilerTaskOptions:nil error:&error];
+    const auto state = [compiler newRenderPipelineStateWithDescriptor:description compilerTaskOptions:nil error:&error];
     return graphics::scheduling::required<id<MTLRenderPipelineState>>(state, error, "no pipeline finds the visible surfaces");
 }
 
@@ -68,6 +68,7 @@ auto refusal_of(const graphics::scheduling::Failure& failure) -> values::Rhino_e
     case graphics::scheduling::Cause::failed:
     case graphics::scheduling::Cause::timed_out:
     case graphics::scheduling::Cause::diverged:
+    case graphics::scheduling::Cause::interrupted:
         return values::Rhino_error::failed;
     }
     __builtin_verbose_trap("shading", "cause outside Cause");
@@ -75,25 +76,20 @@ auto refusal_of(const graphics::scheduling::Failure& failure) -> values::Rhino_e
 
 // --- [ENGINE]
 
-Engine::Engine(
-    std::unique_ptr<graphics::scheduling::Machine> machine, id<MTL4CommandQueue> queue, id<MTLLibrary> library, std::array<id<MTLRenderPipelineState>, 2> raster, id<MTLDepthStencilState> nearest)
-    : machine_{std::move(machine)}, queue_{queue}, library_{library}, raster_{raster}, nearest_{nearest}, pipelines_{queue.device}, place_{[library newFunctionWithName:@"rhino_shading_place"]} {}
+Engine::Engine(std::shared_ptr<graphics::scheduling::Queue> queue, id<MTLLibrary> library, std::array<id<MTLRenderPipelineState>, 2> raster, id<MTLDepthStencilState> nearest)
+    : queue_{std::move(queue)}, library_{library}, raster_{raster}, nearest_{nearest}, pipelines_{library.device}, place_{[library newFunctionWithName:@"rhino_shading_place"]} {}
 
 auto Engine::open(id<MTLDevice> device) -> std::expected<std::shared_ptr<Engine>, values::Rhino_error> {
     return viewport::library_of(device).and_then([device](id<MTLLibrary> library) {
-        return graphics::scheduling::Pipelines::open(device)
-            .and_then([&](std::unique_ptr<graphics::scheduling::Pipelines> pipelines) {
-                return pipelines->add(library)
-                    .and_then([&] { return raster_state(*pipelines, library, @"rhino_shading_visible"); })
+        return graphics::scheduling::required<id<MTL4CommandQueue>>([device newMTL4CommandQueue], nil, "the device opened no command queue")
+            .and_then([&](id<MTL4CommandQueue> commands) { return graphics::scheduling::Queue::open(commands, {.libraries = std::span{&library, 1UZ}}); })
+            .and_then([&](std::shared_ptr<graphics::scheduling::Queue> queue) {
+                const id<MTL4Compiler> compiler = queue->compiler();
+                return raster_state(compiler, library, @"rhino_shading_visible")
                     .and_then([&](id<MTLRenderPipelineState> whole) {
-                        return raster_state(*pipelines, library, @"rhino_shading_visible_cut").transform([&](id<MTLRenderPipelineState> cut) { return std::array{whole, cut}; });
+                        return raster_state(compiler, library, @"rhino_shading_visible_cut").transform([&](id<MTLRenderPipelineState> cut) { return std::array{whole, cut}; });
                     })
-                    .and_then([&](std::array<id<MTLRenderPipelineState>, 2> raster) {
-                        return graphics::scheduling::Machine::open(std::move(pipelines)).and_then([&](std::unique_ptr<graphics::scheduling::Machine> machine) {
-                            return graphics::scheduling::required<id<MTL4CommandQueue>>([device newMTL4CommandQueue], nil, "the device opened no command queue")
-                                .transform([&](id<MTL4CommandQueue> queue) { return std::shared_ptr<Engine>{new Engine{std::move(machine), queue, library, raster, nearest_state(device)}}; });
-                        });
-                    });
+                    .transform([&](std::array<id<MTLRenderPipelineState>, 2> raster) { return std::shared_ptr<Engine>{new Engine{std::move(queue), library, raster, nearest_state(device)}}; });
             })
             .transform_error(refusal_of);
     });
