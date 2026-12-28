@@ -201,20 +201,30 @@ internal abstract record CommandOptions {
 }
 
 internal sealed record CommandOptions<TState>(Seq<Row<TState>> Rows, Option<TState> Start, Option<Func<TState, Fin<Unit>>> Ready) : CommandOptions where TState : notnull {
-    private sealed record Entry(Key Property, LocalizeStringPair Word, Func<Option<TState>, ScriptValue, Fin<(Option<TState> State, string Text)>> Enter);
+    private sealed record Entry(Key Property, LocalizeStringPair Word, Func<Option<TState>, MacroStep, Fin<(Option<TState> State, string Text)>> Enter);
 
-    private sealed record Reader(Property<TState> Property) : IShapeReader<Option<Fin<Entry>>> {
-        public Option<Fin<Entry>> Read<T>() where T : notnull
-            => Property is Property<TState, T> { Write.IsSome: true, Shape: StateShape.Value or StateShape.Choice or StateShape.Cases } typed
-                ? Some(ScriptWord.OptionName(typed).Map(word => new Entry(typed.Key, word, (state, value) => Entered(typed, word.English, state, value))))
+    [Description("The options a macro can set: what the prompt offers for a field, with the words it offers")]
+    private sealed record Reader(Option<TState> Start) : FieldReader<TState, Option<Fin<Entry>>> {
+        public override Option<Fin<Entry>> Read<T>(Field<TState, T> field)
+            => field.Member.Write.IsSome && (field.Member.Shape is StateShape.Value or StateShape.Choice or StateShape.Cases
+                    || Start.Exists(state => field.Member.Domain(state) is Domain<T>.Offered))
+                ? Some(ScriptWord.OptionName(field.Member).Map(word => new Entry(field.Member.Key, word, (state, step) => Entered(field, word.English, state, step))))
                 : None;
 
-        private static Fin<(Option<TState> State, string Text)> Entered<T>(Property<TState, T> property, string option, Option<TState> state, ScriptValue value) where T : notnull {
+        public override Option<Fin<Entry>> Read<T>(Items<TState, T> items) => None;
+
+        private static Fin<(Option<TState> State, string Text)> Entered<T>(Field<TState, T> field, string option, Option<TState> state, MacroStep step) where T : notnull {
+            Property<TState, T> property = field.Member;
             Domain<T> domain = state.Map(property.Domain).IfNone(static () => new Domain<T>.Any());
             Option<TState> known = state.Filter(held => property.Read(held).IsSome);
-            return from entered in value.Decoded(domain, state.Bind(property.Read), option)
+            Option<(T Value, string Word)> chosen =
+                from given in step.Given
+                from value in given is T typed ? Some(typed) : None
+                from word in PromptOptions.WordOf(PromptOptions.Offered(domain), value, state.Map<Func<T, string>>(held => item => field.Face(held, item).Name))
+                select (value, word);
+            return from entered in chosen.Match<Fin<Option<T>>>(Some: static held => Some(held.Value), None: () => step.Value.Decoded(domain, state.Bind(property.Read), option))
                    from next in (from held in known from typed in entered select property.Written(held, typed)).Traverse(static made => made).As()
-                   from text in value.Text(domain.EffectiveScale.Notation)
+                   from text in chosen.Match<Fin<string>>(Some: static held => $"_{held.Word}", None: () => step.Value.Text(domain.EffectiveScale.Notation))
                    select (next || state, text);
         }
     }
@@ -225,10 +235,10 @@ internal sealed record CommandOptions<TState>(Seq<Row<TState>> Rows, Option<TSta
 
     private Seq<Row<TState>> Listed => Rows.Bind(static row => row.Preorder());
 
-    private Seq<Fin<Entry>> Entries => Properties.Choose(static property => property.Open(new Reader(property))).Strict();
+    private Seq<Fin<Entry>> Entries => Listed.Choose(row => row is Field<TState> shown ? shown.Read(new Reader(Start)) : None).Strict();
 
     internal override Fin<Unit> Validate()
-        => (Entries.Traverse(static entry => entry).As(), Listed.Choose(static row => row is Command<TState> ? row.Name : None).Traverse(ScriptWord.OptionName).As()).Apply(static (own, added) => (Own: own, Words: own.Map(static entry => entry.Word) + added)).As()
+        => (Entries.Traverse(static entry => entry).As(), Listed.Choose(static row => row is Command<TState> ? row.Name : None).Traverse(static name => ScriptWord.OptionName(name)).As()).Apply(static (own, added) => (Own: own, Words: own.Map(static entry => entry.Word) + added)).As()
             .Bind(static held => (
                 Conversions.Unique(held.Own, static entry => entry.Property),
                 Conversions.Unique(held.Words, static word => word.English, StringComparer.OrdinalIgnoreCase)).Apply(static (_, _) => unit).As());
@@ -253,7 +263,7 @@ internal sealed record CommandOptions<TState>(Seq<Row<TState>> Rows, Option<TSta
         => step.Option.Match<Fin<(Option<TState> State, Seq<string> Texts)>>(
             Some: option => toSeq(entries[option]).Strict() switch {
                 [] => Fault.Of(RhinoReason.Missing, option),
-                [var only] => (ScriptWord.Token(option), only.Enter(held.State, step.Value))
+                [var only] => (ScriptWord.Token(option), only.Enter(held.State, step))
                     .Apply((name, entered) => (entered.State, held.Texts.Add($"_{name}={entered.Text}"))).As(),
                 _ => Fault.Of(RhinoReason.Repeated, option),
             },
