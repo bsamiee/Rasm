@@ -1,3 +1,4 @@
+using Rasm.Editing;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
@@ -7,6 +8,17 @@ using SkiaSharp;
 namespace Rasm.Skia.Hosting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record CoveredView(Key Key, nint View) {
+    public Option<SKRect> Part { get; init; }
+    public Seq<SKRect> Occupied { get; init; }
+    public Seq<SKRect> Subjects { get; init; }
+}
+
+public sealed record Underlay {
+    public Option<ToneField> Tones { get; init; }
+    public Option<(ImageSource Source, SKRect Frame)> Picture { get; init; }
+}
 
 public sealed class HeldUnderlay(Underlay underlay) : IDisposable {
     private readonly Option<(ImageSource Source, SKRect Frame)> _held = underlay.Picture.Bind(static held => held.Source.Retain().Map(source => (source, held.Frame)));

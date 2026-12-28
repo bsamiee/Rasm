@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Skia.Styling;
@@ -7,6 +8,21 @@ using SkiaSharp;
 namespace Rasm.Skia.Layout;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[SmartEnum]
+public sealed partial class Baseline {
+    public static readonly Baseline First = new(0, Fraction.MinValue);
+    public static readonly Baseline Last = new(^1, Fraction.MinValue);
+    public static readonly Baseline Cap = new(0, Fraction.MaxValue);
+
+    internal Index Line { get; }
+    internal Fraction Rise { get; }
+}
+
+public sealed record Tracks(params Seq<Sizing> Sizes) {
+    public bool AutoFill { get; init; }
+    public Option<Key> Shared { get; init; }
+}
 
 [SmartEnum<int>(SkipIComparable = true)]
 public sealed partial class PhysicalAxis {
