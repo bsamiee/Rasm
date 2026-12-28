@@ -91,11 +91,12 @@ auto planned(const imaging_stipple& stipple, const scheduling_request& request) 
         const auto darkness = plan.run({.function = "imaging_stipple_darkness"}, tone, {.resources = {picture}, .records = {Record{stipple}}});
         const auto started = [&] { return plan.run({.function = "imaging_stipple_start"}, placed, {.resources = totaled(plan, darkness, tone), .records = {Record{stipple}, Record{cells}}}); };
         const auto start = plan.holds(imaging_stipple_role_start) ? plan.supplied(imaging_stipple_role_start, placed) : started();
-        const auto sites = std::ranges::fold_left(std::views::indices(stipple.rounds), start, [&](Resource held, std::uint32_t) {
+        const auto settled = std::ranges::fold_left(std::views::indices(stipple.rounds), start, [&](Resource held, std::uint32_t) {
             const auto around = divided(plan, cells, darkness, held);
             return plan.run({.function = "imaging_stipple_move"}, placed, {.resources = {held, around.owners, around.sums}, .records = {Record{stipple}, Record{cells}}});
         });
-        const auto around = divided(plan, cells, darkness, plan.delivered(imaging_stipple_role_sites, sites));
+        const auto sites = plan.delivered(imaging_stipple_role_sites, settled);
+        const auto around = divided(plan, cells, darkness, sites);
         const auto given = supplied(imaging_stipple_role_form);
         const bool turns = stipple.stretch > 1.0F || plan.holds(imaging_stipple_role_stamp);
         const auto along = given != Resource::none || !turns
