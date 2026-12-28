@@ -113,13 +113,13 @@ def test_a_halftone_covers_as_much_paper_as_the_tone_asks_for(shown: EffectPrevi
 # --- [OUTLINES]
 
 
-def test_an_outline_asks_for_the_passes_that_tell_surfaces_apart() -> None:
-    """Depth and normals always, and the identities of objects and materials where lines follow them, all at full precision."""
+def test_an_outline_asks_for_the_passes_that_tell_surfaces_apart(shown: EffectPreview, camera_scene: bpy.types.Scene) -> None:
+    """Depth and normals always, and the identities of objects and materials where lines follow them. A scene with an outline composites at full precision."""
     bare, indexed = (Outline(source=source).requested for source in (IdSource.NONE, IdSource.INDEX))
     assert bare.passes == {"use_pass_z", "use_pass_normal"}
     assert bare.passes < indexed.passes
-    assert bare.precise
-    assert indexed.precise
+    settled(shown.offering(Outline).place(Entry(Outline())))
+    assert camera_scene.render.compositor_precision == "FULL"
 
 
 def test_a_tone_line_lies_where_the_picture_changes_over_paper_that_shows_its_shapes(shown: EffectPreview) -> None:
