@@ -462,7 +462,7 @@ extension ParticleSystem {
             case (let canvas?, let pixels?):
                 unsafe sheet.replace(
                     region: MTLRegionMake2D(0, 0, size, size), mipmapLevel: level, slice: slice, withBytes: pixels, bytesPerRow: canvas.bytesPerRow, bytesPerImage: canvas.bytesPerRow * size)
-            default: throw RenderingError.unreadableImage(nil)
+            default: throw RenderingError.unreadable(nil)
             }
         }
         return sheet

@@ -153,7 +153,7 @@ extension RasterRevision {
         let stripRows = min(height, maximumStripBytes / bytesPerRow)
         let staging = folder.appending(path: UUID().uuidString)
         defer { _ = Result { try FileManager.default.removeItem(at: staging) } }
-        let file = try RenderingError.bridging(as: RenderingError.exportFailed) {
+        let file = try RenderingError.bridging(as: RenderingError.unwritten) {
             try Data().write(to: staging, options: .withoutOverwriting)
             return try FileHandle(forWritingTo: staging)
         }
@@ -166,9 +166,9 @@ extension RasterRevision {
                 destination.alphaMode = .premultiplied
                 destination.isFlipped = true
             }
-            try RenderingError.bridging(as: RenderingError.exportFailed) { try file.write(contentsOf: samples) }
+            try RenderingError.bridging(as: RenderingError.unwritten) { try file.write(contentsOf: samples) }
         }
-        let pixels = try RenderingError.bridging(as: RenderingError.exportFailed) { try Data(contentsOf: staging, options: .alwaysMapped) }
+        let pixels = try RenderingError.bridging(as: RenderingError.unwritten) { try Data(contentsOf: staging, options: .alwaysMapped) }
         let bitmap = CGDataProvider(data: pixels as CFData).flatMap { provider in
             unsafe CGImage(
                 width: width, height: height, bitsPerComponent: layout.bitsPerComponent, bitsPerPixel: layout.bytesPerPixel * UInt8.bitWidth, bytesPerRow: bytesPerRow, space: resolvedSpace,
@@ -178,7 +178,7 @@ extension RasterRevision {
             switch bitmap {
             case let bitmap? where layout.isFloating: bitmap.copyWithCalculatedHDRStats() ?? bitmap
             case let bitmap?: bitmap
-            case nil: throw .exportFailed(nil)
+            case nil: throw .unwritten(nil)
             }
         try withImageDestination(to: url, as: type, count: 1) { destination, file throws(RenderingError) in
             try destination.write(rendered, as: encoding, metadata: encoding.metadata.resolved(from: metadata), orientation: .up) { CGImageSourceCreateWithURL(file as CFURL, nil) }
@@ -207,9 +207,10 @@ extension RasterRevision {
 // --- [IMAGE_DESTINATIONS]
 
 private func requireDestination(_ url: URL, as type: UTType, count: Int) throws(RenderingError) {
-    switch (url.isFileURL, count > 0, supportedImageTypes.contains(type.identifier)) {
-    case (true, true, true): ()
-    default: throw .exportFailed(nil)
+    try RenderingError.require(url.isFileURL && count > 0, .parameters)
+    switch supportedImageTypes.contains(type.identifier) {
+    case true: ()
+    case false: throw .refused(RenderingError.Refusal(.unsupported, stating: "\(url.lastPathComponent): \(type.identifier) is no format pictures are written in"))
     }
 }
 
@@ -218,7 +219,7 @@ func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFD
     try replaceFile(at: url) { file throws(RenderingError) in
         switch CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, count, options) {
         case let destination?: try write(destination, file)
-        case nil: throw .exportFailed(nil)
+        case nil: throw .unwritten(nil)
         }
     }
 }
@@ -226,7 +227,7 @@ func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFD
 func replaceFile(at url: URL, _ write: (URL) throws(RenderingError) -> Void) throws(RenderingError) {
     let manager = FileManager.default
     try RenderingError.checkCancellation()
-    let staging = try RenderingError.bridging(as: RenderingError.exportFailed, { try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true) })
+    let staging = try RenderingError.bridging(as: RenderingError.unwritten, { try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true) })
     defer { _ = Result { try manager.removeItem(at: staging) } }
     let file = staging.appending(path: url.lastPathComponent)
     try write(file)
@@ -242,10 +243,10 @@ func place(_ file: URL, at url: URL) throws(RenderingError) {
             unsafe destination.withPlatformString { destinationPath in unsafe Darwin.rename(sourcePath, destinationPath) == 0 ? nil : Errno(rawValue: errno) }
         }
         switch error {
-        case let error?: throw .exportFailed(error as NSError)
+        case let error?: throw .unwritten(error as NSError)
         case nil: ()
         }
-    default: throw .exportFailed(nil)
+    default: throw .unwritten(nil)
     }
 }
 
@@ -268,7 +269,7 @@ extension CGImage {
         case let destination?:
             try destination.write(self, as: encoding, metadata: encoding.metadata.resolved(from: nil), orientation: nil) { CGImageSourceCreateWithData(encoded as Data as CFData, nil) }
             return encoded as Data
-        case nil: throw .exportFailed(nil)
+        case nil: throw .unwritten(nil)
         }
     }
 }
@@ -315,18 +316,18 @@ extension CGImageDestination {
         case let source?:
             let index = CGImageSourceGetPrimaryImageIndex(source)
             switch auxiliaryImages.first(where: { kind, _ in CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kind.identifier) == nil }) {
-            case (let kind, _)?: throw .auxiliaryDataRejected(kind.identifier as String)
+            case (let kind, _)?: throw .refused(RenderingError.Refusal(.unfit, stating: "The format holds no \(kind.identifier)"))
             case nil: ()
             }
         case nil where auxiliaryImages.isEmpty: ()
-        case nil: throw .exportFailed(nil)
+        case nil: throw .unwritten(nil)
         }
     }
 
     func finish() throws(RenderingError) {
         switch CGImageDestinationFinalize(self) {
         case true: ()
-        case false: throw .exportFailed(nil)
+        case false: throw .unwritten(nil)
         }
     }
 }

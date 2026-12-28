@@ -35,7 +35,7 @@ public struct ColorCube: Equatable, Sendable {
     // --- [FILES]
 
     public init(contentsOf url: URL, interpolation: Lut_interpolation_code = .lut_interpolation_code_tetrahedral) throws(RenderingError) {
-        let contents = try RenderingError.bridging(as: { _ in .unreadableImage(url) }) { try String(contentsOf: url, encoding: .utf8) }
+        let contents = try RenderingError.bridging(as: { _ in .unreadable(url, as: "a color table") }, { try String(contentsOf: url, encoding: .utf8) })
         let rows = contents.split(whereSeparator: \.isNewline).map { line in line.prefix { letter in letter != "#" }.split(whereSeparator: \.isWhitespace) }.filter { row in !row.isEmpty }
         let (colors, stated) = rows.partitioned { row in row[0].first?.isLetter == true }
         let header = Dictionary(grouping: stated) { row in Keyword(rawValue: String(row[0])) }.mapValues { rows in rows[0].dropFirst().compactMap { number in Float(number) } }
@@ -47,11 +47,11 @@ public struct ColorCube: Equatable, Sendable {
         switch (header[nil], header[.size]?.first.flatMap { Int(exactly: $0) }, bound(.minimum, 0, else: .zero), bound(.maximum, 1, else: .one)) {
         case (nil, let size?, let minimum?, let maximum?) where samples.count == colors.count:
             try self.init(size: size, samples: samples, minimum: minimum, maximum: maximum, interpolation: interpolation)
-        default: throw .unreadableImage(url)
+        default: throw .unreadable(url, as: "a color table")
         }
     }
 
-    public func write(to url: URL) throws(RenderingError) { try RenderingError.bridging(as: RenderingError.exportFailed) { try Data(text.utf8).write(to: url, options: .atomic) } }
+    public func write(to url: URL) throws(RenderingError) { try RenderingError.bridging(as: RenderingError.unwritten) { try Data(text.utf8).write(to: url, options: .atomic) } }
 
     public var text: String {
         func numbers(_ color: SIMD3<Float>) -> String { "\(color.x) \(color.y) \(color.z)" }

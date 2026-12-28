@@ -100,7 +100,7 @@ public enum ImageSource: Hashable, Sendable {
     private func read<Value>(_ value: Value?) throws(RenderingError) -> Value {
         switch value {
         case let value?: value
-        case nil: throw .unreadableImage(url)
+        case nil: throw .unreadable(url)
         }
     }
 
@@ -292,7 +292,7 @@ public enum ImageSource: Hashable, Sendable {
 
     @concurrent private func frame(of url: URL, at time: Duration, longestSide: Int?, range: DynamicRangeMode?, within memory: PixelBudget) async throws(RenderingError) -> CGImage {
         let asset = AVURLAsset(url: url)
-        let failure: (NSError) -> RenderingError = { _ in Task.isCancelled ? .cancelled : .unreadableImage(url) }
+        let failure: (NSError) -> RenderingError = { _ in Task.isCancelled ? .cancelled : .unreadable(url) }
         let sizes: [CGSize] = try await RenderingError.bridging(as: failure) {
             let track = try await read(asset.shownVideoTrack())
             let descriptions = try await track.load(.formatDescriptions)
@@ -349,7 +349,7 @@ public enum ImageSource: Hashable, Sendable {
             case .all: nil
             }
         switch (frames, CGImageSourceGetType(source) as String? == type.identifier) {
-        case (.all, true): try replaceFile(at: url) { file throws(RenderingError) in try RenderingError.bridging(as: RenderingError.exportFailed) { try bytes().write(to: file) } }
+        case (.all, true): try replaceFile(at: url) { file throws(RenderingError) in try RenderingError.bridging(as: RenderingError.unwritten) { try bytes().write(to: file) } }
         default: try encode(source, frames: frames, selected: selected, to: url, as: type)
         }
     }
@@ -378,7 +378,7 @@ public enum ImageSource: Hashable, Sendable {
             var failure: Unmanaged<CFError>?
             switch unsafe CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, &failure) {
             case true: ()
-            case false: throw .exportFailed(unsafe failure.map { error in unsafe error.takeRetainedValue() as any Error as NSError })
+            case false: throw .unwritten(unsafe failure.map { error in unsafe error.takeRetainedValue() as any Error as NSError })
             }
         }
     }

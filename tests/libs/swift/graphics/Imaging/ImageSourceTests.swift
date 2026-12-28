@@ -81,11 +81,13 @@ struct ImageSourceTests {
         await #expect(throws: refusal) { _ = try await source.revision(range: range, within: PixelBudget(bytes: bytes - 1)) }
     }
 
-    @Test(arguments: [Data(), Data([0, 1, 2, 3])]) func bytesOfNoPictureAreUnreadable(bytes: Data) { #expect(throws: RenderingError.unreadableImage(nil)) { try ImageSource.data(bytes).properties() } }
+    @Test(arguments: [Data(), Data([0, 1, 2, 3])]) func bytesOfNoPictureAreMalformed(bytes: Data) {
+        #expect(throws: RenderingError.refused(.init(.malformed, stating: "The data cannot be read as a picture"))) { try ImageSource.data(bytes).properties() }
+    }
 
     @Test(arguments: ["file:///missing/picture.png", "https://localhost/picture.png"]) func aFileThatIsNotOnThisMachineIsNamed(address: String) throws {
         let url = try #require(URL(string: address))
-        #expect(throws: RenderingError.unreadableImage(url)) { try ImageSource.file(url).properties() }
+        #expect(throws: RenderingError.refused(.init(.missing, stating: "picture.png cannot be read as a picture"))) { try ImageSource.file(url).properties() }
     }
 
     @Test func aCancelledTaskDecodesNothing() async throws {

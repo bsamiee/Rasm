@@ -94,7 +94,7 @@ struct PackedRaster {
             CGImageDestinationAddImage(destination, image, nil)
             try RenderingError.require(CGImageDestinationFinalize(destination), .parameters)
             return (written as Data).stating(fields, pixelsPerMeter: texel > 0 ? UInt32(clamping: Int((1 / texel).rounded())) : 0)
-        case (nil, _), (_, nil): throw .exportFailed(nil)
+        case (nil, _), (_, nil): throw .unwritten(nil)
         }
     }
 }
@@ -131,7 +131,7 @@ extension MaterialBake {
         let layers = channels.map { channel in
             OpenEXR.Layer(channel.exchange, channels: Array((channel.isColor ? ["R", "G", "B", "A"] : ["X", "Y", "Z", "W"]).prefix(channel.lanes)))
         }
-        let described = try RenderingError.bridging(as: { .exportFailed($0) }) { try JSONEncoder().encode(channels.map(MaterialFindings.Description.init)) }
+        let described = try RenderingError.bridging(as: RenderingError.unwritten) { try JSONEncoder().encode(channels.map(MaterialFindings.Description.init)) }
         let stated = [("colorInteropID", "data"), ("material:properties", String(decoding: described, as: UTF8.self))] + found.fields(over: domain, white: nil) { property in !properties.contains(property) }
         let file = OpenEXR(width: domain.width, height: domain.height, layers: layers, attributes: OrderedDictionary(uniqueKeysWithValues: stated))
         try await file.write(to: url, linesAtOnce: linesAtOnce) { lines async throws(RenderingError) in
@@ -271,7 +271,7 @@ extension metal_wrap_mode_code {
 
 extension Data {
     func written(to url: URL) throws(RenderingError) -> URL {
-        try RenderingError.bridging(as: { .exportFailed($0) }) { try write(to: url, options: .atomic) }
+        try RenderingError.bridging(as: RenderingError.unwritten) { try write(to: url, options: .atomic) }
         return url
     }
 

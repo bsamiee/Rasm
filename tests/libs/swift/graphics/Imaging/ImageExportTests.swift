@@ -58,8 +58,12 @@ private func written(_ source: CGImageSource?, in space: CFString = CGColorSpace
         expectNoDifference(shown, Set(shown).sorted())
     }
 
-    @Test(arguments: [("picture.txt", 84, .exportFailed(nil)), ("picture.png", 83, .unmet(.capacity(21, limit: 20))), ("picture.png", 84, .unmet(.gainRange))] as [(String, Int, RenderingError)])
-    func anExportThatFailsLeavesTheFileThatStoodThere(name: String, budget: Int, failure: RenderingError) async throws {
+    @Test(
+        arguments: [
+            ("picture.txt", 84, .refused(.init(.unsupported, stating: "picture.txt: public.plain-text is no format pictures are written in"))), ("picture.png", 83, .unmet(.capacity(21, limit: 20))),
+            ("picture.png", 84, .unmet(.gainRange))
+        ] as [(String, Int, RenderingError)]) func anExportThatFailsLeavesTheFileThatStoodThere(name: String, budget: Int, failure: RenderingError) async throws
+    {
         let folder = try TemporaryFolder.current.url
         let url = folder.appending(path: name)
         try Data("kept".utf8).write(to: url)

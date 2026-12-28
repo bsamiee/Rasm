@@ -13,7 +13,7 @@ public struct PixelBudget: Equatable, Sendable {
     public init(bytes: Int) { self.bytes = bytes }
 
     public init(ofVolumeHolding url: URL, share: Double = 0.5) throws(RenderingError) {
-        let free = try RenderingError.bridging(as: RenderingError.exportFailed) { try url.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0 }
+        let free = try RenderingError.bridging(as: RenderingError.unwritten) { try url.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0 }
         let budget: Int? =
             switch share {
             case ...0: 0
