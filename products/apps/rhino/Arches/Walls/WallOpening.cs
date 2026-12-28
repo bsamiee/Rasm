@@ -205,7 +205,7 @@ internal static class WallOpening {
 
     public static IO<Unit> Follow(RhinoDoc doc) {
         Atom<WallChanges> changes = WallChanges.In(doc);
-        return from standing in ObjectTarget.All.Every(Walls).In(doc)
+        return from standing in ObjectTarget.All.InSpace(ActiveSpace.None, Walls).In(doc)
                from opened in changes.SwapMaybeIO(held => held.Reverted(standing.Filter(static wall => CutWall.Of(wall).IsSome).Map(static wall => wall.Id).Strict()))
                from shaped in (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc) + DocumentEvents.ObjectUndeleted.In(doc)).Subscribe(change =>
                    ignore(Optional(change.TheObject).Filter(static found => !found.IsInstanceDefinitionGeometry)
@@ -320,7 +320,7 @@ internal static class WallOpening {
 
     private static IO<Seq<Guid>> Around(RhinoDoc doc, RhinoObject owner, Arch arch)
         => from vicinity in IO.lift(() => Vicinity(doc, ArchObjects.Definition.ObjectIds(owner)))
-           from found in ObjectTarget.All.Every(Walls).In(doc)
+           from found in ObjectTarget.All.InSpace(ActiveSpace.None, Walls).In(doc)
            select found.Filter(wall => !wall.IsReference && wall.IsNormal && Meets(vicinity, wall) && WallFit.Around(wall, arch).IsSome)
                .Map(static wall => wall.Id).Strict();
 
