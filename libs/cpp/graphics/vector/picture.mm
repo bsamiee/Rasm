@@ -168,19 +168,20 @@ auto planned(const vector_picture& picture, const Prepared_views& views, schedul
     return size != 0UZ && (whole || written() != 0UZ) ? std::expected<std::vector<std::byte>, Failure>{std::move(storage)} : refused(refusal);
 }
 
-MEANING("Plan of a picture into results of one size, stated once for the views prepared last") auto kept_plan(
-    vector_picture& picture [[clang::lifetimebound]], const scheduling_request& request, bool blended = false) -> std::expected<std::reference_wrapper<const std::vector<std::byte>>, Failure> {
-    auto& views = picture.prepared.front();
+auto with_plan(vector_picture& picture, const scheduling_request& request, bool blended, auto perform) -> std::expected<void, Failure> {
+    auto& plans = picture.prepared.front().plans;
     const auto alike = [&](const Stated_plan& held) { return held.blended == blended && held.request.wanted == request.wanted; };
-    const auto found = std::ranges::find_if(views.plans, alike);
+    const auto found = std::ranges::find_if(plans, alike);
+    const bool current = found != plans.end() && found->request.width == request.width && found->request.height == request.height;
     const auto stated = [&] {
-        return planned(picture, views, request, blended).transform([&](std::vector<std::byte> bytes) {
-            std::erase_if(views.plans, alike);
-            return std::cref(views.plans.emplace_back(request, blended, std::move(bytes)).bytes);
+        return planned(picture, picture.prepared.front(), request, blended).and_then([&](std::vector<std::byte> bytes) {
+            return perform(bytes, false).transform([&] {
+                std::erase_if(plans, alike);
+                plans.emplace_back(request, blended, std::move(bytes));
+            });
         });
     };
-    const bool current = found != views.plans.end() && found->request.width == request.width && found->request.height == request.height;
-    return current ? std::expected<std::reference_wrapper<const std::vector<std::byte>>, Failure>{std::cref(found->bytes)} : stated();
+    return current ? perform(found->bytes, true) : stated();
 }
 
 auto operation_of(const vector_picture& picture, std::span<const std::byte> plan, std::span<Bound> resources) -> Operation {
@@ -247,16 +248,17 @@ auto compiled(const Queue& queue, std::span<const vector_preparation> stated) ->
     return each(stated, [&](const vector_preparation& given) {
         auto& picture = *given.picture;
         const auto wanted = given.wanted != 0U ? std::uint64_t{given.wanted} : role_bit(block_of(picture.drawing).header().inks == 0U ? vector_picture_role_color : vector_picture_role_inks);
-        const auto lowered = [&] {
-            auto resources = picture.prepared.front().resources;
-            const auto [width, height] = picture.prepared.front().page();
-            return kept_plan(picture, {.width = width, .height = height, .wanted = wanted}).and_then([&](const std::vector<std::byte>& plan) {
+        auto& kept = picture.prepared;
+        kept.resize(std::min<std::size_t>(kept.size(), given.capacity > 0U ? given.capacity : 2U));
+        const auto [width, height] = kept.front().page();
+        return with_plan(picture, {.width = width, .height = height, .wanted = wanted}, false, [&](const std::vector<std::byte>& plan, bool ready) {
+            const auto lower = [&] {
+                auto resources = kept.front().resources;
                 const auto operation = operation_of(picture, plan, resources);
                 return queue.prepare(std::span{&operation, 1UZ}).transform([](double) static {});
-            });
-        };
-        const bool drawn = std::ranges::any_of(picture.prepared.front().plans, [&](const Stated_plan& held) { return !held.blended && held.request.wanted == wanted; });
-        return drawn ? std::expected<void, Failure>{} : lowered();
+            };
+            return ready ? std::expected<void, Failure>{} : lower();
+        });
     });
 }
 
@@ -274,9 +276,7 @@ auto prepared(std::span<const vector_preparation> stated) -> std::expected<void,
             auto& kept = given.picture->prepared;
             const auto found = std::ranges::find_if(kept, [&](const Prepared_views& views) { return alike(views, given); });
             const bool absent = found == kept.end();
-            const auto capacity = given.capacity > 0U ? given.capacity : 2U;
             std::ranges::rotate(kept.begin(), found, absent ? found : std::next(found));
-            kept.resize(std::min(kept.size(), std::size_t{capacity} - std::size_t{absent}));
             preparing.append_range(std::views::repeat(std::cref(given), absent ? 1 : 0) | std::views::transform([](const vector_preparation& entry) static { return started(*entry.picture, entry); }));
         });
         return iterate(preparing.size(), [&](std::size_t) { return advanced(*queue, preparing); }).transform([&](std::size_t) {
@@ -329,7 +329,7 @@ auto draw(vector_picture& picture, std::optional<const vector_results&> results,
         const auto filled = std::ranges::fold_left(
             std::views::indices(targets.size()) | std::views::filter([&](std::size_t role) { return targets[role] != nil; }) | std::views::transform(role_bit), std::uint64_t{}, std::bit_or{});
         const auto wanted = blended ? role_bit(vector_picture_role_color) : filled;
-        return kept_plan(picture, {.width = width, .height = height, .wanted = wanted}, blended).and_then([&](const std::vector<std::byte>& plan) {
+        return with_plan(picture, {.width = width, .height = height, .wanted = wanted}, blended, [&](const std::vector<std::byte>& plan, bool) {
             return std::invoke(perform, operation_of(picture, plan, resources));
         });
     });
