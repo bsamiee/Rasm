@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Arches.Placement;
 using Arches.Viewport;
 using Arches.Walls;
@@ -21,10 +20,6 @@ namespace Arches;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
-    private static readonly ConditionalWeakTable<RhinoDoc, Atom<HashSet<Guid>>> s_drafted = [];
-
-    private static readonly CommandPresentation s_title = new(nameof(Arches));
-
     private static readonly Seq<Seq<ArchFamily>> s_families = [
         [ArchFamily.Circular, ArchFamily.Horseshoe], [ArchFamily.Gothic, ArchFamily.Ogee],
         [ArchFamily.ThreeCentered, ArchFamily.FourCentered], [ArchFamily.Persian, ArchFamily.Kalil], [ArchFamily.Multifoil, ArchFamily.Catenary, ArchFamily.Flat],
@@ -55,7 +50,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                 }))).Map(unit),
         ],
         Toolbars = new RuiFile {
-            Toolbars = [new ToolbarDefinition(s_title, [
+            Toolbars = [new ToolbarDefinition(new(nameof(Arches)), [
                 .. s_families.Map(static group => group.Map(static family => Item(family)).Strict()),
                 [ArchSnap.Item, s_edit, .. s_actions.Map(static action => action.Item())],
             ])],
@@ -64,7 +59,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     // --- [WIDGET]
 
-    private static Atom<HashSet<Guid>> Drafts(RhinoDoc doc) => s_drafted.GetValue(doc, static _ => Atom(HashSet<Guid>()));
+    private static Atom<HashSet<Guid>> Drafts(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(ArchesPlugIn), static _ => Atom(HashSet<Guid>()));
 
     private static IO<Unit> ShowDraft(RhinoDoc doc, Guid owner, Option<ArchState> draft)
         => Drafts(doc).SwapMaybeIO(active => draft.IsSome == active.Contains(owner) ? None : Some(draft.IsSome ? active.Add(owner) : active.Remove(owner))).Map(unit);
