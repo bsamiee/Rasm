@@ -241,12 +241,13 @@ extension ColorStep {
         _ hues: [Float: Ink_change] = [:], whites: Ink_change = .init(), neutrals: Ink_change = .init(), blacks: Ink_change = .init(), reach: Float = 3, relative: Float = 0, monochrome: Float = 0,
         response: SIMD3<Float> = Gamut.sRGB.luminanceWeights, _ members: FieldMember<Selective_color_parameters>...
     ) -> Self {
-        let ordered = hues.sorted { left, right in left.key < right.key }
-        let families = ColorTable([ordered.map { hue in SIMD4(hue.value.ink.x, hue.value.ink.y, hue.value.ink.z, hue.value.black) }, ordered.map { hue in SIMD4(hue.key, 0, 0, 0) }])
+        let turns: [Float] = [-1, 0, 1]
+        let around: [(hue: Float, change: Ink_change)] = turns.flatMap { turn in hues.map { hue, change in (hue + turn, change) } }
+        let curves = [\packed_float3.x, \.y, \.z].map { ink in around.map { hue, change in SIMD3<Float>(hue, change.ink[keyPath: ink] + change.black, 0) } }
         let record = Selective_color_parameters(
-            families: .init(), count: UInt32(ordered.count), whites: whites, neutrals: neutrals, blacks: blacks, luminance: .luminance, middle: 0.18, reach: reach, response: .init(response),
-            monochrome: monochrome, relative: relative, reserved: 0)
-        return Self(record, tables: [families], members)
+            families: .init(), whites: whites, neutrals: neutrals, blacks: blacks, luminance: .luminance, middle: 0.18, reach: reach, response: .init(response),
+            monochrome: monochrome, relative: relative)
+        return Self(record, tables: [ColorTable(knots: curves, periods: [0, 0, 0])], members)
     }
 
     public static func moves(_ moves: [Imaging_color_move], share: Float = 1, _ members: FieldMember<Imaging_color_moves>...) -> [Self] {
@@ -275,7 +276,7 @@ extension ColorStep {
 
 extension ColorStep {
     public static func display(peak: Float, from source: Float = 1_000, white: Float = 203, black: Float = 0, knee: Float = 0.5, _ members: FieldMember<Eetf_parameters>...) -> Self {
-        Self(Eetf_parameters(source: source, peak: peak, black: black, knee_offset: knee, signal: .init(white: max(white, .ulpOfOne), peak: max(peak, .ulpOfOne))), members)
+        Self(Eetf_parameters(source: source, peak: peak, black: black, knee_offset: knee, white: max(white, .ulpOfOne)), members)
     }
 
     public static func aces(

@@ -101,6 +101,6 @@ static inline auto blur_ended(const Blur_pass pass, const float4 mean, const met
     const blurs::Site site = blur_site(position, texture_extent(output), held);
     const auto reader = shading::Motion_reader::over(motion, field, site.bounds.zw);
     const auto flow = blurs::flow_of(record, site, [&](const float2 at, const float seconds) { return reader(at, seconds).offset; });
-    const float4 mean = blurs::along(record, site, Path_stages{pictures, site.bounds.zw, held.edge}, flow, walk, blur_share(shares, site), gamut_of({held.primaries, shading_color_transfer_linear}));
+    const float4 mean = blurs::along(record, site, Path_stages{pictures, site.bounds.zw, held.edge}, flow, walk, blur_share(shares, site), shading_encoding_gamut({held.primaries, shading_color_transfer_linear}));
     output.write(blur_ended(held, mean, layer, position), position);
 }

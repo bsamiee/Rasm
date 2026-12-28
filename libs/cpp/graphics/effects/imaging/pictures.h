@@ -192,7 +192,7 @@ template <typename Layer>
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const Antialias record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
-    const Light_weights weights{packed_float3(luminance_weights(gamut_of(site.encoding)))};
+    const Light_weights weights{packed_float3(luminance_weights(shading_encoding_gamut(site.encoding)))};
     const Antialias settings = with<&Antialias::light, &Antialias::encoded>(record, weights, uint(site.encoding.transfer != shading_color_transfer_linear));
     const auto color = [&](const float2 point) __attribute__((always_inline)) { return at.clamped(point); };
     const auto signal = [&](const float2 point) __attribute__((always_inline)) { return edge_signal(color(point), settings); };
@@ -226,7 +226,7 @@ template <typename Layer, typename Read>
     const Site site = at;
     const imaging_path_blur blur = with<&imaging_path_blur::edge, &imaging_path_blur::shutter>(record, beyond_layer(record.edge), with<&imaging_shutter::seconds>(record.shutter, 0.0F));
     const auto still = [](const float2, const float) { return float2(0.0F); };
-    return site.shown(blurs::view(blur, site, edged(at, record.edge), blurs::flow_of(blur, site, still), mask.amount, gamut_of(site.encoding)));
+    return site.shown(blurs::view(blur, site, edged(at, record.edge), blurs::flow_of(blur, site, still), mask.amount, shading_encoding_gamut(site.encoding)));
 }
 
 // --- [LINES]
@@ -376,7 +376,7 @@ template <typename Layer, typename Element>
 [[gnu::always_inline]] static inline auto drawn(const thread Glitch& record, const Layer_site<Layer> at, const Effect_elements<Element> elements) -> float4 {
     const Site site = at;
     const shading_color_encoding codes{site.encoding.primaries, shading_color_transfer_srgb};
-    const Glitch glitch = with<&Glitch::light>(record, Light_weights{packed_float3(luminance_weights(gamut_of(site.encoding)))});
+    const Glitch glitch = with<&Glitch::light>(record, Light_weights{packed_float3(luminance_weights(shading_encoding_gamut(site.encoding)))});
     const float2 extent = site.extent() / site.pixel;
     const float2 point = site.centered() / site.pixel;
     const auto read = elements.scatter(__builtin_offsetof(Glitch, blocks), site.middle(), site.pixel * glitch.scale(extent));

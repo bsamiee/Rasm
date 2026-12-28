@@ -37,19 +37,7 @@ using scheduling::within;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr Layer_parameters ground_layer{
-    .picture = {},
-    .transmission = {},
-    .mask = {},
-    .blending = {.mode = blending_mode_code_normal, .space = blending_space_code_signal, .white = 1.0F, .grey = 0.0F, .latitude = 0.0F, .luminance = {}},
-    .opacity = 1.0F,
-    .alpha = pixel_alpha_composition_mode_code_src,
-    .fields = 0U,
-    .seed = 0U,
-    .placed = 0U,
-    .corner = 0.0F,
-    .frame = {},
-    .crop_middle = {},
-    .crop_size = {}
+    .blending = {.mode = blending_mode_code_normal, .space = blending_space_code_signal, .white = 1.0F}, .opacity = 1.0F, .alpha = pixel_alpha_composition_mode_code_src
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------

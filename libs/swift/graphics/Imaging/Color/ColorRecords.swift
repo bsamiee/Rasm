@@ -24,17 +24,6 @@ extension metal_working_gamut {
     }
 }
 
-extension shading_color_encoding {
-    public var gamut: metal_working_gamut {
-        switch primaries {
-        case .rec709: rec709_gamut
-        case .display_p3: display_p3_gamut
-        case .rec2020: rec2020_gamut
-        case .acescg: acescg_gamut
-        }
-    }
-}
-
 // --- [GRADING] -------------------------------------------------------------------------
 
 extension Affine_parameters {

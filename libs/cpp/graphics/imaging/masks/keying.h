@@ -75,16 +75,21 @@ static_assert(sizeof(Threshold_matte) == 52U && alignof(Threshold_matte) == 4U);
 }
 #endif
 #else
-template <typename Backing>
-[[gnu::always_inline]] inline auto screen_keyed(const float4 color, const imaging_screen_key key, const Backing backing, const float3 thrown, const float core, const float holdout) -> float4 {
+[[gnu::always_inline]] inline auto screen_key_applied(const float4 color, const Step_site site, const imaging_screen_key key) -> float4 {
     struct Backed {
         float3 light;
         float share;
     };
 
+    const float2 place = site.point / site.extent;
+    const auto read = [&](const metal_table_texture picture, const float3 absent) { return metal::is_null_texture(picture) ? absent : bilinear(picture, place * float2(texture_extent(picture))).rgb; };
+    const bool plated = !metal::is_null_texture(key.plate);
+    const float3 plate = read(key.plate, float3(0.0F));
+    const float core = metal::saturate(read(key.core, float3(0.0F)).r);
+    const float holdout = metal::saturate(read(key.holdout, float3(0.0F)).r);
     const float3 rgb = unpremultiply(color).rgb;
-    const Backed most = fold(Steps<imaging_screen_key_limit_backings>(key.count), Backed{float3(0.0F), 0.0F}, [&](const uint index, const Backed held) {
-        const float3 light = backing(index);
+    const Backed most = fold(Steps<imaging_screen_key_limit_backings>(plated ? 1U : key.count), Backed{float3(0.0F), 0.0F}, [&](const uint index, const Backed held) {
+        const float3 light = plated ? plate : float3(key.backings[index]);
         const uint3 order = channel_order(light);
         const auto standing = [&](const float3 seen) {
             const float2 others(seen[order.y], seen[order.z]);
@@ -96,18 +101,9 @@ template <typename Backing>
     const float through = linearstep(key.subject, metal::max(key.backing, key.subject + FLT_EPSILON), most.share) * (1.0F - core);
     const float received = metal::max(most.share - through, 0.0F);
     const float taken = through + received * metal::max(key.spill, through);
-    const float3 left = metal::max(rgb - taken * most.light, metal::min(rgb, 0.0F)) + key.spill * received * (1.0F - through) * thrown;
+    const float3 thrown = key.spill * received * (1.0F - through) * read(key.ground, float3(key.light));
+    const float3 left = metal::max(rgb - taken * most.light, metal::min(rgb, 0.0F)) + thrown;
     return (1.0F - holdout) * float4(association(color.a) * left, color.a * (1.0F - through));
-}
-
-[[gnu::always_inline]] inline auto screen_key_applied(const float4 color, const Step_site site, const imaging_screen_key key) -> float4 {
-    const float2 share = site.point / site.extent;
-    const auto read = [&](const metal_table_texture picture, const float3 absent) { return metal::is_null_texture(picture) ? absent : bilinear(picture, share * float2(texture_extent(picture))).rgb; };
-    const bool plated = !metal::is_null_texture(key.plate);
-    const float3 plate = read(key.plate, float3(0.0F));
-    const imaging_screen_key keyed = plated ? with<&imaging_screen_key::count>(key, 1U) : key;
-    const auto backing = [&](const uint index) { return plated ? plate : float3(key.backings[index]); };
-    return screen_keyed(color, keyed, backing, read(key.ground, float3(key.light)), metal::saturate(read(key.core, float3(0.0F)).r), metal::saturate(read(key.holdout, float3(0.0F)).r));
 }
 
 inline auto matted(const Threshold_matte matte, const float level, const float alpha) -> float4 {

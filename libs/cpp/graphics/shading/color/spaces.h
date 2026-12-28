@@ -147,6 +147,13 @@ MEANING("Gamut of a camera, a grading suite or a display by its published primar
     return gamut;
 }
 
+MEANING("Gamut of the primaries a picture is stored in") static inline metal_working_gamut shading_encoding_gamut(const shading_color_encoding encoding) {
+    return encoding.primaries == shading_color_primaries_display_p3 ? display_p3_gamut
+           : encoding.primaries == shading_color_primaries_rec2020  ? rec2020_gamut
+           : encoding.primaries == shading_color_primaries_acescg   ? acescg_gamut
+                                                                    : rec709_gamut;
+}
+
 // --- [OKLAB]
 
 static inline float shading_oklab_root(const float light) {
@@ -316,21 +323,8 @@ static inline auto highlights_lowered(const float4 color, const float stops) -> 
 
 static inline auto gamut_conversion(const metal_working_gamut from, const metal_working_gamut to) -> metal::float3x3 { return transform(to.from_xyz) * transform(from.to_xyz); }
 
-static inline auto gamut_of(const shading_color_encoding encoding) -> metal_working_gamut {
-    switch (encoding.primaries) {
-    case shading_color_primaries_rec709:
-        return rec709_gamut;
-    case shading_color_primaries_display_p3:
-        return display_p3_gamut;
-    case shading_color_primaries_rec2020:
-        return rec2020_gamut;
-    case shading_color_primaries_acescg:
-        return acescg_gamut;
-    }
-}
-
 static inline auto gamut_converted(const float3 rgb, const shading_color_encoding from, const shading_color_encoding to) -> float3 {
-    return from.primaries == to.primaries ? rgb : transform(gamut_of(to).from_xyz) * (transform(gamut_of(from).to_xyz) * rgb);
+    return from.primaries == to.primaries ? rgb : transform(shading_encoding_gamut(to).from_xyz) * (transform(shading_encoding_gamut(from).to_xyz) * rgb);
 }
 
 static inline auto white_conversion(const float3 from, const float3 to = float3(1.0F), const float adaptation = 1.0F, const metal_working_gamut gamut = rec709_gamut) -> metal::float3x3 {

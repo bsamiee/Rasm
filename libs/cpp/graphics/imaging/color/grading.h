@@ -238,8 +238,8 @@ typedef struct Ink_change {
 } Ink_change;
 
 typedef struct SUBJECT(color) Selective_color_parameters {
-    metal_table_texture families MEANING("One texel for each hue family, its ink change, and in the second row its center in turns, ascending, where 0 is magenta and 1/6 is red");
-    uint32_t count MEANING("Hue families, 0 to change neutrals alone");
+    metal_table_texture families MEANING("Density each channel gains by hue, black included, as three periodic curves laid out like those of Hue_curve_parameters. 0 is magenta, 1/6 is red. A slope of 0 at each family holds its "
+                                         "ink. None changes neutrals alone");
     Ink_change whites;
     Ink_change neutrals;
     Ink_change blacks;
@@ -249,7 +249,6 @@ typedef struct SUBJECT(color) Selective_color_parameters {
     packed_float3 response MEANING("Share of each channel in a black-and-white picture, from the film's sensitivity behind its filter");
     float monochrome PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of black and white, 0 keeps the color");
     float relative PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a change that scales with the ink a color already holds, 0 adds the same density everywhere");
-    uint32_t reserved;
 } Selective_color_parameters;
 
 typedef struct Wheels_parameters {
@@ -287,7 +286,7 @@ static_assert(sizeof(Imaging_hue_space) == 4U && sizeof(Imaging_selective_view) 
 static_assert(sizeof(Imaging_selective_grade) == 160U && alignof(Imaging_selective_grade) == 4U);
 static_assert(sizeof(Imaging_color_move) == 36U && alignof(Imaging_color_move) == 4U && sizeof(Imaging_color_moves) == 8U && alignof(Imaging_color_moves) == 4U);
 static_assert(sizeof(Ink_change) == 16U && alignof(Ink_change) == 4U);
-static_assert(sizeof(Selective_color_parameters) == 104U && alignof(Selective_color_parameters) == 8U);
+static_assert(sizeof(Selective_color_parameters) == 96U && alignof(Selective_color_parameters) == 8U);
 static_assert(sizeof(Wheels_parameters) == 84U && alignof(Wheels_parameters) == 4U);
 static_assert(sizeof(Ramp_parameters) == 40U && alignof(Ramp_parameters) == 8U);
 
@@ -420,26 +419,15 @@ private:
 
 inline auto selective_color_applied(const float3 color, const Selective_color_parameters parameters, const Step_payload payload) -> float3 {
     const float3 light = metal::max(color, 0.0F);
-    const float high = metal::max3(light.r, light.g, light.b);
-    const float low = metal::min3(light.r, light.g, light.b);
-    const float purity = 1.0F - safe_div(low, high, 1.0F);
+    const float2 range = channel_range(light);
+    const float purity = 1.0F - safe_div(range.x, range.y, 1.0F);
     const float stops = (light_stops(metal::dot(light, float3(parameters.luminance))) - metal::log2(parameters.middle)) / parameters.reach;
     const auto density = [](const Ink_change change) { return float3(change.ink) + change.black; };
     const float2 ends = metal::smoothstep(0.0F, 1.0F, float2(stops, -stops));
     const float3 neutral = metal::mix(metal::mix(density(parameters.neutrals), density(parameters.whites), ends.x), density(parameters.blacks), ends.y);
-    const auto hued = [&] {
-        const Step_texels families = payload.texels(parameters.families);
-        const float hue = hexcone_hue(light);
-        const uint count = metal::min(parameters.count, families.get_width());
-        const auto center = [&](const uint family) { return families.read(uint2(family, 1U)).r; };
-        const uint above = partition_point(0U, count, [&](const uint family) { return center(family) <= hue; });
-        const uint2 near((above + count - 1U) % count, above % count);
-        const float place = hue - center(near.x) + float(above == 0U);
-        const float span = center(near.y) - center(near.x) + float(near.y <= near.x);
-        const float4 change = metal::mix(families.read(uint2(near.x, 0U)), families.read(uint2(near.y, 0U)), metal::smoothstep(0.0F, 1.0F, place / span));
-        return change.rgb + change.a;
-    };
-    const float3 ink = metal::mix(neutral, parameters.count > 0U && purity > 0.0F ? hued() : neutral, purity);
+    const Curve_table families{payload.texels(parameters.families)};
+    const bool hued = purity > 0.0F && families.texels.get_width() > 0U;
+    const float3 ink = metal::mix(neutral, hued ? families(float3(hexcone_hue(light)), uint3(0U, 1U, 2U), neutral) : neutral, purity);
     const auto inked = [&] {
         const float3 held = metal::max(-metal::log10(metal::max(light, FLT_MIN)), 0.0F);
         return color * metal::exp10(-ink * metal::mix(float3(1.0F), held, parameters.relative));
@@ -479,9 +467,8 @@ inline auto primary_applied(const float3 color, const Primary_parameters paramet
     const float3 shifted = (raised - parameters.anchor) * float3(parameters.scale) + (parameters.anchor - parameters.black);
     const float3 bent = (metal::all(power == 1.0F) || span == 0.0F ? shifted : metal::copysign(metal::fast::powr(metal::abs(shifted) / span, power), shifted) * span) + parameters.black;
     const float3 rgb = parameters.preserve_hue == 0.0F ? bent : Hue_preservation::applied(color, bent, parameters.preserve_hue);
-    const float high = metal::max3(rgb.r, rgb.g, rgb.b);
-    const float low = metal::max(metal::min3(rgb.r, rgb.g, rgb.b), 0.0F);
-    const float spread = 1.0F - safe_div(low, high);
+    const float2 range = channel_range(rgb);
+    const float spread = 1.0F - safe_div(metal::max(range.x, 0.0F), range.y);
     const float muted = metal::select(spread * spread * 0.5F, (1.0F - spread) * (1.0F - spread), parameters.vibrance > 0.0F);
     const float chroma = parameters.saturation * (1.0F + parameters.vibrance * muted);
     return metal::clamp(metal::mix(float3(metal::dot(float3(parameters.luminance), rgb)), rgb, chroma), parameters.clamp_black, parameters.clamp_white);
