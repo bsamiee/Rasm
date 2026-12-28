@@ -44,6 +44,8 @@ internal import ShadingLayout
 
     internal var effects: [any Effect] { [layer] + (picture?.effects ?? []) }
 
+    fileprivate var readsContent: Bool { layer.beside.picture?.source == .content || picture?.readsContent == true }
+
     fileprivate var unplaced: [RenderingError.Refusal] {
         let finishes = [layer.foil == nil ? nil : "foil", layer.flakes == nil ? nil : "flakes"]
         return finishes.compactMap(\.self).map { finish in
@@ -98,6 +100,14 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
         case .picture: []
         case .sheet(let groups): groups.flatMap(\.effects)
         case .change(let transition, let leaving, let arriving, _, _): [transition.effect] + leaving.effects + (arriving?.effects ?? [])
+        }
+    }
+
+    fileprivate var readsContent: Bool {
+        switch self {
+        case .picture(let picture): picture.source == .content
+        case .sheet(let groups): groups.contains(where: \.readsContent)
+        case .change(_, let leaving, let arriving, _, _): leaving.readsContent || arriving?.readsContent == true
         }
     }
 
@@ -157,6 +167,8 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
         groups.flatMap { group in group.unplaced + group.layer.refusals(in: EffectFrame(bounds: group.frame, context: frame.context, budget: frame.budget)) }
     }
+
+    public func reach(in _: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { groups.contains(where: \.readsContent) ? .whole : .none }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let target = textures.destination

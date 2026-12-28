@@ -112,7 +112,7 @@ public import SimulationLayout
             let volumes = Volumes([Volumes.Volume(form, at: .zero, reading: pictures)], lamps: lamps, drawn: view)
             let plan = try volumes.plan(
                 seen: .flat(over: target, spanning: flown.grid.size), at: frame.context.time, reading: [.scene: light.map { light in .texture(light) }], writing: [.picture: .texture(target)]
-            ) { picture, _ throws(RenderingError) in try graph.opened(picture, over: textures, in: frame) }
+            ) { picture, _ throws(RenderingError) in .texture(try graph.opened(picture, over: textures, in: frame)) }
             try graph.encode(plan)
         }
     }

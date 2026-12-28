@@ -23,14 +23,14 @@ internal import simd
         _ textures: EffectTextures, depth: any MTLTexture, from camera: Camera, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) {
         let plan = try plan(over: textures.destination, depth: depth, from: camera, at: frame.context.time) { picture, _ throws(RenderingError) in
-            try graph.opened(picture, over: textures, in: frame)
+            .texture(try graph.opened(picture, over: textures, in: frame))
         }
         try graph.encode(plan)
     }
 
     public func plan(
         over picture: any MTLTexture, depth: any MTLTexture, from camera: Camera, at time: Double,
-        opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> any MTLTexture = { picture, device throws(RenderingError) in try picture.texture(on: device) }
+        opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
         let (clip, eye) = try placed(camera, over: picture)
         let comparison: scheduling_comparison =
@@ -42,7 +42,7 @@ internal import simd
         let fields = try stated.compactMapValues(\.self).mapValues { stated throws(RenderingError) in try open(stated.holding(.data), picture.device) }
         let weather = storm.record()
         return Pass.Plan(
-            size: SIMD2(picture.width, picture.height), reading: fields.mapValues { image in .texture(image) }, writing: [.picture: .texture(picture)],
+            size: SIMD2(picture.width, picture.height), reading: fields.mapValues(Optional.some), writing: [.picture: .texture(picture)],
             library: .bundle(EffectLibrary.bundle)
         ) { [plants, cover, snow, light] request, storage, bytes, refusal in
             plants.withUnsafeBufferPointer { plants in

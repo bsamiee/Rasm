@@ -48,8 +48,9 @@ public import ShadingLayout
         public var lamp: Int = 0
         public var bias: Float = 0.01
 
-        internal func record(over depth: any MTLTexture) throws(RenderingError) -> effect_volume_shade {
-            effect_volume_shade(view: try camera.placed(width: depth.width, height: depth.height), lamp: UInt32(clamping: lamp), bias: bias)
+        internal func record(over depth: Pass.Plan.Resource) throws(RenderingError) -> effect_volume_shade {
+            let size = depth.texture.map { depth in SIMD2(depth.width, depth.height) } ?? .one
+            return effect_volume_shade(view: try camera.placed(width: size.x, height: size.y), lamp: UInt32(clamping: lamp), bias: bias)
         }
     }
 
@@ -62,10 +63,11 @@ public import ShadingLayout
 
     private var pictures: [FieldPicture?] { lamps.flatMap { lamp in [lamp.picture, lamp.profile?.holding(.data)] } + masks.map(\.picture) }
 
+    private var standing: [FieldPicture] { volumes.flatMap(\.grids).map(\.picture) + pictures.compactMap(\.self) + shades.map(\.depth) }
+
     public var drivers: EffectDriver {
-        let read: [[FieldPicture]] = [volumes.flatMap(\.grids).map(\.picture), pictures.compactMap(\.self), shades.map(\.depth)]
         let moves = volumes.contains { volume in volume.wind != .zero || volume.turning != 0 }
-        return EffectDriver([read.joined().drivers, scene.drivers, moves ? .clock : []])
+        return EffectDriver([standing.drivers, scene.drivers, moves ? .clock : []])
     }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
@@ -76,22 +78,34 @@ public import ShadingLayout
 
     // --- [PASSES]
 
+    public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
+        let read = scene.reads(in: frame)
+        let given: [effect_volume_role: Bool] = [.scene: true, .depth: read.depth, .whole_depth: read.wholeDepth]
+        let views = try scene.views(of: frame.pixels, in: frame)
+        let isBounded = !scene.readsContent && !standing.contains { picture in picture.source == .content }
+        return try isBounded
+            ? plan(seen: views.seen, whole: views.whole, at: frame.context.time, size: frame.pixels, reading: .expected(given.filter { _, isRead in isRead }.keys)) { _, _ in .expected }.reach : .whole
+    }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.Volumes", into: &graph) { light, target, graph throws(RenderingError) in
+            let views = try scene.views(of: SIMD2(target.width, target.height), in: frame)
             let seen = try scene.pictures(over: textures, in: frame, into: &graph)
-            let given: [effect_volume_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }]
-            let plan = try plan(seen: scene.views(of: target).seen, at: frame.context.time, reading: given, writing: [.picture: .texture(target)]) { picture, _ throws(RenderingError) in
-                try graph.opened(picture, over: textures, in: frame)
+            let given: [effect_volume_role: Pass.Plan.Resource?] = [
+                .scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }, .whole_depth: seen.wholeDepth.map { .texture($0) }
+            ]
+            let plan = try plan(seen: views.seen, whole: views.whole, at: frame.context.time, reading: given, writing: [.picture: .texture(target)]) { picture, _ throws(RenderingError) in
+                .texture(try graph.opened(picture, over: textures, in: frame))
             }
             try graph.encode(plan)
         }
     }
 
     public func plan(
-        seen camera: shading_camera_view, at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_volume_role: Pass.Plan.Resource?] = [:],
+        seen camera: shading_camera_view, whole: shading_camera_view = shading_camera_view(), at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_volume_role: Pass.Plan.Resource?] = [:],
         writing: [effect_volume_role: Pass.Plan.Resource] = [:], making: Set<effect_volume_role> = [], averaging accumulation: metal_accumulation = metal_accumulation(),
         after previous: Froxel_grid = Froxel_grid(), sprites: Int = 0, following stream: Pass.Plan.Stream? = nil,
-        opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> any MTLTexture = { picture, device throws(RenderingError) in try picture.texture(on: device) }
+        opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
         let device = writing.values.firstNonNil { target in target.texture?.device } ?? given.values.firstNonNil { picture in picture?.texture?.device }
         let grids = try volumes.flatMap(\.grids).map { grid throws(RenderingError) in try open(grid.picture, device) }
@@ -99,10 +113,10 @@ public import ShadingLayout
         let places = pictures.reductions(0) { place, picture in place + (picture == nil ? 0 : 1) }
         let thrown = try pictures.compactMap(\.self).map { picture throws(RenderingError) in try open(picture, device) }
         let depths = try shades.map { shade throws(RenderingError) in try open(shade.depth.holding(.data), device) }
-        let bound: [effect_volume_role: [any MTLTexture]] = [.grid: grids, .lamp: thrown, .shade: depths]
-        let numbered = bound.flatMap { first, textures in
-            textures.enumerated().compactMap { index, texture -> (effect_volume_role, Pass.Plan.Resource?)? in
-                effect_volume_role(rawValue: first.rawValue + UInt32(index)).map { role in (role, .texture(texture)) }
+        let bound: [effect_volume_role: [Pass.Plan.Resource]] = [.grid: grids, .lamp: thrown, .shade: depths]
+        let numbered = bound.flatMap { first, pictures in
+            pictures.enumerated().compactMap { index, picture -> (effect_volume_role, Pass.Plan.Resource?)? in
+                effect_volume_role(rawValue: first.rawValue + UInt32(index)).map { role in (role, picture) }
             }
         }
         let views = try zip(shades, depths).map { shade, depth throws(RenderingError) in try shade.record(over: depth).held }
@@ -123,7 +137,8 @@ public import ShadingLayout
             let starts = volumes.reductions(0) { place, volume in place + volume.grids.count }
             let records = unsafe zip(volumes, starts).map { volume, first in unsafe volume.record(at: time, numbering: first) }
             var scene = unsafe effect_volume_scene()
-            unsafe (scene.view, scene.view.camera, scene.accumulation, scene.previous, scene.sprite_capacity) = (view, camera, accumulation, previous, UInt32(clamping: sprites))
+            unsafe (scene.view, scene.view.camera, scene.whole) = (view, camera, whole)
+            unsafe (scene.accumulation, scene.previous, scene.sprite_capacity) = (accumulation, previous, UInt32(clamping: sprites))
             unsafe (scene.volumes, scene.volume_count) = (arena.list(records).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: records.count))
             unsafe (scene.lamps, scene.lamp_count) = (arena.list(lights).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: lights.count))
             unsafe (scene.masks, scene.mask_count) = (arena.list(windows).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: windows.count))
