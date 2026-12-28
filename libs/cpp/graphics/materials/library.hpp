@@ -90,8 +90,6 @@ auto pixel_type(MTLPixelFormat format) -> MTLDataType;
 
 auto texel_bytes(MTLPixelFormat format) -> std::size_t;
 
-auto file_at(const std::string& path) -> NSURL*;
-
 inline constexpr auto borrowed = [](void* _Nullable texture) static->id<MTLTexture> _Nullable { return (__bridge id<MTLTexture>)texture; };
 
 inline auto independent(const std::ranges::random_access_range auto& outputs, const std::ranges::input_range auto&... inputs) -> bool {

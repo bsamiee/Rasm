@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <filesystem>
 #include <format>
 #include <ranges>
 #include <span>
@@ -7,7 +6,6 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/imaging/pixel_format.h"
 #include "library.hpp"
@@ -21,17 +19,6 @@ namespace graphics::materials {
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto listing_of(const material_shaders& source) -> std::string {
-    const auto stated = data::outcomes::borrowed(source.listing, source.listing_size);
-    const auto* const located = source.path;
-    const auto beside = [&] {
-        NSData* const held = [NSData dataWithContentsOfURL:file_at(std::filesystem::path{located}.replace_extension(".json").string())];
-        const auto bytes = data::outcomes::borrowed(static_cast<const char*>(held.bytes), held.length);
-        return std::string{bytes.begin(), bytes.end()};
-    };
-    return !stated.empty() || located == nullptr ? std::string{stated.begin(), stated.end()} : beside();
-}
 
 auto matched(std::span<const id<MTLLibrary>> before, id<MTLLibrary> holder, const Listed& listed) -> std::expected<void, Failure> {
     NSString* const layout = [@"layout_" stringByAppendingString:@(listed.digest.c_str())];
@@ -53,10 +40,9 @@ auto matched(std::span<const id<MTLLibrary>> before, id<MTLLibrary> holder, cons
 
 auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, Failure> {
     const auto catalog = std::make_shared<Catalog>();
-    const auto listed = [&](const material_shaders& source) { return catalog->read(listing_of(source)); };
     const auto described = [&] { return catalog->describe(); };
     const auto portable = [&] {
-        return each(sources, [&](const material_shaders& source) { return listed(source).transform([](const Listed&) static {}); }).and_then(described).transform([&] {
+        return each(sources, [&](const material_shaders& source) { return catalog->read(source).transform([](const Listed&) static {}); }).and_then(described).transform([&] {
             return std::make_unique<material_library>(catalog, nullptr);
         });
     };
@@ -64,7 +50,7 @@ auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shade
         std::vector<id<MTLLibrary>> holders{};
         const auto add = [&](const material_shaders& source) {
             return scheduling::library_of(queue.device, {.path = source.path, .bytes = source.bytes, .size = source.size}).and_then([&](id<MTLLibrary> holder) {
-                return listed(source).and_then([&](const Listed& held) { return matched(holders, holder, held); }).transform([&] { holders.push_back(holder); });
+                return catalog->read(source).and_then([&](const Listed& held) { return matched(holders, holder, held); }).transform([&] { holders.push_back(holder); });
             });
         };
         const auto open = [&] {
@@ -105,11 +91,6 @@ auto Library::measured_loss(const std::string& stage) const -> Material_loss {
 auto pixel_type(MTLPixelFormat format) -> MTLDataType { return pixel_format_layout(format, MTLBlitOptionNone).sampled; }
 
 auto texel_bytes(MTLPixelFormat format) -> std::size_t { return pixel_format_layout(format, MTLBlitOptionNone).block.bytes; }
-
-auto file_at(const std::string& path) -> NSURL* {
-    NSString* const located = @(path.c_str());
-    return [NSURL fileURLWithPath:located];
-}
 
 auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::size_t count, MTLTextureSwizzleChannels channels) -> id<MTLTexture> _Nullable {
     return [texture newTextureViewWithPixelFormat:texture.pixelFormat textureType:MTLTextureType2D levels:NSMakeRange(first, count) slices:NSMakeRange(0U, 1U) swizzle:channels];
