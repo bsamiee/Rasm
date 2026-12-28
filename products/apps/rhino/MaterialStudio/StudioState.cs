@@ -70,9 +70,7 @@ internal sealed record SelectedSurface(
 
 internal closed record Subject(Guid Id) {
     internal sealed record Stored(Guid Id) : Subject(Id);
-    internal sealed record Draft(Guid Id, MaterialAppearance Appearance, Option<string> Name) : Subject(Id) {
-        public Option<uint> Hash { get; init; }
-    }
+    internal sealed record Draft(Guid Id, MaterialAppearance Appearance, Option<string> Name) : Subject(Id);
 }
 
 internal sealed record Candidate(Option<Subject> Subject = default) {
@@ -412,9 +410,9 @@ internal sealed record StudioState {
     internal static IO<Unit> Draft(RhinoDoc doc, MaterialAppearance appearance, Option<string> name = default)
         => IO.lift(Guid.NewGuid).Bind(id => Open(doc, new Subject.Draft(id, appearance, name)));
 
-    internal static IO<Unit> Open(RhinoDoc doc, Subject subject, Option<string> sought = default)
+    internal static IO<Unit> Open(RhinoDoc doc, Subject subject)
         => Take(doc, $"Open {(subject is Subject.Draft { Name: var name, Appearance: var appearance } ? name.IfNone(appearance.Title) : "Material")}", subject)
-            >> StudioPanel.Open(doc, StudioTools.Edit, sought);
+            >> StudioPanel.Open(doc, StudioTools.Edit);
 
     // --- [DOCUMENT]
 
@@ -427,9 +425,8 @@ internal sealed record StudioState {
             target.Assign(Document, appearance, placement, candidate.Name).Bind(material => Take(candidate.Title, new Subject.Stored(material.Id)))));
 
     internal Subject Known(Subject subject)
-        => subject is Subject.Draft { Appearance: var appearance, Name: var name, Hash: var hash }
-            ? Materials.Find(entry => name == Some(entry.Name) && (appearance is MaterialFinish finish ? entry.Finish == Some(finish) : hash == Some(entry.Hash)))
-                .Map<Subject>(static entry => new Subject.Stored(entry.Id)).IfNone(subject) : subject;
+        => subject is Subject.Draft { Appearance: MaterialFinish finish, Name: var name }
+            ? Materials.Find(entry => name == Some(entry.Name) && entry.Finish == Some(finish)).Map<Subject>(static entry => new Subject.Stored(entry.Id)).IfNone(subject) : subject;
 
     internal IO<Unit> Keep
         => (from appearance in Held.Wearable(Document)
