@@ -27,6 +27,7 @@ members = [
     "imaging-stubs-tests",
     "rasm-bench-darkroom",
     "rasm-bench-extension",
+    "rasm-bench-lighting-design",
     "rasm-bench-rasters",
     "rasm-bench-render-jobs",
     "rasm-blender-addons",
@@ -1475,13 +1476,30 @@ version = "0.1.0"
 source = { virtual = "../../../tests/benchmarks/python/blender/extension" }
 dependencies = [
     { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
     { name = "pytest" },
     { name = "rasm-blender-addons" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-host", extra = ["addons", "bench"] },
+    { name = "rasm-blender-image-data" },
     { name = "rasm-blender-render" },
+    { name = "rasm-blender-review" },
+    { name = "rasm-rasters" },
     { name = "rasm-records" },
-    { name = "rasm-testing" },
+    { name = "rasm-testing", extra = ["arrays"] },
+]
+
+[[package]]
+name = "rasm-bench-lighting-design"
+version = "0.1.0"
+source = { virtual = "../../../tests/benchmarks/python/blender/scenes/lighting_design" }
+dependencies = [
+    { name = "numpy" },
+    { name = "pytest" },
+    { name = "rasm-lighting-design" },
+    { name = "rasm-testing", extra = ["arrays"] },
 ]
 
 [[package]]
@@ -1491,9 +1509,12 @@ source = { virtual = "../../../tests/benchmarks/python/blender/imaging/rasters" 
 dependencies = [
     { name = "numpy" },
     { name = "opencolorio" },
+    { name = "openexr" },
+    { name = "psdtags" },
     { name = "pytest" },
     { name = "rasm-rasters" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
+    { name = "tifffile" },
 ]
 
 [[package]]
