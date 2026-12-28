@@ -151,7 +151,7 @@ struct Steps {
 template <uint Most, typename State, typename Step>
 static inline auto fold(const Steps<Most> steps, const State start, const Step step) -> State {
     State state = start;
-    for (uint index = 0U; index < steps.count; ++index) { state = step(index, state); }
+    for (uint index = 0U; index < metal::min(steps.count, Most); ++index) { state = step(index, state); }
     return state;
 }
 
