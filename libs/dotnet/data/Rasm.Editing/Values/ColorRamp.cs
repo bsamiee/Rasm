@@ -127,8 +127,11 @@ public closed record ColorRamp {
 
     [Description("A ramp for a host that takes RGB stops alone. Each stop includes the opacity at its place")]
     public Option<Smooth> Flattened()
-        => Dense(static color => color, static (low, high, actual, at) => PerceptualFit(low, high, actual, at, TableSpace, premultiplyAlpha: true))
-            .Map(stops => new Smooth(stops.Map(static stop => new RampStop(stop.Color, stop.At))) { Space = TableSpace, Under = Under, Over = Over });
+        => this is Smooth { Space: TableSpace, Opacity.IsNone: true } smooth
+            && smooth.Easing.X1.Equals(smooth.Easing.Y1) && smooth.Easing.X2.Equals(smooth.Easing.Y2)
+                ? Some(smooth)
+                : Dense(static color => color, static (low, high, actual, at) => PerceptualFit(low, high, actual, at, TableSpace, premultiplyAlpha: true))
+                    .Map(stops => new Smooth(stops.Map(static stop => new RampStop(stop.Color, stop.At))) { Space = TableSpace, Under = Under, Over = Over });
 
     [Description("Stops so close that a straight mix between two of them fits, in the colors a target holds. A blend given for two ends can encode what lies between them otherwise, and a space the target mixes in needs no further stops")]
     public Option<Seq<(Fraction At, TColor Color)>> Dense<TColor>(Func<Unicolour, TColor> encode, Func<TColor, TColor, TColor, double, bool> fits,
