@@ -408,7 +408,7 @@ internal static class RasterFiles {
                 None: () => use(Raster () => light.Derive(steps => steps.ToneMap().ConvertColor(encoding.Gamut == Gamut.StandardRgb ? ColorProfile.Srgb : ColorProfile.DisplayP3))))
             from written in IO.lift(environment => {
                 standard.Metadata.GainMap = GainMap.Create(light, standard);
-                standard.Save(stream, coder.Format, coder.Options(new(file.Pixels, file.Container, OutputDepth.UInt8) { Quality = file.Quality }, false), progress: null, environment.Token);
+                standard.Save(stream, coder.Format, coder.Options(new(file.Pixels, file.Container, OutputDepth.UInt8) { Quality = file.Quality }, arg2: false), progress: null, environment.Token);
                 return unit;
             })
             select written).Bracket();
