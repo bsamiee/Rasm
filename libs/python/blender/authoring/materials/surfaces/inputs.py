@@ -1,5 +1,6 @@
 """Shader socket types, fallback values, and arithmetic and color matrices on literal or connected terms."""
 
+from collections.abc import Iterable
 from typing import Annotated, overload, TYPE_CHECKING
 
 import bpy
@@ -30,6 +31,11 @@ def value_or[T](value: T | None, default: T, /) -> T:
     return default if value is None else value
 
 
+def ports(terms: Iterable[tuple[str, Input]], /) -> dict[str, Input]:
+    """Collects the terms that are stated."""
+    return {name: term for name, term in terms if term is not None}
+
+
 @overload
 def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Input[float]) -> Input[float]: ...
 
@@ -57,8 +63,10 @@ def product(first: Input, second: Input, /) -> Input:
 
 
 def lanes(color: Input, /) -> tuple[Input[float], Input[float], Input[float]]:
-    """Red, green and blue of a color."""
+    """Red, green and blue of a color, or X, Y and Z of a vector."""
     match color:
+        case Expr(socket_type=bpy.types.NodeSocketVector):
+            return color["X"], color["Y"], color["Z"]
         case Expr():
             return color["Red"], color["Green"], color["Blue"]
         case (int() | float() as red, int() | float() as green, int() | float() as blue, *_):

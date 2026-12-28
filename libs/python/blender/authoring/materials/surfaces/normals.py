@@ -7,8 +7,7 @@ from typing import Literal, Self
 import bpy
 import msgspec
 
-from rasm.materials.surfaces.closures import ports
-from rasm.materials.surfaces.inputs import unit_factor, value_or
+from rasm.materials.surfaces.inputs import ports, unit_factor, value_or
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 
 # --- [TYPES] ----------------------------------------------------------------------------

@@ -10,7 +10,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.materials.interchange.values import frame_axis, Inputs, PortValue, Scene
-from rasm.materials.surfaces.closures import conductor_colors, edge_tint, stretch_gain
+from rasm.materials.surfaces.closures import conductor_colors, stretch_gain
 from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import tangent_normal
 from rasm.nodes.expressions.values import broadcast, Expr, Input, mix, vector_math, vector_rotate
@@ -299,7 +299,8 @@ def _gulbrandsen(facing: NDArray[numpy.float64], edge: NDArray[numpy.float64], /
     r, g = numpy.clip(facing, 1e-4, 0.99), numpy.clip(edge, 0.0, 1.0)
     root = numpy.sqrt(r)
     n = g * (1.0 - r) / (1.0 + r) + (1.0 - g) * (1.0 + root) / (1.0 - root)
-    return edge_tint(n, numpy.sqrt(numpy.maximum((r * (n + 1.0) ** 2 - (n - 1.0) ** 2) / (1.0 - r), 0.0)))
+    k = numpy.sqrt(numpy.maximum((r * (n + 1.0) ** 2 - (n - 1.0) ** 2) / (1.0 - r), 0.0))
+    return conductor_colors(tuple(n.tolist()), tuple(k.tolist()))[1]
 
 
 def index_of_refraction(reflectance: Input, /) -> Input:

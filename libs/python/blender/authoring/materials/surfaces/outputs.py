@@ -14,7 +14,7 @@ from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import property_identifier
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write
-from rasm.materials.surfaces.closures import ports
+from rasm.materials.surfaces.inputs import ports
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.groups.graphs import Graph, OUTPUTS
 from rasm.nodes.trees.editing import emptied, tree_of
