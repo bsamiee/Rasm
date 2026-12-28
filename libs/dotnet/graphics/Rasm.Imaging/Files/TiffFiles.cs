@@ -146,7 +146,8 @@ internal static class TiffFiles {
 
     private static OpenedImage Finished(Tiff tiff, ImageBytes bytes, string path, short page) {
         FileMetadata metadata = Described(tiff, page);
-        Seq<string> inks = Inks(tiff);
+        Seq<string> inks = (Photometric)tiff.Field(TiffTag.PHOTOMETRIC) is Photometric.SEPARATED
+            ? Text(tiff, TiffTag.INKNAMES).ToSeq().Bind(static names => toSeq(names.Split('\0', StringSplitOptions.RemoveEmptyEntries))) : [];
         OpenedImage image = OpenedImage.Of(metadata, Streamed, Some(Documents.Layers(bytes, path)).Filter(_ => page is 0));
         return image with {
             Layers = image.Layers.Map(layers => inks + layers),
@@ -189,10 +190,6 @@ internal static class TiffFiles {
             ReadOnlySpan<byte> bytes = field[^1].GetBytes().AsSpan().TrimEnd((byte)0);
             return (Utf8.IsValid(bytes) ? Encoding.UTF8 : Encoding.Latin1).GetString(bytes);
         });
-
-    private static Seq<string> Inks(Tiff tiff)
-        => (Photometric)tiff.Field(TiffTag.PHOTOMETRIC) is Photometric.SEPARATED
-            ? Text(tiff, TiffTag.INKNAMES).ToSeq().Bind(static names => toSeq(names.Split('\0', StringSplitOptions.RemoveEmptyEntries))) : [];
 
     internal static Option<(int Sample, AlphaConvention Convention)> AlphaSample(Tiff tiff, int samples)
         => tiff.GetField(TiffTag.EXTRASAMPLES) is [_, { Value: ExtraSample[] extras }] && extras.Length <= samples
