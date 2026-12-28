@@ -13,7 +13,7 @@
 
     <ItemGroup Label="Image Records">
         <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
-        <ImageRecord Include="$(NativeSources)imaging/**/displays.h;$(NativeSources)imaging/**/emulsions.h;$(NativeSources)imaging/**/frame.h;$(NativeSources)imaging/**/panels.h;$(NativeSources)imaging/**/tubes.h;$(NativeSources)imaging/**/*signals.h;$(NativeSources)imaging/analysis/structure_tensor.h;$(NativeSources)imaging/painting/hatching.h;$(NativeSources)imaging/print/*.h" Exclude="$(NativeSources)imaging/print/plates.h;$(NativeSources)imaging/print/proof.h" MethodClassName="MediaTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/**/displays.h;$(NativeSources)imaging/**/emulsions.h;$(NativeSources)imaging/film/stocks.h;$(NativeSources)imaging/**/frame.h;$(NativeSources)imaging/**/panels.h;$(NativeSources)imaging/**/tubes.h;$(NativeSources)imaging/**/*signals.h;$(NativeSources)imaging/analysis/structure_tensor.h;$(NativeSources)imaging/painting/hatching.h;$(NativeSources)imaging/print/*.h" Exclude="$(NativeSources)imaging/print/plates.h;$(NativeSources)imaging/print/proof.h" MethodClassName="MediaTypes" />
         <ImageRecord Include="$(NativeSources)imaging/print/plates.h" MethodClassName="PlateTypes" />
         <ImageRecord Include="$(NativeSources)imaging/color/blue_noise.h;$(NativeSources)imaging/**/shapes.h" MethodClassName="ProceduralTypes" />
         <ImageRecord Include="$(NativeSources)imaging/relief/*.h" Exclude="@(ImagePlan)" MethodClassName="ReliefTypes" />
