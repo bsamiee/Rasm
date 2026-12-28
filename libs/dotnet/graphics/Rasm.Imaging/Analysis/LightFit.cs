@@ -12,7 +12,7 @@ internal sealed class LightFit {
 
     private sealed record Scale(double Sharpness, Matrix<double> Down, Matrix<double> Across, Matrix<double> Power);
 
-    private sealed record Fitted(Arr<Glow> Glows, Seq<Vector<double>> Shares, Seq<Matrix<double>> Left, double Error);
+    private sealed record Fitted(Arr<Glow> Glows, Seq<double[]> Shares, Seq<Matrix<double>> Left, double Error);
 
     private readonly record struct Glare(Vector2 At, Vector3 Light) {
         internal float Level => Vector3.Dot(Gamut.StandardRgb.Luminance, Light);
@@ -24,8 +24,8 @@ internal sealed class LightFit {
     private const double Trace = 0.02d;
     private const int Sweeps = 4;
 
-    private readonly Vector<double> _across;
-    private readonly Vector<double> _down;
+    private readonly double[] _across;
+    private readonly double[] _down;
     private readonly Matrix<double> _covered;
     private readonly Seq<Glare> _glare;
     private readonly double _trace;
@@ -42,8 +42,8 @@ internal sealed class LightFit {
         double usual = toSeq(Range(0, Settling)).Fold(lit / cover, (held, _) => Dot(level.PointwiseMinimum(Outshining * held), _covered) / cover);
         double most = Outshining * usual;
         _trace = Trace * lit;
-        _across = Vector<double>.Build.Dense(columns, column => (2d * column + 1d) / columns - 1d);
-        _down = Vector<double>.Build.Dense(rows, row => 1d - (2d * row + 1d) / rows);
+        _across = [.. Range(0, columns).Map(column => (2d * column + 1d) / columns - 1d)];
+        _down = [.. Range(0, rows).Map(row => 1d - (2d * row + 1d) / rows)];
         _glare = toSeq(level.EnumerateIndexed().Where(cell => cell.Item3 > most && _covered[cell.Item1, cell.Item2] > 0d)).Map(cell => new Glare(
             Place(cell.Item1, cell.Item2),
             Light(swatch[cell.Item1 * columns + cell.Item2]) * (float)((1d - most / cell.Item3) * _covered[cell.Item1, cell.Item2]))).Strict();
@@ -62,8 +62,8 @@ internal sealed class LightFit {
 
         static Vector3 Light(Vector4 cell) => Vector3.MinNumber(Vector3.MaxNumber(cell.AsVector3(), Vector3.Zero), new Vector3((float)Half.MaxValue));
 
-        static Matrix<double> Falling(Vector<double> places, double sharpness)
-            => Matrix<double>.Build.Dense(places.Count, places.Count, (at, center) => double.Exp(-sharpness * (places[at] - places[center]) * (places[at] - places[center])));
+        static Matrix<double> Falling(double[] places, double sharpness)
+            => Matrix<double>.Build.Dense(places.Length, places.Length, (at, center) => double.Exp(-sharpness * (places[at] - places[center]) * (places[at] - places[center])));
     }
 
     internal ReferenceLighting Setup(int lamps) {
@@ -105,7 +105,7 @@ internal sealed class LightFit {
         Vector2 center = near.Fold(Vector2.Zero, static (sum, cell) => sum + cell.Level * cell.At) / level;
         float spread = near.Sum(cell => cell.Level * Vector2.DistanceSquared(cell.At, center)) / level;
         float sharpness = 1f / float.Max(spread, 1f / (float)_scales[_scales.Count - 1].Sharpness);
-        double glow = Dot(_covered, Matrix<double>.Build.Dense(_down.Count, _across.Count,
+        double glow = Dot(_covered, Matrix<double>.Build.Dense(_down.Length, _across.Length,
             (row, column) => double.Exp(-sharpness * Vector2.DistanceSquared(Place(row, column), center))));
         (Gel gel, float intensity) = Colored(near.Fold(Vector3.Zero, static (sum, cell) => sum + cell.Light) / (float)glow);
         return new Highlight(center, sharpness, intensity, gel).Cons(Suns(far, lamps - 1));
@@ -136,24 +136,23 @@ internal sealed class LightFit {
     // --- [LIGHT]
 
     private Fitted Solved(Arr<Glow> glows) {
-        Seq<Matrix<double>> shapes = (Matrix<double>.Build.Dense(_down.Count, _across.Count, 1d)
+        Seq<Matrix<double>> shapes = (Matrix<double>.Build.Dense(_down.Length, _across.Length, 1d)
             .Cons(toSeq(glows).Map(glow => _scales[glow.Scale].Down.Column(glow.Row).OuterProduct(_scales[glow.Scale].Across.Column(glow.Column))))).Strict();
         Seq<Matrix<double>> weighted = shapes.Map(shape => shape.PointwiseMultiply(_weight)).Strict();
         Matrix<double> shared = Matrix<double>.Build.Dense(shapes.Count, shapes.Count, (row, column) => Dot(weighted[row], shapes[column]));
         Matrix<double> steadied = shared + Matrix<double>.Build.DiagonalIdentity(shapes.Count) * (1e-9d * shared[0, 0]);
-        Seq<Vector<double>> shares = _light.Map(plane =>
-            Shared(steadied, Vector<double>.Build.Dense(shapes.Count, row => Dot(weighted[row], plane)), toSeq(Range(0, shapes.Count)))).Strict();
+        Seq<double[]> shares = _light.Map(plane => Shared(steadied, [.. weighted.Map(shape => Dot(shape, plane))], toSeq(Range(0, shapes.Count)))).Strict();
         Seq<Matrix<double>> left = _light.Zip(shares).Map(row => toSeq(shapes.AsEnumerable().Index()).Fold(row.Item1, (plane, shape) => plane - shape.Item * row.Item2[shape.Index])).Strict();
         return new(glows, shares, left, left.Sum(plane => Dot(plane.PointwiseMultiply(_weight), plane)));
     }
 
-    private static Vector<double> Shared(Matrix<double> shared, Vector<double> seen, Seq<int> kept) {
-        Vector<double> solved = Matrix<double>.Build.Dense(kept.Count, kept.Count, (row, column) => shared[kept[row], kept[column]]).Cholesky()
-            .Solve(Vector<double>.Build.Dense(kept.Count, row => seen[kept[row]]));
-        int least = solved.MinimumIndex();
+    private static double[] Shared(Matrix<double> shared, double[] seen, Seq<int> kept) {
+        double[] solved = Matrix<double>.Build.Dense(kept.Count, kept.Count, (row, column) => shared[kept[row], kept[column]]).Cholesky()
+            .Solve(Matrix<double>.Build.Dense(kept.Count, 1, (row, _) => seen[kept[row]])).Column(0).ToArray();
+        int least = Range(0, kept.Count).AsEnumerable().MinBy(row => solved[row]);
         return solved[least] < 0d && kept.Count > 1
             ? Shared(shared, seen, kept.Filter(shape => shape != kept[least]).Strict())
-            : Vector<double>.Build.Dense(seen.Count, shape => toSeq(kept.AsEnumerable().Index()).Find(row => row.Item == shape).Map(row => double.Max(solved[row.Index], 0d)).IfNone(0d));
+            : [.. Range(0, seen.Length).Map(shape => toSeq(kept.AsEnumerable().Index()).Find(row => row.Item == shape).Map(row => double.Max(solved[row.Index], 0d)).IfNone(0d))];
     }
 
     private static Matrix<double> Seen(Matrix<double> down, Matrix<double> plane, Matrix<double> across) => down.TransposeThisAndMultiply(plane).Multiply(across);

@@ -28,7 +28,7 @@ public sealed record ExrTiles(int Edge = 64, bool Levels = false);
 public sealed record ExrPlane(int Part, Option<string> PartName, Option<string> Layer, Seq<string> Channels, bool Deep, PixelContent Content) {
     public Option<PixelExtent> DisplayExtent { get; init; }
     public int Levels { get; init; } = 1;
-    internal Option<(FileGeneration File, Box2i Data, Box2i Display, Compression Compression, Seq<(PixelType Type, int X, int Y, bool Linear)> Samples)> Generation { get; init; }
+    internal Option<(FileGeneration File, Box2i Data, Box2i Display, TinyEXR.Compression Compression, Seq<(PixelType Type, int X, int Y, bool Linear)> Samples)> Generation { get; init; }
 
     public Option<string> Name => Layer | PartName;
     public Seq<string> Components => Channels.Map(Component);
@@ -43,18 +43,18 @@ public sealed record ExrPlane(int Part, Option<string> PartName, Option<string> 
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class ExrCompression {
-    public static readonly ExrCompression Uncompressed = new("none", Compression.None);
-    public static readonly ExrCompression Rle = new("rle", Compression.RLE);
-    public static readonly ExrCompression Zips = new("zips", Compression.ZIPS);
-    public static readonly ExrCompression Zip = new("zip", Compression.ZIP);
-    public static readonly ExrCompression Piz = new("piz", Compression.PIZ);
-    public static readonly ExrCompression Pxr24 = new("pxr24", Compression.PXR24);
-    public static readonly ExrCompression B44 = new("b44", Compression.B44);
-    public static readonly ExrCompression B44A = new("b44a", Compression.B44A);
-    public static readonly ExrCompression Htj2k256 = new("htj2k256", Compression.HTJ2K256);
-    public static readonly ExrCompression Htj2k32 = new("htj2k32", Compression.HTJ2K32);
+    public static readonly ExrCompression Uncompressed = new("none", TinyEXR.Compression.None);
+    public static readonly ExrCompression Rle = new("rle", TinyEXR.Compression.RLE);
+    public static readonly ExrCompression Zips = new("zips", TinyEXR.Compression.ZIPS);
+    public static readonly ExrCompression Zip = new("zip", TinyEXR.Compression.ZIP);
+    public static readonly ExrCompression Piz = new("piz", TinyEXR.Compression.PIZ);
+    public static readonly ExrCompression Pxr24 = new("pxr24", TinyEXR.Compression.PXR24);
+    public static readonly ExrCompression B44 = new("b44", TinyEXR.Compression.B44);
+    public static readonly ExrCompression B44A = new("b44a", TinyEXR.Compression.B44A);
+    public static readonly ExrCompression Htj2k256 = new("htj2k256", TinyEXR.Compression.HTJ2K256);
+    public static readonly ExrCompression Htj2k32 = new("htj2k32", TinyEXR.Compression.HTJ2K32);
 
-    internal Compression Method { get; }
+    internal TinyEXR.Compression Method { get; }
 }
 
 internal sealed record ExrLayout(Seq<Option<Channel>> Samples, Option<AlphaConvention> Alpha, bool LuminanceChroma = false) {

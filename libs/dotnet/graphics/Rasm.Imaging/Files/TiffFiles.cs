@@ -15,6 +15,7 @@ using SixLabors.ImageSharp.Formats.Tiff.Constants;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
+using static BitMiracle.LibTiff.Classic.Compression;
 
 namespace Rasm.Imaging.Files;
 
@@ -270,7 +271,7 @@ internal static class TiffFiles {
                 .. Stated(TiffTag.BASELINEEXPOSURE, file.Exposure),
                 .. Stated(TiffTag.EXIF_FOCALLENGTH, file.FocalLength.Map(static focal => (float)focal.Millimeters)),
                 .. Stated(TiffTag.EXIF_FNUMBER, file.Aperture),
-            ], Compression.NONE));
+            ], NONE));
 
     private static Seq<(TiffTag Tag, object[] Values)> Stated<T>(TiffTag tag, Option<T> value) where T : notnull => value.Map(held => (tag, new object[] { held })).ToSeq();
 
@@ -283,11 +284,11 @@ internal static class TiffFiles {
 
     internal static IO<Unit> Strips(
         Stream stream, Seq<PixelStream> pixels, OutputDepth depth, int channels, FileMetadata metadata,
-        Seq<(TiffTag Tag, object[] Values)> fields, Compression compression = Compression.ADOBE_DEFLATE) {
+        Seq<(TiffTag Tag, object[] Values)> fields, BitMiracle.LibTiff.Classic.Compression compression = ADOBE_DEFLATE) {
         PixelExtent extent = pixels[0].Extent;
         bool plates = pixels.Count > 1;
         int lanes = plates ? 1 : channels;
-        Compression stated = depth == OutputDepth.Bit ? Compression.CCITTFAX4 : compression;
+        BitMiracle.LibTiff.Classic.Compression stated = depth == OutputDepth.Bit ? CCITTFAX4 : compression;
         Seq<(TiffTag Tag, object[] Values)> directory = [
             (TiffTag.IMAGEWIDTH, [extent.Width]),
             (TiffTag.IMAGELENGTH, [extent.Height]),
@@ -304,7 +305,7 @@ internal static class TiffFiles {
             .. Stated(TiffTag.YRESOLUTION, metadata.Density.Map(static density => (float)density)),
             .. Stated(TiffTag.RESOLUTIONUNIT, metadata.Density.Map(static _ => ResUnit.INCH)),
             (TiffTag.COMPRESSION, [stated]),
-            .. stated is Compression.ADOBE_DEFLATE ? Seq((TiffTag.PREDICTOR, new object[] { depth.Predictor })) : [],
+            .. stated is ADOBE_DEFLATE ? Seq((TiffTag.PREDICTOR, new object[] { depth.Predictor })) : [],
             .. fields,
         ];
         long line = ((long)extent.Width * lanes * depth.Bits + 7) / 8;
@@ -320,20 +321,20 @@ internal static class TiffFiles {
                 from stripped in IO.lift(Fault.Unless(tiff.SetField(TiffTag.ROWSPERSTRIP, rows), ImagingReason.Refused, TiffTag.ROWSPERSTRIP))
                 from written in PixelStream.Strips(pixels, rows,
                     (_, strip, frame, destination) => {
-                        using Stream coded = stated is Compression.ADOBE_DEFLATE ? new ZLibStream(destination.AsStream(), CompressionLevel.Optimal) : destination.AsStream();
+                        using Stream coded = stated is ADOBE_DEFLATE ? new ZLibStream(destination.AsStream(), CompressionLevel.Optimal) : destination.AsStream();
                         using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(checked(extent.Width * lanes));
                         using MemoryOwner<byte> encoded = MemoryOwner<byte>.Allocate((int)line);
-                        using MemoryOwner<byte> scratch = MemoryOwner<byte>.Allocate(stated is Compression.ADOBE_DEFLATE ? (int)line : 0);
+                        using MemoryOwner<byte> scratch = MemoryOwner<byte>.Allocate(stated is ADOBE_DEFLATE ? (int)line : 0);
                         Range(strip * rows, int.Min(rows, extent.Height - strip * rows)).Iter(y => {
                             Sampled(frame, y, lanes, samples.Span);
                             depth.Encode(samples.Span, encoded.Span);
-                            coded.Write((stated is Compression.ADOBE_DEFLATE ? depth.Predicted(encoded.Memory, lanes, scratch.Memory) : encoded.Memory).Span);
+                            coded.Write((stated is ADOBE_DEFLATE ? depth.Predicted(encoded.Memory, lanes, scratch.Memory) : encoded.Memory).Span);
                         });
                     },
                     (plane, strip, coded, _) => {
                         ArraySegment<byte> bytes = coded.DangerousGetArray();
                         int index = plane * strips + strip;
-                        return ValueTask.FromResult(Fault.Unless((stated is Compression.CCITTFAX4
+                        return ValueTask.FromResult(Fault.Unless((stated is CCITTFAX4
                             ? tiff.WriteEncodedStrip(index, bytes.Array, bytes.Offset, bytes.Count)
                             : tiff.WriteRawStrip(index, bytes.Array, bytes.Offset, bytes.Count)) >= 0, ImagingReason.Refused, nameof(Tiff), index));
                     })
