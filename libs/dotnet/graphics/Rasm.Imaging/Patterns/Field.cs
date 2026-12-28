@@ -265,6 +265,8 @@ public class Field {
         byte[] bytes = Bytes.ToArray();
         _ = Parts.Iter(part => {
             switch (part) {
+                case FieldPart.Following:
+                    break;
                 case FieldPart.Reading { Field: var read }:
                     MemoryMarshal.Write(bytes.AsSpan(part.Offset), number(read));
                     break;

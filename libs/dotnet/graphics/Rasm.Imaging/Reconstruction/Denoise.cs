@@ -98,11 +98,11 @@ public sealed record DenoiseFilter<T>(DenoiseKind Kind = DenoiseKind.Beauty, Den
 
     public Option<uint> MemoryBudgetMiB { get; init; }
 
-    public IO<DenoiseFilter<U>> MapM<U>(Func<T, IO<U>> read)
+    public IO<DenoiseFilter<TResult>> MapM<TResult>(Func<T, IO<TResult>> read)
         => Guides.TraverseM(held => from albedo in read(held.Albedo)
                                     from normal in held.Normal.TraverseM(read).As()
                                     select (albedo, normal)).As()
-            .Map(guides => new DenoiseFilter<U>(Kind, Quality) {
+            .Map(guides => new DenoiseFilter<TResult>(Kind, Quality) {
                 Guides = guides, Prefilter = Prefilter, Encoding = Encoding, InputScale = InputScale, MemoryBudgetMiB = MemoryBudgetMiB,
             });
 }

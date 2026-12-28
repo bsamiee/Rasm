@@ -58,7 +58,7 @@ public closed record WarpEffect {
 
     public Option<EffectReach> Reach(EffectContext context) => Moving(context).ToOption().Bind(warp => warp.Reach(context));
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Moving(context).Map(warp => warp.In(context).Result);
+    public Fin<Option<EffectResult>> Pass(Picture _, EffectContext context) => Moving(context).Map(warp => warp.In(context).Result);
 }
 
 public sealed record Warp {
