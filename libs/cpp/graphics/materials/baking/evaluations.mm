@@ -199,7 +199,8 @@ auto Evaluations::draw(const Plane& plane, std::uint32_t field, field_lane lane)
 
 auto Evaluations::guide_for(const material_guide& stated) -> std::expected<std::reference_wrapper<const Guide>, Failure> {
     const auto same = [&](const Guide& held) {
-        return held.field == stated.field && held.lane == stated.lane && std::is_eq(held.extent.x <=> stated.extent.x) && std::is_eq(held.extent.y <=> stated.extent.y);
+        const auto& fields = program_->surfaces.fields;
+        return alike(fields[held.field - 1U], fields[stated.field - 1U]) && held.lane == stated.lane && std::is_eq(held.extent.x <=> stated.extent.x) && std::is_eq(held.extent.y <=> stated.extent.y);
     };
     const auto held = std::ranges::find_if(guides_, same);
     const auto& place = program_->surfaces.fields[stated.field - 1U].place;
