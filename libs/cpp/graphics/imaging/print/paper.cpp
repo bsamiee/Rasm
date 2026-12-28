@@ -41,19 +41,6 @@ using scheduling::within;
 
 auto laid(const auto& rows) { return borrowed(rows.first, rows.count); }
 
-auto counted(const Whole_sheet& sheet) -> Sheet_rows {
-    const auto rows = [](const auto& list) static { return static_cast<std::uint32_t>(laid(list).size()); };
-    return {
-        .folds = rows(sheet.folds),
-        .curls = rows(sheet.curls),
-        .rips = rows(sheet.rips),
-        .points = rows(sheet.points),
-        .fasteners = rows(sheet.fasteners),
-        .waves = rows(sheet.waves),
-        .marks = rows(sheet.marks)
-    };
-}
-
 auto tallest(auto lengths) -> float {
     return std::ranges::fold_left(lengths, 0.0F, [](float held, float length) static { return std::max(held, length); });
 }
@@ -140,7 +127,8 @@ auto Print_job::seen(const Sheet_view& view) const -> Record {
 }
 
 auto Print_job::rows() const -> Record {
-    return Record{counted(sheet), sheet.paper, laid(sheet.folds), laid(sheet.curls), laid(sheet.rips), laid(sheet.points), laid(sheet.fasteners), laid(sheet.waves), laid(sheet.marks)};
+    const auto stated = [&](const auto&... lists) { return Record{Whole_sheet{sheet.paper, {nullptr, static_cast<std::uint32_t>(laid(lists).size()), 0U}...}, laid(lists)...}; };
+    return stated(sheet.folds, sheet.curls, sheet.rips, sheet.points, sheet.fasteners, sheet.waves, sheet.marks);
 }
 
 auto Print_job::bends() const -> bool { return !laid(sheet.folds).empty() || !laid(sheet.curls).empty(); }
@@ -172,21 +160,20 @@ auto Print_job::around(const Sheet_view& view, float reach, float texel, bool tu
 }
 
 auto handled(const Print_job& job) -> std::expected<void, scheduling_refusal> {
-    const auto& paper = job.sheet.paper;
-    const auto rows = counted(job.sheet);
+    const auto& [paper, folds, curls, rips, points, fasteners, waves, marks] = job.sheet;
     const auto drawn = [&] {
-        return each_row(laid(job.sheet.rips), [&](const auto& rip, std::uint32_t row) {
+        return each_row(laid(rips), [&](const auto& rip, std::uint32_t row) {
             return every(within("sheet.rips.count", rip.count, 2.0, double{paper_limit_rip_points}, row),
-                within("sheet.rips.first", rip.first, 0.0, static_cast<double>(rows.points) - rip.count, row),
+                within("sheet.rips.first", rip.first, 0.0, static_cast<double>(laid(points).size()) - rip.count, row),
                 within("sheet.rips.straying", rip.straying, least_normal, greatest_finite, row));
         });
     };
-    return every(within("sheet.folds", rows.folds, 0.0, double{paper_limit_folds}),
-        within("sheet.curls", rows.curls, 0.0, double{paper_limit_curls}),
-        within("sheet.rips", rows.rips, 0.0, double{paper_limit_rips}),
-        within("sheet.fasteners", rows.fasteners, 0.0, double{paper_limit_fasteners}),
-        within("sheet.waves", rows.waves, 0.0, double{paper_limit_waves}),
-        within("sheet.marks", rows.marks, 0.0, double{paper_limit_marks}),
+    return every(within("sheet.folds", laid(folds).size(), 0.0, double{paper_limit_folds}),
+        within("sheet.curls", laid(curls).size(), 0.0, double{paper_limit_curls}),
+        within("sheet.rips", laid(rips).size(), 0.0, double{paper_limit_rips}),
+        within("sheet.fasteners", laid(fasteners).size(), 0.0, double{paper_limit_fasteners}),
+        within("sheet.waves", laid(waves).size(), 0.0, double{paper_limit_waves}),
+        within("sheet.marks", laid(marks).size(), 0.0, double{paper_limit_marks}),
         within("sheet.paper.size", std::min(paper.size.x, paper.size.y), least_normal, greatest_finite),
         within("process.stock.grade.density", job.process.stock.grade.density, least_normal, greatest_finite),
         within("process.stock.fiber", job.process.stock.fiber, least_normal, greatest_finite))
@@ -196,7 +183,7 @@ auto handled(const Print_job& job) -> std::expected<void, scheduling_refusal> {
 // --- [SHEET]
 
 auto rip_paths(Plan& plan, const Print_job& job) -> Resource {
-    const auto ripped = counted(job.sheet).rips;
+    const auto ripped = static_cast<std::uint32_t>(laid(job.sheet.rips).size());
     return ripped > 0U ? plan.run({.function = "imaging_rip_paths", .grid = {1U, ripped, 1U}, .cut = scheduling_axis_flags_y},
                              plane(scheduling_format_rgba32_float, rip_table_width, ripped),
                              {.records = {job.plated(), Record{}, job.rows()}})

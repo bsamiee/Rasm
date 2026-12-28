@@ -27,8 +27,7 @@ typedef struct SUBJECT(light) Sheet_light {
     auto highlight(float2 slope, float roughness, Mirror mirror, float3 view = float3(0.0F, 0.0F, 1.0F)) const -> float3;
     template <typename Rise>
     auto reaching(Rise rise, float highest, float pixel) const -> float;
-    auto operator()(float3 color, float2 slope, float roughness) const -> float3;
-    auto operator()(float3 color, float2 slope, float4 specular, float4 transmission, float lit = 1.0F, float open = 1.0F, float3 view = float3(0.0F, 0.0F, 1.0F)) const -> float3;
+    auto operator()(float3 color, float2 slope, float4 specular, float4 transmission = float4(0.0F), float lit = 1.0F, float open = 1.0F, float3 view = float3(0.0F, 0.0F, 1.0F)) const -> float3;
 #endif
 } Sheet_light;
 
@@ -100,11 +99,6 @@ inline auto Sheet_light::reaching(const Rise rise, const float highest, const fl
         return normal_survival((metal::atan(steepest) - elevation) / width) / normal_survival(-elevation / width);
     };
     return level > 0.0F && ambient < 1.0F && highest > 0.0F ? shadowed() : 1.0F;
-}
-
-inline auto Sheet_light::operator()(const float3 color, const float2 slope, const float roughness) const -> float3 {
-    constexpr float binder = 1.5F;
-    return color * shade(slope) + highlight(slope, roughness, [](const float cosine) { return float3(dielectric_fresnel(cosine, binder)); });
 }
 
 inline auto Sheet_light::operator()(const float3 color, const float2 slope, const float4 specular, const float4 transmission, const float lit, const float open, const float3 view) const -> float3 {

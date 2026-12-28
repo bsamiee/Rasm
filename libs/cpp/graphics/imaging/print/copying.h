@@ -87,6 +87,8 @@ typedef struct SUBJECT(tone) Page_shadow {
 
 typedef struct SUBJECT(tone) Imaging_page_photograph {
     packed_float2 size SUPPLIED("Width and height of the page or the open spread, meters");
+    uint32_t columns SUPPLIED("Pixels of its picture, over that whole size");
+    uint32_t rows SUPPLIED("Rows of them");
     packed_float2 aim PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place on the page the lens looks at") LANES("across", "down");
     float distance PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance from the lens to that place") USUAL(0.15F, 3.0F);
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Lean of the phone from looking straight down");
@@ -133,7 +135,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Imaging_scan_role : uin
 } Imaging_scan_role;
 
 static_assert(sizeof(Scan_debris) == 192U && alignof(Scan_debris) == 4U && sizeof(Scan_key) == 16U && sizeof(Imaging_scan) == 364U && sizeof(Photocopier) == 176U);
-static_assert(sizeof(Page_shadow) == 32U && sizeof(Imaging_page_photograph) == 116U + sizeof(shading_camera_lens) + sizeof(Lens_focus));
+static_assert(sizeof(Page_shadow) == 32U && sizeof(Imaging_page_photograph) == 124U + sizeof(shading_camera_lens) + sizeof(Lens_focus));
 
 #ifndef __METAL_VERSION__
 
@@ -154,19 +156,13 @@ typedef struct Scanned_picture {
     uint32_t rows SUPPLIED("Rows of them");
 } Scanned_picture;
 
-typedef struct Photographed_page {
-    Imaging_page_photograph photograph;
-    uint32_t columns SUPPLIED("Pixels of the page or spread, over its whole size");
-    uint32_t rows SUPPLIED("Rows of them");
-} Photographed_page;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Passes that scan a sheet or any picture, or copy it, each copy made from the one before") size_t imaging_scan_plan(
     const Scanned_picture* scanned, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Passes that photograph a page, an open book or a wall of sheets") size_t imaging_page_photograph_plan(
-    const Photographed_page* photographed, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const Imaging_page_photograph* photograph, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

@@ -139,21 +139,19 @@ auto focused(Imaging_page_photograph photograph, const scheduling_request& reque
     return photograph;
 }
 
-auto planned(const Photographed_page& photographed, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto& [stated, columns, rows] = photographed;
+auto planned(const Imaging_page_photograph& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto photograph = focused(stated, request);
     const auto& focus = photograph.focus;
-    return every(pictured(columns, rows, photograph.size),
-        within("photograph.distance", photograph.distance, least_normal, greatest_finite),
-        within_limits(photographed, focus.focal_length, focus.f_number, focus.sensor_height),
-        within("photograph.reach", photograph.reach, photograph.rise > 0.0F ? least_normal : 0.0, greatest_finite))
+    return every(pictured(stated.columns, stated.rows, stated.size),
+        within_limits(stated, stated.distance, stated.focus.focal_length, stated.focus.f_number, stated.focus.sensor_height),
+        within("reach", photograph.reach, photograph.rise > 0.0F ? least_normal : 0.0, greatest_finite))
         .transform([&] {
             constexpr float grazing = 0.1F;
             Plan plan{request, imaging_scan_role_picture};
-            const auto sheet = plane(scheduling_format_any, columns, rows);
-            const auto content = plane(scheduling_format_rgba16_float, columns, rows);
+            const auto sheet = plane(scheduling_format_any, stated.columns, stated.rows);
+            const auto content = plane(scheduling_format_rgba16_float, stated.columns, stated.rows);
             const auto relief = plan.supplied(imaging_scan_role_relief, sheet);
-            const auto halvings = static_cast<std::uint32_t>(std::bit_width(std::max(columns, rows))) - 1U;
+            const auto halvings = static_cast<std::uint32_t>(std::bit_width(std::max(stated.columns, stated.rows))) - 1U;
             const auto highest = relief != Resource::none ? reduced(plan, relief, content, halvings, {.reduction = pyramid_reduction_greatest}) : Resource::none;
             const auto& projection = photograph.projection;
             const float widest_angle = std::atan(0.5F * std::max(projection.size.x, projection.size.y));
@@ -180,9 +178,9 @@ extern "C" auto imaging_scan_plan(const Scanned_picture* scanned, const scheduli
     return scheduling::stated([&] { return planned(*scanned, *request); }, storage, size, refusal);
 }
 
-extern "C" auto imaging_page_photograph_plan(const Photographed_page* photographed, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+extern "C" auto imaging_page_photograph_plan(const Imaging_page_photograph* photograph, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return scheduling::stated([&] { return planned(*photographed, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*photograph, *request); }, storage, size, refusal);
 }
 
 }
