@@ -1,6 +1,6 @@
 # [CPP]
 
-Use expression-oriented C++ in Clang’s C++2d mode. Choose features available in the compiler and its standard library.
+Write C++ as expressions over algebraic types. Use [C++](../cpp/Cpp.md) for what the compiler and library support, lifetimes and layout.
 
 ## [01]-[SHAPES]
 
@@ -33,7 +33,8 @@ auto current(std::optional<Built>& held [[clang::lifetimebound]], const Key& key
 - Fields one state alone uses become an alternative of a `std::variant` beside shared fields
 - `struct Nearness { double distance; double depth; auto operator<=>(const Nearness&) const = default; };` orders by 2 measures in one `<`
 - `raw_{holds(raw) ? raw : (std::abort(), raw)}` in a `consteval` constructor refuses a literal, and `decode` returns `std::optional<Refined>`
-- Objects held by address delete both moves, which deletes both copies, and allocate at construction what their release needs, as it cannot fail
+- Objects held by address delete their move constructor with the reason, which deletes both copies (`Region(Region&&) = delete("held by address")`)
+- Allocate at construction what a release needs, as a release cannot fail
 
 ## [02]-[FUNCTIONS]
 
@@ -91,7 +92,7 @@ Traversals name their result through the `std::ranges` or `std::views` member li
 
 - Trees fold by `[](this const auto& self, const Line& line) -> double { ... }`, with `views::transform(self)` over the `std::vector<Line>` of an arm
 - Nearest is `fold_left_first(hits, std::ranges::min)`, an `optional` empty for no element, where `ranges::min` traps on an empty range
-- `transform(decode) | views::join` holds each returned `optional` value while visiting it. Filtering and then dereferencing a transform view can repeat the decode
+- `transform(decode) | views::join` holds each `optional` while visiting it, where `filter` over a transform decodes again on dereference
 - Steps of views, predicates, and folds write nothing outside themselves, as a view runs a step twice or never, and `for_each` holds effects
 - `-fexperimental-library` makes `optional` a range, which `views::join` flattens, and `for_each(row_at(t, i), effect)` calls once for a hit
 - Worklists and fixed points no member covers are one generic algorithm over `next` that callers pass steps to
@@ -136,6 +137,7 @@ auto contain(Refuse refuse, Work work) noexcept -> decltype(std::expected<void, 
 - Both `refuse` and construction of the error result must be nonthrowing. Keep the allocation failure path free of allocations
 - Decoded values stay private until the whole decode succeeds, and host edits that can fail partway run inside the host's transaction
 - `require(holds, refusal)` returns `expected<void, E>` for `transform(build)`, and a lookup returns `expected<reference_wrapper<Row>, E>`
+- State a request's conditions as rows of a test and its reason, and refuse with the first broken row in place of one branch per field
 - Errors hold an enumerator per cause a caller handles apart (`unsupported`, `failed`), which a boundary maps to its outcome (skip, exit code)
 - Unlike parts join as `width.and_then([&](double w) { return label.transform([&](const Text& text) { return Plate{w, text}; }); })`
 - `expected` steps return values, as `transform(&Row::width)` yields a reference it refuses, and `optional` keeps `optional<double&>` into its source
@@ -161,11 +163,11 @@ auto advance(const Event& event) -> void {
 - Overrides hold one line, `receive([&press] { return pressed_at(press); })`, whose `std::optional<Event>` is empty for an event nothing handles
 - `report_` handles success and failure without throwing. Events carry their time so `decide` reads no clock
 - Overrides alike but for their body hand one function a callable, `entered(mouse, [&](const Entered& at) { ... })`, and it locks and tests once
-- Store the next state and release any mutex before running commands that can re-enter `receive`. Work awaiting completion stays pending until its outcome arrives
+- Store the next state and release any mutex before running commands that can re-enter `receive`. Awaited work stays pending until its outcome
 - Writes acting on a change test `std::exchange(shown_, next) != next`, which stores and compares in one expression
 - Snapshot values or generation-bearing keys before reentrant callbacks. Resolve each key again before borrowing a row after a callback
 - Paired host calls sit in one function taking `std::invocable auto work`, where a `boost::scope::scope_exit` holds the second
-- Own a C handle with `std::unique_ptr<T, std::constant_wrapper<close>>`. Use `std::out_ptr` for a fresh output and `std::inout_ptr` when the callee takes responsibility for the old handle
+- Own a C handle with `std::unique_ptr<T, std::constant_wrapper<close>>`, filled by `std::out_ptr`, or by `std::inout_ptr` where the callee frees it
 - Read the owner in the next statement, after the temporary pointer adapter has updated it
 - Read and release the C outputs defined for the returned status. Preserve failure in `std::expected` and absence in `std::optional`
 
@@ -207,20 +209,20 @@ Layout is what clang-format writes at 200 columns from the tokens alone, so code
 
 Each smell names its rebuild:
 
-| [INDEX] | [SMELL]                                                          | [REBUILD]                                                             |
-| :-----: | :--------------------------------------------------------------- | :-------------------------------------------------------------------- |
-|  [01]   | Functions alike but for a member, constant, `const`, or body     | `template <auto Member>`, `this auto&& self`, callable argument       |
-|  [02]   | Base class with a `kind` field, `dynamic_cast`, or `accept`      | `std::variant` visited by `Overloaded`                                |
-|  [03]   | `views::transform(&Item::price)` over prvalue elements           | Lambda returning the member by value, as the projection dangles       |
-|  [04]   | `if constexpr` chain on a type, `kind` test in 2 functions       | `Overloaded` arm per concept or alternative                           |
-|  [05]   | `using` or `typedef` naming a type that has a name               | Type itself, or a `struct` deriving from it as its own concept        |
-|  [06]   | Wrapper, helper, or hand copy of a member                        | Member itself (`std::format("{:?}", text)`), or upstream returning it |
-|  [07]   | `for_each` over a conditional, or over one value filtered        | Commands a function returns, or rows filtered by their own member     |
-|  [08]   | `held = c ? std::move(held) : build()`                           | `current(held, key, build)` returning a reference                     |
-|  [09]   | `const auto _ = save(row)` over an outcome                       | Outcome returned, or both of its arms handled                         |
-|  [10]   | `bool read(double& out)`, `-1` or NaN for a missing value        | `std::optional<double>`, or `std::expected` naming the cause          |
-|  [11]   | Template parameter or overload every caller fills alike          | Plain function over the type or value callers pass                    |
-|  [12]   | `views::iota(0, n)`                                              | `views::indices(n)`                                                   |
-|  [13]   | `transform(f) \| filter(has_value)`                              | `transform(f) \| views::join`                                         |
-|  [14]   | `return local \| views::transform(f)`                            | `std::move(local) \| ...`, as a `ref_view` dangles                    |
-|  [15]   | `handle` read in the call taking `std::out_ptr(handle)`          | Status bound first, `handle` read in the next statement               |
+| [INDEX] | [SMELL]                                                      | [REBUILD]                                                             |
+| :-----: | :----------------------------------------------------------- | :-------------------------------------------------------------------- |
+|  [01]   | Functions alike but for a member, constant, `const`, or body | `template <auto Member>`, `this auto&& self`, callable argument       |
+|  [02]   | Base class with a `kind` field, `dynamic_cast`, or `accept`  | `std::variant` visited by `Overloaded`                                |
+|  [03]   | `views::transform(&Item::price)` over prvalue elements       | Lambda returning the member by value, as the projection dangles       |
+|  [04]   | `if constexpr` chain on a type, `kind` test in 2 functions   | `Overloaded` arm per concept or alternative                           |
+|  [05]   | `using` or `typedef` naming a type that has a name           | Type itself, or a `struct` deriving from it as its own concept        |
+|  [06]   | Wrapper, helper, or hand copy of a member                    | Member itself (`std::format("{:?}", text)`), or upstream returning it |
+|  [07]   | `for_each` over a conditional, or over one value filtered    | Commands a function returns, or rows filtered by their own member     |
+|  [08]   | `held = c ? std::move(held) : build()`                       | `current(held, key, build)` returning a reference                     |
+|  [09]   | `const auto _ = save(row)` over an outcome                   | Outcome returned, or both of its arms handled                         |
+|  [10]   | `bool read(double& out)`, `-1` or NaN for a missing value    | `std::optional<double>`, or `std::expected` naming the cause          |
+|  [11]   | Template parameter or overload every caller fills alike      | Plain function over the type or value callers pass                    |
+|  [12]   | `views::iota(0, n)`                                          | `views::indices(n)`                                                   |
+|  [13]   | `transform(f) \| filter(has_value)`                          | `transform(f) \| views::join`                                         |
+|  [14]   | `return local \| views::transform(f)`                        | `std::move(local) \| ...`, as a `ref_view` dangles                    |
+|  [15]   | `handle` read in the call taking `std::out_ptr(handle)`      | Status bound first, `handle` read in the next statement               |

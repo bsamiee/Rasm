@@ -1,6 +1,6 @@
 language: cpp
 severity: error
-files: ['**/*.{metal,h}']
+files: ['**/*.{c,h,m,metal}']
 utils:
     case:
         kind: binary_expression

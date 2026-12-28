@@ -13,8 +13,11 @@ trim_trailing_whitespace = true
 [*.{entitlements,plist}]
 indent_style = tab
 
-[{*.pkl,*.xcstrings,*.xctestplan,vcpkg.json}]
+[{*.nix,*.ocio,*.pkl,*.typ,*.xcproj,*.xcstrings,*.xctestplan,Package.resolved,vcpkg.json}]
 indent_size = 2
+
+[*.patch]
+trim_trailing_whitespace = false
 
 # --- [SHFMT] ----------------------------------------------------------------------------
 

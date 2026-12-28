@@ -47,8 +47,14 @@ Checks:
 
     # --- [DIAGNOSTIC_OWNERS]
 
+    # `-Wreserved-identifier` and `-Wreserved-macro-identifier` report each reserved name
+    - -bugprone-reserved-identifier
     # `custom-throw-expression` reports each throw outside a program, where a test raises a foreign type to reach a catch-all arm
     - -bugprone-std-exception-baseclass
+    # `bugprone-switch-missing-default-case` reports a `switch` without `default`, and `readability-trivial-switch` one with nothing else
+    - -bugprone-unhandled-code-paths
+    # `bugprone-float-loop-counter` reports each loop counting in floating point
+    - -clang-analyzer-security.FloatLoopCounter
     # `custom-fixed-member` reads fields of C++ types alone, where this check crashes on [an Objective-C instance variable](https://github.com/llvm/llvm-project/issues/65105)
     - -cppcoreguidelines-avoid-const-or-ref-data-members
     # `libc++` hardening covers container subscripts, including `std::array`
@@ -56,22 +62,33 @@ Checks:
     - -cppcoreguidelines-pro-bounds-constant-array-index
     # `-Wunsafe-buffer-usage` reports pointer arithmetic
     - -cppcoreguidelines-pro-bounds-pointer-arithmetic
+    # `no-statement-control-flow-cpp` reports each of these loops as a statement, and refuses the range `for` two of them ask for
+    - -cppcoreguidelines-avoid-do-while
+    - -modernize-loop-convert
+    - -performance-for-range-copy
+    - -performance-implicit-conversion-in-loop
+    - -performance-inefficient-vector-operation
+    - -readability-use-anyofallof
     # `custom-const-cast` exempts a cast passed straight to a function or member a system header declares
     - -cppcoreguidelines-pro-type-const-cast
+    # `-Wold-style-cast` reports each C cast in C++
+    - -cppcoreguidelines-pro-type-cstyle-cast
     # `custom-untested-downcast` reports a downcast no type test guards, as `custom-rtti` refuses the `dynamic_cast` this check asks for
     - -cppcoreguidelines-pro-type-static-cast-downcast
     # `custom-union-access` exempts C unions and unions system headers declare, and reads a union named through a `typedef`
     - -cppcoreguidelines-pro-type-union-access
-    # `custom-special-members` reports a memberwise copy beside a custom destructor or copy, while a type deleting its moves or copies declares nothing more
+    # `-Wdeprecated-copy` reports a memberwise copy beside a custom destructor or copy, while a type deleting its moves or copies declares nothing more
     - -cppcoreguidelines-special-member-functions
     # `custom-unscoped-enum` exempts C enumerations
     - -cppcoreguidelines-use-enum-class
     # Global constructors and stateful function statics are already forbidden
     - -misc-static-initialization-cycle
-    # Native alias rules own type aliases and typedef declarations
+    # `no-type-alias-cpp` and `no-redundant-native-typedef` report type aliases and typedef declarations
     - -misc-unused-alias-decls
     - -modernize-use-using
     - -readability-redundant-qualified-alias
+    # `-Wunused-parameter` reports each parameter
+    - -misc-unused-parameters
     # `custom-discarded-result` reports each discarded result
     - -modernize-use-nodiscard
     # `custom-leading-return` exempts C declarations
@@ -91,6 +108,8 @@ Checks:
     - -bugprone-bitwise-pointer-cast
     # Binary numeric functions can require matching operand types
     - -bugprone-easily-swappable-parameters
+    # Asks for the C11 bounds-checked functions (`memcpy_s`), which no C library here defines
+    - -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
     # Reports a flag combination cast into an unfixed enumeration, a value the enumeration's range holds, as Catch2's `REQUIRE_FALSE` does
     - -clang-analyzer-optin.core.EnumCastOutOfRange
     # Reports each literal an AppKit label or title receives, while no target loads a strings table to localize one
@@ -134,21 +153,20 @@ CheckOptions:
 
     # Sizes past `max_size` fail as `bad_alloc` does, `custom-throwing-member` and `custom-variant-access` report each throwing access
     bugprone-exception-escape.IgnoredExceptions: 'bad_array_new_length,length_error,bad_optional_access,bad_variant_access'
-    # Clang names each binding a `template for` over a tuple declares `__u<N>`
-    bugprone-reserved-identifier.AllowedIdentifiers: '^__u[0-9]+$'
     bugprone-sizeof-expression.WarnOnSizeOfPointer: true
     bugprone-too-small-loop-variable.MagnitudeBitsUpperLimit: 32
     bugprone-unhandled-self-assignment.WarnOnlyIfThisHasSuspiciousField: false
-    bugprone-unsafe-functions.CustomFunctions: '^::memcpy$,,>copies object bytes, copy through std::ranges::copy or std::bit_cast;^::memset$,,>writes object bytes, value-initialize or fill through std::ranges::fill;^::strlen$,,>scans for a terminator, measure through std::string_view'
+    bugprone-unsafe-functions.CustomFunctions: '^::memcpy$,,>copies object bytes, copy through std::ranges::copy or std::bit_cast;^::memset$,,>writes object bytes, value-initialize or fill through std::ranges::fill;^::strlen$,,>scans for a terminator, measure through std::string_view;^::v?sprintf$,::snprintf,writes past the end of its buffer;^::v?f?scanf$,,>reads text of any length into a buffer, parse through std::from_chars'
     # `custom-discarded-result` owns explicit discards outside throw assertions, and `CheckedReturnTypes` replaces the upstream list
     bugprone-unused-return-value.AllowCastToVoid: true
     bugprone-unused-return-value.CheckedReturnTypes: '^::std::error_code$;^::std::error_condition$;^::std::errc$;^::std::expected$;^::boost::system::error_code$;^::std::optional$;^::std::unique_ptr$'
     cppcoreguidelines-avoid-capturing-lambda-coroutines.AllowExplicitObjectParameters: true
-    # C handle deleters consume a handle without naming a `gsl::owner`. Raw `new`, `delete` and C producers remain covered
+    # C handle deleters consume a handle without naming a `gsl::owner`, and `cppcoreguidelines-no-malloc` reports `malloc`, `calloc` and `realloc`
     cppcoreguidelines-owning-memory.LegacyResourceConsumers: ''
+    cppcoreguidelines-owning-memory.LegacyResourceProducers: '::aligned_alloc;::fopen;::freopen;::tmpfile'
     misc-const-correctness.WarnPointersAsValues: true
-    # Include the public header when LLVM resolves a symbol to a libc++ detail, a glibc header refusing direct inclusion, or an SDK subframework inside an Apple umbrella, and `<cstdlib>` for a POSIX name glibc declares in the `<stdlib.h>` libc++ wraps; C23 makes `static_assert` a keyword while `portability-restrict-system-includes` bans `<assert.h>`; LLVM attributes no use to `<numeric>` for the C++26 saturation functions, nor to `<ranges>` for `views::indices`; a header of `Catch::StringMaker` specializations is used where an assertion prints its operands, which LLVM attributes to no symbol
-    misc-include-cleaner.IgnoreHeaders: '<assert\.h>;<numeric>;<ranges>;/testing/string_makers\.hpp;/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/include/((.+/)?(asm-generic|bits)/.+|stdlib)\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h|rhino-sdk-cpp-[^/]+/.+\.h'
+    # Include the public header when LLVM resolves a symbol to a libc++ detail, a glibc header refusing direct inclusion, or an SDK subframework inside an Apple umbrella, and `<cstdlib>` for a POSIX name glibc declares in the `<stdlib.h>` libc++ wraps; C23 makes `static_assert` a keyword while `portability-restrict-system-includes` bans `<assert.h>`; LLVM attributes no use to `<numeric>` for the C++26 saturation functions, nor to `<ranges>` for `views::indices`
+    misc-include-cleaner.IgnoreHeaders: '<assert\.h>;<numeric>;<ranges>;/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/include/((.+/)?(asm-generic|bits)/.+|stdlib)\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h|rhino-sdk-cpp-[^/]+/.+\.h'
     misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
     modernize-use-auto.MinTypeNameLength: 0
     modernize-use-ranges.UseReversePipe: true
@@ -398,7 +416,7 @@ CustomChecks:
           match namedDecl(named, anyOf(tagDecl(), typedefDecl()), unit, unless(matchesName("::[A-Za-z](_?[a-z0-9]+)*$")), decl().bind("named"), unless(encoded)).bind("unit")
           match namedDecl(named, anyOf(tagDecl(isDefinition(), unless(cxxRecordDecl(isLambda()))), typedefDecl()), unless(classTemplateSpecializationDecl()), unless(isInstantiated()), unless(matchesName("::[A-Z](_?[a-z0-9]+)*$")), unless(c), decl().bind("type"), unless(declared)).bind("cpp")
           match objcImplementationDecl(unless(prefixed)).bind("objc")
-          match objcProtocolDecl(unless(isExpansionInSystemHeader()), has(decl()), unless(prefixed)).bind("objc")
+          match objcProtocolDecl(unless(isExpansionInSystemHeader()), unless(hasAttr("attr::ExternalSourceSymbol")), has(decl()), unless(prefixed)).bind("objc")
       Diagnostic:
           - BindName: c
             Message: 'C interface type name off `snake_case`, rename it in `snake_case`'
@@ -454,6 +472,7 @@ CustomChecks:
 
     # --- [ENUMERATIONS]
 
+    # `no-enum-chain` reads C sources, and the headers they share with Metal
     - Name: enum-chain
       Query: |-
           let kind enumDecl(unless(isExpansionInSystemHeader()))
@@ -462,7 +481,7 @@ CustomChecks:
           let case ignoringParenImpCasts(declRefExpr(to(enumConstantDecl(hasDeclContext(kind)))))
           let first ignoringParenImpCasts(binaryOperator(hasOperatorName("=="), hasLHS(held), hasRHS(case)))
           let second ignoringParenImpCasts(binaryOperator(hasOperatorName("=="), hasLHS(again), hasRHS(case)))
-          match conditionalOperator(unless(isExpansionInSystemHeader()), hasCondition(first), hasFalseExpression(ignoringParenImpCasts(conditionalOperator(hasCondition(second)))), unless(hasParent(conditionalOperator(hasCondition(ignoringParenImpCasts(binaryOperator(hasOperatorName("=="), hasRHS(case)))))))).bind("chain")
+          match conditionalOperator(unless(isExpansionInSystemHeader()), unless(isExpansionInFileMatching("[.][chm]$")), hasCondition(first), hasFalseExpression(ignoringParenImpCasts(conditionalOperator(hasCondition(second)))), unless(hasParent(conditionalOperator(hasCondition(ignoringParenImpCasts(binaryOperator(hasOperatorName("=="), hasRHS(case)))))))).bind("chain")
       Diagnostic: [{ BindName: chain, Message: 'Enumerators compared in a chain hide one added later, return from each case of a `switch` without `default`' }]
     - Name: enumerator-fallback
       Query: |-
@@ -550,10 +569,11 @@ CustomChecks:
           match cxxOperatorCallExpr(user, hasArgument(0, ignoringParenImpCasts(expr(hasType(atomic))))).bind("operation")
           match cxxMemberCallExpr(user, callee(cxxConversionDecl()), on(ignoringParenImpCasts(expr(hasType(atomic))))).bind("operation")
       Diagnostic: [{ BindName: operation, Message: 'Atomic operation stating no order, name its `std::memory_order`' }]
+    # `performance-move-const-arg` reports the move whose result binds straight to a `const` reference
     - Name: copying-move
       Query: |-
           let copies cxxRecordDecl(hasMethod(cxxConstructorDecl(isCopyConstructor(), isUserProvided())), unless(hasMethod(cxxConstructorDecl(isMoveConstructor()))))
-          match callExpr(unless(isExpansionInSystemHeader()), argumentCountIs(1), callee(functionDecl(hasName("::std::move"))), hasArgument(0, expr(hasType(copies))), unless(isInTemplateInstantiation())).bind("call")
+          match callExpr(unless(isExpansionInSystemHeader()), argumentCountIs(1), callee(functionDecl(hasName("::std::move"))), hasArgument(0, expr(hasType(copies))), unless(hasParent(implicitCastExpr(hasCastKind("CK_NoOp")))), unless(isInTemplateInstantiation())).bind("call")
       Diagnostic: [{ BindName: call, Message: 'Type has no move constructor, so `std::move` copies it, remove the call or build the object in place' }]
     # Types that delete both their copy and their move keep one identity, so a fixed member costs them nothing
     - Name: fixed-member
@@ -566,13 +586,6 @@ CustomChecks:
       Query: |-
           match cxxMethodDecl(unless(isExpansionInSystemHeader()), ofClass(isLambda()), hasOverloadedOperatorName("()"), unless(isConst()), unless(isExplicitObjectMemberFunction()), unless(isStaticStorageClass()), unless(isTemplateInstantiation())).bind("call")
       Diagnostic: [{ BindName: call, Message: '`mutable` lambda keeping state between calls, pass the state in and return its successor, or consume captures through `this auto&& self`' }]
-    # Declared moves delete implicit copies. Implicit copy definitions can appear only on first use
-    - Name: special-members
-      Query: |-
-          let custom cxxMethodDecl(isUserProvided(), anyOf(cxxDestructorDecl(), cxxConstructorDecl(isCopyConstructor()), isCopyAssignmentOperator()))
-          let memberwise cxxMethodDecl(isImplicit(), unless(isDeleted()), anyOf(cxxConstructorDecl(isCopyConstructor()), isCopyAssignmentOperator()))
-          match cxxRecordDecl(unless(isExpansionInSystemHeader()), isDefinition(), unless(isLambda()), hasMethod(custom), hasMethod(memberwise)).bind("class")
-      Diagnostic: [{ BindName: class, Message: 'Memberwise copy beside a custom destructor or copy, delete the copy operations or define each one beside the release it pairs with' }]
     - Name: static-local-state
       Query: |-
           let c hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl())))))))
@@ -787,21 +800,6 @@ CustomChecks:
           let generated typeLoc(hasAncestor(parmVarDecl(hasDeclContext(functionDecl(hasBody(stmt(unless(hasDescendant(access)), unless(hasDescendant(element)))))))))
           match typeLoc(unless(isExpansionInSystemHeader()), loc(qualType(hasDeclaration(sequence))), unless(counted), unless(generated)).bind("sequence")
       Diagnostic: [{ BindName: sequence, Message: 'Pack expanded through an index sequence, index the pack or bind a structured binding pack' }]
-    # Loop conditions read control variables. Preserve per-element effects, writes through references and nonstandard containers without `std::ranges::to`
-    - Name: loop-accumulator
-      Query: |-
-          let c hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl())))))))
-          let accumulator declRefExpr(to(varDecl(hasLocalStorage(), unless(parmVarDecl(hasType(referenceType()))), unless(hasType(hasCanonicalType(hasDeclaration(cxxRecordDecl(unless(isInStdNamespace())))))), unless(hasAncestor(stmt(equalsBoundNode("loop"))))).bind("accumulator")))
-          let accumulated declRefExpr(to(varDecl(equalsBoundNode("accumulator"))))
-          let reread hasDescendant(accumulated)
-          let control anyOf(forStmt(equalsBoundNode("loop"), hasCondition(reread)), whileStmt(equalsBoundNode("loop"), hasCondition(reread)), doStmt(equalsBoundNode("loop"), hasCondition(reread)))
-          let growth cxxMethodDecl(hasAnyName("push_back", "emplace_back", "push_front", "emplace_front", "insert", "emplace", "append", "append_range", "insert_range", "prepend_range"))
-          let mutating expr(unless(isExpansionInSystemHeader()), anyOf(binaryOperator(hasAnyOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "=")), unaryOperator(hasAnyOperatorName("++", "--")), cxxOperatorCallExpr(hasAnyOverloadedOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "=", "++", "--")), cxxMemberCallExpr(callee(growth))))
-          let fold expr(anyOf(binaryOperator(hasAnyOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="), hasLHS(ignoringParenImpCasts(accumulated))), unaryOperator(hasAnyOperatorName("++", "--"), hasUnaryOperand(ignoringParenImpCasts(accumulated))), cxxOperatorCallExpr(hasAnyOverloadedOperatorName("+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "++", "--"), hasArgument(0, ignoringParenImpCasts(accumulated))), binaryOperator(hasOperatorName("="), hasLHS(ignoringParenImpCasts(accumulated)), hasRHS(reread)), cxxOperatorCallExpr(hasOverloadedOperatorName("="), hasArgument(0, ignoringParenImpCasts(accumulated)), hasArgument(1, reread)), cxxMemberCallExpr(callee(growth), on(ignoringParenImpCasts(accumulated)))))
-          let read stmt(equalsBoundNode("loop"), hasDescendant(expr(accumulated, unless(hasAncestor(fold)))))
-          let exits stmt(equalsBoundNode("loop"), hasDescendant(returnStmt(unless(hasAncestor(lambdaExpr(hasAncestor(stmt(equalsBoundNode("loop")))))))))
-          match expr(mutating, hasAncestor(stmt(anyOf(forStmt(), cxxForRangeStmt(), whileStmt(), doStmt())).bind("loop")), forEachDescendant(accumulator), fold, unless(hasAncestor(stmt(control))), unless(hasAncestor(read)), unless(hasAncestor(exits)), unless(c)).bind("step")
-      Diagnostic: [{ BindName: step, Message: 'Loop accumulating into an outer variable, fold through a named reduction or collect with `std::ranges::to`' }]
     - Name: presence-filter
       Query: |-
           let transform cxxOperatorCallExpr(hasOverloadedOperatorName("()"), hasArgument(0, ignoringImplicit(declRefExpr(to(varDecl(hasName("::std::ranges::views::transform")))))))

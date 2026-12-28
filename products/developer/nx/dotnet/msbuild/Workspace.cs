@@ -64,6 +64,7 @@ internal sealed record Node(
     ImmutableArray<Implicit> Implicit,
     ImmutableArray<string> NativeAssets,
     ImmutableArray<string> NativeRuntimes,
+    ImmutableArray<string> BoundLibraries,
     ImmutableArray<string> TestPackages,
     ImmutableArray<string> Environment,
     ImmutableArray<string> Runtime,
@@ -383,6 +384,11 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
                     .OrderBy(static named => named.Name, StringComparer.Ordinal)],
                 Sorted(natives.Filter(asset => asset.Loaded && Under(asset.Path, root)).Map(asset => Relative(root, asset.Path))),
                 Sorted(natives.Map(static asset => asset.Runtime)),
+                Sorted(instances
+                    .Bind(static instance => toSeq(instance.GetItems("BindingHeader")))
+                    .Filter(static item => !item.GetMetadataValue("LibraryScope").Equals("System", StringComparison.OrdinalIgnoreCase))
+                    .Map(static item => item.GetMetadataValue("LibraryPath"))
+                    .Filter(static library => library.Length > 0)),
                 Stated("NxTestPackage"),
                 Sorted(instances.Bind(static instance => toSeq(instance.GetItems("NxEnvironmentInput"))).Map(static item => item.EvaluatedInclude) + reads.Set.Bind(name => toSeq(inherited[name]))),
                 Stated("NxRuntimeInput"),

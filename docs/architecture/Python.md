@@ -11,21 +11,22 @@ Library paths read `libs/python/<category>/<package>/[<subject>/]<module>.py`. P
 - Category folders hold packages alone. They have no module, manifest or import name of their own
 - Put work that needs no Blender session in a package importing none of Blender's modules, so products and suites run it anywhere
 - Packages editing data-blocks, node trees or editors import `bpy` and take their calculations from a portable package
+- Blender's uv root sits at `libs/python/blender`, as uv and ty find a workspace by walking up from a file. Products and suites join it by path
 - Generated stub distributions can hold related native bindings and select build inputs by interpreter
 
-| [INDEX] | [BLENDER_CATEGORY] | [RESPONSIBILITY]                                           |
-| :-----: | :----------------- | :--------------------------------------------------------- |
-|  [01]   | `application`      | IDs, RNA, registration, editors, assets and `.blend` files |
-|  [02]   | `scenes`           | Lighting calculations and object, camera and world edits   |
-|  [03]   | `authoring`        | Node trees, materials and compositor effects               |
-|  [04]   | `imaging`          | Raster processing, Blender images and texture synthesis    |
-|  [05]   | `rendering`        | Render queues, native output settings and render execution |
+| [INDEX] | [BLENDER_CATEGORY] | [RESPONSIBILITY]                                                        |
+| :-----: | :----------------- | :---------------------------------------------------------------------- |
+|  [01]   | `application`      | IDs, objects, RNA, registration, editors, assets and `.blend` files     |
+|  [02]   | `scenes`           | Lights, worlds and the calculations behind them                         |
+|  [03]   | `authoring`        | Node trees, materials and compositor effects                            |
+|  [04]   | `imaging`          | Raster processing, Blender images, texture synthesis and picture review |
+|  [05]   | `rendering`        | Cameras, passes, output files, queues and render execution              |
 
 ## [02]-[PACKAGES]
 
-Each project is one distribution with one manifest and one import package, in a folder that holds no other project.
+Each project is one distribution with one manifest and one import package.
 
-- Put a dependency some callers do without behind an extra. Import it in the modules that extra serves and nowhere else
+- Put a dependency some of a package's callers do without behind an extra. Import it in the modules that extra serves and nowhere else
 - Take an optional first-party integration as a callable argument. The product imports the function, passes it and declares both packages
 - Import a module one platform alone has inside that platform's branch (`if sys.platform == "darwin":`)
 - Type members missing from a platform module's stubs with a `runtime_checkable` `Protocol`
@@ -37,13 +38,13 @@ Failures take one shape across packages:
 - Packages with failures callers recover from differently declare one `<Concept>Reason` enum in root `errors.py`
 - Operations passing on another package's failure keep its reason
 
-| [INDEX] | [SMELL]                                                     | [REBUILD]                                               |
-| :-----: | :---------------------------------------------------------- | :------------------------------------------------------ |
-|  [01]   | Distribution split to isolate one dependency                | Extra the modules reading that dependency need          |
-|  [02]   | Reason enum per module, or an exception class per failure   | One reason enum in root `errors.py`                     |
-|  [03]   | Calculation in a package that imports `bpy`                 | Calculation in a portable package, host calls beside it |
-|  [04]   | Library declaring `[project.scripts]`                       | Program in a product composing the library              |
-|  [05]   | `import_module("<namespace>.<package>")` for an integration | Callable argument the product supplies                  |
+| [INDEX] | [SMELL]                                                                      | [REBUILD]                                               |
+| :-----: | :--------------------------------------------------------------------------- | :------------------------------------------------------ |
+|  [01]   | Distribution split to isolate one dependency from callers who use both parts | Extra the modules reading that dependency need          |
+|  [02]   | Reason enum per module, or an exception class per failure                    | One reason enum in root `errors.py`                     |
+|  [03]   | Calculation in a package that imports `bpy`                                  | Calculation in a portable package, host calls beside it |
+|  [04]   | Library declaring `[project.scripts]`                                        | Program in a product composing the library              |
+|  [05]   | `import_module("<namespace>.<package>")` for an integration                  | Callable argument the product supplies                  |
 
 ## [03]-[NAMESPACES]
 
@@ -100,30 +101,26 @@ __all__ = ["register", "unregister"]
 
 ### [04.3]-[COMMAND]
 
-`cli.py` composes a program and exports `app`, which `[project.scripts]` names. Name, summary and version come from the installed distribution:
+`cli.py` composes a program and exports `app`. `application` reads the program's name, summary and version from the distribution whose script loads the module, and gives it the options, variables, log and exit statuses every program has:
 
 ```python
-from importlib import metadata
-
-from cyclopts import App
+from rasm.cli.application import application
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_PACKAGE = __name__.rpartition(".")[0]
-_DISTRIBUTION = metadata.distribution(_PACKAGE)
-(_CONSOLE,) = _DISTRIBUTION.entry_points.select(group="console_scripts", module=__name__)
-app = App(name=_CONSOLE.name, help=_DISTRIBUTION.metadata["Summary"], version=_DISTRIBUTION.version)
-app.command(f"{_PACKAGE}.commands:build", help="Compile the selected faces whose inputs changed.")
+app = application(__name__)
+app.command(f"{__name__.rpartition(".")[0]}.commands:build", help="Compile the selected faces whose inputs changed.")
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ["app"]
 ```
 
+- Name `app.meta` in `[project.scripts]` (`foundry = "<package>.cli:app.meta"`), as `app` alone runs a command without the shared options
 - Register each of a program's commands by path, so help and completion load no command module. State `help=`, as the summary is blank without it
 - In a program with one command, import its function and call `app.default(<function>)`, which accepts no path
-- Point the script at `app.meta` when process settings are read before the command, else at `app`
-- Keep `__main__.py` for programs `python -m` runs. It holds one call of the app
+- Return the result from a command. The program writes values to standard output and faults to standard error, and exits with their status
+- Keep `__main__.py` for programs `python -m` runs. It holds one call of `app.meta`
 
 | [INDEX] | [SMELL]                                                   | [REBUILD]                                       |
 | :-----: | :-------------------------------------------------------- | :---------------------------------------------- |
@@ -132,23 +129,19 @@ __all__ = ["app"]
 |  [03]   | Module `__getattr__` or `__lazy_modules__` for re-exports | Both deleted with the re-exports                |
 |  [04]   | Host entry forwarded from another module                  | Entry composed in the extension's `__init__.py` |
 |  [05]   | Command body in `cli.py` or `__main__.py`                 | Command in the module of its subject            |
-|  [06]   | Program name, summary or version as a literal             | Distribution metadata                           |
+|  [06]   | Program name, summary or version as a literal             | `application(__name__)`                         |
 
 ## [05]-[FOLDERS]
 
 Folders are packages of one subject, each with an `__init__.py`.
 
-- Keep a data file beside the module reading it through `importlib.resources`, and a set of one kind in a folder named by its plural
+- Keep a data file beside the module reading it through `importlib.resources`, never in a mixed `data/`, `assets/` or `resources/` folder
+- Put a set of data files of one kind in a folder named by its plural
 - Test doubles callers use implement the package's `Protocol` and take the name of what they are (`memory.py`)
-
-| [INDEX] | [SMELL]                                                      | [REBUILD]                                            |
-| :-----: | :----------------------------------------------------------- | :--------------------------------------------------- |
-|  [01]   | `data/`, `assets/` or `resources/` folder of mixed files     | Files beside their reader, one kind under its plural |
-|  [02]   | `<concept>.py` beside `<concept>/`, which Python never loads | Module inside the folder                             |
 
 ## [06]-[MODULES]
 
-Modules hold one concept whole: a record with its methods, a tagged union with its cases and the functions matching them, or an enum with its facts. Functions that all take the same first argument are methods missing from its type.
+Modules hold one concept whole: a record with its methods, a tagged union with its cases and the functions matching them, or an enum with its facts.
 
 - Name the module for its concept, singular for one concept and plural for its kinds (`shapes.py` with a `Shape` union and its cases)
 - Group independent functions in a module, never in a class of static methods or a `SimpleNamespace`
@@ -159,8 +152,7 @@ Each name has one definition and one import path, the module that defines it. Re
 
 In a library, every module ends with `__all__`:
 - List each operation an outside caller can use, and each type of its signature that caller constructs, matches, implements or receives
-- Judge a name by what a program outside this repository needs. Names nothing here reads can belong in the list
-- Leave out a step of another operation. Names that differ by one input are one name with that parameter
+- Use [API design](../API.md) to judge which operations belong in the list
 - Write `__all__ = ()` in a module only its siblings read
 - Names left out are internal to the distribution. Siblings can import them, as `__all__` limits a star import alone
 

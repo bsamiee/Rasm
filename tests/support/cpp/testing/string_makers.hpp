@@ -1,3 +1,4 @@
+// IWYU pragma: always_keep
 #pragma once
 
 #include <catch2/catch_tostring.hpp>
