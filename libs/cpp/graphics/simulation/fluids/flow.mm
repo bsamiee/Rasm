@@ -158,10 +158,10 @@ auto Fluid::solved(Step& step, const State& before, const simulation_fluid_step&
     const auto read = simulation_fluid_pictures_read(&frame, slots.data(), slots.size());
     auto resources = bound_after(simulation_fluid_role_pictures, std::span{slots}.first(read));
     Fresh fresh{step.pool};
-    const auto measures = fresh.room<float>(simulation_measures, MTLResourceStorageModeShared);
+    const auto measures = fresh.room<float>(simulation_measure_count, MTLResourceStorageModeShared);
     resources[simulation_fluid_role_measures].resource = measures;
     return fresh.lease().and_then([&](const std::shared_ptr<const Lease>& own) {
-        std::ranges::fill(borrowed(static_cast<float*>(measures.contents), simulation_measures), 0.0F);
+        std::ranges::fill(borrowed(static_cast<float*>(measures.contents), simulation_measure_count), 0.0F);
         State next{.frames = before.frames, .measures = measures};
         return step.run(Plan::operation(frame, resources, wanted, &next.frames)).transform([&](const std::shared_ptr<const Lease>& lease) {
             next.leases = {own, lease};
@@ -201,7 +201,7 @@ auto Fluid::field(const State& state, simulation_quantity quantity, double time,
             return placed;
         });
     };
-    return valid({{.holds = quantity < simulation_quantities, .reason = "a quantity is one simulation_quantity lists"}}).and_then(read);
+    return valid({{.holds = quantity < +simulation_quantity_count, .reason = "a quantity is one simulation_quantity lists"}}).and_then(read);
 }
 
 auto Fluid::motion(const State& state) const -> std::expected<motion_field, Failure> {

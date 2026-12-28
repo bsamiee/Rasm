@@ -41,9 +41,10 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_wave_quantit
     simulation_wave_quantity_height MEANING("Height in meters"),
     simulation_wave_quantity_rate MEANING("How fast the height grows, in m/s"),
     simulation_wave_quantity_slope MEANING("Slope along each axis, in a texture whose first lane is the height"),
-    simulation_wave_quantity_openness MEANING("Share of each cell no body fills, in a scene with bodies"),
-    simulation_wave_quantities
+    simulation_wave_quantity_openness MEANING("Share of each cell no body fills, in a scene with bodies")
 } simulation_wave_quantity;
+
+enum { simulation_wave_quantity_count = simulation_wave_quantity_openness + 1 };
 
 typedef struct SUBJECT(motion) simulation_wave_scene {
     float speed PARAMETER(parameter_unit_meter_per_second, 0.0F, __FLT_MAX__, "How fast a wave travels. On a drum, the root of tension over mass for each square meter");
