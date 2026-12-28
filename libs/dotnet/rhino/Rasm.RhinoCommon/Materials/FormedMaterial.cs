@@ -43,12 +43,13 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
         Embedded = Pictures,
     };
 
-    private static Option<SurfaceTarget> Wearer(string text)
-        => from parts in Some(toSeq(text.Split(':'))).Filter(static parts => parts.Count is 3)
-           from owner in parseGuid(parts[0])
-           from kind in parseInt(parts[1])
-           from face in parseInt(parts[2])
-           select new SurfaceTarget(owner, new ComponentIndex((ComponentIndexType)kind, face));
+    private static Option<SurfaceTarget> Wearer(string text) => text.Split(':') switch {
+        [var id, var type, var index] => from owner in parseGuid(id)
+                                         from kind in parseInt(type)
+                                         from face in parseInt(index)
+                                         select new SurfaceTarget(owner, new ComponentIndex((ComponentIndexType)kind, face)),
+        _ => None,
+    };
 
     private bool _prepared;
 

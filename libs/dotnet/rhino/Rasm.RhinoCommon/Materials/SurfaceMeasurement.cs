@@ -1,7 +1,6 @@
 using System.Numerics;
 using Rasm.Geometry.Meshes;
 using Rasm.Materials;
-using Rasm.Materials.Meshes;
 using Rasm.RhinoCommon.Display.Analysis;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -97,7 +96,8 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
                   .Filter(static row => !row.Item2.IsEmpty).Strict();
 
     public static IO<Unit> Dropped(Seq<MeasuredObject> measured, Seq<MeasuredObject> kept)
-        => IO.lift(() => Calls.Disposed(measured.Filter(wall => !kept.Exists(held => ReferenceEquals(held.Mesh, wall.Mesh)))));
+        => IO.lift(() => Calls.Disposed(toSeq(measured.Map(static wall => wall.Mesh)
+            .Except<Mesh>(kept.Map(static wall => wall.Mesh), System.Collections.Generic.ReferenceEqualityComparer.Instance))));
 
     private Seq<MaterialProperty> Asked(Wall wall, Option<MeasuredObject> earlier)
         => Measures.Properties.Filter(property => earlier.ForAll(held => !held.Surface.Planes.Exists(plane => plane.Property == property)
@@ -116,8 +116,9 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
            let bodies = scene.Subject + scene.Around
            from ids in PlacedRecord.Ids(bodies.Map(static body => body.Object).Strict())
            from keys in IO.lift(() => bodies.Zip(ids, static (body, id) => (Body: body, body.Object.Path, Identity: id, Key: Key(body, id))).Strict()).OnMainThread
-           select new Scene(tolerances, meters, neighbors, ground, bodies, asked.Map(wanted => keys.Find(row => row.Path == wanted.Path).Map(row => {
-               double finest = Texel.Meters.ToDouble();
+           let paths = keys.ToLookup(static row => row.Path)
+           let finest = Texel.Meters.ToDouble()
+           select new Scene(tolerances, meters, neighbors, ground, bodies, asked.Map(wanted => toSeq(paths[wanted.Path]).Head.Map(row => {
                double texel = finest * double.Exp2(double.Max(0d, double.Ceiling(double.Log2(row.Body.Bounds.Diagonal.MaximumCoordinate * meters / (finest * Most)))));
                UInt128 alone = ContentKeys.Of("MeasuredObject", hash => hash.Integer(row.Key).Integer(Measures.Digest).Number(texel)
                    .Rows(wanted.Faces, static (rows, face) => rows.Integer((int)face.ComponentIndexType).Integer(face.Index)));
@@ -137,19 +138,24 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
         => (from asked in IO.lift(() => surfaces.Map(static surface => (surface.Placed.Path, surface.Faces)).Strict())
             from found in Found(doc, asked.Map(static row => row.Path[0]), asked)
             from walls in IO.lift(found.Walls.Map((wall, index) => wall.ToFin(Fault.Of(RhinoReason.Missing, asked[index].Path, index))).Traverse(identity).As())
-            let plans = walls.Map((wall, index) => (Wall: wall, Path: asked[index].Path,
-                Earlier: earlier.Find(held => held.Path == asked[index].Path && held.Faces == wall.Faces && held.Alone == wall.Alone))).Strict()
-            let open = plans.Map(plan => (plan.Wall, plan.Path, plan.Earlier, Properties: Asked(plan.Wall, plan.Earlier))).Strict()
-            let among = open.Filter(static plan => plan.Properties.Exists(SurfaceMeasures.ReadsNeighbors)).Strict()
-            let needed = found.Bodies.Filter(body => open.Exists(plan => !plan.Properties.IsEmpty && ReferenceEquals(plan.Wall.Body, body))
+            let prior = earlier.ToLookup(static held => (held.Path, held.Faces, held.Alone))
+            let open = walls.Map((wall, index) => {
+                Seq<Guid> path = asked[index].Path;
+                Option<MeasuredObject> held = toSeq(prior[(path, wall.Faces, wall.Alone)]).Head;
+                return (Wall: wall, Path: path, Earlier: held, Properties: Asked(wall, held));
+            }).Strict()
+            let changes = open.Filter(static plan => !plan.Properties.IsEmpty).Map(static plan => (plan.Wall, plan.Properties)).Strict()
+            let changed = changes.Map(static plan => plan.Wall.Body).ToFrozenSet<BoundedObject>(System.Collections.Generic.ReferenceEqualityComparer.Instance)
+            let among = changes.Filter(static plan => plan.Properties.Exists(SurfaceMeasures.ReadsNeighbors)).Strict()
+            let needed = found.Bodies.Filter(body => changed.Contains(body)
                 || (body.Counts && among.Exists(plan => found.Neighbors.Roles(found.Tolerances, plan.Wall.Body.Bounds, body.Bounds) is not NeighborRoles.None))).Strict()
             from meshes in PlacedMesh.Of(found.Tolerances, needed, open.Filter(static plan => !plan.Wall.Faces.IsEmpty)
                 .Map(static plan => plan.Wall.Body.Object.Object.Id).Distinct().Strict())
-            from fresh in needed.IsEmpty ? IO.pure(Seq<MeasuredObject>())
-                : Measured(found, meshes, open.Filter(static plan => !plan.Properties.IsEmpty).Map(static plan => (plan.Wall, plan.Properties)).Strict()).OffMainThread
+            from fresh in needed.IsEmpty ? IO.pure(Seq<MeasuredObject>()) : Measured(found, meshes, changes).OffMainThread
+            let renewed = fresh.ToLookup(static made => (made.Path, made.Faces))
             from complete in IO.lift(open.Map((plan, index) => (plan.Properties.IsEmpty
                     ? plan.Earlier
-                    : fresh.Find(made => made.Path == plan.Path && made.Faces == plan.Wall.Faces).Map(made => plan.Earlier.Map(held => made.After(held, Measures.Error)).IfNone(made)))
+                    : toSeq(renewed[(plan.Path, plan.Wall.Faces)]).Head.Map(made => plan.Earlier.Map(held => made.After(held, Measures.Error)).IfNone(made)))
                 .ToFin(Fault.Of(RhinoReason.Missing, plan.Path, index))).Traverse(identity).As())
             select complete).Bracket();
 
@@ -160,9 +166,12 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
             let numbers = kinds.Map(static (kind, index) => (kind, index)).ToFrozenDictionary(static row => row.kind, static row => row.index)
             let placed = (standing.Map(row => Placement(row, row.Placed.Mesh, row.Stretch, shapes[numbers[(row.Placed.Mesh, row.Stretch)]], found.Meters))
                 + found.Ground.Map(_ => new MeshPlacement(shapes[kinds.Count])).ToSeq()).Strict()
-            from laid in walls.MapM(asked => Laid(found, standing, asked.Wall, asked.Properties))
+            let bodies = standing.Map(static (row, index) => (Row: row, Index: index))
+                .ToLookup<(Standing Row, int Index), BoundedObject>(static row => row.Row.Placed.Body, System.Collections.Generic.ReferenceEqualityComparer.Instance)
+            from laid in walls.MapM(asked => Laid(found, toSeq(bodies[asked.Wall.Body]).Head, asked.Wall, asked.Properties))
             from scenes in Apart(found, laid).MapM(together => {
-                Seq<(MeshPlacement Place, Option<Unwrapped> Wall)> stood = placed.Map((row, index) => (Place: row, Wall: together.Find(wall => wall.Index == index), Index: index))
+                HashMap<int, Unwrapped> indexed = toHashMap(together.Map(static wall => (wall.Index, wall)));
+                Seq<(MeshPlacement Place, Option<Unwrapped> Wall)> stood = placed.Map((row, index) => (Place: row, Wall: indexed.Find(index), Index: index))
                     .Filter(row => row.Wall.IsSome || row.Index >= standing.Count || standing[row.Index].Placed.Body.Counts).Map(static row => (row.Place, row.Wall)).Strict();
                 return from scene in Scopes.Acquired(MeshScene.Of(stood.Map(row => row.Wall
                            .Map(wall => Placement(wall.Own, wall.Atlas.Mesh, Transform.Identity, wall.Shape, found.Meters)).IfNone(row.Place)).Strict()))
@@ -182,9 +191,8 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
             => beside.Wall.Body.Counts || found.Neighbors.Roles(found.Tolerances, wall.Wall.Body.Bounds, beside.Wall.Body.Bounds) is NeighborRoles.None;
     }
 
-    private IO<Unwrapped> Laid(Scene found, Seq<Standing> standing, Wall wall, Seq<MaterialProperty> properties)
-        => from own in IO.lift(standing.Map(static (row, index) => (Row: row, Index: index)).Find(row => ReferenceEquals(row.Row.Placed.Body, wall.Body))
-                .ToFin(Fault.Of(RhinoReason.Missing, wall.Body.Object.Path)))
+    private IO<Unwrapped> Laid(Scene found, Option<(Standing Row, int Index)> placement, Wall wall, Seq<MaterialProperty> properties)
+        => from own in IO.lift(placement.ToFin(Fault.Of(RhinoReason.Missing, wall.Body.Object.Path)))
            from faces in IO.lift(wall.Faces.IsEmpty ? Option<Seq<int>>.None : Chosen(own.Row.Placed, wall.Faces).Map(static rows => Some(rows)))
            from stretched in Scopes.Acquired(Calls.Copied(own.Row.Placed.Mesh))
            from sized in PlacedMesh.Moved(stretched, own.Row.Stretch)
