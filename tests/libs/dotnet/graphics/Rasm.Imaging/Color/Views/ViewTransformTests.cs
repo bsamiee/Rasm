@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Testing;
 using UnitsNet;
