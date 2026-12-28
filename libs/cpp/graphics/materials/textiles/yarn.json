@@ -113,7 +113,7 @@
                             "blend": "linear"
                         }
                     },
-                    { "name": "second_indigo", "color": [0.02, 0.042, 0.05], "strength": 1.85, "open": { "field": { "stage": "field_shape", "base": "patola_green" } } }
+                    { "name": "second_indigo", "color": [0.02, 0.042, 0.05], "strength": 0.85, "open": { "field": { "stage": "field_shape", "base": "patola_green" } } }
                 ],
                 "bundle": 8,
                 "bleed": 0.0006,
