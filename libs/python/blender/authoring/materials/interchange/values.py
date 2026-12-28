@@ -373,7 +373,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
             name = f"{title.lower().replace(' ', '_').replace('/', '_')}_{identity}"
             if name not in defined:
                 defined[name] = definition(name, title, record, {held: SOCKET_KINDS[shapes[held]] for held in linked}, body)
-            made = network.graph.addNode(name, network.graph.createValidChildName(label or name), record.shape)
+            made = network.placed(name, label, name, record.shape)
             for port in defined[name].getActiveInputs():
                 if (stated := value(linked[ports[port.getName()]], port.getType())) is not None:
                     network.connect(made, port, stated)

@@ -5,7 +5,21 @@ from types import MappingProxyType
 from typing import Final
 
 from expression import Error, Ok, option, Some
-from MaterialX.PyMaterialXCore import Document, FILENAME_TYPE_STRING, GraphElement, Input, InterfaceElement, Node, NodeDef, NodeGraph, Output, PortElement, STRING_TYPE_STRING
+from MaterialX.PyMaterialXCore import (
+    Document,
+    FILENAME_TYPE_STRING,
+    GraphElement,
+    Input,
+    InterfaceElement,
+    MATERIAL_TYPE_STRING,
+    Node,
+    NodeDef,
+    NodeGraph,
+    Output,
+    PortElement,
+    STRING_TYPE_STRING,
+    ValueElement,
+)
 import msgspec
 import numpy
 
@@ -45,11 +59,17 @@ class Network(msgspec.Struct, frozen=True):
     def node(self, category: str, kind: str, /, name: str = "", **inputs: Operand | None) -> Node:
         """Adds a node of a standard category returning `kind`, its overload chosen by what it reads. An input given `None` keeps its default."""
         stated = {port: value for port, value in inputs.items() if value is not None}
-        definition = self.definition(category, kind, stated)
-        node = self.graph.addNode(category, self.graph.createValidChildName(name or category), kind)
+        definition, node = self.definition(category, kind, stated), self.placed(category, name, category, kind)
         for port in definition.getActiveInputs():
             if (value := stated.get(port.getName())) is not None:
                 self.connect(node, port, value)
+        return node
+
+    def placed(self, category: str, name: str, usual: str, kind: str, /) -> Node:
+        """Adds a bare node. A name MaterialX cannot spell stays as the one programs show, over a usual one."""
+        node = self.graph.addNode(category, self.graph.createValidChildName(name if name and name.isascii() else usual), kind)
+        if not name.isascii() or (kind == MATERIAL_TYPE_STRING and name != node.getName()):
+            node.setAttribute(ValueElement.UI_NAME_ATTRIBUTE, name)
         return node
 
     def definition(self, category: str, kind: str, inputs: Mapping[str, Operand] = MappingProxyType({}), /) -> NodeDef:

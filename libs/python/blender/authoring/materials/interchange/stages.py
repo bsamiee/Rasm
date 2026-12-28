@@ -10,7 +10,7 @@ from typing import Final, Literal, override, Protocol
 import bpy
 from expression import Error
 from expression.collections import seq
-from MaterialX.PyMaterialXCore import createDocument, Document, Input, Node, NodeDef, NodeGraph, PortElement, SURFACE_SHADER_TYPE_STRING
+from MaterialX.PyMaterialXCore import createDocument, Document, Input, Node, NodeDef, NodeGraph, PortElement, SURFACE_SHADER_TYPE_STRING, ValueElement
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -167,6 +167,8 @@ def author_document(prim: object, document: Document, /) -> None:
                     wired(built.CreateOutput(output.getName(), _TYPES[output.getType()]), inside(output.getNodeName()), output)
             else:
                 shade.Shader(built).CreateIdAttr(definition.getName())
+            if title := node.getAttribute(ValueElement.UI_NAME_ATTRIBUTE):
+                built.GetPrim().SetDisplayName(title)
             if record := {key: held.getAttribute(key) for held in (definition, node) for key in held.getAttributeNames() if key.startswith("blender_")}:
                 built.GetPrim().SetCustomDataByKey(_RECORD, record)
             return built

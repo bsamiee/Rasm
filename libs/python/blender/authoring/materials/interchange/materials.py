@@ -11,7 +11,7 @@ from typing import Final, Literal
 import bpy
 from expression import Error, Ok
 from expression.collections import seq
-from MaterialX.PyMaterialXCore import createDocument, Document, Node
+from MaterialX.PyMaterialXCore import createDocument, Document, MATERIAL_TYPE_STRING, Node, SURFACE_MATERIAL_NODE_STRING, ValueElement
 from MaterialX.PyMaterialXFormat import writeToXmlString
 import msgspec
 from msgspec import Struct
@@ -49,6 +49,7 @@ from rasm.records.transactions import commit
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materials.profiles import Delivery
 from rasm.textures.materialx.documents import data_library, read_document
+from rasm.textures.materialx.networks import Network
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -176,7 +177,7 @@ def material_document(name: str, live: LiveTree, frame: Frame, /, *, method: str
     document = createDocument()
     document.setDataLibrary(data_library())
     document.setColorSpace("lin_rec709")
-    worn = document.addMaterialNode(document.createValidChildName(name))
+    worn = Network(document).placed(SURFACE_MATERIAL_NODE_STRING, name, "material", MATERIAL_TYPE_STRING)
     value, kept = value_writer(document, live, frame)
     shader, terminals = shader_writer(document, live, frame, value, kept), live.terminals
     if "Displacement" in terminals:
@@ -273,17 +274,20 @@ def import_materialx(
     """
     worn, meters = _worn(context, receiver), length_scale(context.scene)
 
+    def titled(node: Node, /) -> str:
+        return node.getAttribute(ValueElement.UI_NAME_ATTRIBUTE) or node.getName()
+
     def selected(document: Document, /) -> Outcome[Node]:
-        materials = tuple(node for node in document.getMaterialNodes() if node.getCategory() == "surfacematerial") or tuple(document.getMaterialNodes())
-        match tuple(node for node in materials if material_path is None or material_path.lstrip("/") in {node.getNamePath(), f"MaterialX/Materials/{node.getName()}"}):
+        materials = tuple(node for node in document.getMaterialNodes() if node.getCategory() == SURFACE_MATERIAL_NODE_STRING) or tuple(document.getMaterialNodes())
+        match tuple(node for node in materials if material_path is None or material_path.lstrip("/") in {titled(node), node.getNamePath(), f"MaterialX/Materials/{node.getName()}"}):
             case (node,):
                 return Ok(node)
             case found:
-                return Error(Fault.of(Reason.OUTSIDE, path, tuple(node.getNamePath() for node in found or materials), member=material_path or "one MaterialX material"))
+                return Error(Fault.of(Reason.OUTSIDE, path, tuple(map(titled, found or materials)), member=material_path or "one MaterialX material"))
 
     def planned(node: Node, /) -> Outcome[tuple[str, MaterialPlan]]:
         scene = Scene(meters_per_unit=meters, white_luminance=white_luminance, receiver=worn, load=lambda file, settings: FileImage(path=file, settings=settings))
-        return material_plan(node.getDocument(), node, scene).map(lambda plan: (node.getName(), plan))
+        return material_plan(node.getDocument(), node, scene).map(lambda plan: (titled(node), plan))
 
     def installed(named: tuple[str, MaterialPlan], /) -> Outcome[ImportedMaterial]:
         name, plan = named
