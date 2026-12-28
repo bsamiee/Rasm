@@ -264,7 +264,7 @@ extern "C" rhino_status rhino_loft_create(const rhino_loft* loft, const rhino_lo
             return values::build_from([&](std::span<const rhino_loft_section> rows, const CArgsRhinoLoftEx& arguments) { return make_loft(rows, arguments, named); },
                 values::elements_of(sections, count),
                 arguments_of(stated))
-                .and_then([&receiver](std::vector<std::unique_ptr<ON_Geometry>> made) { return values::deliver(receiver, nullptr, std::span{made}); });
+                .and_then([&receiver](std::vector<std::unique_ptr<ON_Geometry>> made) { return values::deliver(receiver, std::span{made}); });
         },
         borrowed(loft),
         values::receiver_of(breps),
@@ -338,7 +338,7 @@ extern "C" rhino_status rhino_multi_blend_create(const void* _Nonnull const* _Nu
         [boundaries, count](const rhino_multi_blend& options, const rhino_rows& receiver) {
             return pieces_of<ON_Curve>(boundaries, count)
                 .and_then([&options](const ON_SimpleArray<const ON_Curve*>& loop) { return modeling::blend(loop, options); })
-                .and_then([&receiver](std::vector<std::unique_ptr<ON_NurbsSurface>> made) { return values::deliver(receiver, nullptr, std::span{made}); });
+                .and_then([&receiver](std::vector<std::unique_ptr<ON_NurbsSurface>> made) { return values::deliver(receiver, std::span{made}); });
         },
         borrowed(blend),
         values::receiver_of(surfaces));
@@ -482,7 +482,7 @@ auto intersection(const ON_Surface& first, const ON_Surface& second, const rhino
                 rows.reserve(crossings.UnsignedCount());
                 std::ranges::for_each(crossings, [&](ON_SSX_EVENT& event) { rows.push_back(crossing_of(event, harvested)); });
                 values::deliver(receiver, rows);
-                return values::deliver(curves, nullptr, std::span{harvested});
+                return values::deliver(curves, std::span{harvested});
             });
         });
 }

@@ -241,20 +241,26 @@ inline auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::
     return data::outcomes::traverse(geometry, [](const ON_Geometry* element) static { return as<ON_Light>(element); });
 }
 
-template <std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
-auto deliver(const rhino_rows& receiver, const void* _Nullable rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
+template <typename Row, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
+auto hand_over(const rhino_rows& receiver, std::span<const Row> rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
     std::vector<ON_Geometry*> slots;
     slots.reserve(made.size());
     std::ranges::for_each(made, [&slots](std::unique_ptr<Geometry>& held) { slots.push_back(held.release()); });
-    const auto sent = send(receiver, rows, slots.size(), slots.data());
+    const auto sent = send(receiver, rows, std::span{slots});
     std::ranges::for_each(slots, std::default_delete<ON_Geometry>{});
     return sent;
 }
 
-template <std::ranges::contiguous_range Rows, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
-auto deliver(const rhino_rows& receiver, Rows&& rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
-    const std::span held{rows};
-    return require(held.size() == made.size(), Rhino_error::mismatched).and_then([&] { return deliver(receiver, static_cast<const void*>(held.data()), made); });
+template <std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
+auto deliver(const rhino_rows& receiver, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
+    return hand_over(receiver, std::span<const std::byte>{}, made);
+}
+
+template <typename Rows, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
+    requires std::ranges::contiguous_range<const Rows>
+auto deliver(const rhino_rows& receiver, const Rows& rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
+    const std::span<const std::ranges::range_value_t<const Rows>> held{rows};
+    return require(held.size() == made.size(), Rhino_error::mismatched).and_then([&] { return hand_over(receiver, held, made); });
 }
 
 // --- [ARCHIVES]

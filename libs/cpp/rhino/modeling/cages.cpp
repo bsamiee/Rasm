@@ -302,7 +302,7 @@ auto deliver_pair(
     std::ranges::transform(domains, stated.begin(), [](const ON_Interval& domain) static { return std::bit_cast<rhino_interval>(domain); });
     definition.shape.pair = {.origin = copies.front().get(), .target = copies.back().get(), .domains = stated.data(), .domain_count = stated.size()};
     values::deliver(receiver, std::views::single(definition));
-    return values::deliver(guides, nullptr, std::span{copies});
+    return values::deliver(guides, std::span{copies});
 }
 
 auto deliver_cage(rhino_control_definition definition, const Lattice& lattice, const rhino_rows& receiver, const rhino_rows& guides) -> std::expected<void, values::Rhino_error> {
@@ -311,7 +311,7 @@ auto deliver_cage(rhino_control_definition definition, const Lattice& lattice, c
         .cage = lattice.cage, .homogeneous_points = lattice.points.data(), .coordinate_count = lattice.points.size(), .knots = lattice.knots.data(), .knot_count = lattice.knots.size()
     };
     values::deliver(receiver, std::views::single(definition));
-    return values::deliver(guides, nullptr, std::span<std::unique_ptr<ON_Geometry>>{});
+    return values::deliver(guides, std::span<std::unique_ptr<ON_Geometry>>{});
 }
 
 auto read_control(const ON_MorphControl& control, const rhino_rows& receiver, const rhino_rows& guides) -> std::expected<void, values::Rhino_error> {
