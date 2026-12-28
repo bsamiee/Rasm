@@ -194,7 +194,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     };
     const auto celled = [&] {
         const float side = metal::max(extent.x, extent.y);
-        const float drift = wafer.film_drift > 0.0F && side > 0.0F ? rough<2U>(at, side, brownian, branch(branch(wafer.seed, cell), 4U)).value : 0.0F;
+        const float drift = wafer.film_drift > 0.0F && side > 0.0F ? rough<2U>(at, patch_wavelength * side, brownian, branch(branch(wafer.seed, cell), 4U)).value : 0.0F;
         const float coating = wafer.film * metal::max(1.0F + wafer.film_spread * normal_quantile(draw.y) + wafer.film_drift * drift, 0.0F);
         const Surface_state sound = bare.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::element>(
             metallic_beneath(dielectric_surface(), wafer.reflected(coating, wafer.etched(at, cell), ambient) * passed, wafer.roughness, 0.0F), uint(material_photovoltaic_constituent_cell), cell);

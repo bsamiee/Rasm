@@ -201,7 +201,7 @@ inline auto material_tearing::operator()(const Surface_state held) const -> Surf
     constexpr float self_affine = 0.6F;
     constexpr float steepness = 0.25F;
     constexpr float unevenness = 0.6F;
-    constexpr float bevel_reach = 4.0F;
+    constexpr float bevel_reach = 2.8F;
     constexpr float thinnest = 0x1p-6F;
     constexpr float loose = 0.2F;
     const Surface_location at = held.stock;

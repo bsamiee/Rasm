@@ -144,7 +144,7 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_fingerprints {
 [[gnu::always_inline]] inline auto material_fingerprints::operator()(const Surface_state held) const -> Surface_state {
     const float2 half_size = 0.5F * float2(extent);
     const float pixel = held.site.footprint();
-    const float4 skin = lanes_of<4, float>([&](const int lane) { return rough(held.site, extent.x, brownian, branch(branch(seed, 1U), uint(lane))).value; });
+    const float4 skin = lanes_of<4, float>([&](const int lane) { return rough(held.site, patch_wavelength * extent.x, brownian, branch(branch(seed, 1U), uint(lane))).value; });
     const float shown = frequency_clamp(2.0F * pixel / ridge) * (1.0F - slide * normal_survival(skin.z));
     const auto touched = [&](const float over, const Boolean_element<2> place) {
         const auto finger = rotation(-direction - disorder * (2.0F * place.draw.x - 1.0F)) * place.local;

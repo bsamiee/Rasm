@@ -120,7 +120,7 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
         constexpr float deviation = 0.5F;
         const auto axes = metal::transpose(metal::float3x3(crystal.frame[0] * stretch.x, crystal.frame[1], crystal.frame[2]));
         const Surface_location within{crystal.local * stretch, axes * at.dx, axes * at.dy};
-        return rough_volume<tone_octaves>(within, grain.pitch, grain.hurst, crystal.key).without_unresolved_variance().pulled_back(axes) * deviation;
+        return rough_volume<tone_octaves>(within, patch_wavelength * grain.pitch, grain.hurst, crystal.key).without_unresolved_variance().pulled_back(axes) * deviation;
     };
     const Dual<3> mottle = grain.pitch > 0.0F && distinct ? mottled() : Dual<3>();
     const float band = metal::max(metal::max(pixel * metal::length(mottle.slope), grain.width), FLT_MIN);
