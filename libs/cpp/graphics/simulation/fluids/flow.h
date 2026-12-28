@@ -75,7 +75,7 @@ typedef struct simulation_fluid_frame {
     simulation_air air;
     float time MEANING("Time fields are read at");
     float interval;
-    float rebased MEANING("Kelvin the stored heat gains, where the air it was counted from changed");
+    float rebased MEANING("Kelvin the stored heat gains, where the air changed since the step before of the same frame");
     uint32_t sources MEANING("Sources bound beside the record");
     uint32_t even MEANING("1 where pressure moves hot and cold matter alike, as the transform solves it. The weight that lifts and sinks stays true");
     uint32_t sealed MEANING("1 where no side of the box lets matter out");
@@ -103,8 +103,8 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_quantity : u
     simulation_quantity_fuel MEANING("Mass share of the gas that can still burn"),
     simulation_quantity_smoke MEANING("Mass of smoke, dust or dye per volume, in kg/m3"),
     simulation_quantity_products MEANING("Mass share of the gas that has burned"),
-    simulation_quantity_burning MEANING("Fuel burned per volume and second, in kg/(m3 s)"),
-    simulation_quantity_heat MEANING("Heat that burning gives, in W/m3"),
+    simulation_quantity_burning MEANING("Fuel burned per volume and second, in kg/(m3 s), in a flow whose fuel burns or that tracks it"),
+    simulation_quantity_heat MEANING("Heat that burning gives, in W/m3, in a flow whose fuel burns or that tracks it"),
     simulation_quantity_color MEANING("Color of the smoke, in a flow that has dyed or tracked it"),
     simulation_quantity_age MEANING("Mean time since the smoke was given, in s, in a flow that has tracked it"),
     simulation_quantity_openness MEANING("Share of each cell no wall fills, in a flow that has held bodies"),
@@ -134,9 +134,8 @@ typedef struct SUBJECT(motion) simulation_fluid_scene {
     simulation_fluid_parameters fluid;
     simulation_fuel fuel MEANING("What burns where the matter holds fuel. At a rate of 0 the flow only carries it, and its weight still lifts or sinks what it fills");
     simulation_air air MEANING("What fills the box at rest, and stands outside its open sides");
-    uint32_t tracked MEANING("Quantities kept though no source needs them, a bit for each. Color and age begin with the smoke as it then stands, white and new. Vorticity, divergence and motion are "
-                             "worked out at the "
-                             "end of a frame. Color and age are carried on once they have begun");
+    uint32_t tracked MEANING("Quantities kept though nothing in the scene asks for them, a bit for each. Color and age begin with the smoke as it then stands, white and new. What a flow has once "
+                             "kept it carries on");
     uint32_t passing MEANING("1 where a texture named here is written again after the frame it served. Its frames are then solved once, and a time that needs them again is refused");
     simulation_fluid_source_rows sources MEANING("What feeds the flow, simulation_most_sources at most");
     simulation_body_rows bodies MEANING("What stands in the flow, simulation_most_bodies at most");
@@ -146,18 +145,21 @@ typedef struct SUBJECT(motion) simulation_fluid_scene {
 } simulation_fluid_scene;
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_fluid_role : uint32_t {
-    simulation_fluid_role_velocity MEANING("Velocity in m/s, each lane on the lower face of a cell along its axis, kept from one frame to the next"),
-    simulation_fluid_role_pressure MEANING("Pressure in its own scale, from which the next frame starts, kept"),
-    simulation_fluid_role_matter MEANING("Kelvin above the air, share of fuel, smoke in kg/m3 and share of burned gas, kept"),
-    simulation_fluid_role_color MEANING("Color of the smoke times the smoke, which stands in the fourth lane, kept where a source dyes or the scene tracks it"),
-    simulation_fluid_role_age MEANING("Age of the smoke in seconds times the smoke, which stands in the second lane, kept where the scene tracks it"),
-    simulation_fluid_role_faces MEANING("Open share of the lower faces of a cell, then of the cell, kept where bodies stand"),
-    simulation_fluid_role_walls MEANING("Velocity of what stands on those faces, then how strongly a screen resists"),
-    simulation_fluid_role_burning MEANING("Share each cell grew by, and the fuel that burned in kg/(m3 s)"),
-    simulation_fluid_role_motion MEANING("Velocity at the middle of each cell, then the volume that leaves it in a second"),
-    simulation_fluid_role_picture MEANING("The same velocity as a picture of a flow one cell deep, its first row at the top of the box"),
-    simulation_fluid_role_vorticity MEANING("Twice the rate at which the flow turns about each axis, then its length"),
-    simulation_fluid_role_measures MEANING("A float for each simulation_measure: most cells crossed in a second, infinite where the flow grew without bound, and how far from alike the matter weighs"),
+    simulation_fluid_role_velocity MEANING("Velocity in m/s, each lane on the lower face of a cell along its axis. Every role down to the measures is kept from one frame to the next"),
+    simulation_fluid_role_pressure MEANING("Pressure in its own scale, from which the next frame starts"),
+    simulation_fluid_role_matter MEANING("Kelvin above the air, share of fuel, smoke in kg/m3 and share of burned gas"),
+    simulation_fluid_role_air MEANING("Temperature in K that the heat of the matter is counted from, in one cell"),
+    simulation_fluid_role_color MEANING("Color of the smoke times the smoke, which stands in the fourth lane, where a source dyes or the scene tracks it"),
+    simulation_fluid_role_age MEANING("Age of the smoke in seconds times the smoke, which stands in the second lane, where the scene tracks it"),
+    simulation_fluid_role_faces MEANING("Open share of the lower faces of a cell, then of the cell, where bodies stand"),
+    simulation_fluid_role_walls MEANING("Velocity of what stands on those faces, then how strongly a screen resists, where bodies stand"),
+    simulation_fluid_role_burning MEANING("Share each cell grew by, and the fuel that burned in kg/(m3 s), where a fuel burns or the scene tracks it or its heat"),
+    simulation_fluid_role_motion MEANING("Velocity at the middle of each cell, then the volume that leaves it in a second, where the scene tracks either"),
+    simulation_fluid_role_picture MEANING("The same velocity as a picture, its first row at the top of the box, where that flow is one cell deep"),
+    simulation_fluid_role_vorticity MEANING("Twice the rate at which the flow turns about each axis, then its length, where the scene tracks it"),
+    simulation_fluid_role_measures
+    MEANING("A float for each simulation_measure, for a host that asks: most cells crossed in a second, infinite where the flow grew without bound, and how far from alike "
+            "the matter weighs"),
     simulation_fluid_role_pictures MEANING("The first of the pictures and volumes that fields read, one role each")
 } simulation_fluid_role;
 
@@ -174,14 +176,11 @@ typedef struct simulation_fluid_step {
     uint32_t cycles PARAMETER(parameter_unit_one, 1, simulation_most_cycles, "Multigrid cycles that solve the pressure of one step") USUAL(1, 4);
     uint32_t even
         MEANING("1 solves the pressure exactly by a transform, which moves hot and cold matter alike and takes no walls. It suits ink, dye and thin smoke. 0 takes multigrid, for every scene");
-    float air PARAMETER(
-        parameter_unit_kelvin, 0.0F, 6000.0F, "Temperature the heat of the state before is counted from, as the offset simulation_fluid_field_place gave it then. 0 while the air stays as it is");
-    uint32_t reserved;
     double time PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time at which the frame starts");
     double interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time it covers. 0 starts the flow, at rest and empty");
 } simulation_fluid_step;
 
-static_assert(sizeof(simulation_fluid_step) == 112U && __builtin_offsetof(simulation_fluid_step, cells) == 56U && __builtin_offsetof(simulation_fluid_step, time) == 96U);
+static_assert(sizeof(simulation_fluid_step) == 104U && __builtin_offsetof(simulation_fluid_step, cells) == 56U && __builtin_offsetof(simulation_fluid_step, time) == 88U);
 
 #pragma clang assume_nonnull end
 

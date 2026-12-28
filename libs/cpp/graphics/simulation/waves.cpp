@@ -49,15 +49,13 @@ auto planned(const simulation_wave_step& frame, const scheduling_request& reques
     const auto crossed = cells_crossed(frame);
     return divisible(frame, crossed).transform([&] {
         Plan plan{request, simulation_wave_role_surface};
-        const auto volume = [&](scheduling_format format) {
-            return scheduling_resource{.kind = scheduling_resource_kind_volume, .format = format, .extent = {frame.cells[0], frame.cells[1], frame.cells[2]}};
-        };
-        const auto supplied = [&](simulation_wave_role role) { return plan.supplied(role, volume(scheduling_format_any)); };
+        const auto cells = std::to_array(frame.cells);
+        const auto supplied = [&](simulation_wave_role role) { return plan.supplied(role, grid_of(scheduling_format_any, cells)); };
         const auto raised = supplied(simulation_wave_role_raised);
         const auto openness = supplied(simulation_wave_role_openness);
         const auto speeds = supplied(simulation_wave_role_speeds);
         const auto forcing = supplied(simulation_wave_role_forcing);
-        const auto motion = volume(scheduling_format_rg32_float);
+        const auto motion = grid_of(scheduling_format_rg32_float, cells);
         auto kept = motion;
         kept.role = simulation_wave_role_state;
         const auto state = plan.kept(simulation_wave_role_state, kept);
@@ -75,14 +73,11 @@ auto planned(const simulation_wave_step& frame, const scheduling_request& reques
         const Record record{divided};
         const std::array drafts{plan.scratch(motion), plan.scratch(motion)};
         const auto after = [&](std::uint32_t step) { return step == 0U ? start : step == steps ? state.next : drafts[step % drafts.size()]; };
-        std::ranges::for_each(std::views::indices(steps), [&](std::uint32_t step) {
-            plan.update({.function = "simulation_wave_advance", .grid = {frame.cells[0], frame.cells[1], frame.cells[2]}, .cut = scheduling_axis_flags_all},
-                after(step + 1U),
-                {.resources = {after(step), openness, speeds, forcing}, .records = {record}},
-                scheduling_access_written);
-        });
-        plan.output(
-            {.function = "simulation_wave_slopes"}, as_role(simulation_wave_role_surface, volume(scheduling_format_rgba16_float)), {.resources = {state.next, openness, speeds}, .records = {record}});
+        std::ranges::for_each(std::views::indices(steps),
+            [&](std::uint32_t step) { run(plan, "simulation_wave_advance", cells, {after(step + 1U)}, {.resources = {after(step), openness, speeds, forcing}, .records = {record}}); });
+        plan.output({.function = "simulation_wave_slopes"},
+            as_role(simulation_wave_role_surface, grid_of(scheduling_format_rgba16_float, cells)),
+            {.resources = {state.next, openness, speeds}, .records = {record}});
         return plan;
     });
 }

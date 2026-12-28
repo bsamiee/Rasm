@@ -17,6 +17,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/simulation/domain.h"
+#include "graphics/simulation/domain.hpp"
 
 namespace graphics::simulation {
 
@@ -45,20 +46,22 @@ struct Line {
 
 auto count_of(const std::array<std::uint32_t, 3>& cells) -> std::uint32_t { return std::ranges::fold_left(cells, 1U, std::multiplies{}); }
 
-auto halved(std::array<std::uint32_t, 3> cells) -> std::array<std::uint32_t, 3> {
-    std::ranges::transform(cells, cells.begin(), [](std::uint32_t count) static { return count % 4U == 0U ? count / 2U : count; });
-    return cells;
+auto coarser(const std::array<std::uint32_t, 3>& cells) -> std::array<std::uint32_t, 3> {
+    const auto divided = [&](std::uint32_t ratio) {
+        auto fewer = cells;
+        std::ranges::transform(fewer, fewer.begin(), [ratio](std::uint32_t count) { return count % (2U * ratio) == 0U ? count / ratio : count; });
+        return fewer;
+    };
+    const auto halved = divided(2U);
+    return halved != cells ? halved : divided(3U);
 }
 
 auto pooled(Plan& plan, const Level& fine) -> Level {
     constexpr Kernel pool{.deep = "simulation_pressure_faces", .flat = "simulation_pressure_faces_flat"};
-    const auto cells = halved(fine.cells);
+    const auto cells = coarser(fine.cells);
     const auto made = [&](scheduling_format format, Resource above) { return above != Resource::none ? plan.scratch(grid_of(format, cells, fine.kind)) : Resource::none; };
     const Level coarse{.cells = cells, .kind = fine.kind, .faces = made(scheduling_format_rgba16_float, fine.faces), .drains = made(scheduling_format_r32_float, fine.drains)};
-    plan.update({.function = pool.over(fine), .grid = {cells[0], cells[1], cells[2]}, .cut = scheduling_axis_flags_all},
-        std::array{coarse.faces, coarse.drains},
-        {.resources = {fine.faces, fine.drains}},
-        scheduling_access_written);
+    run(plan, pool.over(fine), cells, {coarse.faces, coarse.drains}, {.resources = {fine.faces, fine.drains}});
     return coarse;
 }
 
@@ -72,10 +75,6 @@ auto lines_of(const simulation_domain& domain, const std::array<std::uint32_t, 3
 
 }
 
-auto grid_of(scheduling_format format, const std::array<std::uint32_t, 3>& cells, scheduling_resource_kind kind) -> scheduling_resource {
-    return {.kind = kind, .format = format, .extent = {cells[0], cells[1], cells[2]}};
-}
-
 // --- [MULTIGRID]
 
 Multigrid::Multigrid(Plan& plan, const simulation_domain& domain, const Level& finest)
@@ -87,8 +86,36 @@ Multigrid::Multigrid(Plan& plan, const simulation_domain& domain, const Level& f
               levels.push_back(pooled(plan, held.back()));
               return levels;
           };
-          return coarse || halved(cells) == cells ? std::nullopt : std::optional{next()};
+          return coarse || coarser(cells) == cells ? std::nullopt : std::optional{next()};
       })} {}
+
+auto Multigrid::solve(Plan& plan, const Equation& equation, std::uint32_t cycles) const -> void {
+    std::ranges::for_each(std::views::indices(cycles), [&](std::uint32_t) { cycle(plan, equation, true); });
+}
+
+auto Multigrid::steer(Plan& plan, const Equation& equation, std::uint32_t cycles) const -> void {
+    const auto& [cells, kind, faces, drains] = levels_.front();
+    const auto made = [&] { return plan.scratch(grid_of(scheduling_format_r32_float, cells, kind)); };
+    const auto way = made();
+    const auto curved = made();
+    std::vector<Resource> sums(cycles);
+    std::ranges::generate(sums, [&] { return plan.scratch(scheduling::buffer(pressure_sums * sizeof(float), true)); });
+    const auto advance = [&](std::uint32_t turn) {
+        run(plan, "simulation_pressure_measure", cells, {curved, sums[turn]}, {.resources = {way, equation.source, faces, drains}, .records = {Record{domain_}}});
+        run(plan, "simulation_pressure_advance", cells, {equation.pressure, equation.source}, {.resources = {way, curved, sums[turn]}}, 1.0, scheduling_access_updated);
+    };
+    const auto turned = [&](std::uint32_t turn) {
+        const auto change = made();
+        const auto aligned = plan.scratch(scheduling::buffer(sizeof(float), true));
+        cycle(plan, {.pressure = change, .source = equation.source}, false);
+        run(plan, "simulation_pressure_align", cells, {aligned}, {.resources = {change, curved}}, 1.0, scheduling_access_updated);
+        run(plan, "simulation_pressure_search", cells, {way}, {.resources = {change, aligned, sums[turn - 1U]}}, 1.0, scheduling_access_updated);
+        advance(turn);
+    };
+    cycle(plan, {.pressure = way, .source = equation.source}, false);
+    advance(0U);
+    std::ranges::for_each(std::views::iota(1U, cycles), turned);
+}
 
 auto Multigrid::cycle(Plan& plan, const Equation& equation, bool guessed, std::size_t level) const -> void {
     level + 1U == levels_.size() ? settle(plan, equation) : descend(plan, equation, guessed, level);
@@ -99,11 +126,11 @@ auto Multigrid::settle(Plan& plan, const Equation& equation) const -> void {
     const auto& bottom = levels_.back();
     const auto longest = std::ranges::max(bottom.cells);
     const auto slowest = std::sin(std::numbers::pi / static_cast<double>(longest + 1U));
-    const pressure_bottom_solve solve{.domain = domain_, .sweeps = 2U * longest, .relaxation = static_cast<float>(2.0 / (1.0 + slowest))};
-    const auto visits = static_cast<float>(solve.sweeps * count_of(bottom.cells));
+    const pressure_bottom_solve settled{.domain = domain_, .sweeps = 2U * longest, .relaxation = static_cast<float>(2.0 / (1.0 + slowest))};
+    const auto visits = static_cast<float>(settled.sweeps * count_of(bottom.cells));
     plan.update({.function = settling.over(bottom), .grid = {pressure_bottom_lanes, 1U, 1U}, .group = {pressure_bottom_lanes, 1U, 1U}, .weight = visits / static_cast<float>(pressure_bottom_lanes)},
         equation.pressure,
-        {.resources = {equation.source, bottom.faces, bottom.drains}, .records = {Record{solve}}},
+        {.resources = {equation.source, bottom.faces, bottom.drains}, .records = {Record{settled}}},
         scheduling_access_written);
 }
 
@@ -115,18 +142,19 @@ auto Multigrid::descend(Plan& plan, const Equation& equation, bool guessed, std:
     const auto made = [&] { return plan.scratch(grid_of(scheduling_format_r32_float, coarse.cells, coarse.kind)); };
     const Equation correction{.pressure = made(), .source = made()};
     const auto sweep = [&](std::uint32_t parity, bool blank, Resource corrected) {
-        plan.update({.function = relax.over(fine), .grid = {(fine.cells[0] + 1U) / 2U, fine.cells[1], fine.cells[2]}, .cut = scheduling_axis_flags_all},
-            equation.pressure,
+        run(plan,
+            relax.over(fine),
+            std::array{(fine.cells[0] + 1U) / 2U, fine.cells[1], fine.cells[2]},
+            {equation.pressure},
             {.resources = {equation.source, fine.faces, corrected, fine.drains},
                 .records = {Record{pressure_sweep{.domain = domain_, .parity = parity}}},
-                .constants = {constant(pressure_constant_blank, blank ? 1U : 0U), constant(pressure_constant_corrected, corrected != Resource::none ? 1U : 0U)}});
+                .constants = {constant(pressure_constant_blank, blank ? 1U : 0U), constant(pressure_constant_corrected, corrected != Resource::none ? 1U : 0U)}},
+            1.0,
+            scheduling_access_updated);
     };
     sweep(0U, !guessed, Resource::none);
     sweep(1U, false, Resource::none);
-    plan.update({.function = restriction.over(fine), .grid = {coarse.cells[0], coarse.cells[1], coarse.cells[2]}, .cut = scheduling_axis_flags_all},
-        correction.source,
-        {.resources = {equation.pressure, equation.source, fine.faces, fine.drains}, .records = {Record{domain_}}},
-        scheduling_access_written);
+    run(plan, restriction.over(fine), coarse.cells, {correction.source}, {.resources = {equation.pressure, equation.source, fine.faces, fine.drains}, .records = {Record{domain_}}});
     cycle(plan, correction, false, level + 1U);
     sweep(0U, false, correction.pressure);
     sweep(1U, false, Resource::none);

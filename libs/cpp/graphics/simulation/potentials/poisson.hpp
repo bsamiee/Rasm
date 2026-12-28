@@ -71,10 +71,11 @@ class Multigrid {
 public:
     Multigrid(scheduling::Plan& plan, const simulation_domain& domain, const Level& finest);
 
-    auto cycle(scheduling::Plan& plan, const Equation& equation, bool guessed) const -> void { cycle(plan, equation, guessed, 0U); }
+    auto solve(scheduling::Plan& plan, const Equation& equation, std::uint32_t cycles) const -> void;
+    auto steer(scheduling::Plan& plan, const Equation& equation, std::uint32_t cycles) const -> void;
 
 private:
-    auto cycle(scheduling::Plan& plan, const Equation& equation, bool guessed, std::size_t level) const -> void;
+    auto cycle(scheduling::Plan& plan, const Equation& equation, bool guessed, std::size_t level = 0U) const -> void;
     auto descend(scheduling::Plan& plan, const Equation& equation, bool guessed, std::size_t level) const -> void;
     auto settle(scheduling::Plan& plan, const Equation& equation) const -> void;
 
@@ -83,8 +84,6 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto grid_of(scheduling_format format, const std::array<std::uint32_t, 3>& cells, scheduling_resource_kind kind = scheduling_resource_kind_volume) -> scheduling_resource;
 
 auto longest_line(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells) -> std::uint32_t;
 
