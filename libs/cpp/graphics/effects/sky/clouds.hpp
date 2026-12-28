@@ -18,6 +18,7 @@
 #include "graphics/shading/textures.h"
 #include "graphics/shading/weather.h"
 #else
+#include <cmath>
 #include <cstdint>
 #include <expected>
 #include <span>
@@ -61,6 +62,7 @@ struct Cloud_march {
     uint32_t samples;
     uint32_t octaves;
     uint32_t near_steps;
+    uint32_t lamps;
     uint32_t frame;
     float reach;
 };
@@ -76,13 +78,12 @@ struct Cloud_shade {
 struct Cloud_frame {
     effect_sky_lens lens MEANING("Camera over the ground under the eye");
     packed_float3 travel MEANING("Meters from the ground under the eye to the origin of each deck")[effect_cloud_most_decks];
-    float time;
     float ground;
 };
 
 static_assert(sizeof(Cloud_row) == sizeof(effect_cloud_deck) + 96U && alignof(Cloud_row) == 8U && __builtin_offsetof(Cloud_row, places) == sizeof(effect_cloud_deck) + 8U
               && __builtin_offsetof(Cloud_row, scale) == sizeof(effect_cloud_deck) + 56U);
-static_assert(sizeof(Cloud_march) == 28U && sizeof(Cloud_shade) == 64U && sizeof(Cloud_frame) == sizeof(effect_sky_lens) + 104U);
+static_assert(sizeof(Cloud_march) == 32U && sizeof(Cloud_shade) == 64U && sizeof(Cloud_frame) == sizeof(effect_sky_lens) + 100U);
 
 #ifdef __METAL_VERSION__
 
@@ -813,6 +814,19 @@ struct Cloud_phase {
     }
 };
 
+template <typename Turned>
+struct Turned_phase {
+    Turned turned;
+    float3 lean;
+
+    auto operator()(const float cosine) const -> float3 { return turned(cosine); }
+
+    auto asymmetry() const -> float3 { return lean; }
+};
+
+template <typename Turned>
+Turned_phase(Turned, float3) -> Turned_phase<Turned>;
+
 // --- [SHELL]
 
 static inline auto cloud_level(const float3 point, const float ground) -> float3 {
@@ -1125,6 +1139,8 @@ struct Cloud_sky {
     float time;
     effect_sky_medium medium;
     effect_sky_sight sight;
+
+    auto spacing() const -> std::uint16_t { return clouds.share > 0.0F ? static_cast<std::uint16_t>(std::ceil(1.0F / clouds.share)) : std::uint16_t{1}; }
 
     auto decks() const -> std::span<const effect_cloud_deck> { return data::outcomes::borrowed(clouds.decks, clouds.count); }
 };

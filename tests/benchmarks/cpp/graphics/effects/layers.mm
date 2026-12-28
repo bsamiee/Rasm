@@ -16,6 +16,7 @@
 #include "bench/runner.hpp"
 #include "graphics/effects/layers/drawing.h"
 #include "graphics/effects/layers/forms.h"
+#include "graphics/effects/layers/presets.h"
 #include "graphics/effects/layers/regions.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/light/sources.h"

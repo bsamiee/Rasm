@@ -16,6 +16,7 @@
 #include "graphics/effects/water/surface.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/primitives.h"
 #include "ocean.hpp"
 
 namespace graphics::simulation {
@@ -34,10 +35,10 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::texture;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto gravity = 9.80665F;
 constexpr auto water_density = 1000.0F;
 constexpr auto full_turn = 2.0F * std::numbers::pi_v<float>;
 
@@ -67,11 +68,11 @@ auto heading_of(float angle) -> packed_float2 { return {std::cos(angle), std::si
 auto wind_sea(const simulation_ocean_sea& sea) -> simulation_ocean_system {
     constexpr auto grown = 18'000.0F;
     const auto speed = std::hypot(sea.wind.velocity.x, sea.wind.velocity.z);
-    const auto fetch = std::min(gravity * sea.fetch / (speed * speed), grown);
+    const auto fetch = std::min(standard_gravity * sea.fetch / (speed * speed), grown);
     const auto young = std::min(std::log10(grown / fetch), 1.0F);
     return {
         .heading = {sea.wind.velocity.x / speed, sea.wind.velocity.z / speed},
-        .peak = 22.0F * gravity / (speed * std::cbrt(fetch)),
+        .peak = 22.0F * standard_gravity / (speed * std::cbrt(fetch)),
         .level = 0.076F * std::pow(fetch, -0.22F),
         .gathering = std::pow(sea.peak_enhancement, young),
         .deviation = 0.0F,
@@ -112,8 +113,8 @@ auto gain_at(const simulation_ocean_sea& sea, float wavelength) -> float {
 // --- [BANDS]
 
 auto wave_of(float omega, float depth) -> float {
-    const auto deep = omega * omega / gravity;
-    return deep * std::pow(-std::expm1(-std::pow(omega * std::sqrt(depth / gravity), 2.5F)), -0.4F);
+    const auto deep = omega * omega / standard_gravity;
+    return deep * std::pow(-std::expm1(-std::pow(omega * std::sqrt(depth / standard_gravity), 2.5F)), -0.4F);
 }
 
 auto laddered(std::span<const simulation_ocean_system> systems, const simulation_ocean_sea& sea, std::uint32_t side) -> effect_water_bands {
@@ -215,9 +216,9 @@ auto checked_sea(const simulation_ocean_sea& sea) -> std::expected<void, schedul
 
 auto checked(const simulation_ocean_frame& frame) -> std::expected<void, scheduling_refusal> {
     const auto power = static_cast<double>(std::bit_floor(frame.side));
-    return every(within("side", frame.side, simulation_ocean_radix, simulation_ocean_longest_side), within("side", frame.side, power, power), within("time", frame.time, -1.0e9, 1.0e9))
-        .and_then([&] { return checked_sea(frame.sea); })
-        .and_then([&] { return checked_bands(frame.bands); });
+    return every(within_limits(frame, frame.side, frame.time), within("side", frame.side, power, power)).and_then([&] { return checked_sea(frame.sea); }).and_then([&] {
+        return checked_bands(frame.bands);
+    });
 }
 
 // --- [PASS_ORDER]
@@ -276,13 +277,10 @@ auto advanced(const simulation_foam_frame& frame) -> simulation_foam_step {
 
 auto planned(const simulation_foam_frame& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& foam = frame.foam;
-    return every(within("side", frame.side, 1.0, 4096.0),
+    return every(within_limits(frame, frame.side, foam.half_life, frame.time, frame.interval),
         within("foam.window.rings", foam.window.rings, 1.0, effect_water_most_rings),
         within("foam.window.size", double{foam.window.size}, least_normal, greatest_finite),
-        within("foam.breaking.y", double{foam.breaking.y}, double{std::nextafter(foam.breaking.x, std::numeric_limits<float>::max())}, greatest_finite),
-        within("foam.half_life", double{foam.half_life}, 0.0, greatest_finite),
-        within("time", frame.time, -1.0e9, 1.0e9),
-        within("interval", double{frame.interval}, 0.0, greatest_finite))
+        within("foam.breaking.y", double{foam.breaking.y}, double{std::nextafter(foam.breaking.x, std::numeric_limits<float>::max())}, greatest_finite))
         .and_then([&] { return checked_bands(frame.bands); })
         .transform([&] {
             const auto step = advanced(frame);

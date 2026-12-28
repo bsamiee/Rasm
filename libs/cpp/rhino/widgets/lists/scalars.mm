@@ -42,9 +42,12 @@ struct Observation {
     bool sights{};
     bool per_reader{};
     bool pointer{};
+    bool pins{};
 
     auto operator|(Observation other) const noexcept -> Observation {
-        return {.measures = measures || other.measures, .sights = sights || other.sights, .per_reader = per_reader || other.per_reader, .pointer = pointer || other.pointer};
+        return {
+            .measures = measures || other.measures, .sights = sights || other.sights, .per_reader = per_reader || other.per_reader, .pointer = pointer || other.pointer, .pins = pins || other.pins
+        };
     }
 };
 
@@ -131,11 +134,10 @@ auto focused_in(const Reader& reader, std::uint32_t part) noexcept [[clang::nona
 }
 
 auto in_state(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
-    const auto state = placement_of(reader, operation).state;
-    return operation.second == 0U ? static_cast<double>(state)
-                                  : static_cast<double>(operation.second == 1U + rhino_style_state_hover     ? hovered_in(reader, operation.component)
-                                                        : operation.second == 1U + rhino_style_state_focused ? focused_in(reader, operation.component)
-                                                                                                             : operation.second == 1U + std::to_underlying(state));
+    const std::uint32_t asked = operation.second - 1U;
+    return static_cast<double>(asked == rhino_style_state_hover     ? hovered_in(reader, operation.component)
+                               : asked == rhino_style_state_focused ? focused_in(reader, operation.component)
+                                                                    : asked == std::to_underlying(placement_of(reader, operation).state));
 }
 
 auto state_weight(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
@@ -147,11 +149,15 @@ auto state_weight(const Reader& reader, const rhino_operation& operation) noexce
     return focused || hovered ? 1.0 : std::lerp(weight(part.previous_state), weight(part.state), part.entry);
 }
 
-auto screen_axis(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
-    const auto& evaluation = reader.evaluation();
-    const double depth = along(evaluation.screen, origin_of(reader.placement()), 2U);
-    return along(reader.placement().frame.inverse, transformed(evaluation.unproject, {operation.constant, operation.ordinate, depth}), operation.axis);
+auto share_axis(const Reader& reader, const rhino_operation& operation, double depth) noexcept [[clang::nonallocating]] -> double {
+    return along(reader.inverse(), transformed(reader.evaluation().unproject, {operation.constant, operation.ordinate, depth}), operation.axis);
 }
+
+auto screen_axis(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
+    return share_axis(reader, operation, along(reader.evaluation().screen, origin_of(reader.placement()), 2U));
+}
+
+auto viewport_place(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double { return share_axis(reader, operation, reader.evaluation().pinned_depth); }
 
 auto viewport_point(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
     const ON_4iRect& port = reader.evaluation().view.port;
@@ -172,7 +178,7 @@ constexpr std::array steps{
     pushed<rhino_operation_kind_requested, Operand::component, [](const Reader& reader, const rhino_operation& read) static noexcept { return reader.list().values[read.component].requested; }>,
     pushed<rhino_operation_kind_placed,
         Operand::placed,
-        [](const Reader& reader, const auto& read) static noexcept { return along(reader.placement().frame.inverse, origin_of(placement_of(reader, read)), read.axis); },
+        [](const Reader& reader, const auto& read) static noexcept { return along(reader.inverse(), origin_of(placement_of(reader, read)), read.axis); },
         Observation{.per_reader = true}>,
     pushed<rhino_operation_kind_point_at,
         Operand::placed,
@@ -213,7 +219,8 @@ constexpr std::array steps{
         [](const Reader& reader, const auto& read) static noexcept { return along(reader.evaluation().screen, origin_of(placement_of(reader, read)), read.axis); },
         Observation{.measures = true}>,
     pushed<rhino_operation_kind_viewport_point, Operand::leaf, viewport_point, Observation{.measures = true}>,
-    pushed<rhino_operation_kind_state_weight, Operand::part, state_weight>
+    pushed<rhino_operation_kind_state_weight, Operand::part, state_weight>,
+    pushed<rhino_operation_kind_viewport_place, Operand::leaf, viewport_place, Observation{.measures = true, .per_reader = true, .pins = true}>
 };
 
 static_assert(indexed(steps, &Step::kind));
@@ -253,12 +260,15 @@ auto advance(const Rows& rows, const rhino_operation& operation, const Measureme
         const bool parted = addresses_part(operand);
         const bool paired = operation.kind != rhino_operation_kind_taken || operation.second < rows.parts.size();
         const bool named = parted ? operation.component < rows.parts.size() && paired : operand != Operand::component || operation.component < rows.components.size();
-        const bool framed = operand == Operand::placed || operation.kind == rhino_operation_kind_screen;
+        const bool pinned = operation.kind == rhino_operation_kind_viewport_place;
+        const bool framed = operand == Operand::placed || operation.kind == rhino_operation_kind_screen || pinned;
+        const auto shares = [](double value) static { return value >= 0.0 && value <= 1.0; };
         const auto states = static_cast<std::uint32_t>(std::extent_v<decltype(rhino_style::states)>);
-        const bool valid =
-            operation.kind == rhino_operation_kind_viewport_point ? operation.axis < 2U && operation.constant >= 0.0 && operation.constant <= 1.0 : !framed || operation.axis < coordinates;
+        const bool valid = operation.kind == rhino_operation_kind_viewport_point ? operation.axis < 2U && shares(operation.constant)
+                                                                                 : (!framed || operation.axis < coordinates) && (!pinned || (shares(operation.constant) && shares(operation.ordinate)));
         const bool offset = operation.kind != rhino_operation_kind_proximity || operation.second == 0U || operation.second == coordinates;
-        const bool stated = (operation.kind != rhino_operation_kind_state || operation.second <= states) && (operation.kind != rhino_operation_kind_state_weight || (operation.second >> states) == 0U);
+        const bool stated = (operation.kind != rhino_operation_kind_state || (operation.second >= 1U && operation.second <= states))
+                            && (operation.kind != rhino_operation_kind_state_weight || (operation.second >> states) == 0U);
         const std::size_t inputs = operation.kind == rhino_operation_kind_proximity ? operation.second : operand == Operand::binary ? pair : 0U;
         return all(require(valid && offset && stated, values::Rhino_error::invalid), require(named, values::Rhino_error::out_of_range), require(held.current >= inputs, values::Rhino_error::invalid))
             .transform([&] {
@@ -307,6 +317,7 @@ auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal> {
                 .digest = measurement.digest,
                 .sights = measurement.observation.sights,
                 .measures = measurement.observation.measures,
+                .pins = measurement.observation.pins,
                 .varies = program.count != 0U
             };
             rows.stack = std::max(rows.stack, measurement.deepest);

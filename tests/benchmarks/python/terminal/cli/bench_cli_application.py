@@ -1,4 +1,4 @@
-"""Programs built on `rasm.cli`: what a person waits from Enter to the end of the shortest commands."""
+"""Programs built on `rasm.cli`: what a person waits from Enter to the end of the shortest commands, and of one that prints much."""
 
 import os
 from pathlib import Path
@@ -42,8 +42,8 @@ def program(tmp_path_factory: pytest.TempPathFactory) -> Path:
             from rasm.records.faults import Outcome
 
 
-            def emit(label: str, /) -> Outcome[tuple[str, ...]]:
-                return Ok((label,))
+            def emit(label: str, /, *, count: int = 1) -> Outcome[tuple[str, ...]]:
+                return Ok((label,) * count)
             """
         ),
         encoding="utf-8",
@@ -54,9 +54,13 @@ def program(tmp_path_factory: pytest.TempPathFactory) -> Path:
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("arguments, printed", [(("--version",), b"0.1.0\n"), (("emit", "shot"), b'"shot"\n')], ids=("command=version", "command=emit"))
+@pytest.mark.parametrize(
+    "arguments, printed",
+    [(("--version",), b"0.1.0\n"), (("emit", "shot"), b'"shot"\n'), (("emit", "shot", "--count", "65536"), b'"shot"\n' * 65_536)],
+    ids=("command=version", "command=emit", "command=emit-lines=65536"),
+)
 def test_program_run(benchmark: BenchmarkFixture, program: Path, tmp_path: Path, arguments: tuple[str, ...], printed: bytes) -> None:
-    """A fresh process for the version alone, and for one result inside the program's log and span."""
+    """A fresh process for the version alone, and for one and for many results inside the program's log and span."""
     command = (sys.executable, str(program), *arguments)
     environment = {**os.environ, **QUIET_OTEL_ENV, "GRADER_OUTPUT_DIR": str(tmp_path)}
     completed = benchmark.pedantic(lambda: subprocess.run(command, env=environment, capture_output=True, check=True), rounds=30, warmup_rounds=3)

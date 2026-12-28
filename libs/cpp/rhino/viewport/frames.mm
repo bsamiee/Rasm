@@ -30,7 +30,6 @@
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
-#include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
@@ -41,6 +40,15 @@
 #include "rhino/pixels.hpp"
 #include "rhino/registrations.hpp"
 #include "rhino/threads.hpp"
+
+using data::outcomes::all;
+using data::outcomes::borrowed;
+using data::outcomes::build_from;
+using data::outcomes::decode_optional;
+using data::outcomes::Overloaded;
+using data::outcomes::present;
+using data::outcomes::require;
+using data::outcomes::traverse;
 
 namespace rhino::viewport {
 
@@ -87,20 +95,11 @@ struct rhino_prior_frame {
 
     static auto saved(const CRhinoDisplayEngine& engine, bool rhino_prior_frame::* member) noexcept -> bool {
         const auto contains = [&](this const auto& self, std::optional<const rhino_prior_frame&> scope) -> bool {
-            return scope && ((scope->pass.engine == &engine && (*scope).*member) || self(data::outcomes::borrowed<const rhino_prior_frame>(scope->outer)));
+            return scope && ((scope->pass.engine == &engine && (*scope).*member) || self(borrowed<const rhino_prior_frame>(scope->outer)));
         };
-        return contains(data::outcomes::borrowed<const rhino_prior_frame>(current));
+        return contains(borrowed<const rhino_prior_frame>(current));
     }
 };
-
-using data::outcomes::all;
-using data::outcomes::borrowed;
-using data::outcomes::build_from;
-using data::outcomes::decode_optional;
-using data::outcomes::Overloaded;
-using data::outcomes::present;
-using data::outcomes::require;
-using data::outcomes::traverse;
 
 namespace rhino::viewport {
 
@@ -156,6 +155,12 @@ struct Layout {
     }
 };
 
+}
+
+auto whole_port_of(const CRhinoDisplayPipeline& pipeline, const ON_4iRect& port) -> ON_4iRect {
+    const auto [full, tile] = Layout::of(pipeline);
+    const bool tiled = pipeline.InDetailViewDraw() == nullptr && pipeline.m_nLayoutWidth > 0 && pipeline.m_nLayoutHeight > 0;
+    return tiled ? ON_4iRect{-tile.left, -tile.top, full.cx - tile.left, full.cy - tile.top} : port;
 }
 
 auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass {
@@ -516,22 +521,12 @@ auto Side::of(const rhino_view_side& side) -> std::expected<Side, values::Rhino_
 auto Side::splits(const CRhinoDisplayPipeline& pipeline) const -> bool { return viewport == ON_nil_uuid || drawn_viewport_of(pipeline) == viewport; }
 
 auto Side::kept(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON_PlaneEquation> {
-    struct Extent {
-        ON_2dPoint origin;
-        ON_2dVector size;
-    };
-
     const auto* const detail = pipeline.InDetailViewDraw();
     const ON_Viewport& camera = detail != nullptr ? detail->Viewport().VP() : pipeline.VP();
-    const auto extent = [&](const rhino_frame_screen_port& port) {
-        const Extent whole{.origin = ON_2dPoint(port.left, port.top), .size = ON_2dVector(port.right - port.left, port.bottom - port.top)};
-        const auto [full, tile] = Layout::of(pipeline);
-        const bool tiled = detail == nullptr && (camera.ScreenPortWidth() != full.cx || camera.ScreenPortHeight() != full.cy);
-        return tiled ? Extent{.origin = ON_2dPoint(-tile.left, -tile.top), .size = ON_2dVector(full.cx, full.cy)} : whole;
-    };
-    const auto divided = [&](const Extent& frame) -> std::optional<ON_PlaneEquation> {
-        const ON_2dPoint place{frame.origin.x + (through.x * frame.size.x), frame.origin.y + (through.y * frame.size.y)};
-        const double reach = std::max(std::abs(frame.size.x), std::abs(frame.size.y));
+    const auto divided = [&](const rhino_frame_screen_port& port) -> std::optional<ON_PlaneEquation> {
+        const ON_4iRect whole = whole_port_of(pipeline, ON_4iRect{port.left, port.top, port.right, port.bottom});
+        const ON_2dPoint place{std::lerp(whole.left, whole.right, through.x), std::lerp(whole.top, whole.bottom, through.y)};
+        const double reach = std::max(std::abs(whole.Width()), std::abs(whole.Height()));
         const auto ray = [&](const ON_2dVector& shift) {
             ON_Line line = ON_Line::NanLine;
             camera.GetFrustumLine(place.x + (shift.x * reach), place.y + (shift.y * reach), line);
@@ -542,7 +537,7 @@ auto Side::kept(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON
         const double inside = plane.ValueAt(ray(toward).from);
         return plane.IsValid() && ON_IsValid(inside) && inside != 0.0 ? std::optional{inside > 0.0 ? plane : plane.NegatedPlaneEquation()} : std::nullopt;
     };
-    return splits(pipeline) ? screen_port_of(camera).transform(extent).and_then(divided) : std::nullopt;
+    return splits(pipeline) ? screen_port_of(camera).and_then(divided) : std::nullopt;
 }
 
 // --- [SCOPES]

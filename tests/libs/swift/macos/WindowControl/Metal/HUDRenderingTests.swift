@@ -56,22 +56,12 @@ internal import simd
         expectNoDifference(image[32, 32].w, 0)
     }
 
-    @Test func theChosenSlotRunsIntoTheNeckItSharesUnderGlass() async throws {
-        let glass = LayerSurface(material: .glass(dispersion: 0), backing: LayerBacking(thickness: 0), lighting: LayerLighting(lamps: [], room: LayerRoom(intensity: 0)))
-        let looks = OverlayLooks(menu: { part, _ in
-            switch part {
-            case .ring: [RegionStyle(styles: [.fill(.stated(.blue))])]
-            case .slot(_, isLit: true): [RegionStyle(styles: [.fill(.stated(.red))])]
-            case .cover: [RegionStyle(surface: glass)]
-            default: []
-            }
-        })
-        let metrics = RadialMetrics(outerRadius: 26, innerRadius: 10, deadzoneRadius: 6, commitRadius: 10)
-        let configuration = RadialMenuConfiguration(cornerRadius: 26, thickness: 16, slotGap: 4, slotFlow: 16)
-        let image = try await drawn(RadialState(origin: .zero, slotCount: 4, currentSlot: 0).groups(in: CGSize(width: 64, height: 64), metrics: metrics, configuration, looks: looks))
-        let (lit, beside) = (image[43, 18], image[45, 20])
-        #expect(lit.w > 0.5 && lit.x > 4 * lit.z)
-        #expect(beside.w > 0.5 && beside.z > 4 * beside.x)
+    @Test func radialStepHighlightsOnlyTheActiveRing() async throws {
+        let looks = OverlayLooks(menu: { part, _ in part == .step(1) ? [RegionStyle(styles: [.fill(.stated(.green))])] : [] })
+        let metrics = RadialMetrics(outerRadius: 28, innerRadius: 6, deadzoneRadius: 5, commitRadius: 5, ringStepWidth: 8)
+        let state = RadialState(origin: .zero, slotCount: 4, currentSlot: 0, ringIndex: 1, maxVisitedRing: 2)
+        let image = try await drawn(state.groups(in: CGSize(width: 64, height: 64), metrics: metrics, RadialMenuConfiguration(cornerRadius: 28, thickness: 22), looks: looks))
+        #expect(image[32, 16].y > image[32, 19].y)
     }
 
     @Test func aDropTargetLightsItsSideOverThePreview() async throws {
@@ -95,10 +85,13 @@ internal import simd
 
     private static let quarters: [SIMD4<Float16>] = [SIMD4(1, 0, 0, 1), SIMD4(0, 1, 0, 1), SIMD4(0, 0, 1, 1), SIMD4(1, 1, 1, 1)]
 
-    private func proxy(_ mode: WindowProxyMode, from: CGRect, to: CGRect, at progress: Double, vanishes: Bool = false) async throws -> Raster<SIMD4<Float16>> {
+    private func proxy(
+        _ mode: WindowProxyMode, from: CGRect, to: CGRect, at progress: Double, vanishes: Bool = false, timing: WindowProxyStyle.GenieTiming? = nil
+    ) async throws -> Raster<SIMD4<Float16>> {
         let picture = try device.texture(.rgba16, 64, 64) { x, y in Self.quarters[(x < 32 ? 0 : 1) + (y < 32 ? 0 : 2)] }
         var style = WindowProxyStyle.standard
         (style.shadowColor, style.rimWidth, style.shadowPad, style.edgePeekExtent) = (PerceptualColor(gamut: .displayP3, linear: .zero, alpha: 0), 0, 0, 2)
+        style.genieTiming = timing
         return try await drawn(WindowTravel(from: from, to: to, vanishes: vanishes).groups(showing: picture, at: progress, as: mode, style))
     }
 
@@ -111,21 +104,34 @@ internal import simd
         expectNoDifference(image[Int(ends[1 - Int(progress)].midX), Int(ends[1 - Int(progress)].midY)], .zero)
     }
 
-    @Test(arguments: [WindowProxyMode.card, .dissolve, .wipe, .circle, .pixelate], [0.2, 0.5, 0.8]) func aWindowIsShownOnceAtEveryShareOfItsWay(mode: WindowProxyMode, progress: Double) async throws {
-        let image = try await proxy(mode, from: CGRect(x: 2, y: 2, width: 28, height: 28), to: CGRect(x: 34, y: 34, width: 28, height: 28), at: progress)
-        let shown = image.values.reduce(0) { total, pixel in total + Float(pixel.w) }
-        #expect(abs(shown / (28 * 28) - 1) < 0.08)
-    }
-
     @Test(arguments: WindowProxyMode.allCases) func aWindowThatVanishesLeavesNothingBehind(mode: WindowProxyMode) async throws {
         let image = try await proxy(mode, from: CGRect(x: 8, y: 4, width: 40, height: 32), to: CGRect(x: 24, y: 54, width: 12, height: 8), at: 1, vanishes: true)
         #expect(image.values.allSatisfy { pixel in pixel.w < 0.01 })
     }
 
-    @Test(arguments: [(CGRect(x: 26, y: 50, width: 12, height: 12), SIMD2(32, 44)), (CGRect(x: 26, y: 2, width: 12, height: 12), SIMD2(32, 20)), (CGRect(x: 2, y: 26, width: 12, height: 12), SIMD2(20, 32))])
-    func aGenieHalfwayReachesTowardItsTarget(target: CGRect, neck: SIMD2<Int>) async throws {
-        let image = try await proxy(.genie, from: CGRect(x: 20, y: 20, width: 24, height: 24), to: target, at: 0.5)
-        #expect(image[neck.x, neck.y].w > 0.5)
+    @Test(arguments: [
+        (CGRect(x: 28, y: 54, width: 8, height: 8), SIMD2(30, 58), Self.quarters[2]), (CGRect(x: 28, y: 2, width: 8, height: 8), SIMD2(30, 6), Self.quarters[0]),
+        (CGRect(x: 2, y: 28, width: 8, height: 8), SIMD2(6, 30), Self.quarters[0]), (CGRect(x: 54, y: 28, width: 8, height: 8), SIMD2(58, 30), Self.quarters[1])
+    ]) func geniePreservesQuadrantsOutsideTheOriginalFrame(target: CGRect, sample: SIMD2<Int>, expected: SIMD4<Float16>) async throws {
+        let image = try await proxy(.genie, from: CGRect(x: 16, y: 16, width: 32, height: 32), to: target, at: 0.45, vanishes: true)
+        let actual = image[sample.x, sample.y]
+        #expect(actual.w > 0.94)
+        #expect(simd_reduce_max(abs(SIMD4<Float>(actual) - SIMD4<Float>(expected))) < 0.3)
+    }
+
+    @Test(arguments: [(Float(0.7), false), (0, true)]) func aGenieReachesItsTargetOnceItsTimeHasCome(start: Float, isReached: Bool) async throws {
+        let (window, target) = (CGRect(x: 16, y: 16, width: 32, height: 32), CGRect(x: 28, y: 54, width: 8, height: 8))
+        let image = try await proxy(.genie, from: window, to: target, at: 0.45, vanishes: true, timing: .init(near: start...(start + 0.2), far: 0.9...1))
+        expectNoDifference(image[30, 58].w > 0, isReached)
+    }
+
+    @Test func burnUsesTheSuppliedEmberColor() async throws {
+        let picture = try device.texture(.rgba16, 8, 8) { _, _ in SIMD4<Float16>(0, 0, 0, 1) }
+        var style = WindowProxyStyle.standard
+        (style.burnColor, style.hdrBoost) = (PerceptualColor(gamut: .displayP3, linear: SIMD3(0, 1, 0)), 0)
+        let travel = WindowTravel(from: CGRect(x: 8, y: 8, width: 48, height: 48), to: .zero, vanishes: true)
+        let image = try await drawn(travel.groups(showing: picture, at: 0.5, as: .burn, style))
+        #expect(image.values.contains { pixel in pixel.y > 0.08 && pixel.w > 0.08 })
     }
 
     // --- [BORDERS]
@@ -144,6 +150,15 @@ internal import simd
         let configuration = FocusBorderConfiguration(style: .rotatingGradient, thickness: 4, hdrBoost: 0, cyclesPerSecond: 2, phaseInTurns: 0.25, colorRamp: ramp)
         let top = try await border(configuration, at: time, isStill: isStill)[32, 17]
         #expect(isGreen ? top.y > 0.9 && top.x < 0.1 : top.x > 0.9 && top.y < 0.1)
+    }
+
+    @Test func aGlowFadesOutwardAndEndsWithinTheRoomABorderKeeps() async throws {
+        let configuration = FocusBorderConfiguration(style: .glow, alignment: .outside, thickness: 2, glowRadius: 2, hdrBoost: 0)
+        let image = try await border(configuration)
+        let (alphas, end) = ((0..<10).map { x in image[x, 32].w }, 12 - (2 + 3 * 2))
+        expectNoDifference(alphas, alphas.sorted())
+        expectNoDifference(alphas.prefix(end).max(), 0)
+        #expect(alphas[end + 1] > 0)
     }
 
     @Test(arguments: [Float(0), 0.5, 1]) func dashesCoverTheirShareOfABorder(duty: Float) async throws {

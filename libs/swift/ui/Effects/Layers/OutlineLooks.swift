@@ -46,9 +46,7 @@ public import SwiftUI
     public var glare: Float = 1.15
     public var seed: UInt32 = 0
 
-    public var drivers: EffectDriver {
-        breaks.reduce(outline.drivers.union(flicker > 0 && flickersPerSecond != 0 ? .clock : [])) { held, gap in held.union(gap.center.drivers) }
-    }
+    public var drivers: EffectDriver { breaks.reduce(outline.drivers.union(flicker > 0 && flickersPerSecond != 0 ? .clock : [])) { held, gap in held.union(gap.center.drivers) } }
     public var authoredColors: [EffectColor] { [gas, core, glass, bloom.color, wall?.color].compactMap(\.self) }
     public var withoutFlashes: Self { with { tube in tube.flicker = 0 } }
 
@@ -57,20 +55,18 @@ public import SwiftUI
         let edge = outline.edge(in: frame)
         let gaps = breaks.prefix(Int(effect_layer_most_tube_breaks)).map { gap in
             let center = gap.center.point(in: frame.bounds.size, following: context.interaction)
-            return effect_layer_tube_break(center: SIMD2(Float(center.x), Float(center.y)), radius: Float(max(frame.points(gap.radius), 0)))
+            return effect_layer_tube_break(center: SIMD2(Float(center.x), Float(center.y)), radius: Float(frame.points(gap.radius)))
         }
         let lit = { (color: EffectColor) in color.sRGB(in: context) * SIMD4(gain, gain, gain, 1) }
         let (shed, returned) = (bloom.record(in: frame), wall?.record(in: frame) ?? (.zero, .zero))
         let flickers = (context.time * flickersPerSecond).truncatingRemainder(dividingBy: Double(UInt16.max) + 1)
         let record = effect_layer_tube(
-            gas: lit(gas), core: lit(core), glass: glass.sRGB(in: context), bloom: packed_float3(shed.light), wall: packed_float3(returned.light), bloom_reach: shed.reach,
-            wall_reach: returned.reach, wall_offset: Float(frame.points(wallDistance)) * wallAngle.direction, place: Float(frame.points(place)), width: Float(max(frame.points(width), 0)),
-            core_width: coreShare.unit, falloff: max(falloff, 0), power: max(power, 0), flicker: flicker.unit, flickers: flickers.isFinite ? Float(flickers) : 0,
-            left: bloomAtBreak.unit, glare: max(glare, 0), source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), breaks: UInt32(gaps.count), seed: seed,
-            reserved: (0, 0))
+            gas: lit(gas), core: lit(core), glass: glass.sRGB(in: context), bloom: packed_float3(shed.light), wall: packed_float3(returned.light), bloom_reach: shed.reach, wall_reach: returned.reach,
+            wall_offset: Float(frame.points(wallDistance)) * wallAngle.direction, place: Float(frame.points(place)), width: Float(frame.points(width)), core_width: coreShare, falloff: falloff,
+            power: power, flicker: flicker, flickers: Float(flickers), left: bloomAtBreak, glare: glare, source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count),
+            breaks: UInt32(gaps.count), seed: seed, reserved: (0, 0))
         return EffectDraw(
-            record, payload: edge.rows(followedBy: Data(elements: gaps)), picture: edge.image.map(FieldPicture.image), reach: .zero,
-            spread: .square(max(effect_layer_tube_spread(record), 0)))
+            record, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.image.map(FieldPicture.image), reach: .zero, spread: .square(max(effect_layer_tube_spread(record.held), 0)))
     }
 }
 
@@ -97,11 +93,10 @@ public import SwiftUI
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let edge = outline.edge(in: frame)
         let record = effect_layer_bleed(
-            color: color.sRGB(in: frame.context), heading: fibers.direction, fiber: Float(max(frame.points(fiber), 0x1p-10)), length: max(stretch, 1),
-            spread: Float(max(frame.points(spread), 0)), stroke: Float(max(frame.points(stroke), 0)), share: max(share, 0), age: Float(age).unit, density: density.unit, response: response.unit,
-            settled: settled.unit, grain: max(grain, 0), depletion: max(depletion, 0), source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), seed: seed,
-            reserved: (0, 0, 0))
-        return EffectDraw(record, payload: edge.rows(), picture: edge.image.map(FieldPicture.image), reach: .zero, spread: .square(effect_layer_bleed_reach(record)))
+            color: color.sRGB(in: frame.context), heading: fibers.direction, fiber: Float(frame.points(fiber)), length: stretch, spread: Float(frame.points(spread)),
+            stroke: Float(frame.points(stroke)), share: share, age: Float(age), density: density, response: response, settled: settled, grain: grain, depletion: depletion, source: edge.source,
+            flow: Float(edge.flow), regions: UInt32(edge.regions.count), seed: seed, reserved: (0, 0, 0))
+        return EffectDraw(record, payload: edge.rows(), picture: edge.image.map(FieldPicture.image), reach: .zero, spread: .square(effect_layer_bleed_reach(record.held)))
     }
 }
 
@@ -123,8 +118,7 @@ public import SwiftUI
         func draw(in frame: EffectFrame) -> EffectDraw {
             let record = effect_alpha_outline(width: Float(outline.width.value), reach: Float(outline.maxDistance), alignment: outline.position.rawValue, range: range, margin: frame.margin)
             let reach = Float(range > 0 ? min(outline.maxDistance, CGFloat(range)) : outline.maxDistance) + Float(frame.context.pixelLength)
-            return EffectDraw(
-                record, members: outline.width.members(at: \.width, reach: .element), colors: [outline.color.displayP3(in: frame.context)], picture: distance, reach: .square(reach))
+            return EffectDraw(record, members: outline.width.members(at: \.width, reach: .element), colors: [outline.color.displayP3(in: frame.context)], picture: distance, reach: .square(reach))
         }
     }
 
@@ -155,6 +149,6 @@ public import SwiftUI
 extension NeonTube.Glow {
     fileprivate func record(in frame: EffectFrame) -> (light: SIMD3<Float>, reach: SIMD2<Float>) {
         let light = color.sRGB(in: frame.context)
-        return (SIMD3(light.x, light.y, light.z) * (light.w * max(strength, 0)), SIMD2(Float(max(frame.points(radius), 0)), max(ending, 0)))
+        return (SIMD3(light.x, light.y, light.z) * (light.w * max(strength, 0)), SIMD2(Float(frame.points(radius)), ending))
     }
 }

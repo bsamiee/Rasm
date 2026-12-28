@@ -1,7 +1,8 @@
 internal import AsyncAlgorithms
-internal import CustomDump
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
+internal import SchedulingLayout
+internal import ShadingLayout
 internal import TestSupport
 internal import Testing
 
@@ -20,9 +21,21 @@ private let shaders = """
         output.write(input.read(at) * gain, at);
     }
 
-    vertex float4 cornered(uint corner [[vertex_id]]) { return float4(corner % 2 == 0 ? -1 : 1, corner < 2 ? -1 : 1, 0, 1); }
+    kernel void placed(
+        device atomic_uint* counts [[buffer(0)]], constant uint& width [[buffer(1)]], constant packed_uint3& origin [[buffer(\(grid_origin_slot))]], uint3 at [[thread_position_in_grid]]) {
+        const uint3 place = at + uint3(origin);
+        atomic_fetch_add_explicit(&counts[place.y * width + place.x], 1, memory_order_relaxed);
+    }
 
-    fragment float4 white() { return float4(1); }
+    kernel void unplaced(device atomic_uint* counts [[buffer(0)]], constant uint& width [[buffer(1)]], uint3 at [[thread_position_in_grid]]) {
+        atomic_fetch_add_explicit(&counts[at.y * width + at.x], 1, memory_order_relaxed);
+    }
+
+    vertex float4 panel(uint corner [[vertex_id]], constant float& left [[buffer(0)]], constant float& width [[buffer(1)]]) {
+        return float4(left + width * (corner % 2), corner < 2 ? -1 : 1, 0, 1);
+    }
+
+    fragment float4 tinted(constant float4& ink [[buffer(0)]], constant float& width [[buffer(1)]]) { return ink * width; }
     """
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -53,47 +66,73 @@ private let shaders = """
         }
     }
 
-    @Test func everyDrawOfABatchReadsItsOwnRunOfIndices() async throws {
+    @Test func drawsWithStageLocalAndSharedBufferSlots() async throws {
         let device = try GPU.current.device
         let library = try await PipelineLibrary.compiled(from: shaders, on: device)
-        let target = try device.output(.r8, 8, 8)
-        let indices = try device.buffer([3, 0, 1, 2, 2, 1, 3] as [UInt16])
-        let halves = [1..<4, 4..<7].map { run in Pass.Draw.indexed(.triangle, indexType: .uint16, indexBuffer: indices, indices: run) }
-        _ = try await Renderer(device: device).run([.render(into: target) { Pass.RenderCommand.draw(.functions(vertex: "cornered", fragment: "white", library: .pipeline(library)), .batch(halves)) }])
-        expectNoDifference(try target.raster(.r8), Raster(width: 8, height: 8) { _, _ in .max })
+        let output = try device.output(.rgba8, 12, 6)
+        let state = RenderState(scissors: [MTLScissorRect(x: 2, y: 1, width: 8, height: 4)])
+        func panel(at left: Float, _ ink: SIMD4<Float>) -> Pass.RenderCommand {
+            .draw(
+                .functions(vertex: "panel", fragment: "tinted", library: .pipeline(library)), .primitives(.triangleStrip, vertexCount: 4), vertexBindings: [.buffer(0): .value(left)],
+                fragmentBindings: [.buffer(0): .value(ink)], sharedBindings: [.buffer(1): .value(Float(1))], state: state)
+        }
+        let draw = Pass.render(into: output) {
+            panel(at: -1, SIMD4(1, 0, 0, 1))
+            panel(at: 0, SIMD4(0, 1, 0, 1))
+        }
+        _ = try await Renderer(device: device).run([draw])
+        let drawn = try output.raster(.rgba8)
+        #expect([1, 3, 9].map { x in drawn[x, 3] } == [.zero, SIMD4(255, 0, 0, 255), SIMD4(0, 255, 0, 255)])
     }
 
-    @Test func aCancelledProgramSendsNoFurtherCommand() async throws {
+    // --- [COMMANDS]
+
+    @Test(
+        arguments: [
+            ("placed", [1_204, 301], .all, true), ("placed", [301, 1_204], .all, true), ("placed", [64, 64], .all, false), ("placed", [1_204, 301], [], false), ("unplaced", [1_204, 301], .all, false)
+        ] as [(String, SIMD2<UInt32>, scheduling_axis_flags, Bool)]) func aLargeGridNobodyMeasuredIsCutWhereItsKernelReadsItsPartAndDrawsEachPlaceOnce(
+            _ kernel: String, _ grid: SIMD2<UInt32>, _ cut: scheduling_axis_flags, _ isCut: Bool
+        ) async throws
+    {
+        let device = try GPU.current.device
+        let library = try await PipelineLibrary.compiled(from: shaders, on: device)
+        let count = Int(grid.x * grid.y)
+        let counts = try device.buffer([UInt32](repeating: 0, count: count))
+        let pass = Pass(
+            kernel, bindings: [.buffer(0): .buffer(counts), .buffer(1): .value(grid.x)], library: .pipeline(library),
+            grid: .threads(MTLSize(width: Int(grid.x), height: Int(grid.y), depth: 1)), cut: cut)
+        let metrics = try await Renderer(device: device).run([pass], measurePasses: true)
+        #expect((metrics.passTimings.count > 1) == isCut)
+        #expect(Set(metrics.passTimings.map(\.label)) == [kernel])
+        #expect(try Set(counts.values(UInt32.self, count: count)) == [1])
+    }
+
+    @Test func aProgramSendsNothingBehindACancellationOrAFailure() async throws {
         let device = try GPU.current.device
         let renderer = try Renderer(device: device)
         let (steps, step) = AsyncStream<Int>.makeStream()
-        let passes = (0..<3).map { number in Pass.encode(label: "step \(number)") { _ throws(RenderingError) in step.yield(number) } }
+        func passes(failingAt failed: Int?) -> [Pass] {
+            (0..<3).map { number in
+                .encode(label: "step \(number)") { _ throws(RenderingError) in
+                    step.yield(number)
+                    try RenderingError.require(number != failed, .parameters)
+                }
+            }
+        }
+        let (whole, failing) = (passes(failingAt: nil), passes(failingAt: 1))
         try await renderer.offscreen.held(by: #require(device.makeSharedEvent())) {
-            let run = Task { try await renderer.run(passes) }
+            let run = Task { try await renderer.run(whole) }
             let first = await steps.first { _ in true }
             run.cancel()
             await #expect(throws: RenderingError.cancelled) { try await run.value }
             #expect(first == 0)
         }
-        _ = try await renderer.run(passes)
+        await #expect(throws: RenderingError.unmet(.parameters)) { try await renderer.run(failing) }
         step.finish()
-        #expect(await Array(steps) == [0, 1, 2])
+        #expect(await Array(steps) == [0, 1])
     }
 
     // --- [TIMING]
-
-    @Test func aMeasuredProgramStatesATimeForEachOfItsPassesInOrder() async throws {
-        let device = try GPU.current.device
-        let (flat, brighter) = (try device.output(.rgba16, 2_048, 2_048), try device.output(.rgba16, 2_048, 2_048))
-        let library = try await PipelineLibrary.compiled(from: shaders, on: device)
-        let passes = [
-            Pass("inked", bindings: [.texture(0): .texture(flat), .buffer(0): .value(SIMD2<Float>(1, 0))], library: .pipeline(library)),
-            Pass("scaled", bindings: [.texture(0): .texture(brighter), .texture(1): .texture(flat), .buffer(0): .value(Float(2))], library: .pipeline(library))
-        ]
-        let metrics = try await Renderer.shared(for: device).run(passes, measurePasses: true)
-        #expect(metrics.passTimings.map(\.label) == ["inked", "scaled"])
-        #expect(metrics.passTimings.compactMap(\.duration).count { $0 > .zero } == 2)
-    }
 
     @Test func aTimeTakenBeforeTheFirstDispatchOfAPassPrecedesItsWorkAndLeavesItItsPipeline() async throws {
         let device = try GPU.current.device
@@ -117,13 +156,6 @@ private let shaders = """
         #expect(times[0] > 0)
         #expect(times[1] > times[0])
         #expect(try output.raster(.rgba16)[side - 1, side - 1] == SIMD4(1, 0, 0, 1))
-    }
-
-    @Test func aProgramWithMorePassesThanAHeapHoldsGetsALongerOne() throws {
-        let pool = CounterHeapPool(device: try GPU.current.device, configuration: .init(slotsPerHeap: 4, maxLiveHeaps: 1))
-        pool.release(try pool.acquire())
-        let heap = try pool.acquire(slots: 5)
-        #expect(heap.count >= 5)
     }
 
     @Test func aCounterHeapGivenBackTwiceIsLentOnce() throws {

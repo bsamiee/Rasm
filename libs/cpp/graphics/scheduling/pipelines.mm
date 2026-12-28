@@ -15,6 +15,8 @@
 #include <tuple>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "pace.h"
@@ -201,8 +203,7 @@ struct Pipelines::Compilation {
             const auto closest = std::ranges::max_element(candidates, {}, [index](const auto& entry) { return omissions(entry.first, index); });
             return closest != candidates.end() ? std::optional<const Pipeline&>{closest->second} : std::nullopt;
         };
-        const auto exact = ready.find(kernel);
-        return exact != ready.end() ? std::optional<const Pipeline&>{exact->second} : kernel.omitted.and_then(stand_in);
+        return data::outcomes::find(ready, kernel).or_else([&] { return kernel.omitted.and_then(stand_in); });
     }
 };
 
@@ -478,13 +479,12 @@ auto Pipelines::archived(const Kernel& kernel, MTL4PipelineDescriptor* descripto
         });
     };
     auto hits = archives_ | std::views::transform(lookup) | std::views::join;
-    const auto first = hits.begin();
-    const auto hit = first != hits.end() ? std::optional{*first} : std::nullopt;
+    const auto hit = data::outcomes::borrowed(hits.begin(), hits.end());
     std::ranges::for_each(hit.and_then(&Hit::owned), [&](const std::filesystem::path& path) {
         const std::unique_lock held{lock_};
         read_archives_.insert(path);
     });
-    return hit.transform(&Hit::state);
+    return hit.transform([](const Hit& found) static { return found.state; });
 }
 
 auto Pipelines::begin(std::span<const Kernel> kernels) -> void {

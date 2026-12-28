@@ -65,13 +65,14 @@ typedef struct SUBJECT(light) viewport_lighting {
 
 typedef struct SUBJECT(tone) viewport_relief {
     shading_camera_view camera;
+    shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, as shading_camera_part makes them. A lens without pixels for a picture by itself");
     float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the picture, so a finer picture draws the same relief") USUAL(0.25F, 1.0F);
     float ridge PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light an edge that stands out gains") USUAL(0.0F, 2.0F);
     float valley PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light a crease loses") USUAL(0.0F, 2.0F);
     float edge PARAMETER(parameter_unit_stop,
         0.0F,
         INFINITY,
-        "Light lost at a surface twice as far as the neighbor it lies behind, its slope left out. A parallel view counts from an eye as far away as its picture is high") USUAL(0.0F, 4.0F);
+        "Light lost at a surface twice as far as the neighbor it lies behind, its slope left out. A parallel view counts from an eye as far away as the whole picture is high") USUAL(0.0F, 4.0F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Way to a neighbor beyond which it belongs to another surface and forms no ridge or valley");
     float near_radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points to the neighbors that draw fine edges, at least a pixel") USUAL(0.0F, 4.0F);
     float far_radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points to the neighbors that part large shapes, at least a pixel") USUAL(2.0F, 32.0F);
@@ -108,4 +109,4 @@ static_assert(sizeof(viewport_tone_axis) == 12U && alignof(viewport_tone_axis) =
 static_assert(sizeof(viewport_tone_table) == 216U && alignof(viewport_tone_table) == 4U);
 static_assert(__builtin_offsetof(viewport_tone_table, light) == 184U && __builtin_offsetof(viewport_tone_table, turn) == 196U);
 static_assert(sizeof(viewport_lighting) == 332U && alignof(viewport_lighting) == 4U && __builtin_offsetof(viewport_lighting, light) == 160U);
-static_assert(sizeof(viewport_relief) == 192U && alignof(viewport_relief) == 4U);
+static_assert(sizeof(viewport_relief) == 352U && alignof(viewport_relief) == 4U);

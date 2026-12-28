@@ -91,6 +91,8 @@ struct Stages {
 
     auto keep(const Window& source, std::uint32_t reduction, double room) -> void;
 
+    auto sheltered(std::size_t surface) const -> bool;
+
     auto keep_before(std::size_t unchanged) -> void;
 
     auto finish_keeping() -> void;
@@ -112,6 +114,8 @@ private:
 
     auto evaluating(const Forming_step& step, std::size_t evaluation) const -> Dispatch;
     auto forming(const Forming_step& step) const -> Dispatch;
+    auto supplied(scheduling::Pass pass) const -> scheduling::Pass;
+    auto restates(const Forming_step& step) const -> bool;
     auto region_within(const Tile& tile, metal_grid_origin continued, const Relief_survey& survey) const -> Material_region;
     auto most(std::size_t Forming_plan::* part) const -> std::size_t;
     auto holds(const Kept_tile& kept, std::size_t begun) const -> bool;

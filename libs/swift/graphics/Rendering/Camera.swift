@@ -283,9 +283,10 @@ public struct Camera: Equatable, Sendable {
     public let visibleHeight: Double?
     private let placement: shading_camera_pose
     private let depth: shading_camera_depth
+    private let whole: shading_camera_lens
 
-    private init(origin: SIMD3<Double>, placement: shading_camera_pose, depth: shading_camera_depth, visibleHeight: Double?) {
-        (self.origin, self.placement, self.depth, self.visibleHeight) = (origin, placement, depth, visibleHeight)
+    private init(origin: SIMD3<Double>, placement: shading_camera_pose, depth: shading_camera_depth, visibleHeight: Double?, within whole: shading_camera_lens? = nil) {
+        (self.origin, self.placement, self.depth, self.visibleHeight, self.whole) = (origin, placement, depth, visibleHeight, whole ?? placement.lens)
     }
 
     private init?(
@@ -385,7 +386,7 @@ public struct Camera: Equatable, Sendable {
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.origin == rhs.origin && lhs.visibleHeight == rhs.visibleHeight && identical(lhs.placement, rhs.placement) && identical(lhs.depth, rhs.depth)
+        lhs.origin == rhs.origin && lhs.visibleHeight == rhs.visibleHeight && identical(lhs.placement, rhs.placement) && identical(lhs.depth, rhs.depth) && identical(lhs.whole, rhs.whole)
     }
 
     public var order: DepthOrder { depth.empty == DepthOrder.reversed.test.clear ? .reversed : .forward }
@@ -401,6 +402,12 @@ public struct Camera: Equatable, Sendable {
     }
 
     package func view(of target: any MTLTexture) throws(RenderingError) -> shading_camera_view { try view(width: target.width, height: target.height) }
+
+    package func whole(of part: any MTLTexture) throws(RenderingError) -> shading_camera_view {
+        let size = SIMD2(Double(part.width), Double(part.height)) * SIMD2<Double>(whole.size) / SIMD2<Double>(placement.lens.size)
+        let pose = shading_camera_pose(view_to_world: placement.view_to_world, lens: whole)
+        return try Self(origin: origin, placement: pose, depth: depth, visibleHeight: visibleHeight).view(width: Int(size.x.rounded()), height: Int(size.y.rounded()))
+    }
 
     package func flatView(of target: any MTLTexture) throws(RenderingError) -> shading_camera_view {
         _ = try matrix
@@ -444,7 +451,7 @@ public struct Camera: Equatable, Sendable {
         var moved = placement
         let eye = world(simd_make_float3(placement.view_to_world.rows.3))
         moved.view_to_world.rows.3 = SIMD4(SIMD3<Float>(eye - origin), 1)
-        return Self(origin: origin, placement: moved, depth: depth, visibleHeight: visibleHeight)
+        return Self(origin: origin, placement: moved, depth: depth, visibleHeight: visibleHeight, within: whole)
     }
 
     // --- [PICTURES]
@@ -455,7 +462,7 @@ public struct Camera: Equatable, Sendable {
         let offset: SIMD2<Double> = (corner + share / 2 - 0.5) * size
         part.lens.center += SIMD2<Float>(SIMD2(offset.x, -offset.y))
         part.lens.size = SIMD2<Float>(size * share)
-        return Self(origin: origin, placement: part, depth: depth, visibleHeight: visibleHeight.map { height in height * share.y }).drawable
+        return Self(origin: origin, placement: part, depth: depth, visibleHeight: visibleHeight, within: whole).drawable
     }
 
     public static func jitter(sample: UInt32) -> SIMD2<Float> {

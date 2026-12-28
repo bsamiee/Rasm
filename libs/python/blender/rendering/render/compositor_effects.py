@@ -9,7 +9,7 @@ import bpy
 from expression import Ok
 from expression.extra.result import catch
 
-from rasm.datablocks.animation.curves import clear_animation
+from rasm.datablocks.animation import clear_animation
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -65,9 +65,9 @@ def add_effect(
     """
 
     def filled(effect: bpy.types.SceneCompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
-        return combined(write(effect, {"node_group": group}), Enabled.write(effect, enables), clear_animation(effect, shared=False), Ok(False) if index is None else move_effect(scene, effect, index)).map(
-            lambda *_: effect
-        )
+        return combined(
+            write(effect, {"node_group": group}), Enabled.write(effect, enables), clear_animation(effect, shared=False), Ok(False) if index is None else move_effect(scene, effect, index)
+        ).map(lambda *_: effect)
 
     effects = scene.compositor_effects
     with ExitStack() as rollback:

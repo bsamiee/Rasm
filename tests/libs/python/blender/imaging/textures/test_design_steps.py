@@ -1,54 +1,38 @@
-"""What a step of a design states beside its presets, read from its text through the records of a listing."""
+"""Settings of the listed stages, and what a step of a design states of them."""
 
-from pathlib import Path
+from collections.abc import Mapping, Sequence
 
 import msgspec
 import numpy
 
 from rasm.testing.outcomes import settled
-from rasm.textures.materials.designs import Step, Varying
-from rasm.textures.materials.listing import Control, Listing
+from rasm.textures.materials.designs import Step
+from rasm.textures.materials.listing import Control, packaged_listing
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def member(path: str, kind: str = "number", /, **facts: object) -> dict[str, object]:
-    """States one member of a record as a listing does."""
-    return {"path": path, "kind": kind, "offset": 0, "lanes": 1, **facts}
+def restated(document: Mapping[str, object], names: Sequence[str], value: object) -> dict[str, object]:
+    """Changes one member of a record inside others and copies the rest."""
+    first, *inner = names
+    return {**document, first: restated(msgspec.convert(document[first], dict[str, object]), inner, value) if inner else value}
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_a_step_changes_only_what_its_text_states_otherwise_than_its_presets(tmp_path: Path) -> None:
-    """Find no change in a stage that states what its preset gives, and one for each lane, part, list entry and name stated anew."""
-    numbers = [member("lean", lanes=2), member("color", "color", lanes=4), member("kiln", "part", part="kiln"), member("strands", count=3, stride=4)]
-    names = [member("cut", "entry", part="lots", scalar="uint32"), member("mixed", "word", scalar="uint32"), member("lots", "rows", part="lot")]
-    laid = {
-        "name": "laid",
-        "values": {"color": [1, 0, 0, 1], "kiln.heat": [1350], "kiln.bow": [0.003], "strands": [4, 5], "cut": [2], "mixed": [77]},
-        "bases": {"kiln": "wood"},
-        "rows": {"lots": [{"name": "red", "values": {"name": [77], "share": [2]}}, {"name": "pale", "values": {"name": [99], "share": [1]}}]},
-        "follows": {"lean": {}},
-    }
-    records = [
-        {"name": "wall", "size": 64, "role": "substance", "surfaces": 1, "parameters": numbers + names, "presets": [laid]},
-        {"name": "kiln", "size": 8, "parameters": [member("heat"), member("bow")], "presets": [{"name": "wood", "values": {"heat": [1200], "bow": [0.003]}}]},
-        {"name": "lot", "size": 8, "parameters": [member("name", "word", scalar="uint32"), member("share")]},
-    ]
-    path = tmp_path / "materials.json"
-    path.write_bytes(msgspec.json.encode({"records": records}))
-    stage = settled(Listing.read([path])).stages["wall"]
+def test_every_listed_setting_forms_a_record_within_its_limits() -> None:
+    """Each setting of a stage or part decodes, and a change reaches the control it names and no other."""
+    listing = settled(packaged_listing())
+    for part in listing.parts.values():
+        controls = {control.path: control for control in part.controls}
+        for setting in part.settings:
+            assert [path for path, lanes in setting.values.items() if any(map(controls[path].outside, lanes))] == [], (part.name, setting.name)
 
-    red, pale = {"name": "red", "share": 2}, {"name": "pale", "share": 1}
-    given = {"stage": "wall", "base": "laid", "color": [1, 0, 0, 1], "kiln": {"base": "wood", "heat": 1350, "bow": 0.003}, "strands": [4, 5], "cut": "pale", "mixed": "red", "lots": [red, pale]}
-    assert not Step(place="formed[0]", stage=stage, document=given).changed
-
-    follows = {"field": "heat", "knots": [[1200, 0.1], [1400, 0.4]], "value": 0.0, "follows": True}
-    anew = {"lean": 0.0, "color": [1, follows, 0, 1], "kiln": {"base": "wood", "heat": 1200, "bow": 0.003}, "strands": [4, 6], "cut": "red", "lots": [red, pale | {"share": 3}]}
-    step = Step(place="formed[0]", stage=stage, document=given | anew)
-    assert step.changed == {"lean", "color[1]", "kiln.heat", "strands[1]", "cut", "lots[1].share"}
-    assert (step.values["lean"], step.varying["color[1]"]) == ((0.0, 0.0), Varying("heat", ((1200.0, 0.1), (1400.0, 0.4)), value=0.0))
+    stage, path = listing.stages["material_pointing"], "mortar.aggregate.packing.seed"
+    step = Step(place="formed[0]", stage=stage, document=restated(stage.document("lime"), path.split("."), 7))
+    assert step.changed == {path}
+    assert step.values == {**step.standard, path: 7}
 
 
 def test_controls_keep_their_digits_under_another_print_style() -> None:

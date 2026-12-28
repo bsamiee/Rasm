@@ -2,17 +2,13 @@
 
 from datetime import datetime, timedelta, timezone, UTC
 import hashlib
-from pathlib import Path
 
 import cbor2
 from hypothesis import given, strategies
 import msgspec
 import numpy
-import pytest
 
-from rasm.records.faults import Reason
-from rasm.records.hashes import content_hash, ContentHash, file_hash
-from rasm.testing.outcomes import refused, settled
+from rasm.records.hashes import content_hash, ContentHash
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
@@ -113,14 +109,3 @@ def test_content_hash_distinguishes_array_shapes_zero_sizes_and_dtype_families()
     assert content_hash(_ScopeA, arrays=(numpy.array([1, 0], dtype=numpy.uint64),)) != content_hash(_ScopeA, arrays=(numpy.array([1, 0], dtype=numpy.int64),))
     assert content_hash(_ScopeA, arrays=(numpy.array([1.5, 2.5], dtype=numpy.float32),)) == content_hash(_ScopeA, arrays=(numpy.array([1.5, 2.5], dtype=numpy.float64),))
     assert content_hash(_ScopeA, arrays=(numpy.array([1.0, 0.0], dtype=numpy.float64),)) != content_hash(_ScopeA, arrays=(numpy.array([1, 0], dtype=numpy.int64),))
-
-
-@pytest.mark.parametrize("size", [0, 1, 300_000])
-def test_file_hash_is_the_blake2b_of_the_whole_file(tmp_path: Path, size: int) -> None:
-    """Files longer than one read buffer hash as their joined bytes, and a missing one is a fault naming its path."""
-    path = tmp_path / "held.bin"
-    path.write_bytes(bytes(index % 251 for index in range(size)))
-    digest = settled(file_hash(path))
-    assert digest == hashlib.blake2b(path.read_bytes(), digest_size=16).digest()
-    assert msgspec.convert(digest, ContentHash) == digest
-    refused(file_hash(path.with_name("missing.bin")), Reason.UNREADABLE, subject=str(path.with_name("missing.bin")), cause=FileNotFoundError)

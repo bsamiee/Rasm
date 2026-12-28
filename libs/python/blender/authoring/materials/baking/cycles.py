@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Literal, TYPE_CHECKING
 
 import bpy
-from expression import Error, identity, Ok, option, Some
+from expression import Error, identity, Ok, Some
 import msgspec
 
 from rasm.datablocks.errors import bpy_call
@@ -26,7 +26,7 @@ from rasm.nodes.trees.editing import new_group, new_node, set_group_tree, tree_o
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import links_of, new_link, socket_at, socket_index
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import combined, completed, Fault, Outcome, present, Reason
 from rasm.records.transactions import commit, remove_on_exit, unwrap
 
 if TYPE_CHECKING:
@@ -245,14 +245,23 @@ def _routed(
         and (multires := next((modifier for modifier in receiver.modifiers if isinstance(modifier, bpy.types.MultiresModifier)), None)) is not None
     ):
         scope.callback(setattr, multires, "uv_smooth", multires.uv_smooth)
+
+    def found(material: bpy.types.Material | None, tree: bpy.types.ShaderNodeTree, /) -> Outcome[Signal | bpy.types.ShaderNodeTree]:
+        if isinstance(item.source, Mapping):
+            stated = None if material is None else item.source.get(material)
+        else:
+            sockets = ports(material)
+            stated = sockets.get(name) or sockets.get(bpy.path.display_name(name))
+        return present(material or tree, name, stated)
+
     match item.source:
         case str():
             return Ok(None)
-        case None | Mapping() as sockets:
-            route = Ok(sockets)
+        case None | Mapping():
+            shared = None
         case field:
-            route = field_tree(scope, {RESULT: field})
-    return route.bind(lambda held: completed(_route_signal(scope, tree, material, held, ports, name, kind=item.kind, displaced=item.displaced) for material, tree in trees.items())).map(lambda _: None)
+            shared = field_tree(scope, {RESULT: field})
+    return completed((shared or found(material, tree)).bind(partial(_route_signal, scope, item, tree, material)) for material, tree in trees.items()).map(lambda _: None)
 
 
 def _rendered(
@@ -310,19 +319,8 @@ def _group_outputs(groups: Mapping[bpy.types.Material, bpy.types.ShaderNodeGroup
     return {key: socket for ports in candidates for key, socket in ports.items() if counts[key] == 1}
 
 
-def _route_signal(
-    scope: ExitStack,
-    tree: bpy.types.ShaderNodeTree,
-    material: bpy.types.Material | None,
-    route: bpy.types.ShaderNodeTree | Mapping[bpy.types.Material, Signal] | None,
-    ports: Callable[[bpy.types.Material | None], Mapping[str | int, bpy.types.NodeSocket]],
-    name: str,
-    /,
-    *,
-    kind: Literal["EMIT", "NORMAL"] = "EMIT",
-    displaced: bool = True,
-) -> Outcome[None]:
-    """Shows a field, sockets or a group output in place of a surface, over the mesh as the material displaces it or before."""
+def _route_signal(scope: ExitStack, item: Bake, tree: bpy.types.ShaderNodeTree, material: bpy.types.Material | None, signal: Signal | bpy.types.ShaderNodeTree, /) -> Outcome[None]:
+    """Shows a field or sockets in place of a surface, over the mesh as the material displaces it or before."""
 
     def node[N: bpy.types.Node](kind: type[N], /) -> Outcome[N]:
         return remove_on_exit(scope, tree.nodes.remove, new_node(tree, kind))
@@ -331,53 +329,40 @@ def _route_signal(
         return completed(new_link(tree, source, added.inputs[key]) for key, source in signals).map(lambda _: added)
 
     def copied(socket: bpy.types.NodeSocket, /) -> Outcome[bpy.types.NodeSocket]:
-        return (
+        return present(
+            tree,
+            socket,
             Some(socket)
             .filter(lambda live: material is not None and material.node_tree is not None and live.is_output and live.id_data == material.node_tree)
             .bind(path_from_id)
-            .bind(lambda path: struct_at(tree, path, bpy.types.NodeSocket))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, tree, member=socket))
+            .bind(lambda path: struct_at(tree, path, bpy.types.NodeSocket)),
         )
 
-    def emitted(binding: Signal, /) -> Outcome[bpy.types.NodeSocket]:
-        match binding:
-            case bpy.types.NodeSocket():
-                return copied(binding)
-            case lanes:
-                return (
-                    completed(map(copied, lanes))
-                    .bind(lambda channels: node(bpy.types.ShaderNodeCombineColor).bind(lambda added: wired(added, enumerate(channels))))
-                    .map(lambda ready: ready.outputs[0])
-                )
-
-    def connected(signal: bpy.types.NodeSocket, /) -> Outcome[None]:
+    def connected(surface: bpy.types.NodeSocket, /) -> Outcome[None]:
         prior = tree.get_output_node("CYCLES")
         displacement: tuple[tuple[str, bpy.types.NodeSocket], ...] = ()
         if isinstance(prior, bpy.types.ShaderNodeOutputMaterial):
             scope.callback(setattr, prior, "is_active_output", prior.is_active_output)
-            moved = links_of(inlet(prior, "Displacement")) if displaced else ()
+            moved = links_of(inlet(prior, "Displacement")) if item.displaced else ()
             displacement = tuple(("Displacement", link.from_socket) for link in moved if not link.is_muted and link.is_valid and link.from_socket is not None)
 
         def output(added: bpy.types.ShaderNodeOutputMaterial, /) -> Outcome[None]:
             added.target = "CYCLES"
             added.is_active_output = True
-            return wired(added, (("Surface", signal), *displacement)).map(lambda _: None)
+            return wired(added, (("Surface", surface), *displacement)).map(lambda _: None)
 
         return node(bpy.types.ShaderNodeOutputMaterial).bind(output)
 
-    def selected(bindings: Mapping[bpy.types.Material, Signal] | None) -> Signal | None:
-        if bindings is not None:
-            return bindings.get(material) if material is not None else None
-        indexed = ports(material)
-        return indexed.get(name) or indexed.get(bpy.path.display_name(name))
-
-    match route:
+    match signal:
         case bpy.types.ShaderNodeTree():
-            signal = node(bpy.types.ShaderNodeGroup).bind(lambda added: set_group_tree(added, route).map(lambda _: added.outputs[0]))
+            shown = node(bpy.types.ShaderNodeGroup).bind(lambda added: set_group_tree(added, signal).map(lambda _: added.outputs[0]))
+        case bpy.types.NodeSocket():
+            shown = copied(signal)
         case _:
-            signal = option.of_optional(selected(route)).to_result_with(lambda: Fault.of(Reason.ABSENT, material or tree, member=name)).bind(emitted)
-    shader, shown = (bpy.types.ShaderNodeBsdfDiffuse, "Normal") if kind == "NORMAL" else (bpy.types.ShaderNodeEmission, "Color")
-    return signal.bind(lambda socket: node(shader).bind(lambda added: wired(added, ((shown, socket),)))).bind(lambda ready: connected(ready.outputs[0]))
+            bands = completed(map(copied, signal)).bind(lambda held: node(bpy.types.ShaderNodeCombineColor).bind(lambda added: wired(added, enumerate(held))))
+            shown = bands.map(lambda added: added.outputs[0])
+    shader, lane = (bpy.types.ShaderNodeBsdfDiffuse, "Normal") if item.kind == "NORMAL" else (bpy.types.ShaderNodeEmission, "Color")
+    return shown.bind(lambda socket: node(shader).bind(lambda added: wired(added, ((lane, socket),)))).bind(lambda ready: connected(ready.outputs[0]))
 
 
 # --- [SOCKETS]

@@ -11,7 +11,7 @@
 #include <span>
 #include <vector>
 
-#include "graphics/effects/scene.hpp"
+#include "graphics/effects/seen_scene.hpp"
 #include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -24,10 +24,10 @@ namespace {
 using scheduling::as_role;
 using scheduling::every;
 using scheduling::greatest_finite;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::within;
+using scheduling::within_limits;
 
 constexpr auto reference_height = 2.0F;
 
@@ -90,13 +90,8 @@ auto drawable(const effect_ground_weather_scene& scene) -> std::expected<void, s
     const auto& [soil, snow, turbidity] = scene.ground;
     return every(accepted(scene.storm),
         accepted(scene.view),
-        within("ground.soil.spacing", soil.spacing, least_normal, greatest_finite),
-        within("ground.snow.density", snow.density, 1.0, greatest_finite),
-        within("ground.snow.drift", snow.drift, least_normal, greatest_finite),
-        within("ground.snow.feather", snow.feather, least_normal, greatest_finite),
         within("ground.snow.repose.y", snow.repose.y, std::nextafter(snow.repose.x, 2.0F), greatest_finite),
-        within("steps", scene.steps, 1U, 128U),
-        within("time", scene.time, -greatest_finite, greatest_finite));
+        within_limits(scene, scene.time, soil.spacing, snow.density, snow.drift, snow.feather, scene.steps));
 }
 
 auto planned(const effect_ground_weather_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

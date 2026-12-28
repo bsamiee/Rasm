@@ -35,6 +35,28 @@ public struct VectorPath: Hashable, Sendable {
 
     private init(elements: [PathElement]) { (verbs, points) = (elements.map(\.verb), elements.flatMap(\.points)) }
 
+    // --- [ROWS]
+
+    static func paths(_ rows: [vector_path], verbs: [vector_verb], points: [SIMD2<Float>], weights: [Float] = []) -> [Self] {
+        var (verbs, points, weights) = (verbs[...], points[...], weights[...])
+        return rows.map { row in
+            var path = Self()
+            path.verbs = Array(verbs.prefix(Int(row.verb_count)))
+            path.points = Array(points.prefix(path.verbs.reduce(0) { count, verb in count + verb.pointCount }))
+            path.weights = Array(weights.prefix(path.verbs.count { verb in verb == .conic }))
+            path.seed = row.seed
+            (verbs, points, weights) = (verbs.dropFirst(path.verbs.count), points.dropFirst(path.points.count), weights.dropFirst(path.weights.count))
+            return path
+        }
+    }
+
+    @unsafe static func lent(_ paths: [Self], by arena: RecordArena) -> vector_paths {
+        let (verbs, points, weights) = (paths.flatMap(\.verbs), paths.flatMap(\.points), paths.flatMap(\.weights))
+        return unsafe vector_paths(
+            paths: arena.list(paths.map(\.record)), path_count: paths.count, verbs: arena.list(verbs), verb_count: verbs.count, points: arena.list(points), point_count: points.count,
+            weights: arena.list(weights), weight_count: weights.count, samples: nil, sample_count: 0)
+    }
+
     // --- [DRAWING]
 
     public mutating func move(to point: SIMD2<Float>) { append(.move, [point]) }
@@ -276,6 +298,17 @@ extension CGPath {
             }
         }
         return elements
+    }
+}
+
+extension vector_verb {
+    fileprivate var pointCount: Int {
+        switch self {
+        case .move, .line: 1
+        case .quadratic, .conic: 2
+        case .cubic: 3
+        case .close: 0
+        }
     }
 }
 

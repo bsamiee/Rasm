@@ -27,7 +27,7 @@ public enum MaterialLanes: Sendable {
 }
 
 @safe public final class MaterialBake: Sendable {
-    public struct Plane: Sendable {
+    public struct Plane: @unsafe LibraryRecord, Sendable {
         public var texture: any MTLTexture
         public var lanes: MaterialLanes
         public var light: Viewing_lamp?
@@ -44,27 +44,25 @@ public enum MaterialLanes: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct Window: Sendable {
+    @MemberwiseInit(.public) public struct Window: @unsafe LibraryRecord, Sendable {
         public var planes: [Plane] = []
         public var rows: (any MTLTexture)? = nil
         public var rowMask: UInt64 = MaterialMaps.allRows
         public var first: metal_grid_origin = .init()
         public var reduction: UInt32 = 1
 
-        @unsafe fileprivate func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_window> {
-            let stated = try unsafe planes.map { plane throws(RenderingError) in try unsafe plane.record(in: library, arena: arena) }
+        @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_window {
             var window = unsafe material_window()
-            unsafe window.planes = arena.buffer(stated)
-            unsafe window.plane_count = stated.count
+            unsafe (window.planes, window.plane_count) = try arena.lowered(planes, in: library)
             unsafe window.rows = try rows.map(library.opaque)
             unsafe window.row_mask = rows == nil ? 0 : rowMask
             unsafe window.first = first
             unsafe window.reduction = reduction
-            return unsafe arena.copy(CollectionOfOne(window))
+            return unsafe window
         }
     }
 
-    @MemberwiseInit(.public) public struct Instance: Sendable {
+    @MemberwiseInit(.public) public struct Instance: @unsafe LibraryRecord, Sendable {
         public var textures: [(any MTLTexture)?] = []
         public var object: UInt32 = 0
         public var instance: UInt32 = 0
@@ -92,8 +90,7 @@ public enum MaterialLanes: Sendable {
         let library = program.library
         let arena = RecordArena()
         defer { withExtendedLifetime((program, domain, instance, environment, arena)) {} }
-        let given = try unsafe arena.stored(instance.map { instance throws(RenderingError) in try unsafe instance.record(in: library, arena: arena) })
-        let surroundings = try unsafe arena.stored(environment.map { environment throws(RenderingError) in try unsafe environment.record(in: library, arena: arena) })
+        let (given, surroundings) = try unsafe (arena.lowered(instance, in: library), arena.lowered(environment, in: library))
         let grid = try unsafe arena.copy(CollectionOfOne(domain.record(in: library, arena: arena)))
         (self.library, self.domain) = (library, domain)
         unsafe handle = try library.runtime.made { bake, error in unsafe library.runtime.bake_create(program.handle, given, grid, surroundings, memory, pace, bake, error) }
@@ -105,13 +102,15 @@ public enum MaterialLanes: Sendable {
 
     public var cost: material_cost { withExtendedLifetime(self) { unsafe library.runtime.bake_cost_read(handle) } }
 
-    @concurrent public func edit(to program: MaterialProgram, as instance: Instance? = nil) async throws(RenderingError) {
+    @concurrent public func edit(
+        to program: MaterialProgram, as instance: Instance? = nil, in environment: MaterialProgram.Environment? = nil
+    ) async throws(RenderingError) {
         try library.require(program.library)
         try await turns.withLock { () throws(RenderingError) in
             let arena = RecordArena()
-            defer { withExtendedLifetime((self, program, instance, arena)) {} }
-            let given = try unsafe arena.stored(instance.map { instance throws(RenderingError) in try unsafe instance.record(in: library, arena: arena) })
-            try unsafe library.runtime.settled { error in unsafe library.runtime.bake_edit(handle, program.handle, given, error) }
+            defer { withExtendedLifetime((self, program, instance, environment, arena)) {} }
+            let (given, surroundings) = try unsafe (arena.lowered(instance, in: library), arena.lowered(environment, in: library))
+            try unsafe library.runtime.settled { error in unsafe library.runtime.bake_edit(handle, program.handle, given, surroundings, error) }
         }
     }
 
@@ -128,7 +127,7 @@ public enum MaterialLanes: Sendable {
     @concurrent public func write(_ window: Window, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) {
         let arena = RecordArena()
         defer { withExtendedLifetime((window, arena)) {} }
-        let record = try unsafe window.record(in: library, arena: arena)
+        let record = try unsafe arena.copy(CollectionOfOne(window.record(in: library, arena: arena)))
         try await turns.advance(reporting: progress) { parts, cancelled, share throws(RenderingError) in
             try unsafe library.runtime.settled { error in unsafe library.runtime.bake_write(handle, record, nil, parts, cancelled, share, error) }
         }
@@ -138,7 +137,7 @@ public enum MaterialLanes: Sendable {
         try RenderingError.require(commands.device === library.device, .sameDevice)
         let arena = RecordArena()
         defer { withExtendedLifetime((self, window, arena, commands)) {} }
-        let record = try unsafe window.record(in: library, arena: arena)
+        let record = try unsafe arena.copy(CollectionOfOne(window.record(in: library, arena: arena)))
         try unsafe library.runtime.settled { error in
             unsafe library.runtime.bake_write(handle, record, Unmanaged.passUnretained(commands as AnyObject).toOpaque(), 0, nil, nil, error)
         }
@@ -166,6 +165,20 @@ public enum MaterialLanes: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MaterialLanes: Equatable {
+    public static func == (one: Self, other: Self) -> Bool {
+        switch (one, other) {
+        case (.every(let property, let range), .every(let second, let limits)): property == second && range == limits
+        case (.each(let lanes), .each(let others)): lanes.elementsEqual(others, by: identical)
+        case (.every, .each), (.each, .every): false
+        }
+    }
+}
+
+extension MaterialBake.Instance: Equatable {
+    public static func == (one: Self, other: Self) -> Bool { (one.object, one.instance, one.face) == (other.object, other.instance, other.face) && one.textures.elementsEqual(other.textures, by: ===) }
+}
 
 extension AsyncLock where Key == Never {
     @safe func advance(

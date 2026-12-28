@@ -46,8 +46,9 @@ typedef struct field_type {
     uint32_t derived MEANING("1 for a field that varies with the fields it reads and with nothing else");
     const field_member* _Nullable members;
     size_t member_count;
-    uint32_t (*_Nullable constant MEANING("Gives the value of a record that is the same everywhere, and 0 for one that varies. The clock holds the seconds and, in its third lane, the shutter"))(
-        const void* record, packed_float4 clock, packed_float4* value);
+    uint32_t (*_Nullable constant
+        MEANING("Gives the value of a record that is the same everywhere, and 0 for one that varies. Asked once every field it reads is, with what each of them gives in the order of its "
+                "members, and for one it names none for the time of the picture, seconds first and the shutter third"))(const void* record, const packed_float4* inputs, packed_float4* value);
     uint32_t (*_Nullable moving MEANING("1 where the record changes with the time of the picture"))(const void* record);
     float (*_Nullable reach MEANING("Farthest from its point it reads the picture under an effect, for a picture of this width and height"))(const void* record, packed_float2 extent);
     field_made (*_Nullable made MEANING("Makes the rows a shader reads from what the author wrote, as a tree from a path or bands from a tiling and an angle. Bytes of null ask for the length alone"))(
@@ -85,7 +86,7 @@ typedef struct field_graph {
     size_t measurement_count;
     packed_float2 extent MEANING("Width and height of the picture an effect lies on, in the lengths of its site, 0 where they are not known");
     float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time of the picture");
-    float shutter PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the picture is exposed, over which a moving field is averaged");
+    float shutter PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time the picture is exposed, over which a moving field is averaged");
 } field_graph;
 
 typedef struct field_list {
@@ -116,6 +117,8 @@ typedef enum __attribute__((enum_extensibility(closed))) field_refusal : uint32_
     field_refusal_list MEANING("A control inside a list follows the field named, which varies. Entry gives the place of the list and part the row"),
     field_refusal_distribution MEANING("A knot stands at a share of the surface, and the field named has no measurement. The reason gives the field_measure it needs"),
     field_refusal_picture MEANING("The shape named reads a figure from a picture, and none is given or it is a volume"),
+    field_refusal_visits MEANING("The scatter named asks a point to visit more places than metal_scatter_visits, and past that its elements would go missing. "
+                                 "A wider spacing, smaller elements or fewer layers pass"),
     field_refusal_capacity MEANING("The bytes or the pictures do not fit the room given"),
     field_refusal_memory
 } field_refusal;

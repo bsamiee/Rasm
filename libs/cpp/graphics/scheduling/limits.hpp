@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +13,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "plan.h"
 
@@ -34,7 +34,7 @@ struct Control_name {
 
     template <typename Words>
         requires std::is_array_v<Words>
-    consteval Control_name(const Words& words)
+    explicit(false) consteval Control_name(const Words& words)
         : text{std::data(words)} {}
 };
 
@@ -51,18 +51,14 @@ struct Limit {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto kept_within(const scheduling_refusal& stated) -> std::expected<void, scheduling_refusal> {
-    return stated.value >= stated.least && stated.value <= stated.most ? std::expected<void, scheduling_refusal>{} : std::unexpected{stated};
+    return data::outcomes::require(stated.value >= stated.least && stated.value <= stated.most, stated);
 }
 
 auto within(Control_name control, auto value, auto least, auto most, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
     return kept_within({.control = control.text, .value = static_cast<double>(value), .least = static_cast<double>(least), .most = static_cast<double>(most), .row = row, .reserved = 0U});
 }
 
-auto every(const std::same_as<std::expected<void, scheduling_refusal>> auto&... checks) -> std::expected<void, scheduling_refusal> {
-    const std::array outcomes{checks...};
-    const auto refused = std::ranges::find_if_not(outcomes, [](const auto& outcome) static { return outcome.has_value(); });
-    return refused != outcomes.end() ? *refused : std::expected<void, scheduling_refusal>{};
-}
+auto every(const std::same_as<std::expected<void, scheduling_refusal>> auto&... checks) -> std::expected<void, scheduling_refusal> { return data::outcomes::all<scheduling_refusal>(checks...); }
 
 template <std::ranges::input_range Rows, typename Check>
 auto each_row(Rows&& rows, Check check) -> std::expected<void, scheduling_refusal> {
@@ -73,13 +69,13 @@ auto each_row(Rows&& rows, Check check) -> std::expected<void, scheduling_refusa
 // --- [STATED_IN_HEADERS]
 
 template <typename Number>
-constexpr auto limit(const char* control, std::size_t offset, std::uint32_t count, auto least, auto most) -> Limit {
+constexpr auto limit(Control_name control, std::size_t offset, std::uint32_t count, auto least, auto most) -> Limit {
     constexpr auto number = [](std::span<const std::byte> place) static {
         Number held{};
         std::ranges::copy(place.first(sizeof(held)), std::as_writable_bytes(std::span{&held, 1UZ}).begin());
         return static_cast<double>(held);
     };
-    return {.control = control, .offset = offset, .stride = sizeof(Number), .count = count, .number = number, .least = static_cast<double>(least), .most = static_cast<double>(most)};
+    return {.control = control.text, .offset = offset, .stride = sizeof(Number), .count = count, .number = number, .least = static_cast<double>(least), .most = static_cast<double>(most)};
 }
 
 template <typename Record>

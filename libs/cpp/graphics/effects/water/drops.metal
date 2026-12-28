@@ -1,5 +1,5 @@
 #include "drops.h"
-#include "graphics/effects/scene.h"
+#include "graphics/effects/seen_scene.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -248,7 +248,7 @@ template <typename State, typename Step>
         };
         const Turned here = turned(position);
         const auto spread = [&] {
-            const int2 aside = metal::select(int2(1), int2(-1), position + 1U >= extent);
+            const int2 aside = metal::select(int2(effect_drops_beside), int2(-effect_drops_beside), position + uint(effect_drops_beside) >= extent);
             const float2 right = turned(uint2(metal::max(int2(position) + int2(aside.x, 0), 0))).shift - here.shift + float2(float(aside.x) * frame.pixel, 0.0F);
             const float2 below = turned(uint2(metal::max(int2(position) + int2(0, aside.y), 0))).shift - here.shift + float2(0.0F, float(aside.y) * frame.pixel);
             return shown(here.shift, density * metal::max(metal::length(right), metal::length(below)));

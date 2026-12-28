@@ -6,9 +6,12 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/sequences.h"
 #include "layers.h"
+#include "lobes.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -42,6 +45,7 @@ struct Fiber_response {
     float4 headings;
     float scale;
     Energy outgoing;
+    float4 metamerism;
 
     auto normal() const -> float3 { return frame[2]; }
 
@@ -78,6 +82,42 @@ struct Fiber_response {
         return frame * float3(sine, heading.y, heading.x);
     }
 
+    template <typename Room, typename Lights>
+    [[gnu::always_inline]] auto lit(const Surroundings<Room, Lights> around) const -> Seen_light {
+        constexpr uint taps = 16U;
+        const auto looked = [&](const Mirror_lobe look) { return around.room.arriving(look); };
+        const auto sent = [&](const uint order, const float3 sum) { return sum + contribution(shares[int(order)], [&] { return blob(order).reflected(looked); }); };
+        const auto ring = [&] { return 0.5F * (looked(Mirror_lobe::lambertian(normal())) + looked(Mirror_lobe::lambertian(-normal()))); };
+        const Response<Fiber_response> response{*this, basis(normal()), outgoing.total()};
+        const auto shone = [&](const uint lamp, const float3 sum) {
+            const Light even{with<&metal_light::radiance>(metal_light(around.lamps.held[lamp]), packed_float3(1.0F))};
+            return sum + around.lamps.lamp_seen(lamp).lit(response.illuminated<taps>(even, around.point, sample_sequence(uint2(0U), 0U, 0U, taps)), metamerism);
+        };
+        return {fold(Steps<metal_most_lamps>(around.lamps.count), fold(Steps<3U>(), contribution(shares[3], ring), sent), shone), float3(0.0F)};
+    }
+
+private:
+    MEANING("One of its three lobes as a room lights it, round the direction most of its light takes") auto blob(const uint order) const -> Mirror_lobe {
+        constexpr float logistic_width = 1.6F;
+        const float2 turned = bearing(headings[order]).yx;
+        const float3 axis = frame * float3(-sines[order], cosines[order] * turned);
+        const float2 widths = metal::min(M_SQRT2_F * float2(metal::sqrt(variances[order]), logistic_width * scale * cosines[order]), 1.0F);
+        const metal::float2x3 spread(widths.x * (frame * float3(cosines[order], sines[order] * turned)), widths.y * (frame * float3(0.0F, turned.y, -turned.x)));
+        const metal::float3x3 surface = basis(axis, axis);
+        const float2 along = surface[0] * spread;
+        const float2 across = surface[1] * spread;
+        const float2 reach = metal::max(float2(metal::length(along), metal::length(across)), Mirror_lobe::narrowest);
+        return {
+            .axis = surface[2],
+            .normal = surface[2],
+            .along = reach.x,
+            .across = reach.y,
+            .facets = 1.0F,
+            .cosine = 1.0F,
+            .correlation = metal::clamp(metal::dot(along, across) / (reach.x * reach.y), -Mirror_lobe::steepest_moment, Mirror_lobe::steepest_moment),
+        };
+    }
+
     static auto scaled_bessel(const float4 argument) -> float4 {
         const float4 squared = argument * argument;
         return 0.5F * (1.0F + metal::exp(-2.0F * argument)) * metal::rsqrt(metal::sqrt(1.0F + 0.25F * squared)) * (1.0F + 0.24273F * squared) / (1.0F + 0.43023F * squared);
@@ -89,11 +129,7 @@ struct Fiber {
     float3 absorption;
     float3 axis;
     float3 normal;
-
-    static constexpr constant float3 longitudinal_roughness_fit = float3(0.726F, 0.812F, 3.7F);
-    static constexpr constant float3 azimuthal_roughness_fit = float3(0.265F, 1.194F, 5.372F);
-    static constexpr constant float absorption_fit[] = {0.245F, 5.574F, -10.73F, 2.532F, -0.215F, 5.969F};
-    static constexpr constant metal::float2x3 melanin_absorption = metal::float2x3(float3(0.419F, 0.697F, 1.37F), float3(0.187F, 0.4F, 1.05F));
+    float4 metamerism = float4(0.0F);
 
     static auto absorbing(const float3 color, const float spread) -> float3 {
         const float crossed = fold(Steps<sizeof(absorption_fit) / sizeof(float)>(), 0.0F, [&](const uint power, const float held) { return held * spread + absorption_fit[power]; });
@@ -136,8 +172,15 @@ struct Fiber {
             .headings = 2.0F * (metal::asin(offset) - order * metal::asin(bent)) + M_PI_F * order,
             .scale = metal::sqrt(M_PI_F / 8.0F * turning * turning + 3.0F * M_1_PI_F * M_1_PI_F * azimuthal),
             .outgoing = {.mirrored = shares * float4(1.0F)},
+            .metamerism = metamerism,
         };
     }
+
+private:
+    static constexpr constant float3 longitudinal_roughness_fit = float3(0.726F, 0.812F, 3.7F);
+    static constexpr constant float3 azimuthal_roughness_fit = float3(0.265F, 1.194F, 5.372F);
+    static constexpr constant float absorption_fit[] = {0.245F, 5.574F, -10.73F, 2.532F, -0.215F, 5.969F};
+    static constexpr constant metal::float2x3 melanin_absorption = metal::float2x3(float3(0.419F, 0.697F, 1.37F), float3(0.187F, 0.4F, 1.05F));
 };
 
 }

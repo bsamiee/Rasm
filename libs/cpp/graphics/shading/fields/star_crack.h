@@ -35,7 +35,8 @@ typedef struct SUBJECT(pattern) field_star_crack {
     float reach PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Distance over which concentric cracks and loose shards thin out by 2.72") USUAL(0.03F, 1.0F);
     float chord PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Concentric cracks run round at 0 and straight from one radial crack to the next at 1");
     float arc PARAMETER(parameter_unit_radian, 0.0F, 6.2832F, "Turn about the blow over which a concentric crack runs on before it ends, 0 for one cracked anew in each shard") USUAL(0.8F, 3.0F);
-    float drift PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Radius such a crack gains or loses over a whole turn, over its radius") USUAL(0.2F, 2.0F);
+    float drift PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Radius such a crack gains or loses over a whole turn, over that of the innermost one, so it runs steeper the nearer the blow it lies")
+        USUAL(0.5F, 2.5F);
     float stepping PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Median step it takes where it meets a radial crack, over its radius, one in ten reaching six times that") USUAL(0.01F, 0.05F);
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return metal::min(first, reach) > 0.0F && growth > 1.0F; }
@@ -283,11 +284,11 @@ inline auto field_star_crack::crossing(const thread Crack_sector& sector, const 
     };
     const Run run = arc > 0.0F ? passing() : Run{branch(sector.key, row), 0.0F};
     const float3 draw = unit_draws(run.key, 4U).xyz;
-    const float turned = metal::copysign(metal::log(1.0F + drift), draw.z - 0.5F) * run.place;
+    const float shift = offset(sector);
+    const float turned = metal::copysign(drift, draw.z - 0.5F) * metal::powr(growth, shift - float(band)) * run.place;
     const float stepped = 0.5F * stepping * metal::tan(M_PI_F * (unit_draws(sector.key, row, 4U).x - 0.5F));
     const float strayed = unevenness * (draw.x - 0.5F) + (turned + stepped) / metal::log(growth);
     const float order = float(band) + strayed * metal::rsqrt(1.0F + 4.0F * strayed * strayed);
-    const float shift = offset(sector);
     const float distance = first * metal::powr(growth, metal::max(order - shift, 0.0F));
     return {order, distance, order > shift && draw.y < concentric * metal::exp(-distance / reach)};
 }

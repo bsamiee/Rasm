@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/section.h"
 #include "graphics/shading/fields/field.h"
@@ -9,6 +10,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/interlacing.h"
+#include "graphics/materials/structure/tool_marks.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
@@ -80,6 +82,13 @@ ROWS(material_link);
 
 typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mail {
     material_link_rows links MEANING("Links of one cell, the rows of mail repeating it. A chain is a cell of two links as wide as the pitch of both");
+    material_guide hem PARAMETER(
+        parameter_unit_meter, -1000.0F, 1000.0F, "Distance above the hem, whose lines the rows follow, round a neck or across a shoulder. Rows run straight where it follows no field");
+    material_guide around PARAMETER(
+        parameter_unit_meter, -1000.0F, 1000.0F, "Distance along the rows, as a turn about a neck gives it, so links spread where rows widen. Straight where it follows no field");
+    packed_float2 opening PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Distance between rows at the hem and high above it, where the mail below pulls them apart, over that of the cell, 0 for the same")
+        USUAL(0.7F, 1.1F) LANES("hem", "above");
+    float hanging PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height above the hem over which they come 0.63 of the way from one to the other") USUAL(0.05F, 0.5F);
     packed_float2 cell PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Width of that cell along a row and height across the rows") USUAL(0.004F, 0.05F);
     float shift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of each row of cells over the one before, over their width");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the rows run in");
@@ -93,18 +102,21 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mail {
     float rub PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Distance from a contact over which that rubbing fades") USUAL(0.0001F, 0.001F);
     float coil PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the wire links are cut from, which gives each its own marks and tone") USUAL(0.0F, 10.0F);
     uint32_t seed SEED("Draw of the links");
+    uint32_t reserved;
 #ifdef __METAL_VERSION__
     auto spacings() const -> metal::array<Pattern_steps, 1>;
+
+    auto rows(const Dual<2> above) const -> Dual<2>;
 #endif
     STAGE
 } material_mail;
 
-static_assert(sizeof(material_link) == 112U && sizeof(material_mail) == 72U && alignof(material_mail) == 8U);
+static_assert(sizeof(material_link) == 112U && sizeof(material_mail) == 232U && alignof(material_mail) == 8U);
 
 #ifdef __METAL_VERSION__
 
 struct Link_pose {
-    float3 center;
+    float3 center MEANING("Meters from the place in view, along the rows, across them and out");
     float2 heading;
     float2 lean MEANING("Cosine and sine");
     float2 oval MEANING("Departure from a true circle in meters, turning twice around the link");
@@ -113,8 +125,8 @@ struct Link_pose {
     float tone;
     uint key;
 
-    auto across(const float2 site) const -> float2 {
-        const float2 offset = site - center.xy;
+    auto across(const float2 place = 0.0F) const -> float2 {
+        const float2 offset = place - center.xy;
         return float2(metal::dot(offset, heading), wedge(heading, offset));
     }
 
@@ -227,6 +239,15 @@ inline auto material_link::separation(const float3 at, const Link_pose pose) con
 
 inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { return {{{float2(cell[0], 0.0F), float2(shift * cell[0], cell[1]), direction}}}; }
 
+inline auto material_mail::rows(const Dual<2> above) const -> Dual<2> {
+    const float2 ends = metal::select(float2(opening), float2(1.0F), float2(opening) <= 0.0F);
+    const float height = metal::max(above.value, 0.0F);
+    const float near = hanging > 0.0F ? metal::exp(-height / hanging) : 0.0F;
+    const float apart = metal::mix(ends.y, ends.x, near);
+    const float counted = metal::min(above.value, 0.0F) / ends.x + (height + hanging * metal::log(apart / ends.x)) / ends.y;
+    return above.mapped(-counted, -1.0F / apart, safe_div((ends.y - ends.x) * near, hanging * apart * apart));
+}
+
 [[gnu::always_inline]] inline auto material_mail::operator()(const Surface_state held) const -> Surface_state {
     constexpr uint visits = 1024U;
     constexpr int widest = 3;
@@ -246,38 +267,55 @@ inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { 
         float shade;
     };
 
+    const Repeating_lattice lattice = repeating(spacings()[0], hem.stated() || around.stated() ? Pattern_period() : held.period.on(held.stock));
+    const metal::float2x2 axes = metal::transpose(lattice.stated);
+    const Strand_guide laid{
+        around.stated() ? around(held.stock).without_unresolved_variance() : plane_axis(held.stock, axes[0]),
+        hem.stated() ? rows(hem(held.stock).without_unresolved_variance()) : plane_axis(held.stock, axes[1]),
+        false
+    };
+    const auto meters = [&](const Dual<2> way) { return safe_div(1.0F, metal::length(metric_relief(held.stock, way).slope), 1.0F); };
+    const float2 scale(meters(laid.along), meters(laid.across));
+    const auto leaning = [&](const material_link own) { return metal::copysign(metal::acos(metal::min(metal::cos(own.lean) * (hem.stated() ? scale.y : 1.0F), 1.0F)), own.lean); };
+
     const auto linked = [&](const Extent extent) -> Surface_state {
         const float2 size(cell);
-        const Repeating_lattice lattice = repeating(spacings()[0], held.period);
-        const metal::float2x2 axes = metal::transpose(lattice.stated);
-        const Strand_guide rows{plane_axis(held.stock, axes[0]), plane_axis(held.stock, axes[1]), false};
-        const auto hung = [&](const uint stream) { return drift > 0.0F ? undulating(rows, reach, 1.0F, branch(seed, stream)) * (drift * noise_reach) : Dual<2>(); };
-        const Dual<2> along = rows.along + hung(1U);
-        const Dual<2> across = rows.across + hung(2U);
+        const auto swayed = [&](const uint stream) { return drift > 0.0F ? undulating(laid, reach, 1.0F, branch(seed, stream)) * (drift * noise_reach) : Dual<2>(); };
+        const Dual<2> along = laid.along + swayed(1U);
+        const Dual<2> across = laid.across + swayed(2U);
         const float2 site(along.value, across.value);
+        const Dual<2> right_of = (along - site.x) * scale.x;
+        const Dual<2> below_of = (across - site.y) * scale.y;
+        const metal::float2x2 pixels = inverted(metal::transpose(metal::float2x2(right_of.slope, below_of.slope)));
+        const float3 bends = held.stock.normal() * held.stock.curvature;
+        const auto proud = [&](const float2 beside) {
+            const float2 away = pixels * beside;
+            return -0.5F * metal::dot(bends, float3(away.x * away.x, 2.0F * away.x * away.y, away.y * away.y));
+        };
         const float pixel = held.stock.footprint();
         const float seen = frequency_clamp(pixel / extent.finest);
 
         const float line = metal::floor(site.y / size.y);
         const int2 home(int(metal::floor(site.x / size.x - shift * line)), int(line));
-        const int2 half_window = int2(metal::clamp(metal::ceil(extent.reach / size), 1.0F, float(widest)));
+        const int2 half_window = int2(metal::clamp(metal::ceil(extent.reach / (size * scale)), 1.0F, float(widest)));
         const int2 window = 2 * half_window + 1;
         const uint count = uint(window.x * window.y) * links.count;
 
         const auto link_of = [&](const uint index) -> material_link { return links.first[index % links.count]; };
         const auto posed = [&](const uint index, const material_link own) -> Link_pose {
-            const int place = int(index / links.count);
-            const int2 own_cell = home + int2(place % window.x, place / window.x) - half_window;
+            const int number = int(index / links.count);
+            const int2 own_cell = home + int2(number % window.x, number / window.x) - half_window;
             const uint4 words = pcg(uint4(as_type<uint2>(lattice.wrapped(own_cell)), seed, index % links.count));
             const float4 stray = metal::clamp(normal_quantile(unit_draws(words)), -farthest, farthest);
             const float4 draw = unit_draws(pcg(words));
             const float4 further = unit_draws(branch(words.x, 1U));
             const float ringed = slack * safe_div(own.radius, own.radius + own.length) * normal_quantile(further.y);
             const float2 middle = float2(float(own_cell.x) + shift * float(own_cell.y), float(own_cell.y)) + float2(own.place);
+            const float2 place = (middle * size - site) * scale + tolerance * stray.xy;
             return {
-                .center = float3(middle * size + tolerance * stray.xy, own.rise),
+                .center = float3(place, own.rise + proud(place)),
                 .heading = bearing(own.direction + ringed),
-                .lean = bearing(metal::clamp(own.lean + slack * stray.z, -M_PI_2_F, M_PI_2_F)),
+                .lean = bearing(metal::clamp(leaning(own) + slack * stray.z, -M_PI_2_F, M_PI_2_F)),
                 .oval = irregularity * own.radius * stray.w * bearing(math_tau * draw.x),
                 .seat = metal::fract((further.x < turned ? 0.5F - own.join.place : own.join.place) + own.join.stray * normal_quantile(draw.y)),
                 .hand = draw.z < 0.5F ? -1.0F : 1.0F,
@@ -295,8 +333,8 @@ inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { 
             const material_link own = link_of(place >> 1U);
             const Link_pose pose = posed(place >> 1U, own);
             const float side = (place & 1U) != 0U ? -1.0F : 1.0F;
-            const Dual<2> right = along - pose.center.x;
-            const Dual<2> below = across - pose.center.y;
+            const Dual<2> right = right_of - pose.center.x;
+            const Dual<2> below = below_of - pose.center.y;
             const Dual<2> u = right * pose.heading.x + below * pose.heading.y;
             const Dual<2> v = below * pose.heading.x - right * pose.heading.y;
             const Link_crossing hit = own.crossing(float2(u.value, v.value), pose, side);
@@ -339,7 +377,7 @@ inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { 
                 .area = shape_coverage(outside),
                 .along = beside + coil * pose.tone,
                 .offset = offset,
-                .point = float3(site, height.value),
+                .point = float3(0.0F, 0.0F, height.value),
                 .normal = normal,
                 .thickness = own.wire.thickness,
                 .riveted = from.value < join.rivet,
@@ -352,7 +390,7 @@ inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { 
             const auto ranked = fold(Steps<visits>(count), Ranking<4U>{}, [&](const uint index, const Ranking<4U> before) {
                 const material_link own = link_of(index);
                 const Link_pose pose = posed(index, own);
-                const float2 at = pose.across(site);
+                const float2 at = pose.across();
                 const auto met = [&](const Ranking<4U> above, const uint lower) {
                     const Link_crossing hit = own.crossing(at, pose, lower != 0U ? -1.0F : 1.0F);
                     return hit.outside < 0.5F * pixel ? above.met(-pose.center.z - hit.rise, 2U * index + lower) : above;
@@ -371,7 +409,7 @@ inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { 
                         const float gap = metal::max(other.separation(own.point, pose), 0.0F);
                         return {metal::min(before.contact, gap), before.shade + metal::saturate(1.0F - other.separation(above, pose) / open)};
                     };
-                    return index != woven.front >> 1U && within(other, pose, pose.across(site), 2.0F * open) ? measured() : before;
+                    return index != woven.front >> 1U && within(other, pose, pose.across(), 2.0F * open) ? measured() : before;
                 });
                 const float rubbed = worn * metal::exp(-near.contact * near.contact / (rub * rub));
                 const Surface_location wire = Surface_location::of(Dual_vector<3, 2>{{{own.along, own.offset, Dual<2>()}}});
@@ -410,13 +448,13 @@ inline auto material_mail::spacings() const -> metal::array<Pattern_steps, 1> { 
     const Extent extent = fold(Steps<field_rows_limit>(links.count), Extent{}, [&](const uint index, const Extent before) {
         const material_link own = links.first[index];
         const auto measured = [&]() -> Extent {
-            const float2 lean = bearing(own.lean);
+            const float2 lean = bearing(leaning(own));
             const float2 turned = metal::abs(bearing(own.direction));
             const float2 half_extent = own.extent();
             const float2 flat(half_extent.x, half_extent.y * lean.x + 0.5F * own.wire.thickness * metal::abs(lean.y));
             const float high = half_extent.y * metal::abs(lean.y) + 0.5F * own.wire.thickness * lean.x;
             const float edgewise = 2.0F * M_1_PI_F * own.wire.thickness * metal::abs(lean.y);
-            const float shown = own.around() * (own.wire.width * lean.x + edgewise) / (cell[0] * cell[1]);
+            const float shown = own.around() * (own.wire.width * lean.x + edgewise) / (cell[0] * cell[1] * scale.x * scale.y);
             const float leaning = metal::min(safe_div(lean.y * lean.y, lean.x * lean.x, 4.0F), 4.0F);
             const float round = own.wire.rounding * metal::min(own.wire.thickness / own.wire.width, 1.0F);
             return {

@@ -28,22 +28,39 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.addons.settings.presets import Preset
+from rasm.datablocks.collections import layer_collections
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scenes, ViewLayers
-from rasm.datablocks.objects.collections import layer_collections
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present
 from rasm.records.names import label
 from rasm.records.transactions import commit
-from rasm.render.view_layers.collections import Extent, restrict_collection, RESTRICTIONS, split_layers
 from rasm.render.view_layers.freestyle import Freestyle, LINE_STYLES
 from rasm.render.view_layers.line_art import DRAWINGS, INKS, LineArt
 from rasm.render.view_layers.overrides import Clay, LayerMaterial, ShaderAovs
-from rasm.render.view_layers.selection import colors, layer_listing, layer_of, LAYER_TAG, LayerTag, Palette, rename_layers, render_alone, rendered_layers, Role, SATURATION, spread, VALUE
+from rasm.render.view_layers.selection import (
+    colors,
+    Extent,
+    layer_listing,
+    layer_of,
+    LAYER_TAG,
+    LayerTag,
+    Palette,
+    rename_layers,
+    render_alone,
+    rendered_layers,
+    restrict_collection,
+    RESTRICTIONS,
+    Role,
+    SATURATION,
+    split_layers,
+    spread,
+    VALUE,
+)
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -234,7 +251,7 @@ def view_layer_split(call: Call[Splitting]) -> Outcome[OperatorResult]:
     )
 
 
-def _seeded_extent(_properties: Restricting, event: bpy.types.Event, _addon: Addon) -> dict[str, Value]:
+def _seeded_extent(_call: Call[Restricting], event: bpy.types.Event) -> dict[str, Value]:
     return {"extent": (Extent.ISOLATE if event.ctrl else Extent.CHILDREN if event.shift else Extent.ONE).name}
 
 
@@ -245,11 +262,8 @@ def collection_state(call: Call[Restricting]) -> Outcome[OperatorResult]:
 
     def restricted(layer: bpy.types.ViewLayer) -> Outcome[int]:
         root = layer.layer_collection
-        return (
-            option
-            .of_optional(next((node for node, _ in layer_collections(root) if node.collection.session_uid == held.collection), None))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=held.collection))
-            .bind(lambda target: restrict_collection(layer, target, held.flag, value=held.value, extent=Extent[held.extent]))
+        return present(root, held.collection, next((node for node, _ in layer_collections(root) if node.collection.session_uid == held.collection), None)).bind(
+            lambda target: restrict_collection(layer, target, held.flag, value=held.value, extent=Extent[held.extent])
         )
 
     return (
@@ -400,7 +414,7 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Line drawings of the scene as presets, each a set of pens. Applying one draws the scene, or gives its drawing other pens."""
         presets = PresetList(
             preset=Preset(key="line_art", decoder=msgspec.json.Decoder(LineArt), stock={"Technical Drawing": LineArt()}),
-            current=lambda addon, context: _line_art_read(addon, context).bind(lambda held: held.to_result_with(lambda: Fault.of(Reason.ABSENT, context.scene, member="line drawing"))),
+            current=lambda addon, context: _line_art_read(addon, context).bind(lambda held: present(context.scene, "line drawing", held)),
             apply=_line_art_drawn,
             matches=lambda addon, context, values: _line_art_read(addon, context).map(lambda held: tuple(held == Some(value) for value in values)),
         )

@@ -1,0 +1,91 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <numbers>
+#include <ranges>
+
+#include "graphics/effects/volumes/lit_scene.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/light/media.h"
+#include "graphics/shading/light/sources.h"
+#include "graphics/shading/primitives.h"
+#include "metal/operation.hpp"
+
+namespace effects {
+
+using Catch::Matchers::WithinRel;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+namespace {
+
+constexpr std::uint32_t side = 8U;
+constexpr metal_medium_coefficients fog{.absorption = {.x = 0.01F, .y = 0.02F, .z = 0.1F}, .scattering = {.x = 0.04F, .y = 0.08F, .z = 0.1F}};
+constexpr effect_volume bank{
+    .place = {.origin = {.x = -20, .y = -20, .z = -8}}, .size = {.x = 40, .y = 40, .z = 5}, .amount = 1, .medium = {.code = metal_medium_code_coefficients, .coefficients = fog}, .tint = {1, 1, 1}
+};
+
+auto lit_bank(const metal_light& sun, std::uint32_t samples) -> effect_volume_scene {
+    return {
+        .view =
+            {.camera =
+                    {.camera =
+                            {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}},
+                                .lens = {.kind = shading_camera_projection_orthographic, .width = side, .height = side, .size = {2, 2}}},
+                        .depth = {.scale = 1, .empty = std::numeric_limits<float>::infinity()}},
+                .march = {.samples = samples, .growth = 1},
+                .up = {0, 1, 0},
+                .froxels = {.growth = 1},
+                .slices = 1,
+                .pixels = 1,
+                .shadow_samples = 1,
+                .shadow_growth = 1,
+                .cells = 8},
+        .volume_count = 1U,
+        .volumes = &bank,
+        .lamps = &sun,
+        .lamp_count = 1U
+    };
+}
+
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("A lit bank of fog attenuates and scatters by its closed form up to the surface behind it", "[gpu][volumes]") {
+    const auto surface = GENERATE(4.0F, 6.5F, 40.0F);
+    const auto samples = GENERATE(1U, 24U);
+    CAPTURE(surface, samples);
+    @autoreleasepool {
+        constexpr auto radius = 0.00465F;
+        const auto radiance = static_cast<float>(2 / (std::numbers::pi * std::pow(std::sin(double{radius}), 2.0)));
+        const metal_light sun{.shape = metal_light_shape_distant, .center = {0, 1, 0}, .angular_radius = radius, .radiance = {radiance, radiance, radiance}};
+        const auto scene = lit_bank(sun, samples);
+        const test::metal::Operation_stage stage{side, side};
+        const auto depth = stage.plane([surface](std::uint32_t, std::uint32_t) { return std::array{surface, 0.0F, 0.0F, 0.0F}; });
+        const auto seen = [&](effect_volume_role role) { return stage.picture(effect_volume_plan, scene, role, {{.role = effect_volume_role_depth, .object = depth}}); };
+        const auto light = seen(effect_volume_role_light);
+        const auto transmission = seen(effect_volume_role_transmission);
+        const auto length = std::clamp(double{surface}, 3.0, 8.0) - 3;
+        std::ranges::for_each(std::views::indices(light.size() * 3U), [&](std::size_t place) {
+            const auto at = place / 3U;
+            const auto index = place % 3U;
+            CAPTURE(at, index);
+            const auto channel = [index](const packed_float3& color) { return double{std::array{color.x, color.y, color.z}.at(index)}; };
+            const auto extinction = channel(fog.absorption) + channel(fog.scattering);
+            const auto passed = std::exp(-extinction * length);
+            const auto buried = 19 + (2 * (static_cast<double>(at / side) + 0.5) / side);
+            CHECK_THAT(double{transmission[at].at(index)}, WithinRel(passed, 1e-3));
+            CHECK_THAT(double{light[at].at(index)}, WithinRel(2 / (4 * std::numbers::pi) * channel(fog.scattering) / extinction * (1 - passed) * std::exp(-extinction * buried), 1e-3));
+        });
+    }
+}
+
+}

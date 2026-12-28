@@ -122,9 +122,9 @@ static inline auto twinned(const Crystallite crystal, const float3 fall, const f
 
 static inline auto low_flank(const Crystallite crystal, const material_crystal_habit habit, const float3 up, const float share, const Surface_location at) -> float {
     constexpr float variation = 0.6F;
-    const float half_angle = arm_half_angle(habit);
+    const float half_angle = habit.half_angle();
     const float2 fork = bearing(half_angle);
-    const auto axes = arm_axes(M_PI_F / half_angle, crystal.local.xy);
+    const auto axes = habit.arm(M_PI_F / half_angle, crystal.local.xy);
     const float2 lowest = fork * (-safe_normalize(up.xy) * axes);
     const float widest = metal::cospi(share * metal::length(up.xy));
     const bool own = lowest.x + lowest.y > widest;
@@ -163,7 +163,7 @@ static inline auto grooved(const Crystallite crystal, const float size, const fl
     const auto faced = [&](const Crystallite crystal) -> Grain_face {
         const Dendrite_ridge ridge = ridged(dendrite, habit, crystal, at);
         const Grain_face bare = with<&Grain_face::ridges, &Grain_face::tone>(
-            grooved(crystal, habit.size, groove, groove_width, at), ridge.grain, exponential_draw(toning * metal::rsqrt(crystal.population), crystal.draw.z));
+            grooved(crystal, habit.size, groove, groove_width, at), ridge.grain, log_triangular(toning * metal::rsqrt(crystal.population), crystal.draw.z));
         const auto single = [&] {
             const float3 up = at.normal() * crystal.frame;
             const float3 fall = slope * (metal::abs(up.z) * up - float3(0.0F, 0.0F, metal::copysign(1.0F, up.z)));
@@ -198,11 +198,10 @@ static inline auto grooved(const Crystallite crystal, const float size, const fl
         const auto flat = phase_mixed(bright, toned(held.surface, float3(dull_tint), dull_roughness), face.dull);
         const Dual<2> sunk = with<&Dual<2>::slope_covariance>(face.groove, metal::float2x2(0.0F));
         const auto cut = [&] {
-            const Worked_relief before = Worked_relief::found(held);
             const auto walls = widened(flat, metric_relief(at, face.groove).slope_covariance * (1.0F / face.grooved));
-            return before.marked(before.height + sunk, 0.0F, 0.0F, groove, groove_width).left(held).with<&Surface_state::surface>(phase_mixed(flat, walls, face.grooved));
+            return Worked_relief::sunk(held, sunk, groove, groove_width).with<&Surface_state::surface>(phase_mixed(flat, walls, face.grooved));
         };
-        return (face.grooved > 0.0F ? cut() : held.with<&Surface_state::surface>(flat)).with<&Surface_state::element>(face.key).raised(face.relief + sunk);
+        return (face.grooved > 0.0F ? cut() : held.with<&Surface_state::surface>(flat)).with<&Surface_state::element>(face.key).raised(face.relief);
     };
     return habit.size > 0.0F ? formed() : held;
 }
@@ -212,14 +211,13 @@ static inline auto grooved(const Crystallite crystal, const float size, const fl
 static inline auto rippled(const Dual<2> turns, const float height) -> Dual<2> { return Profile<Sine_shape>{}(turns) * (2.0F * height) - height; }
 
 inline auto material_pool::waved(const Dual_vector<2, 2> place) const -> Dual<2> {
-    constexpr float gravity = 9.80665F;
     const Steps<material_pool_waves> count(steepness > 0.0F ? waves : 0.0F);
     const float slope = steepness * metal::sqrt(2.0F / metal::max(float(count.count), 1.0F));
     return fold(count, Dual<2>(), [&](const uint index, const Dual<2> sum) {
         const float4 draw = unit_draws(index, seed);
         const float number = math_tau / wavelength * metal::powr(shortening, float(index) + draw.y);
         const float bound = number * capillary;
-        const float rate = metal::sqrt(gravity * number * (1.0F + bound * bound) * metal::precise::tanh(number * depth));
+        const float rate = metal::sqrt(standard_gravity * number * (1.0F + bound * bound) * metal::precise::tanh(number * depth));
         const float passed = rate > 0.0F ? coordinate_remainder(time, math_tau / rate) * rate : 0.0F;
         const Dual<2> phase = dot(place, bearing(direction + turning * (2.0F * draw.x - 1.0F))) * number - passed;
         return sum + rippled(phase / math_tau + draw.z, slope / number);

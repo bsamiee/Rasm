@@ -34,6 +34,7 @@ using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
+using scheduling::includes;
 using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
@@ -41,8 +42,10 @@ using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
+using scheduling::supplies;
 using scheduling::unlimited;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -282,6 +285,11 @@ auto kept_spectrum(Plan& plan, std::uint32_t role, const Tiling& tiling, std::in
     });
 }
 
+auto reach_of(const imaging_convolution& spread) -> std::vector<Reach> {
+    const bool wraps = spread.across == metal_wrap_mode_code_periodic || spread.down == metal_wrap_mode_code_periodic;
+    return wraps ? std::vector<Reach>{} : std::vector{Reach{.across = static_cast<std::uint16_t>(spread.width / 2U), .down = static_cast<std::uint16_t>(spread.height / 2U)}};
+}
+
 auto spread_in_tiles(Plan& plan, const Tiling& tiling, const scheduling_request& request, Resource scene, Resource spectrum, Resource picture) -> void {
     const auto side = side_constant(tiling);
     const auto band = tiling.band;
@@ -293,7 +301,7 @@ auto spread_in_tiles(Plan& plan, const Tiling& tiling, const scheduling_request&
         const auto rows = std::min(band, tiling.rows() - first);
         plan.update(over_lines(tiling, "imaging_convolution_rows", 2U * tiling.record.pairs, rows * tiling.side / tiling.lines()),
             light,
-            {.resources = {scene}, .records = {Record{tiling.stated}, Record{tiling.at(first)}}, .constants = {side}},
+            {.resources = {scene}, .records = {Record{tiling.stated}, Record{tiling.at(first)}}, .constants = {side}, .reach = reach_of(tiling.stated)},
             turn == 0U ? scheduling_access_written : scheduling_access_updated);
         transformed_lines(plan, tiling, light, first % tiling.record.rows_held * tiling.row_lines(), rows * tiling.row_lines(), 1.0F);
         std::ranges::for_each(tiling.finished(first, rows), [&](const Finished& made) {
@@ -301,7 +309,7 @@ auto spread_in_tiles(Plan& plan, const Tiling& tiling, const scheduling_request&
             const auto lines = 2U * partner * made.rows;
             auto product = over_lines(tiling, "imaging_convolution_product", tiling.side / tiling.lines(), lines);
             product.weight = static_cast<float>(tiling.across.blocks * tiling.down.blocks);
-            plan.update(product, landed, {.resources = {light, spectrum}, .records = {placed}, .constants = {side}}, scheduling_access_written);
+            plan.update(product, landed, {.resources = {light, spectrum}, .records = {placed}, .constants = {side}, .reach = {Reach{}, Reach{}}}, scheduling_access_written);
             transformed_lines(plan, tiling, landed, 0U, lines * tiling.down.hop, -1.0F);
             const scheduling_pass join{
                 .function = "imaging_convolution_join",
@@ -309,8 +317,10 @@ auto spread_in_tiles(Plan& plan, const Tiling& tiling, const scheduling_request&
                 .origin = {0U, made.top * tiling.down.hop, 0U},
                 .cut = scheduling_axis_flags_all
             };
-            plan.update(
-                join, picture, {.resources = {scene, landed}, .records = {Record{tiling.stated}, placed}, .constants = {side}}, made.top == 0U ? scheduling_access_written : scheduling_access_updated);
+            plan.update(join,
+                picture,
+                {.resources = {scene, landed}, .records = {Record{tiling.stated}, placed}, .constants = {side}, .reach = {Reach{}, Reach{}}},
+                made.top == 0U ? scheduling_access_written : scheduling_access_updated);
         });
     });
 }
@@ -327,7 +337,7 @@ auto planned(const imaging_convolution& convolution, const scheduling_request& r
             const auto spread = plan.supplied(imaging_convolution_role_spread, plane(scheduling_format_any, convolution.width, convolution.height));
             plan.output({.function = "imaging_convolution_taps", .weight = static_cast<float>(taps)},
                 as_role(imaging_convolution_role_picture, any),
-                {.resources = {scene, spread}, .records = {Record{convolution}}});
+                {.resources = {scene, spread}, .records = {Record{convolution}}, .reach = reach_of(convolution)});
         };
         const auto in_tiles = [&] {
             const auto tiling = tiled(convolution, request);
@@ -346,22 +356,31 @@ auto planned(const imaging_convolution& convolution, const scheduling_request& r
 
 auto carried(const imaging_deconvolution& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& filter = settings.filter;
+    const bool given = includes(request.held, imaging_deconvolution_role_spread);
     return every(sized(request),
-        within("filter.width", filter.width, 1.0, imaging_deconvolution_most_taps),
-        within("filter.height", filter.height, 1.0, imaging_deconvolution_most_taps),
-        within("filter.noise", filter.noise, 1e-6, 1.0),
-        within("filter.smoothness", filter.smoothness, 0.0, unlimited),
-        within("overshoot", settings.overshoot, 0.0, greatest_finite),
-        within("clipping", settings.clipping, least_normal, unlimited),
-        within("rounds", settings.rounds, 1.0, imaging_deconvolution_most_rounds));
+        supplies(request, imaging_deconvolution_role_spread, "spread", settings.shake.x == 0.0F && settings.shake.y == 0.0F),
+        given ? within_limits(settings, filter.width, filter.height) : within_limits(settings, settings.shake),
+        within_limits(settings, filter.noise, filter.smoothness, settings.overshoot, settings.rounds),
+        within("clipping", settings.clipping, least_normal, unlimited));
 }
 
 auto laid(const imaging_deconvolution& settings, std::uint32_t width, std::uint32_t height) -> imaging_convolution {
     return {.width = width, .height = height, .across = settings.across, .down = settings.down, .threshold = 0.0F, .share = 1.0F, .lanes = convolution_lanes_light};
 }
 
-auto stated_spread(Plan& plan, const imaging_restoring_filter& filter) -> Resource {
-    return plan.required(imaging_deconvolution_role_spread, plane(scheduling_format_any, filter.width, filter.height));
+auto spread_sized(const imaging_deconvolution& stated, const scheduling_request& request) -> imaging_deconvolution {
+    const auto side = [](float way) static { return (2U * static_cast<std::uint32_t>(std::ceil(0.5F * std::abs(way)))) + 1U; };
+    const bool given = includes(request.held, imaging_deconvolution_role_spread);
+    auto settings = stated;
+    settings.filter.width = given ? stated.filter.width : side(stated.shake.x);
+    settings.filter.height = given ? stated.filter.height : side(stated.shake.y);
+    return settings;
+}
+
+auto spread_of(Plan& plan, const imaging_deconvolution& settings) -> Resource {
+    const auto [width, height, noise, smoothness] = settings.filter;
+    const auto given = plan.supplied(imaging_deconvolution_role_spread, plane(scheduling_format_any, width, height));
+    return given != Resource::none ? given : plan.run({.function = "imaging_shake_spread"}, plane(scheduling_format_rgba16_float, width, height), {.records = {Record{settings.shake}}});
 }
 
 auto restoring_filter(Plan& plan, const imaging_deconvolution& settings, const Tiling& restoring, const scheduling_request& request) -> Resource {
@@ -371,7 +390,7 @@ auto restoring_filter(Plan& plan, const imaging_deconvolution& settings, const T
         const auto widest = tiled(laid(settings, samples / 2U + 1U, samples / 2U + 1U), request);
         const Record record{settings.filter};
         const auto waves = made.scratch(widest.spectrum());
-        transform_spread(made, widest, stated_spread(made, settings.filter), waves);
+        transform_spread(made, widest, spread_of(made, settings), waves);
         made.update({.function = "imaging_deconvolution_gain", .grid = {samples, 2U * samples, 1U}, .cut = scheduling_axis_flags_all}, waves, {.records = {record}, .constants = {side}});
         transformed_lines(made, widest, waves, 0U, widest.spread_lines(), -1.0F);
         return made.run({.function = "imaging_deconvolution_taps",
@@ -384,9 +403,10 @@ auto restoring_filter(Plan& plan, const imaging_deconvolution& settings, const T
     });
 }
 
-auto planned(const imaging_deconvolution& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return carried(settings, request).transform([&] {
+auto planned(const imaging_deconvolution& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return carried(stated, request).transform([&] {
         constexpr auto widths_that_decide = 6U;
+        const auto settings = spread_sized(stated, request);
         const auto& filter = settings.filter;
         const auto radius = std::min(widths_that_decide * std::max(filter.width, filter.height), std::uint32_t{imaging_deconvolution_most_taps});
         const auto restoring = tiled(laid(settings, 2U * radius + 1U, 2U * radius + 1U), request);
@@ -403,14 +423,14 @@ auto planned(const imaging_deconvolution& settings, const scheduling_request& re
         const auto restored = [&](Resource given, const scheduling_resource& output) {
             const auto free = plan.scratch(light);
             spread_in_tiles(plan, restoring, request, given, spectrum, free);
-            return plan.run({.function = "imaging_deconvolution_bounded"}, output, {.resources = {picture, free, least, greatest}, .records = {record}});
+            return plan.run({.function = "imaging_deconvolution_bounded"}, output, {.resources = {picture, free, least, greatest}, .records = {record}, .reach = {Reach{}, Reach{}, Reach{}, Reach{}}});
         };
         const auto unclipped = [&] {
-            const auto blur = kept_spectrum(plan, imaging_deconvolution_role_spectrum, spreading, [&](Plan& made) { return stated_spread(made, filter); });
+            const auto blur = kept_spectrum(plan, imaging_deconvolution_role_spectrum, spreading, [&](Plan& made) { return spread_of(made, settings); });
             return std::ranges::fold_left(std::views::iota(1U, settings.rounds), picture, [&](Resource given, std::uint32_t) {
                 const auto spread = plan.scratch(light);
                 spread_in_tiles(plan, spreading, request, restored(given, light), blur, spread);
-                return plan.run({.function = "imaging_deconvolution_unclipped"}, light, {.resources = {picture, spread}, .records = {record}});
+                return plan.run({.function = "imaging_deconvolution_unclipped"}, light, {.resources = {picture, spread}, .records = {record}, .reach = {Reach{}, Reach{}}});
             });
         };
         restored(settings.rounds > 1U && std::isfinite(settings.clipping) ? unclipped() : picture, as_role(imaging_deconvolution_role_restored, any));

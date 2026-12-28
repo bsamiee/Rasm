@@ -548,7 +548,7 @@ struct Builder {
         return chain(step.chain, place).and_then([&](const Chain* held) {
             const auto stranger = std::ranges::find_if(step.handed, [&](const auto& row) { return !held->fields.contains(row.first); });
             const auto counted = held->fields.find(step.repeat.field);
-            const auto constant = [](const Step& field) static { return field.record.definition != nullptr && field.record.definition->name == constant_field; };
+            const auto constant = [](const Step& field) static { return field.record.definition != nullptr && field.record.definition->name == "field_value"; };
             const bool counts = step.repeat.field.empty() || (counted != held->fields.end() && constant(counted->second));
             const auto run = [&] {
                 return data::outcomes::fold(std::views::indices(step.repeat.times), start, [&](std::uint32_t last, std::uint32_t pass) {
@@ -594,55 +594,6 @@ struct Builder {
             .transform([&] { return std::move(made); });
     }
 };
-
-// --- [IMPORTING]
-
-auto document_of(const Catalog& catalog, const material_graph& graph) -> std::expected<Document, Refusal> {
-    const auto nodes = borrowed(graph.nodes, graph.count);
-    const auto fields = borrowed(graph.fields, graph.field_count);
-    const auto formed = graph.formed > 0U ? graph.formed : nodes.size();
-    std::vector<std::string> names = nodes | std::views::transform(name_in) | std::ranges::to<std::vector>();
-    const auto name = [&](std::uint32_t number) {
-        const auto free = [&](std::uint32_t count) { return !std::ranges::contains(names, std::format("surface_{}", count)); };
-        const bool known = number > 0U && number <= names.size();
-        std::ranges::for_each(borrowed(known && names[number - 1U].empty() ? &names[number - 1U] : nullptr),
-            [&](std::string& title) { title = std::format("surface_{}", *std::ranges::find_if(std::views::iota(number), free)); });
-        return known ? names[number - 1U] : std::string{};
-    };
-    const Importer reader{.catalog = catalog, .fields = fields, .surface = name};
-    Document made{};
-    std::vector<Step> steps{};
-    const auto stage = [&](std::size_t index) {
-        const auto& node = nodes[index];
-        const auto place = index < formed ? indexed("formed", index) : indexed("weathered", index - formed);
-        const auto keep = [&](Step step) {
-            step.on = node.before == index ? std::nullopt : std::optional{Input{.surface = node.before != 0U ? name(node.before) : std::string{}}};
-            step.with = node.second != 0U ? std::optional{Input{.surface = name(node.second)}} : std::nullopt;
-            steps.push_back(std::move(step));
-        };
-        return node.before > index || node.second > index ? refused(material_refusal_malformed, place, "reads a surface formed after it") : reader.step(node, place).transform(keep);
-    };
-    const auto field = [&](std::size_t index) {
-        const auto title = name_in(fields[index]);
-        const auto place = joined("fields", title.empty() ? std::to_string(index + 1U) : title);
-        const Importer before{.catalog = catalog, .fields = fields.first(index), .surface = name};
-        const auto keep = [&](Step step) {
-            step.record.name.clear();
-            return made.fields.emplace(title, std::move(step)).second ? accepted() : refused(material_refusal_repeated, place, "names an earlier field");
-        };
-        return title.empty() ? accepted() : before.step(fields[index], place).and_then(keep);
-    };
-    const auto settle = [&] {
-        std::ranges::for_each(std::views::zip(steps, names), [](const auto& row) static { std::get<0>(row).record.name = std::get<1>(row); });
-        const auto edge = steps.begin() + static_cast<std::ptrdiff_t>(formed);
-        made.formed.assign(std::make_move_iterator(steps.begin()), std::make_move_iterator(edge));
-        made.weathered.assign(std::make_move_iterator(edge), std::make_move_iterator(steps.end()));
-        return std::move(made);
-    };
-    return nodes.size() != graph.count || fields.size() != graph.field_count || formed > nodes.size() || !std::in_range<std::uint32_t>(nodes.size())
-               ? refused(material_refusal_malformed, {}, "counts nodes or fields it does not hold")
-               : each(std::views::indices(fields.size()), field).and_then([&] { return each(std::views::indices(nodes.size()), stage); }).transform(settle);
-}
 
 // --- [PARTS]
 
@@ -1239,12 +1190,6 @@ extern "C" auto material_design_read(
         Document made{};
         return (is_weaving_file(stated) ? woven() : parsed(stated)).and_then([&](const glz::generic& value) { return decoded(*catalog, made, value); }).transform([&] { return std::move(made); });
     });
-}
-
-extern "C" auto material_design_create(
-    const material_library* library, const material_graph* graph, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    const auto catalog = catalog_of(*library);
-    return opened(catalog, host_of(*library), design, error, [&] { return document_of(*catalog, *graph); });
 }
 
 extern "C" auto material_design_edit(

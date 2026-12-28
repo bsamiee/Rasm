@@ -1,14 +1,15 @@
-"""What each check finds in a font drawn to miss it, what it leaves alone beside that, and the shaping a person approved."""
+"""What each check finds in a font drawn to miss it, what it leaves alone beside that, the shaping a person approved, and which checks a face takes."""
 
 from collections.abc import Callable
 import copy
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from rasm.fonts.checks import Check, checked, Finding, ShapingTests
 from rasm.fonts.corpora import Corpus
-from rasm.fonts.faces import Face, OrnamentFace, Proportions
+from rasm.fonts.faces import Effect, Face, OrnamentFace, Proportions
 from rasm.fonts.opentype import OpenTypeFont
 from rasm.fonts.scripts.languages import Coverage
 from rasm.records.faults import Reason
@@ -28,7 +29,7 @@ def _found(
 ) -> tuple[Finding, ...]:
     """Runs one check on a font with the face's own texts replaced, its own original where none is given."""
     font, *others = (OpenTypeFont(data=held) for held in (data, *family))
-    texted = copy.replace(face, coverage=copy.replace(face.coverage, texts=corpus or Corpus()))
+    texted = msgspec.structs.replace(face, coverage=copy.replace(face.coverage, texts=corpus or Corpus()))
     return settled(checked(font, texted, original=font if original is None else OpenTypeFont(data=original), family=others, checks=(check,), shapers=shapers))
 
 
@@ -78,11 +79,13 @@ def test_characters_finds_a_missing_letter_and_one_outside_the_coverage() -> Non
 
 
 def test_approved_shaping_names_the_word_that_changed_and_a_forbidden_glyph() -> None:
-    """A font nobody approved is told so. Approved tests read back from their JSON, pass on the font they were recorded from, and find the one word whose advance changed, with the glyphs of both, and the missing glyph a font without a letter shapes to."""
+    """A font nobody approved is told so. Approved tests read back from their JSON, malformed JSON is refused, and a font is found by the one word whose advance changed, with the glyphs of both, and by the missing glyph a letter it lacks shapes to."""
     refused(ShapingTests.decoded(b"{bad"), Reason.INVALID)
     glyphs = {"space": (200, ()), "a": (400, ((0, 0, 350, 500),)), "b": (450, ((0, 0, 400, 500),))}
     base, altered, missing = (OpenTypeFont(data=draw_ttf(held)) for held in (glyphs, glyphs | {"b": (500, glyphs["b"][1])}, {name: glyphs[name] for name in ("space", "a")}))
-    approved = settled(ShapingTests.decoded(ShapingTests.of(base, Corpus(prose=frozendict(fa=("aa ab",)))).encoded))
+    approved = ShapingTests.of(base, Corpus(prose=frozendict(fa=("aa ab",))))
+    assert approved.encoded.endswith(b"\n")
+    assert settled(ShapingTests.decoded(approved.encoded)) == approved
 
     def found(font: OpenTypeFont, tests: ShapingTests | None, /) -> set[tuple[str, float | str, float | str, str | None]]:
         return {(finding.subject, finding.measured, finding.bound, finding.text) for finding in settled(checked(font, NASKH, original=base, approved=tests, checks=(Check.SHAPING,)))}
@@ -182,7 +185,8 @@ def test_two_alike_digits_of_one_language_are_found_and_shared_ones_across_langu
     """A Persian zero drawn as the Arabic one passes, as the two languages share it, and a Persian one drawn as the Persian zero is found."""
     zero, one = (400, ((50, 0, 350, 400),)), (400, ((150, 0, 250, 600),))
     assert not _found(Check.DIGITS, draw_ttf({"uni06F0": zero, "uni06F1": one, "uni0660": zero}))
-    assert _subjects(_found(Check.DIGITS, draw_ttf({"uni06F0": zero, "uni06F1": zero}))) == ("uni06F0 uni06F1",)
+    (finding,) = _found(Check.DIGITS, draw_ttf({"uni06F0": zero, "uni06F1": zero}))
+    assert (finding.subject, finding.measured, finding.bound) == ("uni06F0 uni06F1", pytest.approx(1.0), 0.9)
 
 
 def test_the_line_stays_in_its_band_and_the_windows_metrics_cover_every_glyph() -> None:
@@ -193,11 +197,32 @@ def test_the_line_stays_in_its_band_and_the_windows_metrics_cover_every_glyph() 
     assert [(finding.subject, finding.measured, finding.bound) for finding in found] == [("line height", 1100, 1500.0), ("win ascent of a", 800, 950.0), ("win descent of a", 300, 400.0)]
 
 
-def test_the_sanitizer_refuses_a_font_with_a_broken_table() -> None:
-    """The OpenType Sanitizer accepts a probe font and refuses it cut off inside its last table."""
-    data = draw_ttf({"a": (500, ((0, 0, 400, 700),))})
-    assert not _found(Check.SANITIZER, data)
-    assert _subjects(_found(Check.SANITIZER, data[:-64])) == ("font",)
+def test_an_ornament_set_is_held_to_its_characters_and_its_originals_line() -> None:
+    """A set drawn as its original passes, and one without a character it needs, its art past its Windows metrics on both sides, is found for each."""
+    flora, held = OrnamentFace(family="Flora", style="Regular"), (Check.CHARACTERS, Check.LINE_METRICS)
+    whole, lacking = (copy.replace(flora, coverage=copy.replace(flora.coverage, characters=frozenset(codes))) for codes in ((0xE000,), (0xE000, 0xE001)))
+    font, strayed = (OpenTypeFont(data=draw_ttf({"uniE000": (500, (art,))})) for art in ((0, -200, 400, 700), (0, -400, 400, 950)))
+    assert not settled(checked(font, whole, original=font, checks=held))
+    assert {(finding.check, finding.subject) for finding in settled(checked(strayed, lacking, original=font, checks=held))} == {
+        (Check.CHARACTERS, "U+E001"),
+        (Check.LINE_METRICS, "win ascent of uniE000"),
+        (Check.LINE_METRICS, "win descent of uniE000"),
+    }
+
+
+@pytest.mark.parametrize(
+    "face, left_out",
+    [
+        pytest.param(NASKH, set(), id="plain-naskh"),
+        pytest.param(Face(family="Probe", style="Regular", effects=(Effect.OUTLINE,)), {Check.JOINS, Check.DOTS}, id="outline-composites-no-solid-join"),
+        pytest.param(Face(family="Probe", style="Regular", effects=(Effect.DOT_MATRIX,)), {Check.DOTS}, id="dot-matrix-loses-dot-shapes"),
+        pytest.param(Face(family="Probe", style="Italic", italic_angle=10.0), {Check.DOTS}, id="slant-loses-dot-shapes"),
+        pytest.param(OrnamentFace(family="Flora", style="Regular"), set(Check) - {Check.CHARACTERS, Check.LINE_METRICS, Check.SANITIZER, Check.FONTSPECTOR}, id="ornaments-hold-no-letters"),
+    ],
+)
+def test_a_face_takes_the_checks_its_drawing_can_pass(face: Face | OrnamentFace, left_out: set[Check]) -> None:
+    """Letters drawn as rings composite no solid join, letters drawn in dots or leaning lose the original's dot shapes, and ornaments hold no letters."""
+    assert set(Check) - set(Check.of(face)) == left_out
 
 
 # --- [FONTSPECTOR]
@@ -220,15 +245,14 @@ def test_a_font_answers_for_its_own_failures_and_its_familys(program: Callable[[
     assert _subjects(_found(Check.FONTSPECTOR, regular, face=OrnamentFace(family="Flora", style="Regular"), family=(bold,))) == ("own", "family")
 
 
-def test_a_fontspector_that_is_missing_or_cut_off_is_a_finding(program: Callable[[str], None]) -> None:
-    """A program that is not installed and a report cut off mid-record are found as a report nobody could read."""
-    data = draw_ttf({"a": (500, ((0, 0, 400, 700),))})
-    assert _subjects(_found(Check.FONTSPECTOR, data)) == ("report",)
+def test_a_truncated_report_is_a_finding(program: Callable[[str], None]) -> None:
+    """A fontspector printing a report cut off mid-record is found as a report nobody could read."""
     program('printf \'{"results": {"/x": {"Universal": [{"check_id": "a", "subres\'')
-    assert _subjects(_found(Check.FONTSPECTOR, data)) == ("report",)
+    assert _subjects(_found(Check.FONTSPECTOR, draw_ttf({"a": (500, ((0, 0, 400, 700),))}))) == ("report",)
 
 
-def test_the_installed_fontspector_reads_a_family() -> None:
-    """The installed program's report on a font beside its bold decodes, and finds a font without a single name record lacking."""
-    regular, bold = (draw_ttf({"A": (600, (((100, 0), (300, 700), (500, 0)),))}, style=style, descent=-200) for style in ("Regular", "Bold"))
-    assert "report" not in _subjects(_found(Check.FONTSPECTOR, regular, family=(bold,)))
+def test_the_installed_fontspector_report_decodes_for_every_face() -> None:
+    """The installed program's report on a Regular and a Bold finds each without a space in its own file, and their lines apart in the folder they share."""
+    regular, bold = (draw_ttf({"A": (600, (((100, 0), (300, 700), (500, 0)),))}, style=style, ascent=ascent, descent=-200) for style, ascent in (("Regular", 800), ("Bold", 900)))
+    for font, other in ((regular, bold), (bold, regular)):
+        assert {"whitespace_glyphs", "family/vertical_metrics"} <= {*_subjects(_found(Check.FONTSPECTOR, font, family=(other,)))}

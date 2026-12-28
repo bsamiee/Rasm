@@ -251,7 +251,8 @@ struct Print_place {
     Plate_films wide;
 };
 
-struct Print_face : Laid_inks {
+struct Print_face {
+    Laid_inks inks;
     float3 facing;
     float3 edge;
     float mirrored;
@@ -298,6 +299,19 @@ static inline auto picture_place(const device Print_process& process, const floa
 template <typename Stock>
 static inline auto sheet_bands(const Stock& stock) -> Band_spectrum {
     return Band_spectrum::sampled(stock.reflectance) * Band_spectrum::reflecting(metal::exp10(-float3(stock.dye)));
+}
+
+static inline auto sheet_tooth(const device Print_process& process, const metal::texture2d<float> heights, const float2 point) -> Paper_relief {
+    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    const Paper_stock stock = process.stock;
+    const float texel = process.texel_size;
+    const auto measured = [&] {
+        const auto height = [&](const float2 at) { return heights.sample(smooth, Sheet_window{float2(process.center), float2(texture_extent(heights)) * texel}(at)).r; };
+        const float2 slope = 0.5F / texel * central_difference(height, point, texel);
+        const float finer = stock.tooth.height * metal::min(texel / float2(stock.tooth.size).y, 1.0F);
+        return Paper_relief{Dual<2>(height(point), slope, metal::float2x2(0.0F), finer * finer), Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), stock.tooth.height * stock.tooth.height)};
+    };
+    return metal::is_null_texture(heights) || stock.tooth.pictured() ? tooth_of(stock, heights, point, texel, process.paper) : measured();
 }
 
 static inline auto dot_contrast(const Print_screen screen, const float spread) -> float { return screen.ruling > 0.0F ? metal::exp(-math_tau * spread * screen.ruling / meters_per_inch) : 0.0F; }
@@ -521,12 +535,12 @@ static inline auto print_face(const device Print_process& process, const Table i
             const auto laid = [&](const float2 film, const Wet_ink before) {
                 return laid_ink(plate, ink, before, metal::saturate(film.x), safe_div(film.y, film.x * before.beneath(plate).area.taken()));
             };
-            const Laid_ink here = laid(near, held.near);
-            const Laid_ink around = laid(wide, held.wide);
+            const Laid_ink here = laid(near, held.inks.near);
+            const Laid_ink around = laid(wide, held.inks.wide);
             const float3 tint = (here.passed() * here.passed()).color();
             const float beneath = held.mirrored * (1.0F - own);
             return Print_face{
-                Laid_inks{ink_over(held.light, here, around, contrast), here.wet, around.wet},
+                Laid_inks{ink_over(held.inks.light, here, around, contrast), here.wet, around.wet},
                 held.facing * tint + facing.rgb * own,
                 held.edge * tint + edge.rgb * own,
                 beneath + own,

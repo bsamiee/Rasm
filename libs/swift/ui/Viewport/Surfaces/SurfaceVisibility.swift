@@ -19,7 +19,7 @@ public import ViewportLayout
     public var record: viewport_reflection = .ground
 }
 
-extension viewport_occlusion: NativeRecord {}
+extension viewport_occlusion: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,8 +27,8 @@ extension SurfacePicture {
     public func occluded(
         _ occlusion: viewport_occlusion = .standard, over scene: (any MTLTexture)? = nil, bouncing light: (any MTLTexture)? = nil, writing results: [viewport_occlusion_role: any MTLTexture]
     ) throws(RenderingError) -> Pass.Plan {
-        var record = occlusion
-        record.camera = try camera.view(of: points.texture)
+        var record = occlusion.held
+        (record.camera, record.filter.pixel) = (try camera.view(of: points.texture), pixel)
         return Pass.Plan(
             viewport_occlusion_plan, record, reading: reading([SurfaceRole(viewport_occlusion_role.scene): scene, SurfaceRole(viewport_occlusion_role.light): light]),
             writing: Dictionary(uniqueKeysWithValues: results.map { role, texture in (SurfaceRole(role), .texture(texture)) }), library: Self.library)
@@ -56,7 +56,7 @@ extension SurfacePicture {
     }
 
     public func shadowed(by shadow: SurfaceShadow, over scene: (any MTLTexture)? = nil, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
-        var record = shadow.record
+        var record = shadow.record.held
         (record.camera, record.sun, record.up) = (try camera.view(of: picture), try direction(shadow.toward), try shadow.up.map(direction) ?? record.up)
         return Pass.Plan(
             viewport_shadow_plan, record, reading: reading([SurfaceRole(viewport_shadow_role.scene): scene]), writing: [SurfaceRole(viewport_shadow_role.picture): .texture(picture)],
@@ -64,7 +64,7 @@ extension SurfacePicture {
     }
 
     public func mirrored(_ reflection: SurfaceReflection = SurfaceReflection(), over scene: any MTLTexture, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
-        var record = reflection.record
+        var record = reflection.record.held
         record.camera = try camera.view(of: picture)
         (record.plane, record.tolerance, record.alignment) = reflection.plane.map { plane in (plane.record(from: camera.origin), record.tolerance, record.alignment) } ?? (record.plane, .infinity, 0)
         return Pass.Plan(

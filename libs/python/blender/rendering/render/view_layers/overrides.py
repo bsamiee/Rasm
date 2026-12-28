@@ -16,11 +16,11 @@ from rasm.datablocks.ids.scopes import Scenes, scope_objects
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.generated import GeneratedImage
 from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.groups.graphs import Graph, OUTPUTS
+from rasm.nodes.groups.graphs import OUTPUTS
 from rasm.nodes.settings.images import FileImage, image_texture
-from rasm.nodes.trees.editing import emptied, tree_of
+from rasm.nodes.trees.editing import emptied
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.records.iterables import reachable
 from rasm.records.names import label
@@ -97,8 +97,7 @@ class LayerMaterial(msgspec.Struct, frozen=True, kw_only=True):
         with ExitStack() as rollback:
 
             def shaded(material: bpy.types.Material) -> Outcome[bpy.types.Material]:
-                desired = combined(Graph.of(bpy.types.ShaderNodeTree, output, *aovs), tree_of(material))
-                return desired.bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=rollback)).map(lambda _: material)
+                return reconcile_tree((output, *aovs), material, namespace, scope=rollback).map(lambda _: material)
 
             held = self.ownership.acquire(namespace, made, scope=rollback) if into is None else Ok(into)
             return commit(held.bind(shaded), rollback, scope)

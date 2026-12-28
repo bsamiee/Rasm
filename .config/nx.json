@@ -75,7 +75,13 @@
     "release": {
         "groups": {
             "Rasm.RhinoCommon": { "projects": ["tag:rasm-rhino"], "projectsRelationship": "fixed", "version": { "updateDependents": "auto" }, "releaseTag": { "pattern": "{releaseGroupName}@{version}" }, "changelog": false },
-            "independent": { "projects": ["tag:release", "!tag:rasm-rhino"], "projectsRelationship": "independent" }
+            "rasm-shading": {
+                "projects": ["directory:libs/cpp/data/*", "directory:libs/cpp/geometry/*", "directory:libs/cpp/graphics/*"],
+                "projectsRelationship": "fixed",
+                "releaseTag": { "pattern": "{releaseGroupName}@{version}" },
+                "changelog": false
+            },
+            "independent": { "projects": ["tag:release", "!tag:rasm-rhino", "!directory:libs/cpp/data/*", "!directory:libs/cpp/geometry/*", "!directory:libs/cpp/graphics/*"], "projectsRelationship": "independent" }
         },
         "releaseTag": { "strictPreid": false },
         "conventionalCommits": { "useCommitScope": false },

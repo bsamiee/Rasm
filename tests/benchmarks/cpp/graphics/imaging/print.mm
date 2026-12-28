@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <ranges>
 #include <span>
 #include <vector>
 
@@ -24,6 +25,8 @@ namespace {
 
 constexpr std::array page{Extent{.width = 1920U, .height = 1080U}};
 constexpr std::array<std::int64_t, 3> fold_counts{0, 3, 24};
+constexpr std::array swatch{Extent{.width = 256U, .height = 256U}};
+constexpr std::array<std::int64_t, 3> plate_counts{4, 12, 32};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -51,10 +54,35 @@ auto crumpled(const benchmark::State& state) -> Work {
     };
 }
 
+auto separated(const benchmark::State& state) -> Work {
+    struct Job {
+        std::vector<Print_plate> plates;
+        Print_proof proof;
+    };
+
+    const auto [width, height] = extent_of(state);
+    const auto inks = std::span{print_proof_offset.plates.first, print_proof_offset.plates.count};
+    const auto plate = [inks](std::int64_t at) { return inks[static_cast<std::size_t>(at) % inks.size()]; };
+    const auto job = std::make_shared<Job>(Job{.plates = std::views::indices(state.range(2)) | std::views::transform(plate) | std::ranges::to<std::vector>(), .proof = print_proof_offset});
+    job->proof.plates = {.first = job->plates.data(), .count = static_cast<std::uint32_t>(job->plates.size())};
+    job->proof.columns = width;
+    job->proof.rows = height;
+    return {
+        .plan = {imaging_print_plan, std::shared_ptr<const Print_proof>{job, &job->proof}},
+        .given = {{.role = print_role_picture, .content = shaded}},
+        .wanted = print_role_sheet,
+        .expected = [](std::span<const Texel> texels) static { return varied(texels) && mean_of(texels) > 0.02 && mean_of(texels) < 1.0; },
+        .renewed = true
+    };
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-auto register_print() -> void { register_plan("imaging/print/crumpled_sheet", crumpled, page, Parameter{.name = "folds", .values = fold_counts}); }
+auto register_print() -> void {
+    register_plan("imaging/print/crumpled_sheet", crumpled, page, Parameter{.name = "folds", .values = fold_counts});
+    register_plan("imaging/print/separation", separated, swatch, Parameter{.name = "plates", .values = plate_counts});
+}
 
 }

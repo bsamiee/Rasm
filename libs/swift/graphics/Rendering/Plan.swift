@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import Containers
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import SchedulingLayout
 internal import Synchronization
@@ -49,7 +50,7 @@ extension Pass {
                 }
             }
 
-            fileprivate var version: UInt64? {
+            var version: UInt64? {
                 switch self {
                 case .texture(_, let version), .buffer(_, _, let version, _), .bytes(_, let version, _): version
                 }
@@ -60,6 +61,11 @@ extension Pass {
             let resources: [UInt32: Resource]
 
             public subscript(role: some RawRepresentable<UInt32>) -> Resource? { resources[role.rawValue] }
+        }
+
+        @MemberwiseInit(.public) public struct Past: Equatable, Sendable {
+            public var pictures: Int?
+            public var carried: UInt64 = 0
         }
 
         public final class Stream: Sendable {
@@ -175,9 +181,20 @@ extension Pass {
             }
         }
 
+        private func requested(keeping pairs: UInt64) -> scheduling_request {
+            scheduling_request(width: UInt32(clamping: size.x), height: UInt32(clamping: size.y), kept: pairs, held: reading.keys.bits, wanted: making.union(writing.keys).bits)
+        }
+
+        public var past: Past {
+            get throws(RenderingError) {
+                try unsafe PlanStorage().answered(requested(keeping: .max), by: ask).read { stated in
+                    unsafe Past(pictures: stated.earlier == 0 ? nil : Int(stated.earlier), carried: stated.carried)
+                }
+            }
+        }
+
         func asked(following pairs: [UInt32: Stream.Pair]) throws(RenderingError) -> PlanStorage {
-            var request = scheduling_request(
-                width: UInt32(clamping: size.x), height: UInt32(clamping: size.y), kept: pairs.filter { $1.held != nil }.keys.bits, held: reading.keys.bits, wanted: making.union(writing.keys).bits)
+            var request = requested(keeping: pairs.filter { $1.held != nil }.keys.bits)
             let first = try unsafe PlanStorage().answered(request, by: ask)
             let lost = first.resources.filter { stated in stated.source == .previous && pairs[stated.pair]?.holds(stated) != true }.map(\.pair).bits
             switch lost {

@@ -45,6 +45,8 @@ def formed($book; $record; $place; $node): . as $before | $book.fields[$record] 
           | if $member.pointer and $member.count == 1 and ($value | type) != "array" then [$before[0] | formed($book; $member.part; $at; $value)]
             elif $member.count != null and ($value | length) > $member.count then refused($at; "has \($value | length) entries, \($member.count) fit")
             elif $value | type == "array" then list($member; $at; $value; $before)
+            elif $member.part == "field_waypoint" and ($value | type) == "string" then {path: $value}
+            elif $before | type == "object" then refused($at; "changes places of a path, which its text states as a whole")
             elif $value | type != "object" then refused($at; "is \($value | tojson), no list of \($member.part)")
             else changed($value; 1; $at; . as $entry | .held | formed($book; $member.part; $entry.at; $entry.value)) end;
       def followed($member; $at; $value): (objects | .follows // .response) // {} | ($value | keys_unsorted - ["field", "knots", "blend", "measure", "lane", "reach", "value", "follows", "extent"]) as $strange
@@ -124,6 +126,8 @@ def written($book; $record; $path; $around): . as $look | ($around + [.held]) as
         | if $member.kind == "word" and $name == "name" then $look.name | values | [word] | group("values"; $at)
           elif $member.counts != null and $look.held[$member.counts] != null then [$look.held[$member.counts] | length / ($book.fields[$record][$member.counts].lanes // 1)] | group("values"; $at)
           elif . == null then empty
+          elif $member.kind == "rows" and type == "object" then .path as $text | ("\($book.place).\($at)" | located($book; $book.place)) as $told | ($told.path == null or ($told.path | owned($book.own))) as $stops
+              | {measured: "PATH(\($text | tojson), \("\($told.path // "listing.jq"):\($told.line // 1): \(if $stops then "error" else "warning" end): \($told.what)" | tojson), \($stops))"} | group("rows"; $at)
           elif $member.kind == "rows" then map(told + ([written($book; $member.part; ""; $around)] | pairs)) | group("rows"; $at)
           elif $member.kind == "part" then (if $member.count == null then {key: "", value: .} else to_entries[] | .key |= "[\(.)]" end) as $entry
               | "\($at)\($entry.key)" as $at | $entry.value | (select($member.count != null).name | values | group("names"; $at)), written($book; $member.part; $at; $around)

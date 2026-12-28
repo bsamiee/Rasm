@@ -10,12 +10,13 @@
 #include <numbers>
 
 #include "data/outcomes/borrowed.hpp"
-#include "graphics/effects/scene.hpp"
+#include "graphics/effects/seen_scene.hpp"
 #include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/weather.h"
 
@@ -24,15 +25,18 @@ namespace graphics::effects {
 namespace {
 
 using data::outcomes::borrowed;
+using scheduling::around;
 using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::every;
-using scheduling::greatest_finite;
+using scheduling::everywhere;
 using scheduling::least_normal;
 using scheduling::Plan;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -56,7 +60,7 @@ auto pane_of(const packed_float3& facing, const shading_weather_wind& wind, cons
     const auto speed = std::hypot(along.x, along.y);
     const auto slant = shading_weather_slant(wind, rain, 2.0F).slant;
     return {
-        .pull = {0.0F, gravity * level},
+        .pull = {0.0F, standard_gravity * level},
         .blown = {sheltered_drag * speed * along.x, sheltered_drag * speed * along.y},
         .received = std::max(facing.y - (slant.x * facing.x) - (slant.y * facing.z), 0.0F)
     };
@@ -142,17 +146,12 @@ auto drawable(const effect_drops_scene& scene) -> std::expected<void, scheduling
         within("drops.size.y", drops.size.y, 0.001, 100.0),
         within("drops.contact.x", drops.contact.x, 0.05, 3.0),
         within("drops.contact.y", drops.contact.y, drops.contact.x, 3.0),
-        within("drops.tension", drops.tension, least_normal, greatest_finite),
-        within("drops.viscosity", drops.viscosity, least_normal, greatest_finite),
-        within("drops.capacity", drops.capacity, 16U, effect_drops_most),
-        within("drops.angle", drops.angle, least_normal, 3.0),
+        within_limits(scene, drops.tension, drops.viscosity, drops.capacity, drops.angle, scene.elapsed, scene.time),
         within("part.x", part.x, 0.0, drops.size.x),
         within("part.y", part.y, 0.0, drops.size.y),
         within("part.z", part.z, part.w > 0.0F ? least_normal : 0.0, drops.size.x),
         within("part.w", part.w, part.z > 0.0F ? least_normal : 0.0, drops.size.y),
-        within("elapsed", scene.elapsed, 0.0, 0.1),
-        within("stroke_count", scene.stroke_count, 0U, effect_drops_most_strokes),
-        within("time", scene.time, -greatest_finite, greatest_finite));
+        within("stroke_count", scene.stroke_count, 0U, effect_drops_most_strokes));
 }
 
 // --- [PASSES]
@@ -167,7 +166,7 @@ auto formed(Plan& plan, const effect_drops_scene& scene, effect_drops_frame fram
 
     auto kept_drops = buffer(std::uint64_t{frame.held_drops} * sizeof(effect_drop));
     kept_drops.role = effect_drops_role_drops;
-    auto kept_film = scheduling::plane(scheduling_format_rg16_float, across_film(frame.size.x), across_film(frame.size.y));
+    auto kept_film = scheduling::standing_whole(scheduling::plane(scheduling_format_rg16_float, across_film(frame.size.x), across_film(frame.size.y)));
     kept_film.role = effect_drops_role_film;
     const auto drops = plan.kept(drops_pair, kept_drops);
     const auto film = plan.kept(film_pair, kept_film);
@@ -206,8 +205,9 @@ auto planned(const effect_drops_scene& scene, const scheduling_request& request)
         const auto frame = frame_of(scene, request, wide);
         const auto form = plan.holds(effect_drops_role_form) ? plan.supplied(effect_drops_role_form) : formed(plan, scene, frame);
         const auto picture = plan.supplied(effect_drops_role_scene);
-        const auto light = wide ? plan.supplied(effect_drops_role_whole) : picture != Resource::none ? softened(plan, picture) : Resource::none;
-        plan.output({.function = "effect_drops_drawn"}, as_role(effect_drops_role_picture, plan.picture(scheduling_format_any)), {.resources = {picture, light, form}, .records = {Record{frame}}});
+        plan.output({.function = "effect_drops_drawn"},
+            as_role(effect_drops_role_picture, plan.picture(scheduling_format_any)),
+            {.resources = {picture, seen_light(plan, picture, effect_drops_role_whole, wide), form}, .records = {Record{frame}}, .reach = {Reach{}, everywhere, around(effect_drops_beside)}});
         return plan;
     });
 }

@@ -16,9 +16,9 @@ public import SimulationLayout
     public var clearing: Float = 0
     public var seed: UInt32 = 0
 
-    public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
-        try pair.stage.changes ? loosen(pair, into: &graph) : sheet.encode(pair, into: &graph)
-    }
+    public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) { try pair.stage.changes ? loosen(pair, into: &graph) : sheet.encode(pair, into: &graph) }
+
+    public func refusals(in stage: TransitionStage) -> [RenderingError.Refusal] { sheet.refusals(in: stage) }
 
     private func loosen(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
         let (stage, output) = (pair.stage, pair.output)
@@ -30,8 +30,7 @@ public import SimulationLayout
         let left = try shown(at: stage, of: pair, stating: moments, into: &graph)
         let moment = ParticleSystem.laid(moments, over: bounds, scale: whole, lanes: 0..<1)
         let ending = Following(.particle(.draw, seed: 1), at: [.init(0, whole), .init(1, whole * (1 - clearing))], blend: .linear).answered
-        let grains = ParticleSource.grains(
-            width, of: ParticleSystem.laid(before, over: bounds), leaving: Following(moment), lasting: Following(ending.combined(.difference, with: moment)), seed: seed)
+        let grains = ParticleSource.grains(width, of: ParticleSystem.laid(before, over: bounds), leaving: Following(moment), lasting: Following(ending.combined(.difference, with: moment)), seed: seed)
         let system = ParticleSystem(sources: [grains], forces: forces, looks: [look], seed: seed)
         let picture = try system.drawn(after: Double(whole) * stage.progress, across: side, over: left, in: stage.frame.context, into: &graph)
         try graph.encode(ImagePresentation.copy(picture, into: output, color: .init(from: metal_pixel_encoding(), to: pair.pixels.output)))
@@ -57,7 +56,7 @@ extension RenderedTransition where Self == GrainTransition {
 
     public static var dust: Self {
         Self(
-            sheet: PictureTransition(FlatGeometry(), scene: effect_transition.dust.scene), width: simulation_particle_grid_source.dust.width,
-            forces: .settling(in: .dust, spread: 1, through: .dust), clearing: 0.3)
+            sheet: PictureTransition(FlatGeometry(), scene: effect_transition.dust.scene), width: simulation_particle_grid_source.dust.width, forces: .settling(in: .dust, spread: 1, through: .dust),
+            clearing: 0.3)
     }
 }

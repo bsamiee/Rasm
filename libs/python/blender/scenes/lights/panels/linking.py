@@ -14,8 +14,8 @@ from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
+from rasm.datablocks.collections import change_members
 from rasm.datablocks.ids.scopes import active_object
-from rasm.datablocks.objects.collections import change_members
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member, struct_at
 from rasm.lights.linking import BLOCKERS, LINK_SETS, RECEIVERS

@@ -46,7 +46,7 @@ public sealed record SheetSurface(
     public static implicit operator SheetSurface(Picture flat) => new(flat, None);
 
     [Description("Light the face mirrors straight on, then its roughness")] public Option<Picture> Specular { get; init; }
-    [Description("Light it passes from behind, then the share of metal in its face")] public Option<Picture> Transmission { get; init; }
+    [Description("Light it passes from behind as far as it hangs free, then the share of metal in its face")] public Option<Picture> Transmission { get; init; }
     [Description("Light its fluorescent inks give off, which the color holds too, then the mean wavelength in micrometers that excites them. A renderer with lamps of its own takes it off the color and adds it by their light at that wavelength")]
     public Option<Picture> Emission { get; init; }
 }
@@ -110,6 +110,9 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
     [Description("Heights of the bare stock in meters over the drawn part")]
     public Option<Picture> Relief { get; init; }
 
+    [Description("Sheet a material forms, which the press prints on in place of the color, grade and flecks of the stock: its base color and the light within it, as the material bakes both for a sheet laid flat, over the drawn part. Its heights go in Relief")]
+    public Option<(Picture Face, Picture Within)> Formed { get; init; }
+
     [Description("What the sheet lies on, a pile of its own stock where left out")]
     public Option<SheetGround> Ground { get; init; }
 
@@ -136,7 +139,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
     [Description("Rows of each field the screens follow, then their waves, over the whole picture. Parts of one sheet and sheets of one run share them")]
     public Seq<(int Field, Picture Laid)> Rows {
         get {
-            PrintedSheet still = this with { Window = None, Impression = 0u, Relief = None, Ground = None, Back = None };
+            PrintedSheet still = this with { Window = None, Impression = 0u, Relief = None, Formed = None, Ground = None, Back = None };
             return Print.Fields.Map(field => (field, (Picture)new Picture.Generated(Pixels, new Printing.Rows(still, field)))).Strict();
         }
     }

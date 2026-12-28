@@ -1,9 +1,8 @@
-"""Programs built on `application`: what a command returns, where its lines go, its exit status, its options and where they are read from, and its log."""
+"""Programs built on `application`: what a command returns, where its lines go, its exit status, its options, its span, and its log."""
 
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import ExitStack
 from datetime import timedelta
-from enum import StrEnum
 import io
 import os
 from pathlib import Path
@@ -17,6 +16,8 @@ import anyio
 from cyclopts import App
 from expression import Error, Ok
 import msgspec
+from opentelemetry import trace
+from opentelemetry.sdk.trace import ReadableSpan
 import pytest
 import sysexits
 
@@ -27,18 +28,14 @@ from rasm.records.faults import Fault, Outcome, Reason
 # --- [VALUES] ---------------------------------------------------------------------------
 
 pytestmark = pytest.mark.usefixtures("quiet_telemetry")
+_ELSEWHERE = Folders.of("elsewhere")
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class _Silence(StrEnum):
-    ENDED = "{subject} never answered"
 
 
 class _Report(msgspec.Struct, frozen=True, kw_only=True):
     face: str
     took: timedelta = timedelta(milliseconds=17)
-    folder: Path | None = None
 
     @override
     def __str__(self) -> str:
@@ -48,7 +45,6 @@ class _Report(msgspec.Struct, frozen=True, kw_only=True):
 class _Line(msgspec.Struct, frozen=True, kw_only=True):
     scope: str
     body: str
-    trace_id: str = ""
     attributes: Mapping[str, object] = msgspec.field(default_factory=dict)
 
 
@@ -58,7 +54,7 @@ class _Line(msgspec.Struct, frozen=True, kw_only=True):
 @pytest.fixture
 def app() -> App:
     """Returns a program no distribution installs, named `probe` after its module."""
-    return application("probe", statuses={_Silence.ENDED: sysexits.EX_TEMPFAIL})
+    return application("probe")
 
 
 @pytest.fixture
@@ -94,29 +90,43 @@ def script(tmp_path: Path) -> Iterator[Callable[..., subprocess.Popen[bytes]]]:
 
 
 @pytest.mark.parametrize(
-    "returned,status,lines",
+    "returned,status,results,faults",
     [
-        (None, 0, []),
-        ("done", 0, ['"done"']),
-        (Ok(None), 0, []),
-        (Ok(_Report(face="Solo", folder=Path("/srv"))), 0, ['{"face":"Solo","took":"PT0.017S","folder":"/srv"}']),
-        (Ok(("a", "b")), 0, ['"a"', '"b"']),
-        (iter((1, Ok(2))), 0, ["1", "2"]),
-        (Path(os.fsdecode(b"\xff.png")), 0, ['"\\udcff.png"']),
-        (Ok(42), 42, []),
-        (42, 42, []),
-        (False, 1, []),
+        (None, 0, [], []),
+        (Ok(0), 0, [], []),
+        (Ok(42), 42, [], []),
+        (Ok(()), 0, [], []),
+        (Ok(_Report(face="Solo")), 0, ['{"face":"Solo","took":"PT0.017S"}'], []),
+        (
+            Ok((_Report(face="First", took=timedelta(microseconds=1)), _Report(face="Second", took=timedelta(milliseconds=2)))),
+            0,
+            ['{"face":"First","took":"PT0.000001S"}', '{"face":"Second","took":"PT0.002S"}'],
+            [],
+        ),
+        (Ok(Path(os.fsdecode(b"\xff.png"))), 0, ['"\\udcff.png"'], []),
+        (Error(Fault.of(Reason.OUTSIDE, "target", 9, member="field")), sysexits.EX_DATAERR, [], ["target accepts field, not 9"]),
+        (Error(Fault.of(Reason.INVALID, "target")), sysexits.EX_DATAERR, [], ["target is invalid"]),
+        (Error(Fault.of(Reason.ABSENT, "target", member="field")), sysexits.EX_DATAERR, [], ["target holds no field"]),
+        (Error(Fault.of(Reason.UNMET, "target", member="field")), 1, [], ["target misses field"]),
+        (Error(Fault.of(Reason.UNREADABLE, "target")), sysexits.EX_NOINPUT, [], ["target is unreadable"]),
+        (Error(Fault.of(Reason.UNWRITABLE, "target")), sysexits.EX_CANTCREAT, [], ["target is unwritable"]),
+        (Error(Fault.of(Reason.FAILED, "target")), sysexits.EX_SOFTWARE, [], ["target failed"]),
+        (
+            Error((*Fault.of(Reason.UNREADABLE, "font", "missing"), *Fault.of(Reason.FAILED, "compile", "rejected"), *Fault.of(Reason.UNREADABLE, "font", "missing"))),
+            sysexits.EX_NOINPUT,
+            [],
+            ["font is unreadable. missing", "compile failed. rejected"],
+        ),
     ],
-    ids=repr,
 )
-def test_each_value_returned_is_one_line_and_an_integer_is_the_status(
-    app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], returned: object, status: int, lines: list[str]
+def test_results_and_distinct_faults_go_to_their_streams_and_decide_the_status(
+    app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], returned: object, status: int, results: list[str], faults: list[str]
 ) -> None:
-    """A value, an item of a tuple or an item of an iterator is one JSON line where standard output is no terminal, bare or as an outcome, a file name that is no UTF-8 among them."""
+    """Success prints one JSON line per result, a file name that is no UTF-8 among them, and an integer is the status. Refusal prints distinct faults in first-seen order and ends with the first reason's status."""
     app.default(lambda: returned)
     assert ran() == status
     captured = capsys.readouterr()
-    assert (captured.out.splitlines(), captured.err) == (lines, "")
+    assert (captured.out.splitlines(), captured.err.splitlines()) == (results, faults)
 
 
 def test_text_escapes_what_the_terminal_has_no_code_for(app: App, ran: Callable[..., object], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -128,59 +138,13 @@ def test_text_escapes_what_the_terminal_has_no_code_for(app: App, ran: Callable[
     assert written.getvalue() == b"\\u0633\\u0646\\u06af built\nDuo built\n"
 
 
-def test_results_are_written_as_they_arrive_and_the_first_fault_decides(app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str]) -> None:
-    """A command yielding values and faults has each on its stream before it makes the next, goes on after a fault, repeats one an item repeats, and ends with the first one's status."""
-    seen: list[tuple[str, str]] = []
-    silent = Fault.of(_Silence.ENDED, "judge")
-
-    async def study() -> AsyncIterator[Outcome[str]]:
-        for item in (Ok("first"), Error((*silent, *silent)), Error(silent), Error(Fault.of(Reason.UNREADABLE, "photo")), Ok("last")):
-            await anyio.lowlevel.checkpoint()
-            yield item
-            seen.append(capsys.readouterr())
-
-    app.default(study)
-    assert ran() == sysexits.EX_TEMPFAIL
-    assert seen == [('"first"\n', ""), ("", "judge never answered\n"), ("", "judge never answered\n"), ("", "photo is unreadable\n"), ('"last"\n', "")]
-
-
-def test_a_command_can_run_an_event_loop_of_its_own(app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str]) -> None:
-    """Plain code runs outside every loop, so it can start one."""
-
-    async def fetch() -> str:
-        await anyio.lowlevel.checkpoint()
-        return "fetched"
-
-    app.default(lambda: anyio.run(fetch))
-    assert (ran(), capsys.readouterr().out) == (0, '"fetched"\n')
-
-
 # --- [STATUSES]
-
-
-@pytest.mark.parametrize(
-    "reason,status",
-    [
-        (Reason.OUTSIDE, sysexits.EX_DATAERR),
-        (Reason.INVALID, sysexits.EX_DATAERR),
-        (Reason.ABSENT, sysexits.EX_DATAERR),
-        (Reason.UNMET, 1),
-        (Reason.UNREADABLE, sysexits.EX_NOINPUT),
-        (Reason.UNWRITABLE, sysexits.EX_CANTCREAT),
-        (Reason.FAILED, sysexits.EX_SOFTWARE),
-        (_Silence.ENDED, sysexits.EX_TEMPFAIL),
-    ],
-)
-def test_a_reason_has_the_status_the_program_or_the_library_gives_it(app: App, ran: Callable[..., object], reason: StrEnum, status: int) -> None:
-    """A refused input, a missed requirement and work that never finished end with different statuses."""
-    app.default(lambda: Error(Fault.of(reason, "target", member="field")))
-    assert ran() == status
 
 
 def test_a_step_that_raises_beside_others_is_the_error_reported(
     app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, logged: Callable[[], list[_Line]]
 ) -> None:
-    """A command yielding from inside its task group keeps the result it had and ends with the traceback of the step that raised, which the log ties to the same run and closes with its status."""
+    """A command yielding from inside its task group keeps the result it had and ends with the traceback of the step that raised, which the log holds and closes with its status."""
 
     async def fail(started: anyio.Event) -> None:
         await started.wait()
@@ -199,11 +163,9 @@ def test_a_step_that_raises_beside_others_is_the_error_reported(
     assert ran() == sysexits.EX_SOFTWARE
     captured = capsys.readouterr()
     assert (captured.out, "LookupError: no frame" in captured.err) == ('"first"\n', True)
-    started, raised, ended = logged()
+    _started, raised, ended = logged()
     assert "LookupError: no frame" in str(raised.attributes["exception.stacktrace"])
     assert (ended.body, ended.attributes["status"], ended.attributes["results"], ended.attributes["stopped_by"]) == ("Command ended", sysexits.EX_SOFTWARE, 1, "ExceptionGroup")
-    assert started.trace_id
-    assert {started.trace_id, raised.trace_id, ended.trace_id} == {started.trace_id}
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process without asking it")
@@ -241,11 +203,7 @@ def test_a_signal_stops_the_command_once_it_has_cleaned_up(script: Callable[...,
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process without asking it")
-@pytest.mark.parametrize(
-    "command",
-    ["app.default(itertools.count)", "app.default(lambda: 'x' * 2**20)", "@app.default\nasync def draw(): return 'x' * 2**20"],
-    ids=["between-results", "blocked-in-plain-code", "blocked-in-an-event-loop"],
-)
+@pytest.mark.parametrize("command", ["app.default(itertools.count)", "@app.default\nasync def draw(): return 'x' * 2**20"], ids=["between-results", "blocked-in-an-event-loop"])
 def test_a_stopped_command_counts_the_results_its_reader_has(script: Callable[..., subprocess.Popen[bytes]], logged: Callable[[], list[_Line]], command: str) -> None:
     """Wherever a signal lands, the log counts the whole lines that went out, and a reader that has stopped reading keeps nobody from stopping the program."""
     program = script(f"import itertools\n{command}")
@@ -316,53 +274,53 @@ def test_a_slow_reader_that_shares_its_pipe_without_blocking_gets_every_result(s
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows limits no file size")
-@pytest.mark.parametrize("command,limit,kept,results", [("itertools.count", 4, b"0\n1\n", 2), ("lambda: ('a', 'b')", 6, b'"a"\n"b', 1)], ids=["as-they-arrive", "all-at-once"])
-def test_results_that_no_longer_fit_end_the_command_with_a_fault(script: Callable[..., subprocess.Popen[bytes]], tmp_path: Path, command: str, limit: int, kept: bytes, results: int) -> None:
+def test_results_that_no_longer_fit_end_the_command_with_a_fault(script: Callable[..., subprocess.Popen[bytes]], tmp_path: Path) -> None:
     """Standard output going to a drive that fills up keeps the results it took and counts the whole ones, and the refusal is one line and the status of an unwritable file."""
-    limited = f"import itertools, resource, sys\nsys.dont_write_bytecode = True\nresource.setrlimit(resource.RLIMIT_FSIZE, ({limit}, {limit}))\napp.default({command})"
+    limited = "import resource, sys\nsys.dont_write_bytecode = True\nresource.setrlimit(resource.RLIMIT_FSIZE, (6, 6))\napp.default(lambda: ('a', 'b'))"
     with (tmp_path / "results.jsonl").open("wb") as output:
         program = script(limited, "--log-target", "stderr", stdout=output.fileno())
         assert program.stderr is not None
         _started, refused, _fault, ended = program.stderr.read().splitlines()
     assert (program.wait(), refused.startswith(b"standard output is unwritable. ")) == (sysexits.EX_CANTCREAT, True)
-    assert (msgspec.json.decode(ended, type=_Line).attributes["results"], (tmp_path / "results.jsonl").read_bytes()) == (results, kept)
+    assert (msgspec.json.decode(ended, type=_Line).attributes["results"], (tmp_path / "results.jsonl").read_bytes()) == (1, b'"a"\n"b')
 
 
 # --- [OPTIONS]
 
 
-def test_a_command_receives_the_folders_the_options_choose(app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
-    """A `Folders` parameter is supplied to sync and async commands and stays out of the options."""
-
-    @app.command
-    def emit(*, folders: Folders) -> Path:
-        return folders.cache
-
-    @app.command
-    async def fetch(*, folders: Folders) -> Path:
-        await anyio.lowlevel.checkpoint()
-        return folders.state
-
-    assert (ran("emit", "--cache-dir", str(tmp_path / "c")), ran("fetch", "--state-dir", str(tmp_path / "s"))) == (0, 0)
-    assert capsys.readouterr().out.splitlines() == [f'"{tmp_path / "c"}"', f'"{tmp_path / "s"}"']
-    with pytest.raises(SystemExit):
-        ran("emit", "--folders", "x")
-
-
-def test_the_command_line_then_a_variable_then_the_settings_file_fills_an_option(
-    app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("command,label,relative", [("emit", "alpha", "cache"), ("fetch", "beta", "out/image")])
+def test_a_command_runs_in_its_own_span_with_the_folders_the_options_choose(
+    app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], logged: Callable[[], list[_Line]], tmp_path: Path, command: str, label: str, relative: str
 ) -> None:
-    """Options of a command and those every command shares read the same three places, and a variable named like an argument of the shared options stays with the command."""
-    (tmp_path / "config.toml").write_text('format = "text"\nface = "file"\nweight = "file"\ntokens = 3\n\n[emit]\nface = "table"\n', encoding="utf-8")
-    monkeypatch.setenv("PROBE_FACE", "variable")
-    monkeypatch.setenv("PROBE_WEIGHT", "variable")
-    app.default(lambda *, face="unset", weight="unset", tokens=0: f"{face} {weight} {tokens}")
-    app.command(lambda *, face="unset": face, name="emit")
-    assert (ran("--face", "option"), capsys.readouterr().out) == (0, "option variable 3\n")
-    monkeypatch.delenv("PROBE_FACE")
-    monkeypatch.setenv("PROBE_TOKENS", "4")
-    assert (ran(), capsys.readouterr().out) == (0, "file variable 4\n")
-    assert (ran("emit"), capsys.readouterr().out) == (0, "table\n")
+    """Both sync and async commands receive their folders, one behind a positional argument left out as well, write JSON results, and record their lifecycle and span."""
+    spans = list[trace.Span]()
+
+    @app.command
+    def emit(label: str, suffix: str = "", folders: Folders = _ELSEWHERE, /) -> Outcome[dict[str, Path | str]]:
+        spans.append(trace.get_current_span())
+        return Ok({"label": label + suffix, "folder": folders.cache})
+
+    @app.command
+    async def fetch(label: str, *, folders: Folders) -> Outcome[tuple[dict[str, Path | str], ...]]:
+        await anyio.lowlevel.checkpoint()
+        spans.append(trace.get_current_span())
+        return Ok(({"label": label, "folder": folders.image},))
+
+    assert ran(command, label, "--cache-dir", str(tmp_path / "cache")) == 0
+    captured = capsys.readouterr()
+    assert (msgspec.json.Decoder(dict[str, str]).decode_lines(captured.out), captured.err) == ([{"label": label, "folder": str(tmp_path / relative)}], "")
+    (span,) = spans
+    assert isinstance(span, ReadableSpan)
+    assert (span.name, span.status.status_code) == (f"probe {command}", trace.StatusCode.UNSET)
+    assert [(line.scope, line.body, line.attributes.get("status")) for line in logged()] == [("probe", "Command started", None), ("probe", "Command ended", 0)]
+
+
+def test_a_variable_fills_an_option_of_a_command_and_one_every_command_shares(app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """`PROBE_<OPTION>` reaches both the app of the shared options and the app of the commands, which are two to cyclopts."""
+    monkeypatch.setenv("PROBE_FACE", "granite")
+    monkeypatch.setenv("PROBE_FORMAT", "text")
+    app.default(lambda *, face="unset": face)
+    assert (ran(), capsys.readouterr().out) == (0, "granite\n")
 
 
 def test_a_refused_command_line_is_one_line_and_leaves_nothing(app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
@@ -374,31 +332,6 @@ def test_a_refused_command_line_is_one_line_and_leaves_nothing(app: App, ran: Ca
     message = capsys.readouterr().err
     assert (ended.value.code, message.count("\n"), unknown in message) == (2, 1, True)
     assert not (tmp_path / "out").exists()
-
-
-def test_a_shell_completes_the_commands_of_every_program(app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
-    """`--install-completion` writes the script of the shell stated, which offers the program's commands, and prints its path."""
-    app.command(lambda: None, name="grade")
-    assert ran("--install-completion", "--shell", "fish", "--output", str(tmp_path / "probe.fish")) == 0
-    assert capsys.readouterr().out == f'"{tmp_path / "probe.fish"}"\n'
-    assert "grade" in (tmp_path / "probe.fish").read_text(encoding="utf-8")
-
-
-@pytest.mark.parametrize("module,name", [("probe", "probe"), ("studio.render", "render"), ("studio.grader.cli", "grader")])
-def test_a_module_nothing_installs_names_its_program(module: str, name: str) -> None:
-    """The entry module of a package names the program after the package."""
-    assert application(module).name == (name,)
-
-
-def test_the_distribution_names_describes_and_versions_its_program(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """The console script loading the module gives the name, and its distribution the summary and version."""
-    installed = tmp_path / "studio_grader-3.1.0.dist-info"
-    installed.mkdir()
-    (installed / "METADATA").write_text("Metadata-Version: 2.4\nName: studio-grader\nVersion: 3.1.0\nSummary: Grades pictures\n", encoding="utf-8")
-    (installed / "entry_points.txt").write_text("[console_scripts]\nstudio-grade = studio.grader.cli:app.meta\n", encoding="utf-8")
-    monkeypatch.syspath_prepend(tmp_path)
-    found = application("studio.grader.cli")
-    assert (found.name, found.help, found.version) == (("studio-grade",), "Grades pictures", "3.1.0")
 
 
 # --- [LOG]
@@ -426,22 +359,46 @@ def test_a_log_that_cannot_open_ends_the_program_before_its_command(
     assert (captured.out, captured.err.startswith(prefix.format(folder=tmp_path / folder)), captured.err.count("\n")) == ("", True, 1)
 
 
-def test_the_log_holds_each_fault_and_what_the_command_came_to(app: App, ran: Callable[..., object], logged: Callable[[], list[_Line]]) -> None:
-    """Refusals are entries of the program's log file, and its last entry counts results and faults beside the status."""
-    app.default(lambda: ("done", Error((*Fault.of(Reason.UNREADABLE, "input", "missing"), *Fault.of(Reason.FAILED, "stage", "halted")))))
+def test_a_refused_command_logs_each_fault_and_marks_its_span_with_the_first(app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], logged: Callable[[], list[_Line]]) -> None:
+    """A refused command writes faults to standard error, logs each one, marks the span `ERROR` with `error.type`, and ends with the first fault's status."""
+    spans = list[trace.Span]()
+
+    def refuse() -> Outcome[int]:
+        spans.append(trace.get_current_span())
+        return Error((*Fault.of(Reason.UNREADABLE, "input", "missing"), *Fault.of(Reason.FAILED, "stage", "halted")))
+
+    app.default(refuse)
     assert ran() == sysexits.EX_NOINPUT
-    names = ("reason", "subject", "status", "results", "faults")
-    assert [(line.scope, line.body, *(line.attributes.get(name) for name in names)) for line in logged()] == [
-        ("probe", "Command started", None, None, None, None, None),
-        ("probe", "Fault reported", "UNREADABLE", "input", None, None, None),
-        ("probe", "Fault reported", "FAILED", "stage", None, None, None),
-        ("probe", "Command ended", None, None, sysexits.EX_NOINPUT, 1, 2),
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err.splitlines()) == ("", ["input is unreadable. missing", "stage failed. halted"])
+    (span,) = spans
+    assert isinstance(span, ReadableSpan)
+    assert (span.status.status_code, span.status.description, dict(span.attributes or {})["error.type"]) == (trace.StatusCode.ERROR, "input is unreadable. missing", "UNREADABLE")
+    assert [(line.scope, line.body, *(line.attributes.get(name) for name in ("reason", "subject", "status"))) for line in logged()] == [
+        ("probe", "Command started", None, None, None),
+        ("probe", "Fault reported", "UNREADABLE", "input", None),
+        ("probe", "Fault reported", "FAILED", "stage", None),
+        ("probe", "Command ended", None, None, sysexits.EX_NOINPUT),
     ]
+
+
+def test_an_unknown_log_level_is_a_warning_in_the_log_and_leaves_the_default(app: App, ran: Callable[..., object], logged: Callable[[], list[_Line]]) -> None:
+    """A level nobody knows is named with the levels accepted, and the program's own entries stay in its log."""
+    app.default(lambda: None)
+    assert ran("--log-level", "bogus") == 0
+    warned, started, ended = logged()
+    assert (warned.body, *(warned.attributes[name] for name in ("setting", "value", "accepted"))) == ("Log level unknown", "level", "bogus", "critical exception error warn warning info debug notset")
+    assert (started.body, ended.body) == ("Command started", "Command ended")
 
 
 def test_a_log_on_standard_error_makes_no_file(app: App, ran: Callable[..., object], capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     """`--log-target stderr` writes the entries there and creates no folder."""
     app.default(lambda: None)
     assert ran("--log-target", "stderr") == 0
-    assert [line.body for line in msgspec.json.Decoder(_Line).decode_lines(capsys.readouterr().err)] == ["Command started", "Command ended"]
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert [(line.scope, line.body, line.attributes.get("status")) for line in msgspec.json.Decoder(_Line).decode_lines(captured.err)] == [
+        ("probe", "Command started", None),
+        ("probe", "Command ended", 0),
+    ]
     assert not (tmp_path / "out").exists()

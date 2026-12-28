@@ -12,7 +12,7 @@ import msgspec
 from rasm.addons.screens.areas import AreaRef, EditorArea
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.structs import struct_at
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -95,16 +95,20 @@ class NodeEditor(msgspec.Struct, frozen=True, kw_only=True):
     def _read(cls, at: EditorArea) -> Outcome[Self]:
         match at.area.spaces.active, at.region:
             case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree, cursor_location=cursor) as space, Some():
-                return at.region_ref.map(
-                    lambda target: cls(
-                        target=target,
-                        space_address=space.as_pointer(),
-                        depth=len(space.path),
-                        cursor=(cursor.x, cursor.y),
-                        tree=tree,
-                        active=option.of_optional(tree.nodes.active).filter(lambda node: node.select),
-                    )
-                ).to_result_with(partial(Fault.of, Reason.ABSENT, at.area, member=AreaRef))
+                return present(
+                    at.area,
+                    AreaRef,
+                    at.region_ref.map(
+                        lambda target: cls(
+                            target=target,
+                            space_address=space.as_pointer(),
+                            depth=len(space.path),
+                            cursor=(cursor.x, cursor.y),
+                            tree=tree,
+                            active=option.of_optional(tree.nodes.active).filter(lambda node: node.select),
+                        )
+                    ),
+                )
             case bpy.types.SpaceNodeEditor() as space, _:
                 return Error(Fault.of(Reason.ABSENT, space, member=bpy.types.NodeTree))
             case _:
@@ -119,7 +123,7 @@ class NodeEditor(msgspec.Struct, frozen=True, kw_only=True):
                 case _:
                     return Error(Fault.of(Reason.ABSENT, at.area, member=bpy.types.SpaceNodeEditor))
 
-        return self.target.resolve().to_result_with(partial(Fault.of, Reason.ABSENT, self.target, member=bpy.types.Region)).bind(invoked)
+        return present(self.target, bpy.types.Region, self.target.resolve()).bind(invoked)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -6,20 +6,19 @@ from functools import partial
 from typing import Self
 
 import bpy
-from expression import Error, Ok, option
-from expression.extra.result import catch
+from expression import Ok, option
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.errors import BlenderReason, bpy_call
-from rasm.datablocks.evaluation.geometry import member_values
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.rna.structs import BpyStruct
+from rasm.datablocks.rna.descriptors import member_values
+from rasm.datablocks.rna.structs import BpyStruct, owning_id
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason, typed
 from rasm.records.structs import ArrayRecord
 from rasm.records.transactions import commit
 
@@ -118,11 +117,12 @@ def _drawn(item: bpy.types.DepsgraphObjectInstance, /) -> tuple[bpy.types.Object
 def evaluated_depsgraph(view_layer: bpy.types.ViewLayer, *, context: bpy.types.Context | None = None) -> Outcome[bpy.types.Depsgraph]:
     """Returns the layer's updated dependency graph in the supplied context."""
     host = bpy.context if context is None else context
-    try:
+
+    def updated() -> bpy.types.Depsgraph:
         with host.temp_override(scene=view_layer.id_data, view_layer=view_layer):
-            return Ok(host.evaluated_depsgraph_get())
-    except (ReferenceError, RuntimeError, TypeError, ValueError) as error:
-        return Error(Fault.of(BlenderReason.REFUSED, view_layer, error))
+            return host.evaluated_depsgraph_get()
+
+    return bpy_call(view_layer, updated)
 
 
 def evaluate_frames[T](view_layer: bpy.types.ViewLayer, moments: Iterable[SceneFrame], read: Callable[[bpy.types.Depsgraph], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
@@ -139,8 +139,7 @@ def evaluate_frames[T](view_layer: bpy.types.ViewLayer, moments: Iterable[SceneF
             SceneFrame.preserve(restore, scene)
             return completed(map(at, dict.fromkeys(requested))).map(lambda values: tuple(map(dict(values).__getitem__, requested)))
 
-    owner = view_layer.id_data
-    return option.of_optional(owner if isinstance(owner, bpy.types.Scene) else None).to_result_with(lambda: Fault.of(Reason.ABSENT, view_layer, member=bpy.types.Scene)).bind(sampled)
+    return present(view_layer, bpy.types.Scene, owning_id(view_layer, bpy.types.Scene)).bind(sampled)
 
 
 @contextmanager
@@ -156,11 +155,7 @@ def dynamic_overrides(view_layer: bpy.types.ViewLayer, values: Mapping[bpy.types
         return
 
     def new() -> Outcome[bpy.types.DynamicOverride]:
-        return (
-            catch(bpy.data.dynamic_overrides.new, exception=RuntimeError)(scene.name)
-            .map_error(partial(Fault.of, BlenderReason.REFUSED, scene))
-            .bind(lambda block: option.of_optional(block).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="dynamic_override")))
-        )
+        return bpy_call(scene, bpy.data.dynamic_overrides.new, scene.name).bind(lambda block: present(scene, "dynamic_override", block))
 
     with ExitStack() as lifetime:
         with ExitStack() as staging:

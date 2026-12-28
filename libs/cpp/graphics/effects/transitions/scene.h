@@ -64,26 +64,26 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_role 
 // --- [PICTURES]
 
 typedef struct SUBJECT(motion) effect_transition_frame {
-    simd_float4 surround PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light beside a picture that does not fill the frame, linear and premultiplied") USUAL(0.0F, 1.0F);
+    simd_float4 surround TINT("Light beside a picture that does not fill the frame, linear and premultiplied") USUAL(0.0F, 1.0F);
     packed_float4 window PARAMETER(
         parameter_unit_one, -INFINITY, INFINITY, "Rectangle of the output the pictures fill, as origin and size in shares of it, beside which the output stays clear. Empty for the whole output")
         USUAL(0.0F, 1.0F);
-    metal_pixel_encoding source MEANING("Form of the first picture. One with mip levels is linear and premultiplied");
-    metal_pixel_encoding destination;
-    metal_pixel_encoding output;
+    metal_pixel_encoding source SUPPLIED("Form of the first picture. One with mip levels is linear and premultiplied");
+    metal_pixel_encoding destination SUPPLIED("Form of the second picture");
+    metal_pixel_encoding output SUPPLIED("Form of the finished one");
     picture_fit fit MEANING("How a picture of another shape meets the frame");
     float side PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Length of the short side, which every other length is measured against. 0 for one meter") USUAL(0.02F, 10.0F);
     float highlights PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Weight brighter light gains in a blur, per unit of luminance") USUAL(0.0F, 4.0F);
     uint32_t taps PARAMETER(parameter_unit_one, 1U, effect_transition_limit_taps, "Moments and lens points one pixel averages") USUAL(1U, 32U);
     uint32_t seed SEED("Draw of every random choice");
-    uint32_t index MEANING("Number of the shown frame, so noise moves between frames");
-    uint32_t mirrored MEANING("1 to run the change from right to left, with the pictures upright");
+    uint32_t index SUPPLIED("Number of the shown frame, so noise moves between frames");
+    uint32_t mirrored PARAMETER(parameter_unit_one, 0U, 1U, "Runs the change from right to left, with the pictures upright");
     uint32_t reserved[3];
 } effect_transition_frame;
 
 typedef struct SUBJECT(motion) effect_transition_timing {
-    float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition done, eased by the host. 0 is the first picture and 1 the second");
-    float rate PARAMETER(parameter_unit_per_second, -__FLT_MAX__, __FLT_MAX__, "Change of progress in a second at this moment, which motion blur follows. 0 at rest");
+    float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition done, eased by the host. 0 is the first picture and 1 the second") SUPPLIED("Moment shown");
+    float rate PARAMETER(parameter_unit_per_second, -__FLT_MAX__, __FLT_MAX__, "Change of progress in a second at this moment, which motion blur follows. 0 at rest") SUPPLIED("Pace of that moment");
     float stagger PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the transition the last piece waits, where the picture moves in pieces");
     packed_float2 ease PARAMETER(parameter_unit_one, -2.0F, 1.0F, "How far each place slows as it starts and ends its own change. 0 is even, 1 comes to rest, below 0 rushes");
     packed_float3 delay PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Start of red, green and blue, in shares of the transition");
@@ -101,7 +101,7 @@ typedef struct SUBJECT(motion) effect_transition_dissolve {
 } effect_transition_dissolve;
 
 typedef struct SUBJECT(motion) effect_transition_camera {
-    simd_float4 veil PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Linear light the pictures pass through at the middle, with its share in alpha") USUAL(0.0F, 1.0F);
+    simd_float4 veil TINT("Linear light the pictures pass through at the middle, with its share in alpha") USUAL(0.0F, 1.0F);
     packed_float2 center PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Point a zoom and a roll hold still, in shares of the frame");
     packed_float2 travel PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Path of the camera across the transition, in frames. 1 lays the pictures side by side");
     packed_float2 parallax PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Shift of the nearest point across the transition, right and down, where the pictures have depth") USUAL(-0.2F, 0.2F);
@@ -121,7 +121,7 @@ typedef struct SUBJECT(motion) effect_transition_camera {
 // --- [CHANGE]
 
 typedef struct SUBJECT(motion) effect_transition_wipe {
-    simd_float2 center PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Point the wipe grows from, in shares of the frame");
+    simd_float2 center PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Point the wipe grows from, in shares of the frame") USUAL(0.0F, 1.0F);
     simd_float2 modes PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Half waves of a standing wave across and down the short side. Above 0 the wipe gathers on its still lines");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of the first side, and the ray a turn starts from where its center lies inside the frame")
         USUAL(-3.1415927F, 3.1415927F);
@@ -144,14 +144,14 @@ typedef struct SUBJECT(motion) effect_transition_wipe {
     float cell_angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of the first side of that hole") USUAL(-3.1415927F, 3.1415927F);
     float influence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the guide against the outline");
     packed_float2 light PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of the first picture, by its sRGB level, that changes first and last. Equal numbers read the guide picture instead");
-    uint32_t hexagonal MEANING("Six-sided pieces in place of squares");
-    uint32_t inverted MEANING("Runs the wipe from its end");
+    uint32_t hexagonal PARAMETER(parameter_unit_one, 0U, 1U, "Six-sided pieces in place of squares");
+    uint32_t inverted PARAMETER(parameter_unit_one, 0U, 1U, "Runs the wipe from its end");
     uint32_t reserved;
 } effect_transition_wipe;
 
 typedef struct SUBJECT(motion) effect_transition_front {
-    simd_float4 emission PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Linear light at the front, with the share of the picture it hides in alpha") USUAL(0.0F, 16.0F);
-    simd_float4 stain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color light keeps passing the changed picture, with its amount in alpha");
+    simd_float4 emission TINT("Linear light at the front, with the share of the picture it hides in alpha") USUAL(0.0F, 16.0F);
+    simd_float4 stain COLOR("Color light keeps passing the changed picture, with its amount in alpha");
     float duration PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition one place takes to change");
     float lag PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition this front trails the one before");
     float ahead PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition its light arrives early");
@@ -182,8 +182,8 @@ typedef struct SUBJECT(motion) effect_transition_flow {
 // --- [MATTER]
 
 typedef struct SUBJECT(relief) effect_transition_stock {
-    simd_float4 back PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Back of the sheet, linear, with the share it hides of the picture shining through");
-    simd_float4 edge PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the cut edge, linear, which glass gives the light it lets through, with its share on chipped rims in alpha");
+    simd_float4 back COLOR("Back of the sheet, linear, with the share it hides of the picture shining through");
+    simd_float4 edge COLOR("Color of the cut edge, linear, which glass gives the light it lets through, with its share on chipped rims in alpha");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Thickness of the sheet, the pane or the wet film") USUAL(0.0F, 0.05F);
     float roughness PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Polish of the surface");
     float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of the surface. 1 reflects nothing");
@@ -194,7 +194,7 @@ typedef struct SUBJECT(relief) effect_transition_stock {
 
 typedef struct SUBJECT(light) effect_transition_light {
     simd_float4 direction PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Toward the lamp (right, down, viewer), with its angular radius in radians in w") USUAL(-1.0F, 1.0F);
-    simd_float4 color PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light of the lamp in highlights, linear") USUAL(0.0F, 1.0F);
+    simd_float4 color TINT("Light of the lamp in highlights, linear") USUAL(0.0F, 1.0F);
     float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light arriving from all around");
     float shadow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of cast and contact shadows");
     uint32_t reserved[2];
@@ -241,7 +241,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_edge 
 } effect_transition_edge;
 
 typedef struct SUBJECT(form) effect_transition_prisms {
-    simd_float4 ground PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Wall and floor behind the prisms, linear, clear at alpha 0");
+    simd_float4 ground COLOR("Wall and floor behind the prisms, linear, clear at alpha 0");
     simd_float2 count PARAMETER(parameter_unit_one, 0.0F, effect_transition_limit_prisms, "Prisms across and down, in rows that follow the angle. 0 down for square ones");
     simd_float2 extent SUPPLIED("Size of the drawing surface used to place the prism delays");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading each prism turns toward") USUAL(-3.1415927F, 3.1415927F);
@@ -297,7 +297,7 @@ typedef struct SUBJECT(motion) effect_transition_genie {
 typedef struct SUBJECT(form) effect_transition_container {
     simd_float4 from_rect PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Origin and size at the start, in shares of the frame") USUAL(0.0F, 1.0F);
     simd_float4 to_rect PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Origin and size at the end, in shares of the frame") USUAL(0.0F, 1.0F);
-    simd_float4 shadow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Linear color of the shadow, with its depth in alpha");
+    simd_float4 shadow COLOR("Linear color of the shadow, with its depth in alpha");
     float from_radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Corner at the start") USUAL(0.0F, 0.5F);
     float to_radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Corner at the end") USUAL(0.0F, 0.5F);
     float shadow_feather PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Softness of the shadow") USUAL(0.0F, 0.2F);

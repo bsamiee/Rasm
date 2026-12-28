@@ -12,6 +12,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/scheduling/limits.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
@@ -33,14 +34,14 @@ using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto accepted(const viewport_terrain_view& view) -> std::expected<void, scheduling_refusal> {
-    return every(within("columns", view.columns, 1.0, grid_longest_side),
-        within("rows", view.rows, 1.0, grid_longest_side),
-        within("exposure.suns", view.exposure.suns, 0.0, view.suns != nullptr ? double{viewport_exposure_most_total} : 0.0),
-        within("exposure.rays", view.exposure.rays, 0.0, viewport_exposure_most_total));
+    return every(within("exposure.suns", view.exposure.suns, 0.0, view.suns != nullptr ? double{viewport_exposure_most_total} : 0.0),
+        within("exposure.rays", view.exposure.rays, 0.0, viewport_exposure_most_total),
+        within_limits(view, view.terrain, view.columns, view.rows));
 }
 
 auto overhead(const viewport_plane& plane) -> shading_camera_view {
@@ -85,9 +86,10 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
             as_role(viewport_terrain_role_normals, plan.picture(scheduling_format_rgba16_float)),
             plan.wants(viewport_terrain_role_identities) ? as_role(viewport_terrain_role_identities, plan.picture(scheduling_format_rg32_uint)) : scheduling_resource{}
         };
-        const auto surface = view.mapped != 0U
-                                 ? plan.run({.function = "viewport_terrain_mapped"}, written, {.resources = {heights}, .records = {ground}})
-                                 : plan.run({.function = "viewport_terrain_drawn", .weight = static_cast<float>(view.terrain.steps)}, written, {.resources = {heights, ceilings}, .records = {ground}});
+        const bool mapped = view.mapped != 0U;
+        const auto surface = plan.run({.function = "viewport_terrain_drawn", .weight = mapped ? 1.0F : static_cast<float>(view.terrain.steps)},
+            written,
+            {.resources = {heights, mapped ? Resource::none : ceilings}, .records = {ground}});
 
         // --- [EXPOSURE]
 
@@ -101,14 +103,14 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
             const auto first = round * most;
             const auto count = std::min(whole - first, most);
             auto pass = view.exposure;
-            pass.camera = view.mapped != 0U ? overhead(view.terrain.plane) : pass.camera;
+            pass.camera = mapped ? overhead(view.terrain.plane) : pass.camera;
             pass.suns = suns.empty() ? 0U : count;
             pass.rays = count;
             pass.sequence += first;
             return plan.run({.function = "viewport_terrain_exposed", .weight = static_cast<float>(count) * static_cast<float>(view.terrain.steps)},
                 sums,
                 {.resources = {surface[0], normals, Resource::none, Resource::none, before, heights, ceilings},
-                    .records = {Record{pass}, ground, suns.empty() ? Record{viewport_sun{}} : Record{suns.subspan(first, count)}}})[1];
+                    .records = {Record{pass}, ground, scheduling::listed(suns | std::views::drop(first) | std::views::take(count), viewport_sun{})}})[1];
         };
         const auto sum = plan.picture(scheduling_format_rg32_float);
         const auto earlier = std::ranges::fold_left(

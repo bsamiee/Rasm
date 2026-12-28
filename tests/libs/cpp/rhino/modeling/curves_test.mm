@@ -51,7 +51,7 @@ auto surface_nodes(const std::array<ON_2dPoint, Count>& coordinates, std::array<
     std::array<rhino_surface_node, Count> nodes{};
     std::ranges::transform(std::views::indices(Count), nodes.begin(), [&](std::size_t index) {
         const auto& point = coordinates[index];
-        return rhino_surface_node{.uv = {.x = point.x, .y = point.y}, .parameter = static_cast<double>(index), .fixed = std::ranges::contains(fixed, index), .reserved = {}};
+        return rhino_surface_node{.uv = {.x = point.x, .y = point.y}, .parameter = static_cast<double>(index), .node = -1, .fixed = std::ranges::contains(fixed, index), .reserved = {}};
     });
     return nodes;
 }
@@ -128,14 +128,14 @@ TEST_CASE("Refining a path on a curved surface preserves every fixed anchor in w
     });
     const auto nodes = surface_nodes(std::array{ON_2dPoint{0.1, 0.1}, ON_2dPoint{0.3, 0.45}, ON_2dPoint{0.5, 0.8}, ON_2dPoint{0.7, 0.5}, ON_2dPoint{0.9, 0.2}}, std::array{0UZ, 2UZ, 4UZ});
     const auto options = curve_options({}, levels);
-    std::vector<rhino_surface_sample> path;
+    std::vector<rhino_surface_node> path;
     path.reserve(refined);
-    REQUIRE(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), &options, test::collecting_rows<rhino_surface_sample>(path), nullptr) == rhino_status_done);
+    REQUIRE(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), &options, test::collecting_rows<rhino_surface_node>(path), nullptr) == rhino_status_done);
     CHECK(path.size() == refined);
-    CHECK(std::ranges::adjacent_find(path, [](double lower, double upper) static { return !(lower < upper); }, &rhino_surface_sample::parameter) == path.end());
-    auto fixed = path | std::views::filter([](const rhino_surface_sample& sample) static { return sample.node >= 0; });
-    CHECK(std::ranges::equal(fixed, std::array{0, 2, 4}, {}, &rhino_surface_sample::node));
-    CHECK(std::ranges::all_of(fixed, [&](const rhino_surface_sample& sample) {
+    CHECK(std::ranges::adjacent_find(path, [](double lower, double upper) static { return !(lower < upper); }, &rhino_surface_node::parameter) == path.end());
+    auto fixed = path | std::views::filter(&rhino_surface_node::fixed);
+    CHECK(std::ranges::equal(fixed, std::array{0, 2, 4}, {}, &rhino_surface_node::node));
+    CHECK(std::ranges::all_of(fixed, [&](const rhino_surface_node& sample) {
         const auto& given = nodes[static_cast<std::size_t>(sample.node)];
         return surface.PointAt(sample.uv.x, sample.uv.y).DistanceTo(surface.PointAt(given.uv.x, given.uv.y)) <= ON_ZERO_TOLERANCE;
     }));

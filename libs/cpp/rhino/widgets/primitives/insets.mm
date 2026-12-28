@@ -734,7 +734,9 @@ auto caption_of(const Lens& lens, const Reader& reader, const Calibration& ruler
     const auto lettered = [&] {
         const rhino_style& style = resolved.row;
         const Rows& rows = reader.rows();
-        const rhino_format distance{.factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = -1, .dimension = 1, .kind = rhino_format_kind_length, .angle = {}, .reserved = {}};
+        const rhino_format distance{
+            .factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = -1, .dimension = 1, .kind = rhino_format_kind_length, .angle = {}, .reserved = {}, .zero = {}
+        };
         const ON_wString text = format(rows, distance, ruler.length, document_of(view), format_space(view.serial));
         Run run = measure(std::array{Word{.text = text, .font = font_of(style, reader.placement().state), .tabular = true}}, rows, style, resolved.font_size, resolved.dpi);
         const ON_BoundingBox plate = plate_of(run, style, resolved.dpi);

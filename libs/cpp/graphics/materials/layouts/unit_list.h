@@ -23,7 +23,7 @@ ROWS(material_set_corner);
 
 typedef struct SUBJECT(pattern) material_set_unit {
     packed_float2 middle PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of the face of the whole unit it came from, y up");
-    packed_float2 along PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction of the length of that unit, radial for a voussoir");
+    packed_float2 along PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction of the length of that unit, the longer side of a voussoir");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and height of the face of that unit");
     uint32_t first_corner MEANING("First of its corners in the list all units share, counted from 0");
     uint32_t corner_count MEANING("Corners of its outline and then of each hole in it. 0 where a drawing gives the outline");
@@ -114,7 +114,7 @@ typedef struct material_unit_totals {
 typedef enum __attribute__((enum_extensibility(closed))) material_unit_listing : uint32_t {
     material_unit_listing_whole MEANING("Every unit can be listed"),
     material_unit_listing_undivided MEANING("The stage lays one undivided piece"),
-    material_unit_listing_enclosed MEANING("A closed ring stands in the pattern with units inside it"),
+    material_unit_listing_enclosed MEANING("A closed ring or a panel stands in the pattern with units inside it"),
     material_unit_listing_loose MEANING("Every unit can be listed, the edges of the wall and the lines its setts end at still to be cut into them")
 } material_unit_listing;
 

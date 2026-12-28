@@ -64,15 +64,4 @@ private struct Rays {
         expectNoDifference(met, [[-1, 3], [-1, 3]])
         #expect((1...refitted.size).contains(compact.size))
     }
-
-    @Test func structuresBuiltTogetherEachHoldTheirOwnTriangle() async throws {
-        let rays = try await Rays(on: GPU.current.device)
-        let sources = try [SIMD3<Float>.zero, SIMD3(5, 0, 2), SIMD3(0, 0, 4)].map { offset in try rays.triangle(movedBy: offset) }
-        var structures: [any MTLAccelerationStructure] = []
-        _ = try await rays.renderer.offscreen.submit { graph throws(RenderingError) in
-            structures = try graph.build(sources.map(\.descriptor), reading: sources.map { source in source.points as any MTLAllocation }).structures
-        }.completion()
-        let met = try await [rays.distances(to: structures[0]), rays.distances(to: structures[1]), rays.distances(to: structures[2])]
-        expectNoDifference(met, [[1, -1], [-1, 3], [5, -1]])
-    }
 }

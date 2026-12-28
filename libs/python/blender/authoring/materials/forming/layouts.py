@@ -38,8 +38,8 @@ class Bond(Enum):
     MONK = Order(stretchers=2.0, headed=1.0, advance=0.25)
     SUSSEX = Order(stretchers=3.0, headed=1.0, advance=0.75)
     ENGLISH = Order(advance=0.0, header_courses=2.0)
-    ENGLISH_CROSS = Order(advance=0.5, header_courses=2.0)
-    COMMON = Order(advance=0.5, header_courses=6.0)
+    ENGLISH_CROSS = Order(header_courses=2.0)
+    COMMON = Order(header_courses=6.0)
     HERRINGBONE = Order(herringbone=1.0)
     CUSTOM = None
 

@@ -43,6 +43,7 @@ using graphics::scheduling::sorted;
 using graphics::scheduling::summed;
 using graphics::scheduling::texture;
 using graphics::scheduling::within;
+using graphics::scheduling::within_limits;
 using graphics::vector::Block;
 using graphics::vector::Box;
 using graphics::vector::Plane;
@@ -115,13 +116,13 @@ private:
             const auto dotted = [&](const std::array<double, 3>& row) { return row[0] * corner[0] + row[1] * corner[1] + row[2]; };
             return std::array{dotted(rows[0]), dotted(rows[1]), dotted(rows[2])};
         });
-        const auto [low, high] = std::ranges::minmax(corners | std::views::transform([](const std::array<double, 3>& corner) static { return corner[2]; }));
+        const auto [low, high] = std::ranges::minmax(corners, {}, [](const std::array<double, 3>& corner) static { return corner[2]; });
         const auto joined = [](const Box& held, const std::array<double, 3>& corner) static {
             const auto x = corner[0] / corner[2];
             const auto y = corner[1] / corner[2];
             return held.joined({x, y, x, y});
         };
-        return box.empty() ? box : low * high > 0.0 ? std::ranges::fold_left(corners, Box{}, joined) : Box::endless();
+        return box.empty() ? box : low[2] * high[2] > 0.0 ? std::ranges::fold_left(corners, Box{}, joined) : Box::endless();
     }
 
     std::array<std::array<double, 3>, 3> columns_;
@@ -849,8 +850,7 @@ auto answerable(const vector_viewing& viewing, const scheduling_request& request
     const auto checked = [&] {
         return every(within("query.view", query.view, 0.0, static_cast<double>(viewing.view_count) - 1.0),
             within("query.point_count", query.point_count, 1U, std::uint32_t{vector_item_limit}),
-            within("query.hit_count", query.hit_count, 1U, 4096U),
-            within("query.reach", query.reach, 0.0F, 1024.0F));
+            within_limits(viewing, query.hit_count, query.reach));
     };
     return includes(request.wanted, vector_picture_role_hits) ? checked() : std::expected<void, scheduling_refusal>{};
 }

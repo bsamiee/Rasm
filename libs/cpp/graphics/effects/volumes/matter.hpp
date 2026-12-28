@@ -7,7 +7,7 @@
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "scene.h"
+#include "lit_scene.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/iteration.h"

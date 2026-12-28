@@ -40,6 +40,7 @@ struct View {
     ON_Xform device;
     ON_Xform local;
     ON_4iRect port{};
+    ON_4iRect drawn{};
     double dpi;
     double point_size{};
     unsigned int serial{};
@@ -147,8 +148,6 @@ auto any_overlap(const ON_RTree& tree, const ON_BoundingBox& box, Holds holds) -
 auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View>;
 
 auto document_of(const View& view) -> std::optional<const CRhinoDoc&>;
-
-auto output_pass(const CRhinoDisplayPipeline& pipeline) -> bool;
 
 auto screen_pipeline_of(const CRhinoViewport& viewport [[clang::lifetimebound]]) -> std::optional<CRhinoDisplayPipeline&>;
 

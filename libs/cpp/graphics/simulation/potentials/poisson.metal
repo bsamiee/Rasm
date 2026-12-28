@@ -276,7 +276,7 @@ template <typename Space>
         const bool even = ((at.x + at.y + at.z) & 1U) == 0U;
         return even ? left() : 0.0F;
     };
-    layered(coarse).write(float4(block_mean<2U>(Blocks::between(wanted, layered(coarse)), index, remaining)), index);
+    layered(coarse).write(float4(block_mean<3U>(Blocks::between(wanted, layered(coarse)), index, remaining)), index);
 }
 
 template <typename Space>
@@ -286,9 +286,9 @@ template <typename Space>
     const decltype(Space::template Cells<metal::access::read>::held) drains [[texture(3)]]) {
     const uint3 index = grid_index();
     const Blocks blocks = Blocks::between(layered(faces), layered(coarse));
-    const auto opened = [&](const uint axis) { return block_mean<2U>(blocks.face(axis), index, [&](const uint3 at) { return layered(faces).read(at)[axis]; }); };
-    layered(coarse).write(float4(along_axes(opened), block_mean<2U>(blocks, index, [&](const uint3 at) { return layered(faces).read(at).w; })), index);
-    metal::is_null_texture(pooled) ? void() : layered(pooled).write(float4(block_mean<2U>(blocks, index, [&](const uint3 at) { return layered(drains).read(at).r; })), index);
+    const auto opened = [&](const uint axis) { return block_mean<3U>(blocks.face(axis), index, [&](const uint3 at) { return layered(faces).read(at)[axis]; }); };
+    layered(coarse).write(float4(along_axes(opened), block_mean<3U>(blocks, index, [&](const uint3 at) { return layered(faces).read(at).w; })), index);
+    metal::is_null_texture(pooled) ? void() : layered(pooled).write(float4(block_mean<3U>(blocks, index, [&](const uint3 at) { return layered(drains).read(at).r; })), index);
 }
 
 template <typename Space>

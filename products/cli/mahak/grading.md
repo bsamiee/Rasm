@@ -447,7 +447,7 @@ Print designs hold the picture and the print it becomes. Lengths are in meters.
 
 - `picture` names a file beside the design, or `title/file` in the `--library`. `width` is its printed width and `corner` its top left on the sheet, which cover the sheet and center when left out. `"role": "artwork"` gives plates drawn by hand
 - `print` takes the words of the print library's own documents, `graphics/imaging/print/*.json` under `--source`. `base` names a print it holds, such as `offset`, `engraving` or `woodblock`
-- Parts are `process` with its stock, `plates`, `head` for an inkjet, `lamp` and `sheet`. Values stated change what the print has, and a `base` inside a part starts that part anew. `sheet.paper.size` is always stated
+- Parts are `process` with its stock, `plates`, `head` for an inkjet, `lamp`, `light` and `sheet`. Values stated change what the print has, and a `base` inside a part starts that part anew. `sheet.paper.size` is always stated
 - Plates go by name (`black`) or by place (`[0]`), in print order with the first ink lowest. `null` takes one out, and a list in place of the names states all of them
 - `impression` counts the sheets of the run printed before this one. Each lands off register, takes the ink and shows its fibers in its own way, while folds, tears and pins stay where they were made. A press with `wear` prints from worn plates after some hundreds
 - `on` holds the design of the sheet this one lies on, which shows wherever it is torn or cut away

@@ -126,6 +126,7 @@ struct Evaluation {
     std::optional<Values_key> refreshed{};
     ON_Xform screen{};
     ON_Xform unproject{};
+    double pinned_depth{};
     std::optional<Label_key> labeled{};
     std::optional<Frame> frame{};
     Part_frame ghost{};

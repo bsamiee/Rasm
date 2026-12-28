@@ -6,10 +6,16 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct FilmWear: Sendable {
+@MemberwiseInit(.public) public struct FilmWear: RecordGroup, Sendable {
     public var marks: [Film_marks] = []
     public var events: [Film_event] = []
     public var points: [Film_point] = []
+
+    public mutating func hold(in holder: inout RecordHolder) {
+        holder.hold(&marks)
+        holder.hold(&events)
+        holder.hold(&points)
+    }
 
     fileprivate func following(_ record: some BitwiseCopyable) -> Pass.Argument {
         let head: [UInt8] = withUnsafeBytes(of: record) { unsafe Array($0) }
@@ -18,26 +24,35 @@ public import ShadingLayout
     }
 
     fileprivate func record(in arena: RecordArena) -> Film_wear {
-        unsafe Film_wear(
-            marks: arena.list(marks), mark_count: marks.count, events: arena.list(events), event_count: events.count, points: arena.list(points), point_count: points.count)
+        unsafe Film_wear(marks: arena.list(marks), mark_count: marks.count, events: arena.list(events), event_count: events.count, points: arena.list(points), point_count: points.count)
     }
 }
 
-@MemberwiseInit(.public) public struct FilmPhotograph: Sendable {
-    @MemberwiseInit(.public) public struct Strip: Sendable {
+@MemberwiseInit(.public) public struct FilmPhotograph: RecordGroup, Sendable {
+    @MemberwiseInit(.public) public struct Strip: RecordGroup, Sendable {
         public var grain: SIMD3<Float> = .zero
         public var reel: UInt32 = 0
         public var damage: Film_damage? = nil
         public var wear: FilmWear = .init()
+
+        public mutating func hold(in holder: inout RecordHolder) {
+            holder.hold(&damage)
+            wear.hold(in: &holder)
+        }
 
         fileprivate func record(in arena: RecordArena) -> Film_strip {
             unsafe Film_strip(grain: .init(grain), reel: reel, damage: arena.list([damage].compactMap(\.self)), wear: wear.record(in: arena))
         }
     }
 
-    @MemberwiseInit(.public) public struct Passage: Sendable {
+    @MemberwiseInit(.public) public struct Passage: RecordGroup, Sendable {
         public var gate: Film_gate? = nil
         public var wear: FilmWear = .init()
+
+        public mutating func hold(in holder: inout RecordHolder) {
+            holder.hold(&gate)
+            wear.hold(in: &holder)
+        }
 
         fileprivate func record(in arena: RecordArena) -> Film_passage { unsafe Film_passage(gate: arena.list([gate].compactMap(\.self)), wear: wear.record(in: arena)) }
     }
@@ -62,9 +77,25 @@ public import ShadingLayout
     public var leaks: [Light_leak] = []
     public var pictures: [film_role: any MTLTexture] = [:]
 
+    public mutating func hold(in holder: inout RecordHolder) {
+        holder.hold(&process)
+        holder.hold(&gauge)
+        holder.hold(&exposure)
+        holder.hold(&stop)
+        holder.hold(&burn)
+        holder.hold(&finish)
+        camera.hold(in: &holder)
+        print.hold(in: &holder)
+        holder.hold(&printGauge)
+        taking.hold(in: &holder)
+        showing.hold(in: &holder)
+        holder.hold(&leaks)
+    }
+
     public func sceneTime(at time: Double) -> Double {
         let shot = seconds + time
-        return gauge.rate == 0 ? -seconds : Double(gauge.index(at: shot - (stop?.stood(at: shot) ?? 0))) / Double(gauge.rate) - seconds
+        let running = shot - (stop?.stood(at: shot) ?? 0)
+        return (gauge.rate == 0 ? running : Double(gauge.index(at: running)) / Double(gauge.rate)) - seconds
     }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) -> [Pass] { [.plan(plan(reading: [.scene: .texture(source)], writing: [.picture: .texture(target)]))] }
@@ -77,12 +108,11 @@ public import ShadingLayout
         return Pass.Plan(size: size, reading: held.merging(reading) { _, given in given }, writing: writing, making: making, stream: stream, library: .imaging) { request, storage, bytes, refusal in
             let arena = RecordArena()
             let photograph = unsafe Film_photograph(
-                process: process, gauge: gauge, exposure: exposure, seconds: seconds, first: first, starting: starting, stop: arena.list([stop].compactMap(\.self)), burn: arena.list([burn].compactMap(\.self)),
-                before: before, origin: origin, straight: straight ? 1 : 0, width: frame.x, height: frame.y, finish: finish, camera: camera.record(in: arena), print: print.record(in: arena),
-                print_gauge: printGauge, taking: taking.record(in: arena), showing: showing.record(in: arena), leaks: arena.list(leaks), leak_count: leaks.count)
-            return unsafe withExtendedLifetime(arena) {
-                unsafe withUnsafePointer(to: photograph) { photograph in unsafe imaging_film_plan(photograph, request, storage, bytes, refusal) }
-            }
+                process: process, gauge: gauge, exposure: exposure, seconds: seconds, first: first, starting: starting, stop: arena.list([stop].compactMap(\.self)),
+                burn: arena.list([burn].compactMap(\.self)), before: before, origin: origin, straight: straight ? 1 : 0, width: frame.x, height: frame.y, finish: finish,
+                camera: camera.record(in: arena), print: print.record(in: arena), print_gauge: printGauge, taking: taking.record(in: arena), showing: showing.record(in: arena),
+                leaks: arena.list(leaks), leak_count: leaks.count)
+            return withExtendedLifetime(arena) { withUnsafePointer(to: photograph) { photograph in unsafe imaging_film_plan(photograph, request, storage, bytes, refusal) } }
         }
     }
 }
@@ -95,9 +125,8 @@ extension Imaging_film_burning {
     }
 
     public func plan(
-        reading: [imaging_film_burn_role: Pass.Plan.Resource?], writing: [imaging_film_burn_role: Pass.Plan.Resource] = [:], making: Set<imaging_film_burn_role> = [],
-        stream: Pass.Plan.Stream? = nil
-    ) -> Pass.Plan { Pass.Plan(imaging_film_burn_plan, self, reading: reading, writing: writing, making: making, stream: stream, library: .imaging) }
+        reading: [imaging_film_burn_role: Pass.Plan.Resource?], writing: [imaging_film_burn_role: Pass.Plan.Resource] = [:], making: Set<imaging_film_burn_role> = [], stream: Pass.Plan.Stream? = nil
+    ) -> Pass.Plan { Pass.Plan(unsafe imaging_film_burn_plan, self, reading: reading, writing: writing, making: making, stream: stream, library: .imaging) }
 }
 
 extension Film_stage {

@@ -42,7 +42,7 @@ typedef struct SUBJECT(form) Sheet_crease {
     float taper PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance over which the crease dies out toward each end, closing in a cone, 0 for one that runs on across the sheet") USUAL(0.0F, 0.05F);
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance to the next crease beside it, turned the other way, 0 for one alone") USUAL(0.0F, 0.2F);
     float wear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face broken along its middle") USUAL(0.05F, 0.7F);
-    float band PARAMETER(parameter_unit_meter, 1.0e-6F, 0.1F, "Width of the broken band where half of that wear is left") USUAL(0.0003F, 0.0015F);
+    float band PARAMETER(parameter_unit_meter, 1.0e-6F, 0.1F, "Width of the broken line where half of that wear is left") USUAL(0.0001F, 0.0015F);
     Sheet_crossing crossing;
 } Sheet_crease;
 
@@ -64,6 +64,16 @@ static_assert(sizeof(Sheet_stiffness) == 16U && sizeof(Sheet_crease) == 44U && s
 
 #ifdef __METAL_VERSION__
 
+struct Nearest_crease {
+    Dual<2> away MEANING("Meters to it across the sheet, below 0 to its left") = INFINITY;
+    Dual_vector<2, 2> run MEANING("Meters along it by two headings a sixth of a turn apart, one of which runs on around each bend of a crushed ridge"){};
+    float turned MEANING("Share of the second, 0 for a fold") = 0.0F;
+    float sharpness MEANING("How sharp it is, 1 for a fold along its whole length") = 0.0F;
+    float tilt MEANING("Radians each side leans from level beside it, above 0 for a ridge and below 0 for a valley") = 0.0F;
+    float wear MEANING("Share of the face broken along its middle") = 0.0F;
+    uint name MEANING("Each repeat and each crushing drawn apart, 0 for none") = 0U;
+};
+
 struct Creased_sheet {
     Dual_vector<2, 2> flat MEANING("Place on the sheet laid flat");
     Dual_vector<2, 2> folded MEANING("Place on the packet its folds make");
@@ -73,12 +83,9 @@ struct Creased_sheet {
     float strain MEANING("Share of the face broken here") = 0.0F;
     float beside MEANING("1 on a crease, fading over the reach of a crossing") = 0.0F;
     float crossing MEANING("1 where two creases cross, fading over that reach") = 0.0F;
-    Dual<2> away MEANING("Distance to the nearest crease or crushed ridge, below 0 to its left") = INFINITY;
-    Dual<2> run MEANING("Distance along it. That of a crushed ridge jumps where the ridge turns") = 0.0F;
-    float sharpness MEANING("How sharp it is, 1 for a fold along its whole length") = 0.0F;
-    uint nearest MEANING("Name of it, each repeat and each crushing drawn apart, 0 for none") = 0U;
+    Nearest_crease nearest{};
     Dual<2> second MEANING("Distance to the fold nearest after that one, which crosses it where both are near") = INFINITY;
-    uint second_nearest MEANING("Name of that fold, 0 for none") = 0U;
+    uint second_name = 0U;
     uint count MEANING("Creases folded so far") = 0U;
 
     [[gnu::always_inline]] static auto laid(const Dual_vector<2, 2> place) -> Creased_sheet { return {.flat = place, .folded = place}; }
@@ -86,10 +93,6 @@ struct Creased_sheet {
     [[gnu::always_inline]] auto worn(const float wear, const float near) const -> Creased_sheet {
         return with<&Creased_sheet::strain, &Creased_sheet::beside, &Creased_sheet::crossing>(
             *this, 1.0F - (1.0F - strain) * (1.0F - wear), metal::max(beside, near), metal::max(crossing, beside * near));
-    }
-
-    [[gnu::always_inline]] auto led(const Dual<2> aside, const Dual<2> along, const float sharp, const uint name) const -> Creased_sheet {
-        return with<&Creased_sheet::away, &Creased_sheet::run, &Creased_sheet::sharpness, &Creased_sheet::nearest>(*this, aside, along, sharp, name);
     }
 };
 
@@ -152,15 +155,16 @@ struct Creased_sheet {
         return with<&Creased_sheet::folded, &Creased_sheet::facing>(pressed, sheet.folded + Dual_vector<2, 2>{{{moved * normal.x, moved * normal.y}}}, sheet.facing * face);
     };
     const bool folds_over = crease.taper <= 0.0F && crease.crossing != sheet_crossing_apart;
-    const uint own = sheet.count + 1U;
-    const Creased_sheet raised =
-        with<&Creased_sheet::height, &Creased_sheet::drawn, &Creased_sheet::count>(folds_over ? turned_over() : pressed, sheet.height + rise, sheet.drawn + safe_normalize(beside.slope) * drawn, own);
-    const uint name = branch(own, as_type<uint>(int(order)));
-    const bool closest = kept.value > 0.0F && distance < metal::abs(sheet.away.value);
-    const bool closer = kept.value > 0.0F && distance < metal::abs(sheet.second.value);
-    const auto followed = [&] { return with<&Creased_sheet::second, &Creased_sheet::second_nearest>(raised, select(beside, sheet.away, closest), closest ? sheet.nearest : name); };
-    const Creased_sheet ordered = closest || closer ? followed() : raised;
-    return closest ? ordered.led(beside, run, kept.value, name) : ordered;
+    const uint count = sheet.count + 1U;
+    const Creased_sheet raised = with<&Creased_sheet::height, &Creased_sheet::drawn, &Creased_sheet::count>(
+        folds_over ? turned_over() : pressed, sheet.height + rise, sheet.drawn + safe_normalize(beside.slope) * drawn, count);
+    const Nearest_crease own{
+        .away = beside, .run = {{{run, run}}}, .sharpness = kept.value, .tilt = tilt * side * kept.value * facing.value, .wear = crease.wear, .name = branch(count, as_type<uint>(int(order)))
+    };
+    const float met = kept.value > 0.0F ? distance : INFINITY;
+    return met < metal::abs(sheet.nearest.away.value) ? with<&Creased_sheet::nearest, &Creased_sheet::second, &Creased_sheet::second_name>(raised, own, sheet.nearest.away, sheet.nearest.name)
+           : met < metal::abs(sheet.second.value)     ? with<&Creased_sheet::second, &Creased_sheet::second_name>(raised, beside, own.name)
+                                                      : raised;
 }
 
 // --- [CRUSHING]
@@ -183,17 +187,14 @@ static inline auto faceted(const Repeating_lattice lattice, const Dual_vector<2,
         return which == 0 ? 1.0F - share[0] - share[1] : select(share[0], share[1], which == 2);
     };
     const auto level = [&](const int2 held) { return 2.0F * unit_draws(lattice.wrapped(held), field).x - 1.0F; };
-    const int2 far = site(0);
-    const int2 first = site(1);
-    const int2 second = site(2);
-    const float3 heights(level(far), level(first), level(second));
+    const float3 heights(level(site(0)), level(site(1)), level(site(2)));
     const Dual<2> inward = weight(0);
     const Dual<2> left = weight(1);
     const Dual<2> right = weight(2);
     const Dual<2> plane = inward * heights.x + left * heights.y + right * heights.z;
     const Dual<2> breadth = left * right * (4.0F * rounding) / squared(left + right);
     const auto rounded = [&] {
-        const float kink = heights.x + level(first + second - far) - heights.y - heights.z;
+        const float kink = heights.x + level(site(1) + site(2) - site(0)) - heights.y - heights.z;
         return plane + squared(breadth - inward) / breadth * (0.25F * kink);
     };
     return inward.value < breadth.value ? rounded() : plane;
@@ -249,17 +250,25 @@ static inline auto faceted(const Repeating_lattice lattice, const Dual_vector<2,
                 const float severity = share.value * -expm1(-metal::pow(safe_div(steepness, crushing.slope), 2.0F));
                 const auto fading = [&](const float width) { return severity * metal::exp(-0.5F * metal::pow(metal::min(away / width, 16.0F), 2.0F)); };
                 const float beside = fading(metal::length(float2(stiffness.crossing, pixel)));
-                const Creased_sheet ridged = with<&Creased_sheet::height, &Creased_sheet::strain, &Creased_sheet::beside>(held,
-                    held.height + (crest * (draw.w < 0.5F ? -1.0F : 1.0F) - from) * share,
-                    1.0F - (1.0F - held.strain) * (1.0F - crushing.wear * fading(blurred) * zone / blurred),
-                    metal::max(held.beside, beside));
-                return beside > held.beside ? ridged.led(aside, dot(place, float2(-aside.slope.y, aside.slope.x)), severity, field) : ridged;
+                const float side = draw.w < 0.5F ? -1.0F : 1.0F;
+                const Creased_sheet ridged = with<&Creased_sheet::height, &Creased_sheet::strain, &Creased_sheet::beside>(
+                    held, held.height + (crest * side - from) * share, 1.0F - (1.0F - held.strain) * (1.0F - crushing.wear * fading(blurred) * zone / blurred), metal::max(held.beside, beside));
+                const auto followed = [&]() -> Nearest_crease {
+                    const float way = metal::precise::atan2(aside.slope.x, -aside.slope.y) / sixty;
+                    const auto run = [&](const float further) { return dot(place, bearing((metal::floor(way) + further) * sixty)); };
+                    return {aside, {{{run(0.0F), run(1.0F)}}}, metal::smoothstep(0.3F, 0.7F, metal::fract(way)), severity, -side * steepness * share.value, crushing.wear, field};
+                };
+                return beside > held.beside ? with<&Creased_sheet::nearest>(ridged, followed()) : ridged;
             };
             const Creased_sheet next = seen > 0.0F ? mirrored() : held;
             return with<&Creased_sheet::height>(next, next.height + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, 2.0F * grade * grade * reached * (1.0F - seen * seen)));
         });
-        const Creased_sheet ridged = with<&Creased_sheet::height>(sheet.worn(found.strain, found.beside), sheet.height + composed<2>(found.height, sheet.flat));
-        return found.beside > sheet.beside ? ridged.led(composed<2>(found.away, sheet.flat), composed<2>(found.run, sheet.flat), found.sharpness, found.nearest) : ridged;
+        const auto carried = [&](const Dual<2>& level) { return composed<2>(level, sheet.flat); };
+        const Nearest_crease near = found.nearest;
+        return with<&Creased_sheet::height, &Creased_sheet::nearest>(sheet.worn(found.strain, found.beside),
+            sheet.height + carried(found.height),
+            found.beside > sheet.beside ? with<&Nearest_crease::away, &Nearest_crease::run>(near, carried(near.away), Dual_vector<2, 2>{{{carried(near.run[0]), carried(near.run[1])}}})
+                                        : sheet.nearest);
     };
     return steps.count > 0U && crushing.slope > 0.0F ? battered() : sheet;
 }

@@ -50,13 +50,13 @@ extension ImageNetwork {
     private func plan(reading: [imaging_neural_role: Pass.Plan.Resource], writing: [imaging_neural_role: Pass.Plan.Resource], grade: imaging_neural_grade?) -> Pass.Plan {
         let (shapes, weights, grades) = (layers.map(\.shape), layers.flatMap(\.weights), grade.map { [$0] } ?? [])
         return Pass.Plan(reading: reading.mapValues(Optional.some), writing: writing, library: .imaging) { request, storage, size, refusal in
-            unsafe shapes.withUnsafeBufferPointer { shapes in
-                unsafe weights.withUnsafeBufferPointer { weights in
-                    unsafe grades.withUnsafeBufferPointer { grades in
+            shapes.withUnsafeBufferPointer { shapes in
+                weights.withUnsafeBufferPointer { weights in
+                    grades.withUnsafeBufferPointer { grades in
                         let network = unsafe imaging_neural_network(
                             layers: shapes.baseAddress.unsafelyUnwrapped, layer_count: shapes.count, weights: weights.baseAddress.unsafelyUnwrapped, weight_count: weights.count,
                             grade: grades.isEmpty ? nil : grades.baseAddress)
-                        return unsafe withUnsafePointer(to: network) { network in unsafe imaging_neural_plan(network, request, storage, size, refusal) }
+                        return withUnsafePointer(to: network) { network in unsafe imaging_neural_plan(network, request, storage, size, refusal) }
                     }
                 }
             }

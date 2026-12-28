@@ -19,7 +19,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
 from rasm.records.transactions import commit, remove_on_exit, unwrap
 
 if TYPE_CHECKING:
@@ -68,7 +68,7 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
     def apply(self) -> Outcome[bpy.types.BlenderProject]:
         """Writes the settings to the open project at `root` and saves it, leaving it as it was on a fault."""
         held = option.of_optional(bpy.data.project).filter(lambda project: Path(project.root_path).resolve() == self.root.resolve())
-        found = held.to_result_with(lambda: Fault.of(Reason.ABSENT, self.root, member=bpy.types.BlenderProject.__name__))
+        found = present(self.root, bpy.types.BlenderProject.__name__, held)
         return found.bind(lambda project: bpy_call(self.root, self._applied, project).bind(identity))
 
     def _applied(self, project: bpy.types.BlenderProject, /) -> Outcome[bpy.types.BlenderProject]:
@@ -101,7 +101,7 @@ def _place_library(library: AssetLibrary, project: bpy.types.BlenderProject, sco
             return Error(Fault.of(Reason.ABSENT, library.name, member=place))
         case None:
             made = option.of_optional(rows.new(name=library.name, uuid=uuid, directory="" if remote else location, remote_url=location if remote else ""))
-            return remove_on_exit(scope, rows.remove, made.to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=library.name))).bind(lambda row: write(row, library.settings))
+            return remove_on_exit(scope, rows.remove, present(rows, library.name, made)).bind(lambda row: write(row, library.settings))
         case row if row.use_remote_url == remote:
             return write(row, {"name": library.name, place: location, **library.settings}, scope=scope)
         case _:
@@ -147,7 +147,7 @@ def _place_variable(rows: bpy.types.ProjectVariables, scope: ExitStack, name: st
 
 
 def _new_variable(rows: bpy.types.ProjectVariables, scope: ExitStack, name: str, kind: "rna_enums.ProjectVariableTypeItems", fields: Mapping[str, Value], index: int, /) -> Outcome[None]:
-    made = option.of_optional(rows.new(name, type=kind)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=name))
+    made = present(rows, name, rows.new(name, type=kind))
     return remove_on_exit(scope, rows.remove, made).bind(lambda row: write(row, fields)).map(lambda _: rows.move(len(rows) - 1, index))
 
 

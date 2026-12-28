@@ -35,7 +35,7 @@ public import SwiftUI
         let context = frame.context
         let edge = outline.edge(in: frame)
         let isSolid = context.reduceTransparency && outline != .bounds
-        let softening = context.reduceTransparency ? 1 : softening.unitShare
+        let softening = context.reduceTransparency ? 1 : Float(softening)
         let ink = text.sRGB(in: context)
         let tint = color?.sRGB(in: context)
         let measured: (kind: effect_scrim_measure, picture: Image?, level: Double, history: CGFloat) =
@@ -44,16 +44,19 @@ public import SwiftUI
             case .picture(let luminance, let earlier): (.picture, luminance, 0, earlier)
             case .level(let level): (.level, nil, level, 0)
             }
-        let spread = measure == .content || softening > 0 ? max(0, frame.points(spread)) : 0
+        let spread = measure == .content || softening > 0 ? frame.points(spread) : 0
         let strength = tint?.w ?? 1
         var record = effect_scrim()
         record.tint = tint.map { tint in packed_float3(x: tint.x, y: tint.y, z: tint.z) } ?? effect_scrim_pole(ink)
-        record.opacity = isSolid ? .one : strength * SIMD2(opacity.lowerBound.unitShare, opacity.upperBound.unitShare)
-        (record.knee, record.detail, record.softening, record.spread) = (knee.unitShare, detail.unitShare, softening, Float(spread))
-        (record.measure, record.level, record.history) = (measured.kind, Float(max(0, measured.level)), measured.history.unitShare)
-        (record.feather, record.source, record.flow, record.regions) = (Float(max(0, frame.points(feather))), edge.source, Float(edge.flow), UInt32(edge.regions.count))
+        record.opacity = isSolid ? .one : strength * SIMD2(Float(opacity.lowerBound), Float(opacity.upperBound))
+        (record.knee, record.detail, record.softening, record.spread) = (Float(knee), Float(detail), softening, Float(spread))
+        (record.measure, record.level, record.history) = (measured.kind, Float(measured.level), Float(measured.history))
+        (record.feather, record.source, record.flow, record.regions) = (Float(frame.points(feather)), edge.source, Float(edge.flow), UInt32(edge.regions.count))
         let ratio = contrast.promoted(for: Contrast.Preference(context.contrast)).wcag21 ?? 1
         let shown = [edge.image, measured.picture].shared
-        return EffectDraw(effect_scrim_legible(record, ink, Float(ratio)), payload: edge.rows(), picture: shown.picture, reach: .square(Float(3 * spread)), spread: .zero, refusal: shown.refusal)
+        let held = record.held
+        return EffectDraw(
+            effect_scrim_legible(held, ink, Float(ratio)), payload: edge.rows(), picture: shown.picture, reach: .square(3 * held.spread), spread: .zero, refusal: shown.refusal,
+            refusals: record.refusals)
     }
 }

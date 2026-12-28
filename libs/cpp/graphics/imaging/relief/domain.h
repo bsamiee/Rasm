@@ -70,12 +70,6 @@ static inline auto relief_dual(const metal::texture2d<float, metal::access::samp
 
 // --- [SLOPES]
 
-static inline auto relief_slope(const metal::texture2d<float, metal::access::sample> heights, const Relief_domain domain, const float2 at, const float radius) -> float2 {
-    const float level = disc_level(heights, domain, radius);
-    const float pitch = metal::fast::exp2(level);
-    return safe_div(central_difference([&](const float2 tap) { return domain_sample(heights, domain, tap, level).r; }, at, pitch), 2.0F * pitch * float2(domain.texel_size));
-}
-
 template <typename Texture>
 static inline auto surface_slope(const Texture heights, const Relief_domain domain, const uint2 at) -> float2 {
     const bool2 ends = wraps(domain, metal_wrap_mode_code_clamp);

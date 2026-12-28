@@ -17,6 +17,8 @@
 #include "graphics/imaging/analysis/sorting.hpp"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hpp"
+#include "graphics/imaging/color/dither.h"
+#include "graphics/imaging/color/dither.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/color/spectra.h"
@@ -44,6 +46,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -90,9 +93,14 @@ auto shop_of(const Print_proof& proof, const scheduling_request& request) -> Sho
     process.count = static_cast<std::uint32_t>(plates.size());
     process.size = std::min(process.size.x, process.size.y) > 0.0F ? process.size : proof.sheet.paper.size;
     process.texel_size = process.texel_size > 0.0F ? process.texel_size : process.size.x / static_cast<float>(request.width);
-    auto sheet = counted(proof.sheet);
+    process.stock.flecks = includes(request.held, print_role_stock) ? Paper_marks{} : process.stock.flecks;
+    auto sheet = proof.sheet;
     sheet.paper.seed = process.paper;
-    return {.proof = proof, .job = {.process = process, .plates = plates | std::views::transform(worn) | std::ranges::to<std::vector>(), .sheet = sheet}, .groups = (process.count + 3U) / 4U};
+    return {
+        .proof = proof,
+        .job = {.process = process, .plates = plates | std::views::transform(worn) | std::ranges::to<std::vector>(), .sheet = sheet, .light = proof.light},
+        .groups = (process.count + 3U) / 4U
+    };
 }
 
 auto job_of(const Shop& shop, Print_process process, auto kept) -> Record {
@@ -142,9 +150,9 @@ auto printable(std::span<const Print_plate> plates, float side) -> std::expected
 }
 
 auto exposable(const Plate_setter* _Nullable setter) -> std::expected<void, scheduling_refusal> {
-    return within("setter", setter != nullptr ? 1.0 : 0.0, 1.0, 1.0).and_then([&] { return within("setter.resolution", setter->resolution, least_normal, greatest_finite); }).and_then([&] {
-        return within("setter.first_column", setter->first_column % 8U, 0.0, 0.0);
-    });
+    return setter == nullptr
+               ? within("setter", 0.0, 1.0, 1.0)
+               : within("setter.resolution", setter->resolution, least_normal, greatest_finite).and_then([&] { return within("setter.first_column", setter->first_column % 8U, 0.0, 0.0); });
 }
 
 auto stays_bare(const scheduling_request& request) -> bool {
@@ -160,8 +168,14 @@ auto carried(const Print_proof& proof, const scheduling_request& request, const 
         within("columns", proof.columns, 1.0, grid_longest_side),
         within("rows", proof.rows, 1.0, grid_longest_side),
         within("process.size", std::min(shop.job.process.size.x, shop.job.process.size.y), least_normal, greatest_finite),
-        within("slack", proof.slack, 0.0, 1.0),
+        within_limits(proof, proof.slack),
         within("motion.span", includes(request.held, print_role_motion) ? std::abs(double{proof.motion.span}) : 1.0, least_normal, greatest_finite))
+        .and_then([&] {
+            const auto& head = proof.head;
+            return head.marks.resolution.x > 0.0F
+                       ? within_limits(proof, head.errors, head.sizes).and_then([&] { return within("head.errors.offset", head.errors.offset, 0.0, double{head.errors.columns} - 1.0); })
+                       : accepted;
+        })
         .and_then([&] { return printable(shop.job.plates, std::max(shop.job.process.size.x, shop.job.process.size.y)); })
         .and_then([&] { return includes(request.wanted, print_role_bits) ? exposable(proof.setter) : accepted; });
 }
@@ -317,18 +331,15 @@ auto separated(Plan& plan, const Shop& shop) -> Resource {
 auto dots_of_head(Plan& plan, const Shop& shop, Resource tones) -> std::vector<Resource> {
     const auto& head = shop.proof.head;
     const auto dots = [](float length, float resolution) static { return std::max(static_cast<std::uint32_t>(std::ceil(length / inch * resolution)), 1U); };
-    const auto raster = plane(scheduling_format_rgba16_float, dots(shop.job.process.size.x, head.marks.resolution.x), dots(shop.job.process.size.y, head.marks.resolution.y));
+    const auto raster = plane(scheduling_format_rgba8_unorm, dots(shop.job.process.size.x, head.marks.resolution.x), dots(shop.job.process.size.y, head.marks.resolution.y));
     return std::views::indices(head.marks.resolution.x > 0.0F ? shop.groups : 0U) | std::views::transform([&](std::uint32_t group) {
         const auto raised = plan.scratch(raster);
-        auto diffusion = head.diffusion;
-        diffusion.seed += group;
-        plan.add({.function = "imaging_plate_diffusion",
-                     .grid = {(raster.extent[0] + diffusion_tile_width - 1U) / diffusion_tile_width, (raster.extent[1] + diffusion_tile_height - 1U) / diffusion_tile_height, 1U},
-                     .unit = scheduling_unit_groups,
-                     .group = {diffusion_tile_rows, 1U, 1U},
-                     .cut = scheduling_axis_flags_all},
-            one_plane(plan, raised, 0U, tones, group + 1U),
-            {.records = {Record{diffusion}}});
+        imaging_dither dither{};
+        dither.rounding.max_code = static_cast<float>(head.sizes);
+        dither.rounding.amount = 1.0F;
+        dither.errors = head.errors;
+        dither.errors.seed += group;
+        diffuse(plan, dither, {.scene = tones, .plane = group + 1U}, raised, raster);
         return raised;
     }) | std::ranges::to<std::vector>();
 }

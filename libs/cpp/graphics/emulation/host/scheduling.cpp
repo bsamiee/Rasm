@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/emulation/formats.hpp"
@@ -189,10 +190,9 @@ struct Queue::State {
     std::map<Kernel, Timings> timings{};
     scheduling_usage usage{};
 
-    auto known(const Kernel& kernel) -> std::optional<Timings&> {
+    auto known(const Kernel& kernel) [[clang::lifetimebound]] -> std::optional<Timings&> {
         const std::unique_lock held{lock};
-        const auto found = timings.find(kernel);
-        return found != timings.end() ? std::optional<Timings&>{found->second} : std::nullopt;
+        return data::outcomes::find(timings, kernel);
     }
 
     auto find(const Kernel& kernel) -> std::expected<std::reference_wrapper<Timings>, Failure> {
@@ -269,7 +269,7 @@ namespace {
 
 class Recorder final : public Schedule {
 public:
-    Recorder(Queue::State& state, const Submission& submission)
+    Recorder(Queue::State& state [[clang::lifetimebound]], const Submission& submission [[clang::lifetimebound]])
         : state_{state}, submission_{submission} {}
 
     auto wait() -> std::expected<void, Failure> override { return {}; }

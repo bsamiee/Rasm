@@ -102,8 +102,8 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Breadth of the bar seen through the glass, 0 for none") USUAL(0.005F, 0.012F);
     float perforation PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between the holes the drying agent breathes through, 0 for none") USUAL(0.0F, 0.01F);
     float hole PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Diameter of a hole") USUAL(0.0003F, 0.0015F);
-    float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Glass in front of it over the thickness of the pane, 1 behind the pane and 0 on the face in view");
-    float rise PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Height it stands over the face in view, half the cavity where a scene holds both panes") USUAL(0.0F, 0.05F);
+    float rise PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Height it stands on the far pane, the cavity where the near one is laid in front and half of it where a scene holds both")
+        USUAL(0.0F, 0.05F);
     STAGE
 } material_spacer;
 
@@ -115,14 +115,14 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
     const Surface_location at = held.stock;
     const float pixel = at.footprint();
     const auto rolled = [&] {
-        const Dual<2> phase = plane_axis(at, metal::transpose(repeating(spacings()[0], held.period).stated)[0]) * (math_tau / wavelength);
+        const Dual<2> phase = plane_axis(at, metal::transpose(repeating(spacings()[0], held.period.on(at)).stated)[0]) * (math_tau / wavelength);
         const float cosine = metal::cos(phase.value);
         return phase.mapped(cosine, -metal::sin(phase.value), -cosine) * (0.5F * wave * frequency_clamp(pixel / wavelength));
     };
     const auto strained = [&] {
         constexpr float grouped = 4.0F;
         const auto& surface = held.surface;
-        const float2 place = repeating(spacings()[1], held.period).stated * at.point.xy;
+        const float2 place = repeating(spacings()[1], held.period.on(at)).stated * at.point.xy;
         const auto between = [&](const float way, const float pitch) {
             const float sine = metal::sinpi(way / pitch);
             return pitch > 0.0F ? metal::mix(0.5F, sine * sine, frequency_clamp(pixel / pitch)) : 0.0F;
@@ -232,8 +232,8 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const Dual<2> under_seal = unit_coverage(-from_bar) * unit_coverage(held.edge);
         const Dual<2> breathing =
             perforation > 0.0F && hole > 0.0F ? shape_coverage(length(from_bar + 0.5F * width, along - metal::rint(along.value / perforation) * perforation) - 0.5F * hole) : Dual<2>();
-        const Surface_state sealed = behind_glass(held, depth, seal.surface(held.surface), under_seal, material_glass_constituent_seal);
-        return behind_glass(sealed, depth, phase_mixed(bar.surface(held.surface), beneath(held.surface, float3(0.0F)), breathing.value), under_bar, material_glass_constituent_spacer)
+        return held.replaced(seal.surface(held.surface), under_seal, material_glass_constituent_seal)
+            .replaced(phase_mixed(bar.surface(held.surface), beneath(held.surface, float3(0.0F)), breathing.value), under_bar, material_glass_constituent_spacer)
             .raised((under_bar + under_seal) * rise);
     };
     return width > 0.0F ? barred() : held;

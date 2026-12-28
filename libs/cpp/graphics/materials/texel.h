@@ -69,7 +69,8 @@
     SURFACE(fluorescence_band, 76U, 2, fluorescence_band, PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Center of the band that excites it, and its width at half height")) \
     SURFACE(fuzz_lean, 78U, 2, fuzz_lean, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction the fibers lean to the right and down, its length the sine of their lean")) \
     SURFACE(metamerism, 80U, 4, metamerism, PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "What the spectrum of the body holds beyond the one its color gives, as four amounts of metameric black over the mean of that color. By day it changes nothing")) \
-    SURFACE(haze_within, 84U, 1, haze_within, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the haze that comes back from inside the body, taken from the light the body returns. It stays under a coat, as the flash of figured wood, satin or nacre does. The rest stands on the face"))
+    SURFACE(haze_within, 84U, 1, haze_within, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the haze that comes back from inside the body, taken from the light the body returns. It stays under a coat, as the flash of figured wood, satin or nacre does. The rest stands on the face")) \
+    SURFACE(haze_lean, 86U, 2, haze_lean, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction the layers or fibers behind haze_within lean to the right and down inside the body, taken across them, its length the sine of their lean. The flash turns about it"))
 
 #define MATERIAL_PROPERTIES(HELD, AROUND, SEEN) \
     HELD(height, 88U, 1, (0.0F), area, Dual<2>, height, TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the substance")) \
@@ -138,7 +139,9 @@
     SEEN(wall_lean, 174U, 1, (0.0F), front, wall.lean, PARAMETER(parameter_unit_radian, -1.5707964F, 1.5707964F, "Angle that wall leans from square to the face, above 0 where its foot lies farther off than its mouth")) \
     SEEN(wall_roughness, 175U, 1, (0.0F), front, wall.roughness, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of that wall, 0 for a clean break")) \
     SEEN(wall_depth, 176U, 1, (0.0F), front, walled ? wall.depth : 0.0F, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth that wall reaches below the face, 0 where none is near and the largest number where it goes through the body")) \
-    SEEN(wall_share, 177U, 1, (1.0F), front, wall.share, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of that wall that stands open and mirrors, less than 1 where a crack closed again"))
+    SEEN(wall_share, 177U, 1, (1.0F), front, wall.share, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of that wall that stands open and mirrors, less than 1 where a crack closed again")) \
+    SEEN(wall_from, 178U, 1, (0.0F), front, walled ? wall.from : 0.0F, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth below the face that wall begins at, 0 for one that meets the face and more in a second ply or a far pane")) \
+    AROUND(dustfall, 179U, 1, (1.0F), area, float, PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of the dust, soot and sand falling on a free face there that arrives"))
 
 #define MATERIAL_DERIVED(DERIVED) \
     DERIVED(color, 256U, 4, material_property_base, (material_property_base, material_property_conductor, material_property_conductor_weight, material_property_haze, material_property_haze_within, material_property_geometry_opacity), float4(sent_back(), held(material_property_geometry_opacity).x), COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity")) \
@@ -176,7 +179,6 @@ typedef enum material_transform : uint32_t {
 typedef struct material_texel {
     metal_surface_properties surface;
     MATERIAL_PROPERTIES(TEXEL_ROW, TEXEL_ROW, TEXEL_ROW)
-    float reserved[2];
 } material_texel;
 
 typedef struct material_highlight {
@@ -283,6 +285,18 @@ static constexpr auto material_stored_rows(Properties... properties) -> uint64_t
 #define ROWS_ROW(name, number, lanes, source, sources, ...) property == material_property_##name ? material_stored_rows sources:
 
 static constexpr auto material_property_rows(material_property property) -> uint64_t { return MATERIAL_DERIVED(ROWS_ROW) material_stored_rows(property); }
+
+#define STATED_ROW(name, ...) property == material_property_##name ||
+#define DERIVED_FROM(...)
+
+MEANING("One a surface holds and does not work out of others, so a supply, a join and an adjustment can state it") static constexpr auto material_property_is_stated(material_property property)
+    -> bool {
+    return MATERIAL_SURFACE(STATED_ROW) MATERIAL_PROPERTIES(STATED_ROW, STATED_ROW, DERIVED_FROM) property == material_property_sky || property == material_property_visibility
+           || property == material_property_convexity || property == material_property_runoff || property == material_property_element || property == material_property_lot
+           || property == material_property_constituent || property == material_property_region || property == material_property_part || property == material_property_glint_density
+           || property == material_property_glint_roughness || property == material_property_coarse_glint_density || property == material_property_coarse_glint_roughness
+           || property == material_property_coarse_glint_share;
+}
 #endif
 
 #ifdef __cplusplus

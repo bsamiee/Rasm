@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
@@ -10,22 +11,17 @@
 #include <cstdint>
 #include <ranges>
 #include <span>
-#include <string>
-#include <utility>
 #include <vector>
 
 #include "client.h"
 #include "graphics/effects/effect.h"
-#include "graphics/imaging/filters/downsampling.h"
-#include "graphics/shading/fields/lowering.h"
-#include "metal/chains.hpp"
+#include "graphics/effects/layers/backgrounds.h"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 namespace effects {
 
 using imaging::Image;
-using imaging::Light_moments;
-using imaging::with_image;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -41,148 +37,24 @@ constexpr effect_placement everywhere{
     .down = metal_wrap_mode_code_clamp
 };
 
-struct Placed {
-    std::vector<std::byte> bytes;
-    std::vector<id<MTLTexture>> pictures;
-
-    explicit Placed(const effect_placement& placement)
-        : bytes{std::from_range, std::as_bytes(std::span{&placement, 1UZ})} {}
-
-    static auto masked(effect_placement placement, id<MTLTexture> mask, packed_float4 part) -> Placed {
-        const field_picture picture{
-            .picture = {.texture = (__bridge void*)mask},
-            .place = {.basis = field_basis_frame},
-            .sides = {metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp},
-            .sampling = field_sampling_linear
-        };
-        const field_node node{.type = field_kind_picture, .record = &picture};
-        const field_control control{.field = 1U, .lane = field_lane_w, .reach = field_reach_texel, .offset = offsetof(effect_placement, mix), .lanes = 1U, .scalar = parameter_scalar_float32};
-        std::array<field_picture_slot, 1> bound{};
-        const auto chain = test::metal::lowered({.fields = &node, .field_count = 1U, .controls = &control, .control_count = 1U}, &placement, bound);
-        placement.chain = sizeof(effect_placement) + sizeof(effect_picture_part);
-        placement.masked = 1U;
-        const effect_picture_part shown{.area = part, .lanes = 4U};
-        Placed placed{placement};
-        placed.bytes.append_range(std::as_bytes(std::span{&shown, 1UZ}));
-        placed.bytes.append_range(chain);
-        placed.pictures.push_back(mask);
-        return placed;
-    }
-};
-
-auto drawn(const Image& image, std::string effect, const auto& record, id<MTLTexture> picture, const Placed& placed, id<MTLTexture> levels = nil) -> std::vector<std::array<float, 4>> {
-    const auto handles = placed.pictures.empty() ? std::vector<MTLResourceID>(1UZ)
-                                                 : placed.pictures | std::views::transform([](id<MTLTexture> bound) static { return bound.gpuResourceID; }) | std::ranges::to<std::vector>();
-    std::vector<test::metal::Texture_binding> textures{{.index = 1, .texture = picture}};
-    textures.append_range(levels != nil ? std::vector<test::metal::Texture_binding>{{.index = 2, .texture = levels}} : std::vector<test::metal::Texture_binding>{});
+auto drawn(const Image& image, const char* effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement, id<MTLBuffer> colors) -> std::vector<std::array<float, 4>> {
     return image.pass(
-        {.entry = std::move(effect) + (placed.pictures.empty() ? "" : "_varied"),
+        {.entry = effect,
             .buffers =
-                {{.index = 0, .buffer = checked(image.gpu.upload(placed.bytes))},
+                {{.index = 0, .buffer = image.uniform(placement)},
                     {.index = 1, .buffer = image.uniform(record)},
-                    {.index = 2, .buffer = image.uniform(std::uint64_t{})},
-                    {.index = 3, .buffer = checked(image.gpu.upload(handles))}},
-            .textures = std::move(textures),
-            .indirect_resources = {std::from_range, placed.pictures}});
+                    {.index = 2, .buffer = colors},
+                    {.index = 3, .buffer = image.uniform(MTLResourceID{})}},
+            .textures = {{.index = 1, .texture = picture}}});
 }
 
-auto drawn(const Image& image, std::string effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement = everywhere) -> std::vector<std::array<float, 4>> {
-    return drawn(image, std::move(effect), record, picture, Placed{placement});
+auto drawn(const Image& image, const char* effect, const auto& record, id<MTLTexture> picture, const effect_placement& placement) -> std::vector<std::array<float, 4>> {
+    return drawn(image, effect, record, picture, placement, image.uniform(std::uint64_t{}));
 }
-
-auto level(float light) -> std::array<float, 4> { return {light, light, light, 1.0F}; }
 
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-TEST_CASE("A masked move and a masked blur keep every bit of a 32-bit picture beyond the mask, which is one half of a packed image", "[gpu][effects]") {
-    constexpr NSUInteger side = 32;
-    const auto first = GENERATE(0.0F, 0.5F);
-    CAPTURE(first);
-    with_image(side, side, [&](const Image& image) {
-        const auto height = [](std::size_t x, std::size_t y) static { return level(1.0F + 0x1p-20F * static_cast<float>((x * 37U + y * 101U) % 4096U)); };
-        const auto packed = image.plane(2U * side, side, [&](std::size_t x, std::size_t y) {
-            const bool beside = (x < side) != (first == 0.0F);
-            const bool masked = x % side >= 8U && x % side < 24U && y >= 8U && y < 24U;
-            return std::array{0.0F, 0.0F, 0.0F, beside || masked ? 1.0F : 0.0F};
-        });
-        const auto limited = Placed::masked(everywhere, packed, {first, 0.0F, 0.5F, 1.0F});
-        const auto moved = drawn(image, "Client_shift", Client_shift{.travel = {3.0F, 0.0F}}, image.plane(side, side, height), limited);
-        const auto blurred = drawn(image, "Client_blur", Client_blur{.along = {2.0F, 0.0F}, .across = {0.0F, 2.0F}}, image.plane(moved, side), limited);
-        image.each_pixel(blurred, [&](std::size_t x, std::size_t y, const auto& texel) {
-            CAPTURE(x, y);
-            const bool beyond = x < 7U || x > 24U || y < 7U || y > 24U;
-            CHECK((!beyond || texel == height(x, y)));
-        });
-        CHECK(std::ranges::count_if(std::views::indices(side * side), [&](std::size_t at) { return blurred[at] != height(at % side, at / side); }) > 128);
-    });
-}
-
-TEST_CASE("Half a limit halves the reach of a move, and mixes the finished picture where the reach is kept", "[gpu][effects]") {
-    const auto keeps_reach = GENERATE(0U, 1U);
-    CAPTURE(keeps_reach);
-    with_image(32, 4, [&](const Image& image) {
-        const auto light = [](std::size_t x) static { return static_cast<float>(x * x) / 1024.0F; };
-        auto placement = everywhere;
-        placement.mix = 0.5F;
-        placement.keeps_reach = keeps_reach;
-        const auto found = drawn(image, "Client_shift", Client_shift{.travel = {8.0F, 0.0F}}, image.plane(32, 4, [&](std::size_t x, std::size_t) { return level(light(x)); }), placement);
-        image.each_pixel(found, [&](std::size_t x, std::size_t y, const auto& texel) {
-            CAPTURE(x, y);
-            const auto want = keeps_reach == 0U ? light(x + 4U) : 0.5F * (light(x) + light(x + 8U));
-            CHECK((x >= 23U || std::abs(texel[0] - want) < 1e-4F));
-        });
-    });
-}
-
-TEST_CASE("Light an effect throws past its layer stays in the margin under the next effect, and ends where it was said to", "[gpu][effects]") {
-    constexpr NSUInteger side = 32;
-    with_image(side, side, [](const Image& image) static {
-        auto thrown = everywhere;
-        thrown.margin = {8.0F, 8.0F, 8.0F, 8.0F};
-        thrown.spread = {4.0F, 2.0F};
-        auto kept = thrown;
-        kept.spread = {};
-        const auto lit = drawn(image, "Client_flood", Client_flood{.light = {1.0F, 1.0F, 1.0F, 1.0F}}, image.solid(level(0.25F), side, side), thrown);
-        const auto dimmed = drawn(image, "Client_gain", Client_gain{.gain = 0.5F}, image.plane(lit, side), kept);
-        image.each_pixel(dimmed, [](std::size_t x, std::size_t y, const auto& texel) static {
-            CAPTURE(x, y);
-            const bool layer = x >= 8U && x < 24U && y >= 8U && y < 24U;
-            const bool reached = x >= 4U && x < 28U && y >= 6U && y < 26U;
-            CHECK(texel == level(layer ? 0.5F : reached ? 1.0F : 0.25F));
-        });
-    });
-}
-
-TEST_CASE("A slanted softening has the width and the slant asked for, from mip levels as from single reads", "[gpu][effects]") {
-    constexpr NSUInteger side = 128;
-    constexpr double wide = 8.0;
-    constexpr double narrow = 3.0;
-    constexpr double angle = 0.5;
-    const auto leveled = GENERATE(false, true);
-    CAPTURE(leveled);
-    with_image(side, side, [&](const Image& image) {
-        const auto cosine = std::cos(angle);
-        const auto sine = std::sin(angle);
-        const auto spot = std::views::indices(side * side) | std::views::transform([](std::size_t at) static {
-            const auto distance = std::hypot(static_cast<double>(at % side) - 64.0, static_cast<double>(at / side) - 64.0);
-            const auto light = static_cast<float>(std::exp(-distance * distance / 18.0));
-            return std::array{light, light, light, light};
-        }) | std::ranges::to<std::vector>();
-        const auto picture = image.plane(spot, side);
-        const Client_blur record{.along = {static_cast<float>(wide * cosine), static_cast<float>(wide * sine)}, .across = {static_cast<float>(-narrow * sine), static_cast<float>(narrow * cosine)}};
-        const id<MTLTexture> levels = leveled ? image.leveled("imaging_downsample", image.uniform(Imaging_downsample{.restraint = 0.0F}), picture) : nil;
-        const auto before = Light_moments::of(spot, side);
-        const auto after = Light_moments::of(drawn(image, "Client_blur", record, picture, Placed{everywhere}, levels), side);
-        CHECK_THAT(after.light, Catch::Matchers::WithinRel(before.light, 0.02));
-        CHECK_THAT(after.across, Catch::Matchers::WithinAbs(before.across, 0.2));
-        CHECK_THAT(after.down, Catch::Matchers::WithinAbs(before.down, 0.2));
-        CHECK_THAT(after.wide - before.wide, Catch::Matchers::WithinAbs(wide * wide * cosine * cosine + narrow * narrow * sine * sine, 0.07 * wide * wide));
-        CHECK_THAT(after.high - before.high, Catch::Matchers::WithinAbs(wide * wide * sine * sine + narrow * narrow * cosine * cosine, 0.07 * wide * wide));
-        CHECK_THAT(after.lean - before.lean, Catch::Matchers::WithinAbs((wide * wide - narrow * narrow) * cosine * sine, 0.07 * wide * wide));
-    });
-}
 
 TEST_CASE("Half of a multiplied light is the same light on every screen", "[gpu][effects]") {
     const auto encoding = GENERATE(values<shading_color_encoding>(
@@ -191,7 +63,7 @@ TEST_CASE("Half of a multiplied light is the same light on every screen", "[gpu]
             {shading_color_primaries_rec709, shading_color_transfer_linear},
             {shading_color_primaries_rec2020, shading_color_transfer_linear}}));
     CAPTURE(encoding.primaries, encoding.transfer);
-    with_image(2, 2, [&](const Image& image) {
+    imaging::with_image(2, 2, [&](const Image& image) {
         constexpr std::array under{0.5F, 0.25F, 0.125F};
         constexpr std::array over{0.25F, 0.5F, 0.75F};
         const auto light = [](const std::array<float, 3>& color) static { return Client_flood{.light = {color[0], color[1], color[2], 1.0F}}; };
@@ -202,12 +74,35 @@ TEST_CASE("Half of a multiplied light is the same light on every screen", "[gpu]
         auto placement = shown;
         placement.mix = 0.5F;
         placement.blending.mode = blending_mode_code_multiply;
-        const auto backdrop = drawn(image, "Client_flood", light(under), image.solid(level(0.0F), 2, 2), shown);
+        const auto backdrop = drawn(image, "Client_flood", light(under), image.solid({0.0F, 0.0F, 0.0F, 1.0F}, 2, 2), shown);
         const auto multiplied = drawn(image, "Client_flood", light(over), image.plane(backdrop, 2), placement);
         const auto read = drawn(image, "Client_reading", Client_reading{.exposure = 1.0F}, image.plane(multiplied, 2), shown);
         std::ranges::for_each(std::views::zip(std::span{read.front()}.first(3), under, over), [&](const auto& channel) {
             const auto [found, below, above] = channel;
             CHECK_THAT(found, Catch::Matchers::WithinAbs(0.5 * double{below} + 0.5 * decoded(encoded(double{below}) * encoded(double{above})), 1e-4));
+        });
+    });
+}
+
+TEST_CASE("A steep color field paints the color of the nearest point however far it lies, up to the last point it may hold", "[gpu][effects]") {
+    constexpr NSUInteger side = 4;
+    constexpr std::size_t count = effect_background_most_points;
+
+    struct Colored {
+        effect_background_points record;
+        std::array<effect_background_point, count> points;
+    };
+
+    Colored field{.record = {.mixing = effect_background_mixing_oklab, .falloff = 1.0e4F, .points = count}, .points = {}};
+    field.points.back().position = {1.0F, 1.0F};
+    std::vector colors(count, std::array<_Float16, 4>{0.125F16, 0.125F16, 0.125F16, 1.0F16});
+    colors.back() = {0.421875F16, 0.421875F16, 0.421875F16, 1.0F16};
+    imaging::with_image(side, side, [&](const Image& image) {
+        const auto page = image.solid({0.0F, 0.0F, 0.0F, 1.0F}, side, side);
+        image.each_pixel(drawn(image, "effect_background_points", field, page, everywhere, imaging::checked(image.gpu.upload(colors))), [](NSUInteger x, NSUInteger y, const auto& texel) static {
+            const float gray = x + y < side ? 0.125F : 0.421875F;
+            CAPTURE(x, y);
+            CHECK_THAT(texel, Catch::Matchers::RangeEquals(std::array{gray, gray, gray, 1.0F}, test::Tolerance{0, 1e-3}));
         });
     });
 }

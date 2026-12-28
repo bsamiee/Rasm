@@ -37,7 +37,7 @@ typedef struct SUBJECT(form) viewport_marks {
     viewport_plane frame MEANING("Plane the marks lie on. A plan works it out from the first sheet");
     viewport_paper paper;
     float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the picture, so a finer picture draws the same marks") USUAL(0.25F, 1.0F);
-    float unit PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Length of one unit of the pattern, in points on the screen") USUAL(0.000001F, 1.0F);
+    float unit PARAMETER(parameter_unit_meter, 0x1p-126F, INFINITY, "Length of one unit of the pattern, in points on the screen") USUAL(0.000001F, 1.0F);
     float least PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points below which a unit of the pattern grows by its next step. 0 keeps one size at every distance") USUAL(0.0F, 32.0F);
     float growth PARAMETER(parameter_unit_one, 2.0F, INFINITY, "Whole number a unit grows by at each step, so that lines stay where they are") USUAL(2.0F, 10.0F);
     float steps PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Steps a unit may grow by, infinity for as many as the view asks for");
@@ -46,12 +46,12 @@ typedef struct SUBJECT(form) viewport_marks {
     float softness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Units of the pattern over which an edge of a mark fades") USUAL(0.0F, 0.5F);
     packed_float3 weights MEANING("What the bound tone counts of red, green and blue. Red alone reads a measure");
     packed_float2 tone MEANING("Tone that takes no ink and tone that takes all of it. Without a bound tone every mark is full");
-    float gamma PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Power of the eye that spaces the tones between. 1 spaces them as light") USUAL(1.0F, 2.4F);
+    float gamma PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Power of the eye that spaces the tones between. 1 spaces them as light") USUAL(1.0F, 2.4F);
     packed_float4 ground MEANING("Color under the marks");
     packed_float4 outline MEANING("Color of a line along the edge of the marked surface");
     float outline_width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across that line, at least a pixel. 0 for none") USUAL(0.0F, 4.0F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from the eye at which marks have faded, infinity for never");
-    uint32_t count PARAMETER(parameter_unit_one, 0U, viewport_most_marks, "Marks bound, each laid over the ones before it");
+    uint32_t count PARAMETER(parameter_unit_one, 1U, viewport_most_marks, "Marks bound, each laid over the ones before it");
     uint32_t seed;
 } viewport_marks;
 
@@ -113,7 +113,8 @@ typedef struct viewport_sheet {
 typedef struct SUBJECT(form) viewport_marking {
     viewport_marks marks;
     const viewport_mark* _Nonnull rows;
-    const viewport_sheet* _Nullable sheets MEANING("The plane of the marks, then the plane of each cut. None for marks on the picture");
+    const viewport_sheet* _Nullable sheets MEANING("The plane of the marks, then the plane of each cut. Marks on the picture read none");
+    shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, as shading_camera_part makes them. A lens without pixels for a picture by itself");
     double scene MEANING("Place in the world that positions and the camera are measured from, which has to lie beside the view")[3];
     double visible PARAMETER(parameter_unit_meter,
         0.0,

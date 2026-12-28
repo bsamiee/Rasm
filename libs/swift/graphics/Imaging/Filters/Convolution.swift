@@ -48,13 +48,14 @@ public enum ImageDetail {
 extension ImageCorrelation {
     public func plan(of picture: any MTLTexture, into answer: any MTLTexture) -> Pass.Plan {
         let (records, weights) = (filters.map(\.record), filters.flatMap(\.weights))
-        return Pass.Plan(reading: [imaging_correlation_role.picture: .texture(picture)], writing: [.answer: .texture(answer)], library: .imaging) { [joining, gain, across, down] request, storage, size, refusal in
-            unsafe records.withUnsafeBufferPointer { records in
-                unsafe weights.withUnsafeBufferPointer { weights in
+        return Pass.Plan(reading: [imaging_correlation_role.picture: .texture(picture)], writing: [.answer: .texture(answer)], library: .imaging) {
+            [joining, gain, across, down] request, storage, size, refusal in
+            records.withUnsafeBufferPointer { records in
+                weights.withUnsafeBufferPointer { weights in
                     let correlation = unsafe imaging_correlation(
-                        filters: records.baseAddress.unsafelyUnwrapped, filter_count: records.count, weights: weights.baseAddress.unsafelyUnwrapped, weight_count: weights.count, joining: joining, gain: gain,
-                        across: across, down: down)
-                    return unsafe withUnsafePointer(to: correlation) { correlation in unsafe imaging_correlation_plan(correlation, request, storage, size, refusal) }
+                        filters: records.baseAddress.unsafelyUnwrapped, filter_count: records.count, weights: weights.baseAddress.unsafelyUnwrapped, weight_count: weights.count, joining: joining,
+                        gain: gain, across: across, down: down)
+                    return withUnsafePointer(to: correlation) { correlation in unsafe imaging_correlation_plan(correlation, request, storage, size, refusal) }
                 }
             }
         }
@@ -66,9 +67,5 @@ extension Adaptive_sharpen_parameters: SingleImageKernel {
 
     public init(luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85) {
         self.init(light: .init(luminance), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
-    }
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require([light.rgb.x, light.rgb.y, light.rgb.z, amount, radius, onset, ceiling].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
     }
 }

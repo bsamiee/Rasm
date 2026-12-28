@@ -19,6 +19,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "encoding.hpp"
 #include "pace.hpp"
@@ -30,6 +31,7 @@ namespace graphics::scheduling {
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
+using data::outcomes::require;
 
 namespace {
 
@@ -125,6 +127,14 @@ struct Queue::State {
     std::atomic<bool> revoked{};
     mutable std::mutex lock{};
 
+    State(id<MTL4CommandQueue> owner, std::unique_ptr<Pipelines> available, scheduling_memory host)
+        : queue{owner},
+          fence{[owner.device newFence]},
+          pipelines{std::move(available)},
+          clock{scheduling_clock_of(owner), [owner](scheduling_clock*) { static_cast<void>(owner); }},
+          memory{host},
+          stopwatch{owner.device} {}
+
     auto works(const auto& steps) const -> std::expected<std::vector<Work>, Failure> {
         return data::outcomes::traverse(steps, [this](const auto& step) { return work_of(*pipelines, transfers, step); });
     }
@@ -205,7 +215,7 @@ private:
             landed_ = std::fmax(landed_, portion.first);
             until_ = portion.last;
             const bool ready = std::ranges::all_of(kernels, [&](const Kernel& kernel) { return pipelines.known(kernel).has_value(); });
-            return (ready ? std::expected<void, Failure>{} : submit())
+            return require(ready, [&] { return submit(); })
                 .and_then([&] { return pipelines.ready(kernels, borrowed(submission_.cancelled)); })
                 .and_then([&] { return state_->works(steps); })
                 .and_then([&](const std::vector<Work>& works) {
@@ -250,7 +260,7 @@ private:
             });
         };
         const auto grown = [&] { return data::outcomes::iterate(simd_min(work.least, work.extent), next).transform([](simd_ulong3) static {}); };
-        return known(work.timing->read()) ? std::expected<void, Failure>{} : grown();
+        return require(known(work.timing->read()), grown);
     }
 
     auto enqueue(const Work& work) -> std::expected<void, Failure> {
@@ -293,7 +303,7 @@ private:
             const auto account = [&] {
                 slot.workloads.add(work.timing, amount);
                 frame_->completes += charge.portion * amount / work.amount(work.extent);
-                return probing ? submit(true) : std::expected<void, Failure>{};
+                return require(!probing, [&] { return submit(true); });
             };
             return split && scheduling_cost_permits(cost, amount, budget) == 0U ? split()
                    : full                                                       ? submit().and_then(again)
@@ -305,7 +315,7 @@ private:
     auto apart(const Charge& charge) -> std::expected<void, Failure> {
         return submit()
             .and_then([&] { return begin(); })
-            .and_then([&] { return crowded(charge) ? drain() : std::expected<void, Failure>{}; })
+            .and_then([&] { return require(!crowded(charge), [&] { return drain(); }); })
             .and_then([&] { return charge.work.get().encode(*frame_->slot, charge.accesses, {}, charge.work.get().extent); })
             .and_then([&] {
                 frame_->completes += charge.portion;
@@ -468,23 +478,13 @@ auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::exp
             return library_of(device, shaders).and_then(add);
         }).and_then([&] {
               return each(opening.libraries, add);
-          }).transform([&] {
-            return std::make_shared<Queue>(std::shared_ptr<State>{new State{
-                                               .queue = queue,
-                                               .fence = [device newFence],
-                                               .pipelines = std::move(pipelines),
-                                               .clock = {scheduling_clock_of(queue), [queue](scheduling_clock*) { static_cast<void>(queue); }},
-                                               .memory = opening.memory,
-                                               .stopwatch = Stopwatch{device}
-                                           }},
-                opening.kept);
-        });
+          }).transform([&] { return std::make_shared<Queue>(std::make_shared<State>(queue, std::move(pipelines), opening.memory), opening.kept); });
     });
 }
 
 auto Queue::device() const -> id<MTLDevice> { return state_->queue.device; }
 
-auto Queue::memory() const -> Memory { return {device(), state_->memory}; }
+auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory}; }
 
 auto Queue::usage() const -> scheduling_usage {
     const std::unique_lock held{state_->lock};
@@ -500,7 +500,15 @@ auto Queue::begin(std::span<const Kernel> kernels) const -> void { state_->pipel
 auto Queue::built(const Kernel& kernel) const -> std::optional<Built> {
     auto exact = kernel;
     exact.omitted.reset();
-    return state_->pipelines->known(exact).transform([](const Pipeline& found) static { return Built{.took = found.built()}; });
+    return state_->pipelines->known(exact).transform([](const Pipeline& found) static {
+        const auto dispatched = found.dispatched();
+        return Built{
+            .took = found.built(),
+            .group_threads = dispatched.maxTotalThreadsPerThreadgroup,
+            .group_bytes = dispatched.staticThreadgroupMemoryLength,
+            .sample_bytes = found.raster().transform([](const Raster_state& drawn) static { return drawn.pipeline.imageblockSampleLength; }).value_or(0UZ)
+        };
+    });
 }
 
 auto Queue::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) const -> std::expected<void, Failure> { return state_->pipelines->prepare(kernels, cancelled); }
@@ -556,22 +564,23 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
             });
             slot->fence = state_->fence;
             slot->span = clocked ? state_->stopwatch.take() : std::nullopt;
-            const auto landed = [state = state_, slot, backing](bool ended) {
+            const auto landed = [state = state_, slot, backing](const bool* ended) {
+                const std::unique_ptr<const bool> held{ended};
                 std::ranges::for_each(slot->span, [&](NSUInteger first) {
-                    const auto elapsed = ended ? state->stopwatch.elapsed(first, slot->into) : std::nullopt;
+                    const auto elapsed = *held ? state->stopwatch.elapsed(first, slot->into) : std::nullopt;
                     std::ranges::for_each(elapsed, [&](double seconds) { slot->workloads.learn(seconds); });
                     state->stopwatch.give(first);
                 });
             };
+            const std::shared_ptr<bool> ended{std::make_unique<bool>(!buffered).release(), landed};
             const auto handled = [&] {
                 [static_cast<id<MTLCommandBuffer>>(commands.current) addCompletedHandler:^(id<MTLCommandBuffer> done) {
-                    landed(done.status == MTLCommandBufferStatusCompleted);
+                    *ended = done.status == MTLCommandBufferStatusCompleted;
                 }];
             };
             const auto handed = [&] {
-                const std::shared_ptr<const void> kept{nullptr, [landed](const void*) { landed(true); }};
                 [objects addObject:static_cast<id<NSObject>>([^{
-                    static_cast<void>(kept);
+                    static_cast<void>(ended);
                 } copy])];
             };
             buffered ? handled() : handed();
@@ -618,12 +627,19 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
             })
             .and_then([&] { return send(works.size()); });
     };
+    const auto compiled = [&](const std::vector<Kernel>& kernels) {
+        const auto begin = [&] {
+            state_->pipelines->begin(kernels);
+            return std::expected<void, Failure>{};
+        };
+        return drawn_into ? state_->pipelines->ready(kernels) : begin();
+    };
     const auto outcome = contain([&] {
         const auto refit = commands.attachments != nullptr ? fitted(steps, *commands.attachments, earlier_pass) : std::vector<Step>{};
         const std::span<const Step> stated = commands.attachments != nullptr ? std::span<const Step>{refit} : steps;
         return valid({{.holds = drawn_into == (commands.attachments != nullptr), .reason = "a render encoder, and it alone, comes with the formats of its pass"},
                          {.holds = commands.attachments == nullptr || commands.attachments->color_formats[0] != 0U, .reason = "draws go into the first color attachment, which has no format"}})
-            .and_then([&] { return state_->pipelines->ready(kernels_of(stated)); })
+            .and_then([&] { return compiled(kernels_of(stated)); })
             .and_then([&] { return state_->works(stated); })
             .and_then([&](const std::vector<Work>& works) { return entered(stated, works); });
     });

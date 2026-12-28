@@ -40,6 +40,7 @@ using scheduling::Resource;
 using scheduling::sized;
 using scheduling::supplies;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -59,63 +60,53 @@ struct Drawn {
 // --- [EDGES]
 
 auto planned(const imaging_edge_trace& trace, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within("deviation", trace.deviation, 0.5, 64.0),
-        within("low", trace.low, 0.0, greatest_finite),
-        within("high", trace.high, trace.low, greatest_finite),
-        within("rounds", trace.rounds, 0U, 64U))
-        .transform([&] {
-            Plan plan{request, imaging_edge_trace_role_edges};
-            const auto softened = scheduling::texels(3.0F * trace.deviation);
-            const auto profiled = [&](Resource read, bool down, Reach reach) {
-                return plan.run({.function = "imaging_edge_steps", .cut = scheduling_axis_flags_all, .weight = static_cast<float>(2U * softened + 1U)},
-                    plan.picture(scheduling_format_rg32_float),
-                    {.resources = {read}, .records = {Record{trace}}, .constants = {constant(edge_constant_down, down)}, .reach = {reach}});
-            };
-            const auto rows = profiled(plan.supplied(imaging_edge_trace_role_scene), false, {.across = softened, .down = 0U});
-            const auto steps = profiled(rows, true, {.across = 0U, .down = softened});
-            const auto crests = plan.run({.function = "imaging_edge_crests", .cut = scheduling_axis_flags_all},
-                plan.picture(scheduling_format_r8_unorm),
-                {.resources = {steps}, .records = {Record{trace}}, .reach = {Reach{.across = 1U, .down = 1U}}});
-            const auto tiles = [](std::uint32_t pixels) static { return (pixels + edge_trace_tile - 1U) / edge_trace_tile; };
-            const scheduling_pass linking{
-                .function = "imaging_edge_links",
-                .grid = {tiles(request.width), tiles(request.height), 1U},
-                .unit = scheduling_unit_groups,
-                .group = {edge_trace_tile, edge_trace_tile, 1U},
-                .cut = scheduling_axis_flags_all
-            };
-            const auto links = std::ranges::fold_left(std::views::indices(trace.rounds), crests, [&](Resource held, std::uint32_t) {
-                return plan.run(linking, plan.picture(scheduling_format_r8_unorm), {.resources = {held}, .reach = {Reach{.across = edge_trace_tile, .down = edge_trace_tile}}});
-            });
-            plan.output({.function = "imaging_edge_traced", .cut = scheduling_axis_flags_all},
-                as_role(imaging_edge_trace_role_edges, plan.picture(scheduling_format_any)),
-                {.resources = {links}, .reach = {Reach{}}});
-            return plan;
+    return every(within_limits(trace, trace.deviation, trace.rounds, trace.low), within("high", trace.high, trace.low, greatest_finite)).transform([&] {
+        Plan plan{request, imaging_edge_trace_role_edges};
+        const auto softened = scheduling::texels(3.0F * trace.deviation);
+        const auto profiled = [&](Resource read, bool down, Reach reach) {
+            return plan.run({.function = "imaging_edge_steps", .cut = scheduling_axis_flags_all, .weight = static_cast<float>(2U * softened + 1U)},
+                plan.picture(scheduling_format_rg32_float),
+                {.resources = {read}, .records = {Record{trace}}, .constants = {constant(edge_constant_down, down)}, .reach = {reach}});
+        };
+        const auto rows = profiled(plan.supplied(imaging_edge_trace_role_scene), false, {.across = softened, .down = 0U});
+        const auto steps = profiled(rows, true, {.across = 0U, .down = softened});
+        const auto crests = plan.run({.function = "imaging_edge_crests", .cut = scheduling_axis_flags_all},
+            plan.picture(scheduling_format_r8_unorm),
+            {.resources = {steps}, .records = {Record{trace}}, .reach = {Reach{.across = 1U, .down = 1U}}});
+        const auto tiles = [](std::uint32_t pixels) static { return (pixels + edge_trace_tile - 1U) / edge_trace_tile; };
+        const scheduling_pass linking{
+            .function = "imaging_edge_links",
+            .grid = {tiles(request.width), tiles(request.height), 1U},
+            .unit = scheduling_unit_groups,
+            .group = {edge_trace_tile, edge_trace_tile, 1U},
+            .cut = scheduling_axis_flags_all
+        };
+        const auto links = std::ranges::fold_left(std::views::indices(trace.rounds), crests, [&](Resource held, std::uint32_t) {
+            return plan.run(linking, plan.picture(scheduling_format_r8_unorm), {.resources = {held}, .reach = {Reach{.across = edge_trace_tile, .down = edge_trace_tile}}});
         });
+        plan.output({.function = "imaging_edge_traced", .cut = scheduling_axis_flags_all},
+            as_role(imaging_edge_trace_role_edges, plan.picture(scheduling_format_any)),
+            {.resources = {links}, .reach = {Reach{}}});
+        return plan;
+    });
 }
 
 // --- [LINES]
 
 auto planned(const imaging_coherent_lines& lines, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within("width", lines.width, least_normal, greatest_finite),
-        within("threshold", lines.threshold, -greatest_finite, greatest_finite),
-        within("softness", lines.softness, 0.0, greatest_finite),
-        within("coherence", lines.coherence, 0.0, greatest_finite),
-        within("fill", lines.fill, 0.0, 65504.0),
-        within("structure.deviation", lines.structure.deviation, 0.0, 4096.0))
-        .transform([&] {
-            Plan plan{request, imaging_coherent_lines_role_drawing};
-            const auto content = plan.picture(scheduling_format_rgba16_float);
-            const auto picture = plan.supplied(imaging_coherent_lines_role_picture);
-            const auto given = plan.supplied(imaging_coherent_lines_role_form);
-            const auto along = given != Resource::none ? given : form(plan, {{.picture = picture}}, content, lines.structure);
-            const Record record{lines};
-            const auto response = plan.run({.function = "imaging_line_response", .cut = scheduling_axis_flags_all}, content, {.resources = {picture, along}, .records = {record}});
-            plan.output({.function = "imaging_line_joined", .cut = scheduling_axis_flags_all},
-                as_role(imaging_coherent_lines_role_drawing, plan.picture(scheduling_format_any)),
-                {.resources = {picture, response}, .records = {record}});
-            return plan;
-        });
+    return every(within_limits(lines, lines.width, lines.threshold, lines.softness, lines.coherence, lines.fill), within("structure.deviation", lines.structure.deviation, 0.0, 4096.0)).transform([&] {
+        Plan plan{request, imaging_coherent_lines_role_drawing};
+        const auto content = plan.picture(scheduling_format_rgba16_float);
+        const auto picture = plan.supplied(imaging_coherent_lines_role_picture);
+        const auto given = plan.supplied(imaging_coherent_lines_role_form);
+        const auto along = given != Resource::none ? given : form(plan, {{.picture = picture}}, content, lines.structure);
+        const Record record{lines};
+        const auto response = plan.run({.function = "imaging_line_response", .cut = scheduling_axis_flags_all}, content, {.resources = {picture, along}, .records = {record}});
+        plan.output({.function = "imaging_line_joined", .cut = scheduling_axis_flags_all},
+            as_role(imaging_coherent_lines_role_drawing, plan.picture(scheduling_format_any)),
+            {.resources = {picture, response}, .records = {record}});
+        return plan;
+    });
 }
 
 // --- [CONTOURS]
@@ -147,7 +138,7 @@ auto carried(const imaging_contours& contours, const scheduling_request& request
         within("stroke_count", contours.stroke_count, 1.0, guides),
         within("mark_count", contours.mark_count, marked, marked),
         within("marks", marked + followed, 1.0, guides),
-        within("sheet.kept", contours.sheet.kept, 0.0, 1.0))
+        within_limits(contours, contours.sheet.kept))
         .and_then([&] { return each_row(strokes, drawable); })
         .and_then([&] { return each_row(marks, guided); });
 }

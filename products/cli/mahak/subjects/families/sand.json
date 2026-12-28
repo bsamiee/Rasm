@@ -8,8 +8,8 @@
             { "stage": "material_crests", "base": "wind_ripples", "wavelength": 0.045, "direction": 1.5708, "run": 5.0, "spread": 0.3, "sorting": -0.1 }
         ]
     },
-    { "name": "beach-dry", "reference": "Fine Dry Smooth Beach Sand_12950_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "beach_sand" }] },
+    { "name": "beach-dry", "reference": "Fine Dry Smooth Beach Sand_12950_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "sand" }] },
     { "name": "beach-rippled", "reference": "Rippled Beach Sand_9851_Poliigon", "width": 2.5, "formed": [{ "chain": "rippled_sand" }] },
     { "name": "wavy-scan", "reference": "Wavy Sand_Textures", "width": 2.0, "formed": [{ "chain": "trodden_sand" }] },
-    { "name": "beach-wet", "reference": "Wet Beach Sand_10337_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "beach_sand", "fines": { "moisture": 0.55 } }] }
+    { "name": "beach-wet", "reference": "Wet Beach Sand_10337_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "sand", "fines": { "moisture": 0.55 } }] }
 ]

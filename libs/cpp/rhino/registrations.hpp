@@ -16,10 +16,10 @@
 #include <utility>
 
 #include "boundary.hpp"
-#include "callbacks.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "errors.h"
 #include "errors.hpp"
+#include "threads.hpp"
 
 namespace rhino::values {
 
@@ -115,7 +115,7 @@ struct Live_registration : Protected_region::Retire_node {
 
     static auto retire(std::shared_ptr<Live_registration> registration) noexcept -> void {
         registration->registered_.store(false, std::memory_order_release);
-        Protected_region::end(std::move(registration));
+        Protected_region::retire(std::move(registration));
     }
 
 private:

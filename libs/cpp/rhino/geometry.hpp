@@ -4,10 +4,11 @@
 #include <bit>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <type_traits>
@@ -212,28 +213,6 @@ inline auto light_list_of(std::span<const ON_Light* _Nonnull const> lights) -> s
     return data::outcomes::traverse(lights, [](const ON_Light* light) static { return data::outcomes::present(light, Rhino_error::invalid); });
 }
 
-template <typename Row, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
-auto hand_over(const rhino_rows& receiver, std::span<const Row> rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
-    std::vector<ON_Geometry*> slots;
-    slots.reserve(made.size());
-    std::ranges::for_each(made, [&slots](std::unique_ptr<Geometry>& held) { slots.push_back(held.release()); });
-    const auto sent = send(receiver, rows, std::span{slots});
-    std::ranges::for_each(slots, std::default_delete<ON_Geometry>{});
-    return sent;
-}
-
-template <std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
-auto deliver(const rhino_rows& receiver, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
-    return hand_over(receiver, std::span<const std::byte>{}, made);
-}
-
-template <typename Rows, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
-    requires std::ranges::contiguous_range<const Rows>
-auto deliver(const rhino_rows& receiver, const Rows& rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
-    const std::span<const std::ranges::range_value_t<const Rows>> held{rows};
-    return data::outcomes::require(held.size() == made.size(), Rhino_error::mismatched).and_then([&] { return hand_over(receiver, held, made); });
-}
-
 // --- [ARCHIVES]
 
 template <std::derived_from<ON_Object> Object>
@@ -251,6 +230,14 @@ auto archived(const rhino_archive& archive) -> std::expected<std::unique_ptr<Obj
                     return std::unique_ptr<Object>{&typed};
                 });
         });
+}
+
+template <std::invocable<ON_BinaryArchive&> Write, std::invocable<std::span<const std::uint8_t>> Use>
+auto with_archive(Write write, Use use) {
+    ON_Write3dmBufferArchive archive{0U, 0U, ON_BinaryArchive::CurrentArchiveVersion(), ON::Version()};
+    return std::invoke(write, archive)
+        .and_then([&archive] { return elements_of(static_cast<const std::uint8_t*>(archive.Buffer()), archive.SizeOfArchive()); })
+        .and_then([&use](std::span<const std::uint8_t> bytes) { return std::invoke(use, bytes); });
 }
 
 }

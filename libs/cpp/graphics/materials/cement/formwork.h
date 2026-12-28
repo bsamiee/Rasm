@@ -162,7 +162,7 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
 
 [[gnu::always_inline]] inline auto material_lifts::operator()(const Surface_state held) const -> Surface_state {
     const auto placed = [&] {
-        const Lift lift = laid(held.site, wall_period(held));
+        const Lift lift = laid(held.site, held.period);
         const Dual<2> gap = min(lift.below, lift.above);
         const Dual<2> seen = lift.visibility(held.site);
         const Dual<2> width = max(2.0F * seam, length(gradient(gap.without_unresolved_variance())));
@@ -206,7 +206,7 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
         const Dual<2> level = -mix(plane, lining.coat, (1.0F - broken) * transfer) - film;
         const Surface_unit whole = with<&Surface_unit::broken, &Surface_unit::break_depth>(lining.unit, Differential{}, Differential{});
         const Surface_state shaped =
-            unformed(site_in_view(held), held.surroundings, wall_period(held))
+            unformed(site_in_view(held), held.surroundings, held.period)
                 .with<&Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::bed, &Surface_state::gap>(level, level, lining.edge, -plane, lining.gap);
         const Surface_state wall =
             shaped.with<&Surface_state::corner, &Surface_state::element, &Surface_state::lot, &Surface_state::unit, &Surface_state::object>(lining.corner, key, lining.lot, whole, held.object);
@@ -244,7 +244,7 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
 
 // --- [TIES]
 
-[[gnu::always_inline]] inline auto material_ties::nearest(const Surface_state held) const -> Fixing { return fixings.on(held.site, wall_period(held), held.object).nearest(); }
+[[gnu::always_inline]] inline auto material_ties::nearest(const Surface_state held) const -> Fixing { return fixings.on(held.site, held.period, held.object).nearest(); }
 
 [[gnu::always_inline]] inline auto material_ties::rim(const Surface_state held) const -> Dual<2> { return laid() ? nearest(held).distance() - radius : Dual<2>(INFINITY); }
 

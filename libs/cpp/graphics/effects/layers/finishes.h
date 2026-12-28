@@ -35,21 +35,21 @@ enum { effect_layer_foil_orders = 2 };
 // --- [FOIL]
 
 typedef struct SUBJECT(relief) effect_foil_relief {
-    packed_float2 lines MEANING("Radians of a wave over a unit of the figure, along each axis");
-    float cross_lines MEANING("Radians of a second wave over a unit, along the other axis alone");
+    packed_float2 lines PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of a wave over a unit of the figure, along each axis") USUAL(0.0F, 64.0F);
+    float cross_lines PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of a second wave over a unit, along the other axis alone") USUAL(0.0F, 64.0F);
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the lines and the lozenges") USUAL(-1.5707963F, 1.5707963F);
-    float arms MEANING("Waves around the middle");
-    float winding MEANING("Radians those arms turn for each doubling of the distance from the middle");
-    float circles MEANING("Waves of those arms from the middle over a unit outward, whole circles without arms");
+    float arms PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Waves around the middle") USUAL(-32.0F, 32.0F);
+    float winding PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of those arms for each doubling of the distance from the middle") USUAL(-6.2831853F, 6.2831853F);
+    float circles PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Waves of those arms from the middle over a unit outward, whole circles without arms") USUAL(0.0F, 32.0F);
     float core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance from the middle over which the waves set in");
     float fading PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rate at which the waves die away outward") USUAL(0.0F, 8.0F);
-    float waves MEANING("Turns the crossed waves and arms give the grooves");
-    float crossed MEANING("Turns the second wave gives them");
-    float clouds MEANING("Turns smooth noise gives them");
-    float facets MEANING("Turns each facet of cracked ice gives them");
+    float waves PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns the crossed waves and arms give the grooves") USUAL(-1.0F, 1.0F);
+    float crossed PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns the second wave gives them") USUAL(-1.0F, 1.0F);
+    float clouds PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns smooth noise gives them") USUAL(-1.0F, 1.0F);
+    float facets PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns each facet of cracked ice gives them") USUAL(-1.0F, 1.0F);
     float grain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Features of that noise and facets over a unit") USUAL(1.0F, 32.0F);
     packed_float2 tiles PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Lozenges over a unit, along each axis") USUAL(0.0F, 64.0F);
-    float tiled MEANING("Turns by which one lozenge differs from the next at most");
+    float tiled PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns by which one lozenge differs from the next at most") USUAL(-1.0F, 1.0F);
 } effect_foil_relief;
 
 typedef struct SUBJECT(light) effect_layer_foil {
@@ -103,18 +103,13 @@ static_assert(sizeof(effect_layer_flake) == 44U && sizeof(effect_layer_sweep) ==
 static_assert(alignof(effect_layer_finish) == 16U && __builtin_offsetof(effect_layer_finish, flakes) == sizeof(effect_layer_body));
 static_assert(sizeof(effect_layer_finish) == sizeof(effect_layer_body) + sizeof(metal_scatter_parameters) + sizeof(effect_layer_flake) + sizeof(effect_layer_foil) + 12U);
 
-// --- [PRESETS]
-
-PRESET effect_foil_relief effect_foil_relief_flat = {.grain = 1.0F};
-PRESET effect_foil_relief effect_foil_relief_etched = {.lines = {36.0F, 36.0F}, .waves = 0.25F, .grain = 1.0F};
-PRESET effect_foil_relief effect_foil_relief_liquid = {.clouds = 0.35F, .grain = 9.0F};
-PRESET effect_foil_relief effect_foil_relief_cracked_ice = {.facets = 1.0F, .grain = 7.5F};
-PRESET effect_foil_relief effect_foil_relief_spiral = {.arms = 3.0F, .winding = 3.0F, .core = 0.015F, .fading = 3.0F, .waves = 0.3F, .grain = 1.0F};
-PRESET effect_foil_relief effect_foil_relief_rings = {.arms = -2.0F, .circles = 20.0F, .waves = 0.3F, .grain = 1.0F};
-PRESET effect_foil_relief effect_foil_relief_lattice = {.grain = 1.0F, .tiles = {24.0F, 40.0F}, .tiled = 0.6F};
-PRESET effect_foil_relief effect_foil_relief_sunburst = {.arms = 24.0F, .core = 0.1F, .waves = 0.44F, .grain = 1.0F};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Farthest a flake or its flash shows from its place, held to two cells of its level") [[gnu::always_inline]] static inline float effect_layer_flake_reach(
+    const effect_layer_flake flake, const float size, const float cell, const float pixel) {
+    const float rays = flake.spike * flake.glint > 0.0F ? flake.spike_reach * __builtin_fmaxf(size, 1.4142136F * pixel) : 0.0F;
+    return __builtin_fminf(__builtin_fmaxf(size, rays), 2.0F * cell);
+}
 
 #ifdef __METAL_VERSION__
 
@@ -231,9 +226,7 @@ struct Layer_finish {
         const auto spiked = rotation(flake.spike_angle);
         const float spread = flake.spike * flake.glint > 0.0F ? flake.spike_reach : 0.0F;
         const auto read = elements.scatter(__builtin_offsetof(effect_layer_finish, flakes), at.site.middle(), float2(side));
-        const auto reach = [=](const float size, const float, const Scatter_lattice lattice) {
-            return metal::min(metal::max(size, metal::max(size, M_SQRT2_F * pixel) * spread), 2.0F * lattice.cell);
-        };
+        const auto reach = [=](const float size, const float, const Scatter_lattice lattice) { return effect_layer_flake_reach(flake, size, lattice.cell, pixel); };
         const float4 sent =
             Scatter(record.flakes)
                 .fold(at.site.centered() / side, reach, M_SQRT2_F * pixel, read, float4(0.0F), [&](const float4 held, const Scatter_element found, const float2 offset, const Scatter_lattice) {

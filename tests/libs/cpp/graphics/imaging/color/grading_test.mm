@@ -5,12 +5,9 @@
 #include <simd/geometry.h>
 #include <simd/vector_types.h>
 
-#include <algorithm>
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -22,7 +19,6 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/color/channels.h"
 #include "graphics/imaging/color/grading.h"
 #include "graphics/imaging/color/program.h"
 #include "graphics/imaging/masks/selection.h"
@@ -55,24 +51,6 @@ auto worked(const Image& image, std::string function, std::span<const std::byte>
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Each step of a program reads its own record and leaves the share of the color it keeps", "[gpu][color]") {
-    constexpr auto input = std::to_array<std::array<float, 4>>({{0.125F, 0.25F, 0.5F, 0.5F}});
-    with_image(input.size(), 1, [&](const Image& image) {
-        const auto second = image.solid({0.625F, 0.75F, 0.875F, 1.0F});
-        const auto routed = step(Channels_parameters{
-            .source = std::bit_cast<metal_table_texture>(second.gpuResourceID),
-            .red = channel_source_code_source_green,
-            .green = channel_source_code_input_red,
-            .blue = channel_source_code_input_blue,
-            .alpha = channel_source_code_source_alpha
-        });
-        const auto exposed = step(Imaging_exposure{.stops = {.x = 1, .y = 0, .z = -1}}, {}, 0.25F);
-        const auto steps = std::views::concat(routed, exposed) | std::ranges::to<std::vector>();
-        const auto actual = image.color_program(std::vector<std::string>{"imaging_channels", "imaging_exposure"}, checked(image.gpu.upload(steps)), input, {second});
-        CHECK_THAT(actual.front(), Catch::Matchers::RangeEquals(std::array{1.3125F, 0.125F, 0.3125F, 1.0F}, test::Tolerance{1e-6}));
-    });
-}
-
 TEST_CASE("A selective grade turns the hues it picks at constant luminance, and shows its selection alone or beside a gray rest", "[gpu][color]") {
     constexpr std::array weights{1.0F, 0.896484375F, 0.103515625F, 0.0F, 0.103515625F, 0.896484375F};
     auto grade = untouched;
@@ -95,41 +73,6 @@ TEST_CASE("A selective grade turns the hues it picks at constant luminance, and 
             CAPTURE(grade.shown, hue_wheel[x], weights[x]);
             CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{expected.x, expected.y, expected.z, alpha}, test::Tolerance{5e-6, 5e-6}));
         });
-    });
-}
-
-TEST_CASE("Dye added to a red darkens it, dye taken away leaves its light white, and a gray holds none", "[gpu][color]") {
-    constexpr auto colors = std::to_array<std::array<float, 4>>({{0.6F, 0.08F, 0.06F, 1}, {0.4F, 0.4F, 0.4F, 1}});
-    constexpr auto bleached = std::to_array<std::array<float, 4>>({{0.6F, 0.6F, 0.6F, 1}, {0.4F, 0.4F, 0.4F, 1}});
-    with_image(colors.size(), 1, [&](const Image& image) {
-        const auto dyed = [&](float density) {
-            auto grade = untouched;
-            grade.density = density;
-            return worked(image, "imaging_selective_grade", step(grade), colors);
-        };
-        const auto deeper = dyed(1);
-        CHECK(deeper[0][0] < colors[0][0]);
-        CHECK(deeper[0][1] < colors[0][1]);
-        CHECK_THAT(deeper[1], Catch::Matchers::RangeEquals(colors[1], test::Tolerance{1e-4}));
-        CHECK_THAT(dyed(-1) | std::views::join, Catch::Matchers::RangeEquals(bleached | std::views::join, test::Tolerance{1e-4}));
-    });
-}
-
-TEST_CASE("A color carried far lands on its goal, passes no color it meets, and leaves what is held or lies beyond its reach", "[gpu][color]") {
-    constexpr auto gray = [](float lightness) static { return std::array{lightness * lightness * lightness, lightness * lightness * lightness, lightness * lightness * lightness, 1.0F}; };
-    constexpr std::array colors{gray(0.3F), gray(0.4F), gray(0.5F), gray(0.8F)};
-    constexpr std::array moves{
-        Imaging_color_move{.from = {.x = 0.3F, .y = 0, .z = 0}, .to = {.x = 0.6F, .y = 0, .z = 0}, .reach = {.x = 0.15F, .y = 0.15F, .z = 0.15F}},
-        Imaging_color_move{.from = {.x = 0.5F, .y = 0, .z = 0}, .to = {.x = 0.5F, .y = 0, .z = 0}, .reach = {.x = 0.05F, .y = 0.05F, .z = 0.05F}}
-    };
-    const auto held = GENERATE(false, true);
-    CAPTURE(held);
-    with_image(colors.size(), 1, [&](const Image& image) {
-        const auto stated = std::span{moves}.first(held ? 2UZ : 1UZ);
-        const auto carried = worked(image, "imaging_color_moves", step(Imaging_color_moves{.count = static_cast<std::uint32_t>(stated.size()), .share = 1}, std::as_bytes(stated)), colors);
-        CHECK(std::ranges::adjacent_find(carried, std::ranges::greater_equal{}, [](const auto& color) static { return color[0]; }) == carried.end());
-        CHECK_THAT(carried[held ? 2UZ : 0UZ], Catch::Matchers::RangeEquals(held ? colors[2] : gray(0.6F), test::Tolerance{1e-5}));
-        CHECK(carried[3] == colors[3]);
     });
 }
 

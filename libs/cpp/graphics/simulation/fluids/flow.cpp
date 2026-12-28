@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -25,6 +26,7 @@
 #include "graphics/simulation/followed_rows.h"
 #include "graphics/simulation/followed_rows.hpp"
 #include "graphics/simulation/potentials/poisson.hpp"
+#include "graphics/simulation/walls.hpp"
 #include "matter.h"
 
 namespace graphics::simulation {
@@ -32,13 +34,10 @@ namespace graphics::simulation {
 namespace {
 
 using data::outcomes::borrowed;
-using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
-using scheduling::greatest_finite;
-using scheduling::Handle;
 using scheduling::includes;
 using scheduling::Kept;
 using scheduling::least_normal;
@@ -47,6 +46,7 @@ using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -75,7 +75,6 @@ struct Lowered {
 
 struct Course {
     std::vector<Lowered> steps;
-    Whole end;
     Rows bodies;
     std::vector<field_picture_slot> pictures{};
 };
@@ -89,6 +88,7 @@ struct State {
     Resource velocity{};
     Resource pressure{};
     Resource matter{};
+    Resource air{};
     Resource color{};
     Resource age{};
     Resource faces{};
@@ -98,8 +98,7 @@ struct Stage {
     simulation_domain domain;
     std::array<std::uint32_t, 3> coarse;
     std::array<std::uint32_t, 3> fine;
-    std::vector<field_picture_slot> pictures;
-    std::vector<Resource> bound;
+    Bound_pictures pictures;
     Resource faces;
     Resource walls;
     Resource skins;
@@ -108,10 +107,11 @@ struct Stage {
     bool curled;
 };
 
-struct Blank {
+struct Filled {
     Resource target;
     std::array<std::uint32_t, 3> cells;
     bool wanted;
+    float value{};
 };
 
 struct Driven {
@@ -132,7 +132,7 @@ auto drives(const simulation_fluid_scene& scene, std::size_t list, std::size_t f
     return std::ranges::any_of(borrowed(scene.follows.controls, scene.follows.control_count), meets);
 }
 
-auto tracks(const simulation_fluid_scene& scene, simulation_quantity quantity) -> bool { return (scene.tracked >> static_cast<unsigned>(quantity) & 1U) != 0U; }
+auto tracks(const simulation_fluid_scene& scene, std::same_as<simulation_quantity> auto... quantities) -> bool { return (includes(scene.tracked, quantities) || ...); }
 
 auto burns(const simulation_fluid_scene& scene) -> bool { return scene.fuel.rate > 0.0F || drives(scene, 0U, offsetof(simulation_fluid_scene, fuel.rate), sizeof(float)); }
 
@@ -167,9 +167,7 @@ auto seals(const simulation_fluid_step& step) -> bool {
 
 // --- [REFUSALS]
 
-auto refused(const field_lowered& lowered) -> scheduling_refusal {
-    return {.control = "scene.follows.fields", .value = static_cast<double>(lowered.refusal), .least = 0.0, .most = 0.0, .row = lowered.field, .reserved = 0U};
-}
+auto refused(const field_lowered& lowered) -> scheduling_refusal { return refusal_of("scene.follows.fields", lowered); }
 
 auto divides(const simulation_fluid_step& step) -> std::expected<void, scheduling_refusal> {
     const simulation_domain counted{.size = {static_cast<float>(step.cells[0]), static_cast<float>(step.cells[1]), static_cast<float>(step.cells[2])}};
@@ -177,21 +175,11 @@ auto divides(const simulation_fluid_step& step) -> std::expected<void, schedulin
     return each_row(std::views::zip(step.cells, resolved(counted, 1.0F)), [](const auto& axis, std::uint32_t row) static {
         const auto& [count, fit] = axis;
         return within("cells", count, fit, fit, row);
-    }).and_then([&] {
-        return every(within("refinement", step.refinement, 1U, std::min(std::uint32_t{simulation_most_refinement}, std::uint32_t{simulation_most_side} / longest)),
-            within("steps", step.steps, 1U, +simulation_most_steps),
-            within("parts", step.parts, 1U, +simulation_most_parts),
-            within("cycles", step.cycles, 1U, +simulation_most_cycles),
-            within("air", step.air, 0.0, greatest_finite),
-            within("time", step.time, 0.0, greatest_finite),
-            within("interval", step.interval, 0.0, greatest_finite));
-    });
+    }).and_then([&] { return every(within_limits(step), within("refinement", step.refinement, 1U, std::uint32_t{simulation_most_side} / longest)); });
 }
 
 auto supplied(const simulation_fluid_scene& scene) -> std::expected<void, scheduling_refusal> {
-    const auto& air = scene.air;
-    const auto& fuel = scene.fuel;
-    const auto needed = burns(scene) ? least_normal : 0.0;
+    const auto lit = [&] { return every(within_limits(scene, scene.fuel), within("scene.air.oxygen", scene.air.oxygen, least_normal, 1.0)); };
     const auto place_of = [&](const field_control& control) {
         const auto inside = [&](std::size_t list, std::size_t count, std::size_t length) {
             return control.rows == list && control.row < count && control.offset + control.lanes * sizeof(float) <= length;
@@ -199,11 +187,8 @@ auto supplied(const simulation_fluid_scene& scene) -> std::expected<void, schedu
         return inside(0U, 1U, offsetof(simulation_fluid_scene, tracked)) || inside(sources_list, scene.sources.count, sizeof(simulation_fluid_source))
                || inside(bodies_list, scene.bodies.count, sizeof(simulation_body));
     };
-    return every(within("scene.air.density", air.density, least_normal, greatest_finite),
-        within("scene.air.temperature", air.temperature, air.expansion > 0.0F && !burns(scene) ? 0.0 : least_normal, greatest_finite),
-        within("scene.air.oxygen", air.oxygen, needed, greatest_finite),
-        within("scene.fuel.heat_capacity", fuel.heat_capacity, needed, greatest_finite),
-        within("scene.fuel.ignition", fuel.ignition, needed, greatest_finite),
+    return every(within_limits(scene, scene.fluid, scene.air),
+        burns(scene) ? lit() : std::expected<void, scheduling_refusal>{},
         within("scene.sources", scene.sources.count, 0U, +simulation_most_sources),
         within("scene.bodies", scene.bodies.count, 0U, +simulation_most_bodies))
         .and_then([&] {
@@ -243,13 +228,6 @@ constexpr auto fades = [](const field_control& control) static { return lies(con
 
 auto chosen(std::span<const field_control> controls, auto taken) -> std::vector<field_control> { return controls | std::views::filter(taken) | std::ranges::to<std::vector>(); }
 
-template <typename Row>
-auto stated_at(const Rows& rows, std::size_t first) -> Row {
-    Row taken{};
-    std::ranges::copy(std::span{rows.bytes}.subspan(first + sizeof(simulation_row), sizeof(taken)), std::as_writable_bytes(std::span{&taken, 1UZ}).begin());
-    return taken;
-}
-
 auto gives(const simulation_fluid_source& source, std::span<const field_control> controls) -> bool {
     constexpr auto first = offsetof(simulation_fluid_source, rates);
     const auto rates = std::bit_cast<std::array<float, sizeof(simulation_matter_rates) / sizeof(float)>>(source.rates);
@@ -278,7 +256,7 @@ auto listed(const simulation_fluid_scene& scene, Field_moment moment, const simu
         const simulation_fluid_feed given{.source = source, .active = static_cast<float>(active), .slot = counted ? static_cast<std::uint32_t>(held.totals.size()) + 1U : 0U};
         const auto first = held.rows.bytes.size();
         const auto added = [&](Rows rows) {
-            held.totals.append_range(std::views::repeat(reached(stated_at<simulation_fluid_feed>(rows, first).source.shape, own), counted ? 1 : 0));
+            held.totals.append_range(std::views::repeat(reached(rows.at<simulation_fluid_feed>(first).source.shape, own), counted ? 1 : 0));
             held.rows = std::move(rows);
             return std::move(held);
         };
@@ -309,7 +287,7 @@ auto lowered_at(const simulation_fluid_scene& scene, Field_moment moment) -> std
     const auto lifts = [](const field_control& control) static { return control.offset < offsetof(simulation_fluid_scene, fluid.wind); };
     const auto changing = chosen(own, [&](const field_control& control) { return !holds_everywhere(control) && (feeds_fire(control) || fades(control) || (mixes && lifts(control))); });
     const auto moving = chosen(own, [](const field_control& control) static { return !holds_everywhere(control) && !feeds_fire(control) && !fades(control); });
-    const auto numbers_in = [](const Listed& list) static { return stated_at<simulation_fluid_numbers>(list.rows, 0U); };
+    const auto numbers_in = [](const Listed& list) static { return list.rows.at<simulation_fluid_numbers>(0U); };
     return settled(scene, moment).and_then([&](const Whole& whole) {
         return listed(scene, moment, whole.numbers, changing, gives)
             .and_then([&](Listed matter) {
@@ -326,66 +304,52 @@ auto whole_at(simulation_fluid_scene scene, Field_moment moment) -> std::expecte
     return lowered_at(scene, moment).transform([](const Lowered& lowered) static { return lowered.whole; });
 }
 
-auto place_of(std::span<const field_picture_slot> known, const field_picture_slot& slot) -> std::size_t {
-    const auto same = [&](const field_picture_slot& other) { return other.texture == slot.texture && other.path == slot.path && other.content == slot.content && other.form == slot.form; };
-    return static_cast<std::size_t>(std::ranges::distance(known.begin(), std::ranges::find_if(known, same)));
-}
-
 auto pictures_of(const Course& course) -> std::vector<field_picture_slot> {
-    std::vector<field_picture_slot> known{};
-    const auto add = [&](const Rows& rows) {
-        std::ranges::for_each(rows.pictures, [&](const Rows::Picture& picture) { known.append_range(std::views::repeat(picture.slot, place_of(known, picture.slot) < known.size() ? 0 : 1)); });
-    };
-    add(course.bodies);
-    std::ranges::for_each(course.steps, [&](const Lowered& step) {
-        add(step.matter.rows);
-        add(step.forces.rows);
+    return std::ranges::fold_left(course.steps, pictures_in(course.bodies), [](std::vector<field_picture_slot> known, const Lowered& step) static {
+        return pictures_in(step.forces.rows, pictures_in(step.matter.rows, std::move(known)));
     });
-    return known;
 }
 
 auto course_of(const simulation_fluid_step& step) -> std::expected<Course, scheduling_refusal> {
     const auto& scene = *step.scene;
     const auto steps = step.interval > 0.0 ? step.steps : 0U;
-    const auto moment_of = [&](std::uint32_t at) { return Field_moment{.time = step.time + at * step.interval / step.steps, .interval = step.interval / step.steps}; };
-    return data::outcomes::traverse(std::views::indices(steps), [&](std::uint32_t at) { return lowered_at(scene, moment_of(at)); }).and_then([&](std::vector<Lowered> divided) {
-        return whole_at(scene, {.time = step.time + step.interval, .interval = step.interval}).and_then([&](const Whole& end) {
-            return followed(Rows{}, scene.follows, bodies_list, bodies_of(scene), {.time = step.time, .interval = step.interval}).transform_error(refused).and_then([&](Rows bodies) {
-                Course course{.steps = std::move(divided), .end = end, .bodies = std::move(bodies)};
+    const auto length = step.interval / step.steps;
+    return data::outcomes::traverse(std::views::indices(steps), [&](std::uint32_t at) { return lowered_at(scene, {.time = step.time + at * length, .interval = length}); })
+        .and_then([&](std::vector<Lowered> divided) {
+            return followed(Rows{}, scene.follows, bodies_list, bodies_of(scene), {.time = step.time, .interval = step.interval}).transform_error(refused).transform([&](Rows bodies) {
+                Course course{.steps = std::move(divided), .bodies = std::move(bodies)};
                 course.pictures = pictures_of(course);
-                return within("scene.follows.fields", course.pictures.size(), 0U, +simulation_fluid_picture_limit).transform([&] { return std::move(course); });
+                return course;
             });
-        });
-    });
+        })
+        .and_then([](Course course) static { return within("scene.follows.fields", course.pictures.size(), 0U, +simulation_fluid_picture_limit).transform([&] { return std::move(course); }); });
 }
 
 auto ended(const simulation_fluid_step& step) noexcept -> Whole {
     const auto& scene = *step.scene;
-    const Whole stated{.numbers = {.fluid = scene.fluid, .fuel = scene.fuel}, .air = scene.air};
+    const auto stated = [&] { return Whole{.numbers = {.fluid = scene.fluid, .fuel = scene.fuel}, .air = scene.air}; };
     const auto length = step.interval / std::max(step.steps, 1U);
     try {
-        return whole_at(scene, {.time = step.time + step.interval - length, .interval = length}).value_or(stated);
+        return whole_at(scene, {.time = step.time + step.interval - length, .interval = length}).value_or(stated());
     } catch (const std::exception&) {
-        return stated;
+        return stated();
     }
 }
 
 // --- [REGIONS]
 
 auto covered(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, std::span<const simulation_shape> shapes) -> Region {
-    constexpr auto endless = std::numeric_limits<float>::infinity();
     const std::array origin{domain.origin.x, domain.origin.y, domain.origin.z};
-    const std::array size{domain.size.x, domain.size.y, domain.size.z};
-    const auto spacing = [&](std::size_t axis) { return size[axis] / static_cast<float>(cells[axis]); };
-    const auto narrowest = std::ranges::min(std::views::indices(3UZ) | std::views::transform([&](std::size_t axis) { return cells[axis] > 1U ? spacing(axis) : endless; }));
+    const auto spacing = spacing_of(domain, cells);
+    const auto rim = narrowest(domain, cells);
     Region region{};
     std::ranges::for_each(std::views::indices(3UZ), [&](std::size_t axis) {
-        const auto place = [&](float point) { return std::fmin(std::fmax((point - origin[axis]) / spacing(axis), 0.0F), static_cast<float>(cells[axis])); };
+        const auto place = [&](float point) { return std::fmin(std::fmax((point - origin[axis]) / spacing[axis], 0.0F), static_cast<float>(cells[axis])); };
         const auto ends = [&](const simulation_shape& shape) {
             const std::array sides{shape.extent.x, shape.extent.y, shape.extent.z};
             const std::array center{shape.center.x, shape.center.y, shape.center.z};
             const bool turned = std::hypot(shape.turn.x, shape.turn.y, shape.turn.z) > 0.0F;
-            const auto wide = std::fmax(turned ? std::hypot(sides[0], sides[1], sides[2]) : sides[axis], narrowest) + narrowest;
+            const auto wide = std::fmax(turned ? std::hypot(sides[0], sides[1], sides[2]) : sides[axis], rim) + rim;
             return std::array{std::floor(place(center[axis] - wide)), std::ceil(place(center[axis] + wide))};
         };
         const auto [first, last] = std::ranges::fold_left(shapes | std::views::transform(ends), std::array{static_cast<float>(cells[axis]), 0.0F}, [](const auto& held, const auto& next) static {
@@ -399,31 +363,20 @@ auto covered(const simulation_domain& domain, const std::array<std::uint32_t, 3>
 
 // --- [PASSES]
 
-auto handles_of(const Stage& stage, const Rows& rows) -> std::vector<Handle> {
-    return rows.pictures
-           | std::views::transform([&](const Rows::Picture& picture) { return Handle{.record = 1U, .offset = picture.offset, .texture = stage.bound[place_of(stage.pictures, picture.slot)]}; })
-           | std::ranges::to<std::vector>();
-}
-
-auto run(Plan& plan, const char* function, const std::array<std::uint32_t, 3>& cells, std::vector<Resource> targets, const Reads& reads, double weight = 1.0) -> void {
-    plan.update({.function = function, .grid = {cells[0], cells[1], cells[2]}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(weight)}, targets, reads, scheduling_access_written);
-}
-
 auto fed(const Stage& stage, simulation_fluid_frame frame, const Rows& rows, std::vector<Resource> resources) -> Reads {
     frame.sources = rows.count - 1U;
     return {
         .resources = std::move(resources),
         .records = {Record{frame}, Record{rows.bytes}},
         .constants = {constant(simulation_constant_followed, rows.follows ? 1U : 0U)},
-        .handles = handles_of(stage, rows)
+        .handles = stage.pictures.handles(rows, 1U)
     };
 }
 
 auto pressed(Plan& plan, const Stage& stage, const simulation_fluid_frame& frame, Resource loads, const Equation& equation, Resource guess) -> void {
     const auto weights = plan.scratch(grid_of(scheduling_format_rgba16_float, stage.coarse));
     run(plan, "simulation_weights", stage.coarse, {weights, guess != Resource::none ? equation.pressure : Resource::none}, {.resources = {loads, stage.faces, guess}, .records = {Record{frame}}});
-    const Multigrid grid{plan, stage.domain, {.cells = stage.coarse, .kind = scheduling_resource_kind_volume, .faces = weights}};
-    std::ranges::for_each(std::views::indices(stage.cycles), [&](std::uint32_t) { grid.cycle(plan, equation, true); });
+    Multigrid{plan, stage.domain, {.cells = stage.coarse, .kind = scheduling_resource_kind_volume, .faces = weights}}.solve(plan, equation, stage.cycles);
 }
 
 auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulation_fluid_frame& frame, const State& from, const State& into) -> Driven {
@@ -431,7 +384,7 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
     const auto& fine = stage.fine;
     const auto made = [&](scheduling_format format, const std::array<std::uint32_t, 3>& cells, bool wanted = true) { return wanted ? plan.scratch(grid_of(format, cells)) : Resource::none; };
     const auto alone = [&](std::vector<Resource> resources) { return Reads{.resources = std::move(resources), .records = {Record{frame}}}; };
-    const auto count_of = [](const std::array<std::uint32_t, 3>& cells) static { return double{cells[0]} * double{cells[1]} * double{cells[2]}; };
+    const auto count_of = [](const std::array<std::uint32_t, 3>& cells) static { return static_cast<double>(cells[0]) * cells[1] * cells[2]; };
     const auto& [matter_rows, totals] = given.matter;
     const auto& force_rows = given.forces.rows;
     const auto balance = plan.scratch(buffer(sizeof(simulation_balance), true));
@@ -458,7 +411,7 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
         "simulation_matter_change",
         fine,
         {draft.matter, draft.color, draft.age, stage.burning},
-        fed(stage, frame, matter_rows, {from.matter, from.color, from.age, stage.faces, stage.skins, from.faces, from.velocity, parts}),
+        fed(stage, frame, matter_rows, {from.matter, from.color, from.age, stage.faces, stage.skins, from.faces, from.velocity, from.air, parts}),
         matter_rows.count);
     const auto loads = made(scheduling_format_rg16_float, coarse);
     run(plan, "simulation_matter_weigh", coarse, {loads}, alone({draft.matter, stage.burning}), count_of(fine) / count_of(coarse));
@@ -466,7 +419,7 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
     // --- [FORCES]
 
     const auto curl = made(scheduling_format_rgba16_float, coarse, stage.curled);
-    std::ranges::for_each(std::views::repeat(curl, stage.curled ? 1 : 0), [&](Resource target) { run(plan, "simulation_vorticity", coarse, {target}, alone({from.velocity})); });
+    run(plan, "simulation_vorticity", coarse, {curl}, alone({from.velocity}));
     const auto acceleration = made(scheduling_format_rgba16_float, coarse);
     run(plan, "simulation_forces", coarse, {acceleration, balance}, fed(stage, frame, force_rows, {from.velocity, curl, loads, stage.faces}), force_rows.count);
     const auto predicted = made(scheduling_format_rgba16_float, coarse);
@@ -512,23 +465,39 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
 
         // --- [STATE]
 
-        const auto kept = [&](simulation_fluid_role role, scheduling_format format, const std::array<std::uint32_t, 3>& cells, bool wanted = true) {
-            auto content = grid_of(format, cells);
-            content.role = role;
-            return wanted || includes(request.kept, role) ? plan.kept(role, content) : Kept{.previous = Resource::none, .next = Resource::none};
-        };
+        const auto kept =
+            [&](simulation_fluid_role role, scheduling_format format, const std::array<std::uint32_t, 3>& cells, bool wanted = true, scheduling_resource_kind kind = scheduling_resource_kind_volume) {
+                auto content = grid_of(format, cells, kind);
+                content.role = role;
+                return wanted || includes(request.kept, role) ? plan.kept(role, content) : Kept{.previous = Resource::none, .next = Resource::none};
+            };
+        constexpr std::array<std::uint32_t, 3> single{1U, 1U, 1U};
         const auto velocity = kept(simulation_fluid_role_velocity, scheduling_format_rgba16_float, coarse);
         const auto pressure = kept(simulation_fluid_role_pressure, scheduling_format_r32_float, coarse);
         const auto matter = kept(simulation_fluid_role_matter, scheduling_format_rgba16_float, fine);
+        const auto air = kept(simulation_fluid_role_air, scheduling_format_r32_float, single);
         const auto color = kept(simulation_fluid_role_color, scheduling_format_rgba16_float, fine, dyes(scene));
         const auto age = kept(simulation_fluid_role_age, scheduling_format_rg16_float, fine, tracks(scene, simulation_quantity_age));
         const auto faces = kept(simulation_fluid_role_faces, scheduling_format_rgba16_float, coarse, !bodies_of(scene).empty());
-        const State next{.velocity = velocity.next, .pressure = pressure.next, .matter = matter.next, .color = color.next, .age = age.next, .faces = faces.next};
-        const State held{.velocity = velocity.previous, .pressure = pressure.previous, .matter = matter.previous, .color = color.previous, .age = age.previous, .faces = faces.previous};
+        const State next{.velocity = velocity.next, .pressure = pressure.next, .matter = matter.next, .air = air.next, .color = color.next, .age = age.next, .faces = faces.next};
+        const State held{
+            .velocity = velocity.previous, .pressure = pressure.previous, .matter = matter.previous, .air = air.previous, .color = color.previous, .age = age.previous, .faces = faces.previous
+        };
         const bool empty = course.steps.empty();
         const bool starts = empty || std::ranges::contains(std::array{held.velocity, held.pressure, held.matter}, Resource::none);
         const State blank{.velocity = next.velocity, .matter = next.matter};
         const State onward{.velocity = next.velocity, .matter = next.matter, .color = next.color, .age = next.age};
+
+        // --- [RESULTS]
+
+        const bool walled = next.faces != Resource::none;
+        const bool moves = tracks(scene, simulation_quantity_motion, simulation_quantity_divergence);
+        const bool burning = burns(scene) || tracks(scene, simulation_quantity_burning, simulation_quantity_heat);
+        const auto walls = kept(simulation_fluid_role_walls, scheduling_format_rgba16_float, coarse, walled).next;
+        const auto burned = kept(simulation_fluid_role_burning, scheduling_format_rg16_float, fine, burning).next;
+        const auto motion = kept(simulation_fluid_role_motion, scheduling_format_rgba16_float, coarse, moves).next;
+        const auto picture = kept(simulation_fluid_role_picture, scheduling_format_rg16_float, coarse, moves && coarse[2] == 1U, scheduling_resource_kind_plane).next;
+        const auto vorticity = kept(simulation_fluid_role_vorticity, scheduling_format_rgba16_float, coarse, tracks(scene, simulation_quantity_vorticity)).next;
 
         // --- [RECORDS]
 
@@ -550,42 +519,34 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
 
         // --- [SURROUNDINGS]
 
-        const auto picture = [&](std::uint32_t place) { return plan.supplied(static_cast<std::uint32_t>(simulation_fluid_role_pictures) + place, content_of(course.pictures[place])); };
-        const bool walled = next.faces != Resource::none;
-        const auto walls = grid_of(scheduling_format_rgba16_float, coarse);
+        const auto end = empty ? ended(step) : course.steps.back().whole;
         const Stage stage{
             .domain = step.domain,
             .coarse = coarse,
             .fine = fine,
-            .pictures = course.pictures,
-            .bound = std::views::indices(static_cast<std::uint32_t>(course.pictures.size())) | std::views::transform(picture) | std::ranges::to<std::vector>(),
+            .pictures = {plan, simulation_fluid_role_pictures, course.pictures},
             .faces = next.faces,
-            .walls = walled ? plan.result(simulation_fluid_role_walls, walls) : Resource::none,
-            .skins = walled && warms(scene) ? plan.scratch(walls) : Resource::none,
-            .burning = plan.result(simulation_fluid_role_burning, grid_of(scheduling_format_rg16_float, fine)),
+            .walls = walls,
+            .skins = walled && warms(scene) ? plan.scratch(grid_of(scheduling_format_rgba16_float, coarse)) : Resource::none,
+            .burning = burned != Resource::none ? burned : plan.scratch(grid_of(scheduling_format_rg16_float, fine)),
             .cycles = step.cycles,
             .curled = curls(scene)
         };
-        const simulation_standing standing{.domain = step.domain, .bodies = course.bodies.count, .time = static_cast<float>(step.time), .interval = static_cast<float>(step.interval)};
-        std::ranges::for_each(std::views::repeat(course.bodies, walled ? 1 : 0), [&](Rows bodies) {
-            bodies.bytes.resize(std::max(bodies.bytes.size(), sizeof(simulation_row)));
-            run(plan,
-                "simulation_walls",
-                coarse,
-                {stage.faces, stage.walls, stage.skins},
-                {.records = {Record{standing}, Record{bodies.bytes}}, .constants = {constant(simulation_constant_followed, bodies.follows ? 1U : 0U)}, .handles = handles_of(stage, bodies)},
-                std::max(bodies.count, 1U));
-        });
-        const std::array blanks{
-            Blank{.target = next.velocity, .cells = coarse, .wanted = starts},
-            Blank{.target = next.pressure, .cells = coarse, .wanted = starts},
-            Blank{.target = next.matter, .cells = fine, .wanted = starts},
-            Blank{.target = next.color, .cells = fine, .wanted = empty},
-            Blank{.target = next.age, .cells = fine, .wanted = empty},
-            Blank{.target = stage.burning, .cells = fine, .wanted = empty}
+        stand(plan,
+            {.domain = step.domain, .cells = coarse, .moment = {.time = step.time, .interval = step.interval}, .bodies = course.bodies},
+            stage.pictures,
+            {.faces = stage.faces, .moving = stage.walls, .skins = stage.skins});
+        const std::array filled{
+            Filled{.target = next.velocity, .cells = coarse, .wanted = starts},
+            Filled{.target = next.pressure, .cells = coarse, .wanted = starts},
+            Filled{.target = next.matter, .cells = fine, .wanted = starts},
+            Filled{.target = next.air, .cells = single, .wanted = true, .value = end.air.temperature},
+            Filled{.target = next.color, .cells = fine, .wanted = empty},
+            Filled{.target = next.age, .cells = fine, .wanted = empty},
+            Filled{.target = stage.burning, .cells = fine, .wanted = empty}
         };
-        std::ranges::for_each(blanks | std::views::filter([](const Blank& entry) static { return entry.wanted && entry.target != Resource::none; }),
-            [&](const Blank& entry) { run(plan, "simulation_clear", entry.cells, {entry.target}, {}); });
+        std::ranges::for_each(filled | std::views::filter(&Filled::wanted),
+            [&](const Filled& entry) { run(plan, "simulation_fill", entry.cells, {entry.target}, {.records = {Record{packed_float4{entry.value, 0.0F, 0.0F, 0.0F}}}}); });
 
         // --- [STEPS]
 
@@ -593,27 +554,25 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
         const auto last = std::ranges::fold_left(std::views::enumerate(course.steps), Driven{}, [&](const Driven&, const auto& entry) {
             const auto& [index, given] = entry;
             const auto at = static_cast<std::uint32_t>(index);
-            const auto counted_from = at > 0U ? course.steps[at - 1U].whole.air.temperature : step.air;
             auto frame = stated(given.whole, step.time + at * length, length);
-            frame.rebased = counted_from > 0.0F && (at > 0U || !starts) ? counted_from - given.whole.air.temperature : 0.0F;
+            frame.rebased = at > 0U ? course.steps[at - 1U].whole.air.temperature - given.whole.air.temperature : 0.0F;
             frame.turn += at;
             return divided(plan, stage, given, frame, at > 0U ? onward : starts ? blank : held, next);
         });
 
-        // --- [RESULTS]
+        // --- [READINGS]
 
-        const auto end = stated(course.end, step.time + step.interval, step.interval);
-        const auto shown = [&](simulation_fluid_role role, scheduling_format format) { return as_role(role, grid_of(format, coarse)); };
-        const auto flat = coarse[2] == 1U ? as_role(simulation_fluid_role_picture, grid_of(scheduling_format_rg16_float, coarse, scheduling_resource_kind_plane)) : scheduling_resource{};
-        plan.output({.function = "simulation_vorticity"}, shown(simulation_fluid_role_vorticity, scheduling_format_rgba16_float), {.resources = {next.velocity}, .records = {Record{end}}});
-        plan.output({.function = "simulation_motion"},
-            std::array{shown(simulation_fluid_role_motion, scheduling_format_rgba16_float), flat},
-            {.resources = {next.velocity, stage.faces}, .records = {Record{end}}});
-        const auto finer = std::pow(double{step.refinement}, static_cast<double>(std::ranges::count_if(coarse, [](std::uint32_t count) static { return count > 1U; })));
+        const Record reading{stated(end, step.time + step.interval, step.interval)};
+        run(plan, "simulation_vorticity", coarse, {vorticity}, {.resources = {next.velocity}, .records = {reading}});
+        run(plan, "simulation_motion", coarse, {motion, picture}, {.resources = {next.velocity, stage.faces}, .records = {reading}});
+        const auto finer = std::pow(static_cast<double>(step.refinement), static_cast<double>(std::ranges::count_if(coarse, [](std::uint32_t count) static { return count > 1U; })));
         std::ranges::for_each(std::views::repeat(last, empty ? 0 : 1), [&](const Driven& driven) {
-            plan.output({.function = "simulation_measured", .grid = {coarse[0], coarse[1], coarse[2]}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(finer)},
-                as_role(simulation_fluid_role_measures, buffer(simulation_measures * sizeof(float), true)),
-                {.resources = {next.velocity, driven.acceleration, driven.loads, next.matter, next.pressure}, .records = {Record{end}}});
+            run(plan,
+                "simulation_measured",
+                coarse,
+                {plan.result(simulation_fluid_role_measures, buffer(simulation_measures * sizeof(float), true))},
+                {.resources = {next.velocity, driven.acceleration, driven.loads, next.matter, next.pressure}, .records = {reading}},
+                finer);
         });
         return plan;
     });

@@ -25,11 +25,14 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_fading {
     float even PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it that reaches hollows as freely as crests, as heat and ozone do");
     float sun PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that comes straight from the sun, the rest from open sky") USUAL(0.0F, 0.8F);
     float lean PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Angle between straight up and the middle of the sun's path") USUAL(0.3F, 1.2F);
-    float heading PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Way that middle leans, turned around up from the right of the picture");
+    float heading PARAMETER(parameter_unit_radian,
+        -3.1415927F,
+        3.1415927F,
+        "Way that middle leans, turned around up from the right of whoever faces a wall, the right of a picture of a floor, or the x of an object, clockwise from above");
     float rubbing PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Further loss on crests that hands and washing rub, as the logarithm of the color left") USUAL(0.0F, 2.0F);
     float crest PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius of a crest rubbed as hard as an edge, rounder ones wearing less") USUAL(0.00005F, 0.002F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the light taken") USUAL(0.0F, 0.6F);
-    float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places of strong and weak loss") USUAL(0.02F, 0.5F);
+    float patch PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places of strong and weak loss") USUAL(0.02F, 0.5F);
     uint32_t seed SEED("Draw of the exposure");
     STAGE
 } material_fading;
@@ -58,9 +61,9 @@ static inline float material_fading_dose(const float lightfastness, const float 
 [[gnu::always_inline]] static inline auto daylight(const Surface_state held, const float sun, const float lean, const float heading) -> float {
     constexpr float path = 0.4F;
     const Surface_surroundings around = held.surroundings;
-    const float3 toward = around.toward(lean, heading);
+    const float3 toward = held.toward(lean, heading);
     const float open = metal::saturate(around.visibility.value * held.local_visibility);
-    const float past = metal::dot(toward * float3(1.0F, -1.0F, 1.0F), around.sky) - metal::sqrt(1.0F - open);
+    const float past = metal::dot(toward, around.sky) - metal::sqrt(1.0F - open);
     const float struck = metal::max(metal::dot(slope_normal(metric_relief(held.site, held.height).slope), toward), 0.0F) * smootherstep(-path, path, past);
     return metal::mix(open, struck, sun);
 }
@@ -70,7 +73,7 @@ static inline float material_fading_dose(const float lightfastness, const float 
     constexpr float noticed = 0.04F;
     constexpr float behind_glass = 1.585F;
     constexpr float absorption_tail = 0.05F;
-    const float light = metal::min(years, held.age) * brightness * (1.0F - hidden) * metal::mix(daylight(held, sun, lean, heading), 1.0F, even) * uneven(held.stock, reach, unevenness, seed).value;
+    const float light = metal::min(years, held.age) * brightness * (1.0F - hidden) * metal::mix(daylight(held, sun, lean, heading), 1.0F, even) * uneven(held.stock, patch, unevenness, seed).value;
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
     const auto kept = [&](const float lasting) {
         const float dose = lasting > 0.0F ? light * daylight_year * noticed / material_fading_dose(lasting, filtered) : 0.0F;

@@ -14,13 +14,14 @@ import numpy
 from rasm.addons.addon import Addon
 from rasm.datablocks.ids.references import embedding_id, IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_items, EnumRow
+from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, property_at
 from rasm.records.faults import Outcome
 from rasm.records.iterables import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type EnumRow = tuple[str, str, str] | tuple[str, str, str, int] | EnumItem | EnumItem[int] | None
 type Update = Callable[[BpyStruct, bpy.types.Context], None]
 
 

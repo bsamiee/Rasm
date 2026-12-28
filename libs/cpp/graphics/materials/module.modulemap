@@ -20,6 +20,7 @@ module MaterialsLayout {
     exclude header "following.hpp"
     exclude header "interface_digest.h"
     exclude header "library.hpp"
+    exclude header "processor/layouts.hpp"
     exclude header "records.hpp"
     exclude header "sampler.hpp"
     exclude header "sampling/pages.hpp"

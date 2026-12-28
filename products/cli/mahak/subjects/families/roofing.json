@@ -4,7 +4,7 @@
         "reference": "Interlocking Concrete Roof Tile, Warm Gray_11991_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "plain_tiles", "size": [0.36, 0.415], "crown": "ribbed" },
+            { "stage": "material_units", "base": "plain_tiles", "size": [0.36, 0.415], "bond": "stack", "lap": [0, 0.045], "crown": "ribbed" },
             { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.175, 0.141, 0.112] } } }
         ]
     },
@@ -51,7 +51,7 @@
         "reference": "Slate Roofing 1_Textures",
         "width": 1.5,
         "formed": [
-            { "stage": "material_units", "base": "slates", "size": [0.215, 0.32] },
+            { "stage": "material_units", "base": "fish_scale_slates" },
             { "stage": "material_rock", "base": "slate", "slabs": { "dip": 1.5708 }, "splitting": { "walls": { "amplitude": 0 } } },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.35, 0.35, 0.35] } } },
             { "stage": "material_growth", "base": "lichen" }
@@ -100,9 +100,8 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "cladding", "size": [0.05, 0.227], "joint": [0.002, 0], "depth": 0.008, "bond": { "base": "stack", "divisions": { "courses": { "scatter": [0, 0.03, 0] }, "stretchers": { "scatter": [0.35, 0, 0] } } }, "lap": [0, 0.03] },
-            { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "base": "larch" },
-            { "stage": "material_tooling", "base": "bandsawn" },
+            { "stage": "material_sawing", "base": "quarter" },
+            { "stage": "material_log", "base": "larch", "riven": 1.0 },
             { "stage": "material_greying", "base": "silver" },
             { "stage": "material_pointing", "base": "cladding_dirt" }
         ]

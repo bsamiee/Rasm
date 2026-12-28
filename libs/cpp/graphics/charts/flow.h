@@ -47,11 +47,12 @@ typedef struct SUBJECT(form) chart_flow {
         MEANING("Way right on the page for a vector of 1 in x, and down for one of 1 in y. Only their sides and their proportion count, so wind stated northward takes a second one below 0");
     float reference PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Length of a strong vector. Weaker ones give way to it where two texels meet");
     float length PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Way a streak runs to each side") USUAL(4.0F, 64.0F);
-    float grain PARAMETER(parameter_unit_pixel, 0.5F, INFINITY, "Width of a streak") USUAL(1.0F, 4.0F);
+    float grain PARAMETER(parameter_unit_pixel, 0.5F, __FLT_MAX__, "Width of a streak") USUAL(1.0F, 4.0F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Difference between dark and light streaks") USUAL(0.5F, 3.0F);
     float phase PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Ripples that have passed along each streak");
     float ripple PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of the ripple that shows which way a streak runs") USUAL(0.0F, 0.6F);
-    float spacing PARAMETER(parameter_unit_pixel, 1.0F, INFINITY, "Way from one arrow to the next. It moves by powers of 2 of the field, so arrows stay on it while the page pans") USUAL(12.0F, 48.0F);
+    float spacing PARAMETER(parameter_unit_pixel, 1.0F, __FLT_MAX__, "Way from one arrow to the next. It moves by powers of 2 of the field, so arrows stay on it while the page pans")
+        USUAL(12.0F, 48.0F);
     uint32_t steps PARAMETER(parameter_unit_one, 1U, chart_flow_most_steps, "Steps to each side") USUAL(8U, 24U);
     uint32_t columns MEANING("Arrows in a row, by chart_flow_arrows_over. The plan works it out");
     chart_direction direction;
@@ -66,9 +67,9 @@ typedef struct SUBJECT(motion) chart_trails {
     float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Moment that is drawn. Trails depend on it alone, so a clip can be drawn in any order");
     uint32_t stations PARAMETER(parameter_unit_one, 2U, chart_trail_most_stations, "Points each trail is drawn through") USUAL(8U, 32U);
     float density PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the places that hold a trail, drawn anew for each life");
-    float thickness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the width of the stroke") USUAL(0.5F, 2.0F);
-    float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the opacity of a trail up to 1, and on its light past that") USUAL(0.0F, 4.0F);
-    float fading PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Exponent of the share of its life a trail has left, which its opacity falls by. 0 for none") USUAL(0.0F, 2.0F);
+    float thickness PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the width of the stroke") USUAL(0.5F, 2.0F);
+    float strength PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the opacity of a trail up to 1, and on its light past that") USUAL(0.0F, 4.0F);
+    float fading PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Exponent of the share of its life a trail has left, which its opacity falls by. 0 for none") USUAL(0.0F, 2.0F);
     field_response colors MEANING("Straight linear color at each share of the scale. Its knots are bound beside this record");
     value_scale scale MEANING("Scale of the lengths of vectors");
     shading_color_encoding encoding MEANING("Encoding of the target");

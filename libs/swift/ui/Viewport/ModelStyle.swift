@@ -1,5 +1,6 @@
+public import Effects
 internal import MemberwiseInit
-internal import Rendering
+public import Rendering
 public import ViewportLayout
 internal import simd
 
@@ -55,17 +56,22 @@ public enum SectionRemoval: Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension ModelStyle: Ranged {
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
+        let shades = occlusion.refusals + (shadow?.record).refusals + (reflection?.record).refusals + relief.refusals
+        return shades + textures.flatMap(\.refusals) + marks.flatMap(\.refusals) + (lines?.refusals ?? []) + layers.flatMap(\.refusals)
+    }
+}
+
 extension ModelSection {
     func cut(from origin: SIMD3<Double>) throws(RenderingError) -> viewport_cut {
         let limit = Int(viewport_section_most_planes)
         try RenderingError.require(planes.count <= limit, .capacity(planes.count, limit: limit))
         let held = planes.map { plane in plane.record(from: origin) } + repeatElement(viewport_plane(), count: limit - planes.count)
-        return viewport_cut(
-            planes: (held[0], held[1], held[2], held[3], held[4], held[5], held[6], held[7]), count: UInt32(planes.count), notched: removal == .beyondEveryPlane ? 1 : 0)
+        return viewport_cut(planes: (held[0], held[1], held[2], held[3], held[4], held[5], held[6], held[7]), count: UInt32(planes.count), notched: removal == .beyondEveryPlane ? 1 : 0)
     }
 
     func record(in camera: Camera, width: Int, height: Int) throws(RenderingError) -> viewport_section {
-        let cut = try cut(from: camera.origin)
-        return viewport_section(camera: try camera.view(width: width, height: height), planes: cut.planes, count: cut.count, tolerance: max(0, tolerance))
+        viewport_section(camera: try camera.view(width: width, height: height), cut: try cut(from: camera.origin), tolerance: max(0, tolerance))
     }
 }

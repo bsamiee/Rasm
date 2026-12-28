@@ -55,7 +55,8 @@ ROWS(imaging_studio_card);
 
 typedef struct MEANING("Light from every side") SUBJECT(light) imaging_studio_sky {
     float level PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Light on a level card over the illuminance of the rig, 0 for no sky") USUAL(0.0F, 1.0F);
-    float horizon PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Light at the horizon over that overhead, 0.45 under an overcast sky") USUAL(0.25F, 4.0F);
+    float horizon PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Light at the horizon over that overhead, 0.49 under an overcast sky. At a height g it is h + (1 - h) exp(0.54 (1 - 1 / sin g))")
+        USUAL(0.25F, 4.0F);
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 40000.0F, "Glowing body whose color its light has, 0 for white") USUAL(2000.0F, 20000.0F);
     imaging_gel gel MEANING("Color of its light");
 } imaging_studio_sky;
@@ -70,12 +71,33 @@ typedef struct MEANING("Lamps and cards around a subject of any size") SUBJECT(l
     imaging_studio_card_rows cards;
 } imaging_studio_rig;
 
+// --- [DAYS]
+
 typedef struct MEANING("Sun with the sky that comes with it, for a subject outdoors") SUBJECT(light) imaging_studio_day {
     float azimuth PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "The sun from the camera toward its right") USUAL(-3.1415927F, 3.1415927F);
     float elevation PARAMETER(parameter_unit_radian, 0.0017453F, 1.5707964F, "The sun above the horizon. A low one is dimmer and redder") USUAL(0.0349066F, 1.5707964F);
-    float haze PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Optical depth of the dust and mist straight up, 0.084 on a clear day. It takes light from the sun and gives most of it to the sky")
+    float haze PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Optical depth of the dust and mist straight up, 0.084 on a clear day. It takes light from the sun and gives most of it to the sky")
         USUAL(0.02F, 0.5F);
+    float altitude PARAMETER(parameter_unit_meter, -430.0F, 9000.0F, "Height above the sea. Thinner air takes less from the sun and gives less to the sky") USUAL(0.0F, 3000.0F);
 } imaging_studio_day;
+
+typedef struct MEANING("Light of a clear day at one height of the sun, through air of one depth") SUBJECT(light) imaging_studio_sunlight {
+    float elevation PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "The sun above the horizon");
+    float depth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Optical depth of all the air straight up at 0.555 um, its haze included");
+    packed_float3 sun PARAMETER(parameter_unit_lux, 0.0F, 200000.0F, "Light on a card that faces the sun, whose luminance is the lux, linear Rec.709") LANES("red", "green", "blue");
+    packed_float3 sky PARAMETER(parameter_unit_lux, 0.0F, 200000.0F, "Light of the sky alone on a level card") LANES("red", "green", "blue");
+} imaging_studio_sunlight;
+
+ROWS(imaging_studio_sunlight);
+
+typedef struct MEANING("Light of the sun and the sky by the height of the sun and the depth of the air, which every host reads a day from") SUBJECT(light) imaging_studio_daylight {
+    float clear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Optical depth of the air over the sea without any haze. The depth to read a day at is this, its haze and what its altitude takes away");
+    float thinning PARAMETER(parameter_unit_per_meter, 0.0F, 0.001F, "Optical depth each meter of altitude takes away");
+    imaging_studio_sunlight_rows rows
+        MEANING("By elevation and then by depth, every elevation at the same depths. Between two rows the logarithms of the light change evenly, and past the last they stay");
+} imaging_studio_daylight;
+
+// --- [MATCHES]
 
 typedef struct MEANING("Rig that follows a picture, which tells where its lights stood, their color and how bright they were beside each other") SUBJECT(light) imaging_rig_match {
     imaging_studio_rig rig MEANING("What no picture tells: the lamp that stands in each role, how wide it is and how far away. Its stops and the level of its sky are over those of the picture");
@@ -85,5 +107,6 @@ typedef struct MEANING("Rig that follows a picture, which tells where its lights
     packed_float3 tint TINT("Multiplies every color of the picture");
 } imaging_rig_match;
 
-static_assert(sizeof(imaging_studio_lamp) == 60U && sizeof(imaging_studio_card) == 32U && sizeof(imaging_studio_sky) == 24U && sizeof(imaging_studio_day) == 12U);
+static_assert(sizeof(imaging_studio_lamp) == 60U && sizeof(imaging_studio_card) == 32U && sizeof(imaging_studio_sky) == 24U && sizeof(imaging_studio_day) == 16U);
+static_assert(sizeof(imaging_studio_sunlight) == 32U && sizeof(imaging_studio_daylight) == 24U && alignof(imaging_studio_daylight) == 8U);
 static_assert(sizeof(imaging_studio_rig) == 64U && alignof(imaging_studio_rig) == 8U && sizeof(imaging_rig_match) == 88U);

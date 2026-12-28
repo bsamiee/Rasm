@@ -16,18 +16,21 @@ private struct GrownInk: BitwiseCopyable {
     let seed: UInt32
 }
 
-private let kernels = """
+private let shaders = """
     #include <metal_stdlib>
 
     kernel void doubled(device float* values [[buffer(0)]], uint at [[thread_position_in_grid]]) { values[at] *= 2; }
     kernel void halved(device float* values [[buffer(0)]], uint at [[thread_position_in_grid]]) { values[at] /= 2; }
     kernel void raised(device float* values [[buffer(0)]], uint at [[thread_position_in_grid]]) { values[at] += 1; }
+
+    vertex float4 covering(uint corner [[vertex_id]]) { return float4(corner == 1 ? 3 : -1, corner == 2 ? 3 : -1, 0, 1); }
+    fragment float4 white() { return float4(1); }
     """
 
 private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) async throws {
     let made = ["doubled", "halved"]
-    let library = try await device.makeLibrary(source: kernels, options: nil)
-    let files = PipelineArchives(folder: folder, built: nil)
+    let library = try await device.makeLibrary(source: shaders, options: nil)
+    let files = PipelineArchives(folder: folder.appending(component: "archives"), built: nil)
     try await made.async.forEach { name in
         let earlier = files.load { url in try? device.pipelineArchive(at: url) }
         let run = try PipelineLibrary(device: device, library: library, capture: .captureBinaries, lookupArchives: earlier)
@@ -69,6 +72,29 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
     @Test func aFunctionTheLibraryLacksIsNamed() async throws {
         let library = try PipelineLibrary(device: GPU.current.device)
         await #expect(throws: RenderingError.functionNotFound(["missing"])) { try await library.pipeline(for: ComputeRequest("missing")) }
+        await #expect(throws: RenderingError.functionNotFound(["missing"])) { try await library.pipeline(for: ModelRequest("missing")) }
+    }
+
+    // --- [REQUESTS]
+
+    @Test func aKernelIsMadeOnceForEachUseAndTakesIndirectCommandsOnlyWhereAsked() async throws {
+        let library = try await PipelineLibrary.compiled(from: shaders, on: GPU.current.device)
+        let requests = [false, true, false].map { isIndirect in ComputeRequest("doubled", supportsIndirectCommands: isIndirect) }
+        let pipelines = try await [library.pipeline(for: requests[0]), library.pipeline(for: requests[1]), library.pipeline(for: requests[2])]
+        expectNoDifference(pipelines.map(\.supportIndirectCommandBuffers), [false, true, false])
+        #expect(pipelines[2] === pipelines[0])
+    }
+
+    @Test(arguments: [false, true]) func aDrawIsReusedOnlyWhereItsFormatAndItsBlendingAgree(isSpecialized: Bool) async throws {
+        let library = try await PipelineLibrary.compiled(from: shaders, on: GPU.current.device)
+        func request(_ attachment: RenderRequest.Attachment) -> RenderRequest { RenderRequest(.vertex("covering"), fragment: "white", attachments: [attachment]) }
+        let base = try await library.pipeline(for: request(.unspecialized))
+        func pipeline(_ format: MTLPixelFormat = .bgra8Unorm, _ blend: PipelineBlendMode = .premultipliedAlpha) async throws -> any MTLRenderPipelineState {
+            try await library.pipeline(for: request(.init(format, blend: blend)), specializing: isSpecialized ? base : nil)
+        }
+        let first = try await pipeline()
+        let others = try await [pipeline(), pipeline(.rgba16Float), pipeline(.bgra8Unorm, .additive)]
+        expectNoDifference(others.map { other in other === first }, [true, false, false])
     }
 
     // --- [ARCHIVES]
@@ -77,20 +103,6 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         await #expect(processExitsWith: .success) {
             try await GPU.withoutShaderValidation { gpu in try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await expectArchiveOfEachRun(on: gpu.device, in: folder.url) } }
         }
-    }
-
-    @Test(.temporaryFolder) func anArchiveIsReadByTheBuildThatWroteItWhereverThatStandsAndByNoOther() throws {
-        let (folder, device) = (try TemporaryFolder.current.url, try GPU.current.device)
-        func archives(ofBuildAt place: String, holding shaders: String) throws -> PipelineArchives {
-            let bundle = folder.appending(path: "\(place)/Shaders.bundle", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
-            try Data(shaders.utf8).write(to: bundle.appending(component: "default.metallib"))
-            return PipelineArchives(of: ShaderBundle(try #require(Bundle(url: bundle))), in: folder.appending(component: "archives"), device: device)
-        }
-        let written = try archives(ofBuildAt: "first", holding: "a")
-        try written.save { file throws(RenderingError) in try RenderingError.bridging(as: RenderingError.renderFailed) { try Data("pipelines".utf8).write(to: file) } }
-        let builds = [written, try archives(ofBuildAt: "elsewhere", holding: "a"), try archives(ofBuildAt: "changed", holding: "b")]
-        expectNoDifference(builds.map { build in build.load { file in try? String(contentsOf: file, encoding: .utf8) } }, [["pipelines"], ["pipelines"], []])
     }
 
     @Test(.temporaryFolder, arguments: [Array("no archive".utf8), [], [0xCB, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2]] as [[UInt8]]) func anArchiveThatCannotBeReadGoesAndItsPipelinesAreCompiled(

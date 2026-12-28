@@ -81,25 +81,21 @@ internal import simd
         let sun = toward.map { offset, distance in SIMD3(cosine * offset.x - sine * offset.y, -(sine * offset.x) - cosine * offset.y, distance) } ?? .zero
         let turns = frame.context.time * (vortex?.turnsPerSecond ?? 0)
         let paint = imaging_density_transfer(
-            colors: .init(), glow: .init(), extinction: .init(matter.extinction ?? SIMD3(repeating: -1)), absorbed: matter.absorption.unit, toward: .init(SIMD3(light, 0)), shadow: matter.shadow,
-            lit: matter.lit.unit, risen: matter.risen.unit, level: matter.level, forward: max(matter.sun?.glow ?? 0, 0),
-            lean: min(max(matter.sun?.gathering ?? 0, -0.99), 0.99))
+            colors: .init(), glow: .init(), extinction: .init(matter.extinction ?? SIMD3(repeating: -1)), absorbed: matter.absorption, toward: .init(SIMD3(light, 0)), shadow: matter.shadow,
+            lit: matter.lit, risen: matter.risen, level: matter.level, forward: matter.sun?.glow ?? 0, lean: matter.sun?.gathering ?? 0)
         let density = imaging_noise_density(
             noise: noise.layout(cell: cell, time: frame.context.time, seed: seeded), bend: sway, lean: SIMD2(matter.lean, 0), bend_reach: Float(bend?.reach ?? 0),
-            vortex_radius: Float(max(vortex?.radius ?? 0, 0)), vortex_twist: Float((vortex?.twist.radians ?? 0) / (2 * .pi)), vortex_tunnel: Float(vortex?.tunnel ?? 0),
-            vortex_turns: Float(turns - turns.rounded(.down)), vortex_arms: UInt32(min(max(vortex?.arms ?? 1, 1), 64)),
-            envelope: .init(SIMD3(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0, 0)), contrast: Float(max(0, contrast)),
-            threshold_offset: Float(threshold.unit - 0.5), bank: max(0, matter.bank))
-        let record = imaging_density_picture(
-            paint: paint, cover: Float(opacity.unit), matter: density, frame: placed, sun: .init(sun))
+            vortex_radius: Float(vortex?.radius ?? 0), vortex_twist: Float((vortex?.twist.radians ?? 0) / (2 * .pi)), vortex_tunnel: Float(vortex?.tunnel ?? 0),
+            vortex_turns: Float(turns - turns.rounded(.down)), vortex_arms: UInt32(clamping: vortex?.arms ?? 1),
+            envelope: .init(SIMD3(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0, 0)), contrast: Float(contrast),
+            threshold_offset: Float(threshold - 0.5), bank: matter.bank)
+        let record = imaging_density_picture(paint: paint, cover: Float(opacity), matter: density, frame: placed, sun: .init(sun))
         let (ink, shine) = (ColorTable([palette]), ColorTable([glow.map { color in color.sRGB(in: frame.context) }]))
-        return EffectDraw(record, payload: ink.bytes + shine.bytes)
+        return EffectDraw(record, payload: RecordRows(bytes: ink.bytes + shine.bytes))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension BinaryFloatingPoint { internal var unit: Self { Swift.min(Swift.max(self, 0), 1) } }
 
 extension SurfaceEffect where Self == NoiseField {
     public static var plasma: Self {

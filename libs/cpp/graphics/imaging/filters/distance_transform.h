@@ -99,7 +99,10 @@ struct Site_column {
                         return uint2(start, start <= top.y);
                     };
                     const uint2 start = count > 0U ? crossed() : uint2(0U);
-                    const auto pushed = [&] { return (site(count) = ushort2(uint2(row, start.x)), uint2(row + 1U, count + 1U)); };
+                    const auto pushed = [&] {
+                        site(count) = ushort2(uint2(row, start.x));
+                        return uint2(row + 1U, count + 1U);
+                    };
                     return start.y != 0U ? uint2(row, count - 1U) : start.x < rows ? pushed() : uint2(row + 1U, count);
                 };
                 return across != absent ? inserted() : uint2(row + 1U, count);

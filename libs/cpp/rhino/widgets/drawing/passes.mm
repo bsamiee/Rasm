@@ -142,7 +142,7 @@ auto clipped(const ON_4dPoint& transformed) -> simd_float4 {
 }
 
 auto clipped(const View& view, const ON_2dPoint& at) -> simd_float2 {
-    const ON_4iRect& port = view.port;
+    const ON_4iRect& port = view.drawn;
     return {
         static_cast<float>(2.0 * (at.x - port.left) / (static_cast<double>(port.right) - port.left) - 1.0),
         static_cast<float>(2.0 * (at.y - port.bottom) / (static_cast<double>(port.top) - port.bottom) - 1.0)
@@ -389,7 +389,7 @@ auto next_redraw(const Scene& state, const List& list, const Evaluation& evaluat
 
 auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     return list.read(now, [&] {
-        const bool output = output_pass(pipeline);
+        const bool output = viewport::output_pass(pipeline);
         const bool transient = selection.parts || selection.preview || pipeline.InQuickDrawSurface() || pipeline.IsCloned() || (output && !pipeline.RequiresCompleteDraw());
         const auto scratch = transient ? std::optional{list.reading(now)} : std::nullopt;
         const bool hidden = magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_hidden);

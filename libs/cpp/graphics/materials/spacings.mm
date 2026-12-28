@@ -26,6 +26,7 @@
 
 #include "catalog.hpp"
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "following.hpp"
 #include "graphics/scheduling/outcome.hpp"
@@ -123,8 +124,7 @@ auto straight_distance(const Pattern_turned& lines, Side side) -> std::optional<
             return level(count * aside + times * up.aside, reach) ? std::optional{std::abs(reach)} : std::nullopt;
         };
         auto found = std::views::indices(rows) | std::views::transform(row) | std::views::join;
-        const auto first = found.begin();
-        return level(aside, ahead) ? std::optional{std::abs(ahead)} : first == found.end() ? std::nullopt : std::optional<double>{*first};
+        return level(aside, ahead) ? std::optional{std::abs(ahead)} : std::optional<double>{data::outcomes::borrowed(found.begin(), found.end())};
     };
     return pattern_is_crossed(lines) ? crossed() : std::optional{level(ahead, aside) ? 0.0 : (ahead * ahead + aside * aside) / std::abs(ahead)};
 }
@@ -149,10 +149,7 @@ auto closed_from(const Closing& pattern, Side side, double from, float stretch, 
         return length > 0.0 && (longer ? length >= from : length <= from)
                && pattern_fitted(pattern.lines, side == Side::across ? extent : 0.0F, side == Side::down ? extent : 0.0F, stretch).closes != 0U;
     };
-    const auto first = [&](auto lengths) -> std::optional<double> {
-        const auto found = std::ranges::find_if(lengths, closes);
-        return found == lengths.end() ? std::nullopt : std::optional<double>{*found};
-    };
+    const auto first = [&](auto lengths) -> std::optional<double> { return data::outcomes::find(lengths, closes); };
     const auto counted = [&](double distance) {
         const auto toward = longer ? 1.0 : -1.0;
         const auto edge = 1.0 - toward * std::min(double{stretch}, 0.5);

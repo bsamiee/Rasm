@@ -17,7 +17,7 @@ public import SwiftUI
         public var position: LayerPosition = .pointer(resting: UnitPoint(x: 0.3, y: 0.4))
         public var intensity: Float = 1
         public var tint: EffectColor = .white
-        public var radius: Float = 0.0533
+        public var radius: Float? = nil
         public var measured: Float = 0
         public var look: ImageFlare? = nil
     }
@@ -50,14 +50,14 @@ public import SwiftUI
                 row.seed &+= seed
                 return row
             }
+            let seen = look.elements.isEmpty && look.glass.count > 0 ? imaging_lamp.sun : .disc
             drawn.lamps = lamps.map { lamp in
                 let (place, color) = (lamp.position.point(in: size, following: frame.context.interaction), lamp.tint.sRGB(in: frame.context))
-                var source = imaging_lamp(
-                    at: CGPoint(x: pixels * place.x, y: pixels * place.y), light: max(lamp.intensity, 0) * color.w * SIMD3(color.x, color.y, color.z), radius: max(unit * lamp.radius, 0))
-                source.measured = min(max(lamp.measured, 0), 1)
+                let light = lamp.intensity * color.w * SIMD3(color.x * seen.light.x, color.y * seen.light.y, color.z * seen.light.z)
+                var source = imaging_lamp(at: CGPoint(x: pixels * place.x, y: pixels * place.y), light: light, radius: unit * (lamp.radius ?? seen.radius))
+                source.measured = lamp.measured
                 return source
             }
-            drawn.shafts.lamp = drawn.lamps[0]
             return drawn
         }
     }
@@ -70,19 +70,17 @@ public import SwiftUI
             return look.lamps.map { lamp in effect_flare_lamp(flare: flare, lamp: lamp, first: UInt32(first)) }
         }
         return EffectDraw(
-            effect_flare(lamps: UInt32(seen.count)), payload: Data(elements: seen) + Data(elements: flares.flatMap(\.elements)),
+            effect_flare(lamps: UInt32(seen.count)), payload: RecordRows(seen) + RecordRows(flares.flatMap(\.elements)),
             reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? frame.bounds.size : .zero, spread: .zero, dithers: true, refusal: flares.contains(where: \.readsTextures) ? .textureInputs : nil)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let flares = flares(in: frame, scale: 1 / frame.context.pixelLength)
+        let flares = flares(in: frame, scale: 1 / frame.context.pixelLength).map(\.held)
         return try flares.contains(where: \.readsTextures)
             ? EffectLibrary.filter(Self.self, source: textures.content(), destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, graph throws(RenderingError) in
                 let steps = try flares.dropLast().map { _ throws(RenderingError) in try graph.effectTexture(like: input, label: "Effects.Flare") }
-                return zip(flares, zip([input] + steps, steps + [output])).map { flare, ends in
-                    .plan(flare.plan(in: flare.lamps.contains { lamp in lamp.measured > 0 } ? input : nil, casting: input, over: ends.0, into: ends.1))
-                }
+                return zip(flares, zip([input] + steps, steps + [output])).map { flare, ends in .plan(flare.plan(in: input, over: ends.0, into: ends.1)) }
             } : draw(in: frame).encode(textures, in: frame, into: &graph)
     }
 }
@@ -94,7 +92,7 @@ extension SurfaceEffect where Self == LensFlare {
         var look = ImageFlare()
         look.flare.lens.pupil = Lens_pupil(blades: 7)
         var star = imaging_flare_element(.star, size: 1, light: SIMD3(repeating: 0.6))
-        (star.spikes, star.sharpness, star.falloff) = (UInt32(max(arms, 1)), 18, 2)
+        (star.spikes, star.sharpness, star.falloff) = (UInt32(clamping: arms), 18, 2)
         look.elements = [imaging_flare_element(.glow, size: 1 / 6)] + (arms > 0 ? [star] : [])
         return Self(lamps: [LensFlare.Lamp(position: .pointer(), intensity: 0.6, radius: 1 / 24)], look: look, scale: radius)
     }

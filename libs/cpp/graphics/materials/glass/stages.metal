@@ -9,9 +9,8 @@
 
 // --- [PANES]
 
-MATERIAL_STAGE(material_glass);
+MATERIAL_STAGE(material_glass, &material_glass::forming, &material_glass::roller, &material_glass::trails, &material_glass::mold);
 MATERIAL_SPACINGS(material_glass);
-MATERIAL_STAGE(material_cover_glass);
 MATERIAL_STAGE(material_wires);
 MATERIAL_SPACINGS(material_wires);
 MATERIAL_STAGE(material_fluorescence);
@@ -30,7 +29,7 @@ MATERIAL_STAGE(material_spacer);
 
 // --- [BREAKAGE]
 
-MATERIAL_LOSS(material_impact);
+MATERIAL_LOSS(material_impact, &material_impact::hairs);
 
 // --- [ICE]
 
@@ -40,4 +39,4 @@ MATERIAL_STAGE(material_ice_tubes);
 
 // --- [SOLAR_MODULES]
 
-MATERIAL_STAGE(material_photovoltaic);
+MATERIAL_STAGE(material_photovoltaic, &material_photovoltaic::wear);

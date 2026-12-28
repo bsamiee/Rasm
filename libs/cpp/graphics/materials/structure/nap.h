@@ -70,7 +70,10 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
     material_whorl_rows whorls MEANING("Places the fibers turn about, as at the crown, the shoulder and the flank of an animal");
     float length PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of the raised fibers") USUAL(0.0002F, 0.1F);
     float clump PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Width of a tuft of fibers that lean together") USUAL(0.0001F, 0.003F);
-    float hollow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light lost between upright fibers, seen from above") USUAL(0.2F, 1.0F);
+    float hollow PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of the light they meet that fibers keep from the foot of the nap, from whichever side it comes, 1 where dark or coarse and less where fine and pale ones pass it on") USUAL(0.2F, 1.0F);
     float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the surface under raised fibers");
     uint32_t seed SEED("Draw of the strokes and tufts");
 #ifdef __METAL_VERSION__
@@ -81,6 +84,8 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
     [[gnu::always_inline]] auto wetted(const float wet) const -> material_nap;
 
     auto lost(const float crossed) const -> float;
+
+    MEANING("The drawn line or the fold of the sheet the fibers part along, whichever lies nearer") [[gnu::always_inline]] auto parted(const struct Nap_ground ground) const -> Surface_fold;
 
     [[gnu::always_inline]] auto lying(const struct Nap_ground ground) const -> struct Nap_lie;
 
@@ -126,14 +131,8 @@ typedef struct SUBJECT(form) material_tufts {
     float curls PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Turns it winds through from foot to tip") USUAL(0.5F, 5.0F);
     float compression PARAMETER(parameter_unit_one, 0.0F, 0.99F, "Thickness a strand loses to its width under feet and press") USUAL(0.0F, 0.6F);
 #ifdef __METAL_VERSION__
-    static constexpr constant float triangular MEANING("Farthest a triangular draw strays, in standard deviations") = 2.4495F;
     static constexpr constant float widest MEANING("Farthest two of them stray together") = 3.4641F;
     static constexpr constant float farthest MEANING("Farthest a strand strays from its course, in standard deviations") = 1.9568F;
-
-    template <typename T>
-    static auto strayed(const float deviation, const T draw) -> T {
-        return (deviation * triangular) * triangular_quantile(draw);
-    }
 
     template <typename T>
     auto carried(const T slope, const T least, const float tall, const float upright) const -> T {
@@ -209,16 +208,15 @@ struct Nap_lie {
         return distance < whorl.reach ? swirled() : *this;
     }
 
-    auto parted(const Dual<2> away, const material_nap_parting parting) const -> Nap_lie {
-        const float2 aside = away.slope * metal::copysign(metal::tan(parting.lean), away.value);
-        const Dual<2> kept = -expm1(squared(away * (1.0F / parting.reach)) * -0.5F);
+    MEANING("Leaning away from a ridge or a line to both sides, and together over a valley") auto parted(const Surface_fold crease) const -> Nap_lie {
+        const Dual<2> away = crease.away.field();
+        const float2 aside = away.slope * (metal::tan(crease.tilt) * metal::copysign(1.0F, away.value));
+        const Dual<2> kept = -expm1(squared(away * (1.0F / crease.reach)) * -0.5F);
         return {metal::mix(aside, lean, kept.value), change * kept.value + Dual<2>::outer(lean - aside, kept.slope)};
     }
 
     [[gnu::always_inline]] auto combed(const metal_surface_properties surface, const Surface_location at) const -> metal_surface_properties {
-        const metal::float3x3 axes = surface_axes(at);
-        const float3 tip(leaning(), 0.0F);
-        return with<&metal_surface_properties::fuzz_lean>(surface, float2(metal::dot(axes[0], tip), metal::dot(axes[1], tip)));
+        return with<&metal_surface_properties::fuzz_lean>(surface, leaning() * raster_plane(at));
     }
 
     friend auto operator+(const Nap_lie a, const Nap_lie b) -> Nap_lie { return {a.lean + b.lean, a.change + b.change}; }
@@ -230,6 +228,15 @@ struct Nap_ground {
     metal::float2x2 sides MEANING("Sides of the tile the lie closes on, counted the same way, 0 for open ones") = at.tile();
     metal::float2x2 axes MEANING("Directions of those two ways in the plane of the surface") = metal::float2x2(1.0F);
     float turn MEANING("Radians the form of the body turns the lie by there") = 0.0F;
+    Surface_fold fold MEANING("Nearest fold of the sheet, its distance changing over a meter to the right and down"){};
+
+    MEANING("A place on a sheet, beside the one its state was formed at") [[gnu::always_inline]] static auto over(const Surface_state held, const Surface_location there) -> Nap_ground {
+        const float2 rate = held.fold.away.field().pulled_back(inverted(metal::float2x2(held.stock.dx.xy, held.stock.dy.xy))).slope;
+        const float away = held.fold.away.value + metal::dot(rate, there.point.xy - held.stock.point.xy);
+        return {.at = there, .fold = with<&Surface_fold::away>(held.fold, Dual<2>(away, rate))};
+    }
+
+    auto followed(const material_guide guide) const -> Dual<2> { return guide(at).pulled_back(inverted(metal::float2x2(at.dx.xy, at.dy.xy)) * axes); }
 
     auto mapped(const Nap_lie lie) const -> Nap_lie {
         const float2 laid = axes * lie.lean;
@@ -255,6 +262,7 @@ struct Tuft_growth {
     float looped MEANING("Chance that the tuft closes into a loop");
     float standing MEANING("Share of the strands that stand, the rest lying trodden");
     float cut MEANING("Meters along its strands at which shears or feet took their tips, each keeping its course") = INFINITY;
+    uint draw MEANING("Draw by which many of them stray from their mean") = 0U;
 };
 
 struct Tuft {
@@ -420,7 +428,7 @@ struct Tuft_search {
     auto reaches(const Tuft own, const float2 point) const -> bool {
         const float steep = metal::length(own.growth.lean);
         const float fan = material_tufts::widest * tufts.disorder;
-        const float tall = own.growth.length * (1.0F + material_tufts::triangular * tufts.height_spread);
+        const float tall = own.growth.length * (1.0F + triangular_reach * tufts.height_spread);
         const float upright = metal::rsqrt(1.0F + steep * steep);
         const float forward = tufts.carried(steep + fan, 0.0F, tall, upright);
         const float2 offset = point - own.center;
@@ -453,7 +461,7 @@ struct Tuft_search {
             };
             const float turned = tufts.nested > 1U ? nesting() : chance.y;
             const uint yarn = looped ? grid.key(float2(place.x, 0.0F), seed, 6U).x : key.x;
-            const float length = growth.length * metal::max(1.0F + material_tufts::strayed(tufts.unevenness, unit_draws(key).z), 0.0F);
+            const float length = growth.length * metal::max(1.0F + tufts.unevenness * triangular_draw(unit_draws(key).z), 0.0F);
             const Tuft_growth own = with<&Tuft_growth::length>(growth, length);
             return {metal::min(length, growth.cut) > 0.0F ? uint(metal::ceil(drawn)) : 0U, index, key, yarn, place, center, bearing(M_PI_2_F + tufts.turn * (2.0F * turned - 1.0F)), own, looped};
         };
@@ -470,9 +478,9 @@ struct Tuft_search {
         const float2 place = sown(item) + metal::sqrt(many - 1.0F) / many * (draw.xy - 0.5F);
         const float2 ground = tufts.spread * grid.pitch;
         const Tuft_growth growth = tuft.growth;
-        const float kept = metal::mix(tufts.trodden, 1.0F, float(more.x < growth.standing)) * metal::max(1.0F + material_tufts::strayed(tufts.height_spread, draw.z), 0.0F);
+        const float kept = metal::mix(tufts.trodden, 1.0F, float(more.x < growth.standing)) * metal::max(1.0F + tufts.height_spread * triangular_draw(draw.z), 0.0F);
         const float length = growth.length * kept;
-        const float2 leaning = growth.lean + material_tufts::strayed(tufts.disorder, float2(draw.w, more.y));
+        const float2 leaning = growth.lean + tufts.disorder * triangular_draw(float2(draw.w, more.y));
 
         struct Lay {
             float2 crest;
@@ -594,6 +602,7 @@ struct Tuft_search {
 struct Tuft_canopy {
     Dual<2> ground MEANING("Share of the place that lies within reach of a tuft");
     Dual<2> stand MEANING("Height of the canopy in meters");
+    float2 lean MEANING("Slope its tufts lean by, which strays from pixel to pixel until one holds many");
     float layers MEANING("Strands over a point there");
     float clumping MEANING("Variance of that number over its mean squared, below 0 for tufts laid evenly side by side");
     float gathering MEANING("What it gains toward the tips, where strands draw together into points and loops lie in one bundle");
@@ -672,6 +681,12 @@ inline auto material_nap::wetted(const float wet) const -> material_nap {
     return with<&material_nap::lean>(*this, metal::mix(lean, metal::max(lean, sodden), wet));
 }
 
+inline auto material_nap::parted(const Nap_ground ground) const -> Surface_fold {
+    const Surface_fold pressed = with<&Surface_fold::away>(ground.fold, ground.fold.away.field().pulled_back(ground.axes));
+    const Surface_fold nearest = parting.active() ? pressed.nearer({ground.followed(parting.line), parting.lean, parting.reach}) : pressed;
+    return with<&Surface_fold::tilt>(nearest, metal::clamp(nearest.tilt, -flattest, flattest));
+}
+
 inline auto material_nap::lying(const Nap_ground ground) const -> Nap_lie {
     constexpr float steepest = 3.0F;
     constexpr float fan = 0.9F;
@@ -679,8 +694,7 @@ inline auto material_nap::lying(const Nap_ground ground) const -> Nap_lie {
     const float width = at.footprint();
     const float steep = metal::tan(metal::min(lean, flattest));
     const auto swayed = [&]() -> Dual<2> { return sway * gradient_noise(branch(seed, 3U)).repeating(ground.sides, float2(flow))(ground.place, width); };
-    const auto drawn = [&](const material_guide guide) -> Dual<2> { return guide(at).pulled_back(inverted(metal::float2x2(at.dx.xy, at.dy.xy)) * ground.axes); };
-    const Dual<2> angle = (flow * sway > 0.0F ? swayed() : Dual<2>()) + (turn.stated() ? drawn(turn) : Dual<2>());
+    const Dual<2> angle = (flow * sway > 0.0F ? swayed() : Dual<2>()) + (turn.stated() ? ground.followed(turn) : Dual<2>());
     const Nap_lie whorled = fold(Steps<field_rows_limit>(whorls.count), Nap_lie{bearing(direction + ground.turn) * steep}.turned(angle), [&](const uint index, const Nap_lie held) {
         return held.about(whorls.first[index], ground.place, width);
     });
@@ -693,7 +707,8 @@ inline auto material_nap::lying(const Nap_ground ground) const -> Nap_lie {
     };
     const Nap_lie marked = strokes * stroke_length * stroke_width > 0.0F ? whorled + stroked(0U) + stroked(1U) : whorled;
     const Nap_lie brushed = swaths.active() ? marked + swaths.laid(ground.place, width) : marked;
-    const Nap_lie laid = parting.active() ? brushed.parted(drawn(parting.line), parting) : brushed;
+    const Surface_fold crease = parted(ground);
+    const Nap_lie laid = crease.stated() && crease.reach > 0.0F ? brushed.parted(crease) : brushed;
     const float magnitude = metal::length(laid.lean);
     const float most = metal::max(steepest, steep);
     const auto pressed = [&]() -> Nap_lie {
@@ -723,7 +738,7 @@ MEANING("The tufts over a place as one, told being the share of their own leans 
     const Nap_lie lie, const float told, const float grown, const float looped) const -> Tuft_growth {
     constexpr float uniform = 0.40824829F;
     const float astray = metal::length(float2(disorder * metal::sqrt(1.0F - told * told), uniform * turning * metal::length(lie.lean)));
-    return {lie.lean * safe_div(metal::sin(turning), turning, 1.0F), astray, grown, looped, cover};
+    return {lie.lean * safe_div(metal::sin(turning), turning, 1.0F), astray, grown, looped, cover, INFINITY, branch(seed, 5U)};
 }
 
 MEANING("The tufts whose fibers reach a place, by the lie there and the most one of them leans away from it. The lie is asked a step in meters away") template <typename Lying>
@@ -736,9 +751,9 @@ inline auto material_nap::farthest(const Nap_lie lie, const Nap_ground ground, c
         const material_whorl own = whorls.first[index];
         return held || metal::distance(ground.place, float2(own.center)) < own.reach + near;
     });
-    const bool parts = parting.active() && metal::abs(parting.line(ground.at).value) < 3.0F * parting.reach + grown;
-    const float astray =
-        metal::min((swirled ? 2.0F * steep : beside) + turning * steep, 2.0F * (steep + strokes + swaths.lean)) + (parts ? steep + metal::tan(metal::min(parting.lean, flattest)) : 0.0F);
+    const Surface_fold crease = parted(ground);
+    const float opened = metal::abs(crease.away.value) < 3.0F * crease.reach + grown ? steep + metal::tan(metal::abs(crease.tilt)) : 0.0F;
+    const float astray = metal::min((swirled ? 2.0F * steep : beside) + turning * steep, 2.0F * (steep + strokes + swaths.lean)) + opened;
     return {lie.lean, disorder + astray / 3.0F, grown, looped, cover};
 }
 
@@ -776,9 +791,9 @@ inline auto material_tufts::around(const float2 point, const Lattice_repeat grid
     const float many = float(strands);
     const float strand_width = width(yarn.thickness);
     const float seen = strand_width / metal::max(pixel, strand_width);
-    const float loosened = triangular * disorder + 3.0F * longest.disorder;
+    const float loosened = triangular_reach * disorder + 3.0F * longest.disorder;
     const float upright = metal::rsqrt(1.0F + metal::length_squared(longest.lean));
-    const float tallest = longest.length * (1.0F + triangular * unevenness) * (1.0F + triangular * height_spread);
+    const float tallest = longest.length * (1.0F + triangular_reach * unevenness) * (1.0F + triangular_reach * height_spread);
     const float2 least = metal::max(metal::abs(longest.lean) - loosened, 0.0F).yx;
     const float jitter = metal::sqrt(many - 1.0F) / many;
     const float2 course = float(longest.looped > 0.0F) * 0.5F * reach * grid.pitch.y * float2(metal::sin(metal::min(turn, M_PI_2_F)), 1.0F);
@@ -808,18 +823,22 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     -> Tuft_canopy {
     constexpr float uniform = 0.28867513F;
     const float2 pitch = grid.pitch;
+    const float told = frequency_clamp(noise_footprint(footprint) / metal::min(pitch.x, pitch.y));
+    const metal::float2x2 sides(float2(grid.count.x * pitch.x, 0.0F), float2(0.0F, grid.count.y * pitch.y));
+    const Shot_noise number = shot_noise(point, footprint, sides, pitch, 1.0F, safe_div(1.0F + told, 1.0F - told), growth.draw);
+    const float2 lean = growth.lean + growth.disorder * number.aside;
     const float many = float(strands);
     const float strand_width = width(yarn.thickness);
     const float2 opened = safe_div(uniform * (spread - (1.0F - gathering) * metal::min(spread, 1.0F)) * pitch, float2(growth.length)) * (1.0F - growth.looped);
     const float cut = 1.0F - growth.looped;
-    const float2 loose = disorder * disorder + opened * opened + growth.disorder * growth.disorder;
-    const float straight = metal::length_squared(growth.lean);
+    const float2 loose = disorder * disorder + opened * opened + growth.disorder * growth.disorder * metal::saturate(1.0F - number.variance);
+    const float straight = metal::length_squared(lean);
     const float slant = metal::sqrt(straight + loose.x + loose.y);
     const float secant = 1.0F + slant * slant;
-    const float straying = (4.0F * metal::dot(growth.lean * growth.lean, loose) + 1.5F * metal::dot(loose, loose)) / (secant * secant);
+    const float straying = (4.0F * metal::dot(lean * lean, loose) + 1.5F * metal::dot(loose, loose)) / (secant * secant);
     const float free = 1.0F - level * cut;
     const float kept = metal::mix(trodden, 1.0F, growth.standing);
-    const Dual<2> stand = standing * kept * metal::mix(1.0F, metal::sqrt((1.0F + straight) / secant) * metal::powr(1.0F + straying, 0.375F), free);
+    const Dual<2> stand = standing * kept * metal::mix(1.0F, metal::sqrt((1.0F + straight) / secant) * metal::powr(1.0F + straying, 0.375F), free) * (1.0F + unevenness * (number.share - 1.0F));
     const float shortened = metal::mix(1.0F, safe_div(stand.value, growth.length), cut);
     const float carried = stand.value * slant;
     const float halfway = metal::length(float2(0.5F * reach * pitch.y, carried));
@@ -828,14 +847,12 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     const float turned = turn > 0.0F ? metal::sin(2.0F * turn) / (2.0F * turn) : 1.0F;
     const float2 course = growth.looped * reach * pitch.y * metal::sqrt(0.5F * metal::max(float2(1.0F - turned, 1.0F + turned), 0.0F));
     const float2 rooted = (1.0F - gathering) * metal::min(spread, 1.0F) * pitch * (1.0F - shortened);
-    const float2 extent = spread * pitch * shortened + rooted + (metal::abs(growth.lean) + 0.9F * disorder) * stand.value + strand_width + course + 2.0F * cut * swing(pitch);
+    const float2 extent = spread * pitch * shortened + rooted + (metal::abs(lean) + 0.9F * disorder) * stand.value + strand_width + course + 2.0F * cut * swing(pitch);
     const float2 share = extent / pitch;
     const float2 even = metal::min(share, 1.0F);
     const float random = 1.0F - metal::exp(-share.x * share.y);
     const float mixing = metal::saturate(scatter + growth.disorder * stand.value / metal::min(pitch.x, pitch.y));
-    const auto band = [&](const int axis) {
-        return periodic_coverage(Dual<2>::variable(point[axis] - 0.5F * (pitch[axis] + growth.lean[axis] * stand.value), axis), pitch[axis], extent[axis], footprint);
-    };
+    const auto band = [&](const int axis) { return periodic_coverage(Dual<2>::variable(point[axis] - 0.5F * (pitch[axis] + lean[axis] * stand.value), axis), pitch[axis], extent[axis], footprint); };
     const Dual<2> across = mix(Dual<2>(even.x), band(0), 1.0F - 2.0F * metal::min(stagger, 1.0F - stagger));
     const float laid = covering(share);
     const Dual<2> ground = mix(min(across * band(1) * (laid / (even.x * even.y)), 1.0F), random, mixing);
@@ -844,7 +861,7 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     const float depth = safe_div(growth.looped * float(strands > 1U) * yarn.thickness * yarn.thickness, spread.x * pitch.x * stand.value);
     const float rounding = metal::mix(droop, 1.0F, growth.looped);
     const float clear = metal::exp(-layers);
-    const float overlapping = 1.0F + cut * metal::length(growth.lean) * stand.value / metal::min(pitch.x, pitch.y);
+    const float overlapping = 1.0F + cut * metal::length(lean) * stand.value / metal::min(pitch.x, pitch.y);
     const float evenly = 4.1F * (1.0F - mixing) / metal::max(many * share.x * share.y, 1.0F);
     const float pressed = safe_div(1.0F - trodden, kept) * metal::sqrt(growth.standing * (1.0F - growth.standing));
     const float leaning = free * free * (metal::powr(1.0F + straying, 0.25F) - 1.0F);
@@ -863,6 +880,7 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     return {
         .ground = ground,
         .stand = stand + 0.5F * cut * swing(pitch),
+        .lean = lean,
         .layers = layers,
         .clumping = metal::max(0.45F * (1.0F - 1.0F / many) / overlapping - evenly, -0.9F / metal::max(layers, 1.0F)),
         .gathering = 2.0F * bunched * cut / overlapping + growth.looped * float(strands > 1U),
@@ -888,9 +906,10 @@ MEANING("Share of the open sky a fiber loses to those it lies under, by how many
 inline auto material_nap::operator()(const Surface_state held) const -> Surface_state {
     const auto raised = [&] {
         const Surface_location at = held.stock;
-        const Nap_tuft tuft = closing(held.period).tufted({at});
+        const Nap_tuft tuft = closing(held.period.on(at)).tufted(Nap_ground::over(held, at));
         const Dual<2> stand = tuft.lie.upright();
-        const float shaded = 1.0F - cover * hollow * stand.value * stand.value;
+        const float bare = metal::max(1.0F - cover, FLT_EPSILON);
+        const float shaded = 1.0F - bare * lost(-metal::log(bare) / metal::max(metal::tan(lean), FLT_EPSILON));
         const auto matted = [&](const float smooth) { return metal::mix(smooth, 1.0F, cover); };
         const auto beneath = held.surface;
         const auto surface = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz, &metal_surface_properties::fuzz_roughness>(

@@ -5,19 +5,18 @@ from functools import partial
 from typing import ClassVar, get_origin
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
 import msgspec
 
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.ownership import property_identifier
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.faults import combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-type PropertyOwner = bpy.types.ID | bpy.types.Node | bpy.types.ViewLayer | bpy.types.AddonPreferences
 
 
 class RecordProperty[T](msgspec.Struct, frozen=True, kw_only=True):
@@ -35,21 +34,18 @@ class RecordProperty[T](msgspec.Struct, frozen=True, kw_only=True):
         """Names the custom property a key takes within a namespace."""
         return RecordProperty(name=property_identifier(namespace, key), decoder=decoder, enc_hook=enc_hook)
 
-    def read(self, host: PropertyOwner | bpy.types.PropertyGroup) -> Outcome[Option[T]]:
+    def read(self, host: BpyStruct) -> Outcome[Option[T]]:
         """Decodes the stored value, returning Nothing until a record is written."""
 
         def unpacked(held: IDPropertyGroup) -> Outcome[T]:
             return combined(typed(IDPropertyGroup, self.name, held.get(self.references_key)), typed(bytes, self.name, held.get(self.data_key))).bind(partial(self._decoded, host))
 
-        match self._on(host, lambda owner, name: owner.get(name)):
-            case Ok(None):
-                return Ok(NOTHING)
-            case Ok(value):
-                return typed(IDPropertyGroup, self.name, value).bind(unpacked).map(Some)
-            case Error() as refused:
-                return refused
+        def found(held: object) -> Outcome[Option[T]]:
+            return Ok(NOTHING) if held is None else typed(IDPropertyGroup, self.name, held).bind(unpacked).map(Some)
 
-    def _decoded(self, host: PropertyOwner | bpy.types.PropertyGroup, references: IDPropertyGroup, data: bytes, /) -> Outcome[T]:
+        return bpy_call(host, lambda: host.get(self.name)).bind(found)
+
+    def _decoded(self, host: BpyStruct, references: IDPropertyGroup, data: bytes, /) -> Outcome[T]:
         decoder = self.decoder
         extension = decoder.ext_hook if decoder.ext_hook is not None else msgspec.msgpack.Ext
         hook = decoder.dec_hook
@@ -67,8 +63,8 @@ class RecordProperty[T](msgspec.Struct, frozen=True, kw_only=True):
         )
         return catch(unpack.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.OUTSIDE, host, member=self.name))
 
-    def write(self, host: PropertyOwner | bpy.types.PropertyGroup, record: T) -> Outcome[None]:
-        """Encodes a record and replaces the ID property in one native write."""
+    def write(self, host: BpyStruct, record: T) -> Outcome[None]:
+        """Encodes a record and replaces the custom property in one native write."""
         references: dict[bpy.types.ID, str] = {}
         hook = self.enc_hook
 
@@ -81,21 +77,15 @@ class RecordProperty[T](msgspec.Struct, frozen=True, kw_only=True):
 
         def stored(data: bytes) -> Outcome[None]:
             group = {self.data_key: data, self.references_key: {index: block for block, index in references.items()}}
-            return self._on(host, lambda owner, name: owner.__setitem__(name, group))
+            return bpy_call(host, lambda: host.__setitem__(self.name, group))
 
         return catch(msgspec.msgpack.encode, exception=TypeError)(record, enc_hook=encoded).map_error(partial(Fault.of, BlenderReason.REFUSED, host, member=self.name)).bind(stored)
 
-    def remove(self, host: PropertyOwner | bpy.types.PropertyGroup) -> Outcome[bool]:
+    def remove(self, host: BpyStruct) -> Outcome[bool]:
         """Removes the record, returning whether it existed."""
-        return self._on(host, lambda owner, name: owner.pop(name, None) is not None)
-
-    def _on[V](self, host: PropertyOwner | bpy.types.PropertyGroup, operation: Callable[[PropertyOwner | bpy.types.PropertyGroup, str], V], /) -> Outcome[V]:
-        try:
-            return Ok(operation(host, self.name))
-        except (TypeError, ReferenceError) as error:
-            return Error(Fault.of(BlenderReason.REFUSED, host, error, member=self.name))
+        return bpy_call(host, lambda: host.pop(self.name, None) is not None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PropertyOwner", "RecordProperty"]
+__all__ = ["RecordProperty"]

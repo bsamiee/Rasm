@@ -21,16 +21,13 @@ internal import SwiftUI
     public var motion: PictureMotion? = nil
     public var clock: SimulationClock? = nil
 
-    private var colors: (ink: EffectColor, paper: EffectColor) {
-        (ink ?? .light(drawing.ink, opacity: drawing.inking), paper ?? .light(drawing.paper, opacity: drawing.covering))
-    }
+    private var colors: (ink: EffectColor, paper: EffectColor) { (ink ?? .light(drawing.ink, opacity: drawing.inking), paper ?? .light(drawing.paper, opacity: drawing.covering)) }
 
-    private var pace: SimulationClock? { clock ?? motion.map { _ in SimulationClock(stepsPerSecond: 24) } }
+    internal var pace: SimulationClock? { clock ?? motion.map { _ in SimulationClock(stepsPerSecond: 24) } }
     public var drivers: EffectDriver { pace == nil ? [] : .clock }
     public var authoredColors: [EffectColor] { [colors.ink, colors.paper] }
 
-    private func placed(over source: any MTLTexture, in frame: EffectFrame) -> imaging_stipple {
-        let space = frame.context.working(for: source)
+    private func placed(in frame: EffectFrame, over space: PixelColorSpace = .extendedLinearSRGB) -> imaging_stipple {
         let (ink, paper) = (frame.context.straight(colors.ink, in: space), frame.context.straight(colors.paper, in: space))
         var placed = drawing
         (placed.ink, placed.inking) = (.init(x: ink.x, y: ink.y, z: ink.z), ink.w)
@@ -41,8 +38,10 @@ internal import SwiftUI
         return placed
     }
 
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { placed(in: frame).refusals }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let placed = try placed(over: textures.content(), in: frame)
+        let placed = try placed(in: frame, over: frame.context.working(for: textures.content())).held
         let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
         let shown: any MTLTexture
         switch pace {
@@ -52,7 +51,7 @@ internal import SwiftUI
         case let clock?:
             shown = try textures.streamed(
                 Self.self, for: (light.pixelFormat, placed.dots, placed.jitter, placed.seed), like: light, by: clock, reading: [motion?.drawn].compactMap(\.self), in: frame, into: &graph
-            ) { step, picture, stream, read in
+            ) { step, picture, stream, read, _ in
                 let moved = motion.map { motion in motion.read(read.first, over: light) }.map { moved in (picture: moved.picture, field: moved.field ?? motion_field()) }
                 return placed.plan(of: light, along: form, stamp: stamp, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: step.index)
             }.picture

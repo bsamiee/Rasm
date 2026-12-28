@@ -19,11 +19,6 @@ typedef struct rhino_text {
     size_t count;
 } rhino_text;
 
-typedef struct rhino_text_pair {
-    rhino_text key;
-    rhino_text value;
-} rhino_text_pair;
-
 typedef struct rhino_archive {
     const uint8_t* _Nullable data;
     size_t count;

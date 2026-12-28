@@ -6,7 +6,7 @@ from types import MappingProxyType
 from typing import Annotated, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, Ok, Option, option
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -34,7 +34,7 @@ from rasm.rasters.files.exif import Camera
 from rasm.rasters.files.formats import Compression, Format, Quality, Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import combined, converted_value, Fault, Outcome, Reason
+from rasm.records.faults import combined, converted_value, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.render.capture.frames import CompletedRender, RenderSource
 from rasm.render.capture.results import RENDERS
@@ -57,9 +57,9 @@ class CameraView(bpy.types.PropertyGroup):
     camera_view: Annotated[str, bpy.props.StringProperty(name="View", description="Camera view name in saved render")]
 
     @property
-    def selected_view(self) -> Option[str]:
+    def selected_view(self) -> str | None:
         """Explicit camera-view request, absent while automatic selection stands."""
-        return Some(self.camera_view) if self.use_camera_view else NOTHING
+        return self.camera_view if self.use_camera_view else None
 
 
 class Encoding(bpy.types.PropertyGroup):
@@ -145,7 +145,7 @@ class Layering(msgspec.Struct, frozen=True, kw_only=True):
                 .map(lambda _: Finished.wrote((target,)))
             )
 
-        return Operator.of(Sheet, condition=IDLE, invoke=SaveFile[Sheet](extensions=lambda _: (".tif",)), options=frozenset(), key=f"export_{self.key}")(exported)
+        return Operator.of(Sheet, condition=IDLE, invoke=SaveFile[Sheet](extensions=(".tif",)), options=frozenset(), key=f"export_{self.key}")(exported)
 
 
 class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -159,13 +159,14 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def linear(self) -> Operator[CameraView]:
         """Command writing the scene-linear render as DNG."""
-        return Operator.of(CameraView, condition=IDLE, invoke=SaveFile[CameraView](extensions=lambda _: (".dng",)), options=frozenset(), label="Export DNG")(self.export_dng)
+        return Operator.of(CameraView, condition=IDLE, invoke=SaveFile[CameraView](extensions=(".dng",)), options=frozenset(), label="Export DNG")(self.export_dng)
 
     @cached_property
     def still(self) -> Operator[Still]:
         """Command writing the render or Viewer image with chosen encoding."""
 
-        def seeded(properties: Still, _event: bpy.types.Event, _addon: Addon) -> Mapping[str, Value]:
+        def seeded(call: Call[Still], _event: bpy.types.Event) -> Mapping[str, Value]:
+            properties = call.properties
             writer, depth = properties.writer, Depth[properties.depth]
             return {
                 "display": PyOpenColorIO.GetCurrentConfig().getDefaultDisplay(),
@@ -195,10 +196,10 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 interchange = PyOpenColorIO.ROLE_INTERCHANGE_SCENE
                 program = source.source_encoding.filter_with(option.is_some, lambda _: Fault.of(BlenderReason.REQUIRED, "color encoding for Linear Raw DNG"))
                 pixels = source.source(view=call.properties.selected_view).bind(lambda file: program.bind(lambda encoding: converted_image(source.config, interchange, file, source=encoding)))
-                view = option.of_optional(raw.view).to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="captured source exposure"))
+                view = present(source.file.path, "captured source exposure", raw.view)
                 return combined(pixels, view, raw.optics, basis(source.config, interchange)).bind(written)
 
-            return source.raw.to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="raw render source")).bind(formed)
+            return present(source.file.path, "raw render source", source.raw).bind(formed)
 
         return self.selected(call.addon, call.context).bind(exported)
 
@@ -223,14 +224,14 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     .bind(lambda held: encoded(*held, config, display_of(scene), formation=formation, longest_side=properties.longest_side))
                 )
 
-            return option.of_optional(scene.viewer_image).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="viewer_image")).bind(opened)
+            return present(scene, "viewer_image", scene.viewer_image).bind(opened)
 
         scene = context_member(call.context, bpy.types.Scene)
         match properties.source, properties.selected_view:
             case "RENDER_RESULT", _:
                 picture = combined(self.selected(call.addon, call.context), scene).bind(rendered)
-            case _, Some(view):
-                return Error(Fault.of(Reason.OUTSIDE, properties.source, Some(view), member="owned render for camera view selection"))
+            case _, str(view):
+                return Error(Fault.of(Reason.OUTSIDE, properties.source, view, member="owned render for camera view selection"))
             case _:
                 picture = scene.bind(viewed)
         return combined(picture, properties.storage).bind(lambda file, storage: file.written(target, storage, call.addon.manifest.stamp, config)).map(lambda _: Finished.wrote((target,)))
@@ -245,7 +246,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def still(source: CompletedRender, display: str, *, formation: DisplayView | None = None, camera_view: Option[str] = NOTHING, longest_side: int = 0) -> Outcome[ImageFile]:
+def still(source: CompletedRender, display: str, *, formation: DisplayView | None = None, camera_view: str | None = None, longest_side: int = 0) -> Outcome[ImageFile]:
     """Returns a finished render encoded for a display.
 
     Args:
@@ -255,7 +256,7 @@ def still(source: CompletedRender, display: str, *, formation: DisplayView | Non
         camera_view: Eye of a multi-view render.
         longest_side: Largest width or height, the rendered size at 0.
     """
-    view = None if formation is None else source.view.default_value(formation)
+    view = None if formation is None else source.view or formation
     return combined(source.read(view=camera_view), source.encoding).bind(lambda file, program: encoded(file, program, source.config, display, formation=view, longest_side=longest_side))
 
 

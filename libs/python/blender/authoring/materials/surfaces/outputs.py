@@ -15,10 +15,10 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write
 from rasm.materials.surfaces.inputs import ports
 from rasm.nodes.expressions.values import Expr, Input
-from rasm.nodes.groups.graphs import Graph, OUTPUTS
-from rasm.nodes.trees.editing import emptied, tree_of
+from rasm.nodes.groups.graphs import OUTPUTS
+from rasm.nodes.trees.editing import emptied
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import combined, Outcome
+from rasm.records.faults import Outcome
 from rasm.records.transactions import commit, unwrap
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -71,8 +71,7 @@ def install_surface(
     mode = method or ("BOTH" if object_maps else "DISPLACEMENT" if heights else DISPLACEMENT_METHOD.prop.default)
     with ExitStack() as rollback:
         return commit(
-            combined(Graph.of(bpy.types.ShaderNodeTree, *outputs, *aovs), tree_of(material))
-            .bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=rollback))
+            reconcile_tree((*outputs, *aovs), material, namespace, scope=rollback)
             .bind(lambda _: DISPLACEMENT_METHOD.write(material, mode))
             .map(lambda prior: prior.map(lambda value: rollback.callback(DISPLACEMENT_METHOD.write, material, value)))
             .map(lambda _: material),

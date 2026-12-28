@@ -1,3 +1,4 @@
+internal import Encoding
 internal import MemberwiseInit
 public import ShadingLayout
 
@@ -37,7 +38,7 @@ public struct Following: Equatable, Sendable {
 
     public func scaled(from start: Double, to end: Double) -> Self {
         let place = { (share: SIMD4<Float>) in Float(start) + (Float(end) - Float(start)) * share }
-        let knots = response.knots.isEmpty ? [.init(0, .zero), .init(1, .one)] : response.knots
+        let knots: [FieldResponse.Knot] = response.knots.isEmpty ? [.init(0, 0), .init(1, 1)] : response.knots
         var copy = self
         copy.response = FieldResponse(knots: knots.map { knot in .init(knot.at, place(knot.value)) }, blend: response.knots.isEmpty ? .linear : response.blend, measure: response.measure)
         return copy
@@ -82,6 +83,17 @@ public struct FieldControl: Equatable, Sendable {
         self.following = following.held(to: RecordLayout(of: Rows.Row.self).limits(at: offset))
     }
 
+    internal init(_ lanes: [RecordLayout.Field], following: Following, limits: ClosedRange<Double>) {
+        (offset, self.lanes, scalar, row) = (lanes[0].offset, lanes.count, lanes[0].number?.scalar ?? parameter_scalar_float32, nil)
+        self.following = following.held(to: limits)
+    }
+
+    internal func placed(in row: Row) -> Self {
+        var copy = self
+        copy.row = row
+        return copy
+    }
+
     internal func moved(by start: Int) -> Self {
         var copy = self
         (copy.offset, copy.row) = (row == nil ? offset + start : offset, row.map { row in Row(list: row.list + start, index: row.index) })
@@ -90,6 +102,55 @@ public struct FieldControl: Equatable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [DESIGNS]
+
+extension FieldResponse {
+    fileprivate func stated(lanes count: Int) -> [String: JSONValue] {
+        let points = knots.map { knot in
+            let lanes = (0..<min(count, 4)).map { lane in JSONValue.stated(knot.value[lane]) }
+            return JSONValue.array([.stated(knot.at), Set(lanes).count == 1 ? lanes[0] : .array(lanes)])
+        }
+        return ["knots": points.isEmpty ? nil : .array(points), "blend": blend == .smooth ? nil : blend.stated, "measure": measure == .value ? nil : measure.stated].compactMapValues(\.self)
+    }
+
+    fileprivate init(_ stated: [String: JSONValue], by parts: DesignParts) throws(RenderingError) {
+        let knots = try (stated["knots"]?.list ?? []).map { point throws(RenderingError) in try Knot(stated: point) }
+        self.init(knots: knots, blend: try parts.choice("blend", of: stated) ?? .smooth, measure: try parts.choice("measure", of: stated) ?? .value)
+    }
+}
+
+extension FieldResponse.Knot {
+    fileprivate init(stated point: JSONValue) throws(RenderingError) {
+        let pair = point.list ?? []
+        let lanes = pair.last?.list?.compactMap(\.stated) ?? pair.last?.stated.map { number in Array(repeating: number, count: 4) } ?? []
+        switch (pair.count, pair.first?.stated, lanes.count) {
+        case (2, let at?, 1...4): self.init(Float(at), SIMD4<Float>((lanes + [0, 0, 0]).prefix(4).map { lane in Float(lane) }))
+        case (_, _, _): throw .refused(.init(.malformed, at: "knots", stating: "\(point.text) is no knot, which states a value of the field, then the value of the control there"))
+        }
+    }
+}
+
+extension Following: Codable {
+    internal func stated(by parts: DesignParts, lanes: Int = 4) throws(RenderingError) -> [String: JSONValue] {
+        let answer = ["field": try parts.stated(field), "lane": lane == .x ? nil : lane.stated, "reach": reach == .texel ? nil : reach.stated].compactMapValues(\.self)
+        return answer.merging(response.stated(lanes: lanes)) { answer, _ in answer }
+    }
+
+    internal init(_ stated: [String: JSONValue], by parts: DesignParts) throws(RenderingError) {
+        let field = try parts.field(stated["field"] ?? .object(stated))
+        self.init(field, lane: try parts.choice("lane", of: stated) ?? .x, reach: try parts.choice("reach", of: stated) ?? .texel, response: try FieldResponse(stated, by: parts))
+    }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let (stated, parts) = (try JSONValue(from: decoder), DesignParts.of(decoder.userInfo))
+        try self.init(stated.entries ?? ["field": stated], by: parts)
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) { try JSONValue.object(stated(by: DesignParts.of(encoder.userInfo))).encode(to: encoder) }
+}
+
+// --- [NUMBERS]
 
 extension FieldNumber { public static var lanes: Int { 1 } }
 

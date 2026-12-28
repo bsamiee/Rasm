@@ -61,14 +61,11 @@ type Method = Literal["BUMP", "DISPLACEMENT", "BOTH"]
 
 
 class MaterialPlan(Struct, frozen=True):
-    """What a document shows on each output of a Blender material, with what Blender cannot hold of it."""
+    """What a document shows on each output of a Blender material by its name, how that moves the mesh, and what Blender cannot hold of it."""
 
-    surface: Input = None
-    displacement: Input = None
-    volume: Input = None
-    thickness: Input = None
-    method: Method | None = None
-    losses: tuple[Fault, ...] = ()
+    terms: Mapping[str, Input]
+    method: Method | None
+    losses: tuple[Fault, ...]
 
 
 class ImportedMaterial(Struct, frozen=True):
@@ -78,7 +75,7 @@ class ImportedMaterial(Struct, frozen=True):
     losses: tuple[Fault, ...] = ()
 
 
-class _Pictures(Struct, frozen=True):
+class _Pictures(Struct):
     """Images a document names in a folder beside it, each with the function that writes its files."""
 
     folder: str
@@ -94,7 +91,7 @@ class _Pictures(Struct, frozen=True):
         """Takes pixels as an EXR file and answers its path, or reports why there are none."""
         match image:
             case Ok(held):
-                return self.add(stem, ".exr", {"": lambda path: held.written(path, Storage(compression=Deflate()), {}, PyOpenColorIO.GetCurrentConfig())})
+                return self.add(bpy.path.clean_name(stem), ".exr", {"": lambda path: held.written(path, Storage(compression=Deflate()), {}, PyOpenColorIO.GetCurrentConfig())})
             case Error(faults):
                 lost(faults)
                 return None
@@ -142,13 +139,16 @@ def write_materialx(
     pictures = _Pictures(f"{path.stem}.textures")
     if (scene := context.scene) is None:
         return Error(Fault.of(Reason.ABSENT, context, member="scene"))
-    meters = length_scale(scene.unit_settings)
+    meters = length_scale(scene)
 
     def stated(tree: bpy.types.ShaderNodeTree, /) -> Outcome[Document]:
         worn = _worn(context, receiver)
         frame = Frame(meters_per_unit=meters, white_luminance=white_luminance, receiver=worn, image=partial(_image, pictures, losses.extend))
         if receiver is not None and (drawn := next((name for name, held in worn.charts.items() if not held), None)) is not None:
-            frame = msgspec.structs.replace(frame, baked=partial(_baked, context, material, receiver, pictures, losses.extend, texels, drawn))
+            bake = partial(_baked, context, material, receiver, texels, drawn)
+            frame = msgspec.structs.replace(
+                frame, baked=lambda socket, kind: pictures.hold(f"{socket.node.label or socket.node.name}_{socket.name}" if socket.node is not None else socket.name, losses.extend, bake(socket, kind))
+            )
         try:
             return Ok(material_document(material.name, live_tree(tree, target), frame, losses.extend, method=material.displacement_method))
         except MaterialXError as cause:
@@ -191,8 +191,12 @@ def material_document(name: str, live: LiveTree, frame: Frame, lost: Callable[[F
             owner = document.addNode("volumematerial", f"{worn.getName()}_volume", "material") if terminal == "Volume" else worn
             owner.setConnectedNode(f"{terminal.lower()}shader", made)
     if (thickness := terminals.get("Thickness")) is not None:
-        held, port = value(product(thickness, frame.meters_per_unit), "float"), document.addOutput(THICKNESS, "float")
-        port.setConnectedNode(held) if isinstance(held, Node) else port.setValue(held)
+        port = document.addOutput(THICKNESS, "float")
+        match value(product(thickness, frame.meters_per_unit), "float"):
+            case Node() as held:
+                port.setConnectedNode(held)
+            case held:
+                port.setValue(*float_values(held))
     return document
 
 
@@ -203,10 +207,10 @@ def _worn(context: bpy.types.Context, wearer: bpy.types.Object | None, /) -> Rec
     """Reads the UV maps of an object by name, the drawn one blank, with their density, its bounds and its size."""
     if wearer is None:
         return Receiver()
-    held, scale = wearer.evaluated_get(context.evaluated_depsgraph_get()).data, float(numpy.mean(numpy.abs(wearer.matrix_world.to_scale())))
+    held, scale = wearer.evaluated_get(context.evaluated_depsgraph_get()).data, sum(map(abs, wearer.matrix_world.to_scale())) / 3.0
     if not isinstance(held, bpy.types.Mesh):
         return Receiver(world_scale=scale)
-    charts = {layer.name: "" if layer.active_render else layer.name for layer in held.uv_layers}
+    charts = {layer.name: "" if layer.active_render is True else layer.name for layer in held.uv_layers}
     source = wearer.data if isinstance(wearer.data, bpy.types.Mesh) else held
     size, center = (numpy.asarray(lanes, dtype=numpy.float64) for lanes in (source.texspace_size, source.texspace_location))
     densities = {charts[name]: density / scale for name, density in uv_densities(held).items()}
@@ -233,18 +237,7 @@ def _filed(source: bytes | Path, path: Path, /) -> Outcome[object]:
     return bpy_call(source, copyfile, source, path) if isinstance(source, Path) else bpy_call(path, path.write_bytes, source)
 
 
-def _baked(
-    context: bpy.types.Context,
-    material: bpy.types.Material,
-    wearer: bpy.types.Object,
-    pictures: _Pictures,
-    lost: Callable[[Faults], None],
-    texels: int,
-    uv_map: str,
-    socket: bpy.types.NodeSocket,
-    kind: str,
-    /,
-) -> str | None:
+def _baked(context: bpy.types.Context, material: bpy.types.Material, wearer: bpy.types.Object, texels: int, uv_map: str, socket: bpy.types.NodeSocket, kind: str, /) -> Outcome[ImageFile]:
     """Samples a live output over the object, colors in linear Rec.709."""
     width, space = 1 if kind == "float" else 3, REC709_SCENE if kind == "color3" else PyOpenColorIO.ROLE_DATA
 
@@ -255,9 +248,7 @@ def _baked(
         plain = pixels if kind != "color3" else combined(space_processor(PyOpenColorIO.GetCurrentConfig(), working_space(), space), pixels).map(applied)
         return plain.map(lambda held: ImageFile(pixels=held, colorspace=space))
 
-    stem = bpy.path.clean_name(f"{socket.node.label or socket.node.name}_{socket.name}") if socket.node is not None else socket.name
-    bake = bake_maps(context, wearer, {socket.name: Bake(image=(texels, texels), source={material: socket}, displaced=False)}, uv_map=uv_map)
-    return pictures.hold(stem, lost, run_steps(bake).bind(read))
+    return run_steps(bake_maps(context, wearer, {socket.name: Bake(image=(texels, texels), source={material: socket}, displaced=False)}, uv_map=uv_map)).bind(read)
 
 
 # --- [READING]
@@ -279,7 +270,7 @@ def import_materialx(
     Returns:
         The material with each choice Blender could not hold, or a fault naming a surface without any equivalent.
     """
-    worn, meters = _worn(context, receiver), 1.0 if context.scene is None else length_scale(context.scene.unit_settings)
+    worn, meters = _worn(context, receiver), length_scale(context.scene)
 
     def selected(document: Document, /) -> Outcome[Node]:
         materials = tuple(node for node in document.getMaterialNodes() if node.getCategory() == "surfacematerial") or tuple(document.getMaterialNodes())
@@ -335,22 +326,18 @@ def material_plan(document: Document, material: Node, scene: Callable[..., Scene
             losses.extend(Fault.of(TextureReason.OMITTED, material.getNamePath(), str(cause), member=f"its {name.removesuffix('shader')}"))
             return None
 
-    front, back = (terminal(f"{side}surfaceshader", material) for side in ("", "back"))
-    surface = front
-    if isinstance(front, Expr) and isinstance(back, Expr):
-        facing = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Backfacing", socket_type=bpy.types.NodeSocketFloat)
-        surface = mix_shader(facing, front, back)
-    height = terminal("displacementshader", material)
-    volume = terminal("volumeshader", material if filling is None else filling)
-    if surface is height is volume is None:
+    front, back, height = (terminal(f"{name}shader", material) for name in ("surface", "backsurface", "displacement"))
+    facing = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Backfacing", socket_type=bpy.types.NodeSocketFloat)
+    terms = {
+        "surface": mix_shader(facing, front, back) if isinstance(front, Expr) and isinstance(back, Expr) else front,
+        "displacement": height,
+        "volume": terminal("volumeshader", material if filling is None else filling),
+    }
+    if not any(isinstance(term, Expr) for term in terms.values()):
         return Error((losses[0], *losses[1:]) if losses else Fault.of(Reason.ABSENT, material.getNamePath(), member="shader"))
-    method = (
-        converted_value(Literal["BUMP", "DISPLACEMENT", "BOTH"], material.getNamePath(), material.getAttribute("blender_displacement_method")).default_value("DISPLACEMENT")
-        if height is not None
-        else None
-    )
+    method = None if height is None else converted_value(Method, material.getNamePath(), material.getAttribute("blender_displacement_method")).default_value("DISPLACEMENT")
     thickness = product(read(port).term, 1.0 / receiving.meters_per_unit) if (port := document.getOutput(THICKNESS)) is not None else None
-    return Ok(MaterialPlan(surface, height, volume, thickness, method, tuple(dict.fromkeys(losses))))
+    return Ok(MaterialPlan({**terms, "thickness": thickness}, method, tuple(dict.fromkeys(losses))))
 
 
 def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace: str, /) -> Outcome[bpy.types.Material]:
@@ -362,8 +349,7 @@ def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace
             return Error(Fault.of(Reason.OUTSIDE, material, "a connected material output", member="an unbound material output"))
         with ExitStack() as changes:
             changes.callback(lambda: seq.iter(tree.nodes.remove)(tuple(node for node in tree.nodes if node not in before)))
-            terms = {"surface": plan.surface, "volume": plan.volume, "displacement": plan.displacement, "thickness": plan.thickness}
-            result = install_surface(material, terms, namespace, method=plan.method, scope=changes)
+            result = install_surface(material, plan.terms, namespace, method=plan.method, scope=changes)
             return commit(result.bind(lambda held: Ok(held) if before else arrange_tree(tree, namespace).map(lambda _: held)), changes)
 
     return tree_of(material).bind(install)

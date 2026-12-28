@@ -43,57 +43,85 @@
         ],
         "fritted_pane": [
             { "stage": "material_units", "base": "panes" },
-            { "stage": "material_glass", "base": "low_iron", "sheet": { "thickness": 0.008 }, "pane": 1 },
+            { "stage": "material_glass", "base": "low_iron", "sheet": { "thickness": 0.008 }, "pane": "sheet" },
             { "stage": "material_glass_coating", "base": "frit" },
             { "stage": "material_pointing", "base": "glazing_silicone" }
         ],
-        "double_pane": [
-            { "stage": "material_units", "base": "panes", "size": [1.2, 1.5], "joint": [0.02, 0.02] },
-            { "stage": "material_glass", "base": "float", "sheet": { "thickness": 0.008 }, "plies": [{ "medium": "clear_glass", "thickness": 0.006 }], "pane": 1 },
-            { "stage": "material_temper", "base": "tempered" },
-            { "stage": "material_spacer", "base": "aluminum", "depth": 0.571 },
-            { "stage": "material_pointing", "base": "glazing_gasket" }
-        ],
-        "failed_double_pane": [
-            { "stage": "material_units", "base": "panes", "size": [1.2, 1.5], "joint": [0.02, 0.02] },
-            { "stage": "material_glass", "base": "float" },
-            { "stage": "material_spacer", "base": "inner_face" },
-            {
-                "stage": "material_condensation",
-                "base": "breath",
-                "coverage": {
-                    "field": { "stage": "field_ramp", "basis": "piece", "start": [0.0, -0.75, 0.0], "end": [0.0, 0.75, 0.0] },
-                    "knots": [
-                        [0.0, 0.6],
-                        [0.23, 0.22],
-                        [0.47, 0.08],
-                        [1.0, 0.01]
-                    ],
-                    "lane": "share"
-                },
-                "seed": 11
-            },
-            { "stage": "material_pointing", "base": "glazing_gasket" }
-        ],
+        "double_pane": {
+            "synonyms": ["double glazing", "insulated glass unit"],
+            "source": "Chosen for panes of 8 and 6 mm with 16 mm of gas between them, the far one laid first",
+            "width": 1.2,
+            "stages": [
+                { "stage": "material_units", "base": "double_panes" },
+                { "stage": "material_glass", "base": "float" },
+                { "stage": "material_spacer", "base": "aluminum" },
+                { "stage": "material_glass", "base": "near_pane" },
+                { "stage": "material_temper", "base": "tempered" },
+                { "stage": "material_pointing", "base": "glazing_gasket" }
+            ]
+        },
+        "failed_double_pane": {
+            "synonyms": ["fogged double glazing", "blown window"],
+            "source": "Chosen for a unit whose seal let damp in, its drops on the far pane and most of them low down",
+            "width": 1.2,
+            "stages": [
+                { "stage": "material_units", "base": "double_panes" },
+                { "stage": "material_glass", "base": "float" },
+                { "stage": "material_condensation", "base": "failed_seal" },
+                { "stage": "material_spacer", "base": "aluminum" },
+                { "stage": "material_glass", "base": "near_pane" },
+                { "stage": "material_pointing", "base": "glazing_gasket" }
+            ]
+        },
+        "struck_double_pane": {
+            "synonyms": ["broken double glazing", "shattered insulated glass"],
+            "source": "Chosen for a stone that shattered the toughened pane outside and cracked the laminated one behind it, in a unit whose seal had failed. Seen from outside",
+            "width": 1.2,
+            "stages": [
+                { "stage": "material_units", "base": "double_panes" },
+                { "stage": "material_glass", "base": "laminated" },
+                { "stage": "material_impact", "base": "laminated", "blows": { "[0]": { "cracks": { "center": [0.18, 0.2] } } }, "share": 1.0, "scatter": 0.0 },
+                { "stage": "material_condensation", "base": "failed_seal" },
+                { "stage": "material_spacer", "base": "aluminum" },
+                { "stage": "material_glass", "base": "near_pane" },
+                { "stage": "material_impact", "base": "toughened", "blows": { "[0]": { "cracks": { "center": [0.18, 0.2] }, "crater": 0.018, "depth": 1.0 } }, "ply": 0.008, "share": 1.0, "scatter": 0.0 },
+                { "stage": "material_pointing", "base": "glazing_gasket" }
+            ]
+        },
+        "struck_double_pane_inside": {
+            "synonyms": ["broken double glazing from the room"],
+            "source": "The unit of struck_double_pane from the other side, its drops on the pane that stands behind",
+            "width": 1.2,
+            "stages": [
+                { "stage": "material_units", "base": "double_panes" },
+                { "stage": "material_glass", "base": "float", "sheet": { "thickness": 0.008 } },
+                { "stage": "material_impact", "base": "toughened", "blows": { "[0]": { "cracks": { "center": [-0.18, 0.2] }, "crater": 0.018, "depth": 1.0 } }, "share": 1.0, "scatter": 0.0 },
+                { "stage": "material_condensation", "base": "failed_seal" },
+                { "stage": "material_spacer", "base": "aluminum" },
+                { "stage": "material_glass", "base": "laminated", "pane": "cover", "cavity": 0.016 },
+                { "stage": "material_impact", "base": "laminated", "blows": { "[0]": { "cracks": { "center": [-0.18, 0.2] } } }, "share": 1.0, "scatter": 0.0 },
+                { "stage": "material_pointing", "base": "glazing_gasket" }
+            ]
+        },
         "mirror_tiles": [
             { "stage": "material_units", "base": "panes", "size": [0.3, 0.3], "joint": [0.003, 0.003], "depth": 0.004 },
-            { "stage": "material_glass", "base": "float", "sheet": { "thickness": 0.004 }, "pane": 1 },
+            { "stage": "material_glass", "base": "float", "sheet": { "thickness": 0.004 }, "pane": "sheet" },
             { "stage": "material_glass_coating", "base": "old_silver" },
             { "stage": "material_pointing", "base": "glazing_silicone" }
         ],
         "cased_opal_panes": [
             { "stage": "material_units", "base": "panes", "depth": 0.01 },
-            { "stage": "material_glass", "base": "cased_opal", "pane": 1 },
+            { "stage": "material_glass", "base": "cased_opal", "pane": "sheet" },
             { "stage": "material_pointing", "base": "glazing_silicone" }
         ],
         "leaded_quarries": [
             { "stage": "material_units", "base": "quarries" },
-            { "stage": "material_glass", "base": "cylinder", "tint_spread": 0.35, "pane": 1 },
+            { "stage": "material_glass", "base": "cylinder", "tint_spread": 0.35, "pane": "sheet" },
             { "stage": "material_came", "base": "narrow_lead" }
         ],
         "leaded_roundels": [
             { "stage": "material_units", "base": "quarries", "bond": "roundel", "size": [0.189, 0.189], "angle": 0.0, "tolerance": { "tilt": [0.008, 0.008], "reach": 0.1, "span": 1.0 } },
-            { "stage": "material_glass", "base": "roundel", "tint_spread": 0.35, "pane": 1 },
+            { "stage": "material_glass", "base": "roundel", "tint_spread": 0.35, "pane": "sheet" },
             { "stage": "material_came", "base": "lead" }
         ],
         "stained_lights": [
@@ -115,9 +143,10 @@
                 { "stage": "material_impact", "base": "strain_crack" },
                 { "stage": "material_scratches", "base": "wiping" },
                 { "stage": "material_came", "base": "crept_lead" },
-                { "stage": "material_dust", "base": "city_sill", "matter": { "fresh": { "color": [0.03, 0.028, 0.026] } }, "settling": 0.0, "years": 3.0, "cloud": 0.22, "clouding": 0.9 }
+                { "stage": "material_dust", "base": "city_sill", "matter": { "fresh": { "color": [0.03, 0.028, 0.026] } }, "settling": 0.0, "years": 3.0, "preference": { "clustering": 0.9, "cluster": 0.22 } }
             ]
         },
+        "rained_leaded_window": { "synonyms": ["rain on a church window"], "source": "Chosen for old_leaded_window with rain running over the side in view", "width": 0.6, "stages": [{ "chain": "old_leaded_window" }, { "stage": "material_condensation", "base": "rain" }] },
         "tempered_glass": {
             "synonyms": ["toughened glass", "safety glass"],
             "stages": [
@@ -153,12 +182,22 @@
         ],
         "etched_flashed_glass": {
             "synonyms": ["acid-etched flashed glass", "etched ruby glass"],
-            "source": "Acid through a resist takes a flash of color down to the clear glass it lies on. Depth is chosen to pass the 0.4 mm flash, and the dots are chosen",
+            "source": "Acid through a resist takes a flash of color down to the clear glass it lies on. Depth is chosen to pass the 0.4 mm flash, and the star in its ring is drawn here",
             "width": 0.15,
             "stages": [
-                { "stage": "material_glass", "base": "flashed_cobalt" },
-                { "stage": "material_etching", "base": "etched", "stencil": { "ground": "corner", "rows": { "spacing": [0.012, 0.0103923], "margin": [0.006, 0.0051962], "stagger": 0.5 }, "extent": [0.007, 0.007] }, "depth": 0.00045 }
-            ]
+                { "stage": "material_glass", "base": "flashed_ruby" },
+                { "stage": "material_etching", "base": "etched", "stencil": { "outline": { "field": "figure" } }, "depth": 0.00045 }
+            ],
+            "fields": {
+                "figure": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "base": "ring", "shape": { "first": [0.056, 0.056, 2.0, 0.004] } },
+                        { "base": "star", "shape": { "first": [0.044, 0.044, 8.0, 0.235] } }
+                    ],
+                    "place": { "origin": [0.075, 0.075, 0.0] }
+                }
+            }
         },
         "fritted_glass": {
             "synonyms": ["frit glass", "screen-printed glass"],
@@ -208,16 +247,12 @@
                 { "stage": "material_backing", "base": "lake_water" }
             ]
         },
-        "skated_lake_ice": {
-            "synonyms": ["natural ice rink"],
-            "source": "Lake ice as black_lake. Cuts are chosen for touring blades",
+        "skated_lake_ice": { "synonyms": ["natural ice rink"], "source": "Lake ice as black_lake_ice. Cuts are chosen for touring blades", "width": 0.5, "stages": [{ "chain": "black_lake_ice" }, { "stage": "material_scratches", "base": "skates" }] },
+        "twice_skated_lake_ice": {
+            "synonyms": ["lake ice on the second day"],
+            "source": "Lake ice as black_lake_ice under two days of touring blades. The older cuts are chosen lower, wider and half filled with hoar",
             "width": 0.5,
-            "stages": [
-                { "stage": "material_solid", "base": "black_ice" },
-                { "stage": "material_ice_bubbles", "base": "scattered" },
-                { "stage": "material_backing", "base": "lake_water" },
-                { "stage": "material_scratches", "base": "skates" }
-            ]
+            "stages": [{ "chain": "black_lake_ice" }, { "stage": "material_scratches", "base": "old_skates" }, { "stage": "material_scratches", "base": "skates" }]
         },
         "methane_lake_ice": {
             "synonyms": ["frozen bubbles", "ice with gas discs"],
@@ -307,17 +342,7 @@
                 { "stage": "material_ice_tubes", "base": "cube" }
             ]
         },
-        "broken_tempered_glass": {
-            "synonyms": ["shattered safety glass", "toughened glass broken to dice"],
-            "source": "At least 40 pieces in 50 mm by 50 mm for 4 to 12 mm glass, EN 12150-1",
-            "width": 0.4,
-            "stages": [
-                { "stage": "material_glass", "base": "float", "sheet": { "thickness": 0.008 } },
-                { "stage": "material_glass_edge", "base": "polished" },
-                { "stage": "material_temper", "base": "tempered" },
-                { "stage": "material_impact", "base": "toughened" }
-            ]
-        },
+        "broken_tempered_glass": { "synonyms": ["shattered safety glass", "toughened glass broken to dice"], "source": "At least 40 pieces in 50 mm by 50 mm for 4 to 12 mm glass, EN 12150-1", "width": 0.4, "stages": [{ "chain": "tempered_glass" }, { "stage": "material_impact", "base": "toughened" }] },
         "cracked_laminated_glass": {
             "synonyms": ["cracked safety glass", "spider web crack"],
             "source": "Chosen for two plies that cracked apart and stayed on their interlayer",
@@ -333,7 +358,7 @@
             "width": 2.5,
             "stages": [
                 { "stage": "material_units", "base": "panes", "depth": 0.0135 },
-                { "stage": "material_glass", "base": "laminated", "pane": 1 },
+                { "stage": "material_glass", "base": "laminated", "pane": "sheet" },
                 { "stage": "material_glass_coating", "base": "frit" },
                 { "stage": "material_pointing", "base": "glazing_silicone" },
                 { "stage": "material_impact", "base": "laminated" }
@@ -369,25 +394,25 @@
                 { "stage": "material_impact", "base": "edge_blow" }
             ]
         },
-        "monocrystalline_module": [{ "stage": "material_photovoltaic", "base": "monocrystalline" }, { "stage": "material_cover_glass", "base": "solar" }, { "chain": "silver_frame" }],
-        "half_cut_module": [{ "stage": "material_photovoltaic", "base": "half_cut" }, { "stage": "material_cover_glass", "base": "solar" }, { "chain": "silver_frame" }],
-        "black_module": [{ "stage": "material_photovoltaic", "base": "black" }, { "stage": "material_cover_glass", "base": "solar" }, { "chain": "black_frame" }],
-        "bifacial_module": [{ "stage": "material_photovoltaic", "base": "bifacial" }, { "stage": "material_cover_glass", "base": "solar", "thickness": 0.002 }, { "chain": "silver_frame" }],
-        "shingled_module": [{ "stage": "material_photovoltaic", "base": "shingled" }, { "stage": "material_cover_glass", "base": "solar" }, { "chain": "black_frame" }],
-        "back_contact_module": [{ "stage": "material_photovoltaic", "base": "back_contact" }, { "stage": "material_cover_glass", "base": "solar" }, { "chain": "black_frame" }],
-        "polycrystalline_module": [{ "stage": "material_photovoltaic", "base": "polycrystalline" }, { "stage": "material_cover_glass", "base": "solar" }, { "chain": "silver_frame" }],
-        "cadmium_telluride_module": [{ "stage": "material_photovoltaic", "base": "cadmium_telluride" }, { "stage": "material_cover_glass", "base": "tabletop", "thickness": 0.0028, "glass": "low_iron_glass" }, { "chain": "black_frame" }],
+        "monocrystalline_module": [{ "stage": "material_photovoltaic", "base": "monocrystalline" }, { "stage": "material_glass", "base": "solar" }, { "chain": "silver_frame" }],
+        "half_cut_module": [{ "stage": "material_photovoltaic", "base": "half_cut" }, { "stage": "material_glass", "base": "solar" }, { "chain": "silver_frame" }],
+        "black_module": [{ "stage": "material_photovoltaic", "base": "black" }, { "stage": "material_glass", "base": "solar" }, { "chain": "black_frame" }],
+        "bifacial_module": [{ "stage": "material_photovoltaic", "base": "bifacial" }, { "stage": "material_glass", "base": "solar", "sheet": { "thickness": 0.002 } }, { "chain": "silver_frame" }],
+        "shingled_module": [{ "stage": "material_photovoltaic", "base": "shingled" }, { "stage": "material_glass", "base": "solar" }, { "chain": "black_frame" }],
+        "back_contact_module": [{ "stage": "material_photovoltaic", "base": "back_contact" }, { "stage": "material_glass", "base": "solar" }, { "chain": "black_frame" }],
+        "polycrystalline_module": [{ "stage": "material_photovoltaic", "base": "polycrystalline" }, { "stage": "material_glass", "base": "solar" }, { "chain": "silver_frame" }],
+        "cadmium_telluride_module": [{ "stage": "material_photovoltaic", "base": "cadmium_telluride" }, { "stage": "material_glass", "base": "low_iron", "sheet": { "thickness": 0.0028 }, "pane": "cover" }, { "chain": "black_frame" }],
         "amorphous_silicon_module": [
             { "stage": "material_photovoltaic", "base": "amorphous_silicon" },
-            { "stage": "material_cover_glass", "base": "tabletop", "thickness": 0.0032, "glass": "low_iron_glass" }
+            { "stage": "material_glass", "base": "low_iron", "sheet": { "thickness": 0.0032 }, "pane": "cover" }
         ],
         "solar_roof_glass": [
             { "stage": "material_photovoltaic", "base": "encapsulated" },
-            { "stage": "material_cover_glass", "base": "tabletop", "thickness": 0.006, "glass": "low_iron_glass" }
+            { "stage": "material_glass", "base": "low_iron", "sheet": { "thickness": 0.006 }, "pane": "cover" }
         ],
         "aged_module": [
             { "stage": "material_photovoltaic", "base": "aged" },
-            { "stage": "material_cover_glass", "base": "solar" },
+            { "stage": "material_glass", "base": "solar" },
             {
                 "stage": "material_dust",
                 "base": "city_sill",
@@ -409,7 +434,7 @@
             "synonyms": ["hail damaged solar panel", "shattered solar panel"],
             "source": "Chosen for one stone of hail that broke the glass and the wafers under it in a share of the modules",
             "width": 2.0,
-            "stages": [{ "stage": "material_photovoltaic", "base": "half_cut" }, { "stage": "material_cover_glass", "base": "solar" }, { "stage": "material_impact", "base": "hail" }, { "chain": "silver_frame" }]
+            "stages": [{ "stage": "material_photovoltaic", "base": "half_cut" }, { "stage": "material_glass", "base": "solar" }, { "stage": "material_impact", "base": "hail" }, { "chain": "silver_frame" }]
         },
         "silver_frame": {
             "synonyms": ["aluminum frame", "clear anodized frame"],

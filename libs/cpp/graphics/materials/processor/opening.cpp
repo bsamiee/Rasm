@@ -6,8 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <filesystem>
-#include <fstream>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -16,13 +14,12 @@
 #include <string>
 #include <string_view>
 
-#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/emulation/formats.hpp"
 #include "graphics/emulation/kernel.hpp"
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/materials/library.hpp"
-#include "layouts.h"
+#include "layouts.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -45,21 +42,6 @@ constexpr char own_listing[]{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto listing_of(const material_shaders& source) -> std::string {
-    const auto stated = data::outcomes::borrowed(source.listing, source.listing_size);
-    const auto beside = [&] {
-        std::ifstream file{std::filesystem::path{source.path}.replace_extension(".json"), std::ios::binary};
-        return std::string{std::istreambuf_iterator<char>{file}, {}};
-    };
-    return stated.empty() && source.path != nullptr ? beside() : std::string{std::from_range, stated};
-}
-
-auto compiled(const Listed& listed) -> std::expected<void, Failure> {
-    return each(listed.stages | std::views::filter([](const Definition* stage) static { return stage->role != material_role_field; }), [](const Definition* stage) static {
-        return kernel_named(stage->name) != nullptr ? std::expected<void, Failure>{} : failure(Cause::missing, stage->name + " is listed, and this library was built without it");
-    });
-}
-
 auto level_rows(id<MTLTexture> texture, std::size_t length) {
     const auto& level = *texture.object()->image().level;
     return std::views::indices(level.height) | std::views::transform([&level, length](std::uint32_t row) {
@@ -75,10 +57,10 @@ auto level_rows(id<MTLTexture> texture, std::size_t length) {
 
 auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, Failure> {
     const auto catalog = std::make_shared<Catalog>();
-    const auto read = [&](std::string_view listing) { return catalog->read(listing).and_then(compiled); };
+    const auto read = [&](const material_shaders& source) { return catalog->read(source).transform([](const Listed&) static {}); };
     return (queue == nil ? std::expected<void, Failure>{} : failure(Cause::unsupported, "this library forms surfaces on the processor and takes no queue"))
-        .and_then([&] { return read({std::data(own_listing), std::size(own_listing)}); })
-        .and_then([&] { return each(sources, [&](const material_shaders& source) { return read(listing_of(source)); }); })
+        .and_then([&] { return read({.listing = std::data(own_listing), .listing_size = std::size(own_listing)}); })
+        .and_then([&] { return each(sources, read); })
         .and_then([&] { return catalog->describe(); })
         .and_then([&] { return scheduling::Queue::open(nil, opening); })
         .transform([&](std::shared_ptr<scheduling::Queue> held) { return std::make_unique<material_library>(catalog, std::make_shared<const Library>(catalog, std::move(held))); });

@@ -179,14 +179,14 @@ auto Relief_pages::allocate() -> void {
     });
 }
 
-auto Relief_pages::plan(const Surveys& measured, std::span<const std::optional<std::size_t>> same, bool surrounded) -> void {
+auto Relief_pages::plan(const Surveys& measured, std::span<const std::optional<std::size_t>> same) -> void {
     const auto made = [&](const Relief_survey& survey) { return planned(measured, survey, levels.table.texel); };
     const auto earlier = std::exchange(surveys, measured.held | std::views::transform(made) | std::ranges::to<std::vector>());
     std::ranges::for_each(std::views::zip(surveys, same) | std::views::filter([](const auto& pair) static { return std::get<1>(pair).has_value(); }), [&](const auto& pair) {
         const auto& known = earlier[*std::get<1>(pair)].maps;
         std::ranges::for_each(std::get<0>(pair).maps, [&](Page_map& map) {
             const auto found = std::ranges::find_if(known, [&](const Page_map& held) { return held.answers(map); });
-            map = found != known.end() && (surrounded || map.kernel.empty()) ? *found : map;
+            map = found != known.end() ? *found : map;
         });
     });
     allocate();
@@ -287,19 +287,19 @@ auto Relief_pages::mark(Page_map& map, std::span<const Page> pages) const -> voi
     std::ranges::for_each(pages, [&](const Page& page) { map.done[places_.at(page)] = true; });
 }
 
-auto Relief_pages::measure(std::size_t survey, std::size_t map, id<MTLBuffer> records, std::size_t pages, const Environment& around) const -> void {
+auto Relief_pages::measure(std::size_t survey, std::size_t map, id<MTLBuffer> records, std::size_t pages) const -> void {
     const auto& maps = surveys[survey].maps;
     const auto& wanted = maps[map];
     auto stated = arguments(levels.table.bias);
     stated.push_back({.slot = 0U, .value = wanted.settings});
     stated.push_back({.slot = 1U, .value = Range{.buffer = records}});
-    recorder.enqueue(around.supply({
+    recorder.enqueue({
         .kernel = {.name = wanted.kernel},
         .grid = MTLSizeMake(material_page_slot, pages * material_page_slot, 1U),
         .textures = {wanted.texture, maps.front().texture},
         .arguments = std::move(stated),
         .weight = wanted.weight,
-    }));
+    });
 }
 
 }

@@ -14,10 +14,10 @@ import numpy
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.materials.interchange.nodes import CONTENTS
 from rasm.materials.surfaces.inputs import value_or
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.socket_types import base_socket
+from rasm.nodes.settings.curves import ColorRamp, CurvePoints
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.links import feeds, nested, SocketOccurrence, upstream
 from rasm.records.hashes import content_hash
@@ -64,15 +64,11 @@ class Tap(Struct, frozen=True):
 
 
 class LiveNode(Struct, frozen=True):
-    """A node behind an expression, named with the groups around it."""
+    """A node behind an expression, named with the groups around it, and the type of each input, which converts what is linked to it."""
 
     name: str = ""
     node: bpy.types.Node | None = None
-
-    @property
-    def sockets(self) -> Mapping[str, type[bpy.types.NodeSocket]]:
-        """Type of each input, which converts what is linked to it."""
-        return {} if self.node is None else {socket.identifier: base_socket(type(socket)) for socket in self.node.inputs}
+    sockets: Mapping[str, type[bpy.types.NodeSocket]] = MappingProxyType({})
 
 
 class LiveTree(Struct, frozen=True):
@@ -123,10 +119,10 @@ class Record(Struct, frozen=True, tag="node", omit_defaults=True):
     node: str
     socket: str | int
     shape: str
-    members: dict[str, Plain] = {}
-    inputs: dict[str, "Term"] = {}
-    content: dict[str, object] | None = None
-    ports: dict[str, str] = {}
+    members: Mapping[str, Plain] = msgspec.field(default_factory=dict)
+    inputs: Mapping[str, "Term"] = msgspec.field(default_factory=dict)
+    content: Mapping[str, object] | None = None
+    ports: Mapping[str, str] = msgspec.field(default_factory=dict)
 
 
 type Term = Record | Link | Plain
@@ -168,22 +164,21 @@ def restored(record: Record, linked: Callable[[str], Input], inputs: Mapping[str
             case _:
                 return term
 
-    kind = getattr(bpy.types, record.node)
-    given = {name: read(term) for name, term in record.inputs.items()} | dict(inputs)
+    given = {name: inputs[name] if name in inputs else read(record.inputs[name]) for name in (*record.inputs, *inputs)}
     return Expr(
-        kind=kind,
+        kind=getattr(bpy.types, record.node),
         members=record.members,
         inputs=tuple((int(name) if name.isdigit() else name, term) for name, term in given.items() if term is not None),
-        content=None if record.content is None else msgspec.convert(record.content, CONTENTS[kind], strict=False),
+        content=None if record.content is None else msgspec.convert(record.content, ColorRamp if "stops" in record.content else CurvePoints, strict=False),
         socket=record.socket,
         socket_type=SOCKET_TYPES[record.shape],
     )
 
 
 def remember(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...] = (), /) -> None:
-    """Keeps a Blender node on the node or definition that stands for it, with what that one states now and the units it was counted in. A link says a node only restates another."""
+    """Keeps a Blender node on the node or definition that stands for it, with what each input of that one states now and the units it was counted in. A link says a node only restates another."""
     element.setAttribute(_RECORD, msgspec.json.encode(record).decode())
-    element.setAttribute(_STATE, _stated(element, record, units))
+    element.setAttribute(_STATE, msgspec.json.encode(_stated(element, record, units)).decode())
 
 
 def remembered(element: Node | NodeDef, /) -> Record | Link | None:
@@ -192,13 +187,14 @@ def remembered(element: Node | NodeDef, /) -> Record | Link | None:
     return msgspec.json.decode(text, type=Record | Link) if text else None
 
 
-def is_unchanged(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...] = (), /) -> bool:
-    """Whether a node still states what it did when its record was written, counted in the same units."""
-    return element.getAttribute(_STATE) == _stated(element, record, units)
+def changes(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...] = (), /) -> frozenset[str]:
+    """Names each input, or output of a definition, that states something else than when the record was written, a blank name where the node itself is another or counts in other units."""
+    then, now = msgspec.json.decode(element.getAttribute(_STATE) or "{}", type=dict[str, str]), _stated(element, record, units)
+    return frozenset(name for name in then.keys() | now.keys() if then.get(name) != now.get(name))
 
 
-def _stated(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...], /) -> str:
-    """Hashes what a node, or the graph of a definition, states down to the nodes its record links to."""
+def _stated(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...], /) -> dict[str, str]:
+    """Hashes what each input of a node, or output of a definition, states down to the nodes its record links to."""
 
     def names(term: Term, /) -> frozenset[str]:
         match term:
@@ -214,14 +210,12 @@ def _stated(element: Node | NodeDef, record: Record | Link, units: tuple[float, 
     def read(port: PortElement, /) -> object:
         source, value = port.getConnectedNode(), port.getValue()
         if source is not None:
-            return source.getName() if source.getName() in ends else held(source)
+            return source.getName() if source.getName() in ends else (source.getCategory(), sorted((held.getName(), read(held)) for held in source.getInputs()))
         return port.getInterfaceName() or (value if isinstance(value, bool | str) else float_values(value))
 
-    def held(node: Node, /) -> object:
-        return node.getCategory(), sorted((port.getName(), read(port)) for port in node.getInputs())
-
-    shown = held(element) if isinstance(element, Node) else [read(port) for port in (element.getImplementation() or element).getOutputs()]
-    return content_hash(Record, shown, units).hex()[:16]
+    ports = element.getInputs() if isinstance(element, Node) else (element.getImplementation() or element).getOutputs()
+    rows = {"": (element.getCategory(), units), **{port.getName(): read(port) for port in ports}}
+    return {name: content_hash(Record, held).hex()[:8] for name, held in rows.items()}
 
 
 # --- [TREES]
@@ -244,11 +238,11 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
             kind=type(node),
             members=node_settings(node) | ({OUTPUT_VALUE: typed_value(outlet)} if type(node) in {bpy.types.ShaderNodeValue, bpy.types.ShaderNodeRGB} else {}),
             inputs=tuple((inlet.socket.identifier, term(inlet)) for inlet in SocketOccurrence(outlet, groups).inputs()),
-            content=CONTENTS[type(node)].read(node).to_optional() if type(node) in CONTENTS else None,
+            content=next((held for read in (ColorRamp.read, CurvePoints.read) for held in read(node).to_option().to_list()), None),
             socket=outlet.identifier,
             socket_type=base_socket(type(outlet)),
         )
-        nodes[made] = LiveNode(" > ".join(held.label or held.name for held in (*groups, node)), node)
+        nodes[made] = LiveNode(" > ".join(held.label or held.name for held in (*groups, node)), node, {socket.identifier: base_socket(type(socket)) for socket in node.inputs})
         return made
 
     @cache
@@ -265,10 +259,10 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
 
     @cache
     def term(inlet: SocketOccurrence, /) -> Input:
-        match next((held for held in reachable((inlet,), feeding) if not feeding(held)), None):
+        match next((held for held in reachable((inlet,), feeding) if not feeding(held)), inlet):
             case SocketOccurrence(socket, groups) as held if socket.is_output:
                 found = placed(held.node, groups).at(socket.identifier, base_socket(type(socket)))
-            case held if held is None or (held == inlet and inlet.socket.hide_value) or (inlet.socket.hide_value and default_input(held) == "AUTO"):
+            case held if inlet.socket.hide_value and (held == inlet or default_input(held) == "AUTO"):
                 return None
             case held if held != inlet and (supplied := _SUPPLIED.get(default_input(held))) is not None:
                 found = supplied

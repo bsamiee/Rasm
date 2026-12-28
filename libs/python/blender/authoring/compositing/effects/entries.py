@@ -18,7 +18,8 @@ import PyOpenColorIO
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
 from rasm.compositing.operations.blending import Blend
-from rasm.datablocks.animation.curves import animate, Animation, clear_animation, copy_animation
+from rasm.datablocks.animation import animate, animated_paths, Animation, clear_animation, copy_animation
+from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
@@ -33,7 +34,7 @@ from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.nodes.trees.links import endpoints, links_of, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.processors import called
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, unwrap
 from rasm.render.compositor_effects import Enabled
@@ -141,7 +142,7 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
     def structure(self) -> Outcome[T]:
         """Reads what shapes the group, every control at its default."""
         codec = self.codec
-        return self.group.bind(lambda tree: codec.read(tree).bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, tree, member=codec.name))))
+        return self.group.bind(lambda tree: codec.read(tree).bind(lambda found: present(tree, codec.name, found)))
 
     def values(self, structure: T | None = None, /) -> Outcome[Mapping[Identifier, Value | EditorSettings]]:
         """Reads every control by key, a curve or ramp as a record."""
@@ -180,7 +181,8 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
         def settled(wrote: bool) -> Outcome[bool]:  # ruff: ignore[boolean-annotated-positional-parameter]
             if scope is not None or isinstance(self.owner, bpy.types.CompositorNodeGroup):
                 return Ok(wrote)
-            return clear_animation(self.owner, lambda path: catch(self.owner.path_resolve, exception=ValueError)(path).is_error(), shared=False).map(lambda _: wrote)
+            gone = animated_paths(self.owner).map(lambda paths: [path for path in paths if catch(self.owner.path_resolve, exception=ValueError)(path).is_error()])
+            return gone.bind(lambda paths: clear_animation(self.owner, paths, shared=False)).map(lambda _: wrote)
 
         return self.structure().bind(lambda prior: combined(self.values(prior), self._planned(wanted, prior)).bind(partial(revised, prior)))
 
@@ -219,12 +221,9 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
             if tree.is_editable and not self._shared(tree):
                 return Ok(tree)
             with ExitStack() as rollback:
-                copy = typed(bpy.types.CompositorNodeTree, tree, tree.copy()).bind(
-                    lambda made: self.ownership.adopt(self.namespace, made, source=self.scene, scope=rollback).bind(
-                        lambda held: write(self.owner, {"node_group": held}, scope=rollback).map(lambda _: held)
-                    )
-                )
-                return commit(copy, rollback, scope)
+                made = copy_id(tree).bind(lambda copy: typed(bpy.types.CompositorNodeTree, tree, copy))
+                owned = made.bind(lambda copy: self.ownership.adopt(self.namespace, copy, source=self.scene, scope=rollback))
+                return commit(owned.bind(lambda copy: write(self.owner, {"node_group": copy}, scope=rollback).map(lambda _: copy)), rollback, scope)
 
         return self.group.bind(separated)
 
@@ -328,7 +327,7 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
 
     def check(self) -> Outcome[None]:
         """Checks what the effect needs of its scene."""
-        return Ok(None) if self.effect.check is None else self.effect.check(self)
+        return Ok(None) if self.effect.check is None else typed(PlacedEffect, self.owner, self).bind(self.effect.check)
 
     @override
     def refresh(self, evaluated: bpy.types.Scene | None = None, /) -> Outcome[bool]:
@@ -342,12 +341,13 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
         def keyed(changed: bool) -> Outcome[bool]:  # ruff: ignore[boolean-annotated-positional-parameter]
             if evaluated is not None:
                 return Ok(changed)
-            tracks = accumulated(part.keyframes(self) for part in self.effect.derives if part.keyframes is not None)
+            tracks = typed(PlacedEffect, self.owner, self).bind(lambda held: accumulated(part.keyframes(held) for part in self.effect.derives if part.keyframes is not None))
             rows = tracks.bind(lambda parts: accumulated(self.input(key).map(lambda held, keys=keys: (held, Animation(path="value", source=keys))) for part in parts for key, keys in part.items()))
             return rows.bind(animate).map(lambda wrote: changed or wrote)
 
-        derived = accumulated(part.of(source) for part in self.effect.derives if part.of is not None)
-        return self.check().bind(lambda _: combined(derived, source.frame())).bind(lambda parts, frame: self.enter({key: value for part in (*parts, frame) for key, value in part.items()})).bind(keyed)
+        derived = typed(PlacedEffect, self.owner, source).bind(lambda held: accumulated(part.of(held) for part in self.effect.derives if part.of is not None))
+        entered = combined(derived, source.frame()).bind
+        return self.check().bind(lambda _: entered(lambda parts, frame: self.enter({key: value for part in (*parts, frame) for key, value in part.items()}))).bind(keyed)
 
     def frame(self) -> Outcome[Mapping[Identifier, Value]]:
         """Values of the hidden camera frame inputs."""
@@ -383,21 +383,21 @@ def group_context(scene: bpy.types.Scene, namespace: str, /) -> Outcome[GroupCon
     )
 
 
-def place_group[R: CompositorRecord, P: PlacedEffect](
+def place_group[R: CompositorRecord](
     effect: CompositorEffect[R],
     entry: Entry[R],
     scene: bpy.types.Scene,
     namespace: str,
-    attach: Callable[[bpy.types.NodeTree, ExitStack], Outcome[P]],
+    attach: Callable[[bpy.types.NodeTree, ExitStack], Outcome[PlacedEffect[R]]],
     /,
     *,
     shape: Callable[[NodeGroup], NodeGroup] = lambda group: group,
     scope: ExitStack | None = None,
-) -> Outcome[P]:
+) -> Outcome[PlacedEffect[R]]:
     """Builds a group for an effect, hands it to `attach` for what runs it, and enters the values of the entry."""
     structure = effect.structure(entry)
 
-    def entered(held: P) -> Outcome[P]:
+    def entered(held: PlacedEffect[R]) -> Outcome[PlacedEffect[R]]:
         kept = held.group.bind(lambda tree: held.codec.write(tree, structure))
         return kept.bind(lambda _: held.enter(effect.values(entry))).bind(lambda _: held.refresh()).map(lambda _: held)
 

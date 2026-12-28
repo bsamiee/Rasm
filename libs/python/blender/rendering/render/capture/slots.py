@@ -14,7 +14,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.hashes import ContentHash
 from rasm.records.transactions import remove_on_exit, unwrap
 from rasm.render.capture.frames import picture_hash
@@ -70,7 +70,7 @@ def added_slot(scope: ExitStack, scene: bpy.types.Scene, name: str = "", /) -> O
         made = catch(slots.new, exception=RuntimeError)(name=name).map_error(partial(Fault.of, BlenderReason.REFUSED, slots, member=slots.new.__name__))
         return remove_on_exit(scope, closed, made).map(lambda slot: setattr(slots, "active", slot))
 
-    return option.of_optional(scene.render_image).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="render_image")).bind(opened)
+    return present(scene, "render_image", scene.render_image).bind(opened)
 
 
 def private_slot(scope: ExitStack, scene: bpy.types.Scene, /) -> Outcome[None]:

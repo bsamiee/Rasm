@@ -18,7 +18,7 @@ from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SHIPPED: Final = Path(__file__).with_name("graphics")
+SHIPPED: Final = Path(__file__).with_name("rasm-graphics")
 _PLAN: Final = "_plan"
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -138,8 +138,8 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _listed[T](value: "T | tuple[T, ...]", /) -> tuple[T, ...]:
-    return value if isinstance(value, tuple) else (value,)
+def _listed(value: "Texture | Result | tuple[Texture | Result, ...]", /) -> "tuple[Texture | Result, ...]":
+    return (value,) if isinstance(value, Texture | Result) else value
 
 
 def _volumes(value: object, /) -> Iterator[Volume]:

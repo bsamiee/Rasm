@@ -4,7 +4,10 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ListedRecord { static var listing: String { get } }
+public protocol ListedRecord: Ranged where Frame == Void {
+    static var listing: String { get }
+    static var layout: RecordLayout { get }
+}
 
 public struct RecordParameter: Equatable, Sendable {
     public enum Kind: String, Decodable, Sendable { case number, color, choice, part, picture, guide, response, rows, entry, surface, word, field }
@@ -39,9 +42,7 @@ extension RecordParameter: Decodable {
     public init(from decoder: any Decoder) throws(any Error) {
         let row = try decoder.container(keyedBy: Key.self)
         let isSingle = try row.decodeIfPresent(String.self, forKey: .scalar) == "float32"
-        func number(_ key: Key) throws(any Error) -> Double? {
-            try row.decodeIfPresent(Double.self, forKey: key).map { number in isSingle ? Double(Float(number).description) ?? number : number }
-        }
+        func number(_ key: Key) throws(any Error) -> Double? { try row.decodeIfPresent(Double.self, forKey: key).map { number in isSingle ? Double(Float(number).description) ?? number : number } }
         (name, title, kind) = try (row.decode(String.self, forKey: .path), row.decode(String.self, forKey: .title), row.decode(Kind.self, forKey: .kind))
         (meaning, subject) = try (row.decodeIfPresent(String.self, forKey: .meaning) ?? "", row.decodeIfPresent(String.self, forKey: .subject))
         unit = try parameter_unit(rawValue: row.decodeIfPresent(UInt32.self, forKey: .unit) ?? parameter_unit_one.rawValue)
@@ -84,9 +85,15 @@ extension ListedRecord where Self: BitwiseCopyable {
         return RecordLayout(of: Self.self).fields.first { field in field.offset == place }?.parameter
     }
 
-    public var refusals: [RenderingError.Refusal] {
+    public static func refusals(of number: some BinaryFloatingPoint, at member: KeyPath<Self, some FieldNumber>) -> [RenderingError.Refusal] {
+        [parameter(member)].compactMap(\.self).compactMap { parameter in parameter.refusal(of: Double(number), at: "\(String(describing: Self.self)).\(parameter.name)") }
+    }
+
+    public static var layout: RecordLayout { RecordLayout(of: Self.self) }
+
+    public func refusals(in _: Void) -> [RenderingError.Refusal] {
         var record = self
-        return RecordLayout(of: Self.self).hold(&record)
+        return Self.layout.hold(&record)
     }
 
     public var held: Self {

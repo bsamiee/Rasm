@@ -3,6 +3,7 @@ internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import SchedulingLayout
 internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,6 +44,15 @@ extension EffectFrame {
         let share = Double(budget.readsPerFrame) / (pixels * Double(max(1, passes)))
         let range = EffectBudget.readsPerPixel
         return Int(min(max(share, Double(range.lowerBound)), Double(range.upperBound)))
+    }
+
+    @safe internal func refusal<Record: BitwiseCopyable>(
+        of record: Record, by fits: (UnsafePointer<Record>, UInt32, UInt32, UnsafeMutablePointer<scheduling_refusal>?) -> Bool
+    ) -> RenderingError? {
+        func pixels(_ points: CGFloat) -> UInt32 { UInt32(min(max((points / context.pixelLength).rounded(.up), 1), CGFloat(UInt32.max))) }
+        var refusal = unsafe scheduling_refusal()
+        let isDrawable = withUnsafePointer(to: record) { record in unsafe fits(record, pixels(bounds.width), pixels(bounds.height), &refusal) }
+        return unsafe isDrawable ? nil : RenderingError(refusal)
     }
 
     internal var margin: SIMD4<Float> {

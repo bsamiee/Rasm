@@ -2,7 +2,6 @@
 
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/textiles/cordage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "log.h"
@@ -68,21 +67,6 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_culm {
     uint32_t seed SEED("Draw of the stalks");
     STAGE
 } material_culm;
-
-typedef struct ROLE(finish, 0.5F) SUBJECT(pattern) material_lashing {
-    material_cord cord MEANING("Twine, rope, wire or peel that ties a row of poles");
-    uint32_t turns PARAMETER(parameter_unit_one, 0, 64, "Turns laid side by side, 0 for none");
-    uint32_t crossed PARAMETER(parameter_unit_one, 0, 1, "1 where as many turns cross back over the first");
-    float spacing PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Distance from one lashing to the next along the poles") USUAL(0.2F, 1.5F);
-    float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the poles run in");
-    float lean PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Angle the turns climb at as they cross a pole") USUAL(0.0F, 0.9F);
-    float stray PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Farthest a lashing sits from its line on each pole, over the width of a turn") USUAL(0.0F, 1.0F);
-    uint32_t seed SEED("Draw of the lashings");
-#ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1>;
-#endif
-    STAGE
-} material_lashing;
 
 #ifdef __METAL_VERSION__
 
@@ -211,18 +195,20 @@ struct Culm_node {
     // --- [SURFACE]
 
     const float mouth = lumen_mouth(metal::length(normal.yz), 1.0F);
-    const auto face = with<&metal_surface_properties::base, &metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(held.surface,
-        float4(metal::mix(metal::mix(metal::mix(tissue, vascular, share.value), bare, covered.value), float3(nodes.bloom), waxed), 1.0F),
-        cellulose_index,
-        mixed_roughness(mixed_roughness(fibers.roughness, skin_roughness, covered.value), 1.0F, waxed),
-        metal::mix(fibers.diffuse_roughness, 1.0F, waxed));
-    const auto finished = with_lumens(face, lumen_light(vascular, mouth), mouth, pore.share.value);
     const Dual<2> ridges = node.ridge + node.rim * nodes.lip + node.bud * (0.25F * nodes.bud) - node.channel * (nodes.groove * radius);
-    const Dual<2> relief = ridges * outer + sealed * max(-stem[2], 0.0F) + bundle * (fibers.swelling * (1.0F - share)) - pore.depth;
-    const Dual<2> walls = mix(fibers.spread(at, heading, (1.0F - share.value) * (1.0F - covered.value)), Dual<2>(), pore.share);
     const uint kind = sealed.value > 0.5F || (lined.value < 0.5F && node.swell.value > 0.5F) ? material_stalk_node : lined.value > 0.5F ? material_stalk_hollow : material_stalk_internode;
-    const Surface_state cut_open = Wood_sample::celled(held.with<&Surface_state::surface, &Surface_state::constituent>(finished, kind), solid, pore).raised(relief + walls);
-    const Surface_state grown = fibers.flashed(cut_open, at, heading, (1.0F - pore.share.value) * (1.0F - covered.value));
+    const auto worn = with<&material_fibers::roughness, &material_fibers::diffuse_roughness>(
+        fibers, mixed_roughness(mixed_roughness(fibers.roughness, skin_roughness, covered.value), 1.0F, waxed), metal::mix(fibers.diffuse_roughness, 1.0F, waxed));
+    const Surface_state grown = worn.faced(held,
+        at,
+        heading,
+        {kind,
+            {solid, pore},
+            metal::mix(metal::mix(metal::mix(tissue, vascular, share.value), bare, covered.value), float3(nodes.bloom), waxed),
+            lumen_light(vascular, mouth),
+            mouth,
+            ridges * outer + sealed * max(-stem[2], 0.0F) + bundle * (fibers.swelling * (1.0F - share)),
+            1.0F - covered.value});
 
     // --- [AGE]
 
@@ -231,63 +217,6 @@ struct Culm_node {
         return stains.settled(grown.with<&Surface_state::stock>(unrolled), covered).with<&Surface_state::stock>(at);
     };
     return covered.value > 0.0F ? spotted() : grown;
-}
-
-// --- [LASHING]
-
-inline auto material_lashing::spacings() const -> metal::array<Pattern_steps, 1> {
-    const float turning = cord.strands > 1U && cord.turn != 0.0F ? metal::abs(cord.turn) : safe_div(1.0F, metal::abs(cord.strand.ply_twist), cord.strand.reach);
-    return {{{float2(turning, 0.0F), float2(0.0F, spacing), heading + M_PI_2_F}}};
-}
-
-[[gnu::always_inline]] inline auto material_lashing::operator()(const Surface_state held) const -> Surface_state {
-    const auto tied = [&] {
-        const Cord_form form = cord.formed();
-        const float width = 2.0F * form.breadth;
-        const float strand = cord.strand.diameter;
-        const Pattern_steps ties = spacings()[0];
-        const Laid_rows rows = Laid_rows::fitted(ties.angle, ties.along.x, ties.up.y, held.period);
-        const metal::float2x2 steps(held.site.dx.xy, held.site.dy.xy);
-        const float2 run = rows.axes[0] * steps;
-        const Surface_location pole = held.unit.within;
-        const float rate = safe_div(metal::dot(float2(pole.dx.y, pole.dy.y), run), metal::length_squared(run));
-        const float middle = metal::dot(held.site.point.xy, rows.axes[0]) - safe_div(pole.point.y, rate);
-        const float2 climb = bearing(lean);
-        const float tangent = climb.y / climb.x;
-        const float half_turns = 0.5F * float(turns);
-        const auto tie_at = [&](const float2 point) { return rows.row(point, rows.below(point, 0.0F), 0.5F, seed); };
-
-        const auto near = [&](const float2 point, const metal::float2x2 footprint) {
-            const Laid_row tie = tie_at(point);
-            const Dual<2> beside(metal::dot(point, rows.axes[0]) - middle, rows.axes[0]);
-            const float jitter = stray * width * (2.0F * unit_draws(tie.draw.x, held.element, 1U).x - 1.0F);
-            const auto wound = [&](const uint layer) {
-                const float side = 1.0F - 2.0F * float(layer);
-                const Dual<2> offset = tie.across - jitter - beside * (side * tangent);
-                const float slot = metal::floor(offset.value / width + half_turns - 0.5F);
-                const Dual<2> lift = layer == 0U && crossed != 0U ? saturate(1.0F - abs(beside) * (tangent / (half_turns * width))) * (2.0F * form.rise) : Dual<2>();
-                const auto laid = [&](const float place) {
-                    return place >= 0.0F && place < float(turns) ? cord.sampled(form,
-                                                                       {.along = tie.along * climb.x + tie.across * (side * climb.y),
-                                                                           .across = (offset - (place + 0.5F - half_turns) * width) * climb.x,
-                                                                           .heading = rows.axes * float2(climb.x, side * climb.y),
-                                                                           .lift = lift,
-                                                                           .key = pcg(uint3(tie.draw.y, layer, uint(place))).x,
-                                                                           .pitch = width},
-                                                                       footprint)
-                                                                 : Cloth_sample{};
-                };
-                return stacked(laid(slot), laid(slot + 1.0F), footprint);
-            };
-            return crossed != 0U ? stacked(wound(0U), wound(1U), footprint) : wound(0U);
-        };
-        const auto far = [&](const float pixel) {
-            const float band = outline_coverage(tie_at(held.site.point.xy).across.pulled_back(steps), 2.0F * half_turns * width).value;
-            return cord.averaged(form, rows.axes[0]) * metal::mix(metal::min(2.0F * half_turns * width / rows.pitch, 1.0F), band, frequency_clamp(pixel / rows.pitch));
-        };
-        return sample_filtered_cloth<3U>(held.site, metal::min(width, strand), near, far).bedded(held.with<&Surface_state::stock>(held.site)).with<&Surface_state::stock>(held.stock);
-    };
-    return turns > 0U && spacing * cord.strand.diameter > 0.0F ? tied() : held;
 }
 
 #endif

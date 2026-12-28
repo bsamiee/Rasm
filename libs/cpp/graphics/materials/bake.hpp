@@ -53,7 +53,8 @@ public:
         float memory,
         scheduling_pace pace) -> std::expected<std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>>, scheduling::Failure>;
 
-    auto edit(const material_program& program, std::optional<const material_instance&> instance) -> std::expected<void, scheduling::Failure>;
+    auto edit(const material_program& program, std::optional<const material_instance&> instance, std::optional<const material_environment&> around = std::nullopt)
+        -> std::expected<void, scheduling::Failure>;
 
     auto look(Progress progress = {}) -> std::expected<bool, scheduling::Failure>;
 
@@ -95,12 +96,12 @@ private:
     auto preparing_steps(bool returns = true) -> std::vector<Forming_task>;
     auto comparing_steps(Bake& other, const std::function<void(const Window&)>& compared) -> std::vector<Forming_task>;
 
-    auto plan_overview() -> void;
+    auto plan_overview(const std::optional<Environment>& around) -> void;
     auto follow(const std::array<Tile_seam, 2U>& cuts) -> void;
     auto looked() const -> bool;
     auto rest() -> void;
     auto overview_step(bool returns) -> Forming_task;
-    auto adopt(std::shared_ptr<const Program> stated, Host_object owner) -> void;
+    auto adopt(std::shared_ptr<const Program> stated, Host_object owner, const std::optional<Environment>& around) -> void;
     auto unsurveyed() const -> std::vector<std::size_t>;
     auto fit(std::uint32_t reduction, double beside = 0.0) -> void;
     auto fitted(std::uint32_t reduction, double beside = 0.0) -> std::expected<void, scheduling::Failure>;

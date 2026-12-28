@@ -13,7 +13,7 @@ typedef struct SUBJECT(tone) Lens_vignette {
     Lens lens MEANING("Lens that lets less light through toward its edge. One whose projection has no width covers any picture. Its size then scales the sides of that picture, taken in half "
                       "diagonals, and its center is in shares of them");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the color the darkening reaches");
-    float strength MEANING("Factor on the squared slope of a ray, 1 as in nature");
+    float strength PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the squared slope of a ray, 1 as in nature") USUAL(0.0F, 4.0F);
     float highlights PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the brightest light that keeps its level");
 } Lens_vignette;
 
@@ -63,6 +63,6 @@ static inline auto lens_over(const Lens lens, const float2 extent) -> Lens {
 }
 
 inline auto shape_vignette_applied(const float4 color, const float2 point, const Shape_vignette vignette, const Step_payload payload) -> float4 {
-    return vignetted(color, vignette, payload, [&] { return shape_coverage(shape_sample(Shape_program{payload.first, vignette.program}, point), 0.0F, vignette.falloff); });
+    return vignetted(color, vignette, payload, [&] { return shape_coverage(Shape_program{payload.first, vignette.program}(point.x, point.y), 0.0F, vignette.falloff); });
 }
 #endif

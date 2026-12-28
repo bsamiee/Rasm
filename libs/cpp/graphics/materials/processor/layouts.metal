@@ -1,7 +1,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/surfaces/location.h"
-#include "layouts.h"
+#include "layouts.hpp"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

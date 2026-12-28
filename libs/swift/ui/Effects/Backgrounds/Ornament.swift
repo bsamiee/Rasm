@@ -1,5 +1,5 @@
-public import CoreGraphics
 internal import Containers
+public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import Interface
@@ -22,7 +22,7 @@ internal import simd
 
         public func setting<Value: BitwiseCopyable>(_ member: KeyPath<field_ornament, Value>, to value: Value) -> Self { unsafe Self(Field(field.record.setting(member, to: value))) }
 
-        public var strap: shading_ornament_strap { field.record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: field_ornament.self).strap } }
+        public var strap: shading_ornament_strap { unsafe field.record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: field_ornament.self).strap } }
     }
 
     @MemberwiseInit(.public) public struct Pulse: Equatable, Sendable {
@@ -68,20 +68,18 @@ internal import simd
         let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(pointed.x), Float(pointed.y)), time: frame.context.time - Double(max(attack, 0)), strength: strength)] : []
         let live = pulses.filter { pulse in window(of: pulse, in: frame)?.contains(frame.context.time) == true }
         let waves = (pointer + live).suffix(Int(effect_background_most_waves)).map { pulse in
-            effect_background_wave(
-                origin: pulse.origin * SIMD2(Float(extent.width), Float(extent.height)), elapsed: Float(frame.context.time - pulse.time), strength: max(pulse.strength, 0))
+            effect_background_wave(origin: pulse.origin * SIMD2(Float(extent.width), Float(extent.height)), elapsed: Float(frame.context.time - pulse.time), strength: pulse.strength)
         }
         let rows = pattern.rows
-        let laid = CGAffineTransform(scaleX: side, y: -side).concatenating(transform)
-            .concatenating(CGAffineTransform(translationX: origin.x * extent.width, y: origin.y * extent.height)).inverted()
-        let (near, repeats) = rows.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_ornament_rows.self) }.nearest(SIMD2(laid.tx, laid.ty))
+        let laid = CGAffineTransform(scaleX: side, y: -side).concatenating(transform).concatenating(CGAffineTransform(translationX: origin.x * extent.width, y: origin.y * extent.height)).inverted()
+        let (near, repeats) = unsafe rows.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_ornament_rows.self) }.nearest(SIMD2(laid.tx, laid.ty))
         var strap = pattern.strap
         strap.phase += Float(frame.context.cycle(beadsPerSecond))
         let record = effect_background_ornament(
-            strap: strap, frame: metal_packed_float3x2(rows: (SIMD2(Float(laid.a), Float(laid.b)), SIMD2(Float(laid.c), Float(laid.d)), near)), repeats: repeats, behind: behind.unit, kinds: kinds.unit,
-            spread: spread.unit, edge: Float(max(frame.points(softness), 0)), lip: lip.unit, lip_light: max(lipLight, 0), resting: resting.unit, attack: max(attack, 0), decay: decay.positive,
-            speed: (tilesPerSecond * Float(side)).positive, facets: UInt32(min(max(facets, 0), 64)), waves: UInt32(waves.count))
-        return EffectDraw(record, payload: Data(elements: waves) + rows, colors: authoredColors.map { color in color.displayP3(in: frame.context) })
+            strap: strap, frame: metal_packed_float3x2(rows: (SIMD2(Float(laid.a), Float(laid.b)), SIMD2(Float(laid.c), Float(laid.d)), near)), repeats: repeats, behind: behind, kinds: kinds,
+            spread: spread, edge: Float(frame.points(softness)), lip: lip, lip_light: lipLight, resting: resting, attack: attack, decay: decay, speed: tilesPerSecond * Float(side),
+            facets: UInt32(clamping: facets), waves: UInt32(waves.count))
+        return EffectDraw(record, payload: RecordRows(waves) + RecordRows(bytes: rows), colors: authoredColors.map { color in color.displayP3(in: frame.context) })
     }
 }
 
@@ -90,8 +88,7 @@ internal import simd
 extension SurfaceEffect where Self == Ornament {
     public static var truchet: Self { unsafe Self(pattern: .init(.truchet), size: 44, upper: .stated(.orange), lower: .stated(.orange), lipLight: 0.15, beadsPerSecond: 0.48) }
     public static var hexPulse: Self {
-        unsafe Self(
-            pattern: .init(.hexagon).setting(\.strap.width, to: 0.04), size: 26, active: .stated(.cyan), upper: .black, lower: .black, resting: 0.06, facets: 6)
+        unsafe Self(pattern: .init(.hexagon).setting(\.strap.width, to: 0.04), size: 26, active: .stated(.cyan), upper: .black, lower: .black, resting: 0.06, facets: 6)
     }
 }
 
@@ -100,9 +97,7 @@ extension SurfaceEffect where Self == Ornament {
 extension Ornament.Pattern {
     private static let made = Mutex(BoundedCache<Self, Data>(capacity: 64, costLimit: 16 << 20) { _, rows in (cost: rows.count, pinned: false) })
 
-    fileprivate var rows: Data {
-        Self.made.withLock { cache in cache.value(forKey: self) { unsafe field.made(by: field_ornament_made) ?? Data(elements: [shading_ornament_rows()]) } }
-    }
+    fileprivate var rows: Data { Self.made.withLock { cache in cache.value(forKey: self) { unsafe field.made(by: field_ornament_made) ?? RecordRows([shading_ornament_rows()]).bytes } } }
 }
 
 extension shading_ornament_rows {
@@ -121,12 +116,10 @@ extension Ornament {
         let origin = SIMD2(Double(pulse.origin.x), Double(pulse.origin.y))
         let farthest = SIMD2(max(abs(origin.x), abs(1 - origin.x)) * Double(frame.bounds.width), max(abs(origin.y), abs(1 - origin.y)) * Double(frame.bounds.height))
         let tiles = (farthest * farthest).sum().squareRoot() / max(frame.points(size), 1) + 2
-        let tail = Double(decay.positive) * log(max(1, Double(pulse.strength) * 256))
-        let end = pulse.time + tiles / Double(tilesPerSecond.positive) + Double(max(0, attack)) + tail
+        let tail = Double(max(decay, 0.0001)) * log(max(1, Double(pulse.strength) * 256))
+        let end = pulse.time + tiles / Double(max(tilesPerSecond, 0.0001)) + Double(max(0, attack)) + tail
         return origin.x.isFinite && origin.y.isFinite && pulse.strength.isFinite && pulse.strength > 0 && pulse.time.isFinite && end.isFinite && end > pulse.time ? pulse.time..<end : nil
     }
 
-    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? {
-        beadsPerSecond != 0 && pattern.strap.beads > 0 ? nil : pulses.compactMap { pulse in window(of: pulse, in: frame) }
-    }
+    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { beadsPerSecond != 0 && pattern.strap.beads > 0 ? nil : pulses.compactMap { pulse in window(of: pulse, in: frame) } }
 }

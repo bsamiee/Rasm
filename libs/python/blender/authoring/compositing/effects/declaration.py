@@ -17,7 +17,7 @@ from rasm.addons.layout.items import Content
 from rasm.addons.registration.declarations import Declaration
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.operations.blending import Blend, BlendMask
-from rasm.datablocks.animation.curves import Keyframes, numeric_value
+from rasm.datablocks.animation import Keyframes, sample
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Prepared = OpenImageIO.ImageBuf | Estimate[OpenImageIO.ImageBuf] | Mapping[Identifier, Value] | tuple[Raster, Raster]
+type Prepared = OpenImageIO.ImageBuf | Estimate[OpenImageIO.ImageBuf] | Stateful | Mapping[Identifier, Value] | tuple[Raster, Raster]
 
 
 class Mix(Enum):
@@ -55,9 +55,9 @@ class Mix(Enum):
     INPUT = auto()
     """Associated color under the alpha of the picture."""
     RESULT = auto()
-    """Associated color with an alpha of its own."""
+    """Associated color with an alpha of its own, as an effect needs that reads other pixels than its own: their coverage comes with their color."""
     STRAIGHT = auto()
-    """Straight color, associated again under the alpha of the picture. Light at zero alpha loses what the effect adds to black."""
+    """Straight color made from the same pixel, associated again under the alpha of the picture. Light at zero alpha loses what the effect adds to black."""
     REPLACE = auto()
     """No mix: the result takes the place of the picture."""
 
@@ -83,7 +83,7 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True):
     """Captured scene-linear picture and camera geometry of an effect in one view.
 
     `name` is the name of its scene effect, with the key of the effect after it in a layer stack, and `namespace` the owner of its groups.
-    `kept` holds what effects carry from one frame of the render to the next, each under keys of its own.
+    `state` is what the effect returned beside its last picture of this view in the same render, `None` before it returned any.
     """
 
     namespace: str
@@ -93,7 +93,14 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True):
     rasters: tuple[Raster, Raster]
     scene: bpy.types.Scene
     precision: Precision
-    kept: dict[object, object]
+    state: object | None = None
+
+
+class Stateful(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Prepared picture of an effect that goes on from frame to frame, with the state its next frame reads from the stage."""
+
+    image: OpenImageIO.ImageBuf
+    state: object
 
 
 class CompositorRecord(Case, frozen=True, kw_only=True):
@@ -374,7 +381,7 @@ def numbered[R: CompositorRecord](record: R, scene: bpy.types.Scene, /) -> Outco
         return Ok(record)
 
     held = accumulated(
-        runtime_properties(effect, f"inputs.{socket.identifier}").bind(lambda found: numeric_value(found, "value"))
+        runtime_properties(effect, f"inputs.{socket.identifier}").bind(lambda found: sample(found, "value")).map(lambda held: float(held[0]))
         for effect in scene.compositor_effects
         if effect.node_group is not None
         for socket in interface_sockets(effect.node_group)
@@ -418,5 +425,6 @@ __all__ = [
     "Stage",
     "StagedEffect",
     "Start",
+    "Stateful",
     "stated",
 ]

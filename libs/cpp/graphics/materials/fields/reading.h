@@ -76,7 +76,10 @@ typedef struct ROLE(field, 1.0F) SUBJECT(relief) material_curvature {
 
 typedef struct ROLE(field, 1.0F) SUBJECT(relief) material_facing {
     float lean PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Angle of the direction away from straight up, as of driving rain") USUAL(0.0F, 1.2F);
-    float heading PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Way it leans, turned around up from the right of the picture");
+    float heading PARAMETER(parameter_unit_radian,
+        -3.1415927F,
+        3.1415927F,
+        "Way it leans, turned around up from the right of whoever faces a wall, the right of a picture of a floor, or the x of an object, clockwise from above");
     uint32_t surface SURFACE("Surface whose face is measured");
 #ifdef __METAL_VERSION__
     template <typename Read>
@@ -173,7 +176,9 @@ inline auto material_identity::operator()(const Field_site, const Read read) con
     const auto drawn = [&] {
         const uint owner = mixed_word(mixed_word(held.object.object) + held.object.instance);
         const float4 draw = unit_draws(own, seed, uint(source), owner);
-        const float rank = correlated_draw(draw.x, float3(held.unit.center).xy, float2(reach), coherence, float2(held.unit.period), branch(seed, 1U));
+        constexpr float2 upward(0.6F, 0.8F);
+        const float3 center(held.unit.center);
+        const float rank = correlated_draw(draw.x, center.xy + center.z * upward, float2(reach), coherence, held.period.length, branch(seed, 1U));
         return float4(rank, normal_quantile(rank), draw.y, draw.z);
     };
     return Field_sample(named != 0U ? float4(float(own == named), 0.0F, 0.0F, 0.0F) : drawn());
@@ -183,19 +188,19 @@ inline auto material_identity::operator()(const Field_site, const Read read) con
 
 template <typename Read>
 inline auto material_shelter::operator()(const Field_site, const Read read) const -> Field_sample {
-    const Field_sample sky = read.measured(map, float4(0.0F, 0.0F, 1.0F, 1.0F));
+    const Field_sample sky = read.measured(map, uint(material_property_sky), radius);
     return Field_sample(sky.value.wxyz, metal::float2x4(sky.slope[0].wxyz, sky.slope[1].wxyz));
 }
 
 template <typename Read>
 inline auto material_curvature::operator()(const Field_site, const Read read) const -> Field_sample {
-    return read.measured(map, float4(0.0F));
+    return read.measured(map, uint(material_property_convexity), radius);
 }
 
 template <typename Read>
 inline auto material_facing::operator()(const Field_site, const Read read) const -> Field_sample {
     const Surface_state held = read.surface(surface);
-    const float cosine = metal::clamp(metal::dot(slope_normal(metric_relief(held.site, held.height).slope), held.surroundings.toward(lean, heading)), -1.0F, 1.0F);
+    const float cosine = metal::clamp(metal::dot(slope_normal(metric_relief(held.site, held.height).slope), held.toward(lean, heading)), -1.0F, 1.0F);
     return Field_sample(float4(cosine, metal::acos(cosine), 0.0F, 0.0F));
 }
 

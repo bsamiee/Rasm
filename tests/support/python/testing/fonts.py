@@ -4,6 +4,8 @@ from collections.abc import Collection, Iterable, Mapping
 from functools import lru_cache
 from io import BytesIO, StringIO
 from itertools import groupby
+import re
+from types import MappingProxyType
 
 from expression.collections import seq
 from fontTools import agl
@@ -29,10 +31,20 @@ type _Drawing = tuple[int, tuple[_Contour, ...]]
 
 
 @lru_cache
-def _drawn(glyphs: tuple[tuple[str, _Drawing], ...], cmap: tuple[tuple[int, str], ...] | None, features: str, family: str, style: str, ascent: int, descent: int, /) -> bytes:
+def _drawn(
+    glyphs: tuple[tuple[str, _Drawing], ...],
+    cmap: tuple[tuple[int, str], ...] | None,
+    variations: tuple[tuple[tuple[int, int], str | None], ...],
+    features: str,
+    family: str,
+    style: str,
+    ascent: int,
+    descent: int,
+    /,
+) -> bytes:
     drawings: dict[str, _Drawing] = {".notdef": (500, ()), **dict(glyphs)}
     encoding = dict(cmap) if cmap is not None else {ord(code): name for name in drawings if "." not in name and len(code := agl.toUnicode(name)) == 1}
-    if missing := set(encoding.values()).difference(drawings):
+    if missing := {*encoding.values(), *(name for _, name in variations if name is not None)}.difference(drawings):
         raise ValueError(f"Character map names glyphs nobody drew: {', '.join(sorted(missing))}")
     outlines = {name: _pen(contours).glyph() for name, (_, contours) in drawings.items()}
     words = style.casefold().split()
@@ -41,11 +53,11 @@ def _drawn(glyphs: tuple[tuple[str, _Drawing], ...], cmap: tuple[tuple[int, str]
     epoch = timestampSinceEpoch(0)
     builder.updateHead(created=epoch, modified=epoch, macStyle=bold | (italic << 1), fontRevision=1.0)
     builder.setupGlyphOrder(list(drawings))
-    builder.setupCharacterMap(encoding)
+    builder.setupCharacterMap(encoding, uvs=[(code, selector, name) for (code, selector), name in variations] or None)
     builder.setupGlyf(outlines)
     builder.setupHorizontalMetrics({name: (advance, outlines[name].xMin) for name, (advance, _) in drawings.items()})
     builder.setupHorizontalHeader(ascent=ascent, descent=descent)
-    postscript = f"{family}-{style}".replace(" ", "")
+    postscript = re.sub(r"[^\w-]", "", f"{family}-{style}", flags=re.ASCII)[:63]
     builder.setupNameTable({"familyName": family, "styleName": style, "uniqueFontIdentifier": postscript, "fullName": f"{family} {style}", "version": "Version 1.000", "psName": postscript})
     builder.setupOS2(
         sTypoAscender=ascent, sTypoDescender=descent, usWinAscent=ascent, usWinDescent=-descent, usWeightClass=700 if bold else 400, fsSelection=italic | (bold << 5) | ((not (bold or italic)) << 6)
@@ -100,18 +112,27 @@ def _form(tag: str, pairs: tuple[tuple[str, str], ...], /) -> FeatureBlock:
 
 
 def draw_ttf(
-    glyphs: Mapping[str, _Drawing], /, *, cmap: Mapping[int, str] | None = None, features: str = "", family: str = "Probe", style: str = "Regular", ascent: int = 800, descent: int = -300
+    glyphs: Mapping[str, _Drawing],
+    /,
+    *,
+    cmap: Mapping[int, str] | None = None,
+    variations: Mapping[tuple[int, int], str | None] = MappingProxyType({}),
+    features: str = "",
+    family: str = "Probe",
+    style: str = "Regular",
+    ascent: int = 800,
+    descent: int = -300,
 ) -> bytes:
     """Draws a TrueType font from advances, rectangles or polygons, and OpenType feature code.
 
-    Glyph IDs follow drawing order after `.notdef`. An omitted `cmap` derives character mappings from unsuffixed Adobe Glyph List names.
+    Glyph IDs follow drawing order after `.notdef`. An omitted `cmap` derives character mappings from unsuffixed Adobe Glyph List names. Variations name the glyph of a letter and the variation selector after it, or None where the letter keeps its own.
 
     Drawn `.isol`, `.init`, `.medi`, and `.fina` glyphs substitute their drawn base under the declared language systems before custom features.
 
     Returns:
         Compiled TrueType bytes.
     """
-    return _drawn(tuple(glyphs.items()), None if cmap is None else tuple(sorted(cmap.items())), features, family, style, ascent, descent)
+    return _drawn(tuple(glyphs.items()), None if cmap is None else tuple(sorted(cmap.items())), tuple(sorted(variations.items())), features, family, style, ascent, descent)
 
 
 def probe_font(letter_count: int, /, *, required: Iterable[int] = ()) -> tuple[bytes, tuple[int, ...]]:

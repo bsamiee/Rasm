@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "display_lists.h"
@@ -28,10 +29,10 @@
 #include "motions.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
+#include "rhino/threads.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/hosts/scenes.hpp"
@@ -227,6 +228,7 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
             .taken = evaluation.taken,
             .screen = evaluation.screen,
             .unproject = evaluation.unproject,
+            .pinned_depth = evaluation.pinned_depth,
             .view = evaluation.view,
             .viewport = evaluation.viewport,
             .dark = evaluation.dark
@@ -674,9 +676,8 @@ auto define(List& list, Rows rows, Clock::time_point now) -> void {
 // --- [EVALUATION_CACHE]
 
 auto Departure::shown_in(const View& view) -> std::optional<Evaluation&> {
-    const auto found =
-        std::ranges::find_if(evaluations, [&view](const Evaluation& held) { return held.published && held.viewport == view.serial && held.view.id == view.id && held.view.document == view.document; });
-    return found == evaluations.end() ? std::nullopt : std::optional<Evaluation&>{*found};
+    return data::outcomes::find(
+        evaluations, [&view](const Evaluation& held) { return held.published && held.viewport == view.serial && held.view.id == view.id && held.view.document == view.document; });
 }
 
 auto List::evaluation(unsigned int serial, bool full) & [[clang::lifetimebound]] -> std::optional<Evaluation&> {

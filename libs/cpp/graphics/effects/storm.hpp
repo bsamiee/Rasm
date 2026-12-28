@@ -20,7 +20,6 @@ namespace graphics::effects {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-inline constexpr auto gravity = 9.80665F;
 inline constexpr auto water_density = 998.0F;
 inline constexpr auto hour_of_millimeters = 3.6e6F;
 
@@ -71,11 +70,7 @@ inline auto prevailing(std::span<const shading_weather_spell> lived) -> shading_
 inline auto accepted(const shading_weather_storm& storm) -> std::expected<void, scheduling_refusal> {
     return scheduling::within("storm.count", storm.count, 1U, shading_weather_most_spells).and_then([&] {
         return scheduling::each_row(std::span{storm.spells}.first(storm.count), [](const shading_weather_spell& spell, std::uint32_t row) static {
-            return scheduling::every(scheduling::within("storm.spells.seconds", spell.seconds, 0.0, scheduling::greatest_finite, row),
-                scheduling::within("storm.spells.wind.roughness", spell.wind.roughness, scheduling::least_normal, scheduling::greatest_finite, row),
-                scheduling::within("storm.spells.wind.gust_length", spell.wind.gust_length, scheduling::least_normal, scheduling::greatest_finite, row),
-                scheduling::within("storm.spells.fall.rate", spell.fall.rate, 0.0, scheduling::greatest_finite, row),
-                scheduling::within("storm.spells.fall.frozen", spell.fall.frozen, 0.0, 1.0, row));
+            return scheduling::entry_within_limits<&shading_weather_storm::spells>(spell, row, spell.seconds, spell.wind.roughness, spell.wind.gust_length, spell.fall.rate, spell.fall.frozen);
         });
     });
 }

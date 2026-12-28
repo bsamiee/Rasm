@@ -1,0 +1,29 @@
+{
+    "effect_aurora_curtains": {
+        "arc": {
+            "thickness": 1500.0,
+            "count": 1,
+            "spacing": 20000.0,
+            "fast": { "flux": 0.008, "energy": 4.0 },
+            "slow": { "flux": 0.002, "energy": 0.3 },
+            "folds": { "depth": 0.08, "length": 250000.0, "life": 300.0 },
+            "curls": { "depth": 0.04, "length": 30000.0, "life": 60.0 },
+            "ray_depth": 0.15,
+            "ray_length": 4000.0,
+            "ray_speed": 500.0
+        },
+        "curtain": {
+            "thickness": 600.0,
+            "count": 2,
+            "spacing": 25000.0,
+            "fast": { "flux": 0.04, "energy": 8.0 },
+            "slow": { "flux": 0.006, "energy": 0.25 },
+            "folds": { "depth": 0.3, "length": 90000.0, "life": 60.0 },
+            "curls": { "depth": 0.25, "length": 12000.0, "life": 8.0 },
+            "ray_depth": 0.7,
+            "ray_length": 1200.0,
+            "ray_speed": 4000.0
+        }
+    },
+    "effect_aurora": { "arc": { "curtains": "arc", "green": [1.0, 1.0, 1.0], "red": [1.0, 1.0, 1.0], "nitrogen": [1.0, 1.0, 1.0], "radius": 6360000.0, "exposure": 30.0, "samples": 96, "resolution": 1024 }, "curtain": { "base": "arc", "curtains": "curtain", "exposure": 20.0, "samples": 160, "resolution": 2048 } }
+}

@@ -20,14 +20,14 @@ inline auto opened(metal_iris_parameters iris) -> metal_iris_parameters {
 }
 
 inline auto prepared_opening(scheduling::Plan& plan, const metal_iris_parameters& iris, const Lens_glass& glass, std::uint32_t aperture, std::uint32_t opening) -> scheduling::Resource {
-    auto content = scheduling::plane(scheduling_format_rgba16_float, lens_opening_side, lens_opening_side);
+    auto content = scheduling::standing_whole(scheduling::plane(scheduling_format_rgba16_float, lens_opening_side, lens_opening_side));
     content.levels = most_levels(content);
-    const auto hung = plan.supplied(aperture, scheduling::plane(scheduling_format_any, 0U, 0U));
+    const auto hung = plan.supplied(aperture, scheduling::standing_whole(scheduling::plane(scheduling_format_any, 0U, 0U)));
     const auto drawn = [&](scheduling::Plan& made, scheduling::Resource shape) {
         const auto finest = made.scratch(level_of(content, 0U));
         made.update({.function = "imaging_lens_opening", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {lens_opening_group, lens_opening_group, 1U}},
             finest,
-            {.resources = {shape}, .records = {scheduling::Record{iris}, scheduling::Record{glass}}},
+            {.resources = {shape}, .records = {scheduling::Record{iris}, scheduling::Record{glass}}, .reach = {scheduling::Reach{}}},
             scheduling_access_written);
         return made.delivered(opening, downsampled(made, finest, content, content.levels));
     };

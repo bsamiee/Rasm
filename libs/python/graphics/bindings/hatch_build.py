@@ -1,12 +1,15 @@
-"""Packs native libraries into the distributions of a package, each with what its build wrote beside it, or a listing alone. Packages that ship one link this file."""
+"""Packs what CMake projects build into the distributions of a package, or the listing of a library alone. Packages that ship any of it link this file."""
 
+from collections.abc import Iterable
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
+import sysconfig
 from tempfile import TemporaryDirectory
-from typing import override
+from typing import Any, override
 
 from hatchling.builders.config import BuilderConfig
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
@@ -15,59 +18,53 @@ from packaging.tags import mac_platforms
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class NativeLibraryHook(BuildHookInterface[BuilderConfig]):
-    """Adds the libraries of CMake projects where this checkout or source distribution holds them, `denoiser` for the project `<owner>-denoiser`.
+class NativeBuildHook(BuildHookInterface[BuilderConfig]):
+    """Adds the files of CMake projects, under the names of their projects, by which one library finds another beside it.
 
     The manifest states:
-    - `projects`, `configuration`, `platform`: Projects to pack, the preset that builds them and the one platform it builds for
+    - `projects`, `configuration`: Projects to pack, and the preset that builds them, or one for each system by its name in `sys.platform`
+    - `platforms`: Systems and processors their files are for, as `linux-x86_64`, left out where they fit any
     - `folder`: Where the package looks for them, its root if left out
-    - `beside`: Other files and folders of a build, by what follows `<project>-` in their names, which keep that name
-    - `headers`, `exports`: Folders the first library is listed from where nothing is built, its own first, and what its functions open with
+    - `files`: Files and folders each project has to write, `{}` for its name, a library and its listing if left out
+    - `headers`, `exports`: Folders the first library is listed from where none is packed, its own first, and what its functions open with
+
+    A project that builds `<project>-processor` where there is no Metal has that packed as its library.
     """
 
     @override
-    def initialize(self, version: str, build_data: dict[str, object]) -> None:
-        """Packages one native build as a platform wheel, or the listing alone as a wheel for any platform, which `WHEEL_PLATFORM=any` asks for where both build.
+    def initialize(self, version: str, build_data: dict[str, Any]) -> None:
+        """Packages the libraries built for this platform as its wheel, and the listing alone in anything that fits every platform.
 
-        An editable install gets the listing in its environment, at the place a wheel holds it, and a warning where the declarations cannot be listed.
-        A source distribution takes the file behind a link, as this one is to the packages that ship a library.
+        A checkout makes the wheel of a platform. A source distribution holds the listing and no library, so what is built from it is the wheel for any,
+        and an editable install gets the listing too, at the place a wheel holds it. It warns where it goes without.
+        A source distribution takes the file behind a link, as this one is to the packages that link it.
 
         Raises:
-            FileNotFoundError: A source distribution made on another platform lacks the libraries of this one.
+            OSError: No build wrote a file that is packed.
+            CalledProcessError: The declarations of the library cannot be listed.
         """
-        match build_data:
-            case {"force_include": dict() as included}:
-                build_data["force_include"] = {str(Path(str(source)).resolve()): place for source, place in included.items()}
-        names = {project: project.partition("-")[2] for project in self.config["projects"]}
-        listing = f"{next(iter(names.values()))}.json"
+        build_data["force_include"] = {str(Path(source).resolve()): place for source, place in build_data["force_include"].items()}
+        projects, platforms = tuple(self.config["projects"]), self.config.get("platforms", ())
+        listing, listed = f"{projects[0]}.json", "headers" in self.config
         root = next((root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file()), None)
-        if version != "standard":
-            if root is not None:
-                try:
-                    build_data["force_include_editable"] = {str(self._listed(root / "libs/cpp", listing)): self._placed(listing)}
-                except (OSError, subprocess.CalledProcessError) as error:
-                    self.app.display_warning(f"This install holds no {listing}, so nothing that reads it works. {error}")
-            return
-        native = self.config["platform"] == os.environ.get("WHEEL_PLATFORM", f"{sys.platform}-{platform.machine()}")
-        if native and self.target_name == "wheel":
-            build_data.update(pure_python=False, tag=f"py3-none-{next(mac_platforms(self._oldest_system()))}")
         if root is None:
-            needed = [f"lib{name}.dylib" for name in names.values()] if native else []
-            missing = [file for file in (listing, *needed) if not Path(self.root, self._folder, file).is_file()]
-            if missing:
-                raise FileNotFoundError(f"This source distribution holds no {', '.join(missing)}. Build it on {self.config['platform']}, or build the wheel from a checkout")
-            build_data["artifacts"] = [(self._folder / file).as_posix() for file in (*(f"*{name}.*" for name in names.values()), *(f"{file}*" for file in self.config.get("beside", ())))]
+            held = (listing,) if listed else (form.format(project) for project in projects for form in self.config["files"])
+            build_data["artifacts"] = [(self._folder / file).as_posix() for file in held]
             return
-        build = root / ".artifacts" / "cmake" / self.config["configuration"]
-        needed, found = (("lib{}.dylib", "{}.json"), ("{}.metallib", "{}.mtl4archive")) if native else ((), ())
-        packed = {
-            str(source): self._placed(place.format(name))
-            for project, name in names.items()
-            for form, place in {**{form: form for form in (*needed, *found)}, **{f"{{}}-{file}": file for file in self.config.get("beside", ())}}.items()
-            if (source := build / project / form.format(project)).exists() or form in needed
-        }
-        listed = {} if native else {str(self._listed(root / "libs/cpp", listing)): self._placed(listing)}
-        self.build_config.build_force_include.update(listed | packed)
+        native = self.target_name == "wheel" and version == "standard" and f"{sys.platform}-{platform.machine()}".lower() in platforms
+        try:
+            placed = self._listed(root / "libs/cpp", listing) if listed and not native else self._written(root, projects)
+        except (OSError, subprocess.CalledProcessError) as error:
+            if version == "standard":
+                raise
+            self.app.display_warning(f"This install holds no {listing}, so nothing that reads it works. {error}")
+            return
+        if version == "standard":
+            self.build_config.build_force_include.update(placed)
+        else:
+            build_data["force_include_editable"] = placed
+        if native:
+            build_data.update(pure_python=False, tag=f"py3-none-{self._system(map(Path, placed))}")
 
     @property
     def _folder(self) -> Path:
@@ -78,21 +75,37 @@ class NativeLibraryHook(BuildHookInterface[BuilderConfig]):
         return Path(self.build_config.get_distribution_path(f"./{(self._folder / name).as_posix()}")).as_posix()
 
     @staticmethod
-    def _oldest_system() -> tuple[int, int] | None:
-        """Oldest macOS the libraries load on, the deployment target their build read, or this machine's version without one."""
-        match os.environ.get("MACOSX_DEPLOYMENT_TARGET", "").split("."):
-            case [str(major), *rest] if major:
-                return int(major), int(rest[0]) if rest else 0
+    def _system(files: Iterable[Path], /) -> str:
+        """Names the oldest system the libraries load on, by the deployment target of their build on macOS and by the symbols they read on Linux."""
+        match sys.platform, os.environ.get("MACOSX_DEPLOYMENT_TARGET", "").split("."):
+            case "darwin", [str(major), *rest] if major:
+                return next(mac_platforms((int(major), int(rest[0]) if rest else 0)))
+            case "darwin", _:
+                return next(mac_platforms())
+            case "linux", _:
+                versions = {(int(major), int(minor)) for file in files if file.suffix == ".so" for major, minor in re.findall(rb"GLIBC_(\d+)\.(\d+)", file.read_bytes())}
+                return "_".join(("manylinux", *map(str, max((2, 17), *versions)), platform.machine()))
             case _:
-                return None
+                return re.sub(r"\W", "_", sysconfig.get_platform())
 
-    def _listed(self, include: Path, name: str, /) -> Path:
-        """Lists a library from its declarations, compiling no shader."""
+    def _written(self, root: Path, projects: tuple[str, ...], /) -> dict[str, str]:
+        """Places what the build of each project wrote, with the shaders and pipelines a library may have."""
+        preset, needed = self.config["configuration"], self.config.get("files", ({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so"), "{}.json"))
+        build = root / ".artifacts" / "cmake" / (preset if isinstance(preset, str) else preset[sys.platform])
+        names = {project: next((name for name in (project, f"{project}-processor") if all((build / project / form.format(name)).exists() for form in needed)), None) for project in projects}
+        if missing := [project for project, name in names.items() if name is None]:
+            files = ", ".join(form.format(project) for project in missing for form in needed)
+            raise FileNotFoundError(f"No build wrote all of {files}. Run {' and '.join(f'`nx build {project} -c {build.name}`' for project in missing)}")
+        forms = (*needed, "{}.metallib", "{}.mtl4archive")
+        return {str(source): self._placed(form.format(project)) for project, name in names.items() for form in forms if (source := build / project / form.format(name)).exists()}
+
+    def _listed(self, include: Path, name: str, /) -> dict[str, str]:
+        """Lists a library from its declarations, compiling no shader, and places the listing."""
         self._scratch = TemporaryDirectory()
         listing = Path(self._scratch.name, name)
         environment = {**os.environ, "LISTING_EXPORTS": " ".join(self.config.get("exports", ()))}
         subprocess.run((include / "graphics/shading/listing/listing.sh", listing, include, *self.config["headers"]), check=True, env=environment)
-        return listing
+        return {str(listing): self._placed(name)}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

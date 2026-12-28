@@ -23,6 +23,7 @@ extern "C" {
 
 enum : uint32_t {
     viewport_none = ~0U,
+    viewport_most_segments = 1U << 28U,
     viewport_most_steps MEANING("Lines one level can draw") = 1U << 12U,
     viewport_most_levels = 64U,
     viewport_most_pens = 16U,
@@ -81,10 +82,10 @@ typedef struct viewport_topology {
     uint64_t marks MEANING("GPU address of a number for each edge, above 0 where an author marked it. 0 for a body without marks");
     uint64_t attributes MEANING("GPU address of the number each vertex carries for lines of equal value. 0 for a body without them");
 #endif
-    uint32_t first_edge MEANING("Edges of all bodies before it");
+    uint32_t first_edge MEANING("Edges that can draw a line, of all bodies before it");
     uint32_t first_triangle MEANING("Triangles of all bodies before it");
     uint32_t first_vertex MEANING("Vertices of all bodies before it");
-    uint32_t reserved;
+    uint32_t drawn_edges MEANING("Edges of the body that can draw a line, the first of its list");
 } viewport_topology;
 
 // --- [LEVELS]
@@ -105,18 +106,20 @@ typedef struct SUBJECT(form) viewport_level {
     float interval MEANING("Rise from one line to the next, infinity for a single line");
     uint32_t count PARAMETER(parameter_unit_one, 0U, viewport_most_steps, "Lines, counted up from the first");
     uint32_t cut MEANING("Plane of the section it draws the cut of, counted from 1, which then stands in for the plane above. 0 for any other line");
+    uint32_t material MEANING("Material whose surfaces it is drawn on, as a site beside a building. viewport_every_surface for each");
 } viewport_level;
 
 // --- [DRAWING]
 
 typedef struct SUBJECT(form) viewport_lines {
+    viewport_section section;
     uint32_t bodies PARAMETER(parameter_unit_one, 1U, UINT32_MAX, "Bodies drawn");
-    uint32_t edges MEANING("Edges of all bodies");
+    uint32_t edges MEANING("Edges that can draw a line, of all bodies");
     uint32_t triangles MEANING("Triangles of all bodies");
     uint32_t vertices MEANING("Vertices of all bodies");
     uint32_t pens PARAMETER(parameter_unit_one, 1U, viewport_most_pens, "Pens given");
     uint32_t levels PARAMETER(parameter_unit_one, 0U, viewport_most_levels, "Levels given");
-    uint32_t segments PARAMETER(parameter_unit_one, 1U, 1U << 30U, "Segments there is room for");
+    uint32_t segments PARAMETER(parameter_unit_one, 1U, viewport_most_segments, "Segments there is room for");
     uint32_t samples PARAMETER(parameter_unit_one, 1U, UINT32_MAX, "Samples there is room for, one for each length of spacing the lines cover");
     uint32_t joints PARAMETER(parameter_unit_one, 1U, UINT32_MAX, "Joints there is room for");
     uint32_t ribbons PARAMETER(parameter_unit_one, 1U, UINT32_MAX, "Ribbons there is room for");
@@ -133,22 +136,27 @@ typedef struct SUBJECT(form) viewport_lines {
 #ifndef __METAL_VERSION__
 typedef struct SUBJECT(form) viewport_drawing {
     viewport_lines lines;
-    viewport_section section;
     const viewport_pen* pens;
     const viewport_level* _Nullable levels;
-    uint32_t notched PARAMETER(parameter_unit_one, 0U, 1U, "1 takes away only what lies beyond every plane, as a cutaway does");
-    uint32_t reserved;
 } viewport_drawing;
 
 typedef struct viewport_mesh {
     const packed_float3* positions;
     const uint32_t* _Nullable triangles MEANING("Three vertices for each triangle");
     const uint32_t* _Nullable lines MEANING("Two vertices for each line an author drew. One that runs along an edge of the surface marks it, and any other is an edge without a triangle");
+    const packed_float3* _Nullable normals MEANING("Outward normal at each triangle corner, or at each vertex. Null for flat faces");
+    const uint32_t* _Nullable slots MEANING("Material slot of each triangle, null for one");
+    const uint32_t* _Nullable parts MEANING("Part each triangle belongs to, null for one");
     uint32_t vertex_count;
     uint32_t triangle_count;
     uint32_t line_count;
-    uint32_t reserved;
+    viewport_vertex_flags by_vertex MEANING("Whether its normals go by vertex, in place of by triangle corner");
 } viewport_mesh;
+
+typedef struct viewport_edge_counts {
+    uint32_t written MEANING("Edges of the mesh, 0 where memory ran out");
+    uint32_t drawn MEANING("Those that can draw a line in some view, which come first. Any other lies inside a smooth surface of one part and material");
+} viewport_edge_counts;
 #endif
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_drawing_role : uint32_t {
@@ -201,9 +209,11 @@ typedef struct viewport_line_counts {
 
 typedef struct viewport_junction {
 #ifdef __METAL_VERSION__
+    metal::atomic_uint key;
     metal::atomic_uint lines;
     metal::atomic_uint total;
 #else
+    uint32_t key MEANING("Number of the vertex under that of the pen, counted from 1. 0 for a free row");
     uint32_t lines MEANING("Segments of one pen that end at a vertex");
     uint32_t total MEANING("Sum of their numbers, which gives either of two from the other");
 #endif
@@ -227,9 +237,9 @@ typedef struct viewport_line_sample {
 
 #ifndef __METAL_VERSION__
 [[gnu::nothrow]]
-MEANING("Finds the edges of a mesh, each with the first two triangles beside it, in the order of their vertices. Vertices at one place count as one, so a seam of normals is no free edge, and a "
-        "triangle that closes to a line, as at a pole, parts no two faces. Takes "
-        "room for three edges for each triangle and one for each line. Returns how many it wrote, 0 where memory ran out") uint32_t viewport_edges_write(const viewport_mesh* mesh,
+MEANING("Finds the edges of a mesh, each with the first two triangles beside it, those that can draw a line before the others and both in the order of their vertices. Vertices at one place count as "
+        "one, so a seam of normals is no free edge, and a triangle that closes to a line, as at a pole, parts no two faces. Takes room for three edges for each triangle and one for each line")
+viewport_edge_counts viewport_edges_write(const viewport_mesh* mesh,
     viewport_edge* edges,
     uint32_t* _Nullable sides MEANING("Three edges for each triangle, from each corner to the next"),
     uint32_t* _Nullable marks MEANING("One number for each edge, 1 where a line runs along it"));
@@ -237,11 +247,11 @@ MEANING("Finds the edges of a mesh, each with the first two triangles beside it,
 
 static_assert(sizeof(viewport_pen) == 64U && alignof(viewport_pen) == 4U);
 static_assert(sizeof(viewport_edge) == 16U && alignof(viewport_edge) == 4U);
-static_assert(sizeof(viewport_topology) == 48U && alignof(viewport_topology) == 8U && __builtin_offsetof(viewport_topology, first_edge) == 32U);
-static_assert(sizeof(viewport_level) == 76U && alignof(viewport_level) == 4U && __builtin_offsetof(viewport_level, light) == 36U);
-static_assert(sizeof(viewport_lines) == 68U && alignof(viewport_lines) == 4U && __builtin_offsetof(viewport_lines, crease) == 40U);
+static_assert(sizeof(viewport_topology) == 48U && alignof(viewport_topology) == 8U && __builtin_offsetof(viewport_topology, drawn_edges) == 44U);
+static_assert(sizeof(viewport_level) == 80U && alignof(viewport_level) == 4U && __builtin_offsetof(viewport_level, light) == 36U);
+static_assert(sizeof(viewport_lines) == 528U && alignof(viewport_lines) == 4U && __builtin_offsetof(viewport_lines, crease) == 500U);
 static_assert(sizeof(viewport_segment) == 92U && alignof(viewport_segment) == 4U && __builtin_offsetof(viewport_segment, kept) == 24U);
-static_assert(sizeof(viewport_line_counts) == 24U && sizeof(viewport_junction) == 8U && sizeof(viewport_line_sample) == 16U);
+static_assert(sizeof(viewport_line_counts) == 24U && sizeof(viewport_junction) == 12U && sizeof(viewport_line_sample) == 16U);
 
 #pragma clang assume_nonnull end
 

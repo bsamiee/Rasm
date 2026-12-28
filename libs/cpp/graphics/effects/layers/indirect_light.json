@@ -1,0 +1,7 @@
+{
+    "effect_indirect_light": {
+        "glow": { "threshold": 0.55, "knee": 0.25, "shade": 1.0, "reach": 256.0, "falloff": 0.01, "tint": [1.0, 1.0, 1.0], "spill": 1.0, "elevation": 0.6, "spacing": 2, "rays": 16, "steps": 16 },
+        "neon": { "threshold": 0.8, "knee": 0.2, "shade": 1.0, "reach": 1000000.0, "falloff": 0.001, "tint": [1.0, 1.0, 1.0], "surface": 1.0, "elevation": 0.35, "spacing": 1, "rays": 32, "steps": 32 },
+        "bounce": { "shade": 1.0, "opacity": 1.0, "reach": 28.0, "falloff": 0.04, "tint": [0.35, 0.35, 0.35], "occlusion": 0.45, "surface": 1.0, "elevation": 0.6, "spacing": 2, "rays": 8, "steps": 4 }
+    }
+}

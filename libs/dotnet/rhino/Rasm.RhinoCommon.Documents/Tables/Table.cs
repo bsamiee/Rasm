@@ -73,7 +73,7 @@ public abstract class Table<T> where T : ModelComponent {
             }), nameof(Nested)));
 
     internal Seq<object?> Content(T row)
-        => _settings.Value.Map(setting => setting.Read(row)).Add(ComponentContent.UserData(row)).Add(ComponentContent.Digest(row).ToNullable()).Strict();
+        => _settings.Value.Map(setting => setting.Read(row)).Add(ComponentContent.Digest(row).Match<object?>(Some: static digest => digest, None: () => ComponentContent.UserData(row))).Strict();
 
     private static bool Same(Seq<object?> left, Seq<object?> right) => left.Zip(right).ForAll(static pair => Conversions.Same(pair.First, pair.Second));
 

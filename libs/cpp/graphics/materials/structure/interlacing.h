@@ -354,7 +354,7 @@ inline auto material_interlacing::operator()(const Surface_location at, const Pa
     const uint count = metal::min(ways.count, interlaced_ways_limit);
     const Steps<interlaced_ways_limit> every(count);
     const auto way_of = [&](const uint way) { return strand(way); };
-    const auto weave = strand_crossings(count, way_of, crossings, period);
+    const auto weave = strand_crossings(count, way_of, crossings, period.on(at));
     const float2 site = weave.stated * at.point.xy;
     const metal::float2x2 pixel = weave.stated * metal::float2x2(at.dx.xy, at.dy.xy);
     const auto axis = [&](const float2 heading) { return Dual<2>(metal::dot(site, heading), heading * pixel); };

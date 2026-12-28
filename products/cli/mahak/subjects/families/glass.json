@@ -46,7 +46,7 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_glass", "base": "float" },
-            { "stage": "material_fingerprints", "base": "hand", "spacing": 0.028, "share": 0.9, "slide": 0.7, "disorder": 1.2, "unevenness": 0.5, "hiding": 0.14 },
+            { "stage": "material_fingerprints", "base": "hand", "spacing": 0.028, "share": 0.9, "slide": 0.7, "disorder": 1.2, "unevenness": 0.5, "thickness": 1e-6 },
             { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.05 } }
         ]
     },

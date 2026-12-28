@@ -38,9 +38,6 @@ typedef struct ROLE(finish, 0.02F) SUBJECT(pattern) material_printing {
     material_ringing ringing;
     uint32_t seed SEED("Draw of the print");
     STAGE
-#ifdef __METAL_VERSION__
-    auto step() const -> float;
-#endif
 } material_printing;
 
 #ifdef __METAL_VERSION__
@@ -67,15 +64,11 @@ static inline auto terraced(const Dual<2> across, const float layer, const float
 
 // --- [LAYERS]
 
-inline auto material_printing::step() const -> float {
-    const float rise = metal::sin(incline);
-    return rise > 0.0F ? layer / rise : width;
-}
-
 [[gnu::always_inline]] inline auto material_printing::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.site;
     const float pixel = at.footprint();
-    const float stated = step();
+    const float rise = metal::sin(incline);
+    const float stated = rise > 0.0F ? layer / rise : width;
     const Repeating_guide courses = straight_guide(at, turn, float2(loop, stated), held.period);
     const Strand_guide path = courses.path;
     const float lap = courses.step.x;

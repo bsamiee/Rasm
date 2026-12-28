@@ -121,6 +121,8 @@ auto texture_of(id<MTLResource> _Nullable resource) -> id<MTLTexture> _Nullable 
 
 auto buffer_of(id<MTLResource> _Nullable resource) -> id<MTLBuffer> _Nullable { return [resource conformsToProtocol:@protocol(MTLBuffer)] ? static_cast<id<MTLBuffer>>(resource) : nil; }
 
+auto grants(id<MTLTexture> texture, MTLTextureUsage usage) -> bool { return texture.usage == MTLTextureUsageUnknown || (texture.usage & usage) == usage; }
+
 auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> id<MTLTexture> _Nullable {
     return [whole newTextureViewWithPixelFormat:whole.pixelFormat
                                     textureType:(plane != 0U ? MTLTextureType2D : whole.textureType)

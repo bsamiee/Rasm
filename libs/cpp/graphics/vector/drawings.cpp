@@ -29,6 +29,7 @@ namespace {
 using data::outcomes::borrowed;
 using graphics::scheduling::Digest;
 using graphics::scheduling::each_row;
+using graphics::scheduling::entry_within_limits;
 using graphics::scheduling::greatest_finite;
 using graphics::scheduling::within;
 using graphics::vector::Block;
@@ -161,8 +162,9 @@ auto checked(const vector_paint& paint, const Drawing_rows& rows) -> std::expect
     };
     switch (paint.kind) {
     case vector_paint_kind_solid:
-    case vector_paint_kind_image:
         return {};
+    case vector_paint_kind_image:
+        return within("paints.image", paint.image.handle != 0U ? 1.0 : 0.0, 1.0, 1.0);
     case vector_paint_kind_linear:
     case vector_paint_kind_radial:
     case vector_paint_kind_conic:
@@ -181,7 +183,7 @@ auto checked(const vector_node& node, std::uint32_t row, const Drawing_rows& row
     return within("nodes.kind", node.kind, vector_node_kind_shape, vector_node_kind_instances)
         .and_then([&] { return below("nodes.item", node.item, counts[node.kind]); })
         .and_then([&] { return within("nodes.count", node.count, 0.0, node.kind == vector_node_kind_shape ? 0.0 : static_cast<double>(rows.nodes.size() - row)); })
-        .and_then([&] { return within("nodes.opacity", static_cast<double>(node.opacity), 0.0, 1.0); })
+        .and_then([&] { return entry_within_limits<&vector_drawing::nodes>(node, 0U, node.opacity); })
         .and_then([&] { return within("nodes.blend_mode", node.blend_mode, blending_mode_code_normal, blending_mode_code_hard_mix); })
         .and_then([&] { return finite("nodes.transform", matrix); });
 }

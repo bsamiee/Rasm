@@ -1,9 +1,10 @@
+internal import Encoding
 public import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol FieldRecord: Editable {}
+public protocol FieldRecord: ListedRecord, Editable {}
 
 public protocol FieldDesign: Hashable, Sendable { func field(over extent: SIMD2<Float>) -> Field }
 
@@ -37,6 +38,7 @@ public struct Field: Hashable, Sendable {
     public init<Record: FieldRecord & BitwiseCopyable>(_ record: Record, _ members: FieldMember<Record>...) { self.init(AuthoredRecord(record, members)) }
 
     package var record: AuthoredRecord { node.record }
+    internal var design: (any FieldDesign)? { node.design }
 
     package func record(over extent: SIMD2<Float>) -> AuthoredRecord { node.design?.field(over: extent).record(over: extent) ?? node.record }
 
@@ -50,9 +52,7 @@ public struct Field: Hashable, Sendable {
         }
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.node === rhs.node || lhs.node.digest == rhs.node.digest && lhs.node.designed == rhs.node.designed && lhs.record == rhs.record
-    }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.node === rhs.node || lhs.node.digest == rhs.node.digest && lhs.node.designed == rhs.node.designed && lhs.record == rhs.record }
 
     public func hash(into hasher: inout Hasher) { hasher.combine(node.digest) }
 }
@@ -71,6 +71,12 @@ extension field_stroke: FieldRecord {}
 extension field_time: FieldRecord {}
 extension field_touches: FieldRecord {}
 extension field_value: FieldRecord {}
+
+extension Field: Codable {
+    public init(from decoder: any Decoder) throws(any Error) { self = try DesignParts.of(decoder.userInfo).field(JSONValue(from: decoder)) }
+
+    public func encode(to encoder: any Encoder) throws(any Error) { try DesignParts.of(encoder.userInfo).stated(self).encode(to: encoder) }
+}
 
 // --- [SOURCES]
 
@@ -99,7 +105,7 @@ extension Field {
         _ figures: [field_figure], picture: FieldPicture? = nil, at place: field_placement = .init(basis: .site, origin: .init(), turn: .init()), joined: Float = 0, depth: Int = 0
     ) -> Self {
         let record = unsafe field_shape(figures: .init(), picture: .init(), place: place, joined: joined, depth: UInt32(max(0, depth)))
-        let pictures: [FieldMember<field_shape>] = picture.map { picture in unsafe [.picture(picture, at: \.picture)] } ?? []
+        let pictures: [FieldMember<field_shape>] = unsafe picture.map { picture in unsafe [.picture(picture, at: \.picture)] } ?? []
         return unsafe Self(AuthoredRecord(record, [.rows(figures, at: \.figures)] + pictures))
     }
 
@@ -111,9 +117,9 @@ extension Field {
         return unsafe Self(stroke, .rows(waypoints, at: \.waypoints))
     }
 
-    public static func stroke(
-        along stations: [field_branch_station], reading: field_stroke_reading = .place, width: Float = 1, reach: Float = .infinity
-    ) -> Self { stroke(stations.map(field_branch_waypoint), reading: reading, width: width, reach: reach) }
+    public static func stroke(along stations: [field_branch_station], reading: field_stroke_reading = .place, width: Float = 1, reach: Float = .infinity) -> Self {
+        stroke(stations.map(field_branch_waypoint), reading: reading, width: width, reach: reach)
+    }
 }
 
 // --- [COMBINATIONS]

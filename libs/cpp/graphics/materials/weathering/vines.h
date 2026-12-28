@@ -66,7 +66,7 @@ typedef struct ROLE(wear, 2.0F) SUBJECT(pattern) material_vines {
     STAGE
 } material_vines;
 
-static_assert(sizeof(material_vine_paths) == 124U && sizeof(material_vine_reading) == 124U);
+static_assert(sizeof(material_vine_paths) == 120U && sizeof(material_vine_reading) == 120U);
 
 #ifdef __METAL_VERSION__
 
@@ -103,9 +103,9 @@ struct Vine_stems {
     const float climbing = speed * years.vigor(needs).value;
     const auto grown = [&] {
         const Ground_frame frame = Ground_frame::of(held);
-        const Repeating_lattice strips = repeating(metal::float2x2(float2(spacing, 0.0F), float2(0.0F)), held.period, metal::precise::atan2(-frame.gravity.x, frame.gravity.y));
+        const Repeating_lattice strips = repeating(metal::float2x2(float2(spacing, 0.0F), float2(0.0F)), held.period, metal::precise::atan2(frame.pull[0].y, frame.pull[0].x));
         const int count = strips.columns();
-        const float turned = metal::dot(held.shape(reach).slope, along_gravity(held.surroundings.facing.xy, float2(1.0F, 0.0F)));
+        const float turned = metal::dot(held.shape(reach).slope, held.surroundings.along_gravity(float2(1.0F, 0.0F)));
         const Dual<2> place = held.site.along(frame.axes * float3(strips.stated[0].x, strips.stated[1].x, 0.0F)) + (pull * turned - start);
         const float times = safe_div(climbed.value, forking);
         const int fork = int(metal::min(uint(times), metal::min(forks, uint(material_vine_forks))));

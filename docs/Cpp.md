@@ -179,11 +179,11 @@ Functions a manifest calls:
 |  [03]   | `target_components(<target> <target>…)`                            | Composes a shared library of other targets and publishes their C headers                        |
 |  [04]   | `target_frameworks(<target> <scope> …)`                            | Links Apple frameworks by path in the tree and by name once installed                           |
 |  [05]   | `target_metallib(<target> …)`                                      | Compiles the shader library of a target, after `include(metallib)`                              |
-|  [06]   | `target_metal_archive(<target> <program> …)`                       | Adds `<target>_archive`, compiling pipelines ahead for every GPU into `<target>.mtl4archive`    |
-|  [07]   | `package_listing(<output> PACKAGES <folders>…)`                    | Generates a listing or preset source from package folders, with optional dependencies in `FROM` |
+|  [06]   | `target_metal_archive(<target> <program> …)`                       | Adds `<target>_archive` to precompile captured pipelines into `<target>.mtl4archive`            |
+|  [07]   | `package_listing(<output> PACKAGES <folders>…)`                    | Generates a listing, presets or limit tables from `PACKAGES` and optional inputs in `FROM`      |
 |  [08]   | `target_listing(<target> PACKAGES <targets>… EXPORTS <prefixes>…)` | Writes and installs `<target>.json` with the package records, C interface and digest            |
 |  [09]   | `target_presets(<target> <folder>…)`                               | Adds `<folder>/presets.h` with one `<record>_<look>` constant per fixed look                    |
-|  [10]   | `target_limits(<target> <folder>…)`                                | Compiles the ranges a folder states with `PARAMETER` into a library, for its plans to refuse by |
+|  [10]   | `target_limits(<target> <folder>…)`                                | Generates and compiles `limits.cpp` from the `PARAMETER` ranges in each folder’s headers        |
 |  [11]   | `target_metal_sources(<target> SOURCES <files>…)`                  | Lowers shaders to C++ and links the emulation library                                           |
 |  [12]   | `target_metal_host_sources(<target> <files>…)`                     | Compiles host sources as C++ for emulation                                                      |
 
@@ -461,9 +461,9 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - Cases run under API and shader validation. Tag a case `[native]` where validation changes what it measures or takes minutes
 - Cases tagged `[ends]` run before every other case of their suite, which wait for them to pass. Use one where a shader can run without end
 - `target_metallib` writes `<target>.metallib` under `CMAKE_RUNTIME_OUTPUT_DIRECTORY`. A `LISTING` function receives the output path, both digests and the published `INTERFACE` sources
-- Plans refuse a member past the limits `target_limits` compiled with `within_limits(record, record.member)`, and an entry of a list with `entry_within_limits<&Record::list>(entry, row, entry.member)`, both in `scheduling/limits.hpp`. Naming no member checks every limit of the record
-- `presets.h` ends in a list of its looks, `<FOLDER>_PRESETS(APPLY)`. An output named `*.swift` holds them as static members, and the controls of each annotated record as text of its extension
-- Looks that follow a field or hold a picture stay out of both, with a line in the build output
+- Plans use `within_limits(record, record.member)` for a record and `entry_within_limits<&Record::list>(entry, row, entry.member)` for a list entry. Both functions in `graphics/scheduling/limits.hpp` check all declared ranges when the member arguments are omitted
+- `presets.h` lists the folder’s looks in `<FOLDER>_PRESETS(APPLY)`. [SwiftPM](Swift.md#03-manifests) generates Swift extensions from the same listing
+- Both generators report and skip looks that follow a field, define a response or hold a picture or pointer
 - Faults name their file and line, all in one run. Those of a listed package stop its build, and one of a package it draws from warns and leaves out that look or limit
 - Other hosts read a look by its name from the listing
 - A package adds facts of its own through a `listing.jq` beside its headers, as materials do for stages and channels
@@ -475,7 +475,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`, and adds its folder to where they look
 - Release builds move the sources of a Metal library to `<target>.metallibsym` beside it, which Xcode opens to show the source of a capture
 - Libraries keep their line tables, as `metal-strip` leaves every pipeline of an archive unfound
-- The program `target_metal_archive` runs is a target or a path. It opens the built library, builds its pipelines and writes their script to the path in its last argument
+- Pass the capture program to `target_metal_archive` as an executable target or path. The program opens the built library, creates its pipelines and writes the pipeline script to the path in its last argument
 - `LINK_OPTIONS` reaches the link alone. `LINK_LIBRARIES` names targets whose Metal libraries this one links against
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`
 

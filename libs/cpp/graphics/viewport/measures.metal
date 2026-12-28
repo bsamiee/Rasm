@@ -103,7 +103,8 @@ inline auto turn_about(const float3 direction, const float3 axis, const float3 s
 
 [[kernel]] void viewport_measured(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const viewport::Surface_textures given,
-    const metal::texture2d<float, metal::access::read> scene [[texture(5)]],
+    const metal::texture2d<float, metal::access::read> scene_positions [[texture(5)]],
+    const metal::texture2d<float, metal::access::read> scene_depths [[texture(6)]],
     const constant viewport_measure& settings [[buffer(0)]],
     constant metal_light* const lamps [[buffer(1)]]) {
     const uint2 pixel = grid_position();
@@ -113,8 +114,7 @@ inline auto turn_about(const float3 direction, const float3 axis, const float3 s
     const float3 axis(measure.axis);
     const float depth = surfaces.view.distance(surface.position);
     const auto behind = [&] {
-        const auto front = [&] { return metal::is_null_texture(given.positions) ? measure.camera.depth(scene.read(pixel).r) : surfaces.view.distance(scene.read(pixel)); };
-        const float gap = metal::is_null_texture(scene) ? 0.0F : depth - front();
+        const float gap = depth - viewport::Surfaces<viewport::View>{surfaces.view, scene_positions, {}, {}, scene_depths}.distance(int2(pixel));
         return present(gap, gap > measure.tolerance);
     };
     const auto lit = [&] {

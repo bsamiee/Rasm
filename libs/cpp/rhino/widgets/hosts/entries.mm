@@ -24,10 +24,10 @@
 #include "data/outcomes/requirements.hpp"
 #include "overlay.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/text.hpp"
+#include "rhino/threads.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
@@ -145,8 +145,7 @@ auto resolve_field(const Overlay& owner, const Held_part& row, unsigned int view
         field.component = column;
         field.candidate.part = row.index;
         auto offered = fields_at(owner, row.part(), viewport);
-        const auto found = std::ranges::find(offered, field_key(field), field_key);
-        return found == offered.end() ? std::nullopt : std::optional{*found};
+        return borrowed(std::ranges::find(offered, field_key(field), field_key), offered.end());
     };
     return field.box.IsValid() ? component.and_then(placed) : unplaced();
 }
@@ -283,7 +282,7 @@ auto Entry::Draw(CRhinoDisplayPipeline& pipeline) -> void {
     const auto now = Clock::now();
     values::contain([&] {
         const values::Protected_region region;
-        const auto owner = output_pass(pipeline) ? nullptr : overlay_.lock();
+        const auto owner = viewport::output_pass(pipeline) ? nullptr : overlay_.lock();
         const auto active = viewport::active_viewport_of(pipeline);
         const auto accepted =
             owner && active ? shown_in(*owner, *active).and_then([&](Held_part target) { return place(*owner, target, now) ? std::optional{std::move(target)} : std::nullopt; }) : std::nullopt;
@@ -555,7 +554,7 @@ auto Entry::OnEditCanceled() -> void {
 auto Entry::close(Overlay& overlay, Clock::time_point now, bool keep) -> void {
     const values::Protected_region region;
     const auto ended = overlay.entry.get() == this ? std::exchange(overlay.entry, nullptr) : nullptr;
-    values::Protected_region::end(ended);
+    values::Protected_region::retire(ended);
     std::ranges::for_each(borrowed(ended.get()), [&](Entry& entry) {
         const bool owned = entry.HasKeyboardFocus();
         const auto prior = overlay.focus;
@@ -598,7 +597,8 @@ auto parse_value(const List& list, const Rows& rows, std::uint32_t component, st
     suffix.TrimLeftAndRight();
     ON_wString typed = text;
     typed.TrimLeftAndRight();
-    const bool share = values::view_of(typed).ends_with(L'%') && !values::view_of(suffix).ends_with(L'%');
+    const auto in_percent = [](const ON_wString& written) static { return values::view_of(written).ends_with(L'%') || values::view_of(written).ends_with(L'\u066A'); };
+    const bool share = in_percent(typed) && !in_percent(suffix);
     const Scale scale = scale_of(stated);
     const auto relative = [&](double percent) {
         const double initial = list.values[component].initial;
@@ -607,8 +607,8 @@ auto parse_value(const List& list, const Rows& rows, std::uint32_t component, st
         const bool bounded = range.Min() < range.Max() && std::isfinite(range.Min()) && std::isfinite(range.Max());
         return stated.whole != 0.0 ? fraction * stated.whole : bounded ? std::lerp(range.Min(), range.Max(), fraction) : fraction * initial;
     };
-    constexpr rhino_format plain_number{
-        .factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = 0, .dimension = 0, .kind = rhino_format_kind_number, .angle = {}, .reserved = {}
+    const rhino_format plain_number{
+        .factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = 0, .dimension = 0, .kind = rhino_format_kind_number, .angle = {}, .reserved = {}, .zero = format.zero
     };
     return parse(rows, share ? plain_number : format, share ? typed.Left(typed.Length() - 1) : typed, document, space).transform([&](double value) { return share ? relative(value) : value; });
 }

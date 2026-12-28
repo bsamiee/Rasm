@@ -10,7 +10,6 @@
 #include "skin.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
@@ -79,15 +78,6 @@ typedef struct SUBJECT(relief) material_follicles {
     material_regions regions MEANING("Size of a mouth and the skin around it on the belly and the neck");
 } material_follicles;
 
-typedef struct SUBJECT(color) material_corium {
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the grain layer that lies over it, 0 for a hide no wear bares") USUAL(0.0001F, 0.0005F);
-    float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of that thickness between places, over it, which frays the border of a worn one") USUAL(0.1F, 0.4F);
-    float reach PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance between places where it is thick and where it is thin") USUAL(0.002F, 0.03F);
-    packed_float3 color COLOR("Color of its fiber before any dye, linear Rec.709");
-    float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bared fiber that stands in a fine fuzz") USUAL(0.0F, 0.6F);
-    material_strands fibers MEANING("Bundles of fiber thick enough to see one by one");
-} material_corium;
-
 typedef struct ROLE(substance, 0.1F) SUBJECT(relief) material_hide {
     material_constituent body MEANING("Tanned fiber before any dye");
     material_anatomy anatomy MEANING("Cut of the animal the piece came from");
@@ -110,6 +100,7 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_buffing {
     material_strands fibers MEANING("Bundles of fiber thick enough to see one by one, each lying as the nap does at its place");
     float matting PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Distance bundles stray from the lie of the nap over one clump") USUAL(0.0F, 0.0003F);
     float gap PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light lost between bundles and on the ones that lie lowest");
+    float sheen PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the fibers send back at a grazing look, over what loose ones of their color would") USUAL(0.3F, 1.0F);
     float sanding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the grain ground away before the fibers rise, all of it on a split");
     STAGE
 } material_buffing;
@@ -136,14 +127,8 @@ static inline auto sample_grain_pattern(const material_grain_pattern& grain, con
         int2 run MEANING("Cells of one run have no crease between them");
     };
 
-    struct Borders {
-        Dual<2> near = 0.0F;
-        Dual<2> depth = 0.0F;
-    };
-
     const float2 joined = metal::max(float2(grain.joined), 1.0F);
     const bool lengthwise = joined.x >= joined.y;
-    const float falling = metal::exp2(3.0F - 2.0F * grain.rounding);
     const float2 moments = crease_moments(grain.fullness);
     const auto patched = [&] { return rough<3U>(skin.at, patch_wavelength * grain.patch, brownian, branch(grain.seed, material_grain_pattern_sets)).without_unresolved_variance() * grain.patching; };
     const Dual<2> loosened = M_LN2_F * (grain.regions.belly * skin.belly + grain.regions.neck * skin.neck) + (grain.patch * grain.patching > 0.0F ? patched() : Dual<2>());
@@ -170,32 +155,23 @@ static inline auto sample_grain_pattern(const material_grain_pattern& grain, con
                 return Cell{own.offset, 0.5F * metal::dot(own.offset * metric, own.offset), int2(beside, int(metal::floor(runs.y + unit_draws(int2(beside, 0), seed).x)))};
             });
             const Cell home = unrolled<1, int(row_neighbors)>(cells[0], [&](const int index, const Cell held) { return cells[uint(index)].level < held.level ? cells[uint(index)] : held; });
-            const Dual<2> pixel = 0.5F * skin.pixel / narrow;
-            const auto across = [&](const Cell next) {
-                const float2 way = (next.offset - home.offset) * metric;
-                return length((place[0].mapped(next.level - home.level, way.x) + place[1].mapped(0.0F, way.y)) / (narrow * narrow), pixel);
-            };
-            const float least = unrolled<0, int(row_neighbors)>(INFINITY, [&](const int index, const float before) {
+            const Row_borders borders = unrolled<0, int(row_neighbors)>(Row_borders::of(grain.rounding), [&](const int index, const Row_borders before) {
                 const Cell next = cells[uint(index)];
-                return metal::any(next.run != home.run) ? metal::min(before, next.level - home.level) : before;
+                const auto opened = [&] {
+                    const float2 way = (next.offset - home.offset) * metric;
+                    const Dual<2> away = (place[0].mapped(next.level - home.level, way.x) + place[1].mapped(0.0F, way.y)) / narrow;
+                    const float draw = unit_draws(pcg(uint4(as_type<uint2>(next.run + home.run), seed, 1U))).x;
+                    return before.met(length(away, 0.5F * skin.pixel), lognormal(grain.spread, normal_quantile(draw)));
+                };
+                return metal::any(next.run != home.run) ? opened() : before;
             });
-            const float nearest = metal::length(float2(least / (narrow * narrow), pixel.value));
             const auto bordered = [&]() -> Crease_relief {
-                const Borders found = unrolled<0, int(row_neighbors)>(Borders{}, [&](const int index, const Borders before) {
-                    const Cell next = cells[uint(index)];
-                    const auto opened = [&] {
-                        const Dual<2> weight = powr(across(next) / nearest, -falling);
-                        const float draw = unit_draws(pcg(uint4(as_type<uint2>(next.run + home.run), seed, 1U))).x;
-                        return Borders{before.near + weight, before.depth + weight * lognormal(grain.spread, normal_quantile(draw))};
-                    };
-                    return metal::any(next.run != home.run) ? opened() : before;
-                });
-                const Dual<2> away = powr(found.near, -1.0F / falling) * (nearest * narrow);
+                const Dual<2> away = borders.away();
+                const Dual<2> depth = borders.weight();
                 const Dual<2> profile = crease_profile(away, reach, grain.fullness, 0.0F);
-                const Dual<2> depth = found.depth / found.near;
                 return {profile * depth, -away, profile * min(depth, 1.0F)};
             };
-            return metal::isfinite(least) ? bordered() : Crease_relief{};
+            return metal::isfinite(borders.least) ? bordered() : Crease_relief{};
         };
         const auto averaged = [&] {
             const float crowd = metal::dot(1.0F / joined, 1.0F / (pitch * float2(1.0F, skin.width.value)));
@@ -251,16 +227,16 @@ static inline auto sample_follicles(const material_follicles& set, const Skin_pl
         const auto groups = set.groups.around(skin, seed);
         return fold(Steps<row_neighbors * material_follicle_members>(row_neighbors * set.members), Follicle_relief{skin.along, skin.across}, [&](const uint index, const Follicle_relief held) {
             const Row_member group = groups[index / set.members];
-            const float2 way = group.offset * float2(1.0F, 0.5F * (skin.width.value + group.width));
+            const auto place = group.apart(skin);
+            const float2 way = place.value();
             const auto met = [&] {
                 const uint member = index % set.members;
                 const float4 own = unit_draws(pcg(group.words + 1U + member + kind * material_follicle_members));
                 const float rank = float(member) - 0.5F * (count - 1.0F);
                 const float2 ringed = bearing(math_tau * (unit_draws(group.words).z + float(member) / count)) * ring;
                 const float2 center = float2(set.lag, 0.0F) + set.spacing * (metal::mix(float2(-set.arch * metal::abs(rank), rank), ringed, set.gathering) + set.scatter * (own.xy - 0.5F));
-                return own.w >= set.closed && metal::distance(way, center) < reach
-                           ? grown(held, group.apart(skin) - center, living * lognormal(set.radius_spread, metal::min(normal_quantile(own.z), largest)))
-                           : held;
+                return own.w >= set.closed && metal::distance(way, center) < reach ? grown(held, place - center, living * lognormal(set.radius_spread, metal::min(normal_quantile(own.z), largest)))
+                                                                                   : held;
             };
             return metal::length(way) < gathered + reach ? met() : held;
         });
@@ -310,19 +286,7 @@ inline auto material_hide::operator()(const Surface_state held) const -> Surface
                 (max(folds.strain * bent.openness, grain.strain * cells.openness) * clear).value,
                 max(cells.edge, bent.edge),
                 held.local_visibility * (1.0F - hairs.raised.value * clear.value));
-    const Dual<2> worn = held.surroundings.worn;
-    const auto bared = [&] {
-        const Dual<2> layer = (1.0F + rough(held.stock, corium.reach, brownian, branch(seed, 3U)) * corium.spread) * corium.depth;
-        const Dual<2> gone = positive_share(worn - layer);
-        const Strand_sample bundles = corium.fibers.sampled<4U * material_strand_visits>(straight_guide(held.stock, 0.0F, held.period));
-        const float3 color(corium.color);
-        const auto fiber = with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz>(dielectric_surface(color, 1.0F), 1.0F, float4(metal::sqrt(color), corium.fuzz));
-        return grown.replaced(fiber, gone, grown.constituent)
-            .raised(bundles.height * gone)
-            .with<&Surface_state::pores, &Surface_state::wear, &Surface_state::local_visibility>(
-                mix(grown.pores, 1.0F, gone), grown.wear * (1.0F - gone.value), grown.local_visibility * metal::mix(1.0F, 0.5F + 0.5F * bundles.coverage(), gone.value));
-    };
-    return corium.depth > 0.0F && worn.value > 0.0F ? bared() : grown;
+    return corium.beneath(grown, branch(seed, 3U));
 }
 
 // --- [FINISHING]
@@ -331,18 +295,19 @@ inline auto material_buffing::operator()(const Surface_state held) const -> Surf
     const float kept = 1.0F - sanding;
     const Surface_state napped = nap(
         held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::wear>(held.height * kept, held.coat * kept, mix(held.pores, 1.0F, sanding), held.wear * kept));
+    const Surface_state sleek = napped.with<&Surface_state::surface>(with<&metal_surface_properties::fuzz>(napped.surface, napped.surface.fuzz * float4(float3(sheen), 1.0F)));
     const auto raised = [&] {
         constexpr float returning = 1.0F;
         const Strand_guide laid = straight_guide(held.stock, nap.direction, held.period);
-        const float2 toward = nap.closing(held.period).lying({held.stock}).lean * rotation(nap.direction);
+        const float2 toward = nap.closing(held.period.on(held.stock)).lying({held.stock}).lean * rotation(nap.direction);
         const auto swung = with<&material_strands::orientation, &material_strands::repeat>(
             fibers, fibers.orientation + (metal::any(toward != 0.0F) ? metal::precise::atan2(toward.y, toward.x) : 0.0F), fibers.repeat > 0.0F ? fibers.repeat : returning);
         const Strand_sample found =
             swung.sampled<4U * material_strand_visits>(matting * nap.clump > 0.0F ? laid.steered(undulation(held.stock, float3(nap.clump), branch(nap.seed, 3U)) * matting) : laid);
         const float lit = 1.0F - gap * (1.0F - found.coverage() * (found.order > 0.0F ? found.order : 0.5F));
-        return napped.raised(found.height).with<&Surface_state::local_visibility>(napped.local_visibility * lit);
+        return sleek.raised(found.height).with<&Surface_state::local_visibility>(sleek.local_visibility * lit);
     };
-    return fibers.density > 0.0F ? raised() : napped;
+    return fibers.density > 0.0F ? raised() : sleek;
 }
 
 #endif

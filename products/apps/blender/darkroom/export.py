@@ -14,7 +14,7 @@ from bl_ui.space_node import NODE_MT_node
 from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
 from cycles.ui import CYCLES_RENDER_PT_bake, CYCLES_RENDER_PT_passes
-from expression import identity, snd
+from expression import identity
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
@@ -82,7 +82,7 @@ def _tiff_layers(_addon: Addon, context: bpy.types.Context) -> Iterable["str | t
 
 passes: Final = FileOutputs()
 layers: Final = LayerControls()
-exports: Final = Export(selected=lambda addon, context: HISTORY[addon].selected(context).map(snd), layering=(effect_chain.stack_editor.layering, matte_layering))
+exports: Final = Export(selected=lambda addon, context: HISTORY[addon].selected(context).bind(HISTORY[addon].completed), layering=(effect_chain.stack_editor.layering, matte_layering))
 slots: Final = RenderSlots(render=effect_chain.render)
 delivery: Final = Delivery(
     shown=lambda addon, context: HISTORY[addon].delivered(context),

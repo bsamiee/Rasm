@@ -31,6 +31,22 @@ public import ShadingLayout
     public var drivers: EffectDriver { isMoving ? .clock : [] }
     internal var isMoving: Bool { form.folds.life > 0 || form.curls.life > 0 || form.ray_depth > 0 && form.ray_speed != 0 }
 
+    private func record(seen view: shading_camera_view, at time: Double, encoding: shading_color_encoding) -> effect_aurora {
+        var aurora = unsafe effect_aurora()
+        unsafe (aurora.way_count, aurora.curtains) = (UInt32(clamping: way.count), form)
+        unsafe (aurora.green, aurora.red, aurora.nitrogen) = (packed_float3(green), packed_float3(red), packed_float3(nitrogen))
+        unsafe (aurora.seconds, aurora.seed) = (time, .init(seed: seed, stream: "sky"))
+        unsafe (aurora.axis, aurora.radius) = (packed_float3(axis), radius)
+        unsafe aurora.area = current.map { current in SIMD4(Float(current.ground.midX), Float(current.ground.midY), Float(current.ground.width / 2), Float(current.ground.height / 2)) } ?? .zero
+        unsafe (aurora.exposure, aurora.samples, aurora.resolution) = (exposure, UInt32(clamping: samples), UInt32(clamping: resolution))
+        unsafe (aurora.view, aurora.source, aurora.destination) = (view, encoding, encoding)
+        return unsafe aurora
+    }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        unsafe record(seen: shading_camera_view(), at: frame.context.time, encoding: shading_color_encoding()).refusals + RecordRows(way).refusals
+    }
+
     // --- [PASSES]
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -43,25 +59,16 @@ public import ShadingLayout
     }
 
     public func plan(
-        seen view: shading_camera_view, at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_aurora_role: Pass.Plan.Resource?] = [:],
-        writing: [effect_aurora_role: Pass.Plan.Resource], encoding: shading_color_encoding = shading_color_encoding()
+        seen view: shading_camera_view, at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_aurora_role: Pass.Plan.Resource?] = [:], writing: [effect_aurora_role: Pass.Plan.Resource],
+        encoding: shading_color_encoding = shading_color_encoding()
     ) -> Pass.Plan {
         let own: [effect_aurora_role: Pass.Plan.Resource?] = [.current: current.map { .texture($0.electrons) }, .energy: current?.energy.map { .texture($0) }]
         let reading = own.merging(given) { own, given in given ?? own }
         return Pass.Plan(size: size, reading: reading, writing: writing, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
-            way.withUnsafeBufferPointer { places in
-                var aurora = unsafe effect_aurora()
-                unsafe (aurora.way, aurora.way_count, aurora.curtains) = (places.baseAddress, UInt32(clamping: places.count), form)
-                unsafe (aurora.green, aurora.red, aurora.nitrogen) = (packed_float3(green), packed_float3(red), packed_float3(nitrogen))
-                unsafe (aurora.seconds, aurora.seed) = (time, .init(seed: seed, stream: "sky"))
-                unsafe (aurora.axis, aurora.radius) = (packed_float3(axis), radius)
-                unsafe aurora.area =
-                    current.map { current in
-                        SIMD4(Float(current.ground.midX), Float(current.ground.midY), Float(current.ground.width / 2), Float(current.ground.height / 2))
-                    } ?? .zero
-                unsafe (aurora.exposure, aurora.samples, aurora.resolution) = (exposure, UInt32(clamping: samples), UInt32(clamping: resolution))
-                unsafe (aurora.view, aurora.source, aurora.destination) = (view, encoding, encoding)
-                return unsafe withUnsafePointer(to: aurora) { aurora in unsafe effect_aurora_plan(aurora, request, storage, bytes, refusal) }
+            way.map(\.held).withUnsafeBufferPointer { places in
+                var aurora = unsafe record(seen: view, at: time, encoding: encoding).held
+                unsafe aurora.way = places.baseAddress
+                return withUnsafePointer(to: aurora) { aurora in unsafe effect_aurora_plan(aurora, request, storage, bytes, refusal) }
             }
         }
     }
@@ -69,19 +76,14 @@ public import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension effect_aurora_curtains {
-    public static let arc = unsafe effect_aurora_arc.curtains
-    public static let curtain = unsafe effect_aurora_curtain.curtains
-}
-
 extension [field_waypoint] {
     public static func curtains(through strokes: [SIMD2<Float>]...) -> Self {
         strokes.reduce(into: []) { way, stroke in
             let first = way.count
             way += stroke.enumerated().map { index, place in
                 field_waypoint(
-                    position: packed_float3(x: place.x, y: 0, z: place.y), width: 0, facing: packed_float3(x: 0, y: 1, z: 0), pressure: 1,
-                    from: index == 0 ? field_none : UInt32(first + index - 1), smoothness: 1)
+                    position: packed_float3(x: place.x, y: 0, z: place.y), width: 0, facing: packed_float3(x: 0, y: 1, z: 0), pressure: 1, from: index == 0 ? field_none : UInt32(first + index - 1),
+                    smoothness: 1)
             }
         }
     }

@@ -25,7 +25,7 @@ def refused(outcome: Outcome[object], reason: StrEnum, /, *, subject: str | None
         case Error(faults) if any(fault.reason is reason and (subject is None or fault.subject == subject) and (cause is None or isinstance(fault.cause, cause)) for fault in faults):
             return faults
         case _:
-            pytest.fail(f"Expected {reason!r} on {subject if subject is not None else 'any subject'}, caused by {cause or 'anything'}, got {outcome!r}", pytrace=False)
+            pytest.fail(f"Expected {reason!r} on {'any subject' if subject is None else repr(subject)}, caused by {cause or 'anything'}, got {outcome!r}", pytrace=False)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

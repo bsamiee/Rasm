@@ -5,18 +5,21 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "domain.hpp"
 #include "evaluations.hpp"
 #include "formings.hpp"
 #include "graphics/imaging/relief/erosion.h"
+#include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/weathering/exposure.h"
 #include "steps.hpp"
@@ -64,14 +67,14 @@ struct Relief_forming {
     id<MTLTexture> _Nullable matter;
     id<MTLTexture> _Nullable bed;
     id<MTLTexture> _Nullable grains;
+    id<MTLTexture> _Nullable falls;
     id<MTLTexture> _Nullable stance;
+    id<MTLTexture> _Nullable sources;
 };
 
 // --- [REQUESTS]
 
 struct Relief_requests {
-    id<MTLTexture> _Nullable ground{};
-    id<MTLTexture> _Nullable runoff{};
     Relief_sky_view search{};
     bool opens{};
     std::optional<Relief_erosion> weathering{};
@@ -137,13 +140,20 @@ struct Surveys {
 
     auto plan(const Program& program, const Evaluations& evaluations, std::span<const Forming_plan> formings) -> void;
 
-    auto inherit(std::vector<Relief_survey> earlier, std::size_t unchanged) -> void;
+    auto inherit(std::vector<Relief_survey> earlier, std::predicate<const Relief_survey&> auto stays) -> void {
+        std::ranges::for_each(held | std::views::filter(stays), [&](Relief_survey& survey) {
+            const auto found = std::ranges::find_if(earlier, [&](const Relief_survey& known) { return known.answers(survey); });
+            std::ranges::for_each(found != earlier.end() ? std::optional{std::move(*found)} : std::nullopt, [&](Relief_survey& known) { survey = std::move(known); });
+        });
+    }
 
     auto ask(Wanted_measures more) -> void;
 
     auto forget() -> void;
 
     auto whole(const Relief_survey& survey) const -> bool { return survey.entire || requests_of(survey).whole(); }
+
+    auto finest() const -> float;
 
     auto pitch() const -> float;
 
@@ -179,7 +189,7 @@ struct Surveys {
 
     auto crosses(const Relief_survey& survey) const -> bool {
         const auto requests = requests_of(survey);
-        return requests.whole() || requests.wash || requests.ground != nil;
+        return requests.whole() || requests.wash;
     }
 
     auto measured_before(std::size_t surface) const -> bool {
@@ -188,9 +198,7 @@ struct Surveys {
     }
 
 private:
-    auto reduce(id<MTLTexture> _Nullable heights, const Relief_domain& over) -> void;
-    auto map_relief(id<MTLTexture> relief, const Window& over, const Window& need, MTLPixelFormat format, std::array<const char*, 2U> kernels, std::vector<std::byte> settings, double weight)
-        -> id<MTLTexture>;
+    auto measure(imaging_relief asked, const Window& over, const Window& need, id<MTLTexture> levels, imaging_relief_role role) const -> id<MTLTexture>;
 
     struct Support;
 

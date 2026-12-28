@@ -15,6 +15,7 @@
 #include <flat_map>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -22,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -33,7 +35,6 @@
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
-#include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
@@ -646,18 +647,15 @@ extern "C" rhino_status rhino_display_mode_concept_read(rhino_uuid* mode) noexce
 }
 
 extern "C" rhino_status rhino_display_mode_pipelines_read(rhino_rows pipelines) noexcept {
-    return values::boundary(
-        [](const rhino_rows& receiver) static {
-            return values::require_main_thread().and_then([&] {
-                DisplayAttrsMgrList modes;
-                CRhinoDisplayAttrsMgr::GetDisplayAttrsList(modes);
-                const auto identity = [](const DisplayAttrsMgrListDesc& mode) static {
-                    return attributes_of(mode).transform([](const CDisplayPipelineAttributes& attributes) static { return std::bit_cast<rhino_uuid>(attributes.PipelineId()); });
-                };
-                return traverse(modes, identity).transform([&receiver](const auto& found) { values::deliver(receiver, found); });
+    return values::boundary(pipelines, [] static {
+        return values::require_main_thread().and_then([] static {
+            DisplayAttrsMgrList modes;
+            CRhinoDisplayAttrsMgr::GetDisplayAttrsList(modes);
+            return traverse(modes, [](const DisplayAttrsMgrListDesc& mode) static {
+                return attributes_of(mode).transform([](const CDisplayPipelineAttributes& attributes) static { return std::bit_cast<rhino_uuid>(attributes.PipelineId()); });
             });
-        },
-        values::receiver_of(pipelines));
+        });
+    });
 }
 
 // --- [PIPELINES]

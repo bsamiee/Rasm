@@ -1,10 +1,15 @@
 #include "drawing.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
+#include <limits>
 #include <map>
+#include <numbers>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -15,6 +20,7 @@
 #include "finishes.h"
 #include "forms.h"
 #include "graphics/effects/effect.h"
+#include "graphics/imaging/filters/blur.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hpp"
 #include "graphics/imaging/filters/downsampling.hpp"
@@ -22,9 +28,13 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"
+#include "graphics/shading/fields/visits.hpp"
 #include "graphics/shading/light/sources.h"
+#include "graphics/shading/surfaces/tile.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/vectors.h"
 #include "lines.h"
@@ -40,11 +50,15 @@ using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::supplies;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -59,6 +73,9 @@ struct Rows {
     std::span<const field_section_corner> rim;
     std::span<const effect_layer_side> sides;
     std::span<const simd_half4> colors;
+    std::span<const std::byte> tile;
+
+    static constexpr auto tile_step = 16UZ;
 
     static auto of(const effect_layer& layer) -> Rows {
         return {
@@ -71,8 +88,13 @@ struct Rows {
             .back = borrowed(layer.body.back.pressing.corners.first, layer.body.back.pressing.corners.count),
             .rim = borrowed(layer.body.outline.corners.first, layer.body.outline.corners.count),
             .sides = borrowed(layer.sides, layer.side_count),
-            .colors = borrowed(layer.colors, layer.color_count)
+            .colors = borrowed(layer.colors, layer.color_count),
+            .tile = borrowed(static_cast<const std::byte*>(static_cast<const void*>(layer.tile)), layer.tile != nullptr ? size_of(*layer.tile) : 0UZ)
         };
+    }
+
+    static auto size_of(const metal_surface_tile& tile) -> std::size_t {
+        return sizeof(metal_surface_tile) + (tile.lanes * (sizeof(std::uint32_t) + (sizeof(std::uint16_t) * std::size_t{tile.columns} * tile.rows)));
     }
 
     auto outlined_by(const effect_layer_region& region [[clang::lifetimebound]]) const -> Rows {
@@ -93,24 +115,58 @@ struct Rows {
         body.styles = static_cast<std::uint32_t>(styles.size());
         body.lines = static_cast<std::uint32_t>(lines.size());
         body.light.lamps = static_cast<std::uint32_t>(lamps.size());
+        body.tile = tile.empty() ? 0U : static_cast<std::uint32_t>(steps(before_tile(), tile_step)) + 1U;
         return body;
     }
 
+    static constexpr auto steps(std::size_t bytes, std::size_t step) -> std::size_t { return (bytes + step - 1U) / step; }
+
     auto before_corners() const -> std::size_t { return regions.size_bytes() + styles.size_bytes() + lines.size_bytes() + lamps.size_bytes() + knots.size_bytes(); }
 
+    auto before_sides() const -> std::size_t { return before_corners() + front.size_bytes() + back.size_bytes() + rim.size_bytes(); }
+
+    auto before_tile() const -> std::size_t { return sides.empty() ? before_sides() : (steps(before_sides(), sizeof(effect_layer_side)) * sizeof(effect_layer_side)) + sides.size_bytes(); }
+
     auto behind(const auto& record) const -> Record {
-        const auto before = before_corners() + front.size_bytes() + back.size_bytes() + rim.size_bytes();
-        const auto place = (before + sizeof(effect_layer_side) - 1U) / sizeof(effect_layer_side);
-        const std::vector<std::byte> gap(sides.empty() ? 0U : (place * sizeof(effect_layer_side)) - before);
+        const auto place = steps(before_sides(), sizeof(effect_layer_side));
+        const std::vector<std::byte> gap(before_tile() - before_sides() - sides.size_bytes());
+        const std::vector<std::byte> last(tile.empty() ? 0U : (steps(before_tile(), tile_step) * tile_step) - before_tile());
         const auto counted = regions | std::views::transform([&](effect_layer_region region) {
             region.first_side += static_cast<std::uint32_t>(place);
             return region;
         }) | std::ranges::to<std::vector>();
-        return Record{record, counted, styles, lines, lamps, knots, front, back, rim, gap, sides};
+        return Record{record, counted, styles, lines, lamps, knots, front, back, rim, gap, sides, last, tile};
     }
 
     auto shown() const {
         return styles | std::views::filter([](const effect_layer_style& style) static { return style.color.w > 0.0F; });
+    }
+};
+
+struct Figure {
+    float height;
+    float slope;
+
+    friend auto operator+(const Figure& first, const Figure& second) -> Figure { return {.height = first.height + second.height, .slope = first.slope + second.slope}; }
+};
+
+struct Bend {
+    float inside;
+    float beyond;
+};
+
+struct Crossing {
+    float straight;
+    float farthest;
+    float figured;
+    float blurred;
+    bool bounded;
+
+    auto deviation() const -> float { return blurred + (std::sqrt(4.0F / 3.0F) * figured); }
+
+    auto reach() const -> float {
+        constexpr auto at_a_ridge = 3.5F;
+        return (bounded ? straight + (at_a_ridge * figured) : farthest) + (effect_layer_style_deviations * blurred);
     }
 };
 
@@ -122,6 +178,126 @@ struct Page {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [FIGURES]
+
+constexpr auto unbounded = std::numeric_limits<float>::infinity();
+constexpr auto steepest_noise = 2.85F;
+
+auto steepest_rib(std::span<const field_section_corner> corners) -> float {
+    return std::ranges::fold_left(std::views::indices(corners.size()), 0.0F, [&](float held, std::size_t index) {
+        const bool last = index + 1U == corners.size();
+        const auto run = (last ? 1.0F : corners[index + 1U].place) - (index == 0U ? 0.0F : corners[index].place);
+        const auto rise = std::abs(corners[last ? 0U : index + 1U].height - corners[index].height);
+        return std::max(held, rise > 0.0F ? rise / std::max(run, 0.0F) : 0.0F);
+    });
+}
+
+auto steepened(const metal_octaves_parameters& octaves) -> float {
+    const auto finest = octaves.roughness > 0.0F ? std::min(octaves.detail, static_cast<float>(metal_octaves_limit_count - 1U)) : 0.0F;
+    const auto shares = std::views::indices(static_cast<std::size_t>(std::ceil(finest)) + 1U) | std::views::transform([&](std::size_t index) {
+        const auto octave = static_cast<float>(index);
+        const auto share = std::pow(octaves.roughness, octave) * std::min(finest - octave + 1.0F, 1.0F);
+        return Figure{.height = share, .slope = share * std::pow(octaves.lacunarity, octave)};
+    });
+    const auto sum = std::ranges::fold_left(shares, Figure{}, std::plus{});
+    return octaves.damping != 0.0F || octaves.advection != 0.0F ? unbounded : sum.slope / sum.height;
+}
+
+auto figure_of(const field_pressing& pressing) -> Figure {
+    constexpr auto even_round = 4.0F;
+    const auto corners = borrowed(pressing.corners.first, pressing.corners.count);
+    const auto depth = pressing.pitch.x > 0.0F ? std::abs(pressing.depth) : 0.0F;
+    const auto steepness = pressing.corners.count < 2U ? even_round : corners.empty() ? unbounded : steepest_rib(corners);
+    const auto heights = corners | std::views::transform([](const field_section_corner& corner) static { return std::abs(corner.height); });
+    const auto tallest = depth * std::ranges::fold_left(heights, 1.0F, std::ranges::max);
+    const auto crossed = pressing.pitch.y > 0.0F ? std::hypot(1.0F, pressing.pitch.x / pressing.pitch.y) * std::sqrt(1.0F + std::abs(std::sin(pressing.skew))) : 1.0F;
+    return depth > 0.0F ? Figure{.height = tallest, .slope = tallest * steepness * crossed / pressing.pitch.x} : Figure{};
+}
+
+auto figure_of(const effect_layer_swell& swell) -> Figure {
+    const auto rate = [](float length) static { return length > 0.0F ? 1.0F / length : 0.0F; };
+    const auto shifted = [&](const effect_layer_bend& bend) { return std::abs(bend.depth) * steepest_noise * rate(bend.reach); };
+    const auto depth = swell.pitch.x > 0.0F ? std::abs(swell.depth) : 0.0F;
+    return {.height = depth, .slope = std::numbers::pi_v<float> * depth * (rate(swell.pitch.x) + rate(swell.pitch.y) + shifted(swell.wide) + shifted(swell.narrow))};
+}
+
+auto figure_of(const effect_layer_brushing& brushing) -> Figure {
+    const auto narrowest = std::min(brushing.pitch.x, brushing.pitch.y);
+    const auto depth = narrowest > 0.0F ? std::abs(brushing.depth) : 0.0F;
+    return depth > 0.0F ? Figure{.height = depth, .slope = depth * steepest_noise * steepened(brushing.octaves) / narrowest} : Figure{};
+}
+
+auto figure_of(const effect_layer_relief& relief) -> Figure {
+    const bool raised = relief.source != effect_layer_relief_source_none && relief.depth != 0.0F;
+    return raised ? Figure{.height = std::abs(relief.depth), .slope = unbounded} : Figure{};
+}
+
+auto figure_of(const effect_layer_beading& beading) -> Figure {
+    const bool strewn = beading.size > 0.0F && beading.share > 0.0F;
+    return strewn ? Figure{.height = (0.5F * beading.size * std::tan(0.5F * beading.contact)) + (0.25F * beading.flow), .slope = std::tan(beading.contact)} : Figure{};
+}
+
+auto figure_of(const effect_layer_face& face) -> Figure { return figure_of(face.pressing) + figure_of(face.swell) + figure_of(face.brushing) + figure_of(face.relief) + figure_of(face.beading); }
+
+// --- [BENDS]
+
+auto bent(float front, float back, float index) -> Bend {
+    const auto facing = 1.0F / std::hypot(1.0F, front);
+    const auto turned = std::sqrt(1.0F - ((1.0F - (facing * facing)) / (index * index))) - (facing / index);
+    const auto sideways = turned * front * facing;
+    const auto down = (1.0F / index) + (turned * facing);
+    const auto along = index * (sideways + (back * down)) / std::hypot(1.0F, back);
+    const auto rest = std::sqrt(std::max(1.0F - (along * along), 0.0F));
+    const auto across = std::abs(along - (rest * back));
+    return {.inside = std::abs(sideways / down), .beyond = std::abs(along) < 1.0F ? across / std::max((along * back) + rest, across / effect_layer_farthest_exit) : effect_layer_farthest_exit};
+}
+
+auto crossing_of(const effect_layer_body& body) -> Crossing {
+    constexpr auto violet_over_abbe = 1.76F;
+    const auto& material = body.material;
+    const auto& backing = body.backing;
+    const auto& outline = body.outline;
+    const auto ior = std::max(material.ior, 1.0F);
+    const auto index = ior + (violet_over_abbe * (ior - 1.0F) * std::max(material.dispersion, 0.0F));
+    const auto front = figure_of(body.front) + Figure{.height = 0.0F, .slope = body.rise};
+    const auto back = figure_of(body.back);
+    const auto lean = std::hypot(body.lean.x, body.lean.y);
+    const auto depth = backing.thickness + std::abs(outline.dome) + std::max(-outline.rise, 0.0F) + front.height + back.height;
+    const auto way = (depth / ior) + backing.distance;
+    const auto moved = [&](const Bend& bend) { return (depth * bend.inside) + (backing.distance * bend.beyond); };
+    const auto with_the_lean = bent(lean + front.slope, back.slope - lean, index);
+    const auto against_it = bent(lean - front.slope, -lean - back.slope, index);
+    const Bend steepest{.inside = std::max(with_the_lean.inside, against_it.inside), .beyond = std::max(with_the_lean.beyond, against_it.beyond)};
+    const Bend most{.inside = std::sqrt((index * index) - 1.0F), .beyond = effect_layer_farthest_exit};
+    const bool rimmed = outline.rise != 0.0F && (outline.bezel.x > 0.0F || outline.bezel.y > 0.0F);
+    const bool bounded = !rimmed && outline.dome == 0.0F && std::isfinite(front.slope + back.slope);
+    const auto stretched = std::sqrt(1.0F + std::hypot(material.anisotropy.x, material.anisotropy.y));
+    const auto rough = effect_layer_face_spread * (index - 1.0F) * std::hypot(material.roughness * material.roughness * stretched * way, backing.roughness * backing.roughness * backing.distance);
+    const bool clouded = material.haze.w + material.subsurface.w + material.scattering.x + material.scattering.y + material.scattering.z > 0.0F;
+    const auto straight = moved(bent(lean, -lean, index));
+    const auto farthest = moved(bounded ? steepest : most);
+    const auto sloped = bounded ? (index - 1.0F) * ((front.slope * way) + (back.slope * backing.distance)) : 0.0F;
+    return {
+        .straight = straight,
+        .farthest = farthest,
+        .figured = std::max(farthest - straight, sloped),
+        .blurred = std::max(rough, clouded ? way / std::numbers::sqrt2_v<float> : 0.0F),
+        .bounded = bounded
+    };
+}
+
+auto sloped(effect_layer_drawing drawing) -> effect_layer_drawing {
+    drawing.layer.body.rise = drawing.layer.tile != nullptr ? drawing.layer.tile->steepest : drawing.layer.body.rise;
+    return drawing;
+}
+
+auto passes(const effect_layer_body& body) -> bool { return effect_layer_passes(body.material, body.content); }
+
+auto mirrored_deviation(const effect_layer_body& body) -> float {
+    const auto rough = std::max(body.material.roughness, body.material.coat_roughness);
+    return body.light.surroundings.x > 0.0F ? std::numbers::sqrt2_v<float> * rough * rough * body.light.surroundings.y : 0.0F;
+}
 
 // --- [READS]
 
@@ -159,7 +335,7 @@ auto softens(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
         return style.measure == effect_layer_style_measure_blurred && style.line == 0U && (style.radius > 0.0F || style.height > 0.0F || style.spread != 0.0F);
     };
     const auto& body = drawing.layer.body;
-    const auto seen = shows(drawing) && (effect_layer_passes(body.material, body.content) || body.light.surroundings.x > 0.0F) && effect_layer_body_reach(&body) > 0.0F;
+    const auto seen = shows(drawing) && (passes(body) || body.light.surroundings.x > 0.0F) && effect_layer_body_reach(&body) > 0.0F;
     return seen || (by_opacity(drawing) && std::ranges::any_of(rows.shown(), blurred));
 }
 
@@ -173,7 +349,7 @@ auto measured(Plan& plan, Resource layer, const scheduling_request& request, flo
     return imaging::Nearest_sites::of(plan, transform, layer, request.width, request.height).field(plan, as_role(effect_layer_role_beside, plan.picture(scheduling_format_rgba16_float)));
 }
 
-auto softened(Plan& plan, Resource layer, const effect_layer_drawing& drawing) -> Resource {
+auto softened(Plan& plan, Resource layer, const effect_layer_drawing& drawing, float octave) -> Resource {
     const auto& encoding = drawing.encoding;
     const auto repeats = (drawing.across == metal_wrap_mode_code_periodic ? 1U : 0U) | (drawing.down == metal_wrap_mode_code_periodic ? 2U : 0U);
     const auto light = plan.picture(scheduling_format_rgba16_float);
@@ -182,9 +358,10 @@ auto softened(Plan& plan, Resource layer, const effect_layer_drawing& drawing) -
         const Present_color color{
             .source = {.encoding = encoding, .alpha = metal_pixel_alpha_premultiplied}, .destination = {.encoding = linear, .alpha = metal_pixel_alpha_premultiplied}, .source_peak = 1.0F
         };
-        return plan.run({.function = "imaging_present_convert"}, light, {.resources = {layer}, .records = {Record{color}}});
+        return plan.run({.function = "imaging_present_convert"}, light, {.resources = {layer}, .records = {Record{color}}, .reach = {Reach{}}});
     };
-    return imaging::downsampled(plan, encoding.transfer == shading_color_transfer_linear ? layer : decoded(), light, imaging::most_levels(light), 0U, 0.0F, repeats);
+    const auto levels = std::max(static_cast<std::uint32_t>(std::ceil(octave)) + 1U, 2U);
+    return imaging::downsampled(plan, encoding.transfer == shading_color_transfer_linear ? layer : decoded(), light, levels, 0U, 0.0F, repeats);
 }
 
 // --- [REFUSALS]
@@ -199,11 +376,17 @@ auto carried(const effect_layer& layer) -> std::expected<void, scheduling_refusa
             .and_then([&] { return within_list("styles.knot_count", style.first_knot, style.knot_count, rows.knots.size(), row); })
             .and_then([&] { return within_list("styles.first_color", style.first_color, style.ink == effect_layer_ink_regions ? rows.regions.size() : 0U, rows.colors.size(), row); });
     };
+    const auto tiled = [&] {
+        const auto& [origin, extent, columns, down, lanes, steepest] = *layer.tile;
+        return every(within("tile.extent", std::min(extent.x, extent.y), least_normal, greatest_finite),
+            within("tile.columns", columns, 1U, greatest_finite),
+            within("tile.rows", down, 1U, greatest_finite),
+            within("tile.lanes", lanes, 1U, metal_surface_tile_lanes));
+    };
     const auto drawn = [&](const effect_layer_region& region, std::uint32_t row) { return within_list("regions.sides", region.first_side, region.sides, rows.sides.size(), row); };
-    return every(within("body.regions", layer.body.regions, 0.0, effect_layer_most_regions),
-        within("side_count", layer.side_count, 0.0, effect_layer_most_sides),
-        within("body.styles", layer.body.styles, 0.0, effect_layer_most_styles),
-        within("body.light.lamps", layer.body.light.lamps, 0.0, effect_layer_most_lamps))
+    return within("side_count", layer.side_count, 0.0, effect_layer_most_sides)
+        .and_then([&] { return within_limits(layer, layer.body.regions, layer.body.styles, layer.body.light.lamps); })
+        .and_then([&] { return layer.tile != nullptr ? tiled() : std::expected<void, scheduling_refusal>{}; })
         .and_then([&] { return each_row(rows.regions, drawn); })
         .and_then([&] { return each_row(rows.styles, styled); })
         .and_then([&] {
@@ -212,11 +395,28 @@ auto carried(const effect_layer& layer) -> std::expected<void, scheduling_refusa
         });
 }
 
+auto flaked(const effect_layer_finish& finish, float side, scheduling::Control_name layers, scheduling::Control_name spacing) -> std::expected<void, scheduling_refusal> {
+    const auto& flakes = finish.flakes;
+    const auto pixel = 1.0F / std::max(side, 1.0F);
+    const auto walked = [&] {
+        const auto reach = [&finish, pixel](const shading::Element_seen& flake) {
+            return shading::Element_reach{.radius = effect_layer_flake_reach(finish.flake, std::max(flake.size, std::numbers::sqrt2_v<float> * pixel), flake.cell, pixel), .swept = 0.0F};
+        };
+        return every(within(layers, flakes.layers, 0.0, shading::most_layers(flakes)), within(spacing, flakes.spacing, shading::least_spacing(flakes, reach), greatest_finite));
+    };
+    return finish.flake.strength > 0.0F ? walked() : std::expected<void, scheduling_refusal>{};
+}
+
 auto carried(const effect_layer_drawing& drawing, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto rows = Rows::of(drawing.layer);
     const auto measures = measures_opacity(drawing, rows);
+    const auto& margin = drawing.margin;
+    const auto side = [&] {
+        return std::min(static_cast<float>(request.width) - ((margin.x + margin.z) / drawing.pixel), static_cast<float>(request.height) - ((margin.y + margin.w) / drawing.pixel));
+    };
     return carried(drawing.layer)
-        .and_then([&] { return every(within("pixel", drawing.pixel, 0x1p-10, 1024.0), within("reads", drawing.reads, 1.0, effect_most_reads)); })
+        .and_then([&] { return within_limits(drawing, drawing.pixel, drawing.reads); })
+        .and_then([&] { return finished(drawing) ? flaked(*drawing.finish, side(), "finish.flakes.layers", "finish.flakes.spacing") : std::expected<void, scheduling_refusal>{}; })
         .and_then([&] { return supplies(request, effect_layer_role_layer, "layer", measures); })
         .and_then([&] { return supplies(request, effect_layer_role_beside, "beside", reads_outline(drawing, rows) || reads_relief(drawing)); })
         .and_then(
@@ -232,22 +432,58 @@ auto carried(const effect_layer_sheet& sheet, const scheduling_request& request)
         };
         return named("groups.picture", group.picture).and_then([&] { return named("groups.beside", group.beside); }).and_then([&] { return carried(*group.layer); });
     };
-    return within("pixel", sheet.pixel, 0x1p-10, 1024.0).and_then([&] { return each_row(borrowed(sheet.groups, sheet.group_count), placed); });
+    return within_limits(sheet, sheet.pixel).and_then([&] { return each_row(borrowed(sheet.groups, sheet.group_count), placed); });
 }
 
 // --- [REACH]
 
-auto thrown(const effect_layer& layer, const Rows& rows, float width, float height) -> float {
-    const auto& outline = layer.body.outline;
+auto styles_reach(const effect_layer& layer, const Rows& rows, float width, float height) {
     const auto& origin = layer.body.light.origin;
     const simd_float4 bounds{origin.x, origin.y, width, height};
     const auto lean = std::ranges::fold_left(rows.lamps | std::views::transform([&](const metal_light& lamp) { return effect_layer_lamp_lean(lamp, bounds); }), 0.0F, std::ranges::max);
-    const auto reached = [&](const effect_layer_style& style) {
-        return style.side == effect_layer_style_side_within ? 0.0F : effect_layer_style_reach(style, style.line > 0U ? rows.lines[style.line - 1U] : effect_layer_line{}, lean);
-    };
+    return [&rows, lean](const effect_layer_style& style) { return effect_layer_style_reach(style, style.line > 0U ? rows.lines[style.line - 1U] : effect_layer_line{}, lean); };
+}
+
+auto thrown(const effect_layer& layer, const Rows& rows, float width, float height) -> float {
+    const auto& outline = layer.body.outline;
+    const auto reach = styles_reach(layer, rows, width, height);
+    const auto reached = [&](const effect_layer_style& style) { return style.side == effect_layer_style_side_within ? 0.0F : reach(style); };
     const auto swollen = [](float side, float center, float stretch) static { return std::max(stretch - 1.0F, 0.0F) * side * std::max(center, 1.0F - center); };
     return std::ranges::fold_left(rows.shown() | std::views::transform(reached), 0.0F, std::ranges::max)
            + std::max(swollen(width, outline.center.x, outline.stretch.x), swollen(height, outline.center.y, outline.stretch.y));
+}
+
+auto read_by_styles(const effect_layer_drawing& drawing, const Rows& rows, float width, float height) -> float {
+    const auto reach = styles_reach(drawing.layer, rows, width, height);
+    const auto read = [&](const effect_layer_style& style) {
+        const auto carried = style.ink == effect_layer_ink_content ? style.pull : 0.0F;
+        return std::max(by_opacity(drawing) ? reach(style) + (0.5F * effect_layer_style_deviations * std::abs(style.spread)) : 0.0F, carried);
+    };
+    return std::ranges::fold_left(rows.shown() | std::views::transform(read), 0.0F, std::ranges::max);
+}
+
+auto octave_of(const effect_layer_drawing& drawing, float styles) -> float {
+    constexpr auto reads_of_a_deviation = 13.5F;
+    constexpr auto narrowest = 0.6F;
+    const auto& body = drawing.layer.body;
+    const auto through = passes(body) ? crossing_of(body).deviation() : 0.0F;
+    const auto pixels = (std::max({through, mirrored_deviation(body), styles / effect_layer_style_deviations}) / drawing.pixel) + 1.0F;
+    const auto lanes = body.material.dispersion > 0.0F ? static_cast<float>(metal_spectral_visible_wavelengths) : 1.0F;
+    return imaging_blur_octave(pixels * pixels, reads_of_a_deviation * pixels * std::max(pixels, narrowest), std::max(static_cast<float>(drawing.reads) / lanes, 1.0F));
+}
+
+auto reach_of(const effect_layer_drawing& drawing, const scheduling_request& request, float styles, float octave) -> Reach {
+    constexpr auto whole = std::numeric_limits<std::uint16_t>::max();
+    constexpr auto step = 32.0F;
+    const auto& body = drawing.layer.body;
+    const auto farthest = std::max(shows(drawing) ? effect_layer_body_reach(&body) : 0.0F, styles);
+    const auto pixels = std::ceil(((farthest / drawing.pixel) + std::exp2(1.0F + std::ceil(octave)) + 2.0F) / step) * step;
+    const bool bounded = !shows(drawing) || !passes(body) || crossing_of(body).bounded;
+    const auto along = [&](metal_wrap_mode_code beyond, std::uint32_t extent) {
+        const bool read_whole = beyond == metal_wrap_mode_code_periodic || !bounded || pixels >= static_cast<float>(extent);
+        return farthest <= 0.0F ? std::uint16_t{} : read_whole ? whole : static_cast<std::uint16_t>(pixels);
+    };
+    return {.across = along(drawing.across, request.width), .down = along(drawing.down, request.height)};
 }
 
 // --- [GROUPS]
@@ -284,9 +520,12 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
         const auto stated = Rows::of(drawing.layer);
         const auto measures = measures_opacity(drawing, stated);
         const auto rows = measures ? stated.outlined_by(traced) : stated;
+        const auto styles = read_by_styles(drawing, stated, width - margin.x - margin.z, height - margin.y - margin.w);
+        const auto octave = octave_of(drawing, styles);
+        const auto reach = reach_of(drawing, request, styles, octave);
         const auto levels = !softens(drawing, stated) || !plan.holds(effect_layer_role_layer) ? Resource::none
                             : plan.holds(effect_layer_role_levels)                            ? plan.supplied(effect_layer_role_levels, any_size(whole))
-                                                                                              : softened(plan, layer, drawing);
+                                                                                              : softened(plan, layer, drawing, octave);
         const auto beside = measures && !plan.holds(effect_layer_role_beside) ? measured(plan, layer, request, drawing.pixel) : plan.supplied(effect_layer_role_beside, any_size(whole));
         const auto body = rows.counted_by(drawing.layer.body);
         const auto finishing = [&] {
@@ -316,7 +555,8 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
             as_role(effect_layer_role_picture, whole),
             {.resources = {layer, levels},
                 .records = {Record{placement, whole_picture}, record, Record{rows.colors}, Record{images}},
-                .handles = std::vector(pictures, scheduling::Handle{.record = 3U, .offset = 0U, .texture = beside})});
+                .handles = std::vector(pictures, scheduling::Handle{.record = 3U, .offset = 0U, .texture = beside}),
+                .reach = {reach, reach}});
         return std::move(plan);
     });
 }
@@ -359,8 +599,18 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
 
 }
 
+extern "C" auto effect_layer_body_reach(const effect_layer_body* body) noexcept -> float {
+    const auto mirrored = body->light.surroundings.x > 0.0F ? body->light.surroundings.y + (effect_layer_style_deviations * mirrored_deviation(*body)) : 0.0F;
+    return std::max({passes(*body) ? crossing_of(*body).reach() : 0.0F, mirrored, body->front.relief.softness, body->back.relief.softness});
+}
+
+extern "C" auto effect_layer_finish_fits(const effect_layer_finish* finish, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
+    const auto side = static_cast<float>(std::min(width, height));
+    return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] { return flaked(*finish, side, "flakes.layers", "flakes.spacing"); }), refusal);
+}
+
 extern "C" auto effect_layer_plan(const effect_layer_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(sloped(*drawing), *request); }, storage, size, refusal);
 }
 
 extern "C" auto effect_layer_sheet_plan(const effect_layer_sheet* sheet, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

@@ -47,7 +47,7 @@ public import SwiftUI
     public var authoredColors: [EffectColor] { [fill, crest, tint] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let share = Double(progress.unitShare)
+        let share = min(max(Double(progress), 0), 1)
         return share > 0 && (share < 1 || fill != .clear) ? marked(share, in: frame) : .unchanged
     }
 
@@ -67,9 +67,9 @@ public import SwiftUI
         var record = effect_front()
         (record.wipe, record.seed, record.progress) = (path.wipe, path.seed, Float(reached))
         (record.fill, record.crest, record.tint) = (fill.sRGB(in: context), crest.sRGB(in: context), tint.sRGB(in: context))
-        (record.width, record.feather, record.base) = (Float(width), feather.unitShare, base.unitShare)
-        record.glow = SIMD2(Float(max(0, frame.points(glow))), glowShare.unitShare)
-        (record.wake, record.grid, record.guides) = (Float(max(0, frame.points(trail))), Float(max(0, frame.points(grid))), gridOpacity.unitShare)
+        (record.width, record.feather, record.base) = (Float(width), Float(feather), Float(base))
+        record.glow = SIMD2(Float(frame.points(glow)), Float(glowShare))
+        (record.wake, record.grid, record.guides) = (Float(frame.points(trail)), Float(frame.points(grid)), Float(gridOpacity))
         record.opacity = fade > 0 ? Float(leaving * leaving * (3 - 2 * leaving)) : 1
         record.pictured = picture == nil ? 0 : 1
         (record.source, record.flow, record.regions) = (edge.source, Float(edge.flow), UInt32(edge.regions.count))

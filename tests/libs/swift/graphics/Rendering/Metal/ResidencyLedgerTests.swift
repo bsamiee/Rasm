@@ -55,7 +55,11 @@ extension ResidencyLedger {
         let first = try ledger.hold(SubmissionRetentions(allocations: [sent]))
         #expect(throws: RenderingError.unmet(.workingSet(bytes: limit + 1, limit: limit))) { try ledger.hold(SubmissionRetentions(allocations: [next])) }
         let again = try ledger.hold(SubmissionRetentions(allocations: [owned, sent]))
-        [first, again].forEach(ledger.release)
+        ledger.release(first)
+        #expect(throws: RenderingError.unmet(.workingSet(bytes: limit + 1, limit: limit)), "Memory a later submission reads was given up") {
+            try ledger.hold(SubmissionRetentions(allocations: [next]))
+        }
+        ledger.release(again)
         let last = try ledger.hold(SubmissionRetentions(allocations: [next]))
         #expect(last.allAllocations.map(ObjectIdentifier.init) == [ObjectIdentifier(next)])
         withExtendedLifetime(unheld) { #expect(device.currentAllocatedSize > limit, "The device allocated too little for the limit to be read") }

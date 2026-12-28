@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Final, override, Self
 
 import bpy
-from expression import Ok, Option, option
+from expression import Ok, Option
 import msgspec
 import PyOpenColorIO
 
@@ -16,7 +16,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color import transforms
 from rasm.compositing.color.baking import CorrectionFile
-from rasm.compositing.color.luts import reloaded
+from rasm.compositing.color.transform_nodes import reloaded
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, stated
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.panels.effect_commands import EffectForm
@@ -26,7 +26,7 @@ from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.color.processors import bracketed, processor
 from rasm.rasters.files.luts import corrections
-from rasm.records.faults import Fault, Outcome, Reason, typed
+from rasm.records.faults import Outcome, present, typed
 from rasm.records.fields import NonNegative
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -95,7 +95,7 @@ def import_cdl(call: Call[Imported]) -> Outcome[OperatorResult]:
 
     def chosen(found: tuple[tuple[Option[str], PyOpenColorIO.CDLTransform], ...]) -> Outcome[PyOpenColorIO.CDLTransform]:
         held = next((correction for position, (_, correction) in enumerate(found) if str(position) == properties.correction), None)
-        return option.of_optional(held).to_result_with(partial(Fault.of, Reason.ABSENT, path, member=properties.correction))
+        return present(path, properties.correction, held)
 
     def written(correction: PyOpenColorIO.CDLTransform) -> Outcome[bool]:
         return EffectForm.placed(call, cdl).bind(lambda placed: placed.change(lambda held: Ok(CDL.of(correction, held.space))))
@@ -139,7 +139,7 @@ cdl: Final = CompositorEffect(
             form=Imported,
             run=import_cdl,
             label="Import CDL",
-            invoke=OpenFiles[Imported](extensions=lambda _properties: (".cdl", ".ccc", ".cc")),
+            invoke=OpenFiles[Imported](extensions=(".cdl", ".ccc", ".cc")),
             callbacks=lambda _addon: {"correction": PropertyCallbacks[Imported](items=_offered)},
         ),
         Operator(form=Exported, run=export_cdl, label="Export CDL", invoke=SaveFile[Exported](extensions=CorrectionFile.extensions), options=frozenset()),

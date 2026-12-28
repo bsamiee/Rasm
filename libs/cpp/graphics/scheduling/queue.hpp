@@ -122,7 +122,6 @@ struct Pass {
     Kernel kernel;
     MTLSize grid{};
     MTLSize origin{};
-    scheduling_unit unit{scheduling_unit_threads};
     std::vector<id<MTLTexture> _Nullable> textures{};
     std::vector<Argument> arguments{};
     std::vector<id<MTLAllocation>> reached{};
@@ -130,6 +129,7 @@ struct Pass {
     std::optional<MTLSize> group{};
     std::vector<Group_memory> memory{};
     double weight{1.0};
+    scheduling_unit unit{scheduling_unit_threads};
     scheduling_axis_flags cut{scheduling_axis_flags_all};
     std::optional<Range> counted{};
     std::uint64_t workload{};
@@ -278,7 +278,7 @@ struct Opening {
     scheduling_memory memory{};
 
     static auto of(std::optional<const scheduling_opening&> stated, std::span<const scheduling_shaders> shaders, std::optional<std::uint64_t> layout = {}) -> Opening {
-        const auto given = stated ? *stated : scheduling_opening{};
+        const auto given = stated.value_or(scheduling_opening{});
         return {
             .shaders = shaders,
             .archives = given.archives != nullptr ? given.archives : "",
@@ -329,6 +329,9 @@ struct Lent {
 
 struct Built {
     std::optional<std::chrono::duration<double>> took{};
+    std::size_t group_threads{};
+    std::size_t group_bytes{};
+    std::size_t sample_bytes{};
 };
 
 class Queue {

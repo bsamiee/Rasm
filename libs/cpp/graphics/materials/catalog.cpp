@@ -5,14 +5,19 @@
 #include <glaze/json/write.hpp>
 
 #include <cmath>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <limits>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "records.hpp"
 
 using data::outcomes::each;
+using data::outcomes::find;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
@@ -294,8 +299,16 @@ auto holds(const Definition& definition, const std::function<bool(const material
 // --- [LISTING]
 
 auto Definition::preset(std::string_view wanted) const -> std::optional<const material_preset&> {
-    const auto found = std::ranges::find(presets, wanted, [](const material_preset& held) static { return std::string_view{held.name}; });
-    return found != presets.end() ? std::optional<const material_preset&>{*found} : std::nullopt;
+    return find(presets, wanted, [](const material_preset& held) static { return std::string_view{held.name}; });
+}
+
+auto Catalog::read(const material_shaders& source) -> std::expected<Listed, Failure> {
+    const auto stated = data::outcomes::borrowed(source.listing, source.listing_size);
+    const auto beside = [&](std::string_view path) -> std::expected<Listed, Failure> {
+        std::ifstream file{std::filesystem::path{std::u8string{std::from_range, path}}.replace_extension(".json"), std::ios::binary};
+        return file ? read(std::string{std::istreambuf_iterator<char>{file}, {}}) : failure(Cause::missing, std::format("no listing beside {}", path));
+    };
+    return !stated.empty() ? read(std::string_view{stated}) : source.path != nullptr ? beside(source.path) : failure(Cause::missing, "a shader library needs a listing");
 }
 
 auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
@@ -371,6 +384,13 @@ auto Catalog::describe() -> std::expected<void, Failure> {
                 .transform_error([](Refusal refused) static { return Failure{std::move(refused)}; });
         });
     };
+    const auto list_of = [](const material_parameter& entry) static {
+        const std::string_view path{entry.part};
+        return std::string{path.substr(path.rfind('.') + 1U)};
+    };
+    lists.insert_range(records | std::views::transform(&Definition::parameters) | std::views::join | std::views::filter([](const material_parameter& held) static {
+        return held.kind == material_parameter_kind_entry && held.part != nullptr;
+    }) | std::views::transform(list_of));
     return each(records, link).and_then([&] { return each(records, shape); }).transform([&] {
         const auto kept_text = [&](const glz::generic& row, std::string_view key) { return texts_.emplace_back(text_in(row, key)).c_str(); };
         const auto synonyms = [&](const glz::generic& row) {
@@ -439,8 +459,7 @@ auto Catalog::describe() -> std::expected<void, Failure> {
 }
 
 auto Catalog::record(std::string_view name) const -> std::optional<const Definition&> {
-    const auto found = index_.find(name);
-    return found != index_.end() ? std::optional<const Definition&>{*found->second} : std::nullopt;
+    return find(index_, name).transform([](const auto& held) static -> const Definition& { return *held; });
 }
 
 auto Catalog::lanes(std::uint32_t property) const -> std::uint32_t {

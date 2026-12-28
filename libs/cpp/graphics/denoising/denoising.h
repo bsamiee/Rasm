@@ -43,7 +43,8 @@ typedef struct denoising_request {
     image MEANING("Two-dimensional texture of color that Metal tracks. One of four half or float channels over a buffer is read in place and any other is copied. Packed and normalized formats are "
                   "converted, for which shaders have to be able to read them. The filter keeps it until its next request");
     METAL_OBJECT(MTLTexture)
-    _Nullable output MEANING("Texture of the same size and format, null to write over the image. Its alpha is that of the image. Shaders have to be able to write a converted format");
+    _Nullable output MEANING("Texture of the same size, null to write over the image. Its alpha is that of the image. In another format than the image, shaders have to be able to read the one and "
+                             "write the other");
     METAL_OBJECT(MTLTexture) _Nullable albedo MEANING("Color of the surfaces in the picture in any of these formats, for beauty alone. It keeps edges and patterns the light hides");
     METAL_OBJECT(MTLTexture) _Nullable normal MEANING("Normals of the surfaces in the picture from -1 to 1, beside an albedo");
     const uint32_t* _Nullable cancelled MEANING("Read between steps. Any thread sets it to other than 0 to leave out the rest, which can leave the output cleaned in part");

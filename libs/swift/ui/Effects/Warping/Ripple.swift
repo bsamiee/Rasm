@@ -49,16 +49,16 @@ internal import simd
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let records = records(in: frame)
-        let reach = records.reduce(0) { total, wave in total + abs(wave.amplitude) } * frame.bounds.size.extent.min()
+        let reach = records.reduce(0) { total, wave in total + abs(wave.held.amplitude) } * frame.bounds.size.extent.min()
         let record = effect_ripples(count: UInt32(records.count), pinned: movesOutline ? 0 : 1)
-        return records.isEmpty ? .unchanged : EffectDraw(record, payload: Data(elements: records), reach: .square(reach))
+        return records.isEmpty ? .unchanged : EffectDraw(record, payload: RecordRows(records), reach: .square(reach))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Ripple.Wave {
-    private var speed: Float { min(max(0, Float(style.speed)), .greatestFiniteMagnitude) }
+    private var speed: Float { max(0, Float(style.speed)) }
     private var decay: Float { 1 / max(.leastNormalMagnitude, Float(style.trail)) }
 
     internal func lifetime(in size: CGSize) -> Range<Double>? {
@@ -73,7 +73,7 @@ extension Ripple.Wave {
         let side = extent.min()
         let elapsed = time - startTime
         let attenuation = Float(exp(-elapsed * style.damping))
-        let crest = Float(min(max(style.highlight, 0), 1)) * attenuation
+        let crest = Float(style.highlight) * attenuation
         let turn: CGFloat = 2 * .pi / max(1, style.wavelength)
         return Warp_ripple(
             center: SIMD2(Float(origin.x), Float(origin.y)) / extent, age: Float(elapsed), amplitude: -Float(style.amplitude) * attenuation / side, frequency: Float(turn) * side, speed: speed / side,

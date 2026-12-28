@@ -6,16 +6,17 @@ from functools import partial
 from typing import Annotated
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 
 from rasm.addons.operators.operator import Call
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.datablocks.collections import change_members
 from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.objects.collections import change_members
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
@@ -61,12 +62,7 @@ def removed(owner: bpy.types.Scene | tuple[bpy.types.Scene, bpy.types.ViewLayer]
 
 def added(members: Members, source: bpy.types.Scene, name: str, scope: ExitStack | None = None) -> Outcome[bpy.types.Scene]:
     """Copies source as retained member under name, the host suffixing a taken name."""
-
-    def copied() -> Outcome[bpy.types.Scene]:
-        refused = partial(Fault.of, BlenderReason.REFUSED, source, member="copy")
-        return catch(source.copy, exception=RuntimeError)().map_error(refused).bind(lambda scene: option.of_optional(scene).to_result_with(refused))
-
-    return OWNERSHIP.acquire(members.addon.manifest.id, copied, fill=lambda scene: write(scene, {"name": name}).map(lambda _: scene), scope=scope, source=source)
+    return OWNERSHIP.acquire(members.addon.manifest.id, lambda: copy_id(source), fill=lambda scene: write(scene, {"name": name}).map(lambda _: scene), scope=scope, source=source)
 
 
 def dropped(source: bpy.types.Scene, scenes: tuple[bpy.types.Scene, ...]) -> Outcome[OperatorResult]:

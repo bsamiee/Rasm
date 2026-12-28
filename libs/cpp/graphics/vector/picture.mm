@@ -115,8 +115,7 @@ auto copied(const Queue& queue, const vector_drawing& stated, id<MTLBuffer> _Nul
 
 auto images_of(const Queue& queue, const vector_drawing& drawing) -> std::expected<std::vector<id<MTLTexture>>, Failure> {
     auto images = borrowed(drawing.images, drawing.image_count) | std::ranges::to<std::vector<id<MTLTexture>>>();
-    const bool readable =
-        std::ranges::all_of(images, [&](id<MTLTexture> image) { return image.device == queue.device() && (image.usage == MTLTextureUsageUnknown || (image.usage & MTLTextureUsageShaderRead) != 0U); });
+    const bool readable = std::ranges::all_of(images, [&](id<MTLTexture> image) { return image.device == queue.device() && graphics::scheduling::grants(image, MTLTextureUsageShaderRead); });
     return valid({{.holds = readable, .reason = "an image of a paint needs a texture on the device of the session that shaders can read"}}).transform([&] { return std::move(images); });
 }
 

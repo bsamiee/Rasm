@@ -69,6 +69,17 @@ struct Surface_location {
 
     MEANING("The two sides of the tile in its plane") auto tile() const -> metal::float2x2 { return metal::float2x2(float3(sides[0]).xy, float3(sides[1]).xy); }
 
+    MEANING("Length after which it repeats along each of its own axes, 0 where no side of the tile runs along one") auto period() const -> float3 {
+        const auto alone = [](const float3 side) {
+            constexpr float straight = 0x1p-12F;
+            const float3 size = metal::abs(side);
+            const float whole = metal::max3(size.x, size.y, size.z);
+            const bool along = size.x + size.y + size.z - whole <= straight * whole;
+            return metal::select(float3(0.0F), size, size == whole && bool3(along));
+        };
+        return metal::max(alone(sides[0]), alone(sides[1]));
+    }
+
     auto span() const -> float3 { return metal::abs(dx) + metal::abs(dy); }
 
     auto footprint() const -> float {
@@ -128,6 +139,18 @@ MEANING("Right and down as they lie on the raster, at right angles, and the way 
     const float3 cross = metal::cross(along, safe_normalize(at.dy));
     const float3 normal = safe_normalize(cross);
     return metal::length_squared(cross) > FLT_EPSILON ? metal::float3x3(along, metal::cross(normal, along), normal * at.outward) : metal::float3x3(0.0F);
+}
+
+MEANING("Right and down of the raster in the plane of a place. A vector of that plane times it lies along them") static inline auto raster_plane(const Surface_location at) -> metal::float2x2 {
+    const metal::float3x3 axes = surface_axes(at);
+    return {axes[0].xy, axes[1].xy};
+}
+
+MEANING("A direction in the plane of a place as it lies on the raster, both as the cosine and the sine of twice their angle") static inline auto raster_moment(
+    const Surface_location at, const float2 moment) -> float2 {
+    const metal::float2x2 plane = raster_plane(at);
+    const metal::float2x2 seen = metal::transpose(plane) * metal::float2x2(moment, float2(moment.y, -moment.x)) * plane;
+    return float2(0.5F * (seen[0].x - seen[1].y), seen[0].y);
 }
 
 static inline auto planar_normal(const Surface_location at, const Dual<2> edge) -> float2 {

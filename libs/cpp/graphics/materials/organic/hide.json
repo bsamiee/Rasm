@@ -8,10 +8,7 @@
         "gambier_crust": { "source": "Fresh crust tanned with gambier, JALCA 103:345, 2008, cattle butt", "base": "crust", "color": [0.482, 0.261, 0.114] },
         "valonea_crust": { "source": "Fresh crust tanned with valonea, JALCA 103:345, 2008, cattle butt", "base": "crust", "color": [0.352, 0.222, 0.102] }
     },
-    "material_strands": {
-        "scars": { "length": 0.05, "length_spread": 1.0, "width": 0.0011, "width_spread": 0.8, "depth": 5e-5, "depth_spread": 0.7, "curvature_spread": 14.0, "orientation_spread": 3.0, "density": 0.012, "density_spread": 1.0, "taper": 0.7, "seed": 8 },
-        "corium": { "length": 0.0012, "length_spread": 1.0, "width": 5.7e-5, "width_spread": 1.5, "depth": 2.5e-5, "depth_spread": 0.6, "curvature_spread": 900.0, "orientation_spread": 3.1416, "density": 1.2, "density_spread": 0.8, "taper": 0.6, "seed": 31 }
-    },
+    "material_strands": { "scars": { "length": 0.05, "length_spread": 1.0, "width": 0.0011, "width_spread": 0.8, "depth": 5e-5, "depth_spread": 0.7, "curvature_spread": 14.0, "orientation_spread": 3.0, "density": 0.012, "density_spread": 1.0, "taper": 0.7, "seed": 8 } },
     "material_grain_pattern": {
         "calf": {
             "source": "Depth within the relief of nine tanned cattle hides, PMC11950221. Cells and the angle their nets cross at authored",
@@ -172,10 +169,6 @@
             "regions": { "belly": 0.24 }
         }
     },
-    "material_corium": {
-        "cattle": { "source": "Perzolla 2017, etheses.whiterose.ac.uk/id/eprint/20042: grain layer of 323 um with a deviation of 74 on one coated cattle leather. Color, fuzz and reach estimated", "depth": 0.000323, "spread": 0.23, "reach": 0.01, "color": [0.5, 0.34, 0.2], "fuzz": 0.35, "fibers": "corium" },
-        "calf": { "source": "Grain layer of a young, thin skin, estimated", "base": "cattle", "depth": 0.00012 }
-    },
     "material_hide": {
         "calf": { "synonyms": ["calfskin", "box calf"], "body": "crust", "corium": "calf", "anatomy": "side", "grain": "calf", "folds": "folded", "follicles": [{ "name": "cattle", "base": "calf" }], "scars": "scars", "uptake": 0.6, "matting": 0.5, "diffuse_roughness": 0.4, "seed": 1, "plating": 0.5 },
         "boarded_calf": { "synonyms": ["willow calf", "box grain"], "base": "calf", "grain": "boarded", "folds": { "steepness": 0.0 }, "seed": 12 },
@@ -245,13 +238,14 @@
     },
     "material_buffing": {
         "suede": {
-            "nap": "suede",
+            "nap": { "base": "suede", "length": 0.00025, "hollow": 0.32, "cover": 0.95 },
             "fibers": { "length": 0.0005, "length_spread": 0.7, "width": 5.7e-5, "width_spread": 1.5, "depth": 3e-5, "depth_spread": 0.6, "curvature_spread": 700.0, "orientation_spread": 0.7, "density": 1.3, "density_spread": 0.8, "taper": 0.8, "seed": 4 },
             "matting": 0.0002,
             "gap": 0.45,
+            "sheen": 0.63,
             "sanding": 1.0
         },
-        "nubuck": { "nap": { "direction": 0.4, "lean": 0.8, "disorder": 0.3, "strokes": 0.5, "stroke_length": 0.07, "stroke_width": 0.03, "length": 8e-5, "clump": 0.0003, "hollow": 0.35, "cover": 0.35, "seed": 2 }, "sanding": 0.35 }
+        "nubuck": { "nap": { "direction": 0.4, "lean": 0.8, "disorder": 0.3, "strokes": 0.5, "stroke_length": 0.07, "stroke_width": 0.03, "length": 3.1e-5, "clump": 0.0003, "hollow": 0.14, "cover": 0.9, "seed": 2 }, "sheen": 0.39, "sanding": 0.35 }
     },
     "material_abrasive": {
         "scuff": { "source": "Clothes, buckles and stone edges over years. Depth, softness and roughness estimated", "tool": { "share": 1.0, "removal": 0.00018, "bridging": 0.003 }, "roughness": 0.85 },
@@ -291,8 +285,8 @@
     "material_fading": {
         "sun_tanned": {
             "synonyms": ["suntanned leather", "patina of vegetable tanning"],
-            "source": "Crust of mimosa after 24 h of xenon light at 42 W/m2, nearly all of it in the first half, JALCA 103:345, 2008. Class and place estimated",
-            "undyed": [0.381, 0.156, 0.074],
+            "source": "Crust of quebracho once light changed it no further, within 12 h of xenon at 42 W/m2, JALCA 103:345, 2008. Class and place estimated",
+            "undyed": [0.391, 0.14, 0.047],
             "years": 0.5,
             "brightness": 0.17,
             "filtered": 0.5,
@@ -300,7 +294,7 @@
             "sun": 0.4,
             "lean": 0.9,
             "unevenness": 0.1,
-            "reach": 0.3,
+            "patch": 0.3,
             "seed": 7
         }
     },

@@ -10,13 +10,17 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <span>
 #include <vector>
 
 #include "graphics/imaging/relief/erosion.h"
-#include "graphics/imaging/relief/measurement.h"
+#include "graphics/imaging/relief/heights.h"
+#include "graphics/imaging/relief/regions.h"
+#include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/bake.h"
+#include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "region.h"
@@ -111,6 +115,8 @@ struct Domain {
 
     auto covers_all() const -> bool { return bounds.positions == nullptr && bounds.slots == nullptr; }
 
+    auto continued() const -> std::uint32_t { return static_cast<std::uint32_t>(bounds.continuation_count); }
+
     auto nearest_bytes() const -> double { return bounds.positions != nullptr ? 3.0 * sizeof(std::uint16_t) : 0.0; }
 
     auto all() const -> Window { return {.size = extent}; }
@@ -140,10 +146,6 @@ struct Environment {
     std::optional<material_wash> wash;
     std::optional<material_grouping> grouping;
     std::optional<material_outline> outline;
-    id<MTLTexture> _Nullable ground;
-    id<MTLTexture> _Nullable runoff;
-    id<MTLTexture> _Nullable rainfall;
-    id<MTLTexture> _Nullable hardness;
     float finest;
     id<MTLTexture> _Nullable raised{};
     id<MTLBuffer> _Nullable outlines{};
@@ -157,9 +159,16 @@ struct Environment {
 
     auto maps() const -> std::vector<id<MTLTexture>>;
 
-    auto supply(scheduling::Pass pass) const -> scheduling::Pass;
+    auto supply(scheduling::Kernel kernel) const -> scheduling::Kernel;
+
+    auto supply(scheduling::Pass pass, id<MTLTexture> _Nullable relief) const -> scheduling::Pass;
+
+    auto restates() const -> bool;
 
     auto hold(scheduling::Storing& storing) -> void;
+
+private:
+    auto known(id<MTLTexture> _Nullable relief) const -> std::vector<Material_supply>;
 };
 
 struct Placement_maps {
@@ -187,7 +196,7 @@ auto lanes_of(std::span<const material_lane> lanes, std::uint32_t count, std::ui
 
 auto states_lane(const Library& library, const material_lane& lane) -> bool;
 
-auto states_supply(const Library& library, const material_supply& supply) -> bool;
+auto states_supply(const Library& library, std::size_t index, const material_supply& supply) -> std::expected<void, scheduling::Failure>;
 
 auto place(Recorder& recorder, const Environment& environment) -> Placement_maps;
 

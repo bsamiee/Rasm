@@ -18,7 +18,7 @@ internal import SwiftUI
     public var authoredColors: [EffectColor] { [shadow] }
 
     public func picture(in stage: TransitionStage) -> PictureTransition<effect_transition_container> {
-        let length = { (length: EffectLength) in Float(max(0, stage.frame.points(length))) }
+        let length = { (length: EffectLength) in Float(stage.frame.points(length)) }
         let container = effect_transition_container(
             from_rect: stage.share(of: from), to_rect: stage.share(of: to), shadow: .zero, from_radius: length(fromRadius), to_radius: length(toRadius), shadow_feather: length(shadowFeather),
             reserved: 0)

@@ -9,6 +9,12 @@
         "turquoise_glass": { "source": "refractiveindex.info specs/isuzu/filter/IEC508", "absorption": [477.0, 32.4, 15.3], "ior": 1.5316, "dispersion": 0.0186 },
         "amber_glass": { "source": "refractiveindex.info specs/isuzu/filter/ILA400. Dispersion assumed", "absorption": [200.6, 649.0, 2594.6], "ior": 1.5446, "dispersion": 0.0186 },
         "emerald_glass": { "source": "refractiveindex.info specs/isuzu/filter/IVG550", "absorption": [826.9, 294.5, 1854.7], "ior": 1.5208, "dispersion": 0.016 },
+        "ruby_glass": {
+            "source": "Hunault et al. 2022, doi 10.5802/crgeos.110, Figs. 15a and 10. Copper red S1 less clear N3, both 2.33 mm, gives optical densities of about 0.37, 1.54 and 1.82 at 611, 549 and 480 nm. Estimated for a 0.4 mm flash, with the last reading standing for blue and the index and dispersion of grey glass",
+            "absorption": [2110.0, 8880.0, 10500.0],
+            "ior": 1.5234,
+            "dispersion": 0.0156
+        },
         "opal_glass": { "source": "Scattering set so half a millimeter passes a quarter of the light, no measurement found", "absorption": [3.1, 1.0, 1.2], "scattering": [8000.0, 8000.0, 8000.0], "ior": 1.5234, "dispersion": 0.0156 }
     },
     "material_zoning": {
@@ -89,23 +95,7 @@
         "crown": {
             "sheet": {
                 "matrix": "old_window_glass",
-                "inclusions": [
-                    {
-                        "name": "drawn_seeds",
-                        "base": "drawn_seeds",
-                        "bodies": {
-                            "grading": {
-                                "sieves": [
-                                    { "opening": 0.00157, "passing": 1.0 },
-                                    { "opening": 0.000517, "passing": 0.0 }
-                                ]
-                            },
-                            "volume": 6e-5
-                        },
-                        "stretch": 3.6,
-                        "direction": 0.0
-                    }
-                ],
+                "inclusions": [{ "name": "drawn_seeds", "base": "drawn_seeds", "bodies": { "grading": { "sieves": { "[0]": { "opening": 0.00157 }, "[1]": { "opening": 0.000517 } } }, "volume": 6e-5 }, "stretch": 3.6, "direction": 0.0 }],
                 "faces": ["rolled", "rolled"],
                 "thickness": 0.0022
             },
@@ -115,23 +105,7 @@
         "cylinder": {
             "sheet": {
                 "matrix": "old_window_glass",
-                "inclusions": [
-                    {
-                        "name": "drawn_seeds",
-                        "base": "drawn_seeds",
-                        "bodies": {
-                            "grading": {
-                                "sieves": [
-                                    { "opening": 0.00174, "passing": 1.0 },
-                                    { "opening": 0.000574, "passing": 0.0 }
-                                ]
-                            },
-                            "volume": 5e-5
-                        },
-                        "stretch": 5.0,
-                        "direction": 0.0
-                    }
-                ],
+                "inclusions": [{ "name": "drawn_seeds", "base": "drawn_seeds", "bodies": { "grading": { "sieves": { "[0]": { "opening": 0.00174 }, "[1]": { "opening": 0.000574 } } }, "volume": 5e-5 }, "stretch": 5.0, "direction": 0.0 }],
                 "faces": ["wavy", "wavy"],
                 "thickness": 0.0024
             },
@@ -163,50 +137,11 @@
         "raindrop": { "base": "rain", "sheet": { "faces": [{ "base": "wavy", "roughness": 0.45 }, { "base": "rolled" }] }, "trails": "raindrop" },
         "cathedral": { "sheet": { "matrix": { "absorption": [95.0, 22.0, 48.0], "ior": 1.5234, "dispersion": 0.0156 }, "inclusions": ["drawn_seeds"], "cords": { "base": "melt", "amplitude": 1.24e-5, "wavelength": 0.004, "stretch": 2.0 }, "faces": ["wavy", "rolled"], "thickness": 0.003 } },
         "amber_cathedral": { "base": "cathedral", "sheet": { "matrix": "amber_glass" } },
-        "bubbled": {
-            "sheet": {
-                "matrix": "low_iron_glass",
-                "inclusions": [
-                    {
-                        "name": "seeds",
-                        "base": "seeds",
-                        "bodies": {
-                            "grading": {
-                                "sieves": [
-                                    { "opening": 0.0064, "passing": 1.0 },
-                                    { "opening": 0.0004, "passing": 0.0 }
-                                ]
-                            },
-                            "volume": 0.0004
-                        }
-                    }
-                ],
-                "faces": ["wavy", "wavy"],
-                "thickness": 0.008
-            }
-        },
+        "bubbled": { "sheet": { "matrix": "low_iron_glass", "inclusions": [{ "name": "seeds", "base": "seeds", "bodies": { "grading": { "sieves": { "[0]": { "opening": 0.0064 }, "[1]": { "opening": 0.0004 } } }, "volume": 0.0004 } }], "faces": ["wavy", "wavy"], "thickness": 0.008 } },
         "streaky_cobalt": {
             "synonyms": ["streaky glass", "art glass"],
             "base": "low_iron",
-            "sheet": {
-                "zoning": "streaks",
-                "inclusions": [
-                    {
-                        "base": "seeds",
-                        "bodies": {
-                            "grading": {
-                                "sieves": [
-                                    { "opening": 0.00509, "passing": 1.0 },
-                                    { "opening": 0.000636, "passing": 0.0 }
-                                ]
-                            },
-                            "volume": 0.0006
-                        }
-                    }
-                ],
-                "faces": ["buffed", "buffed"],
-                "thickness": 0.015
-            }
+            "sheet": { "zoning": "streaks", "inclusions": [{ "base": "seeds", "bodies": { "grading": { "sieves": { "[0]": { "opening": 0.00509 }, "[1]": { "opening": 0.000636 } } }, "volume": 0.0006 } }], "faces": ["buffed", "buffed"], "thickness": 0.015 }
         },
         "cut_crystal": { "sheet": { "matrix": "lead_crystal", "faces": [{}, {}], "thickness": 0.009 }, "roller": "pyramid" },
         "laminated": {
@@ -220,6 +155,7 @@
         "crackle": { "sheet": { "matrix": "clear_glass", "clefts": ["quenched"], "faces": ["wavy", "wavy"], "thickness": 0.006 } },
         "flashed_opal": { "base": "float", "sheet": { "matrix": "opal_glass", "thickness": 0.0005 }, "plies": [{ "medium": "low_iron_glass", "thickness": 0.003 }] },
         "flashed_cobalt": { "sheet": { "matrix": "cobalt_glass", "faces": ["wavy", "wavy"], "thickness": 0.0004 }, "plies": [{ "medium": "low_iron_glass", "thickness": 0.0028 }] },
+        "flashed_ruby": { "synonyms": ["copper ruby glass"], "base": "flashed_cobalt", "sheet": { "matrix": "ruby_glass" } },
         "cased_opal": {
             "base": "low_iron",
             "sheet": { "thickness": 0.003 },
@@ -231,7 +167,7 @@
         "acid_etched": { "synonyms": ["frosted glass", "satin glass"], "base": "low_iron", "sheet": { "faces": ["acid_etched", "floated"], "thickness": 0.006 } },
         "sandblasted": { "synonyms": ["frosted glass"], "base": "float", "sheet": { "faces": ["sandblasted", "floated"] } },
         "cast": { "sheet": { "matrix": { "absorption": [32.0, 9.0, 13.0], "ior": 1.5234, "dispersion": 0.0156 }, "inclusions": ["seeds", "stones"], "cords": { "base": "melt", "amplitude": 4.14e-5, "wavelength": 0.012, "stretch": 1.6 }, "faces": ["cast", "wavy"], "thickness": 0.022 } },
-        "slumped": { "base": "low_iron", "mold": { "figures": [{ "pitch": [0.09, 0.09], "depth": -0.014, "rounding": 0.9, "scatter": 0.35, "spread": 0.3 }], "swell": { "base": "melt", "amplitude": 0.000827, "wavelength": 0.16 }, "seed": 2 }, "pane": 1 },
+        "slumped": { "base": "low_iron", "mold": { "figures": [{ "pitch": [0.09, 0.09], "depth": -0.014, "rounding": 0.9, "scatter": 0.35, "spread": 0.3 }], "swell": { "base": "melt", "amplitude": 0.000827, "wavelength": 0.16 }, "seed": 2 }, "pane": "sheet" },
         "uranium_crystal": { "base": "cut_crystal", "sheet": { "matrix": "uranium_crystal" } },
         "mirror_plate": { "base": "low_iron", "sheet": { "thickness": 0.004 } },
         "block_wall": { "sheet": { "matrix": "clear_glass", "faces": [{ "base": "floated" }, { "swell": { "base": "melt", "amplitude": 0.000662, "wavelength": 0.045 } }], "thickness": 0.004 }, "plies": [{ "name": "back", "medium": "clear_glass", "thickness": 0.004 }], "rim": 0.011, "rim_depth": 0.032, "side": 1 },
@@ -247,7 +183,7 @@
                 { "medium": "old_window_glass", "share": 0.2 }
             ],
             "tint_spread": 0.35,
-            "pane": 1
+            "pane": "sheet"
         },
         "fused_tiles": { "base": "stained_lights", "sheet": { "thickness": 0.0012 }, "plies": [{ "medium": "low_iron_glass", "thickness": 0.003 }], "bleed": 0.0012 },
         "mended_quarries": {
@@ -257,8 +193,12 @@
                 { "name": "newer", "medium": "clear_glass", "share": 0.07 }
             ],
             "tint_spread": 0.3,
-            "pane": 1
-        }
+            "pane": "sheet"
+        },
+        "near_pane": { "source": "Chosen for the near pane of a double glazed unit", "base": "float", "sheet": { "thickness": 0.008 }, "pane": "cover", "cavity": 0.016 },
+        "solar": { "source": "Glass 3.2 mm thick, module datasheets", "base": "low_iron", "sheet": { "faces": ["solar", "solar"], "thickness": 0.0032 }, "pane": "cover" },
+        "picture": { "source": "Chosen for the glass over a framed print", "base": "float", "sheet": { "thickness": 0.002 }, "pane": "cover" },
+        "tabletop": { "source": "Chosen for a sheet over a table", "base": "float", "sheet": { "thickness": 0.01 }, "pane": "cover" }
     },
     "material_wires": {
         "georgian": {
@@ -281,10 +221,5 @@
         "manganese": { "source": "Emission of NIST SRM 2940a, peak 616 nm, borate glass excited at 412 nm. Absorption and yield assumed", "color": [3.31, 0.83, 0.0], "yield": 0.2, "emission": 0.6338, "band": [0.412, 0.03], "absorption": 6.0, "reach": 0.003 },
         "copper": { "source": "Emission of NIST SRM 2943, peak 445 nm, excited at 330 nm. Absorption and yield assumed", "color": [0.0, 0.59, 3.03], "yield": 0.3, "emission": 0.462, "band": [0.33, 0.06], "absorption": 60.0, "reach": 0.003 }
     },
-    "material_face": { "solar": { "base": "rolled", "figures": [{ "pitch": [0.0012, 0.0012], "depth": 2e-5, "rounding": 0.6, "scatter": 0.6, "spread": 0.4 }], "roughness": 0.08, "seed": 1 } },
-    "material_cover_glass": {
-        "solar": { "glass": "low_iron_glass", "face": "solar", "thickness": 0.0032, "source": "Glass 3.2 mm thick, module datasheets" },
-        "picture": { "glass": "clear_glass", "face": "floated", "thickness": 0.002, "source": "Chosen for the glass over a framed print" },
-        "tabletop": { "glass": "clear_glass", "face": "floated", "thickness": 0.01, "source": "Chosen for a sheet over a table" }
-    }
+    "material_face": { "solar": { "base": "rolled", "figures": [{ "pitch": [0.0012, 0.0012], "depth": 2e-5, "rounding": 0.6, "scatter": 0.6, "spread": 0.4 }], "roughness": 0.08, "seed": 1 } }
 }

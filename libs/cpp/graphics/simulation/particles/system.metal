@@ -34,11 +34,6 @@ struct Particle_fields {
     auto placed(const Field_site at, const field_basis basis) const -> Field_site { return within.placed(at, basis); }
 
     auto surface(const uint number) const { return within.surface(number); }
-
-    template <typename Map>
-    auto measured(const Map map, const float4 otherwise) const -> Field_sample {
-        return within.measured(map, otherwise);
-    }
 };
 
 static inline auto textures_of(const thread Particle_fields& host) -> Field_textures { return host.within.textures; }
@@ -65,10 +60,9 @@ struct Particle_rows {
         const device uchar* const row, const simulation_particle particle, const simulation_particle_home home, const simulation_shape shape, const float width = 0.0F) const
         -> Followed_row<Row_words> {
         const Field_site at({.point = float3(particle.position), .dx = float3(width, 0.0F, 0.0F), .dy = float3(0.0F, width, 0.0F)}, time, shutter);
-        return row_followed(
-            row, row_record<Row_words>(row), Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER), simulation_particle_reading>(), at, 2.0F * float3(shape.extent).xy, [&](const Field_textures textures) {
-                return Particle_fields{{textures, shape}, particle, home};
-            });
+        return row_followed(row, row_record<Row_words>(row), Field_types<void FIELD_KINDS(FIELD_TYPE_AFTER), simulation_particle_reading>(), at, shape, [&](const Field_textures textures) {
+            return Particle_fields{{textures, shape}, particle, home};
+        });
     }
 };
 

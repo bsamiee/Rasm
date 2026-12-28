@@ -20,15 +20,17 @@ namespace graphics::effects {
 
 namespace {
 
+using scheduling::around;
 using scheduling::as_role;
-using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::plane;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::unlimited;
+using scheduling::standing_whole;
+using scheduling::texels;
 using scheduling::within;
+using scheduling::within_limits;
 
 constexpr auto tile_halvings = std::uint32_t{effect_indirect_light_tile_halvings};
 constexpr auto worth_skipping = 4.0F;
@@ -44,7 +46,7 @@ struct Cascade {
 
     auto rays(std::uint32_t level) const -> scheduling_resource {
         const auto side = 2U << level;
-        return plane(scheduling_format_rgba16_float, side * probes(request.width, level), side * probes(request.height, level));
+        return standing_whole(plane(scheduling_format_rgba16_float, side * probes(request.width, level), side * probes(request.height, level)));
     }
 
     auto reached(std::uint32_t level) const -> float { return interval * (std::exp2(2.0F * static_cast<float>(level)) - 1.0F) / 3.0F; }
@@ -54,6 +56,8 @@ struct Cascade {
     }
 
     auto longest() const -> float { return reached(levels) - reached(levels - 1U); }
+
+    auto farthest() const -> Reach { return around(texels(reached(levels) + (2.0F * static_cast<float>(spacing << levels)))); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -69,12 +73,7 @@ auto cascade(const effect_indirect_light& light, const scheduling_request& reque
     return {.request = request, .levels = levels, .spacing = spacing, .interval = light.interval > 0.0F ? std::min(light.interval, fitted) : fitted, .falloff = light.falloff};
 }
 
-auto carried(const effect_indirect_light& light) -> std::expected<void, scheduling_refusal> {
-    return every(within("reach", double{light.reach}, 1.0, unlimited),
-        within("falloff", double{light.falloff}, 0.0, greatest_finite),
-        within("interval", double{light.interval}, 0.0, greatest_finite),
-        within("levels", light.levels, 0.0, effect_indirect_light_level_limit));
-}
+auto carried(const effect_indirect_light& light) -> std::expected<void, scheduling_refusal> { return within_limits(light, light.reach, light.falloff, light.interval, light.levels); }
 
 auto carried(const Cascade& cascade) -> std::expected<void, scheduling_refusal> {
     const auto widest = std::ranges::fold_left(std::views::indices(cascade.levels), 0U, [&](std::uint32_t held, std::uint32_t level) {
@@ -87,7 +86,7 @@ auto carried(const Cascade& cascade) -> std::expected<void, scheduling_refusal> 
 
 auto occupancy(Plan& plan, const Cascade& cascade, Resource matter) -> Resource {
     const auto [width, height] = std::pair{cascade.request.width, cascade.request.height};
-    auto tiles = plane(scheduling_format_rgba16_float, pyramid_level_side(width, tile_halvings), pyramid_level_side(height, tile_halvings));
+    auto tiles = standing_whole(plane(scheduling_format_rgba16_float, pyramid_level_side(width, tile_halvings), pyramid_level_side(height, tile_halvings)));
     tiles.levels = std::min(static_cast<std::uint32_t>(std::bit_width(std::max(tiles.extent[0], tiles.extent[1]))), pyramid_tile_levels - tile_halvings + 1U);
     const auto greatest = plan.scratch(tiles);
     const auto written = std::views::indices((tiles.levels + tile_halvings - 1U) / tile_halvings)
@@ -101,9 +100,9 @@ auto gathered(Plan& plan, const Cascade& cascade, Resource matter, Resource tile
     const auto farther = level + 1U < cascade.levels ? gathered(plan, cascade, matter, tiles, level + 1U) : Resource::none;
     const auto piece = cascade.piece(level);
     const auto length = piece.end - piece.start;
-    return plan.run({.function = "effect_indirect_light_rays", .weight = std::max(length, 1.0F)},
+    return plan.run({.function = "effect_indirect_light_rays", .weight = std::max(length, 1.0F), .block = cascade.spacing << level},
         cascade.rays(level),
-        {.resources = {matter, length >= worth_skipping ? tiles : Resource::none, farther}, .records = {Record{piece}}});
+        {.resources = {matter, length >= worth_skipping ? tiles : Resource::none, farther}, .records = {Record{piece}}, .reach = {cascade.farthest()}});
 }
 
 auto planned(const effect_indirect_light& light, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -115,14 +114,16 @@ auto planned(const effect_indirect_light& light, const scheduling_request& reque
         const auto walls = plan.supplied(effect_indirect_light_role_walls);
         const auto matter = plan.run({.function = "effect_indirect_light_matter"},
             as_role(effect_indirect_light_role_matter, plan.picture(scheduling_format_rgba16_float)),
-            {.resources = {scene, plan.supplied(effect_indirect_light_role_sources), walls}, .records = {settings}});
+            {.resources = {scene, plan.supplied(effect_indirect_light_role_sources), walls}, .records = {settings}, .reach = {Reach{}}});
         const auto tiles = levels.longest() >= worth_skipping ? occupancy(plan, levels, matter) : Resource::none;
         const auto arriving = plan.run({.function = "effect_indirect_light_gather"},
             as_role(effect_indirect_light_role_light, plan.picture(scheduling_format_rgba16_float)),
-            {.resources = {matter, gathered(plan, levels, matter, tiles, 0U), plan.supplied(effect_indirect_light_role_normals)}, .records = {settings}});
+            {.resources = {matter, gathered(plan, levels, matter, tiles, 0U), plan.supplied(effect_indirect_light_role_normals)},
+                .records = {settings},
+                .reach = {around(static_cast<std::uint16_t>(2U * levels.spacing))}});
         plan.output({.function = "effect_indirect_light_join"},
             as_role(effect_indirect_light_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = {scene, arriving, walls}, .records = {settings}});
+            {.resources = {scene, arriving, walls}, .records = {settings}, .reach = {Reach{}}});
         return plan;
     });
 }

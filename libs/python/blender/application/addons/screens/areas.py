@@ -24,7 +24,7 @@ from rasm.datablocks.operators import call_operator, OperatorFunction, OperatorV
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import combined, Fault, Outcome, Reason, typed
+from rasm.records.faults import combined, Fault, Outcome, present, Reason, typed
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -102,11 +102,10 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
 
     def region_of(self, kind: "rna_enums.RegionTypeItems" = "WINDOW") -> Outcome[bpy.types.Region]:
         """Returns the held region when it is of the type, else the area's first of it."""
-        return (
-            self.region
-            .filter(lambda region: region.type == kind)
-            .or_else_with(lambda: option.of_optional(next((region for region in self.area.regions if region.type == kind), None)))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, self.area, member=kind))
+        return present(
+            self.area,
+            kind,
+            self.region.filter(lambda region: region.type == kind).or_else_with(lambda: option.of_optional(next((region for region in self.area.regions if region.type == kind), None))),
         )
 
     def within(self, kind: "rna_enums.RegionTypeItems" = "WINDOW") -> Outcome[Self]:
@@ -152,7 +151,7 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
                 case aligned:
                     return Error(Fault.of(Reason.OUTSIDE, self.area, aligned, member=", ".join(axis)))
 
-        return self.region.to_result_with(partial(Fault.of, Reason.ABSENT, self.area, member="region")).bind(moved)
+        return present(self.area, "region", self.region).bind(moved)
 
     def show_quad_view(self, *, shown: bool) -> Outcome[None]:
         """Splits a 3D View into its four views, or joins them."""
@@ -230,9 +229,7 @@ class AreaQuery(msgspec.Struct, frozen=True, kw_only=True):
 
     def largest(self, windows: Iterable[bpy.types.Window] | None = None, *, where: Callable[[EditorArea], bool] | None = None) -> Outcome[EditorArea]:
         """Returns the largest matching area that also meets `where`."""
-        return option.of_optional(max(filter(where, self._matching(windows)), key=_area_size, default=None)).to_result_with(
-            partial(Fault.of, Reason.ABSENT, "WindowManager.windows", member=self.ui_type or self.space.__name__)
-        )
+        return present("WindowManager.windows", self.ui_type or self.space.__name__, max(filter(where, self._matching(windows)), key=_area_size, default=None))
 
     def redraw(self, *, region: "rna_enums.RegionTypeItems | None" = None) -> None:
         """Tags every matching area, or its regions of one type, to draw again."""

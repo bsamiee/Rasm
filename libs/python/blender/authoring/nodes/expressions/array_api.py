@@ -31,6 +31,7 @@ logical_not: Final = partial(elementwise, "SUBTRACT", 1.0)
 logical_or: Final = partial(elementwise, "MAXIMUM")
 maximum: Final = partial(elementwise, "MAXIMUM")
 minimum: Final = partial(elementwise, "MINIMUM")
+negative: Final = partial(elementwise, "MULTIPLY", -1.0)
 sign: Final = partial(elementwise, "SIGN")
 sin: Final = partial(elementwise, "SINE")
 sqrt: Final = partial(elementwise, "SQRT")
@@ -69,11 +70,6 @@ def log(x: Input[float], /) -> Expr:
 def log2(x: Input[float], /) -> Expr:
     """Logarithm to base two."""
     return elementwise("LOGARITHM", x, 2.0)
-
-
-def negative(x: Input[float], /) -> Expr:
-    """Negation."""
-    return elementwise("MULTIPLY", x, -1.0)
 
 
 def square(x: Input[float], /) -> Expr:

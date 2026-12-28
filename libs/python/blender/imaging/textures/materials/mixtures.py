@@ -95,9 +95,11 @@ class Mixture[V: Elementwise, B](msgspec.Struct, frozen=True):
     mean: Callable[[V], float]
 
     def averaged(self, weights: tuple[V, ...], values: tuple[V, ...], usual: V, /) -> V:
-        """Mean by weight, the usual value where nothing weighs anything on the whole surface.
+        """Takes the mean of values by weight.
 
-        A point where nothing weighs takes what weighs elsewhere, so samples between two texels keep their color.
+        Returns:
+            Mean, or the usual value where nothing weighs anything on the whole surface. A point where nothing
+            weighs takes what weighs elsewhere, so samples between two texels keep their color.
         """
         rows = tuple((weight, mean, value) for weight, value in zip(weights, values, strict=True) if (mean := self.mean(weight)) > 0.0)
         if not rows or _same(tuple(value for *_, value in rows)):

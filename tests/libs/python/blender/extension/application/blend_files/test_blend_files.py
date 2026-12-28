@@ -31,9 +31,10 @@ from rasm.testing.outcomes import refused, settled
 # --- [LIBRARIES]
 
 
-def test_a_library_gives_assets_in_the_order_asked_with_what_they_depend_on(tmp_path: Path) -> None:
-    """The mesh of a chair comes along unmarked. A material the file holds is refused by name where only assets are asked for."""
-    chair = bpy.data.objects.new("Chair", bpy.data.meshes.new("Chair mesh"))
+def test_asset_library_loads_selected_types_and_unmarked_dependencies(tmp_path: Path) -> None:
+    """The mesh of a chair comes along though nothing marks it, and an ordinary material beside the marked one is neither listed nor brought."""
+    mesh = bpy.data.meshes.new("Chair mesh")
+    chair = bpy.data.objects.new("Chair", mesh)
     oak, scrap = bpy.data.materials.new("Oak"), bpy.data.materials.new("Scrap")
     chair.asset_mark()
     oak.asset_mark()
@@ -41,14 +42,16 @@ def test_a_library_gives_assets_in_the_order_asked_with_what_they_depend_on(tmp_
     bpy.data.libraries.write(str(path), {chair, oak, scrap}, fake_user=True)
 
     library = LibraryFile(path)
-    assert set(settled(library.contents()).names(bpy.types.Material)) == {"Oak", "Scrap"}
-    assert settled(library.contents(assets_only=True)).names(bpy.types.Material) == ("Oak",)
+    assert scrap.name in settled(library.contents()).names(bpy.types.Material)
+    contents = settled(library.contents(assets_only=True))
+    assert contents.names(bpy.types.Mesh) == ()
+    assert contents.names(bpy.types.Material) == (oak.name,)
 
-    selection: dict[type[bpy.types.ID], tuple[str, ...]] = {bpy.types.Material: ("Oak",), bpy.types.Object: ("Chair",)}
+    selection: dict[type[bpy.types.ID], tuple[str, ...]] = {kind: contents.names(kind) for kind in (bpy.types.Object, bpy.types.Material)}
     with bpy.data.temp_data(filepath="") as data:
-        assert settled(library.append(selection, data=data, assets_only=True)) == (data.materials["Oak"], data.objects["Chair"])
-        assert data.objects["Chair"].data == data.meshes["Chair mesh"]
-        refused(library.append({bpy.types.Material: ("Scrap",)}, data=data, assets_only=True), Reason.ABSENT, subject=str(path))
+        assert settled(library.append(selection, data=data, assets_only=True)) == (data.objects[chair.name], data.materials[oak.name])
+        assert data.objects[chair.name].data == data.meshes[mesh.name]
+        assert set(data.materials.keys()) == {oak.name}
 
 
 def test_an_asset_published_again_keeps_the_others_and_never_links_itself(tmp_path: Path, blend_file: BlendFile) -> None:
@@ -57,7 +60,9 @@ def test_an_asset_published_again_keeps_the_others_and_never_links_itself(tmp_pa
 
     def published(blocks: tuple[bpy.types.ID, ...], *, replace: bool = False) -> Outcome[Path]:
         for block in blocks:
-            block.preview_ensure().is_image_custom = True
+            preview = block.preview_ensure()
+            assert preview is not None
+            preview.is_image_custom = True
         return run_steps(publish_assets(folder, "furniture", dict.fromkeys(blocks, AssetMetadata(catalog="Furniture")), namespace="studio", replace=replace))
 
     def furniture(name: str) -> bpy.types.Object:
@@ -69,6 +74,7 @@ def test_an_asset_published_again_keeps_the_others_and_never_links_itself(tmp_pa
     bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
     blend_file.save()
     chair = settled(LibraryFile(path).link({bpy.types.Object: ("Chair",)}))[0].copy()
+    assert chair is not None
     chair.name = "Chair"
 
     faults = refused(published((chair,)), Reason.UNMET, subject=str(path))
@@ -115,7 +121,7 @@ def test_a_shot_opens_without_what_it_lacks_and_takes_back_what_is_found(tmp_pat
     assert lacking() == {unread, *(("ABSENT", str(props / name)) for name in ("chairs.blend", "wood.1001.png", "wood.1002.png"))}
 
     settled(resync_overrides(bpy.data.scenes[0]))
-    assert find_missing_files(tmp_path / "archive").refused == ()
+    assert not find_missing_files(tmp_path / "archive").refused
     assert lacking() == {unread}
     own = bpy.data.objects["Chair"].override_library
     assert own is not None
@@ -126,33 +132,35 @@ def test_a_shot_opens_without_what_it_lacks_and_takes_back_what_is_found(tmp_pat
     assert {library.filepath for library in bpy.data.libraries} == {"//archive/props/chairs.blend", str(props / "lamps.blend")}
 
 
-def test_an_extension_lists_its_asset_library_while_it_is_enabled(extension: Extension, addon: Addon) -> None:
-    """Blender saves the preferences before it disables an extension at quit, so the next session finds the row there already and takes it over."""
+def test_asset_library_registration_owns_the_native_preferences_row(extension: Extension, addon: Addon) -> None:
+    """The row lasts as long as the registration. Blender saves the preferences before it disables an extension at quit, so the next session finds a row there already and takes it over."""
     library = ExtensionLibrary(name="Studio Assets", folder="studio_assets")
     folder = addon.folder / "assets" / library.folder
     preferences = bpy.context.preferences
     assert preferences is not None
     rows = preferences.filepaths.asset_libraries
 
-    def enabled() -> list[str]:
-        with Registration(extension.package, (library,), log=Telemetry).opened() as opened:
-            settled(opened)
-            return [row.name for row in rows if isinstance(row, bpy.types.PreferencesAssetLibrary) and Path(row.path) == folder]
+    def listed() -> list[tuple[str, Path]]:
+        return [(row.name, Path(row.path)) for row in rows if isinstance(row, bpy.types.PreferencesAssetLibrary)]
 
-    before = len(rows)
-    assert enabled() == ["Studio Assets"]
-    assert folder.is_dir()
-    assert len(rows) == before
+    before = listed()
+    with Registration(extension.package, (library,), log=Telemetry).opened() as enabled:
+        settled(enabled)
+        assert listed() == [*before, ("Studio Assets", folder)]
+        assert folder.is_dir()
+    assert listed() == before
 
     rows.new(name="Renamed by the user", directory=str(folder))
-    assert enabled() == ["Renamed by the user"]
-    assert len(rows) == before
+    with Registration(extension.package, (library,), log=Telemetry).opened() as enabled:
+        settled(enabled)
+        assert listed() == [*before, ("Renamed by the user", folder)]
+    assert listed() == before
 
 
 # --- [PATHS]
 
 
-def test_relocated_paths_keep_their_spelling_and_return_on_undo(blend_file: BlendFile) -> None:
+def test_relink_restores_relative_and_absolute_native_image_paths(blend_file: BlendFile) -> None:
     """A path relative to the file stays relative, an absolute one absolute, and one outside the folder is left alone."""
     blend_file.save()
     source, target = (blend_file.path.parent / folder for folder in ("textures", "relocated"))
@@ -171,30 +179,31 @@ def test_relocated_paths_keep_their_spelling_and_return_on_undo(blend_file: Blen
 # --- [PROJECTS]
 
 
-def test_a_refused_change_leaves_a_project_as_it_was_and_an_accepted_one_is_saved(tmp_path: Path) -> None:
+def test_project_variables_preserve_types_and_order_across_failed_edits_and_reopen(tmp_path: Path) -> None:
     """The refusal comes after a variable changed its type. The variable returns to its place, and the project has nothing to save."""
     library = AssetLibrary(name="Props", source=tmp_path / "props", uuid=uuid4())
     declared = Project(name="Sequence", root=tmp_path / "sequence", variables={"shot": (12, "Slate"), "plates": tmp_path / "plates"}, libraries=(library,))
     changed = msgspec.structs.replace(declared, variables={"shot": "12A", "scale": 0.5})
     online = msgspec.structs.replace(library, source=urlsplit("https://assets.example.org/props/"))
 
-    def held() -> tuple[list[tuple[str, object]], tuple[AssetLibrary, ...]]:
-        project = Project.current()
+    def held() -> tuple[list[tuple[str, object]], list[str], tuple[AssetLibrary, ...]]:
+        project, native = Project.current(), bpy.data.project
         assert project is not None
-        return list(project.variables.items()), project.libraries
+        assert native is not None
+        return list(project.variables.items()), [row.type for row in native.variables], project.libraries
 
     with ExitStack() as session:
         current = settled(declared.create())
         session.callback(bpy.ops.project.close, skip_save_check=True, use_factory_startup=True)
-        variables, libraries = held()
-        assert variables == [("shot", (12, "Slate")), ("plates", (tmp_path / "plates", ""))]
+        variables, types, libraries = held()
+        assert (variables, types) == ([("shot", (12, "Slate")), ("plates", (tmp_path / "plates", ""))], ["INTEGER", "STRING"])
 
         refused(msgspec.structs.replace(changed, libraries=(online,)).apply(), Reason.INVALID, subject=shown(library.uuid))
-        assert held() == (variables, libraries)
+        assert held() == (variables, types, libraries)
         assert not current.is_dirty
 
         settled(changed.apply())
         bpy.ops.project.close(skip_save_check=True, use_factory_startup=True)
-        assert Project.current() is None
+        assert bpy.data.project is None
         settled(Project(name=declared.name, root=declared.root).open())
-        assert held() == ([("shot", ("12A", "Slate")), ("plates", (tmp_path / "plates", "")), ("scale", (0.5, ""))], libraries)
+        assert held() == ([("shot", ("12A", "Slate")), ("plates", (tmp_path / "plates", "")), ("scale", (0.5, ""))], ["STRING", "STRING", "FLOAT"], libraries)

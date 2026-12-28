@@ -64,7 +64,7 @@ class Placement(msgspec.Struct, frozen=True, kw_only=True):
             case Transform.HEIGHT:
                 return values + numpy.float32(self.datum)
             case Transform.POSITION:
-                return numpy.linalg.solve(self.jacobian, (values - self.of).T).T + self.at
+                return numpy.asarray(numpy.linalg.solve(self.jacobian, (values - self.of).T).T + self.at, numpy.float32)
             case Transform.NONE | Transform.IDENTITY:
                 return values
             case _ if self.derivative == ((1.0, 0.0), (0.0, 1.0)):
@@ -159,7 +159,7 @@ class Scan(msgspec.Struct, frozen=True, eq=False):
     def read(self, placement: Placement, rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], pitch: float, period: tuple[float, float], /, *, order: int) -> tuple[Plane, NDArray[numpy.bool]]:
         """Every property side by side as a patch holds it at texels of the target, through a spline of `order` between texels, with which of them it may show."""
         wraps = numpy.asarray(self.periodic)[:, None]
-        middle = tuple(numpy.asarray([math.floor(length / pitch)]) for length in reversed(placement.at))
+        middle = numpy.asarray([math.floor(placement.at[1] / pitch)]), numpy.asarray([math.floor(placement.at[0] / pitch)])
         share, fixed = (placement.located(*texels, pitch, period)[::-1] / numpy.asarray(self.size)[:, None] for texels in ((rows, columns), middle))
         square = not (placement.jacobian % 1.0).any()
 

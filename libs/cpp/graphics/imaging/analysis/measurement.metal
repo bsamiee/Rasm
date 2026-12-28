@@ -20,7 +20,6 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant bool stated_whole [[function_constant(quantities_constant_whole)]];
-constant bool quantities_whole = is_function_constant_defined(stated_whole) && stated_whole;
 constexpr constant uint tile_side = measured_tile_side;
 constexpr constant uint group_side = measured_group_side;
 constexpr constant uint thread_side = tile_side / group_side;
@@ -73,19 +72,6 @@ struct Color_reading {
     auto operator()(const float4 color) const -> float4 {
         return of(color, [&] { return measured(settings.measures, settings.light, color); });
     }
-};
-
-struct Pixel_bounds {
-    uint2 first;
-    uint2 end;
-
-    static auto of(const Sample_region region, const uint2 extent) -> Pixel_bounds {
-        const auto inside = [&](const int2 corner) { return metal::min(uint2(metal::max(corner, int2(0))), extent); };
-        const uint2 start = inside(int2(region.left, region.top));
-        return {start, metal::max(inside(int2(region.right, region.bottom)), start)};
-    }
-
-    auto holds(const uint2 at) const -> bool { return metal::all(at >= first && at < end); }
 };
 
 struct Measured_pixel {
@@ -286,6 +272,14 @@ struct Share_search {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [READINGS]
+
+inline auto last_tile(coherent(device) device metal::atomic_uint* const handed, threadgroup bool& last, const uint index, const bool leads, const uint count) -> bool {
+    index == 0U ? void(last = leads && metal::atomic_fetch_add_explicit(handed, 1U, metal::memory_order_acq_rel, metal::mem_flags::mem_device) + 1U == count) : void();
+    metal::threadgroup_barrier(metal::mem_flags::mem_device | metal::mem_flags::mem_threadgroup);
+    return last;
+}
+
 // --- [PALETTES]
 
 inline auto seen(const imaging_palette palette, const float4 color) -> float4 { return palette.perceived != 0U ? float4(rgb_to_oklab(color.rgb, palette.gamut), color.a) : color; }
@@ -349,7 +343,7 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     const uint waves [[simdgroups_per_threadgroup]]) {
     threadgroup Measured_part subtotals[group_size / least_lanes];
     threadgroup Measured_part total;
-    threadgroup uint finished;
+    threadgroup bool last;
     const uint2 extent = texture_extent(picture);
     const Pixel_bounds whole = Pixel_bounds::of(batch.region, extent);
     const uint2 tiles = metal::max((whole.end - whole.first + tile_side - 1U) / tile_side, 1U);
@@ -378,9 +372,8 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
         }));
         leads ? part.keep(parts + part_rows * ((row * tiles.y + tile.y) * tiles.x + tile.x)) : void();
     });
-    index == 0U ? void(finished = leads ? metal::atomic_fetch_add_explicit(handed, 1U, metal::memory_order_acq_rel, metal::mem_flags::mem_device) + 1U : 0U) : void();
-    metal::threadgroup_barrier(metal::mem_flags::mem_device | metal::mem_flags::mem_threadgroup);
-    each(Steps<uint(measured_batch_rows)>(finished == count ? batch.count : 0U), [&](const uint row) {
+    const bool finished = last_tile(handed, last, index, leads, count);
+    each(Steps<uint(measured_batch_rows)>(finished ? batch.count : 0U), [&](const uint row) {
         const Pixel_bounds bounds = Pixel_bounds::of(rows[row].region, extent);
         const Measured_part result = joined(fold_share<most_tiles * most_tiles>(
             count, {index, group_size}, Measured_part::none(), [&](const uint part, const Measured_part held) { return held.joined(Measured_part::held(parts + part_rows * (row * count + part))); }));
@@ -401,7 +394,8 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     const uint2 position = grid_position();
     const Measured_picture pixels{picture, other, selection, ranks, settings, texture_extent(picture)};
     const Measured_pixel pixel = pixels.at((2U * position + 1U) * pixels.extent / (2U * texture_extent(output)));
-    output.write(quantities_whole ? pixel.value : float4(pixel.value.rgb, pixel.weight), position);
+    const bool whole = is_function_constant_defined(stated_whole) && stated_whole;
+    output.write(whole ? pixel.value : float4(pixel.value.rgb, pixel.weight), position);
 }
 
 [[kernel]] void imaging_followed(metal::texture2d<float, metal::access::write> output [[texture(0)]],

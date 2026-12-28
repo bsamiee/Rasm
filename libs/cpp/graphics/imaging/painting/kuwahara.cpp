@@ -18,13 +18,11 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
-using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,12 +33,7 @@ auto halvings(const imaging_kuwahara& kuwahara, const scheduling_request& reques
     return static_cast<std::uint32_t>(std::clamp(std::floor(std::log2(std::max(kuwahara.radius * side / finest, 1.0F))), 0.0F, most));
 }
 
-auto carried(const imaging_kuwahara& kuwahara) -> std::expected<void, scheduling_refusal> {
-    constexpr auto flattest = -0.99;
-    return every(within("radius", kuwahara.radius, 0.0, 1.0), within("eccentricity", kuwahara.eccentricity, flattest, greatest_finite)).and_then([&] {
-        return within("sharpness", kuwahara.sharpness, 0.0, greatest_finite);
-    });
-}
+auto carried(const imaging_kuwahara& kuwahara) -> std::expected<void, scheduling_refusal> { return within_limits(kuwahara, kuwahara.radius, kuwahara.eccentricity, kuwahara.sharpness); }
 
 auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, imaging_kuwahara_role_finished};

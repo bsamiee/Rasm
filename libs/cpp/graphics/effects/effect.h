@@ -226,13 +226,21 @@ struct Texture_layer {
     }
 };
 
-struct Texture_levels : blurs::Overlapping_levels {
+struct Texture_levels {
+    blurs::Overlapping_levels levels;
+    float2 extent;
     Texture_layer layer;
     Site site;
 
+    auto top() const -> float { return levels.top(); }
+
+    auto size(const uint level) const -> float2 { return levels.size(level); }
+
+    auto held(const uint level) const -> float2 { return levels.held(level); }
+
     auto operator()(const float2 at, const uint level) const -> float4 {
         const float2 cell = extent / size(level);
-        return layer.held(picture, with<&Site::pixel>(site, metal::max(cell.x, cell.y)), layer.canvas.xy + at, level);
+        return layer.held(levels.picture, with<&Site::pixel>(site, metal::max(cell.x, cell.y)), layer.canvas.xy + at, level);
     }
 };
 
@@ -384,7 +392,7 @@ template <typename Layer>
 
 [[gnu::always_inline]] static inline auto softened(const Layer_site<Texture_layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
     const auto measured = [&] {
-        const Texture_levels levels{{at.layer.levels, at.layer.canvas.zw}, at.layer, at.site};
+        const Texture_levels levels{{at.layer.levels, at.layer.canvas.zw}, at.layer.canvas.zw, at.layer, at.site};
         const float4 color = blurs::softened(levels, place - at.layer.canvas.xy, blurs::spread_of(spread), at.site.reads, imaging_blur_edge_clamp);
         return float4(gamut_converted(color.rgb, at.site.encoding, {}), color.a);
     };

@@ -7,10 +7,6 @@
         <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(InterfaceLibrary)/$(InterfaceLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" />
     </ItemGroup>
 
-    <ItemGroup Label="Image Plans">
-        <ImagePlan Include="$(NativeSources)imaging/relief/measurement.h;$(NativeSources)imaging/relief/padding.h;$(NativeSources)imaging/relighting.h;$(NativeSources)reconstruction/frames.h" />
-    </ItemGroup>
-
     <ItemGroup Label="Image Records">
         <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
         <ImageRecord Include="$(NativeSources)imaging/camera/diffraction.h" MethodClassName="StarTypes" />
@@ -19,7 +15,7 @@
         <ImageRecord Include="$(NativeSources)imaging/color/dither.h" MethodClassName="ProceduralTypes" />
         <ImageRecord Include="$(NativeSources)effects/water/surface.h" MethodClassName="WaterTypes" />
         <ImageRecord Include="$(NativeSources)imaging/color/measures.h" MethodClassName="MeasureTypes" />
-        <ImageRecord Include="$(NativeSources)imaging/relief/*.h" Exclude="@(ImagePlan)" MethodClassName="ReliefTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/relief/*.h" MethodClassName="ReliefTypes" />
         <ImageRecord Include="$(NativeSources)imaging/warping/poses.h" MethodClassName="WarpPoses" />
     </ItemGroup>
 
@@ -32,9 +28,12 @@
         <RecordHeader Include="$(NativeSources)imaging/video/codecs.h;$(NativeSources)imaging/video/displays.h;$(NativeSources)imaging/video/signals.h" Namespace="Rasm.Imaging.Video" />
         <RecordHeader Include="$(NativeSources)imaging/analysis/light_rigs.h;$(NativeSources)imaging/analysis/reference_lighting.h" Namespace="Rasm.Imaging.Analysis" />
         <RecordHeader Include="$(NativeSources)effects/particles/sprites.h;$(NativeSources)shading/fields/noise.h;$(NativeSources)shading/fields/section.h" Namespace="Rasm.Imaging.Patterns" />
-        <RecordHeader Include="$(NativeSources)effects/ground/cover.h;$(NativeSources)effects/ground/weather.h;$(NativeSources)effects/sky/air.h;$(NativeSources)effects/sky/clouds.h;$(NativeSources)effects/sky/lightning.h;$(NativeSources)effects/sky/stars.h;$(NativeSources)effects/water/drops.h;$(NativeSources)effects/water/precipitation.h;$(NativeSources)effects/water/surface.h;$(NativeSources)imaging/patterns/density.h;$(NativeSources)shading/fields/paths.h;$(NativeSources)shading/weather.h" Namespace="Rasm.Imaging.Skies" />
-        <RecordHeader Include="$(NativeSources)effects/volumes/fire.h;$(NativeSources)effects/volumes/froxels.h;$(NativeSources)effects/volumes/scene.h;$(NativeSources)shading/light/media.h;$(NativeSources)shading/light/transport.h;$(NativeSources)shading/visibility.h" Namespace="Rasm.Imaging.Volumes" />
+        <RecordHeader Include="$(NativeSources)effects/ground/cover.h;$(NativeSources)effects/ground/weather.h;$(NativeSources)effects/sky/air.h;$(NativeSources)effects/sky/aurora.h;$(NativeSources)effects/sky/clouds.h;$(NativeSources)effects/sky/lightning.h;$(NativeSources)effects/sky/stars.h;$(NativeSources)effects/water/drops.h;$(NativeSources)effects/water/precipitation.h;$(NativeSources)effects/water/surface.h;$(NativeSources)imaging/patterns/density.h;$(NativeSources)shading/fields/paths.h;$(NativeSources)shading/weather.h" Namespace="Rasm.Imaging.Skies" />
+        <RecordHeader Include="$(NativeSources)effects/volumes/fire.h;$(NativeSources)effects/volumes/froxels.h;$(NativeSources)effects/volumes/lit_scene.h;$(NativeSources)shading/light/media.h;$(NativeSources)shading/light/transport.h;$(NativeSources)shading/visibility.h" Namespace="Rasm.Imaging.Volumes" />
+        <RecordHeader Include="$(NativeSources)effects/layers/indirect_light.h" Namespace="Rasm.Imaging.Filters" />
+        <RecordHeader Include="$(NativeSources)effects/transitions/scene.h;$(NativeSources)shading/fields/star_crack.h;$(NativeSources)shading/textures.h" Namespace="Rasm.Imaging.Transitions" />
         <RecordType Include="Rasm.Imaging.Patterns.NoiseSource" Declaration="field_noise" />
+        <RecordType Include="Rasm.Imaging.Skies.Aurora" Declaration="effect_aurora" />
     </ItemGroup>
 
     <ItemGroup Label="Material Interface">

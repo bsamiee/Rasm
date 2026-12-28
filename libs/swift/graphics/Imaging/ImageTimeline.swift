@@ -1,49 +1,72 @@
 internal import CoreMedia
+internal import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ImageTimeline: Equatable, Sendable {
+    static let ticksPerSecond: CMTimeScale = 360_000
+
     public let start: Duration
     public let span: Duration
     public let count: Int
     public let loops: Bool
-    let interval: CMTime
+    private let interval: Duration
+    private let marks: [Duration]?
 
     public static func range(_ range: Range<Duration>, framesPerSecond: Double = 30) -> Self {
-        let (interval, frame) = CMTime.frame(framesPerSecond)
-        let count = Self.count(of: frame, in: range.upperBound - range.lowerBound)
-        return Self(start: range.lowerBound, span: frame * count, count: count, loops: false, interval: interval)
+        let interval = interval(framesPerSecond)
+        let count = count(of: interval, in: range.upperBound - range.lowerBound)
+        return Self(start: range.lowerBound, span: interval * count, count: count, loops: false, interval: interval, marks: nil)
     }
 
     public static func loop(_ period: Duration, from start: Duration? = nil, framesPerSecond: Double = 30) -> Self {
-        let (interval, frame) = CMTime.frame(framesPerSecond)
-        return Self(start: start ?? period, span: period, count: Self.count(of: frame, in: period), loops: true, interval: interval)
+        let interval = interval(framesPerSecond)
+        return Self(start: start ?? period, span: period, count: count(of: interval, in: period), loops: true, interval: interval, marks: nil)
     }
 
     public static func still(at time: Duration = .zero, lasting span: Duration = .seconds(1)) -> Self {
-        Self(start: time, span: span, count: span > .zero ? 1 : 0, loops: false, interval: CMTime(seconds: span / .seconds(1), preferredTimescale: 600))
+        Self(start: time, span: span, count: span > .zero ? 1 : 0, loops: false, interval: span, marks: nil)
     }
 
-    private static func count(of frame: Duration, in span: Duration) -> Int { frame > .zero && span > .zero ? Int(exactly: max(1, (span / frame).rounded())) ?? 0 : 0 }
+    public static func frames(at times: [Duration], until end: Duration) -> Self {
+        let start = times.first ?? .zero
+        let marks = (times + [end]).map { time in time - start }
+        return Self(start: start, span: end - start, count: zip(marks, marks.dropFirst()).allSatisfy(<) ? times.count : 0, loops: false, interval: .zero, marks: marks)
+    }
 
-    public func time(of index: Int) -> Duration { count > 0 ? start + span * index / count : start }
+    public var framesPerSecond: Double { count > 0 ? Double(count) / (mark(count) / .seconds(1)) : 0 }
 
-    func shown(_ index: Int) -> CMTime { CMTime(value: Int64(index) * interval.value, timescale: interval.timescale) }
+    public func time(of index: Int) -> Duration { loops && count > 0 ? start + span * index / count : start + mark(index) }
 
-    var firstPass: Duration { loops && span > .zero ? Duration(attoseconds: start.attoseconds % span.attoseconds) : start }
-}
+    private func mark(_ index: Int) -> Duration { marks.map { marks in marks[index] } ?? interval * index }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    // --- [FILES]
 
-extension CMTime {
-    fileprivate static func frame(_ perSecond: Double) -> (interval: Self, length: Duration) {
+    func shown(_ index: Int) -> CMTime {
+        CMTime(value: Int64((mark(index) / .seconds(1) * Double(Self.ticksPerSecond)).rounded()), timescale: Self.ticksPerSecond)
+    }
+
+    var drawn: Range<Duration> {
+        let first = loops && span > .zero ? Duration(attoseconds: start.attoseconds % span.attoseconds) : start
+        return first..<first + span
+    }
+
+    func requireFrames() throws(RenderingError) {
+        switch count {
+        case 1...: ()
+        default:
+            throw .refused(
+                RenderingError.Refusal(.invalid, at: "timeline", stating: "The timeline holds no frame. Its span and its frames per second have to be above 0, and stated times have to rise up to its end"))
+        }
+    }
+
+    // --- [RATES]
+
+    private static func count(of interval: Duration, in span: Duration) -> Int { interval > .zero && span > .zero ? Int(exactly: max(1, (span / interval).rounded())) ?? 0 : 0 }
+
+    private static func interval(_ perSecond: Double) -> Duration {
         let nominal = (perSecond * 1.001).rounded()
-        let isBroadcast = abs(perSecond * 1.001 - nominal) < 2e-4 * nominal
-        let interval =
-            switch CMTimeScale(exactly: (isBroadcast ? nominal : perSecond) * 1_000).map({ scale in (scale, isBroadcast ? 1_001 : 1_000) }) {
-            case (let scale, let value)? where scale > 0: Self(value: CMTimeValue(value), timescale: scale)
-            default: Self.zero
-            }
-        return (interval, .seconds(1) * interval.value / interval.timescale)
+        let isBroadcast = nominal > 0 && abs(perSecond * 1.001 - nominal) < 2e-4 * nominal
+        return perSecond.isFinite && perSecond > 0 ? isBroadcast ? .seconds(1_001) / (nominal * 1_000) : .seconds(1) / perSecond : .zero
     }
 }

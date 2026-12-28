@@ -3,6 +3,7 @@
 #include <benchmark/benchmark_api.h>
 #include <benchmark/counter.h>
 #include <benchmark/state.h>
+#include <benchmark/sysinfo.h>
 #include <benchmark/utils.h>
 #include <cpptrace/basic.hpp>
 #include <cpptrace/forward.hpp>
@@ -27,6 +28,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <new>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -42,8 +44,6 @@
 #include "host.hpp"
 #include "metric.hpp"
 #include "results.hpp"
-
-#pragma weak bench_heap_recorder
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -82,9 +82,16 @@ constexpr std::array published{
     Published{.name = "cycles", .metric = {}, .value = &Counters::cycles},
     Published{.name = "energy_nj", .metric = {.unit = Unit::nanojoules}, .value = &Counters::energy_nj},
     Published{.name = "p_core_ratio", .metric = {.sampling = Sampling::context}, .value = &Counters::performance_cycles, .per = &Counters::cycles},
+    Published{.name = "branch_misses", .metric = {.budget = Budget::ceiling}, .value = &Counters::branch_misses},
+    Published{.name = "cache_misses", .metric = {.budget = Budget::ceiling}, .value = &Counters::cache_misses},
     Published{.name = "alloc_count", .metric = {.budget = Budget::zero_tolerance}, .value = &Counters::alloc_count},
     Published{.name = "alloc_bytes", .metric = {.budget = Budget::ceiling, .unit = Unit::bytes}, .value = &Counters::alloc_bytes},
     Published{.name = "live_bytes", .metric = {.budget = Budget::zero_tolerance, .unit = Unit::bytes}, .value = &Counters::live_bytes},
+    Published{.name = "lock_contention", .metric = {.budget = Budget::ceiling}, .value = &Counters::lock_contention},
+    Published{.name = "objc_retain", .metric = {.budget = Budget::ceiling}, .value = &Counters::objc_retain},
+    Published{.name = "objc_release", .metric = {.budget = Budget::ceiling}, .value = &Counters::objc_release},
+    Published{.name = "objc_autorelease", .metric = {.budget = Budget::ceiling}, .value = &Counters::objc_autorelease},
+    Published{.name = "objc_msg_send", .metric = {.budget = Budget::ceiling}, .value = &Counters::objc_msg_send},
     Published{.name = "peak_bytes", .metric = {.budget = Budget::ceiling, .unit = Unit::bytes}, .value = &Counters::peak_bytes, .per = nullptr},
     Published{.name = "footprint_bytes", .metric = {.budget = Budget::ceiling, .unit = Unit::bytes}, .value = &Counters::footprint_bytes, .per = nullptr}
 };
@@ -100,8 +107,6 @@ constexpr auto change = [](double before, double after) static { return after >=
 constexpr auto least = [](double held, double read) static { return std::fmin(held, read); };
 
 // --- [HEAP]
-
-auto heap_recorder() noexcept -> std::optional<const Heap_recorder&> { return &bench_heap_recorder == nullptr ? std::nullopt : std::optional<const Heap_recorder&>{bench_heap_recorder}; }
 
 auto call_site(const Allocation_site& site, double iterations) -> Call_site {
     const cpptrace::raw_trace trace{
@@ -170,11 +175,11 @@ public:
 
     auto total() const -> Counters { return total_; }
 
-    auto note(const benchmark::State&) const -> std::expected<Note, std::string> {
+    auto note(const benchmark::State& state) const -> std::expected<Note, std::string> {
         constexpr double settled_cycles = 100'000.0;
         constexpr double least_performance_share = 0.98;
         const std::array defects{
-            std::pair{total_.cycles > settled_cycles && total_.performance_cycles < least_performance_share * total_.cycles, std::string_view{"efficiency_core"}},
+            std::pair{state.threads() == 1 && total_.cycles > settled_cycles && total_.performance_cycles < least_performance_share * total_.cycles, std::string_view{"efficiency_core"}},
             std::pair{
                 std::ranges::any_of(published, [this](const Published& row) { return std::isfinite(overhead_.*row.value) && !std::isfinite(total_.*row.value); }),
                 std::string_view{"host_stopped_counting"}
@@ -187,7 +192,7 @@ public:
 private:
     auto spent(const Counters& began) const -> Counters { return began.merged(sample_(), change); }
 
-    std::function<Counters()> sample_{Running::host->thread_counters};
+    std::function<Counters()> sample_{Running::host->thread_counters()};
     std::string_view thermal_state_{Running::host->thermal_state()};
     Counters overhead_{std::ranges::fold_left(std::views::indices(64), Counters{}, [this](const Counters& held, int) { return held.merged(spent(sample_()), least); })};
     Counters total_{overhead_.merged(overhead_, std::minus{})};
@@ -205,34 +210,34 @@ auto contain(std::invocable auto operation, const std::function<void(std::string
 
 // --- [MEASUREMENT]
 
-struct Measurement::Meter : std::variant<Thread_meter, Heap_meter> {
-    using variant::variant;
+struct Measurement::Meter {
+    std::optional<std::variant<Thread_meter, Heap_meter>> held;
 
-    static auto of() -> Meter {
-        const auto recorder = heap_recorder();
-        return recorder ? Meter{std::in_place_type<Heap_meter>, *recorder} : Meter{};
+    static auto of(const benchmark::State& state) -> Meter {
+        const auto recorder = Running::host->recorder;
+        return !recorder ? Meter{.held{std::in_place}} : state.thread_index() == 0 ? Meter{.held{std::in_place, std::in_place_type<Heap_meter>, *recorder}} : Meter{};
     }
 };
 
 Measurement::Measurement(benchmark::State& state)
-    : state_{state}, meter_{std::make_unique<Meter>(Meter::of())} {}
+    : state_{state}, meter_{std::make_unique<Meter>(Meter::of(state))} {}
 
 Measurement::~Measurement() = default;
 
 auto Measurement::resume() -> void {
-    meter_->visit([](auto& meter) static { meter.resume(); });
+    std::ranges::for_each(meter_->held, [](auto& held) static { held.visit([](auto& meter) static { meter.resume(); }); });
 }
 
 auto Measurement::pause() -> void {
-    meter_->visit([](auto& meter) static { meter.pause(); });
+    std::ranges::for_each(meter_->held, [](auto& held) static { held.visit([](auto& meter) static { meter.pause(); }); });
 }
 
 auto Measurement::publish() -> void {
     pause();
-    meter_->visit([this](const auto& meter) {
+    const auto counted = [this](const auto& meter) {
         const auto counter_of = [this, total = meter.total()](const Published& row) {
             const double per = row.per == nullptr ? 1.0 : row.per == &Counters::iterations ? static_cast<double>(state_.iterations()) : total.*row.per;
-            return std::pair{std::string{row.name}, benchmark::Counter{total.*row.value / per}};
+            return std::pair{std::string{row.name}, benchmark::Counter{total.*row.value / per, row.per == nullptr ? benchmark::Counter::kDefaults : benchmark::Counter::kAvgThreads}};
         };
         const auto publish = [&](const Note& note) {
             state_.counters.insert_range(published | std::views::transform(counter_of) | std::views::filter([](const auto& counter) static { return std::isfinite(counter.second.value); }));
@@ -242,7 +247,20 @@ auto Measurement::publish() -> void {
         };
         const auto note = meter.note(state_);
         note ? publish(*note) : state_.SkipWithError(note.error());
-    });
+    };
+    std::ranges::for_each(meter_->held, [&counted](const auto& held) { held.visit(counted); });
+}
+
+// --- [CACHES]
+
+Cache_eviction::Cache_eviction(std::optional<std::size_t> bytes)
+    : bytes_(bytes.value_or(std::ranges::fold_left(benchmark::CPUInfo::Get().caches, 128UZ << 20U, [](std::size_t held, const benchmark::CPUInfo::CacheInfo& cache) static {
+          return std::max(held, 2UZ * static_cast<std::size_t>(std::max(cache.size, 0)));
+      }))) {}
+
+auto Cache_eviction::operator()() noexcept -> void {
+    std::ranges::for_each(bytes_ | std::views::stride(static_cast<std::ptrdiff_t>(std::hardware_constructive_interference_size)), [](std::byte& line) static noexcept { line = ~line; });
+    benchmark::ClobberMemory();
 }
 
 // --- [RESULTS]
@@ -269,7 +287,7 @@ auto run(std::span<char*> arguments, const Host& host, const std::function<void(
                 metrics.insert({{"digest", {.sampling = Sampling::context}}, {"invalid", {.sampling = Sampling::context}}, {"wall_ns", {.unit = Unit::nanoseconds}}});
                 describe("measurement", metrics);
                 benchmark::AddCustomContext("compiler", __VERSION__);
-                benchmark::AddCustomContext("counting", heap_recorder() ? "true" : "false");
+                benchmark::AddCustomContext("counting", host.recorder ? "true" : "false");
                 host.describe();
                 register_benchmarks();
                 const bool ran = benchmark::RunSpecifiedBenchmarks() > 0U;

@@ -16,12 +16,12 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.compositing.color.luts import tabled, TILES
+from rasm.compositing.color.transform_nodes import tabled, TILES
 from rasm.compositing.color.transforms import AXES, extreme, nonnegative, preserved, spanned
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
-from rasm.compositing.panels.viewers import READ
+from rasm.compositing.panels.viewers import measuring
 from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.conditions import menu_switch, where
 from rasm.nodes.expressions.values import combine_matrix, combine_xyz, Expr, Input, invert_matrix, math, mix, positive, transform_direction, vector_math, vector_rotate
@@ -34,7 +34,7 @@ from rasm.rasters.color.lattices import cube_split, Lattice, Rational
 from rasm.rasters.color.processors import GRAY, REC709_SCENE, rendering_basis, Stops
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.fields import Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -239,7 +239,7 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
         def shaped(channels: Expr) -> Expr:
             return menu_switch(self.curve, {MenuItem.of(choice): curve(channels) for choice, curve in self.curves.items()})
 
-        return rendering_basis(inputs.config, self.space).map(lambda basis: self.rendering(inputs.color, basis, shaped))
+        return rendering_basis(inputs.context.config, self.space).map(lambda basis: self.rendering(inputs.color, basis, shaped))
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
@@ -308,7 +308,7 @@ class Tony(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        return tony_table().bind(lambda table: tabled(item_key(Tony), "Tony McMapface", *table, inputs.color, inputs.config))
+        return tony_table().bind(lambda table: tabled(item_key(Tony), "Tony McMapface", *table, inputs.color, inputs.context.config))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -390,7 +390,7 @@ def tony_table() -> Outcome[tuple[Lattice, NDArray[numpy.float32]]]:
     with resources.as_file(resources.files(__name__).joinpath("tony", "tony_mc_mapface.spi3d")) as path:
         return (
             cube_split(PyOpenColorIO.Config(), PyOpenColorIO.FileTransform(src=str(path)))
-            .bind(lambda parts: parts[1].to_result_with(partial(Fault.of, Reason.ABSENT, path, member="3D table")))
+            .bind(lambda parts: present(path, "3D table", parts[1]))
             .map(lambda table: (msgspec.structs.replace(table[0], shaper=Rational()), table[1]))
         )
 
@@ -412,7 +412,7 @@ def measure_scene_white(placed: PlacedEffect[ToneCurve], file: ImageFile, /) -> 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-tone_curve: Final = READ.measuring(
+tone_curve: Final = measuring(
     CompositorEffect(
         ToneCurve,
         mix=Mix.STRAIGHT,

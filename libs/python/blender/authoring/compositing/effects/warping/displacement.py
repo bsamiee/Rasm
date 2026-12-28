@@ -232,7 +232,7 @@ class DisplacementMap(Warp, frozen=True, kw_only=True):
 
         match self.reading:
             case MapReading.LUMINANCE | MapReading.SLOPE:
-                return luminance(inputs.config, plane).map(leveled)
+                return luminance(inputs.context.config, plane).map(leveled)
             case MapReading.RED_GREEN:
                 texel = read(plane)
                 return Ok(pushed(combine_xyz(texel["Red"] * 2.0 - 1.0, texel["Green"] * 2.0 - 1.0)))

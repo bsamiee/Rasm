@@ -1,11 +1,11 @@
 #pragma once
 
+#include "alloys.h"
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/interlacing.h"
 #include "graphics/materials/structure/section.h"
 #include "graphics/shading/primitives.h"
-#include "heat.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,18 +36,19 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mesh {
     STAGE
 } material_mesh;
 
-typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_weld {
-    material_section crown MEANING("Section across the bead over its width, dipping beside it where the toes are undercut");
+typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_seam {
+    material_section crown MEANING("Section across the bead or the flash of a mold over its width, dipping beside it where the toes are undercut");
     material_section ripple MEANING("Section of one ripple along the bead over the distance between ripples");
     material_alloy filler MEANING("Metal of the bead and its drops, as solder or bronze, that of the plate where none is stated");
-    material_heat_tint tint MEANING("Color the arc left beside the bead, its heat falling off from the toe");
+    material_tarnish tint MEANING("Color the arc left beside the bead, its heat falling off from the toe");
     material_marks spatter MEANING("Drops thrown on the plate, their depth below 0, crowded beside the bead");
     float thrown PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance from the bead over which those drops thin out by 2.72") USUAL(0.01F, 0.05F);
-    float width PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Width of the bead, 0 for no weld") USUAL(0.002F, 0.02F);
+    float width PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Width at its foot, 0 for no seam") USUAL(0.002F, 0.02F);
     float shield PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Half the width the gas kept bright, 0 for none") USUAL(0.0F, 0.01F);
-    float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between beads, 0 for one") USUAL(0.0F, 3.0F);
-    float origin PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance of the first bead from the origin");
-    float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of travel");
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between seams, 0 for one") USUAL(0.0F, 3.0F);
+    packed_float2 center PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of the first one, to the right and down");
+    float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of one that ends, as around an insert, 0 for seams that run on");
+    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction it runs or was laid in");
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Mean distance between ripples, 0 for a smooth bead") USUAL(0.0005F, 0.005F);
     float hand PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Unevenness of the hand in the spacing and height of ripples, 0 for a machine");
     float bow PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Distance the sides of a ripple trail its middle over half the width") USUAL(0.4F, 1.2F);
@@ -55,14 +56,18 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_weld {
     float weave PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance the torch swings to either side as it travels, 0 for a straight run") USUAL(0.0F, 0.006F);
     float beat PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Travel in one such swing there and back") USUAL(0.003F, 0.02F);
     float swelling PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the width") USUAL(0.0F, 0.1F);
-    float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance over which the bead strays and swells, 0 for one that runs true") USUAL(0.02F, 0.3F);
+    float torn PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the height along it, as a flash broke off, 0 where it was trimmed") USUAL(0.0F, 0.8F);
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance over which it strays, swells and tears, 0 for one that runs true") USUAL(0.001F, 0.3F);
     float stop PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length laid before the arc breaks off and leaves a crater, 0 for a bead without a stop") USUAL(0.05F, 0.4F);
+    float mismatch PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Step between the plates or the halves of a mold it joins, down again at the next") USUAL(0.0F, 0.001F);
     uint32_t seed SEED("Draw of the beads");
 #ifdef __METAL_VERSION__
+    auto turns() const -> float { return mismatch != 0.0F ? 2.0F : 1.0F; }
+
     auto spacings() const -> metal::array<Pattern_steps, 1>;
 #endif
     STAGE
-} material_weld;
+} material_seam;
 
 #ifdef __METAL_VERSION__
 
@@ -120,7 +125,7 @@ inline auto material_profile::rib(const Dual<2> across) const -> Section_sample 
         const float2 half_extent = float3(held.unit.half_extent).xy;
         const bool laid = present(half_extent);
         const float turn = laid ? angle : angle + M_PI_2_F;
-        const Repeating_guide ribs = straight_guide(held.stock, turn, float2(0.0F, pitch), laid ? Pattern_period() : held.period);
+        const Repeating_guide ribs = straight_guide(held.stock, turn, float2(0.0F, pitch), held.period);
         const auto cornered = [&] {
             const metal::float2x2 axes = metal::transpose(rotation(turn));
             const metal::float2x2 reach(metal::abs(axes[0]), metal::abs(axes[1]));
@@ -147,8 +152,7 @@ inline auto material_profile::rib(const Dual<2> across) const -> Section_sample 
             Dual_vector<3, 2>{{{ribs.path.along, across.mapped(corner.y + formed.girth, formed.stretch), held.stock.along(float3(0.0F, 0.0F, 1.0F))}}}, held.stock.outward, {{edge(0), edge(1)}});
         const bool lapped = laid && held.gap_depth == 0.0F;
         return held.raised(formed.height + (canning * buckle * formed.flat > 0.0F ? buckled() : Dual<2>()))
-            .with<&Surface_state::stock, &Surface_state::period, &Surface_state::contact>(
-                stock, Pattern_period(float2(0.0F), held.period.stretch), lapped ? metal::min(held.contact, metal::abs(held.edge.value)) : held.contact);
+            .with<&Surface_state::stock, &Surface_state::contact>(stock, lapped ? metal::min(held.contact, metal::abs(held.edge.value)) : held.contact);
     };
     return pitch > 0.0F ? rolled() : held;
 }
@@ -178,18 +182,23 @@ inline auto material_mesh::spacings() const -> metal::array<Pattern_steps, 1> { 
     return strands.ways.count > 0U ? meshed() : held;
 }
 
-// --- [WELDS]
+// --- [SEAMS]
 
-inline auto material_weld::spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(float2(0.0F, spacing), angle)}}; }
+inline auto material_seam::spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(float2(0.0F, turns() * spacing), direction)}}; }
 
-[[gnu::always_inline]] inline auto material_weld::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_seam::operator()(const Surface_state held) const -> Surface_state {
     const auto joined = [&] {
-        const Repeating_guide run = straight_guide(held.site, angle, float2(0.0F, spacing), held.period);
+        const auto offset = in_plane(held.site) - float2(center);
+        const float2 from = (length > 0.0F ? from_nearest(offset, held.period.on(held.site).length) : offset).value();
+        const Surface_location at = with<&Surface_location::point>(held.site, float3(from, held.site.point.z));
+        const Repeating_guide run = straight_guide(at, direction, float2(0.0F, turns() * spacing), held.period);
+        const float apart = run.step.y / turns();
+        const float line = metal::rint(run.path.across.value * safe_div(1.0F, apart));
+        const float pair = metal::floor(line / turns());
+        const float odd = line - pair * turns();
         const Dual<2> along = run.path.along;
-        const Dual<2> place = run.path.across - origin;
-        const float line = metal::rint(place.value * safe_div(1.0F, run.step.y));
-        const Dual<2> beside = place - line * run.step.y;
-        const uint key = hashed(int2(run.row(line), 0), seed).x;
+        const Dual<2> beside = run.path.across - line * apart;
+        const uint key = hashed(int2(run.row(pair), int(odd)), seed).x;
         const auto drift = [&](const uint stream, const float over) {
             return over > 0.0F ? undulating({Dual<2>(0.5F * over), along, false}, over, 1.0F, branch(key, stream)) * noise_reach : Dual<2>(0.0F);
         };
@@ -197,41 +206,46 @@ inline auto material_weld::spacings() const -> metal::array<Pattern_steps, 1> { 
         const Dual<2> swung = weave * beat > 0.0F ? cospi(swings) * (weave * frequency_clamp(metal::length(swings.slope))) : Dual<2>(0.0F);
         const Dual<2> swollen = exp(drift(1U, reach) * swelling);
         const Dual<2> across = (beside - drift(2U, reach) * wander - swung) / swollen;
-        const Dual<2> toe = abs(across) - 0.5F * width;
+        const Dual<2> beyond = length > 0.0F ? abs(along) - 0.5F * length : Dual<2>(-INFINITY);
+        const Dual<2> toe = max(abs(across) - 0.5F * width, beyond);
+        const Dual<2> whole = length > 0.0F ? shape_coverage(beyond, width) : Dual<2>(1.0F);
+        const Dual<2> tall = torn > 0.0F ? uneven(drift(7U, reach), torn) : Dual<2>(1.0F);
 
         const Dual<2> middle = across * (2.0F / width);
         const Dual<2> since = (along - stop * metal::rint(along.value * safe_div(1.0F, stop))) * (2.0F / width);
         const Dual<2> crater = stop > 0.0F ? min(middle * middle + since * since, 1.0F) : Dual<2>(1.0F);
         const Dual<2> trailing = along + middle * middle * (0.5F * bow * width) + drift(3U, math_tau * pitch) * (0.3F * hand * pitch);
         const float strength = 1.0F - hand * unit_draws(hashed(int2(int(metal::floor(trailing.value * safe_div(1.0F, pitch))), 0), key)).x;
-        const Dual<2> body = crown(across, width).height;
+        const Dual<2> body = crown(across, width).height * tall;
         const float bite = metal::saturate(0.5F * drift(4U, reach).value + 0.5F);
-        const Dual<2> poured = (body * (body.value < 0.0F ? bite : 1.0F) + ripple(trailing, pitch, pitch).height * max(1.0F - middle * middle, 0.0F) * strength) * crater;
+        const Dual<2> poured = (body * (body.value < 0.0F ? bite : 1.0F) + ripple(trailing, pitch, pitch).height * max(1.0F - middle * middle, 0.0F) * strength) * crater * whole;
         const Dual<2> added = poured.value > 0.0F ? max(poured + held.recess, 0.0F) : poured;
 
-        const float2 crosswise = rotation(angle)[1];
-        const auto crowded = [&](const Surface_location at) -> Dual<2> {
-            const Dual<2> from = abs(plane_axis(at, crosswise) - plane_axis(held.site, crosswise).value + beside.value) - 0.5F * width;
-            return exp(max(from, 0.0F) * (-1.0F / thrown));
+        const float2 crosswise = rotation(direction)[1];
+        const auto crowded = [&](const Surface_location drop) -> Dual<2> {
+            const Dual<2> away = abs(plane_axis(drop, crosswise) - plane_axis(held.site, crosswise).value + beside.value) - 0.5F * width;
+            return exp(max(away, 0.0F) * (-1.0F / thrown));
         };
         const Impression drops = spatter.active() ? spatter.landed(held.site, 0.0F, crowded, 1.0F) : Impression{};
         const float bright = metal::exp(-safe_div(across.value * across.value, shield * shield, INFINITY));
         const float outside = metal::max(toe.value, 0.0F) / swollen.value;
         const auto heated = [&](const Surface_state plain) {
-            const material_heat arc = with<&material_heat::beyond>(tint.heat, outside);
-            const material_tarnish film = with<&material_tarnish::thickness>(tint.film, tint.film.thickness * (1.0F - bright));
-            return with<&material_heat_tint::heat, &material_heat_tint::film>(tint, arc, film).over(plain, 0.0F);
+            const auto arc = with<&material_film_growth::heat>(tint.growth, with<&material_heat::beyond>(tint.growth.heat, outside));
+            return with<&material_tarnish::thickness, &material_tarnish::growth>(tint, tint.thickness * (1.0F - bright), arc).over(plain, 0.0F);
         };
         const Dual<2> bead = max(added, 0.0F);
         const bool thrown_clear = drops.rise.value > bead.value;
         const bool dropped = thrown_clear && drops.pressed.value > 0.5F;
         const bool fused = toe.value < 0.0F && added.value > 0.0F;
         const Dual<2> filled = shape_coverage(toe);
+        const Dual<2> rise = thrown_clear ? drops.rise : added;
+        const Dual<2> step = mismatch != 0.0F ? (shape_coverage(-across, width) * (1.0F - 2.0F * odd) + odd) * whole * mismatch : Dual<2>();
         const auto solid = with<&metal_surface_properties::opacity>(held.surface, metal::max(held.surface.opacity, filled.value));
         const Surface_state plate = heated(held.with<&Surface_state::surface>(solid));
         return (metal::any(float3(filler.metal.reflectance) > 0.0F) ? covered(plate, filler(plate), max(filled, drops.pressed)) : plate)
-            .raised(thrown_clear ? drops.rise : added)
-            .with<&Surface_state::edge, &Surface_state::element, &Surface_state::constituent>(max(held.edge, -abs(toe)),
+            .raised(rise + step)
+            .with<&Surface_state::recess, &Surface_state::edge, &Surface_state::element, &Surface_state::constituent>(held.recess - rise,
+                max(held.edge, -abs(toe)),
                 dropped ? branch(key, 5U)
                 : fused ? key
                         : held.element,

@@ -4,6 +4,7 @@ from collections.abc import Generator, Iterable
 from contextlib import ExitStack
 from functools import partial
 from itertools import chain, takewhile
+import math
 from pathlib import Path
 from typing import Annotated
 
@@ -20,9 +21,10 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.images import IMAGE_EXTENSIONS
-from rasm.materials.baking.surfaces import install_maps
-from rasm.materials.designs.materials import active_item, scene_unit
+from rasm.materials.baking.surfaces import install_maps, PACKED_TEXELS, texture_folder
+from rasm.materials.designs.materials import active_item
 from rasm.materials.designs.trees import NAMESPACE
 from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.outputs import install_surface
@@ -32,9 +34,10 @@ from rasm.records.faults import completed, Outcome
 from rasm.records.names import label, words
 from rasm.records.progress import chained, continued
 from rasm.records.transactions import commit
-from rasm.textures.materials.maps import MaterialMaps, OpenPBR
+from rasm.textures.materials.maps import MaterialFile, MaterialMaps, OpenPBR
 from rasm.textures.materials.texture_sets import TextureSet
 from rasm.textures.synthesis.exemplars import Exemplar
+from rasm.textures.synthesis.plans import PatchPlan
 from rasm.textures.synthesis.solver import Synthesis
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -124,7 +127,7 @@ def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, se
     relief.prop(setup, "midlevel")
 
 
-@Operator.of(TextureImport, condition=ACTIVE_OBJECT, invoke=OpenFiles[TextureImport](extensions=lambda _: IMAGE_EXTENSIONS), draw=_texture_controls)
+@Operator.of(TextureImport, condition=ACTIVE_OBJECT, invoke=OpenFiles[TextureImport](extensions=IMAGE_EXTENSIONS), draw=_texture_controls)
 def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
     """Shade the active object with the texture files chosen, a new material named by the words their names share."""
 
@@ -166,7 +169,7 @@ def _exemplars(paths: tuple[Path, ...], width: float, evened: float, /) -> Outco
     return sets.bind(lambda found: completed(map(sized, found)))
 
 
-@Operator.of(RepeatingTile, condition=ACTIVE_OBJECT, invoke=OpenFiles[RepeatingTile](extensions=lambda _: IMAGE_EXTENSIONS), draw=_tile_controls, icon="TEXTURE")
+@Operator.of(RepeatingTile, condition=ACTIVE_OBJECT, invoke=OpenFiles[RepeatingTile](extensions=IMAGE_EXTENSIONS), draw=_tile_controls, icon="TEXTURE")
 def make_repeating_material(call: Call[RepeatingTile]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Makes a material that repeats without a seam from photographs or a scanned set of maps, in the active slot of the active object."""
     form, paths = call.properties, call.paths
@@ -174,18 +177,31 @@ def make_repeating_material(call: Call[RepeatingTile]) -> Generator[float, None,
     (across, down), width, evened = form.size, form.width, form.evened
     name = _shared_name(paths) or paths[0].stem
 
-    def shown(item: bpy.types.Object, unmatched: tuple[Path, ...], maps: MaterialMaps, /) -> Generator[float, None, Outcome[OperatorResult]]:
-        worn = yield from install_maps(bpy.context, maps, item, name=name, into=name, namespace=NAMESPACE)
-        return worn.map(lambda _: Finished(reports=(_measured(maps), *_unmatched(unmatched))))
-
     def solved(item: bpy.types.Object, unit: float, held: tuple[tuple[Exemplar, tuple[Path, ...]], ...], /) -> Generator[float, None, Outcome[OperatorResult]]:
         exemplars, size = tuple(exemplar for exemplar, _ in held), (across * unit, down * unit)
-        plan = Synthesis(size=size, whole=whole, pitch=max(min(exemplar.pitch for exemplar in exemplars), max(size) / texels), effort=effort, seed=seed).solve(exemplars)
-        read = chained(plan, lambda laid: laid.raster().reading(OpenPBR.properties(exemplars[0].maps.listing)), share=0.8)
-        return (yield from chained(read, partial(shown, item, tuple(chain.from_iterable(unmatched for _, unmatched in held))), share=0.95))
+        pitch, properties = max(min(exemplar.pitch for exemplar in exemplars), max(size) / texels), OpenPBR.properties(exemplars[0].maps.listing)
+
+        def formed(folder: Path | None, plan: PatchPlan, /) -> Generator[float, None, Outcome[MaterialMaps | dict[int, MaterialFile]]]:
+            raster = plan.raster()
+            if folder is None:
+                return (yield from raster.reading(properties))
+            path = folder / f"{bpy.path.clean_name(name)}.exr"
+            written = yield from MaterialMaps.stream(path, raster.shape, lambda window: raster.reading(properties, window=window), repeats=raster.repeats)
+            return written.bind(MaterialFile.read).map(lambda file: {1001: file})
+
+        def shown(maps: MaterialMaps | dict[int, MaterialFile], /) -> Generator[float, None, Outcome[OperatorResult]]:
+            worn = yield from install_maps(bpy.context, maps, item, name=name, into=name, namespace=NAMESPACE)
+            measured = _measured(maps if isinstance(maps, MaterialMaps) else maps[1001].summary)
+            return worn.map(lambda _: Finished(reports=(measured, *_unmatched(chain.from_iterable(unmatched for _, unmatched in held)))))
+
+        def laid(folder: Path | None, /) -> Generator[float, None, Outcome[OperatorResult]]:
+            plan = Synthesis(size=size, whole=whole, pitch=pitch, effort=effort, seed=seed).solve(exemplars)
+            return (yield from chained(chained(plan, partial(formed, folder), share=0.8), shown, share=0.95))
+
+        return (yield from continued(Ok(None) if math.prod(size) <= PACKED_TEXELS * pitch**2 else texture_folder(packed=True), laid))
 
     def made(item: bpy.types.Object, /) -> Generator[float, None, Outcome[OperatorResult]]:
-        unit = scene_unit(call.context)
+        unit = length_scale(call.context.scene)
         yield 0.0
         return (yield from continued(_exemplars(paths, width * unit, evened * unit), partial(solved, item, unit)))
 

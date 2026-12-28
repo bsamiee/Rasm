@@ -1,9 +1,9 @@
 {
-    "material_constituent": { "oak_bark": { "source": "Mean of furrow and ridge, estimated", "color": [0.11, 0.085, 0.06], "roughness": 0.92, "ior": 1.5 }, "pine_bark": { "source": "Mean of furrow and ridge, estimated", "color": [0.1, 0.065, 0.04], "roughness": 0.92, "ior": 1.5 } },
     "material_log": {
-        "oak": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "bark": "oak_bark", "trees": 12 },
+        "oak": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "trees": 12 },
         "red_oak": { "base": "oak", "wood": "red_oak" },
         "walnut": { "base": "oak", "wood": "walnut" },
+        "forked_walnut": { "base": "oak", "source": "One tree that forks where its height is 0, for all that is made from it", "wood": "walnut", "stem": "forked", "grain": "curly", "trees": 0 },
         "ash": { "base": "oak", "wood": "ash" },
         "maple": { "base": "oak", "wood": "maple" },
         "cherry": { "base": "oak", "wood": "cherry" },
@@ -19,24 +19,23 @@
         "purpleheart": { "base": "oak", "wood": "purpleheart", "stem": "tropical" },
         "satinwood": { "base": "oak", "wood": "satinwood", "stem": "tropical" },
         "zebrawood": { "base": "oak", "wood": "zebrawood", "stem": "tropical" },
-        "pine": { "wood": "pine", "stem": "conifer", "grain": "straight", "bark": "pine_bark", "trees": 12 },
+        "padauk": { "base": "oak", "wood": "padauk", "stem": "tropical" },
+        "pine": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 12 },
         "southern_pine": { "base": "pine", "wood": "southern_pine" },
         "spruce": { "base": "pine", "wood": "spruce" },
         "larch": { "base": "pine", "wood": "larch" },
-        "cedar": { "base": "pine", "wood": "cedar" },
-        "oak_in_bark": { "base": "oak", "stem": "limby", "bark_thickness": 0.014 },
-        "pine_in_bark": { "base": "pine", "bark_thickness": 0.008 }
+        "cedar": { "base": "pine", "wood": "cedar" }
     },
     "material_log_anatomy": {
         "oak": {
-            "source": "Quercus robur, petraea, alba. Vessels, rays: Richter and Dallwitz fagqu-wh. Years: Wood Research 57(4) 2012. Density: hal-02630990. Color: Maderas 19(2) 2017. Shrinkage: Wood Handbook tables 4-3 and 4-4, white oak. Pore band: dips of Poly Haven wood_floor. Plugs: dash lengths of the same floor",
+            "source": "Quercus robur, petraea, alba. Vessels, rays: Richter and Dallwitz fagqu-wh. Years: Wood Research 57(4) 2012. Density: hal-02630990. Color: Maderas 19(2) 2017. Shrinkage: Wood Handbook tables 4-3 and 4-4, white oak. Plugs: grooves of 5 to 15 mm that run out in a point on eight scans of Hough, The American Woods, NC State University Libraries",
             "broad_rays": { "pitch": 0.001, "height": 0.012, "width": 0.0002, "spread": 1.0 },
             "fine_rays": { "pitch": 0.00012, "height": 0.0004, "width": 1.5e-5, "spread": 1.0 },
             "heartwood": [0.494, 0.335, 0.211],
             "sapwood": [0.569, 0.417, 0.288],
             "extractive": [0.42, 0.24, 0.13],
             "deposit": [0.13, 0.075, 0.04],
-            "deposit_share": 0.4,
+            "deposit_share": 0.5,
             "earlywood_density": 0.61,
             "latewood_density": 0.79,
             "extractive_share": 0.35,
@@ -47,12 +46,11 @@
             "rows": 1.5,
             "radial_shrinkage": 0.056,
             "tangential_shrinkage": 0.105,
-            "affinity": -0.7,
             "ray_tone": -0.1,
             "chatoyance": 0.86,
             "pith": [0.35, 0.22, 0.13],
             "pith_width": 0.002,
-            "earlywood_vessels": { "diameter": 0.00029, "crowding": 7.0, "spread": 0.85, "disorder": 0.2, "weave": 0.15, "run": 0.004, "plugged": 0.35 },
+            "earlywood_vessels": { "diameter": 0.00029, "crowding": 7.0, "spread": 0.85, "disorder": 0.2, "weave": 0.15, "run": 0.012, "plugged": 0.12 },
             "latewood_vessels": { "diameter": 4e-5, "crowding": 25.0, "spread": 0.85, "disorder": 0.2, "weave": 0.15 }
         },
         "red_oak": {
@@ -67,7 +65,7 @@
             "broad_rays": { "height": 0.007 },
             "radial_shrinkage": 0.04,
             "tangential_shrinkage": 0.086,
-            "earlywood_vessels": { "diameter": 0.00033, "crowding": 5.4, "plugged": 0.0 },
+            "earlywood_vessels": { "diameter": 0.00033, "crowding": 5.4, "run": 0.0, "plugged": 0.0 },
             "latewood_vessels": { "diameter": 7.4e-5, "crowding": 7.3 },
             "chatoyance": 0.82
         },
@@ -90,7 +88,7 @@
             "chatoyance": 0.87,
             "pith": [0.72, 0.6, 0.44],
             "pith_width": 0.005,
-            "earlywood_vessels": { "diameter": 0.00029, "crowding": 9.0, "spread": 0.73, "disorder": 0.2, "weave": 0.15, "run": 0.005, "plugged": 0.1 },
+            "earlywood_vessels": { "diameter": 0.00029, "crowding": 9.0, "spread": 0.73, "disorder": 0.2, "weave": 0.15, "run": 0.015, "plugged": 0.06 },
             "latewood_vessels": { "diameter": 5e-5, "crowding": 25.0, "spread": 0.73, "disorder": 0.2, "weave": 0.15 }
         },
         "teak": {
@@ -133,11 +131,11 @@
             "rows": 4.0,
             "radial_shrinkage": 0.055,
             "tangential_shrinkage": 0.078,
-            "affinity": -0.7,
+            "affinity": -0.3,
             "chatoyance": 1.35,
             "pith": [0.15, 0.095, 0.065],
             "pith_width": 0.006,
-            "earlywood_vessels": { "diameter": 0.0002, "crowding": 8.0, "spread": 0.74, "disorder": 0.2, "weave": 0.15, "run": 0.006, "plugged": 0.15 },
+            "earlywood_vessels": { "diameter": 0.0002, "crowding": 8.0, "spread": 0.74, "disorder": 0.2, "weave": 0.15, "run": 0.015, "plugged": 0.08 },
             "latewood_vessels": { "diameter": 0.0001, "crowding": 6.0, "spread": 0.74, "disorder": 0.2, "weave": 0.15 }
         },
         "maple": {
@@ -438,6 +436,30 @@
             "pith_width": 0.003,
             "earlywood_vessels": { "diameter": 0.000205, "crowding": 7.0, "spread": 0.83, "disorder": 0.2, "weave": 0.15 }
         },
+        "padauk": {
+            "source": "Pterocarpus soyauxii. Interlock: 0 to 25 degrees, 5.5 in the median over 150 mm, hal-00544382, its amplitude set so that the flash swings 30 to 40 degrees to either side as Marschner and others 2005 saw it, its span that of Bagassa guianensis, hal-01850456. Density and shrinkage: The Wood Database. Color, vessels, rays, years and flash are estimates",
+            "fine_rays": { "pitch": 0.0001, "height": 0.0002, "width": 1.5e-5, "spread": 0.3, "storied": 0.9 },
+            "heartwood": [0.42, 0.125, 0.045],
+            "sapwood": [0.71, 0.57, 0.4],
+            "extractive": [0.16, 0.026, 0.009],
+            "deposit": [0.11, 0.022, 0.009],
+            "earlywood_density": 0.7,
+            "latewood_density": 0.79,
+            "extractive_share": 0.12,
+            "deposit_share": 0.25,
+            "ring": 0.004,
+            "latewood": 0.3,
+            "onset": 0.9,
+            "living": 0.05,
+            "interlock": 0.18,
+            "interlock_span": 0.035,
+            "radial_shrinkage": 0.033,
+            "tangential_shrinkage": 0.052,
+            "chatoyance": 1.2,
+            "pith": [0.3, 0.1, 0.045],
+            "pith_width": 0.003,
+            "earlywood_vessels": { "diameter": 0.00024, "crowding": 1.8, "spread": 0.5, "disorder": 0.2, "weave": 0.15 }
+        },
         "pine": {
             "source": "Pinus sylvestris. Density, spiral: PMC4267932. Years: between its young trial, 3.3 mm, and structural timber, 1.84 mm. Canals: IAWA softwood list, SGGW 94 2016. Color: Maderas 19(2) 2017. Shrinkage: Wood Handbook tables 4-3 and 4-4, red pine",
             "fine_rays": { "pitch": 0.0002, "height": 0.0002, "width": 1.2e-5, "spread": 1.0 },
@@ -546,7 +568,7 @@
         "uneven": { "base": "even", "rhythm": { "variation": 0.7, "pinching": 0.6 }, "extractives": { "contrast": 1.6, "coherence": 0.2 }, "vigor": 0.5, "youth": 0.8, "youth_reach": 0.1 },
         "northern": { "base": "even", "rhythm": { "correlation": 0.45, "extent": 60.0, "pinching": 0.3 }, "latewood": { "contrast": 0.45, "coherence": 0.3 }, "density": { "contrast": 0.35 }, "vigor": 0.8, "youth": 0.8, "youth_reach": 0.04 }
     },
-    "material_branch": { "sound": { "size": 0.16, "rise": 0.5, "life": 5.0, "shed": 5.0 }, "loose": { "size": 0.13, "rise": 0.4, "life": 0.06, "shed": 0.25 }, "pin": { "size": 0.03, "rise": 0.4, "life": 0.2, "shed": 0.3 } },
+    "material_branch": { "sound": { "size": 0.16, "rise": 0.5, "life": 5.0, "shed": 5.0 }, "loose": { "size": 0.13, "rise": 0.4, "life": 0.06, "shed": 0.25 }, "pin": { "size": 0.03, "rise": 0.4, "life": 0.2, "shed": 0.3 }, "fork": { "direction": -1.5708, "size": 0.92, "rise": 1.12, "life": 5.0, "shed": 5.0 } },
     "material_stem": {
         "broadleaf": { "years": "even", "swells": { "amplitude": 0.004, "wavelength": 0.09, "hinge": 0.28, "persistence": 0.09, "roughness": 0.45, "octaves": 4 }, "radius": 0.3, "taper": 0.01, "eccentricity": 0.12, "sweep": 0.012, "sweep_span": 0.9 },
         "tropical": { "years": "uneven", "swells": { "amplitude": 0.005, "wavelength": 0.11, "hinge": 0.3, "persistence": 0.11, "roughness": 0.48, "octaves": 4 }, "radius": 0.4, "taper": 0.007, "eccentricity": 0.08, "sweep": 0.012, "sweep_span": 1.1 },
@@ -572,17 +594,11 @@
         },
         "one_limb": { "base": "broadleaf", "branches": { "limbs": [{ "base": "sound", "height": 0.3 }], "color": [0.13, 0.06, 0.028], "stain": 0.7, "lead": 0.1, "collar": 1.6, "trail": 1.5, "bark": 0.0012 } },
         "burl": { "years": "even", "swells": { "amplitude": 0.012, "wavelength": 0.07, "hinge": 0.07, "persistence": 0.06, "roughness": 0.5, "octaves": 4 }, "radius": 0.3, "taper": 0.01, "eccentricity": 0.12, "sweep": 0.012, "sweep_span": 0.9, "branches": { "color": [0.12, 0.06, 0.034] } },
-        "forked": {
-            "base": "broadleaf",
-            "swells": { "amplitude": 0.005, "wavelength": 0.08, "hinge": 0.2, "persistence": 0.08, "roughness": 0.5 },
-            "branches": { "limbs": [{ "name": "whorls", "spacing": 3.0, "stagger": 0.25, "count": 1, "size": 0.92, "rise": 1.12, "life": 5.0, "shed": 5.0 }], "collar": 0.8 },
-            "eccentricity": 0.1,
-            "sweep": 0.01
-        }
+        "forked": { "base": "broadleaf", "swells": { "amplitude": 0.005, "wavelength": 0.08, "hinge": 0.2, "persistence": 0.08, "roughness": 0.5 }, "branches": { "limbs": ["fork"], "collar": 0.8 }, "eccentricity": 0.1, "sweep": 0.01 }
     },
     "material_fibers": {
         "clean": {
-            "source": "Luster and unlikeness: chatometry.com/woods, bare wood of 14.7 in the mean and logs of one kind a third apart either way, doubled under a film",
+            "source": "Luster and unlikeness: chatometry.com/woods, bare wood of 14.7 in the mean and logs of one kind a third apart either way, doubled under a film. Variety and clouding: 21 boards of white oak, red oak and ash on the scans of Hough, whose log of green varies by 0.10 to 0.24 from board to board and by 0.12 over more than 11 mm of one",
             "bundle": 0.0003,
             "length": 0.03,
             "hurst": 0.51,
@@ -595,9 +611,9 @@
             "light_depth": 8e-5,
             "luster": 0.4,
             "unlikeness": 0.45,
-            "variety": 0.1,
+            "variety": 0.15,
             "soaking": 0.4,
-            "clouding": 0.06,
+            "clouding": 0.2,
             "cloud": 0.05,
             "cloud_length": 4.0
         }

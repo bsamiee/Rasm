@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/camera/aperture.h"
-#include "graphics/imaging/patterns/shapes.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
@@ -9,9 +9,14 @@
 #include "sprites.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 #else
 #include "graphics/scheduling/plan.h"
 #endif
@@ -38,7 +43,7 @@ typedef struct SUBJECT(motion) population_emission {
     metal_population_parameters population;
     metal_packed_float3x2 within MEANING("Places of the elements to shares of the whole picture, for fields and directions laid by a share of it");
     packed_float2 origin MEANING("Corner of the first tile");
-    float tile PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Side of the square whose elements one thread emits. About 8 cells of the finest level keep a thread short");
+    float tile PARAMETER(parameter_unit_drawing, 0x1p-126F, __FLT_MAX__, "Side of the square whose elements one thread emits. About 8 cells of the finest level keep a thread short");
     float clearance PARAMETER(
         parameter_unit_drawing, 0.0F, __FLT_MAX__, "Least distance between any two elements. The larger one stays, and the pass that parts them takes the share of the other to 0");
     float contact PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of both radii kept apart, 1 for elements that never overlap");
@@ -94,12 +99,21 @@ typedef struct SUBJECT(motion) population_wind {
     float evolution MEANING("Turns the eddies have taken");
 } population_wind;
 
+typedef struct SUBJECT(form) population_style {
+    field_noise edge MEANING("Noise that tears the edge, in the lengths of the shape. It stands still, and its origin moves it");
+    float band PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Width over which the edge fades, a pixel at least");
+    float outline_offset PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Way from the edge to the side of the outline that faces the element, above 0 outward");
+    float outline_width PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Width of the outline, 0 for none");
+    float roughness PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Farthest the noise carries the edge from its line");
+    uint32_t inverted PARAMETER(parameter_unit_one, 0, 1, "1 to cut the elements out of the fill");
+} population_style;
+
 typedef struct SUBJECT(form) population_sprite {
     metal_packed_float3x2 frame MEANING("Pixels to places of the field");
     metal_packed_float3x2 within MEANING("Places of the field to shares of the whole picture");
     packed_float2 extent MEANING("Pixels of the target along each axis");
     metal_field_program_parameters program MEANING("Outline of an element, empty for a disc");
-    Shape_layer style MEANING("Feather, outline and rough edge of an element, and whether the elements cut holes into the fill");
+    population_style style MEANING("Feather, outline and rough edge of an element, and whether the elements cut holes into the fill");
     population_lens lens;
     population_wind wind;
     float radius PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Radius of that outline in its own units");
@@ -141,8 +155,26 @@ static_assert(sizeof(population_emission) == 592U && alignof(population_emission
 static_assert(sizeof(population_draw) == 20U && alignof(population_draw) == 4U);
 static_assert(sizeof(population_relaxation) == 16U && alignof(population_relaxation) == 4U);
 static_assert(sizeof(population_lens) == 64U && alignof(population_lens) == 4U);
-static_assert(sizeof(population_sprite) == sizeof(Shape_layer) + 168U && alignof(population_sprite) == 4U);
+static_assert(sizeof(population_style) == sizeof(field_noise) + 20U && alignof(population_style) == 4U);
+static_assert(sizeof(population_sprite) == sizeof(population_style) + 168U && alignof(population_sprite) == 4U);
 static_assert(sizeof(effect_population_layer) == sizeof(population_sprite) + 552U && alignof(effect_population_layer) == 8U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::always_inline]] static inline bool population_sprite_plain(const population_sprite sprite) {
+    return sprite.program.count == 0U && sprite.style.outline_width <= 0.0F && __builtin_fabsf(sprite.style.roughness) <= 0.0F && sprite.style.inverted == 0U;
+}
+
+MEANING("Farthest an element shows from its place, by its size and the scale of its layer") [[gnu::always_inline]] static inline float population_sprite_reach(
+    const population_sprite sprite, const float size, const float scale, const float pixel) {
+    const float nearer = __builtin_fabsf(scale - sprite.lens.focus);
+    const float farther = __builtin_fabsf(scale / __builtin_fmaxf(sprite.lens.spread, 1.0F) - sprite.lens.focus);
+    const float radius = size + sprite.lens.defocus * __builtin_fmaxf(nearer, farther);
+    const float opened = (radius * sprite.lens.iris.circumradius + 0.5F * __builtin_fmaxf(pixel, radius * sprite.softness)) / __builtin_fminf(1.0F, sprite.lens.iris.squeeze);
+    const float outer = sprite.style.inverted != 0U ? -sprite.style.outline_offset : sprite.style.outline_offset + sprite.style.outline_width;
+    const float rim = __builtin_fmaxf(outer, 0.0F) + __builtin_fabsf(sprite.style.roughness) + 0.5F * sprite.style.band;
+    return pixel + sprite.wind.strength + (sprite.lens.iris.circumradius > 0.0F ? opened : size + (population_sprite_plain(sprite) ? 0.0F : rim));
+}
 
 #ifdef __METAL_VERSION__
 
@@ -203,7 +235,7 @@ struct Stamp {
 };
 
 struct Stamped_shape {
-    Shape_layer style;
+    population_style style;
     Shape_sample<float> field;
     float2 local;
     uint key;
@@ -212,10 +244,31 @@ struct Stamped_shape {
 
     auto seen() const -> Shape_sample<float> { return style.inverted != 0U ? shape_inverted(field) : field; }
 
-    auto smooth() const -> float2 { return shape_coverages(style, seen(), 0.0F) * kept; }
+    MEANING("Shares its fill and its outline cover, grown by a length") auto covering(const float growth) const -> float2 {
+        const auto coverage = [&](const float offset) { return shape_coverage(seen(), offset + growth, style.band); };
+        const float fill = coverage(0.0F);
+        const float inner = style.outline_offset == 0.0F ? fill : coverage(style.outline_offset);
+        return kept * float2(fill, style.outline_width > 0.0F ? coverage(style.outline_offset + style.outline_width) - inner : 0.0F);
+    }
 
-    auto rough() const -> float2 { return shape_coverages(style, field, local, pixel, key) * kept; }
+    MEANING("Whether noise can carry an edge over the place") auto torn() const -> bool {
+        const float margin = metal::abs(style.roughness) + 0.5F * style.band;
+        const float distance = seen().distance;
+        return style.roughness != 0.0F && distance >= metal::min(style.outline_offset, 0.0F) - margin && distance <= metal::max(style.outline_offset + style.outline_width, 0.0F) + margin;
+    }
+
+    auto smooth() const -> float2 { return covering(0.0F); }
+
+    auto rough() const -> float2 {
+        const auto carried = [&] {
+            const Field_site place(Surface_location{float3(local, 0.0F), float3(pixel, 0.0F, 0.0F), float3(0.0F, pixel, 0.0F)});
+            return style.roughness * (1.0F - 2.0F * metal::saturate(with<&field_noise::seed>(style.edge, branch(style.edge.seed, key)).share(place).value));
+        };
+        return covering(torn() ? carried() : 0.0F);
+    }
 };
+
+static inline auto shape_paint(const float2 cover, const float4 fill, const float4 ink) -> float4 { return source_over(premultiply(fill, cover.x), premultiply(ink, cover.y)); }
 
 struct Sprite {
     population_sprite drawn;
@@ -225,21 +278,9 @@ struct Sprite {
 
     auto lensed() const -> bool { return drawn.lens.iris.circumradius > 0.0F; }
 
-    auto plain() const -> bool { return drawn.program.count == 0U && drawn.style.outline_width <= 0.0F && drawn.style.roughness == 0.0F && drawn.style.inverted == 0U; }
+    auto plain() const -> bool { return population_sprite_plain(drawn); }
 
-    auto rim() const -> float {
-        const float outer = drawn.style.inverted != 0U ? -drawn.style.outline_offset : drawn.style.outline_offset + drawn.style.outline_width;
-        return metal::max(outer, 0.0F) + metal::abs(drawn.style.roughness) + 0.5F * drawn.style.band;
-    }
-
-    auto reach(const float size, const float scale) const -> float {
-        const auto opened = [&] {
-            const float2 ends = metal::abs(scale / float2(1.0F, metal::max(drawn.lens.spread, 1.0F)) - drawn.lens.focus);
-            const float radius = size + drawn.lens.defocus * metal::max(ends.x, ends.y);
-            return (radius * drawn.lens.iris.circumradius + 0.5F * metal::max(pixel, radius * drawn.softness)) / metal::min(1.0F, drawn.lens.iris.squeeze);
-        };
-        return pixel + drawn.wind.strength + (lensed() ? opened() : size + (plain() ? 0.0F : rim()));
-    }
+    auto reach(const float size, const float scale) const -> float { return population_sprite_reach(drawn, size, scale, pixel); }
 
     auto swayed(const float2 site) const -> float2 {
         const auto carried = [&] {
@@ -270,7 +311,7 @@ struct Sprite {
         const float scale = drawn.program.count == 0U ? 1.0F : size / drawn.radius;
         const float kept = stamped.element.size / size;
         return {
-            with<&Shape_layer::band>(drawn.style, metal::max(drawn.style.band, pixel) * steepness),
+            with<&population_style::band>(drawn.style, metal::max(drawn.style.band, pixel) * steepness),
             field.scaled(scale),
             Facing(stamped.attitude, drawn.thinness).local(stamped.offset),
             stamped.element.key,
@@ -406,7 +447,7 @@ struct Stamps {
             const uint at = place(rank);
             const Stamped_shape stamped = shape(at);
             covers[at] = stamped.smooth();
-            return shape_banded(stamped.style, stamped.seen()) ? uint2(at, held.x) : held;
+            return stamped.torn() ? uint2(at, held.x) : held;
         });
         each(Steps<most_rough>(), [&](const uint index) { rough[index] < most ? void(covers[rough[index]] = shape(rough[index]).rough()) : void(); });
         return fold(Steps<most>(count()), under, [&](const uint rank, const float4 held) {
@@ -497,6 +538,11 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t effect_population_plan(
     const effect_population* population, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Whether a pixel of a picture this wide and high can visit every place the layer asks for. Past that the picture would miss elements. "
+                         "Where not, the refusal names the control to change, its value and the nearest one that passes. "
+                         "Ask with a crowding of 0 where the density follows a field, as a level crowded at the density the record states is walked where the field lowers it") bool
+effect_population_layer_fits(const effect_population_layer* layer, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Turns the elements a population wrote out into sprites for effect_sprites_plan, those of farther layers behind those of nearer ones") size_t effect_population_sprites_plan(
     const effect_population_sprites* sprites, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

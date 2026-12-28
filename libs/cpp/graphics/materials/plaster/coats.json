@@ -165,7 +165,7 @@
                     "patch": 0.25,
                     "mottle_hurst": 0.51,
                     "seed": 31,
-                    "spots": { "color": [0.2, 0.19, 0.17], "dark": [0.1, 0.095, 0.085], "opacity": 0.7, "size": 0.003, "share": 0.004, "relief": -0.5, "raggedness": 0.25, "roughness": 0.9, "halvings": 1, "seed": 32, "opening": 1.0 }
+                    "spots": { "color": [0.2, 0.19, 0.17], "dark": [0.1, 0.095, 0.085], "opacity": 0.7, "marks": { "base": "specks", "share": 0.004008, "size": 0.003, "depth": 0.25, "raggedness": 0.25, "halvings": 1, "seed": 32 }, "roughness": 0.9, "opening": 1.0 }
                 }
             },
             "tool": { "base": "trowel", "pass": [0.45, 0.225], "bow": 4.0, "feather": 0.02, "bead": 0.00015, "load": 0.15, "burnish": 0.35, "darkening": -0.1, "seed": 33 },
@@ -319,14 +319,15 @@
             ]
         },
         "dragged_stucco": {
-            "source": "A coat of 3.5 mm whose stones the float dragged upward. Its thickness and the length of a drag are estimates",
+            "synonyms": ["rilled render", "Rillenputz", "Reibeputz"],
+            "source": "A coat as thick as its coarsest grain, 2 to 3 mm, struck off at that and rubbed upright (heimwerker.sakret.de, Münchner Rau- und Reibeputz, and media.sievert.de, akurit HCR). Its color and how it is rubbed are estimates",
             "coats": [
                 { "name": "undercoat", "base": "floated" },
                 {
                     "name": "finish",
                     "mix": { "base": "plaster", "matrix": { "body": { "color": [0.514, 0.454, 0.367] }, "relief": 0.0005, "pitch": 0.02, "seed": 61 } },
                     "tool": { "marks": "dragged_stones", "pass": [1.2, 0.6], "overlap": 0.3, "direction": 1.5708, "swing": 0.06, "feather": 0.03, "load": 0.1, "seed": 62 },
-                    "thickness": 0.0035,
+                    "thickness": 0.003,
                     "leveling": 1.0,
                     "struck": 0.9,
                     "tear": 0.003

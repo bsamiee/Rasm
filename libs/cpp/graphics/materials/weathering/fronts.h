@@ -6,32 +6,27 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
-#ifdef __METAL_VERSION__
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant float growth_hurst = 0.5F;
-
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(age) material_preference {
-    packed_float3 facing PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Direction a face must look to grow fast, out of the wall in the third axis, its length the logarithm of the rate gained")
+    packed_float3 facing PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Direction a face must look to take most, out of the wall in the third axis, its length the logarithm of the rate gained")
         USUAL(-3.0F, 3.0F);
-    float edge PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of raised edges, as the logarithm of the rate, negative where growth avoids them");
+    float edge PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of raised edges, as the logarithm of the rate, negative for what avoids them");
     float seam PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of the border of a unit and of the cracks through it");
     float pit PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of hollows and of inside corners, where water, soil and cold air stay");
-    float shade PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of places that see no sky, negative for growth that needs light");
+    float shade PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of places that see no sky, negative for what needs light");
     float moisture PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of soaked, flooded and splashed places");
     float runoff PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of places water runs over and open rain falls on, negative for what rain washes off");
-    float soil PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of places under loose or settled matter, as dust, sediment or what an earlier cover left") USUAL(-1.0F, 3.0F);
+    float soil PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Pull of places under loose or settled matter, as sediment, grease or what an earlier cover left") USUAL(-1.0F, 3.0F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from which an edge, a border, a crack or a hollow is felt, and depth of water or loose matter that counts as full")
         USUAL(0.0005F, 0.05F);
     float clustering PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of the rate between rich and poor places");
     float cluster PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between rich places") USUAL(0.02F, 2.0F);
     float least PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Rate a place has to beat before anything grows there, over that of an ordinary one, as mold needs a damp wall. 0 grows everywhere")
         USUAL(0.0F, 4.0F);
+#ifdef __METAL_VERSION__
+    MEANING("Rate of a place over that of an ordinary one") auto operator()(const Surface_state held, const uint seed, const Dual<2> vigor = 1.0F) const -> Dual<2>;
+#endif
 } material_preference;
 
 typedef struct SUBJECT(age) material_line_source {
@@ -72,24 +67,24 @@ static_assert(sizeof(material_preference) == 56U && sizeof(material_line_source)
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/location.h"
 
-static inline auto along_gravity(const float2 gravity, const float2 way) -> float2 { return metal::float2x2(float2(gravity.y, -gravity.x), gravity) * way; }
-
 static inline auto lies_flat(const Surface_location at) -> bool { return metal::all(float2(at.dx.z, at.dy.z) == 0.0F); }
 
 struct Ground_frame {
-    metal::float3x3 axes MEANING("Across, down and out of the face, the same on every chart of an object, and those of the material where it lies in its plane");
-    float2 gravity MEANING("Its pull along the first two, shorter the flatter the face lies");
+    metal::float3x3 axes MEANING("Right, down and out for someone who faces the surface upright, the same on every chart of an object, and those of the material where it lies in its plane");
+    metal::float2x2 pull MEANING("That right and down along the first two, shorter the flatter the face lies");
     bool flat;
 
     static auto of(const Surface_state held) -> Ground_frame {
-        const float2 pull = held.surroundings.facing.xy;
+        const auto& around = held.surroundings;
+        const metal::float3x3 raster = surface_axes(held.site);
+        const metal::float2x2 seen(around.along_gravity(float2(1.0F, 0.0F)), around.along_gravity(float2(0.0F, 1.0F)));
+        const float slant = metal::length(seen[1]);
+        const auto level = [&]() -> Ground_frame { return {metal::float3x3(1.0F), metal::float2x2((raster * float3(seen[0], 0.0F)).xy, (raster * float3(seen[1], 0.0F)).xy), true}; };
         const auto bent = [&]() -> Ground_frame {
-            const metal::float3x3 raster = surface_axes(held.site);
-            const float slant = metal::length(pull);
-            const float3 down = raster * float3(safe_div(pull, float2(slant), float2(0.0F, 1.0F)), 0.0F);
-            return {metal::float3x3(metal::cross(down, raster[2]), down, raster[2]), float2(0.0F, slant), false};
+            const auto unit = [&](const int side, const float2 usual) { return raster * float3(safe_div(seen[side], float2(slant), usual), 0.0F); };
+            return {metal::float3x3(unit(0, float2(around.rightward, 0.0F)), unit(1, float2(0.0F, 1.0F)), raster[2]), metal::float2x2(slant), false};
         };
-        return lies_flat(held.site) ? Ground_frame{metal::float3x3(1.0F), pull, true} : bent();
+        return lies_flat(held.site) ? level() : bent();
     }
 };
 
@@ -124,11 +119,11 @@ static inline auto height_over(const Surface_state held, const float foot) -> Du
 
 inline auto Front_ground::strayed(const int size) const -> Dual<2> {
     const float scale = metal::ldexp(1.0F, -size);
-    const auto noise = [&] { return rough(at, waves * scale, growth_hurst, branch(field.seed, 18U + uint(size))).without_unresolved_variance(); };
+    const auto noise = [&] { return rough(at, waves * scale, brownian, branch(field.seed, 18U + uint(size))).without_unresolved_variance(); };
     return field.sites.raggedness > 0.0F ? noise() * (field.sites.raggedness * span * scale) : Dual<2>();
 }
 
-// --- [GROWTH_RATE]
+// --- [PREFERENCE]
 
 static inline auto slope_field(const Surface_location at, const Dual<2> relief) -> Dual_vector<2, 2> {
     const Dual<2> metric = metric_relief(at, relief);
@@ -141,33 +136,33 @@ static inline auto slope_field(const Surface_location at, const Dual<2> relief) 
     return max(max(-expm1(around.water * -safe_div(1.0F, reach)), held.moisture.field()), metal::min(around.splash, 1.0F));
 }
 
-[[gnu::always_inline]] static inline auto growth_rate(const material_preference preference, const Surface_state held, const uint seed, const Dual<2> vigor = 1.0F) -> Dual<2> {
+[[gnu::always_inline]] inline auto material_preference::operator()(const Surface_state held, const uint seed, const Dual<2> vigor) const -> Dual<2> {
     constexpr float strongest = 0.25F * float(FLT_MAX_EXP) * M_LN2_F;
     const auto around = held.surroundings;
-    const float closeness = safe_div(1.0F, preference.reach);
-    const Surface_shape shape = held.shape(preference.reach);
-    const auto facing = [&] {
+    const float closeness = safe_div(1.0F, reach);
+    const Surface_shape shape = held.shape(reach);
+    const auto faced = [&] {
         const float3 up = around.facing * float3(-1.0F, -1.0F, 1.0F);
         const float3 outward = safe_normalize(float3(0.0F, 0.0F, 1.0F) - up * up.z);
-        const float3 toward = metal::cross(outward, up) * (around.rightward * preference.facing.x) - up * preference.facing.y + outward * preference.facing.z;
+        const float3 toward = metal::cross(outward, up) * (around.rightward * facing.x) - up * facing.y + outward * facing.z;
         const auto tilt = around.finest > 0.0F ? Dual_vector<2, 2>{{{shape.slope.x, shape.slope.y}}} : slope_field(held.site, held.height);
         return (toward.z - dot(tilt, toward.xy)) / sqrt(1.0F + length_squared(tilt));
     };
-    const float2 bend = metal::saturate(float2(shape.convexity.x, -shape.convexity.y) * preference.reach);
+    const float2 bend = metal::saturate(float2(shape.convexity.x, -shape.convexity.y) * reach);
     const Dual<2> border = min(max(held.edge, -held.pieces.wall().distance.field()), 0.0F);
-    const float near = preference.seam * metal::exp(safe_div(border.value, preference.reach, -INFINITY));
-    const Dual<2> runoff = length(around.runoff[0].field(), around.runoff[1].field());
-    const Dual<2> shade = 1.0F - around.visibility.field() * held.local_visibility;
-    const float cornered = metal::exp(-safe_div(held.corner_distance, preference.reach, INFINITY));
-    const Dual<2> exposure = metal::dot(float2(bend.x, metal::max(bend.y, cornered)), float2(preference.edge, preference.pit)) + preference.shade * shade
-                             + preference.runoff * (metal::min(around.rain, 2.0F) - 1.0F - expm1(runoff * -closeness));
+    const float near = seam * metal::exp(safe_div(border.value, reach, -INFINITY));
+    const Dual<2> flowing = length(around.runoff[0].field(), around.runoff[1].field());
+    const Dual<2> hidden = 1.0F - around.visibility.field() * held.local_visibility;
+    const float cornered = metal::exp(-safe_div(held.corner_distance, reach, INFINITY));
+    const Dual<2> exposure =
+        metal::dot(float2(bend.x, metal::max(bend.y, cornered)), float2(edge, pit)) + shade * hidden + runoff * (metal::min(around.rain, 2.0F) - 1.0F - expm1(flowing * -closeness));
     const Dual<2> fed = max(-expm1(around.loose * -closeness), held.deposit);
-    const Dual<2> pull = border.mapped(near, near * closeness, near * closeness * closeness) + soaked_share(held, preference.reach) * preference.moisture + fed * preference.soil + exposure
-                         + (metal::any(float3(preference.facing) != 0.0F) ? facing() : Dual<2>());
+    const Dual<2> pull =
+        border.mapped(near, near * closeness, near * closeness * closeness) + soaked_share(held, reach) * moisture + fed * soil + exposure + (metal::any(float3(facing) != 0.0F) ? faced() : Dual<2>());
     const Dual<2> thriving = exp(max(min(pull, strongest), -strongest)) * vigor;
-    const Dual<2> rate = preference.least > 0.0F ? max(thriving - preference.least, thriving * FLT_EPSILON) : thriving;
-    const auto clustered = [&] { return exp(rough(held.site, patch_wavelength * preference.cluster, growth_hurst, seed).without_unresolved_variance() * preference.clustering); };
-    return preference.clustering * preference.cluster > 0.0F ? rate * clustered() : rate;
+    const Dual<2> rate = least > 0.0F ? max(thriving - least, thriving * FLT_EPSILON) : thriving;
+    const auto clustered = [&] { return exp(rough(held.site, patch_wavelength * cluster, brownian, seed).without_unresolved_variance() * clustering); };
+    return clustering * cluster > 0.0F ? rate * clustered() : rate;
 }
 
 // --- [PROPAGATION]
@@ -178,7 +173,7 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
 
 [[gnu::always_inline]] inline auto material_fronts::drawn(const Surface_state held, const Dual<2> vigor) const -> Front_ground {
     const Ground_frame frame = Ground_frame::of(held);
-    const Nucleation field = Nucleation::laid(sites, seed, along_gravity(frame.gravity, drift), scoring, held.period.length, frame.flat);
+    const Nucleation field = Nucleation::laid(sites, seed, frame.pull * drift, scoring, held.period.on(held.site).length, frame.flat);
     const float stretch = metal::sqrt(1.0F + field.carry);
     const metal::float2x2 turned = rotation(field.axis);
     const float longest = grain > 0.0F ? grain : sites.spacing;
@@ -186,13 +181,13 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
     const float even = metal::sqrt(stretched.x * stretched.y);
     const float3 waves = patch_wavelength * (frame.flat ? float3(stretched, even) : float3(even));
     const metal::float3x3 axes(frame.axes * float3(turned[0], 0.0F), frame.axes * float3(turned[1], 0.0F), frame.axes[2]);
-    const auto bent = [&](const uint lane) { return wander > 0.0F ? rough(held.site, waves, growth_hurst, branch(seed, 16U + lane)).without_unresolved_variance() * wander : Dual<2>(); };
+    const auto bent = [&](const uint lane) { return wander > 0.0F ? rough(held.site, waves, brownian, branch(seed, 16U + lane)).without_unresolved_variance() * wander : Dual<2>(); };
     const Dual<2> along = bent(0U);
     const Dual<2> across = bent(1U);
     return {
         with<&Nucleation::axes, &Nucleation::point, &Nucleation::along, &Nucleation::across>(
             field, axes, held.site.point + axes[0] * along.value + axes[1] * across.value, held.site.along(axes[0]) + along, held.site.along(axes[1]) + across),
-        growth_rate(preference, held, branch(seed, 1U), vigor),
+        preference(held, branch(seed, 1U), vigor),
         starts,
         held.site,
         waves,

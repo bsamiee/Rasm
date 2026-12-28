@@ -15,6 +15,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/light/sources.h"
+#include "graphics/shading/surfaces/tile.h"
 #include "lines.h"
 #include "regions.h"
 #include "styles.h"
@@ -68,6 +69,7 @@ typedef struct effect_layer {
     const field_knot* _Nullable knots MEANING("Knots of the curves of all styles in one list");
     const effect_layer_side* _Nullable sides MEANING("Sides of the drawn outlines of all regions in one list");
     const simd_half4* _Nullable colors MEANING("Colors the regions and lines name by their place, premultiplied and encoded as the layer is");
+    const metal_surface_tile* _Nullable tile MEANING("Cells of a material that varies, with their lanes behind the record. Null for an even one");
     uint32_t knot_count;
     uint32_t side_count;
     uint32_t color_count;
@@ -126,6 +128,13 @@ static inline float effect_layer_opening(const float corner, const float depth) 
     const float curved = 0.29289322F * corner + 0.70710678F * depth;
     return depth > curved ? depth : curved;
 }
+
+MEANING("Farthest a body reads its picture from its own place, in points. A rim, a dome and a relief count as bending the view as far as it can bend") [[gnu::nothrow]] float effect_layer_body_reach(
+    const effect_layer_body* body);
+
+[[gnu::nothrow]] MEANING("Whether a pixel of a layer this wide and high can visit every place its flakes ask for. Past that flakes would go missing. "
+                         "Where not, the refusal names the control to change, its value and the nearest one that passes. effect_layer_plan refuses the same way") bool
+effect_layer_finish_fits(const effect_layer_finish* finish, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
 
 MEANING("Passes that draw one layer over the whole of a texture. They measure its outline and soften it only where the layer reads that") [[gnu::nothrow]] size_t effect_layer_plan(
     const effect_layer_drawing* drawing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

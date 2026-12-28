@@ -1,10 +1,12 @@
 #pragma once
 
 #include "deposits.h"
+#include "fronts.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/solids.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -25,9 +27,9 @@ typedef struct SUBJECT(age) material_foam {
     packed_float3 color COLOR("Color of a dry raft of bubbles, linear Rec.709");
     float returned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that raft turns back");
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the liquid a raft covers at its edge, 0 for none");
-    float parting PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of that share between places") USUAL(0.0F, 1.5F);
+    float unevenness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the logarithm of that share between places") USUAL(0.0F, 1.5F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Depth of liquid by which rafts have parted, 0 keeping them everywhere alike");
-    float raft PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a raft") USUAL(0.02F, 1.0F);
+    float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a raft") USUAL(0.02F, 1.0F);
     float hole PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean size of the holes in the lace a raft breaks into, 0 for a raft that thins alike everywhere") USUAL(0.005F, 0.1F);
     float sizes PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the sizes of those holes, 0 for holes alike and 1 for small ones beside large ones");
     float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Farthest a wall of the lace departs from the mean width, over it. Past 1 some are missing and their holes run together") USUAL(0.0F, 1.0F);
@@ -61,14 +63,14 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_condensation {
     float coverage PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the free face drops of one size cover, each size in the gaps larger ones left") USUAL(0.2F, 0.6F);
     float contact PARAMETER(parameter_unit_radian, 0.05F, 1.5F, "Angle a drop meets the face at, small on a clean one") USUAL(0.5F, 1.4F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a drop strays from round, the length of the longest over its breadth less one") USUAL(0.0F, 0.4F);
-    float ior PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Index of refraction of the liquid, 1.333 for water");
+    material_constituent body MEANING("The liquid");
     float runs PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between drops that ran down the face, 0 for none");
     float run_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those places where one ran");
     float run_length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Longest run");
     float regrowth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Size drops grew to again in the way of one that ran, over the largest, 0 for a bare way") USUAL(0.0F, 0.5F);
     float tail PARAMETER(parameter_unit_one, 1.0F, 10.0F, "Length of the half a running drop trails over the half it leads with") USUAL(1.0F, 3.0F);
     float meander PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Steepest slope of a run against the way it fell") USUAL(0.0F, 0.4F);
-    material_tone lime MEANING("What the drops leave");
+    material_deposit matter MEANING("What the drops leave, as lime, salt or fat");
     float dried PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the time the largest drops take to dry that has passed. Small ones leave their rings first");
     float rim PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the ring a drop leaves at its edge, thinning out inward") USUAL(0.00001F, 0.0005F);
     float crust PARAMETER(parameter_unit_meter, 0.0F, 0.0005F, "Thickness of that ring") USUAL(0.000001F, 0.00003F);
@@ -94,9 +96,72 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_stain {
     STAGE
 } material_stain;
 
+typedef struct SUBJECT(age) material_spring {
+    packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Where water leaves, right and down from the origin of the material: a bolt, or the middle of the lower edge of a ledge");
+    float size PARAMETER(parameter_unit_one, 0.01F, 10.0F, "Width and length of its run over those stated") USUAL(0.3F, 2.0F);
+    float load PARAMETER(parameter_unit_one, 0.0F, 10.0F, "What it leaves over a full run") USUAL(0.2F, 1.0F);
+    float length PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Length of a sill, a gutter or a course, which water leaves at its ends and joints, 0 for one point") USUAL(0.0F, 3.0F);
+    float piece PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance between two joints of it, 0 for an edge in one piece") USUAL(0.2F, 3.0F);
+    float band PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Height of the wall below all of it that stays wet and takes the matter, 0 for none") USUAL(0.0F, 0.15F);
+    float fall PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance below it at which the next ledge ends its runs, 0 where none does") USUAL(0.0F, 3.0F);
+} material_spring;
+
+ROWS(material_spring);
+
+typedef struct SUBJECT(age) material_run {
+    float length PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance a run from the largest sources keeps its load over until it dries, on an upright face") USUAL(0.05F, 3.0F);
+    float width PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Half width of that run at its source, beyond the source itself") USUAL(0.001F, 0.01F);
+    float spreading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Half width a run gains down to its end over that distance, most of it near the end") USUAL(0.0F, 0.1F);
+    float fall PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction water runs in, 1.5708 down the picture");
+    float filling PARAMETER(parameter_unit_year, 0.001F, 500.0F, "Time in which a run builds up");
+    float drip PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the hard lines water gathers into within a run") USUAL(0.0005F, 0.005F);
+    float gathering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the load that goes into them, the rest an even film") USUAL(0.0F, 0.8F);
+    float tide PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Matter drying carried to its sides and its end, over that of a full run, as in a drip that dried on the way. 0 for a run that fades out")
+        USUAL(0.0F, 2.0F);
+    float rim PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of that edge") USUAL(0.0005F, 0.004F);
+#ifdef __METAL_VERSION__
+    enum { most_steps = 12 };
+
+    auto farthest() const -> float { return 1.5F * length; }
+
+    [[gnu::always_inline]] auto filled(const Dual<2> since) const -> Dual<2> { return filling > 0.0F ? saturating_growth(max(since, 0.0F), filling) / filling : shape_coverage(-since); }
+
+    auto on(const Surface_state held) const -> struct Run_course;
+    auto below(const Dual<2> down, const Dual<2> aside, const float scale = 1.0F, const float opening = 0.0F, const float stop = 0.0F) const -> Dual<2>;
+    auto operator()(const Front_ground ground, const Surface_state held, const Dual<2> years, const float retention = 0.0F) const -> Dual<2>;
+    auto operator()(const material_line_source line, const Surface_state held, const Dual<2> years) const -> Dual<2>;
+    auto operator()(const material_spring_rows springs, const material_fronts sites, const Surface_state held, const Dual<2> years) const -> Dual<2>;
+#endif
+} material_run;
+
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_leaks {
+    material_deposit matter MEANING("What the water carries and leaves behind");
+    material_fronts sources MEANING("Places it leaks from, the dose being years: drawn ones, and any line stated, as a crack, a joint or a stroke. Failing coats add theirs. Without any, all water of "
+                                    "the storm carries the matter");
+    float age PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time the sources have been open, 0 for none");
+    material_run run MEANING("Shape the water draws below each");
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness left at the source of a full run") USUAL(0.000001F, 0.0005F);
+    float retention PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius a source must reach before water carries its residue away, 0 for immediate drainage");
+    float film PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of water still running down the middle of a full run, which soaks the wall and feeds what grows there. 0 for a leak that dried")
+        USUAL(0.0F, 0.0005F);
+    float hanging PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the water that stays along an edge that looks down and leaves twice as much there, 0 for none") USUAL(0.0F, 0.006F);
+    float passing PARAMETER(
+        parameter_unit_meter, 0.0F, 10.0F, "Water the storm before it sends past a meter of width where it leaves most. Less leaves less and far more washes the wall clean. 0 without a storm")
+        USUAL(0.0F, 0.05F);
+    float slip PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the matter that a closed face as glaze lets go and an open joint holds") USUAL(0.0F, 0.9F);
+    packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction that is up, into the face for a soffit drawn flat, 0 for the way the surface stands");
+    uint32_t reserved;
+    material_spring_rows springs MEANING("Points and ledges it leaks from that somebody chose one by one, beside the drawn ones");
+    STAGE
+#ifdef __METAL_VERSION__
+    auto over(const Surface_state held, const Surface_state fed, const material_fronts opened, const Dual<2> years) const -> Surface_state;
+#endif
+} material_leaks;
+
+static_assert(sizeof(material_spring) == 32U && sizeof(material_run) == 36U && sizeof(material_leaks) == 520U && __builtin_offsetof(material_leaks, springs) == 504U);
+
 #ifdef __METAL_VERSION__
 
-#include "fronts.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/cellular.h"
@@ -112,13 +177,35 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_stain {
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Dried_edge {
+    Dual<2> reached MEANING("Share of the place the liquid came to");
+    Dual<2> line MEANING("Matter drying carried to the edge there, 1 at its crest where a pixel shows it");
+
+    static auto of(const Dual<2> inside, const float rim, const float pixel, const float inset = 0.0F) -> Dried_edge {
+        constexpr float sharpness = 0.15F;
+        const float breadth = metal::max3(rim, pixel, FLT_MIN);
+        const float edge = metal::max3(sharpness * rim, pixel, FLT_MIN);
+        const Dual<2> reached = smoothstep(0.0F, 2.0F * edge, inside);
+        const Dual<2> past = inside - edge - inset;
+        return {reached, reached * exp(max(past, past * (-1.0F / sharpness)) * (-1.0F / breadth)) * (rim / breadth)};
+    }
+};
+
+struct Run_course {
+    material_run run MEANING("The run as long as the slope of the face lets it be");
+    float2 way MEANING("Way down the face, along the right and the down of the raster");
+    float3 down MEANING("That way in the coordinates of the material");
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [STANDING]
 
 inline auto material_foam::operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state {
     const auto floating = [&] {
-        const Dual<2> dense = min(amount * uneven(wet.site, raft, parting, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), 1.0F);
+        const Dual<2> dense = min(amount * uneven(wet.site, patch, unevenness, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), 1.0F);
         const auto laced = [&]() -> Dual<2> {
             constexpr float closing = 0.05F;
             const Cells<Euclidean_norm, 1U> holes{{}, 1.0F, sizes};
@@ -176,8 +263,11 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
         const Dual<2> still = water.value > 0.0F ? max(held.coat, level) + water : Dual<2>(level);
         const Dual<2> top = max(still + meniscus + swell, held.coat + film);
         const float cover = metal::max(float(film > 0.0F), shape_coverage(-depth).value);
+        const material_constituent matter = body.solved();
+        const float3 own = matter.over(float3(0.0F), depth.value) * (1.0F - matter.transmitted(2.0F * depth.value).a);
+        const float met = 1.0F - metal::dot(safe_div(own, surface_color(liquid) * liquid.coat.rgb), float3(1.0F / 3.0F));
         const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat, &Surface_state::pores>(
-            phase_mixed(soaked.surface, liquid, cover), flooded ? uint(material_liquid_constituent_liquid) : held.constituent, top, soaked.pores * (1.0F - cover * body.solved().hiding(depth.value)));
+            phase_mixed(soaked.surface, liquid, cover), flooded ? uint(material_liquid_constituent_liquid) : held.constituent, top, soaked.pores * metal::mix(1.0F, met, cover));
         return foam(wet, standing);
     };
     return depth.value > 0.0F ? poured() : soaked;
@@ -209,11 +299,10 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
 
     constexpr float margin = 1.15F;
     constexpr float strewn = 0.75F;
-    constexpr float lime_pores = 0.5F;
     const Surface_location at = held.site;
     const float widest = 0.5F * largest;
+    const float pixel = at.footprint();
     const Cap_shape cap = Cap_shape::meeting(contact);
-    const float settled = safe_div(cap.slant, rim);
     const auto left = [&](const float base) { return metal::saturate(1.0F - dried * (widest / base) * (widest / base)); };
     const auto limed = [&](const float base) { return (1.0F - left(base)) * metal::min(base / widest, 1.0F); };
     const auto resting = [&](const Dual<2> square, const Dual<2> base) {
@@ -221,7 +310,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
         const Dual<2> full = cap(inside) * base;
         const Dual<2> area = shape_coverage(sqrt(square) - 1.0F);
         const float standing = left(base.value);
-        return Drops{.rise = full * standing, .water = area * float(standing > 0.0F), .ring = exp(full * -settled) * area * limed(base.value)};
+        return Drops{.rise = full * standing, .water = area * float(standing > 0.0F), .ring = Dried_edge::of((1.0F - sqrt(square)) * base, rim, pixel).line * limed(base.value)};
     };
     const float2 gravity = (surface_axes(at) * float3(held.surroundings.facing.xy, 0.0F)).xy;
     const float share = run_share * metal::length(gravity);
@@ -291,19 +380,14 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     });
 
     const Dual<2> water = min(wet.water, 1.0F);
-    const Dual<2> ring = min(wet.ring, 1.0F) * (1.0F - held.surroundings.bared(crust));
+    const Deposit ring = Deposit{min(wet.ring, 1.0F) * crust, 0.0F, {}, 0.0F}.worn(held.surroundings.worn);
     const Dual<2> beaded = at.hidden(wet.hidden);
     const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::moisture>(
-        phase_mixed(held.surface, overlaid(held.surface, float3(1.0F), ior, 0.0F, wet.rise.value), water.value),
+        water.value > 0.0F ? phase_mixed(held.surface, body.over(held.surface, wet.rise.value, 0.0F), water.value) : held.surface,
         held.height + beaded,
         held.coat + wet.rise + beaded,
         max(held.moisture.field(), water));
-    const auto spotted = [&] {
-        return damp.replaced(lime.grains(), ring, held.constituent, lime_pores)
-            .raised(ring * crust)
-            .with<&Surface_state::deposit>(metal::max(held.deposit, ring.value));
-    };
-    return ring.value > 0.0F ? spotted() : damp;
+    return ring.depth.value > 0.0F ? ring.laid(damp, matter, 1.0F, held.constituent) : damp;
 }
 
 // --- [SPILLS]
@@ -316,17 +400,13 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
     };
 
     constexpr float smallest = 0.3F;
-    constexpr float sharpness = 0.15F;
     const Surface_location at = held.stock;
     const float pixel = at.footprint();
-    const float breadth = metal::max(rim, pixel);
-    const float edge = metal::max(sharpness * rim, pixel);
     const auto dried = [&](const Dried_matter first, const float inside, const float radius) {
         return fold(Steps<8U>(1U + rewettings), first, [&](const uint index, const Dried_matter before) -> Dried_matter {
-            const float deep = inside + radius * (metal::powr(metal::max(shrinking, FLT_EPSILON), float(index)) - 1.0F);
-            const float reached = metal::smoothstep(0.0F, 2.0F * edge, deep);
-            const float past = deep - edge - inset;
-            const float line = reached * rim / breadth * metal::exp(-metal::max(past, -past / sharpness) / breadth);
+            const Dried_edge edge = Dried_edge::of(inside + radius * (metal::powr(metal::max(shrinking, FLT_EPSILON), float(index)) - 1.0F), rim, pixel, inset);
+            const float reached = edge.reached.value;
+            const float line = edge.line.value;
             const float undissolved = 1.0F - washing * reached;
             return {before.kept * undissolved + washing * radius / (2.0F * rim) * line, before.left * undissolved + strength * reached + tide * line, metal::max(before.reached, reached)};
         });
@@ -339,7 +419,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
         Dried_matter{},
         [&](const Dried_matter before, const Boolean_element<2> spill) { return dried(before, spill.radius * (1.0F + stray - metal::length(spill.local.value())), spill.radius); },
         [&](const Dried_matter before, const Dried_matter after, const Boolean_level level) -> Dried_matter {
-            const float share = -expm1(-level.share);
+            const float share = 1.0F - level.bare();
             return {
                 before.kept * metal::mix(1.0F, after.kept, level.seen),
                 before.left + metal::mix(share * strength, after.left, level.seen),
@@ -350,5 +430,179 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
     const auto stained = [&](const Band_spectrum own) { return own * found.kept + Pigment::from(float3(color)).absorption * found.left; };
     return found.reached > 0.0F ? redyed(held, stained).with<&Surface_state::moisture>(max(held.moisture.field(), Dual<2>(wet * found.reached))) : held;
 }
+
+// --- [RUNS]
+
+[[gnu::always_inline]] inline auto material_run::on(const Surface_state held) const -> Run_course {
+    const auto& around = held.surroundings;
+    const float2 pulled = around.along_gravity(bearing(fall));
+    const float steep = metal::length(pulled);
+    const float2 way = safe_div(pulled, float2(steep), float2(around.rightward, 1.0F) * bearing(fall));
+    return {with<&material_run::length>(*this, metal::max(length * steep, width)), way, surface_axes(held.site) * float3(way, 0.0F)};
+}
+
+[[gnu::always_inline]] inline auto material_run::below(const Dual<2> down, const Dual<2> aside, const float scale, const float opening, const float stop) const -> Dual<2> {
+    const float dry = length * scale;
+    const Dual<2> fallen = max(down, 0.0F);
+    const Dual<2> half_width = squared(fallen) * (spreading / (stop > 0.0F ? metal::min(stop, dry) : dry)) + metal::length(float2(width * scale, opening));
+    const Dual<2> seen = squared(half_width) + length_squared(gradient(aside.without_unresolved_variance())) * (1.0F / 6.0F);
+    const Dual<2> spent = (squared(aside) + squared(min(down, 0.0F))) / seen + squared(squared(fallen * (1.0F / dry)));
+    const Dual<2> load = exp(-spent) * half_width / sqrt(seen);
+    const auto dried = [&] {
+        const float pixel = metal::length(aside.slope);
+        const Dried_edge edge = Dried_edge::of((1.0F - spent) * safe_div(pixel, metal::length(spent.slope), 1.0F / FLT_EPSILON), rim, pixel);
+        return load * mix(Dual<2>(1.0F), edge.reached, metal::min(tide, 1.0F)) + edge.line * tide;
+    };
+    const Dual<2> left = tide > 0.0F ? dried() : load;
+    return stop > 0.0F ? left * shape_coverage(down - stop) : left;
+}
+
+[[gnu::always_inline]] inline auto material_run::operator()(const material_line_source line, const Surface_state held, const Dual<2> years) const -> Dual<2> {
+    struct Climb {
+        float up;
+        Dual<2> load;
+    };
+
+    const Run_course face = on(held);
+    const Dual<2> strength = filled(years - (line.arrival.stated() ? line.arrival(held.site) : Dual<2>()));
+    const auto climbed = [&](const uint, const Climb before) {
+        const Dual<2> beside = max(line.distance(held.site.shifted(face.down * -before.up)).without_unresolved_variance(), 0.0F);
+        return Climb{before.up + metal::max(beside.value, 0.5F * (width + spreading * before.up)), max(before.load, face.run.below(Dual<2>(before.up, held.site.differential(face.down)), beside))};
+    };
+    const auto traced = [&] { return fold(Steps<most_steps>(), Climb{}, climbed, [&](const Climb before) { return before.up < face.run.farthest(); }).load * strength; };
+    return strength.value > 0.0F ? traced() : Dual<2>();
+}
+
+[[gnu::always_inline]] inline auto material_run::operator()(const material_spring_rows springs, const material_fronts sites, const Surface_state held, const Dual<2> years) const -> Dual<2> {
+    constexpr float pooled = 1.5F;
+    const Run_course face = on(held);
+    const float2 down = face.down.xy;
+    const auto poured = [&](const uint index, const Dual<2> sum) {
+        const material_spring spring = springs.first[index];
+        const float pieces = spring.length > 0.0F ? metal::max(metal::rint(safe_div(spring.length, spring.piece)), 1.0F) : 0.0F;
+        const auto leaked = [&](const Dual_vector<2, 2> at, const Dual<2> before) {
+            const Dual<2> fallen = dot(at, down);
+            const Dual<2> along = dot(at, float2(down.y, -down.x));
+            const float joint = metal::clamp(metal::rint(safe_div(along.value * pieces, spring.length) + 0.5F * pieces), 0.0F, pieces);
+            const float open = pieces > 0.0F ? metal::exp2(sites.sites.speed_spread * (unit_draws(index, uint(joint), branch(sites.seed, 5U)).x - 0.5F)) : 1.0F;
+            const Dual<2> beside = along + (0.5F - safe_div(joint, pieces)) * spring.length;
+            const auto banded = [&] { return exp(-squared(fallen * (1.0F / spring.band))) * shape_coverage(abs(along) - 0.5F * spring.length) * shape_coverage(-fallen) * pooled; };
+            return before + face.run.below(fallen, beside, spring.size * open, 0.0F, spring.fall) + (spring.band > 0.0F ? banded() : Dual<2>());
+        };
+        return sum + over_copies(in_plane(held.site) - float2(spring.place), held.period.length, Dual<2>(), leaked) * spring.load;
+    };
+    return fold(Steps<field_rows_limit>(springs.count), Dual<2>(), poured) * filled(years);
+}
+
+[[gnu::always_inline]] inline auto material_run::operator()(const Front_ground ground, const Surface_state held, const Dual<2> years, const float retention) const -> Dual<2> {
+    constexpr float lasting = 0.9064F;
+    constexpr float widening = 0.3064F;
+    constexpr float outside = 0.1573F;
+    const Run_course face = on(held);
+    const material_run run = face.run;
+    const Dual<2> exposure = (years * ground.rate).without_unresolved_variance();
+    const auto course = Dual_vector<2, 2>::made([&](const int axis) { return held.surroundings.runoff[uint(axis)].field() + held.surroundings.water * face.way[axis]; });
+    const Dual<2> flow = ::length(course);
+    const auto& field = ground.field;
+    const metal::float3x3 raster = surface_axes(held.site);
+    const metal::float2x2 toward((raster[0] * field.axes).xy, (raster[1] * field.axes).xy);
+    const auto heading = toward * Dual_vector<2, 2>::made([&](const int axis) { return safe_div(course[axis], flow, face.way[axis]); });
+    const float3 forward = field.cells(field.axes[0]);
+    const float3 sideways = field.cells(field.axes[1]);
+    const float3 rate = forward * heading[0].value + sideways * heading[1].value;
+    const int lane = highest_lane(metal::abs(rate));
+    const int3 beside = lane == 0 ? int3(0, 1, 0) : int3(1, 0, 0);
+    const int3 behind = lane == 2 ? int3(0, 1, 0) : int3(0, 0, 1);
+    const Dual<2> row_pitch = 1.0F / abs(heading[0] * forward[lane] + heading[1] * sideways[lane]);
+    const float mean_speed = field.sites.speed * field.sites.speed_moment(1.0F);
+    const float started = ground.started();
+    const float longest = run.farthest() * metal::sqrt(safe_div(field.sites.speed * metal::exp2(field.sites.speed_spread), mean_speed, 1.0F));
+    const Steps<most_steps> rows(2.0F + metal::ceil(longest / row_pitch.value));
+    const Dual<2> pixel = field.footprint();
+    const auto drainage_age = [&](const float pace) { return exposure - safe_div(retention, pace); };
+    const auto average_load = [&](const float pace) {
+        const Dual<2> elapsed = max(drainage_age(pace), 0.0F);
+        const auto empty = [&](const float time) { return time > 0.0F ? exp(elapsed * (-1.0F / time)) : Dual<2>(); };
+        const Dual<2> waiting = empty(field.sites.delay);
+        const float settling = metal::abs(field.sites.delay - filling) > 0.01F * field.sites.delay ? filling : 1.02F * filling;
+        const Dual<2> delayed = (waiting - empty(settling)) * safe_div(settling, field.sites.delay - settling);
+        const Dual<2> opened = saturating_growth(elapsed * (0.5F * pace), row_pitch);
+        const Dual<2> breadth = (sqrt(squared(opened) + width * width) * lasting + widening * spreading * run.length) * (1.0F - outside * metal::min(tide, 1.0F)) + M_2_SQRTPI_F * tide * rim;
+        return elapsed.value > 0.0F ? saturate(1.0F - waiting - delayed) * breadth * (started * metal::sqrt(M_PI_F) * run.length / (field.cell.x * field.cell.y)) : Dual<2>();
+    };
+    const uint generations = retention == 0.0F || field.sites.speed > 0.0F ? metal::max(field.sites.generations, 1U) : 0U;
+    return fold(Steps<nucleation_generations>(generations), Dual<2>(), [&](const uint generation, const Dual<2> whole) {
+        const float size = metal::ldexp(1.0F, -int(generation));
+        const Dual<2> mean = average_load(size * mean_speed);
+        const Dual<2> visible = frequency_clamp(pixel / size);
+        const float3 place = field.place(int(generation));
+        const auto resolved = [&] {
+            const Dual<2> outline = ground.strayed(int(generation));
+            return fold(rows, mean * exp(-squared(squared(row_pitch * ((float(rows.count) - 2.0F) / run.length)))), [&](const uint row, const Dual<2> summed) {
+                const int3 center = field.corner(place - (float(row) - 1.0F) * row_pitch.value * rate);
+                const auto joined = [&](const uint column, const Dual<2> sum) -> Dual<2> {
+                    const Colony spring = ground.colony(int4(center + beside * (int(column % 3U) - 1) + (field.flat ? int3(0) : behind * (int(column / 3U) - 1)), int(generation)));
+                    const float scale = size * metal::sqrt(safe_div(spring.pace, size * mean_speed, 1.0F));
+                    const Dual<2> drain = spring.outlet + abs(heading[0]) * (float(heading[0].value > 0.0F) - spring.outlet);
+                    const Dual<2> along = field.along - spring.origin.x;
+                    const Dual<2> x = along + spring.cut.x - (spring.cut.x + spring.cut.y) * drain;
+                    const Dual<2> y = field.across - spring.origin.y;
+                    const Dual<2> grown = max(exposure - spring.wait, 0.0F) * (spring.pace * max(1.0F + heading[0] * field.carry, 0.0F));
+                    const Dual<2> radius = field.sites.raggedness > 0.0F && grown.value > 0.0F ? Front_outline(field.away(along, y, int(generation)), outline).radius(grown) : grown;
+                    const Dual<2> down = x * heading[0] + y * heading[1] - saturating_growth(radius, row_pitch * size);
+                    const Dual<2> aside = y * heading[0] - x * heading[1];
+                    return sum + filled(drainage_age(spring.pace) - spring.wait) * run.below(down, aside, scale, radius.value) * spring.near;
+                };
+                return fold(Steps<9U>(field.flat ? 3U : 9U), summed, joined);
+            });
+        };
+        return whole + (visible.value > 0.0F ? mix(mean, resolved(), visible) : mean);
+    });
+}
+
+// --- [RESIDUE]
+
+[[gnu::always_inline]] inline auto material_leaks::over(const Surface_state held, const Surface_state fed, const material_fronts opened, const Dual<2> years) const -> Surface_state {
+    constexpr float closed = 0.05F;
+    constexpr float parting = 1.2F;
+    const float exposure = metal::max(years.value, age);
+    const auto left = [&] {
+        const float3 facing = metal::any(float3(up) != 0.0F) ? safe_normalize(float3(up)) * float3(-1.0F, -1.0F, 1.0F) : fed.surroundings.facing;
+        const Surface_state source = fed.with<&Surface_state::surroundings>(with<&Surface_surroundings::facing>(fed.surroundings, facing));
+        const auto& around = source.surroundings;
+        const Run_course face = run.on(source);
+        const auto spilt = [&](const material_fronts from, const material_spring_rows chosen, const Dual<2> elapsed) {
+            const auto poured = [&] {
+                const Dual<2> scattered = from.sites.spacing > 0.0F ? run(from.drawn(source), source, elapsed, retention) : Dual<2>();
+                return run(chosen, from, source, elapsed) + scattered + (from.line.distance.stated() ? run(from.line, source, elapsed) : Dual<2>());
+            };
+            return metal::min3(run.length, run.width, elapsed.value) > 0.0F ? poured() : Dual<2>();
+        };
+        const float lower = metal::saturate(metal::dot(safe_normalize(metric_relief(held.site, held.edge).slope), face.way));
+        const Dual<2> hung = hanging > 0.0F && metal::isfinite(held.edge.value) ? exp(min(held.edge, 0.0F) * (1.0F / hanging)) * lower + 1.0F : Dual<2>(1.0F);
+        const auto lines = [&] {
+            const Dual<2> drawn = rough(source.site, metal::mix(float3(run.drip), float3(face.run.length), metal::abs(face.down)), brownian, branch(sources.seed, 3U)).without_unresolved_variance();
+            return 1.0F + (exp(drawn * parting - 0.5F * parting * parting) - 1.0F) * (run.gathering * frequency_clamp(source.site.footprint() / run.drip));
+        };
+        const float transported = metal::max(around.washed - source.deposit, 0.0F);
+        const Dual<2> stream = length(around.runoff[0].field(), around.runoff[1].field()) * safe_div(1.0F, passing);
+        const float heaped = 1.0F + metal::max(-facing.z, 0.0F) * (safe_div(run.length, face.run.length, 1.0F) - 1.0F);
+        const Dual<2> shaped = (run.gathering * run.drip > 0.0F ? lines() : Dual<2>(1.0F)) * (passing > 0.0F ? stream * exp(1.0F - stream) : Dual<2>(1.0F)) * hung * heaped;
+        const bool sourced = passing <= 0.0F || springs.count > 0U || sources.sites.spacing > 0.0F || sources.line.distance.stated();
+        const Dual<2> prior = (sourced ? spilt(sources, springs, age) : run.filled(age)) * shaped;
+        const Dual<2> fresh = spilt(opened, {}, years) * (1.0F - held.oxide) * shaped;
+        const Dual<2> load = prior + fresh + transported;
+        const float elapsed = safe_div(age * prior.value + years.value * fresh.value + exposure * transported, load.value);
+        const Dual<2> depth = max(load * (1.0F - exp(held.opened() * (-1.0F / closed)) * slip) * thickness - held.surroundings.worn, 0.0F);
+        const Surface_state dried = Deposit{depth, elapsed, {}, depth.value}.laid(held, matter, 1.0F, held.constituent);
+        const Dual<2> running = min((prior + fresh).without_unresolved_variance(), 1.0F);
+        const auto wetted = [&](const uint axis) -> Differential { return held.surroundings.runoff[axis].field() + running * (film * face.way[int(axis)]); };
+        const auto wet = [&] { return with<&Surface_surroundings::runoff>(held.surroundings, metal::array<Differential, 2>{{wetted(0U), wetted(1U)}}); };
+        return film > 0.0F ? dried.with<&Surface_state::surroundings, &Surface_state::moisture>(wet(), max(held.moisture.field(), running)) : dried;
+    };
+    return exposure > 0.0F && metal::max(thickness, film) > 0.0F ? left() : held;
+}
+
+[[gnu::always_inline]] inline auto material_leaks::operator()(const Surface_state held) const -> Surface_state { return over(held, held, {}, 0.0F); }
 
 #endif

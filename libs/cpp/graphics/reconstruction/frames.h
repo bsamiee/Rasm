@@ -3,8 +3,11 @@
 #include <stdint.h>
 
 #include "graphics/scheduling/queue.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "history.h"
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 #endif
@@ -24,13 +27,6 @@ typedef struct reconstruction_size {
     uint32_t height;
 } reconstruction_size;
 
-typedef struct reconstruction_region {
-    uint32_t x;
-    uint32_t y;
-    uint32_t width;
-    uint32_t height;
-} reconstruction_region;
-
 typedef enum __attribute__((enum_extensibility(closed))) reconstruction_color_mode : uint32_t {
     reconstruction_color_mode_perceptual,
     reconstruction_color_mode_linear,
@@ -44,7 +40,7 @@ typedef struct reconstruction_guides {
     METAL_OBJECT(MTLTexture) specular_albedo;
     METAL_OBJECT(MTLTexture) normal MEANING("Unit normal in world space");
     METAL_OBJECT(MTLTexture) roughness;
-    METAL_OBJECT(MTLTexture) _Nullable hit_distance MEANING("Meters from the surface to what its reflection shows");
+    METAL_OBJECT(MTLTexture) _Nullable reflections MEANING("Meters along the ray from the surface to the image mirrored there");
     METAL_OBJECT(MTLTexture) _Nullable strength MEANING("1 where the picture is to stay as it is");
     METAL_OBJECT(MTLTexture) _Nullable overlay MEANING("Transparent things over the scene, linear color with their coverage in alpha");
 } reconstruction_guides;
@@ -62,23 +58,22 @@ typedef struct reconstruction_frame {
     color MEANING("Picture to enlarge. For an interval it is the later of the two, at the size of the output. This and every texture below may have any storage and usage. Those MetalFX cannot use in "
                   "place are copied, which readable inputs and a private, writable output avoid");
     METAL_OBJECT(MTLTexture) output MEANING("Written whole. The texture of a layer needs framebufferOnly off");
-    METAL_OBJECT(MTLTexture) _Nullable motion MEANING("Each pixel's way to its place in the previous frame, as frame_motion writes it. Without it the picture is enlarged on its own");
-    METAL_OBJECT(MTLTexture) _Nullable depth MEANING("Depth as the projection below gives it, required with motion");
+    METAL_OBJECT(MTLTexture) _Nullable motion MEANING("Each pixel's way to its place in the previous frame. Without it the picture is enlarged on its own");
+    METAL_OBJECT(MTLTexture) _Nullable depth MEANING("Depth as the view stores it, required with motion");
     METAL_OBJECT(MTLTexture) _Nullable exposure MEANING("One R16Float texel that color is multiplied by, null to measure the exposure of each frame");
     METAL_OBJECT(MTLTexture) _Nullable reactive MEANING("Share of its history each pixel gives up, 1 where no vector follows what it shows");
     const reconstruction_guides* _Nullable guides MEANING("Removes noise while it enlarges");
     const reconstruction_interval* _Nullable interval
         MEANING("Makes the picture between this one and the previous in place of enlarging. It is encoded after the picture it leads to, and starts again where a picture passed without one");
     METAL_OBJECT(MTLFence) _Nullable fence MEANING("Waited for before the frame's textures are touched and updated after, for textures Metal does not track");
-    metal_packed_float4x4 world_to_view MEANING("Read with guides and with an interval");
-    metal_packed_float4x4 view_to_clip MEANING("Read with guides and with an interval, which takes the near and far distances and the field of view from it");
-    packed_float2 jitter MEANING("Color pixels the whole picture is moved right and down in this frame, as in shading_camera_view");
-    packed_float2 motion_scale MEANING("Color pixels, right and down, for a unit of motion, 0 for 1");
+    shading_camera_view view
+        MEANING("How depth is stored and how many pixels of color the picture is moved in this frame, both read with motion. Guides and an interval read the camera too, whose lens has to be one a "
+                "matrix states. shading_camera_view_of makes a view of two matrices");
+    motion_field vectors MEANING("How motion is stored, all 0 for what frame_motion writes. Vectors stand on this frame, lead to the previous one and run along the sides of the picture");
     reconstruction_region content
         MEANING("Pixels the renderer filled in color, depth, motion and the reactive share, all 0 for the whole. Without noise guides its size may change from frame to frame and the history stays");
     float pre_exposure MEANING("Factor color was already multiplied by, 0 for none");
     reconstruction_color_mode color_mode MEANING("How a picture without motion is encoded");
-    uint32_t depth_reversed MEANING("1 where depth falls with distance");
     uint32_t motion_jittered MEANING("1 where motion also holds the change of jitter");
     uint32_t reset MEANING("1 for a frame whose history shows something else, as after a cut or a frame that failed. A new size or format starts again by itself");
 } reconstruction_frame;
@@ -98,7 +93,7 @@ typedef struct reconstruction_support {
 } reconstruction_support;
 
 static_assert(sizeof(reconstruction_guides) == 56U && sizeof(reconstruction_interval) == 32U);
-static_assert(sizeof(reconstruction_frame) == 256U && alignof(reconstruction_frame) == 8U);
+static_assert(sizeof(reconstruction_frame) == 296U && alignof(reconstruction_frame) == 8U);
 
 // --- [STREAMS]
 
@@ -111,8 +106,9 @@ typedef struct reconstruction_scaler reconstruction_scaler;
 [[gnu::nothrow]] MEANING("Pixels to render for an output, rounded up so that no side is enlarged past what the device allows for a moving view, with noise guides or without") reconstruction_size
 reconstruction_render_size(METAL_OBJECT(MTLDevice) device, reconstruction_size output, float enlargement MEANING("Side of the output over that of the picture, 3 to render a third"));
 
-[[gnu::nothrow]] MEANING("Shift of the picture for one frame of a sequence, at most half a pixel either way. The more it enlarges, the longer the sequence runs before it repeats") packed_float2
-reconstruction_jitter(uint32_t frame, reconstruction_size color MEANING("Pixels the renderer fills"), reconstruction_size output MEANING("Pixels of the output"));
+[[gnu::nothrow]] MEANING("Pixels to move the picture right and down in one frame of a view, at most half of one either way. Frames in a row spread evenly over the pixel and none repeats another, so "
+                         "however much a view is enlarged, at rest it goes on filling its pixels") packed_float2
+reconstruction_jitter(uint32_t frame);
 
 // --- [SCALER]
 

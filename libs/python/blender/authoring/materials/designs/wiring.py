@@ -5,17 +5,17 @@ import dataclasses
 from functools import cached_property, partial
 from itertools import count
 from types import MappingProxyType
-from typing import Final, Self
+from typing import Final
 
 from expression.extra.result import catch
 import msgspec
 
-from rasm.materials.designs.controls import list_lengths, outline, plain, stated
+from rasm.materials.designs.controls import list_lengths, outline, plain
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.iterables import reachable
+from rasm.records.iterables import grouped, reachable
 from rasm.records.names import words
 from rasm.textures.materials.designs import Design, Step
-from rasm.textures.materials.listing import joined, Listing, Role, SlotKind, Value
+from rasm.textures.materials.listing import joined, Listing, Role, SlotKind, stated, Value
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -88,11 +88,8 @@ class Wiring[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=False, d
     @cached_property
     def readers(self) -> Mapping[K, tuple[tuple[K, str], ...]]:
         """What takes each step and field in, and the path it does so at."""
-        held = dict.fromkeys(self.roles, ())
-        for key in (*self.fields, *self.steps):
-            for path, source in self.sources[key].items():
-                held[source] = (*held[source], (key, path))
-        return held
+        held = grouped((source, (key, path)) for key in (*self.fields, *self.steps) for path, source in self.sources[key].items())
+        return {key: held.get(key, ()) for key in self.roles}
 
     def matched[H: Hashable](self, live: "Wiring[H]", alike: Callable[[K, H], bool], /) -> dict[K, H]:
         """Finds the live counterpart of each step and field: by name, then by what reads it, then the first free one that is alike."""
@@ -126,24 +123,22 @@ class Text(msgspec.Struct, frozen=True, eq=False):
         held, stage = self.holds[place], getattr(node, "stage", None)
         return stage == held.stage.name if isinstance(held, Step) else stage is None
 
-    @classmethod
-    def read(cls, design: Design, /) -> Outcome[Mapping[str, Self]]:
+    @staticmethod
+    def read(design: Design, /) -> Outcome[Mapping[str, "Text"]]:
         """Reads a design under a blank name after every chain it lays, or answers a fault naming the stage, field or chain that nothing defines."""
         listing, document = design.library.listing, design.document
 
-        def whole() -> Mapping[str, Self]:
-            chains = dict[str, Self]()
-            shared = _record(document.get("fields"))
-            reader = _Reader(listing, {**listing.chains, **_record(document.get("chains"))}, chains, shared, shared)
-            main = reader.read(cls, document.get("formed"), document.get("weathered"))
+        def whole() -> Mapping[str, Text]:
+            chains, shared = dict[str, Text](), _record(document.get("fields"))
+            main = _Reader(listing, {**listing.chains, **_record(document.get("chains"))}, chains, shared, shared).read(document.get("formed"), document.get("weathered"))
             return {**chains, "": main}
 
         return catch(whole, exception=LookupError)().map_error(partial(Fault.of, Reason.INVALID, "material design"))
 
-    @classmethod
-    def of_stage(cls, listing: Listing, document: Mapping[str, object], /) -> Self:
+    @staticmethod
+    def of_stage(listing: Listing, document: Mapping[str, object], /) -> "Text":
         """Reads one stage with the fields it states in line."""
-        return _Reader(listing, {}, {}, {}, {}).read(cls, [document], None)
+        return _Reader(listing, {}, {}, {}, {}).read([document], None)
 
 
 @dataclasses.dataclass(slots=True, eq=False)
@@ -162,7 +157,7 @@ class _Reader:
     sources: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
     paused: set[tuple[str, str]] = dataclasses.field(default_factory=set)
 
-    def read[T: Text](self, kind: type[T], first: object, second: object, /) -> T:
+    def read(self, first: object, second: object, /) -> Text:
         """Reads the stages before and after the wear, and the fields beside them."""
         start = f"{self.prefix}stages" if self.prefix else "formed"
         self.titled = {**_surfaces(first, start), **_surfaces(second, "weathered")}
@@ -172,14 +167,14 @@ class _Reader:
         surface = self.surface(second, "weathered", relief)
         borrowed = tuple(name for place, name in self.names.items() if self.prefix and name and place.startswith("fields."))
         roles = {place: held.stage.role if isinstance(held, Step) else held.role for place, held in self.holds.items()}
-        return kind(Wiring(roles=roles, names=self.names, sources=self.sources, paused=frozenset(self.paused), surface=surface, relief=None if self.prefix else relief), self.holds, borrowed)
+        return Text(Wiring(roles=roles, names=self.names, sources=self.sources, paused=frozenset(self.paused), surface=surface, relief=None if self.prefix else relief), self.holds, borrowed)
 
     def chain(self, name: str, /) -> Text:
         """Reads a chain once."""
         if name not in self.chains:
             definition = self.definitions[name]
             held = {"stages": definition} if isinstance(definition, list) else _record(definition)
-            self.chains[name] = _Reader(self.listing, self.definitions, self.chains, self.shared, _record(held.get("fields")), f"chains.{name}.").read(Text, held.get("stages"), None)
+            self.chains[name] = _Reader(self.listing, self.definitions, self.chains, self.shared, _record(held.get("fields")), f"chains.{name}.").read(held.get("stages"), None)
         return self.chains[name]
 
     def surface(self, held: object, place: str, before: str | None, /) -> str | None:
@@ -247,11 +242,10 @@ class _Reader:
 def followers(document: Mapping[str, object], path: str = "", /) -> Iterator[tuple[str, Mapping[str, object]]]:
     """Yields every control and guide of a record that follows a field, by its path with its answer."""
     for name, held in document.items():
-        at = joined(path, name)
-        for place, row in ((f"{at}[{index}]", row) for index, row in enumerate(held)) if isinstance(held, list) else ((at, held),):
-            if isinstance(row, Mapping) and "field" in row:
+        for place, row in _rows(held, joined(path, name)):
+            if "field" in row:
                 yield place, row
-            elif isinstance(row, Mapping) and "stage" not in row:
+            elif "stage" not in row:
                 yield from followers(row, place)
 
 
@@ -281,12 +275,12 @@ def _surfaces(held: object, place: str, /) -> dict[str, str]:
 
 
 def _rows(held: object, place: str, /) -> tuple[tuple[str, Mapping[str, object]], ...]:
-    """Stages of a list, or one alone, with their places."""
-    return tuple((f"{place}[{index}]", _record(row)) for index, row in enumerate(held)) if isinstance(held, list) else ((place, held),) if isinstance(held, Mapping) else ()
+    """Records of a list, or one alone, with their places."""
+    return tuple((f"{place}[{index}]", _record(row)) for index, row in enumerate(held)) if isinstance(held, list) else ((place, _record(held)),) if isinstance(held, Mapping) else ()
 
 
 def _record(held: object, /) -> Mapping[str, object]:
-    return held if isinstance(held, Mapping) else {}
+    return msgspec.convert(held, dict[str, object]) if isinstance(held, Mapping) else {}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

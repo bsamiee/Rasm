@@ -3,6 +3,7 @@
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/relighting.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "measurement.h"
@@ -97,21 +98,15 @@ static_assert(sizeof(imaging_light) == 148U && alignof(imaging_light) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline Relighting_lamp imaging_light_lamp(const imaging_light light, const shading_camera_pose camera, const float albedo) {
+static inline metal_light imaging_light_lamp(const imaging_light light, const shading_camera_pose camera, const float albedo) {
     const packed_float3 way = light.direction;
     const packed_float4 right = camera.view_to_world.rows[0];
     const packed_float4 above = camera.view_to_world.rows[1];
     const packed_float4 behind = camera.view_to_world.rows[2];
     const float returned = albedo / 3.14159265F;
-    const Relighting_lamp lamp = {
-        .place = {right.x * way.x + above.x * way.y + behind.x * way.z, right.y * way.x + above.y * way.y + behind.y * way.z, right.z * way.x + above.z * way.y + behind.z * way.z},
-        .range = 0.0F,
-        .radiance = {light.lamp.x / returned, light.lamp.y / returned, light.lamp.z / returned},
-        .angular_radius = light.angular_radius,
-        .shadow_distance = 0.0F,
-        .rim = 0.0F,
-    };
-    return lamp;
+    const packed_float3 toward = {right.x * way.x + above.x * way.y + behind.x * way.z, right.y * way.x + above.y * way.y + behind.y * way.z, right.z * way.x + above.z * way.y + behind.z * way.z};
+    const packed_float3 irradiance = {light.lamp.x / returned, light.lamp.y / returned, light.lamp.z / returned};
+    return imaging_irradiance_lamp(metal_light_shape_distant, toward, light.angular_radius, irradiance);
 }
 
 #ifdef __cplusplus

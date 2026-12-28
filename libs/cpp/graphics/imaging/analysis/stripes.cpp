@@ -21,15 +21,13 @@ using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto carried(const Stripes& rows, bool moves) -> std::expected<void, scheduling_refusal> {
-    return every(within("spacing", rows.spacing, least_normal, greatest_finite),
-        within("pitch", rows.pitch, least_normal, greatest_finite),
-        within("middle", rows.middle, least_normal, 1.0),
-        within("reach", rows.reach, 1.0, greatest_finite),
-        within("course.motion.span", moves ? std::abs(double{rows.course.motion.span}) : 1.0, least_normal, greatest_finite));
+    return every(
+        within_limits(rows, rows.spacing, rows.pitch, rows.middle, rows.reach), within("course.motion.span", moves ? std::abs(double{rows.course.motion.span}) : 1.0, least_normal, greatest_finite));
 }
 
 auto planned(const Stripes& rows, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

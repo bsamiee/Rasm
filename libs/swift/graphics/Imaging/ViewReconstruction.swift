@@ -48,6 +48,6 @@ extension Frame_history {
         var frame = self
         frame.accumulation.interval = seconds ?? accumulation.interval
         frame.view = Frame_motion(current: view.current, previous: view.previous, objects: UInt32(clamping: rows.count))
-        return Pass.Plan(reconstruction_history_plan, frame, reading: reading, writing: results.mapValues { texture in .texture(texture) }, making: made, stream: stream, library: .imaging)
+        return Pass.Plan(unsafe reconstruction_history_plan, frame, reading: reading, writing: results.mapValues { texture in .texture(texture) }, making: made, stream: stream, library: .imaging)
     }
 }

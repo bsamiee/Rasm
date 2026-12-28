@@ -111,7 +111,7 @@ typedef struct material_parameter {
 } material_parameter;
 
 typedef struct material_entry {
-    const char* place MEANING("Record inside the stage, as veins[0], empty for the stage itself");
+    const char* place MEANING("Record inside the stage, as veins[0], empty for the stage itself. In a preset of a part also a control that names an entry of a list around the part, as kind");
     const char* _Nullable name MEANING("What a design or preset calls it");
     const char* _Nullable base MEANING("Preset it stands on");
     const char* _Nullable source MEANING("Where its values come from");
@@ -193,7 +193,8 @@ typedef struct material_shaders {
         material_status, \
         (uint64_t interface_digest, \
             void* _Nullable queue MEANING("MTL4CommandQueue of the caller, whose order and share of the GPU every library on it keeps to. Null to read and edit designs without compiling them"), \
-            const material_shaders* _Nullable shaders MEANING("Shader libraries with their listings. A library that forms on the processor holds its own and takes more here"), \
+            const material_shaders* _Nullable shaders \
+            MEANING("Shader libraries with their listings. One that forms on the processor reads the listings alone, and refuses a stage it was built without where a design is compiled"), \
             size_t count, \
             const scheduling_opening* _Nullable opening MEANING("Null for no folder of pipelines and the memory the device recommends. It usually keeps nothing between calls"), \
             material_library* _Nullable* _Nonnull library, \

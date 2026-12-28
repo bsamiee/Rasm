@@ -202,6 +202,12 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
         """Calls reaching one of the given declarations, including calls through imported names."""
         return tuple((owner, call) for owner in dict.fromkeys(owners) for call in self._calls.get(owner, ()))
 
+    @cached_property
+    def raised(self) -> frozenset[Node]:
+        """Everything a `with pytest.raises(...)` block holds, which runs to raise."""
+        raising = frozenset(call for _, call in self.calls(("_pytest.raises.raises",)))
+        return frozenset(held for block in self.nodes(WithStmt) if not raising.isdisjoint(block.expr) for statement in block.body.body for held in walked(statement, Node))
+
     def matches(self, *forms: str) -> Iterator[tuple[Expression, Mapping[str, Expression]]]:
         """Expressions each form matches with their captures, read from the index of the form's root."""
 

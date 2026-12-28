@@ -7,6 +7,8 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/lobes.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,8 +27,7 @@ typedef struct SUBJECT(light) Sheet_light {
     auto highlight(float2 slope, float roughness, Mirror mirror, float3 view = float3(0.0F, 0.0F, 1.0F)) const -> float3;
     template <typename Rise>
     auto reaching(Rise rise, float highest, float pixel) const -> float;
-    auto operator()(float3 color, float2 slope, float roughness) const -> float3;
-    auto operator()(float3 color, float2 slope, float4 specular, float4 transmission, float lit = 1.0F, float open = 1.0F, float3 view = float3(0.0F, 0.0F, 1.0F)) const -> float3;
+    auto operator()(float3 color, float2 slope, float4 specular, float4 transmission = float4(0.0F), float lit = 1.0F, float open = 1.0F, float3 view = float3(0.0F, 0.0F, 1.0F)) const -> float3;
 #endif
 } Sheet_light;
 
@@ -35,6 +36,25 @@ static_assert(sizeof(Sheet_light) == 28U && alignof(Sheet_light) == 4U);
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SURFACE]
+
+MEANING("Thin sheet a renderer lights, from what the planes of a finished one hold at a place. The first holds the light of its inks too") [[gnu::always_inline]] static inline auto printed_surface(
+    const float3 color, const float4 specular, const float4 transmission, const float4 emission = float4(0.0F)) -> metal_surface_properties {
+    const metal_surface_properties bare = dielectric_surface();
+    const float plated = metal::saturate(transmission.a);
+    const float open = 1.0F - plated;
+    const float3 given = safe_div(emission.rgb, float3(open));
+    const float glow = metal::max3(given.x, given.y, given.z);
+    const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::conductor, &metal_surface_properties::fluorescence, &metal_surface_properties::fluorescence_band>(bare,
+        specular.a,
+        float4(safe_div(specular.rgb - open * surface_index_reflect(bare.ior), float3(plated), bare.conductor.rgb), plated),
+        float4(safe_div(given, float3(glow), bare.fluorescence.rgb), metal::min(glow, 1.0F)),
+        float2(emission.a > 0.0F ? emission.a : bare.fluorescence_band.x, bare.fluorescence_band.y));
+    return shading::lit_through(face, shading::Sheet{metal::saturate(safe_div(color, float3(open)) - given), metal::saturate(transmission.rgb)});
+}
+
+// --- [LAMP]
 
 inline auto Sheet_light::direction() const -> float3 {
     constexpr float lowest = 0.02F;
@@ -68,22 +88,17 @@ inline auto Sheet_light::reaching(const Rise rise, const float highest, const fl
     const float level = metal::length(lamp.xy);
     const auto shadowed = [&] {
         const float reach = highest * level / (lamp.z * pixel);
-        const float2 toward = lamp.xy / level;
+        const float2 ray = lamp.xy / level;
         const float steepest = fold(Steps<most>(metal::ceil(reach)), 0.0F, [&](const uint step, const float held) {
             const float share = (float(step) + 1.0F) / float(most);
             const float distance = metal::max(reach * share * share, float(step) + 1.0F);
-            return metal::max(held, rise(toward * distance) / (distance * pixel));
+            return metal::max(held, rise(ray * distance) / (distance * pixel));
         });
         const float elevation = metal::precise::atan2(lamp.z, level);
         const float width = metal::max(0.5F * spread, sharpest);
         return normal_survival((metal::atan(steepest) - elevation) / width) / normal_survival(-elevation / width);
     };
     return level > 0.0F && ambient < 1.0F && highest > 0.0F ? shadowed() : 1.0F;
-}
-
-inline auto Sheet_light::operator()(const float3 color, const float2 slope, const float roughness) const -> float3 {
-    constexpr float binder = 1.5F;
-    return color * shade(slope) + highlight(slope, roughness, [](const float cosine) { return float3(dielectric_fresnel(cosine, binder)); });
 }
 
 inline auto Sheet_light::operator()(const float3 color, const float2 slope, const float4 specular, const float4 transmission, const float lit, const float open, const float3 view) const -> float3 {

@@ -1,14 +1,16 @@
-"""View layers of a scene: which of them render, what they are named and for, and the color that marks each."""
+"""View layers of a scene: which of them render, what each collection does in them, what they are named and for, and the color that marks each."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import colorsys
 from contextlib import ExitStack
 from enum import auto, Enum
 from functools import partial
 from itertools import batched, count, cycle, islice
+from types import MappingProxyType
 from typing import Annotated, Final
 
 import bpy
+from expression import Ok
 from expression.extra.result import catch
 import mathutils
 import msgspec
@@ -18,11 +20,13 @@ from rasm.addons.layout.presets import PresetList
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.presets import Preset
+from rasm.datablocks.collections import layer_collections
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member, owning_id
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.transactions import commit
+from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
+from rasm.records.transactions import commit, remove_on_exit
 from rasm.render_jobs.outputs import Fields, NumberKey, OutputName, TextKey
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -47,6 +51,14 @@ class Palette(Enum):
 VALUE: Final = 0.36
 
 
+class Extent(Enum):
+    """Collections of a view layer a restriction reaches."""
+
+    ONE = auto()
+    CHILDREN = auto()
+    ISOLATE = auto()
+
+
 class LayerTag(bpy.types.PropertyGroup):
     """Purpose and tag of a view layer."""
 
@@ -62,6 +74,9 @@ class LayerTag(bpy.types.PropertyGroup):
 # --- [VALUES] ---------------------------------------------------------------------------
 
 SATURATION: Final = 0.7
+RESTRICTIONS: Final[Mapping[str, Descriptor[bpy.types.BoolProperty]]] = MappingProxyType({
+    prop.identifier: Descriptor(root=bpy.types.LayerCollection, prop=prop) for prop in bpy.types.LayerCollection.bl_rna.properties if isinstance(prop, bpy.types.BoolProperty) and not prop.is_readonly
+})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -109,6 +124,69 @@ def rename_layers(scene: bpy.types.Scene, template: str, /, *, scope: ExitStack 
             return commit(accumulated(write(layer, {"name": name}, scope=rollback) for layer, name in swapped).map(lambda _: len(changes)), rollback, scope)
 
     return OutputName.of(template).bind(composed).bind(renamed)
+
+
+# --- [COLLECTIONS]
+
+
+def restrict_collection(layer: bpy.types.ViewLayer, collection: bpy.types.LayerCollection, restriction: str, /, *, value: bool = True, extent: Extent = Extent.ONE) -> Outcome[int]:
+    """Sets what a collection does in a view layer.
+
+    `restriction` is a flag of `LayerCollection`, such as `exclude`, `holdout` or `indirect_only`. `Extent.CHILDREN` also sets the collections inside.
+    `Extent.ISOLATE` sets the branch the collection is in, and gives every other collection of the layer the opposite value.
+
+    Returns:
+        How many collections changed.
+    """
+    root = layer.layer_collection
+    writes: tuple[tuple[bpy.types.LayerCollection, bool], ...]
+    match extent:
+        case Extent.ONE:
+            writes = ((collection, value),)
+        case Extent.CHILDREN:
+            writes = tuple((node, value) for node, _ in layer_collections(collection))
+        case Extent.ISOLATE:
+            branches = tuple(layer_collections(root))
+            ancestors = next((ancestors for node, ancestors in branches if node == collection), ())
+            lineage = frozenset((*ancestors, collection))
+            writes = tuple((node, value == (node in lineage or collection in parents)) for node, parents in branches)
+    return (
+        present(bpy.types.LayerCollection, restriction, RESTRICTIONS.get(restriction))
+        .bind(lambda flag: accumulated(flag.write(node, state) for node, state in writes if node != root))
+        .map(lambda priors: sum(prior.is_some() for prior in priors))
+    )
+
+
+def split_layers(scene: bpy.types.Scene, others: str = "indirect_only", /, *, scope: ExitStack | None = None) -> Outcome[tuple[bpy.types.ViewLayer, ...]]:
+    """Adds a view layer for each top-level collection that no layer isolates yet.
+
+    In its own layer a collection renders alone, and `others` is the restriction the rest take there. A fault removes every added layer again, as does the scope when it closes.
+
+    Returns:
+        The added layers, none when each collection has a layer of its own.
+    """
+
+    def split(flag: Descriptor[bpy.types.BoolProperty]) -> Outcome[tuple[bpy.types.ViewLayer, ...]]:
+        shown = (tuple(child.collection for child in layer.layer_collection.children if flag.read(child) is False) for layer in scene.view_layers)
+        isolated = frozenset(held[0] for held in shown if len(held) == 1)
+        with ExitStack() as rollback:
+
+            def made(collection: bpy.types.Collection) -> Outcome[bpy.types.ViewLayer]:
+                def configured(layer: bpy.types.ViewLayer) -> Outcome[bpy.types.ViewLayer]:
+                    return (
+                        present(layer, collection.name, next((child for child in layer.layer_collection.children if child.collection == collection), None))
+                        .bind(lambda branch: restrict_collection(layer, branch, others, value=False, extent=Extent.ISOLATE))
+                        .map(lambda _: layer)
+                    )
+
+                return remove_on_exit(rollback, scene.view_layers.remove, Ok(scene.view_layers.new(collection.name))).bind(configured)
+
+            return commit(accumulated(made(collection) for collection in scene.collection.children if collection not in isolated), rollback, scope)
+
+    return present(bpy.types.LayerCollection, others, RESTRICTIONS.get(others)).bind(split)
+
+
+# --- [SETTINGS]
 
 
 def spread[T](
@@ -163,4 +241,4 @@ LAYER_TAG: Final = Attachment(key="layer", form=LayerTag, owner=bpy.types.ViewLa
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["rename_layers", "render_alone", "rendered_layers"]
+__all__ = ["Extent", "rename_layers", "render_alone", "rendered_layers", "restrict_collection", "split_layers"]

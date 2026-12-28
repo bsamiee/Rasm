@@ -24,11 +24,11 @@
 #include "data/outcomes/borrowed.hpp"
 #include "display_lists.h"
 #include "evaluations.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/registrations.hpp"
+#include "rhino/threads.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/text/labels.hpp"
 #include "rhino/widgets/text/lettering.hpp"
@@ -137,7 +137,7 @@ struct Departure {
     std::vector<std::uint32_t> parts;
     Clock::time_point until;
 
-    auto shown_in(const View& view) -> std::optional<Evaluation&>;
+    auto shown_in(const View& view) [[clang::lifetimebound]] -> std::optional<Evaluation&>;
 };
 
 struct Drag_base {
@@ -206,11 +206,13 @@ private:
 
 class Reader {
 public:
-    Reader(const List_snapshot& list [[clang::lifetimebound]], Evaluation& evaluation [[clang::lifetimebound]], std::uint32_t part, Source source = Source::current) noexcept;
+    Reader(const List_snapshot& list [[clang::lifetimebound]], Evaluation& evaluation [[clang::lifetimebound]], std::uint32_t part, Source source = Source::current, bool in_world = false) noexcept;
 
-    auto at(Source source) const noexcept -> Reader { return {list_, evaluation_, part_, source}; }
+    auto at(Source source) const noexcept -> Reader { return {list_, evaluation_, part_, source, in_world_}; }
 
-    auto at(std::uint32_t part) const noexcept -> Reader { return {list_, evaluation_, part, source_}; }
+    auto at(std::uint32_t part) const noexcept -> Reader { return {list_, evaluation_, part, source_, in_world_}; }
+
+    auto in_world() const noexcept -> Reader { return {list_, evaluation_, part_, source_, true}; }
 
     auto list() const noexcept -> const List_snapshot& { return list_; }
 
@@ -223,6 +225,8 @@ public:
     auto evaluation() const noexcept -> Evaluation& { return evaluation_; }
 
     auto placement() const noexcept -> const Placement& { return evaluation().placements[part_]; }
+
+    auto inverse() const noexcept -> const ON_Xform& { return in_world_ ? ON_Xform::IdentityTransformation : placement().frame.inverse; }
 
     auto cache(std::uint32_t primitive) const noexcept -> Primitive_cache&;
 
@@ -245,6 +249,7 @@ private:
     std::reference_wrapper<Evaluation> evaluation_;
     std::uint32_t part_;
     Source source_;
+    bool in_world_;
 };
 
 enum class Depth : std::uint8_t { every, tested, front };
@@ -312,8 +317,8 @@ auto notify_redefinition(List& list, Clock::time_point now) -> void;
 
 // --- [READERS]
 
-inline Reader::Reader(const List_snapshot& list, Evaluation& evaluation, std::uint32_t part, Source source) noexcept
-    : list_{evaluation.prepared && !list.left && evaluation.prepared->rows == list.rows ? *evaluation.prepared : list}, evaluation_{evaluation}, part_{part}, source_{source} {}
+inline Reader::Reader(const List_snapshot& list, Evaluation& evaluation, std::uint32_t part, Source source, bool in_world) noexcept
+    : list_{evaluation.prepared && !list.left && evaluation.prepared->rows == list.rows ? *evaluation.prepared : list}, evaluation_{evaluation}, part_{part}, source_{source}, in_world_{in_world} {}
 
 inline auto Reader::rows() const noexcept -> const Rows& { return *list().rows; }
 

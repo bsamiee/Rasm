@@ -14,7 +14,7 @@
 
 typedef struct simulation_potential_problem {
     packed_float4 load PARAMETER(parameter_unit_per_square_meter, -__FLT_MAX__, __FLT_MAX__, "Curvature asked of each channel everywhere. A negative one raises a dome");
-    float pitch PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a pixel. 1 states every length in pixels");
+    float pitch PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Side of a pixel. 1 states every length in pixels");
     float screening PARAMETER(parameter_unit_per_square_meter, 0.0F, __FLT_MAX__, "Pull toward the held picture inside the mask, one over the square of the distance over which a change fades");
     simulation_side edge MEANING("Closed lets nothing cross the border, open holds it at the held picture, periodic repeats");
     uint32_t channels PARAMETER(parameter_unit_one, 1, 4, "Channels solved, each by itself");

@@ -25,7 +25,7 @@ from rasm.compositing.effects.catalog import EffectCatalog, EffectSequence, Offe
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.entries import place_group, PlacedEffect
 from rasm.compositing.effects.graphs import effect_group, GroupContext
-from rasm.datablocks.animation.curves import clear_animation, copy_animation
+from rasm.datablocks.animation import clear_animation, copy_animation
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.operators import call_operator, OperatorFunction
@@ -38,7 +38,7 @@ from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.keys import GroupUser
-from rasm.records.faults import combined, Fault, Outcome, Reason, typed
+from rasm.records.faults import combined, Fault, Outcome, present, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
 
@@ -79,7 +79,7 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
         return self.holder.modifiers
 
     @override
-    def _held[R: CompositorRecord](self, effect: CompositorEffect[R], owner: GroupUser, /) -> PlacedEffect[R]:
+    def _held[R: CompositorRecord](self, effect: CompositorEffect[R], owner: GroupUser | bpy.types.CompositorNodeGroup, /) -> PlacedEffect[R]:
         return StripEffect(effect=effect, scene=self.scene, owner=owner, namespace=self.namespace)
 
     @override
@@ -107,7 +107,9 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
     @override
     def _removed(self, held: PlacedEffect, /) -> Outcome[None]:
         modifiers = self.holder.modifiers
-        return clear_animation(held.owner, shared=False).bind(lambda _: catch(modifiers.remove, exception=RuntimeError)(modifiers[held.owner.name]).map_error(partial(Fault.of, BlenderReason.REFUSED, self.holder)))
+        return clear_animation(held.owner, shared=False).bind(
+            lambda _: catch(modifiers.remove, exception=RuntimeError)(modifiers[held.owner.name]).map_error(partial(Fault.of, BlenderReason.REFUSED, self.holder))
+        )
 
     @override
     def settle(self, *, scope: ExitStack | None = None) -> Outcome[bool]:
@@ -115,7 +117,7 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
 
     def _operated(self, operator: OperatorFunction, name: str, /, *, index: int | None = None) -> Outcome[object]:
         """Runs an operator on a modifier, which Blender looks for on the active strip of the sequencer's scene."""
-        editor = option.of_optional(self.scene.sequence_editor).to_result_with(partial(Fault.of, Reason.ABSENT, self.scene, member="sequence_editor"))
+        editor = present(self.scene, "sequence_editor", self.scene.sequence_editor)
         with ExitStack() as scope, bpy.context.temp_override(scene=self.scene, sequencer_scene=self.scene):
             return editor.bind(lambda held: write(held, {"active_strip": self.holder}, scope=scope)).bind(lambda _: call_operator(operator, {"modifier": name, "index": index}))
 
@@ -162,12 +164,9 @@ class StripCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Button(OperatorCall(self.adding, {"kind": row.key}), text=row.title).draw(layout, context, addon)
 
     def _offered(self, context: bpy.types.Context, /) -> Outcome[tuple[Offer, ...]]:
-        return (
-            struct_at(context, self.active.owner, bpy.types.SequenceEditor)
-            .bind(lambda struct: owning_id(struct, bpy.types.Scene))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, context.workspace, member=ACTIVE_STRIP_PATH.partition(".")[2]))
-            .bind(self.catalog.standalone)
-        )
+        return present(
+            context.workspace, ACTIVE_STRIP_PATH.partition(".")[2], struct_at(context, self.active.owner, bpy.types.SequenceEditor).bind(lambda struct: owning_id(struct, bpy.types.Scene))
+        ).bind(self.catalog.standalone)
 
     def add_strip_effect(self, call: Call[StripChoice]) -> Outcome[OperatorResult]:
         """Run the chosen effect on the active strip, as a modifier or as a strip over it."""
@@ -210,7 +209,7 @@ def add_effect_strip[R: CompositorRecord](
     length: int | None = None,
     name: str | None = None,
     scope: ExitStack | None = None,
-) -> Outcome[StripEffect[R]]:
+) -> Outcome[PlacedEffect[R]]:
     """Adds a compositor strip that is an effect: over a strip, between two, or a picture of its own.
 
     Args:
@@ -228,9 +227,9 @@ def add_effect_strip[R: CompositorRecord](
     Returns:
         The effect in place, or a fault that leaves the sequencer as it was, as for inputs that share no frame or an effect that reads render passes.
     """
-    scene = owning_id(editor, bpy.types.Scene).to_result_with(partial(Fault.of, Reason.ABSENT, editor, member="scene"))
+    scene = present(editor, "scene", owning_id(editor, bpy.types.Scene))
 
-    def added(owner: bpy.types.Scene, effect: CompositorEffect[R]) -> Outcome[StripEffect[R]]:
+    def added(owner: bpy.types.Scene, effect: CompositorEffect[R]) -> Outcome[PlacedEffect[R]]:
         parent = inputs[0].parent_meta() if inputs else None
         strips = parent.strips if isinstance(parent, bpy.types.MetaStrip) else editor.strips
         spans = tuple((strip.left_handle, strip.right_handle) for strip in inputs) or ((owner.frame_start, owner.frame_end + 1),)
@@ -243,7 +242,7 @@ def add_effect_strip[R: CompositorRecord](
         if first >= end:
             return Error(Fault.of(Reason.OUTSIDE, effect.title, (first, end), member="strips that share a frame"))
 
-        def made(index: int, group: bpy.types.NodeTree, rollback: ExitStack) -> Outcome[StripEffect[R]]:
+        def made(index: int, group: bpy.types.NodeTree, rollback: ExitStack) -> Outcome[PlacedEffect[R]]:
             one, two = (*inputs, None, None)[:2]
             strip = catch(strips.new_effect, exception=RuntimeError)(name or effect.title, "COMPOSITOR", index, first, length=end - first, input1=one, input2=two)
             return (
@@ -252,7 +251,7 @@ def add_effect_strip[R: CompositorRecord](
                 .bind(lambda held: write(held, {"node_group": group}).map(lambda _: StripEffect(effect=effect, scene=owner, owner=held, namespace=namespace)))
             )
 
-        chosen = option.of_optional(free).to_result_with(partial(Fault.of, Reason.ABSENT, strips, member=limits.identifier))
+        chosen = present(strips, limits.identifier, free)
         return combined(chosen, _picture_alone(effect, entry, owner)).bind(
             lambda index, _: place_group(effect, entry, owner, namespace, partial(made, index), shape=partial(_strip_group, whole=True), scope=scope)
         )
@@ -276,4 +275,4 @@ def _strip_group(group: NodeGroup, /, *, whole: bool) -> NodeGroup:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["StripCommands", "StripEffect", "StripEffects", "add_effect_strip"]
+__all__ = ["StripCommands", "StripEffects", "add_effect_strip"]

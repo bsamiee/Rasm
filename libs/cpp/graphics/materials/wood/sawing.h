@@ -20,6 +20,9 @@
 typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
     simd_float2 leaf PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and width of a leaf of veneer, 0 for a face in one piece") USUAL(0.0F, 3.0F);
     float distance PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Distance from the pith to the middle of the face, the first of a matched row") USUAL(0.02F, 0.3F);
+    float height PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Place up the stem of the middle of the piece, before its scatter") USUAL(0.0F, 6.0F);
+    float across PARAMETER(parameter_unit_meter, -2.0F, 2.0F, "Place of the middle of the piece across that face, before its scatter") USUAL(-0.3F, 0.3F);
+    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Side of the pith the piece comes from, before its scatter, counted as the sides limbs leave on");
     float angle PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Turn of the face away from the rings, 0 flat, 0.79 rift, 1.57 quarter");
     float angle_scatter PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Range of that turn between logs, as a sawyer keeps boards near the quarter") USUAL(0.0F, 0.5F);
     float direction PARAMETER(parameter_unit_radian, -1.5708F, 1.5708F, "Direction the grain runs in from the length of the board");
@@ -43,6 +46,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
     float pith_scatter PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Range of their distances from the pith") USUAL(0.0F, 0.3F);
     float turn_scatter PARAMETER(parameter_unit_radian, 0.0F, 6.2832F, "Range of their directions about the pith");
     material_match match;
+    uint32_t shared PARAMETER(parameter_unit_one, 0U, 1U, "1 where every piece of every object comes from one log, as the parts of a chair do, 0 where each object has logs of its own");
     uint32_t seed SEED("Draw of the boards");
 #ifdef __METAL_VERSION__
     auto row() const -> float2 { return float2(match == material_match_box ? 2.0F : 1.0F, match == material_match_box || match == material_match_book ? 2.0F : 1.0F); }
@@ -65,6 +69,11 @@ struct Wood_cut {
     Dual<2> beyond MEANING("Meters past the side of such a stem") = -INFINITY;
 
     auto location() const -> Surface_location { return Surface_location::of({{{point[0], point[1], point[2] + pith}}}, outward); }
+
+    [[gnu::always_inline]] auto raised(const Dual<2> height) const -> Wood_cut {
+        const float3 out = location().normal();
+        return with<&Wood_cut::point>(*this, Dual_vector<3, 2>::made([&](const int axis) { return point[axis] + height * out[axis]; }));
+    }
 
     auto normal() const -> Dual_vector<3, 2> {
         const auto step = [&](const int side) { return Dual_vector<3, 2>::made([&](const int axis) { return Dual<2>(point[axis].slope[side], point[axis].curvature[side]); }); };
@@ -125,8 +134,10 @@ struct Wood_cut {
 
     const int panel = as_type<int>(held.element);
     const uint yard = branch(seed, held.object.object ^ mixed_word(held.object.instance));
-    const uint log = scattered && !leafed ? held.element : hashed(int4(int2(piece.block), leafed ? panel : 0, int(!scattered)), yard).x;
-    const float4 place = float4(stem_scatter, face_scatter, pith_scatter, turn_scatter) * (unit_draws(int4(as_type<int>(log), 0, 0, 0), seed) - float4(0.0F, 0.5F, 0.5F, 0.5F));
+    const uint lot = scattered && !leafed ? held.element : hashed(int4(int2(piece.block), leafed ? panel : 0, int(!scattered)), yard).x;
+    const uint log = shared != 0U ? branch(seed, 0U) : lot;
+    const float4 place =
+        float4(height, across, distance, turn) + float4(stem_scatter, face_scatter, pith_scatter, turn_scatter) * (unit_draws(int4(as_type<int>(lot), 0, 0, 0), seed) - float4(0.0F, 0.5F, 0.5F, 0.5F));
     const float4 draw = unit_draws(int4(int2(cell), panel, 2), seed);
     const float lying = draw.y < flipped ? -1.0F : 1.0F;
     const float tip = draw.z < reversed ? -1.0F : 1.0F;
@@ -141,20 +152,20 @@ struct Wood_cut {
     const Dual<2> front = round ? arched() : Dual<2>();
 
     const Dual<2> along = local[1] + place.y;
-    const Dual<2> height = (own[2] + front + level.without_unresolved_variance()) * side - piece.depth(feed, kerf, side) - along * (feed * arc / math_tau);
+    const Dual<2> depth = (own[2] + front + level.without_unresolved_variance()) * side - piece.depth(feed, kerf, side) - along * (feed * arc / math_tau);
     const float turned = along.value * arc;
     const float2 onward = bearing(-turned);
     const float2 outward(-onward.y, onward.x);
     const float2 track = along.value * safe_div(metal::sin(0.5F * turned), 0.5F * turned, 1.0F) * bearing(-0.5F * turned);
     const auto path = Dual_vector<2, 2>::made([&](const int axis) {
         const Dual<2> travel = along.mapped(track[axis], onward[axis], -arc * outward[axis]);
-        return travel + height * along.mapped(outward[axis], arc * onward[axis], -arc * arc * outward[axis]);
+        return travel + depth * along.mapped(outward[axis], arc * onward[axis], -arc * arc * outward[axis]);
     });
 
     const float2 lean = bearing(dip + M_PI_2_F * float(draw.x < crossing));
-    const float opened = angle + angle_scatter * (unit_draws(int4(as_type<int>(log), 1, 0, 0), seed).x - 0.5F);
+    const float opened = angle + angle_scatter * (unit_draws(int4(as_type<int>(lot), 1, 0, 0), seed).x - 0.5F);
     const Dual_vector<2, 2> section{{{path[0], local[0] * lean.y + path[1] * lean.x}}};
-    const auto seated = rotation(place.w) * (rotation(opened) * section + float2(0.0F, distance + place.z));
+    const auto seated = rotation(place.w) * (rotation(opened) * section + float2(0.0F, place.z));
     const Wood_cut flat{{{{local[0] * lean.x - path[1] * lean.y + place.x, seated[0], seated[1]}}}, log, within.outward};
     const auto rounded = [&]() -> Wood_cut {
         const float seen = frequency_clamp(held.site.footprint() * growth / (2.0F * radius));

@@ -45,12 +45,18 @@ internal static class Atmospheres {
 
     internal static Work Encode(ProceduralField.SkyView sky, PixelExtent extent)
         => Work.Draw(sky, extent, static (scope, held, destination) =>
-            scope.Record(nameof(NativeMethods.effect_sky_plan), pins => Scene(held, pins, destination), (effect_sky_role.picture, destination), [
+            from size in IO.lift(destination.Dimensions)
+            from curtains in held.Settings.Aurora.Traverse(aurora => scope.Record(nameof(Planners.effect_aurora_plan), pins => Curtained(aurora, held, pins), size,
+                [(effect_aurora_role.light, new PlannedSource(Option<IMTLTexture>.None))], [(effect_aurora_role.current, held.Electrons), (effect_aurora_role.energy, held.Energy)])).As()
+            from interval in held.Drawing.HalfLife > NodaTime.Duration.Zero ? scope.Elapsed(nameof(effect_cloud_drawing), held.Time) : IO.pure(0d)
+            from drawn in scope.Record(nameof(NativeMethods.effect_sky_plan), pins => Scene(held, interval, pins, destination), (effect_sky_role.picture, destination), [
                 (effect_sky_role.scene, held.Scene), (effect_sky_role.depth, held.Depth), (effect_sky_role.galaxy, held.Galaxy),
+                .. curtains.Bind(static made => made.Find(effect_aurora_role.light)).Map(static light => (effect_sky_role.aurora, new PlannedSource(light))).ToSeq(),
                 .. held.Faces.Map(static (face, body) => (effect_sky_role.faces + (uint)body, new PlannedSource(face))),
                 .. held.Volumes.Map(static (volume, number) => (effect_sky_role.cloud_textures + (uint)number, new PlannedSource(volume))),
                 .. held.Settings.Night.Map(static night => night.Catalog).Filter(static catalog => !catalog.IsEmpty).Map(static catalog => (effect_sky_role.stars, new PlannedSource(Cataloged(catalog)))).ToSeq(),
-            ], keeps: held.Drawing.HalfLife > NodaTime.Duration.Zero), stable: sky.Drawing.HalfLife == NodaTime.Duration.Zero);
+            ], keeps: held.Drawing.HalfLife > NodaTime.Duration.Zero)
+            select drawn, stable: sky.Drawing.HalfLife == NodaTime.Duration.Zero);
 
     internal static Fin<Work> Encode(ProceduralField.Fog fog, PixelExtent extent)
         => Painted(fog).Map(chain => Work.Draw((fog, chain, Colors: ColorKernels.Table(fog.Colors.Samples.AsSpan(), fog.Encoding.Transfer)), extent, static (scope, held, destination) =>
@@ -65,12 +71,14 @@ internal static class Atmospheres {
 
     // --- [SKY]
 
-    private static unsafe effect_sky_scene Scene(ProceduralField.SkyView sky, PinnedMemory pins, MPSImage destination)
+    private static unsafe effect_sky_scene Scene(ProceduralField.SkyView sky, double interval, PinnedMemory pins, MPSImage destination)
         => Lit(sky.Settings, sky.Camera) with {
             most = Most(destination),
             time = (float)sky.Time,
             clouds = (effect_cloud_drawing*)Some(sky.Settings.Clouds).Filter(static decks => !decks.IsEmpty).Map(decks => (nint)pins.Of<effect_cloud_drawing>(new[] {
-                sky.Drawing.Parameters(count: (uint)decks.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time)))) with {
+                sky.Drawing.Parameters(
+                    count: (uint)decks.Count, lamp_count: (uint)sky.Settings.Lamps.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time))), interval: (float)interval) with {
+                    lamps = pins.Of<metal_light>(sky.Settings.Lamps.Map(LampRecords.Parameters).ToArray()),
                     decks = pins.Of<effect_cloud_deck>(decks.Map(deck => deck.Parameters(working: Gamut.StandardRgb, pins: pins, paint_look_colors: default, paint_look_glow: default)).ToArray()),
                 },
             })).IfNone(0),
@@ -78,6 +86,17 @@ internal static class Atmospheres {
                 night.Parameters(turn: (Matrix4x4.CreateFromQuaternion(night.Turn) * s_upright).Packed(), count: (uint)night.Catalog.Count, time: (float)sky.Time, seed: Seeded(sky, night.Seed)),
             })).IfNone(0),
         };
+
+    private static unsafe effect_aurora Curtained(Aurora aurora, ProceduralField.SkyView sky, PinnedMemory pins) {
+        field_waypoint[] way = aurora.Ways.Fold(Seq<field_waypoint>(), static (held, places) => held + places.Map((place, index) => new field_waypoint {
+            position = new Vector3(place.X, 0f, place.Y), facing = Vector3.UnitY, pressure = 1f, from = index is 0 ? ShadingTypes.field_none : (uint)(held.Count + index - 1), smoothness = 1f,
+        }).Strict()).ToArray();
+        return new() {
+            way = pins.Of<field_waypoint>(way), way_count = (uint)way.Length, curtains = aurora.Curtains.Parameters(), green = aurora.Green, red = aurora.Red, nitrogen = aurora.Nitrogen,
+            seconds = sky.Time, seed = Seeded(sky, aurora.Seed), axis = Upright(aurora.Axis), area = aurora.Current.Map(static current => new Vector4(current.Middle, current.Half.X, current.Half.Y)).IfNone(Vector4.Zero),
+            radius = (float)sky.Settings.Air.Radius.Meters, exposure = (float)(1d / sky.Settings.White.CandelasPerSquareMeter), samples = (uint)aurora.Samples, resolution = (uint)aurora.Resolution, view = Upright(sky.Camera),
+        };
+    }
 
     [Description("What a sky states of its air and lights, seen from a camera in the world")]
     internal static effect_sky_scene Lit(Sky sky, Camera camera)
@@ -158,13 +177,13 @@ internal static class Starfields {
     private static readonly Vector2 s_down = new(1f, -1f);
 
     internal static Fin<Work> Encode(ProceduralField.Starfield field, PixelExtent extent)
-        => from visits in Populations.Visits(field, extent)
+        => from fits in DrawnEffect.Fits(nameof(Planners.effect_star_field_fits), bind => Record(field, extent, bind) with { crowding = Populations.Crowded(field.Stars, field.Settings.Crowding) }, extent)
            from drawn in DrawnEffect.Of(ShaderFunction.EffectStarField, ShaderFunction.EffectStarFieldVaried, bind => Record(field, extent, plane => bind(plane)), Followed(field, extent),
                DrawnEffect.Inks([.. field.StarColors.Samples, .. field.NebulaColors.Samples]))
            select (Work)new Work.Kernel(drawn, []);
 
     [Description("Way from the middle of the picture to that of the field, in short sides and down")]
-    internal static Vector2 Center(Starfield sky, PixelExtent extent) => DistanceField.Point(extent, sky.Placement.Center) * s_down;
+    private static Vector2 Center(Starfield sky, PixelExtent extent) => DistanceField.Point(extent, sky.Placement.Center) * s_down;
 
     // --- [RECORD]
 

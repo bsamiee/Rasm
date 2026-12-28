@@ -30,11 +30,6 @@ public sealed partial record Iris {
     public float Circumradius => CameraTypes.imaging_iris_circumradius(Blades, Roundness);
 
     public double Reach => Circumradius / double.Min(Squeeze, 1d);
-
-    internal (double Across, double Down) Footprint(double radius, double transition) {
-        double reach = radius * Circumradius + transition / 2d;
-        return (reach / Squeeze, reach);
-    }
 }
 
 [ComplexValueObject(SkipFactoryMethods = true)]

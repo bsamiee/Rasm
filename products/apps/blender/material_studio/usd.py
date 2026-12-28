@@ -48,7 +48,7 @@ class StageExport(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@Operator.of(invoke=OpenFiles(extensions=lambda _: _USD), icon="IMPORT", label="Import USD")
+@Operator.of(invoke=OpenFiles(extensions=_USD), icon="IMPORT", label="Import USD")
 def import_usd(call: Call) -> Outcome[OperatorResult]:
     """Imports USD geometry and turns supported MaterialX shading into editable Blender nodes."""
     layer = call.context.view_layer

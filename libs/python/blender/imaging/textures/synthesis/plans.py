@@ -24,8 +24,6 @@ from rasm.textures.synthesis.exemplars import Exemplar, Patchwork, Placement, Sc
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_DARKEST: Final = 1e-3
-_FORMED: Final = 2**21
 _RELIEF: Final[Mapping[str, str]] = MappingProxyType({"slope": "height", "geometry_normal": "height", "coat_slope": "coat_height", "geometry_coat_normal": "coat_height"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -41,13 +39,13 @@ class _Cells(msgspec.Struct, frozen=True, eq=False):
     extent: tuple[int, int]
     grid: tuple[int, int]
     keys: NDArray[numpy.int64]
-    area: NDArray[numpy.int64]
+    area: NDArray[numpy.float64]
     row: NDArray[numpy.intp]
     column: NDArray[numpy.intp]
 
     @classmethod
     def of(cls, owners: NDArray[numpy.int32], extent: tuple[int, int], side: int, /) -> Self:
-        """Divides a target into cells of about `side` texels."""
+        """Divides a target into cells of about `side` texels, 3 at least, so the parts around a texel at a seam hold the patch beyond it."""
         grid = max(1, extent[0] // side), max(1, extent[1] // side)
 
         def parted(band: "slice[int, int, None]", /) -> NDArray[numpy.int64]:
@@ -128,9 +126,12 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                         yield 0.0
                         shown, laid = reading.shown(area)
                         held = {**{name: shown[name] for name in names}, COVERAGE: shown.get(COVERAGE, numpy.float32(1.0)) * laid[..., None]}
-                        return Ok({name: _reduced(plane, reduction, listing.channels[name].transform) for name, plane in held.items()})
+                        labels = {name for name in held if listing.channels[name].transform is Transform.IDENTITY}
+                        middles = numpy.s_[reduction // 2 :: reduction, reduction // 2 :: reduction]
+                        blocks = area.height // reduction, reduction, area.width // reduction, reduction, -1
+                        return Ok({name: plane[middles] if reduction == 1 or name in labels else plane.reshape(blocks).mean(axis=(1, 3)) for name, plane in held.items()})
 
-                    return (yield from portion(stepped(formed, window, reduction, rows=_FORMED // (window.width * reduction)), start=begun, share=1.0 - begun))
+                    return (yield from portion(stepped(formed, window, reduction, rows=2**21 // (window.width * reduction)), start=begun, share=1.0 - begun))
                 case Error(faults):
                     return Error(faults)
 
@@ -179,7 +180,7 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
                 return read
             earlier = read.ok, mask
         ends = numpy.cumsum((0, *(channels[name].lanes for name in named))).tolist()
-        cells = _Cells.of(plan.owners, plan.extent, max(1, round(plan.reach / plan.pitch / 8.0), max(plan.extent) // 256))
+        cells = _Cells.of(plan.owners, plan.extent, max(3, round(plan.reach / plan.pitch / 8.0), max(plan.extent) // 256))
         work = Patchwork(scans.ok, plan.placements, plan.pitch, plan.period)
         reading = cls(plan, work, dict(zip(named, map(slice, ends, ends[1:]), strict=False)), cells, {}, earlier)
         toned = [name for name in named if channels[name].transform in {Transform.HEIGHT, Transform.NONE} and name != COVERAGE and plan.reach > 0.0 and len(cells.keys)]
@@ -261,7 +262,7 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
                         values[:, lane] = _shifted(values[:, lane], channels[name], _taken(self.shifts[source], *near))
             return values, usable
 
-        plane = numpy.concatenate([numpy.broadcast_to(numpy.float32(channel.unformed), (*shape, channel.lanes)) for channel in channels.values()], axis=2)
+        plane = numpy.concatenate([numpy.broadcast_to(numpy.asarray(channel.unformed, numpy.float32), (*shape, channel.lanes)) for channel in channels.values()], axis=2)
         texels = numpy.stack(laid.nonzero())
         plane[laid] = leveled(owners[inner][laid], texels, texels)[0]
         if margin:
@@ -315,7 +316,8 @@ def _held(sources: tuple[Exemplar, ...], name: str, /) -> bool:
 
 def _key(rows: NDArray[numpy.int64], columns: NDArray[numpy.int64], grid: tuple[int, int], extent: tuple[int, int], patches: NDArray[numpy.int32], /) -> NDArray[numpy.int64]:
     """Cell of a grid under places of an extent, with a patch, as one number."""
-    return ((rows % extent[0] * grid[0] // extent[0] * grid[1] + columns % extent[1] * grid[1] // extent[1]) << 32) + patches
+    cells = rows % extent[0] * grid[0] // extent[0] * grid[1] + columns % extent[1] * grid[1] // extent[1]
+    return numpy.asarray((cells << 32) + patches, numpy.int64)
 
 
 def _taken(shifts: Plane, parts: NDArray[numpy.intp], shares: Plane, /) -> Plane:
@@ -340,7 +342,7 @@ def _mixture(
 
 def _dense(values: Plane, channel: Channel, /) -> Plane:
     """Logarithm of a color, in which light that falls off across a photograph is a shift."""
-    return numpy.concatenate((numpy.log(numpy.maximum(values[:, :3], _DARKEST)), values[:, 3:]), axis=1) if channel.color else values
+    return numpy.concatenate((numpy.log(numpy.maximum(values[:, :3], 1e-3)), values[:, 3:]), axis=1) if channel.color else values
 
 
 def _shifted(values: Plane, channel: Channel, shift: Plane, /) -> Plane:
@@ -351,17 +353,11 @@ def _shifted(values: Plane, channel: Channel, shift: Plane, /) -> Plane:
         case Transform.GRADIENT:
             return values + shift[:, 1:]
         case Transform.DIRECTION_UP:
-            tipped = numpy.concatenate((values[:, :2] + values[:, 2:] * shift[:, 1:] * numpy.float32((-1.0, 1.0)), values[:, 2:]), axis=1)
+            tipped = numpy.concatenate((values[:, :2] + values[:, 2:] * shift[:, 1:] * numpy.asarray((-1.0, 1.0), numpy.float32), values[:, 2:]), axis=1)
             return tipped / numpy.maximum(numpy.linalg.norm(tipped, axis=1, keepdims=True), 1e-12)
         case _:
             tone = numpy.concatenate((values[:, :3] * numpy.exp(shift[:, :3]), values[:, 3:] + shift[:, 3:]), axis=1) if channel.color else values + shift
-            return tone.clip(channel.least, channel.most)
-
-
-def _reduced(plane: Plane, reduction: int, transform: Transform, /) -> Plane:
-    """Mean of each square of texels, or the label in its middle."""
-    middles = plane[reduction // 2 :: reduction, reduction // 2 :: reduction]
-    return middles if reduction == 1 or transform is Transform.IDENTITY else plane.reshape(len(middles), reduction, middles.shape[1], reduction, -1).mean(axis=(1, 3))
+            return numpy.clip(tone, channel.least, channel.most)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -3,6 +3,7 @@
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 import datetime
+from functools import partial
 import logging
 from pathlib import Path
 from typing import Annotated, ClassVar, override
@@ -25,7 +26,7 @@ from rasm.telemetry.logs import logger
 from rasm.telemetry.package import instrument_package
 from rasm.telemetry.process import instrument_process
 from rasm.telemetry.settings import LogSettings
-from rasm.telemetry.spans import record_result
+from rasm.telemetry.spans import record_faults
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -156,7 +157,7 @@ class Telemetry(Log):
     def traced[T](self, name: str, operation: Callable[[], Outcome[T]], /) -> Outcome[T]:
         """Run an operator or command in a span that takes the first fault of a failure."""
         with self.tracer.start_as_current_span(name) as span:
-            return record_result(span, operation())
+            return operation().map_error(partial(record_faults, span))
 
     @override
     @contextmanager

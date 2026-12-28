@@ -19,7 +19,7 @@ from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.compositing.panels.effects import EntryEditor
 from rasm.compositing.panels.layer_stack import LayerStackEditor
 from rasm.compositing.preparation.render import StagedRender
-from rasm.compositing.previews.effects import EffectTiles
+from rasm.compositing.previews import EffectTiles
 from rasm.compositing.stacks.layers import LayerStack, PINNED
 from rasm.compositing.stacks.looks import Look
 from rasm.compositing.strips import StripCommands

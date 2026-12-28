@@ -103,7 +103,7 @@ class Denoise(LightTermEffect, frozen=True, kw_only=True):
             result = menu_switch(self.target, {DenoisingTarget.FRAME: clean, DenoisingTarget.LIGHT_PASSES: inputs.color, DenoisingTarget.LIGHT_GROUPS: inputs.color})
             return ResultOverBase(result=result, base=switch(result.at(MenuItem.of(DenoisingTarget.FRAME).name), inputs.color, clean.at("noisy", bpy.types.NodeSocketColor)))
 
-        return luminance(inputs.config, inputs.color).map(targeted)
+        return luminance(inputs.context.config, inputs.color).map(targeted)
 
     @override
     def term_filter(self, source: Recombined, opacity: Input[Unit], luminance: NodeGroup, /) -> Outcome[TermFilter]:
@@ -139,15 +139,16 @@ class Sharpen(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Adds the difference from a blur, held back by the step in luminance under the exposure still to come."""
+        """Adds the difference from a blur, held back by the step in luminance under the exposure still to come, and never takes more light than there is."""
         source, frame = inputs.color, inputs.space
 
         def sharpened(level: Expr) -> Expr:
             step = vector_math("LENGTH", slope(level, frame, self.radius)) * self.radius
             held = math("SUBTRACT", 1.0, inputs.input(LATER) * step * 0.5, clamp=True)
-            return vector_math("MULTIPLY_ADD", source - blurred(source, frame.pixel_size(self.radius)), held * self.sharpness, source)
+            sharp = vector_math("MULTIPLY_ADD", source - blurred(source, frame.pixel_size(self.radius)), held * self.sharpness, source)
+            return vector_math("MAXIMUM", sharp, vector_math("MINIMUM", source, 0.0))
 
-        return luminance(inputs.config, source).map(sharpened)
+        return luminance(inputs.context.config, source).map(sharpened)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

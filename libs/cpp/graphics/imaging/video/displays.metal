@@ -43,7 +43,8 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     const float3 held = metal::is_null_texture(prior) ? target : prior.read(at).rgb;
     const float3 driven = metal::max(target + response.overdrive * (target - held), 0.0F);
     const float3 slowness = metal::select(float3(response.fall), float3(response.rise), target > held);
-    const float3 share = metal::mix(metal::exp(-interval / metal::max(slowness, FLT_MIN)), 1.0F, response.residue);
+    const float3 lagging = interval > 0.0F ? metal::exp(-interval / metal::max(slowness, FLT_MIN)) : float3(0.0F);
+    const float3 share = metal::mix(lagging, 1.0F, response.residue);
     state.write(float4(metal::mix(driven, held, share), 1.0F), at);
 }
 

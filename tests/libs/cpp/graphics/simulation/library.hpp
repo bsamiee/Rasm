@@ -112,10 +112,6 @@ struct World {
     World(const Library& owner, const simulation_clock& clock)
         : library{owner}, held{made(simulation_world_create, simulation_world_destroy, owner.held.get(), &clock)} {}
 
-    auto advance(double time, const std::uint32_t* cancelled = nullptr) const -> scheduling_status {
-        return simulation_world_advance(held.get(), time, scheduling_pace_shared, cancelled, nullptr, nullptr);
-    }
-
     auto reach(double time) const -> void { done(simulation_world_advance, held.get(), time, scheduling_pace_shared, nullptr, nullptr); }
 
     auto frame() const { return std::unique_ptr<simulation_frame, void (*)(simulation_frame*)>{simulation_world_frame_read(held.get()), simulation_frame_destroy}; }
@@ -202,8 +198,8 @@ inline auto given(const simulation_shape& shape, simulation_matter matter, float
     return {.shape = shape, .matter = matter, .rates = {.temperature = paced(matter.temperature), .fuel = paced(matter.fuel), .smoke = paced(matter.smoke)}, .supply = supply, .active = active};
 }
 
-inline auto plume(simulation_solver solver, bool blocked) -> Setting {
-    auto setting = Setting::cube(32U, 0.02F, simulation_side_open);
+inline auto plume(simulation_solver solver, bool blocked, std::uint32_t cells = 32U) -> Setting {
+    auto setting = Setting::cube(cells, 0.64F / static_cast<float>(cells), simulation_side_open);
     setting.clock.history = 1ULL << 30U;
     setting.domain.lower[1] = simulation_side_closed;
     setting.resolution.solver = solver;

@@ -7,8 +7,8 @@ public import Rendering
 extension imaging_foreground {
     public static let standard = Self(smoothness: 0.005, edge_weight: 1, sweeps: 1)
 
-    public func plan(of picture: any MTLTexture, matte: any MTLTexture, into cutout: any MTLTexture) -> Pass.Plan {
+    public func plan(of picture: any MTLTexture, matte: any MTLTexture, giving role: imaging_foreground_role = .cutout, into colors: any MTLTexture) -> Pass.Plan {
         let reading: [imaging_foreground_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .matte: .texture(matte)]
-        return Pass.Plan(imaging_foreground_plan, self, reading: reading, writing: [.cutout: .texture(cutout)], library: .imaging)
+        return Pass.Plan(unsafe imaging_foreground_plan, self, reading: reading, writing: [role: .texture(colors)], library: .imaging)
     }
 }

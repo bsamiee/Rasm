@@ -56,7 +56,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_blur_opening : 
 // --- [BLURS]
 
 typedef struct SUBJECT(form) imaging_blur {
-    packed_float2 radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Reach in points along the axis and across it. Equal for an even blur, 0 on one of them for one direction alone")
+    packed_float2 radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Reach in points along the axis and across it. Equal for an even blur, 0 on one of them for one direction alone")
         USUAL(0.0F, 64.0F) LANES("along", "across");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the axis") USUAL(-3.1415927F, 3.1415927F);
     imaging_blur_opening opening;
@@ -191,8 +191,6 @@ namespace blurs {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint most_reads = imaging_blur_most_reads;
-constexpr constant uint line_knots = 32U;
-constexpr constant float knot_pixels = 4.0F;
 constexpr constant float normal_reach = 3.0F;
 constexpr constant float narrowest_variance = 0.02F;
 constexpr constant float faintest = 1e-4F;
@@ -212,24 +210,6 @@ struct Corners {
     float4 share;
     float4 tint = float4(1.0F);
 };
-
-template <typename Picture>
-struct One_level {
-    Picture picture;
-    float2 extent;
-    float2 pixels;
-
-    auto top() const -> float { return 0.0F; }
-
-    auto size(const uint) const -> float2 { return pixels; }
-
-    auto held(const uint) const -> float2 { return float2(0.0F); }
-
-    auto operator()(const float2 at, const uint) const -> float4 { return picture(at); }
-};
-
-template <typename Picture>
-One_level(Picture, float2, float2) -> One_level<Picture>;
 
 static inline auto wrap_of(const imaging_blur_edge edge) -> metal_wrap_mode_code {
     switch (edge) {
@@ -272,16 +252,39 @@ struct Overlapping_levels {
 };
 
 struct Streamline {
-    metal::array<float2, 2U * line_knots + 1U> knots;
+    static constexpr constant uint most_steps = 32U;
+
+    metal::array<float2, 2U * most_steps + 1U> knots;
     float2 start;
     float2 travel;
     float spacing;
     bool straight;
 
+    template <typename Flow>
+    [[gnu::always_inline]] static auto of(const float2 start, const float2 span, const bool straight, const float pixels, const Flow flow) -> Streamline {
+        constexpr float knot_pixels = 4.0F;
+        const float farthest = metal::max(-span.x, span.y);
+        const float steps = metal::clamp(metal::ceil(pixels / knot_pixels), 1.0F, float(most_steps));
+        Streamline line{{}, start, flow(start), farthest / steps, straight};
+        line.knots[most_steps] = start;
+        const auto walked = [&](const float side, const float length) {
+            each(Steps<most_steps>(straight ? 0.0F : metal::ceil(length / line.spacing)), [&](const uint index) {
+                const uint heading = side < 0.0F ? ~0U : 1U;
+                const uint from = most_steps + heading * index;
+                const float2 held = line.knots[from];
+                const float step = side * line.spacing;
+                line.knots[from + heading] = held - step * flow(held - 0.5F * step * flow(held));
+            });
+        };
+        walked(1.0F, span.y);
+        walked(-1.0F, -span.x);
+        return line;
+    }
+
     auto operator()(const float time) const -> float2 {
         const auto bent = [&] {
-            const float place = metal::clamp(time / spacing, -float(line_knots), float(line_knots)) + float(line_knots);
-            const uint before = metal::min(uint(place), 2U * line_knots - 1U);
+            const float place = metal::clamp(time / spacing, -float(most_steps), float(most_steps)) + float(most_steps);
+            const uint before = metal::min(uint(place), 2U * most_steps - 1U);
             return metal::mix(knots[before], knots[before + 1U], place - float(before));
         };
         return straight ? start - time * travel : bent();
@@ -314,43 +317,43 @@ static inline auto left(const float4 mean, const float steadiness, const float h
 
 // --- [TEXELS]
 
-template <typename Levels, typename Weigh>
-[[gnu::always_inline]] static inline auto every_texel(const Levels levels, const float2 at, const uint level, const float3 form, const imaging_blur_edge edge, const Weigh weigh) -> float4 {
-    const float2 size = levels.size(level);
-    const float2 cell = levels.extent / size;
-    const float2 center = at / cell;
-    const float high = metal::sqrt(form.y) / cell.y;
-    const float lean = form.z * cell.y / (form.y * cell.x);
-    const float wide = metal::sqrt(metal::max(form.x - form.z * form.z / form.y, 0.0F)) / cell.x + 0.5F * metal::abs(lean);
-    const float2 fours = metal::floor(float2(wide, high) + 0.5F) + 1.0F;
-    const float top = metal::floor(center.y - high) + 1.0F;
-    const float4 right = float4(-0.5F, 0.5F, -0.5F, 0.5F);
-    const float4 down = right.xxyy;
-    const metal::float2x4 sum = fold(Steps<most_reads>(fours.x * fours.y), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 held) {
-        const float row = top + 2.0F * float(index / uint(fours.x));
-        const float column = metal::floor(center.x + lean * (row - center.y) - wide) + 1.0F + 2.0F * float(index % uint(fours.x));
-        const float4 x = column + right;
-        const float4 y = row + down;
-        const Corners corners = weigh((x - center.x) * cell.x, (y - center.y) * cell.y, cell);
-        const float4 shown = metal::select(float4(0.0F), corners.share, x > 0.0F && x < size.x && y > 0.0F && y < size.y);
-        const float4 share = bounded(edge) ? shown : corners.share;
-        const float total = metal::dot(share, float4(1.0F));
-        const auto read = [&] {
-            const float2 place = float2(column, row) + float2(metal::dot(share, right), metal::dot(share, down)) / total;
-            return total * corners.tint * levels(place * cell, level);
-        };
-        return held + metal::float2x4(total > 0.0F ? read() : float4(0.0F), corners.tint * (edge == imaging_blur_edge_transparent ? metal::dot(corners.share, float4(1.0F)) : total));
-    });
-    return safe_div(float4(sum[0]), float4(sum[1]));
-}
-
-template <typename Levels, typename Read>
-[[gnu::always_inline]] static inline auto across_levels(const Levels levels, const float octave, const Read read) -> float4 {
-    const float held = metal::min(octave, levels.top());
-    const uint level = uint(held);
-    const float next = metal::smoothstep(0.75F, 1.0F, held - float(level));
-    const float4 nearer = read(level);
-    return next > 0.0F ? metal::mix(nearer, read(level + 1U), next) : nearer;
+template <typename Levels, typename Cover>
+[[gnu::always_inline]] static inline auto across_levels(const Levels levels, const float2 at, const float octave, const imaging_blur_edge edge, const Cover cover) -> float4 {
+    const float depth = metal::min(octave, levels.top());
+    const uint nearest = uint(depth);
+    const float next = metal::smoothstep(0.75F, 1.0F, depth - float(nearest));
+    const auto every_texel = [&](const uint level) __attribute__((always_inline)) {
+        const float2 size = levels.size(level);
+        const float2 cell = levels.extent / size;
+        const float2 center = at / cell;
+        return cover(level, [&](const float3 form, const auto weigh) __attribute__((always_inline)) {
+            const float high = metal::sqrt(form.y) / cell.y;
+            const float lean = form.z * cell.y / (form.y * cell.x);
+            const float wide = metal::sqrt(metal::max(form.x - form.z * form.z / form.y, 0.0F)) / cell.x + 0.5F * metal::abs(lean);
+            const float2 fours = metal::floor(float2(wide, high) + 0.5F) + 1.0F;
+            const float top = metal::floor(center.y - high) + 1.0F;
+            const float4 right = float4(-0.5F, 0.5F, -0.5F, 0.5F);
+            const float4 down = right.xxyy;
+            const metal::float2x4 sum = fold(Steps<most_reads>(fours.x * fours.y), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 held) {
+                const float row = top + 2.0F * float(index / uint(fours.x));
+                const float column = metal::floor(center.x + lean * (row - center.y) - wide) + 1.0F + 2.0F * float(index % uint(fours.x));
+                const float4 x = column + right;
+                const float4 y = row + down;
+                const Corners corners = weigh((x - center.x) * cell.x, (y - center.y) * cell.y, cell);
+                const float4 shown = metal::select(float4(0.0F), corners.share, x > 0.0F && x < size.x && y > 0.0F && y < size.y);
+                const float4 share = bounded(edge) ? shown : corners.share;
+                const float total = metal::dot(share, float4(1.0F));
+                const auto read = [&] {
+                    const float2 place = float2(column, row) + float2(metal::dot(share, right), metal::dot(share, down)) / total;
+                    return total * corners.tint * levels(place * cell, level);
+                };
+                return held + metal::float2x4(total > 0.0F ? read() : float4(0.0F), corners.tint * (edge == imaging_blur_edge_transparent ? metal::dot(corners.share, float4(1.0F)) : total));
+            });
+            return safe_div(float4(sum[0]), float4(sum[1]));
+        });
+    };
+    const float4 nearer = every_texel(nearest);
+    return next > 0.0F ? metal::mix(nearer, every_texel(nearest + 1U), next) : nearer;
 }
 
 template <typename Levels>
@@ -361,16 +364,16 @@ template <typename Levels>
     const float apart = metal::length(float2(0.5F * (spread.x - spread.y), spread.z));
     const float least = metal::max(middle - apart, 0.0F);
     const float needed = 1.5F * normal_reach * normal_reach * metal::sqrt((middle + apart) / square * metal::max(least / square, 0.36F));
-    return across_levels(levels, imaging_blur_octave(least / square, needed, float(metal::max(reads, 1U))), [&](const uint level) {
+    const float octave = imaging_blur_octave(least / square, needed, float(metal::max(reads, 1U)));
+    return across_levels(levels, at, octave, edge, [&](const uint level, const auto summed) __attribute__((always_inline)) {
         const float2 cell = levels.extent / levels.size(level);
         const float2 held = levels.held(level);
         const float narrowest = narrowest_variance * metal::max(cell.x, cell.y) * metal::max(cell.x, cell.y);
         const float widened = metal::max(narrowest - (least - metal::max(held.x, held.y)), 0.0F);
         const float3 rest(spread.xy - held + widened, spread.z);
         const float3 inverse = float3(rest.yx, -2.0F * rest.z) / (rest.x * rest.y - rest.z * rest.z);
-        return every_texel(levels, at, level, normal_reach * normal_reach * rest, edge, [&](const float4 x, const float4 y, const float2) {
-            return Corners{metal::exp(-0.5F * (inverse.x * x * x + inverse.y * y * y + inverse.z * x * y))};
-        });
+        return summed(
+            normal_reach * normal_reach * rest, [&](const float4 x, const float4 y, const float2) { return Corners{metal::exp(-0.5F * (inverse.x * x * x + inverse.y * y * y + inverse.z * x * y))}; });
     });
 }
 
@@ -393,39 +396,6 @@ static inline auto spread_of(const metal::float2x2 deviations) -> float3 {
 template <typename Place>
 [[gnu::always_inline]] static inline auto drawn_at(const Place site) -> float2 {
     return sample_sequence(as_type<uint2>(int2(metal::floor(site.position / site.pixel))), 0U, 0U)(0U).square;
-}
-
-[[gnu::always_inline]] static inline auto even_opening(const metal::float2x2 inverse, const float softness) {
-    return [=](const float4 x, const float4 y, const float2 cell) {
-        const float4 across = inverse[0].x * x + inverse[1].x * y;
-        const float4 down = inverse[0].y * x + inverse[1].y * y;
-        const float4 squared = across * across + down * down;
-        const float4 distance = metal::sqrt(squared);
-        const float4 slope_across = (inverse[0].x * across + inverse[0].y * down) * cell.x;
-        const float4 slope_down = (inverse[1].x * across + inverse[1].y * down) * cell.y;
-        const float4 steepness = metal::sqrt(slope_across * slope_across + slope_down * slope_down);
-        const float4 covered = metal::saturate(0.5F + safe_div(distance, steepness, float4(1.0F / FLT_EPSILON)) * (1.0F - distance));
-        return Corners{covered * gaussian_weight(metal::min(squared, 1.0F), softness)};
-    };
-}
-
-template <typename Opening>
-[[gnu::always_inline]] static inline auto lens_shape(const metal::float2x2 inverse, const float radius, const Opening opening) {
-    return [=](const float4 x, const float4 y, const float2 cell) {
-        const float texels = radius / metal::max(cell.x, cell.y);
-        const metal::float4x4 passed = [&](const auto... corner) { return metal::float4x4(opening(-texels * (inverse * float2(x[corner], y[corner])), float4(texels))...); }(0, 1, 2, 3);
-        const float4 share = metal::max(float4(0.25F) * passed, 0.0F);
-        return Corners{share, safe_div(passed * float4(1.0F), float4(metal::dot(share, float4(1.0F))), float4(1.0F))};
-    };
-}
-
-template <typename Shape>
-[[gnu::always_inline]] static inline auto picture_shape(const metal::float2x2 inverse, const Shape shape) {
-    return [=](const float4 x, const float4 y, const float2 cell) {
-        const float2 place = inverse * float2(0.25F * metal::dot(x, float4(1.0F)), 0.25F * metal::dot(y, float4(1.0F)));
-        const float footprint = metal::max(metal::length(inverse[0]) * cell.x, metal::length(inverse[1]) * cell.y);
-        return Corners{float4(metal::all(metal::abs(place) <= 1.0F) ? shape(0.5F - 0.5F * place, footprint) : 0.0F)};
-    };
 }
 
 template <typename Place, typename Levels, typename Weigh>
@@ -456,17 +426,47 @@ template <typename Place, typename Levels, typename Shape>
         const metal::float2x2 window = wider * reach;
         const float reads = rim * metal::abs(metal::determinant(window)) / (pixel * pixel);
         const auto exact = [&] {
-            return across_levels(levels, imaging_blur_octave(0.0F, reads, float(site.reads)), [&](const uint level) { return every_texel(levels, at, level, spread_of(window), record.edge, weigh); });
+            const auto covered = [&](const uint, const auto summed) __attribute__((always_inline)) { return summed(spread_of(window), weigh); };
+            return across_levels(levels, at, imaging_blur_octave(0.0F, reads, float(site.reads)), record.edge, covered);
         };
         return levels.top() == 0.0F && reads > float(site.reads) ? scattered(site, levels, at, window, record.edge, weigh) : exact();
     };
+    const auto even = [&] {
+        return gathered(1.0F, [&](const float4 x, const float4 y, const float2 cell) {
+            const float4 across = inverse[0].x * x + inverse[1].x * y;
+            const float4 down = inverse[0].y * x + inverse[1].y * y;
+            const float4 squared = across * across + down * down;
+            const float4 distance = metal::sqrt(squared);
+            const float4 slope_across = (inverse[0].x * across + inverse[0].y * down) * cell.x;
+            const float4 slope_down = (inverse[1].x * across + inverse[1].y * down) * cell.y;
+            const float4 steepness = metal::sqrt(slope_across * slope_across + slope_down * slope_down);
+            const float4 covered = metal::saturate(0.5F + safe_div(distance, steepness, float4(1.0F / FLT_EPSILON)) * (1.0F - distance));
+            return Corners{covered * gaussian_weight(metal::min(squared, 1.0F), record.softness)};
+        });
+    };
+    const auto bladed = [&] {
+        const auto opening = lens_opening(record.pupil, field_offset(at - 0.5F * site.bounds.zw, site.bounds.zw));
+        return gathered(lens_reach(record.pupil), [&](const float4 x, const float4 y, const float2 cell) {
+            const float texels = metal::max(radius.x, radius.y) / metal::max(cell.x, cell.y);
+            const metal::float4x4 passed = [&](const auto... corner) { return metal::float4x4(opening(-texels * (inverse * float2(x[corner], y[corner])), float4(texels))...); }(0, 1, 2, 3);
+            const float4 lit = metal::max(float4(0.25F) * passed, 0.0F);
+            return Corners{lit, safe_div(passed * float4(1.0F), float4(metal::dot(lit, float4(1.0F))), float4(1.0F))};
+        });
+    };
+    const auto drawn = [&] {
+        return gathered(M_SQRT2_F, [&](const float4 x, const float4 y, const float2 cell) {
+            const float2 place = inverse * float2(0.25F * metal::dot(x, float4(1.0F)), 0.25F * metal::dot(y, float4(1.0F)));
+            const float footprint = metal::max(metal::length(inverse[0]) * cell.x, metal::length(inverse[1]) * cell.y);
+            return Corners{float4(metal::all(metal::abs(place) <= 1.0F) ? shape(0.5F - 0.5F * place, footprint) : 0.0F)};
+        });
+    };
     switch (record.opening) {
     case imaging_blur_opening_even:
-        return gathered(1.0F, even_opening(inverse, record.softness));
+        return even();
     case imaging_blur_opening_lens:
-        return gathered(lens_reach(record.pupil), lens_shape(inverse, metal::max(radius.x, radius.y), lens_opening(record.pupil, field_offset(at - 0.5F * site.bounds.zw, site.bounds.zw))));
+        return bladed();
     case imaging_blur_opening_picture:
-        return gathered(M_SQRT2_F, picture_shape(inverse, shape));
+        return drawn();
     }
 }
 
@@ -483,26 +483,6 @@ template <typename Place, typename Moved>
     };
 }
 
-template <typename Flow>
-[[gnu::always_inline]] static inline auto streamline(const float2 start, const float2 span, const bool straight, const float pixels, const Flow flow) -> Streamline {
-    const float farthest = metal::max(-span.x, span.y);
-    const float steps = metal::clamp(metal::ceil(pixels / knot_pixels), 1.0F, float(line_knots));
-    Streamline line{{}, start, flow(start), farthest / steps, straight};
-    line.knots[line_knots] = start;
-    const auto walked = [&](const float side, const float length) {
-        each(Steps<line_knots>(straight ? 0.0F : metal::ceil(length / line.spacing)), [&](const uint index) {
-            const uint heading = side < 0.0F ? ~0U : 1U;
-            const uint from = line_knots + heading * index;
-            const float2 held = line.knots[from];
-            const float step = side * line.spacing;
-            line.knots[from + heading] = held - step * flow(held - 0.5F * step * flow(held));
-        });
-    };
-    walked(1.0F, span.y);
-    walked(-1.0F, -span.x);
-    return line;
-}
-
 template <typename Place, typename Picture, typename Flow>
 [[gnu::always_inline]] static inline auto along(
     const imaging_path_blur record, const Place site, const Picture picture, const Flow flow, const imaging_blur_walk walk, const float share, const metal_working_gamut gamut) -> float4 {
@@ -515,7 +495,7 @@ template <typename Place, typename Picture, typename Flow>
     const float filled = walk.gap * metal::powr(float(metal::max(walk.tents, 1U)), stage);
     const float gap = metal::max(filled, length / allowed);
     const float shift = gap > filled ? (drawn_at(site).y - 0.5F) * (1.0F - filled / gap) : 0.0F;
-    const Streamline line = streamline(site.position, span + gap * float2(-0.5F, 0.5F), record.zoom == 0.0F && record.spin == 0.0F && record.shutter.seconds == 0.0F, length / walk.gap, flow);
+    const Streamline line = Streamline::of(site.position, span + gap * float2(-0.5F, 0.5F), record.zoom == 0.0F && record.spin == 0.0F && record.shutter.seconds == 0.0F, length / walk.gap, flow);
     const auto read = [&](const float time) __attribute__((always_inline)) {
         const float covered = metal::saturate((metal::min(time + 0.5F * gap, span.y) - metal::max(time - 0.5F * gap, span.x)) / gap);
         const float weight = covered * record.passing(2.0F * (metal::clamp(time, span.x, span.y) / length - middle), gap / length);
@@ -560,6 +540,21 @@ template <typename Place, typename Picture, typename Flow>
 template <typename Place, typename Picture, typename Shape>
 [[gnu::always_inline]] static inline auto view(const imaging_blur record, const Place site, const Picture picture, const Shape shape, const float share) -> float4 {
     const auto weighed = [&](const float2 at) { return entered(picture(site.bounds.xy + at), record.steadiness, record.highlights); };
+
+    struct One_level {
+        decltype(weighed) read;
+        float2 extent;
+        float2 pixels;
+
+        auto top() const -> float { return 0.0F; }
+
+        auto size(const uint) const -> float2 { return pixels; }
+
+        auto held(const uint) const -> float2 { return float2(0.0F); }
+
+        auto operator()(const float2 at, const uint) const -> float4 { return read(at); }
+    };
+
     const One_level level{weighed, site.bounds.zw, metal::max(metal::round(site.bounds.zw / site.pixel), 1.0F)};
     const float4 mean = left(opened(record, site, level, shape, share), record.steadiness, record.highlights);
     return record.edge == imaging_blur_edge_layer ? kept(mean, picture(site.position).a) : mean;

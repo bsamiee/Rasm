@@ -49,6 +49,19 @@ def _report_every_crash() -> None:
             C_RUNTIME.signal(number, handler)
 
 
+def _end_children_with_blender() -> None:
+    """Put Blender in a job that ends every process in it as Blender ends, which Windows has in place of a process group."""
+    if sys.platform == "win32":
+        kill_on_job_close, extended_limit_information = 0x2000, 9
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateJobObjectW.restype = kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        job, blender = ctypes.c_void_p(kernel.CreateJobObjectW(None, None)), ctypes.c_void_p(kernel.GetCurrentProcess())
+        limits = (ctypes.c_uint64 * 18)()
+        limits[2] = kill_on_job_close
+        if not (kernel.SetInformationJobObject(job, extended_limit_information, limits, ctypes.sizeof(limits)) and kernel.AssignProcessToJobObject(job, blender)):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
 def _run_from_timer(session: Callable[[], object], /) -> None:
     """Run a session in a greenlet that Blender's timer enters again after each wait for the event loop, and quit Blender once it ends."""
     import bpy
@@ -85,6 +98,7 @@ def main() -> None:
 
     _keep_subnormals()
     _report_every_crash()
+    _end_children_with_blender()
     stated, *arguments = sys.argv[sys.argv.index("--") + 1 :]
     launch = Launch(**literal_eval(stated))
 

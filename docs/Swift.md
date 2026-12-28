@@ -28,7 +28,7 @@ Files of the Swift workspace and the change each owns:
 |  [18]   | `libs/swift/graphics/MetalShaderPlugin/`                  | Build tool plugin planning each target's `default.metallib`                 |
 |  [19]   | `libs/swift/graphics/MetalCompiler/`                      | Executable compiling the metallib and decoding `MTL_*` rows                 |
 |  [20]   | `libs/swift/system/InterfaceDigestPlugin/`                | Build tool plugin writing each linked CMake library's interface digest      |
-|  [21]   | `libs/swift/graphics/PresetsPlugin/`                      | Build tool plugin writing the looks and controls of native records as Swift |
+|  [21]   | `libs/swift/graphics/PresetsPlugin/`                      | Swift presets and controls, and C++ limit tables for native plans           |
 |  [22]   | `tests/support/swift/{Fixtures,TestSupport}/`             | Test data, and Swift Testing traits with peers, clocks and view rendering   |
 |  [23]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
 |  [24]   | `libs/swift/macos/DarwinExports/Package.swift`            | Dynamic library package with its C header module and suites                 |
@@ -85,10 +85,10 @@ Declaration rules:
 - App library targets pass `packageAccess: false`
 - Shader targets take `plugins: ["MetalShaderPlugin"]`. A target with shaders of its own holds them in `Metal/` and excludes `Metal`
 - `InterfaceDigestPlugin` computes each dynamic library’s expected digest from its public headers and the local includes they reach. Pass it to the resolver before reading the function table
-- `PresetsPlugin` gives a target the looks its C modules state in JSON, as `<record>.<look>` and the list `<record>.presets`. A module comes from the lowest target that depends on it
-- On a C++ target the plugin writes `limits.cpp`, the ranges its headers state, which its plans refuse by
-- It also gives each annotated C record without a pointer `NativeRecord` of `Rendering`, and one with a pointer `ListedRecord`. `<record>.parameter(\.<member>)` holds the range, unit and meaning its header states
-- Lowering a record holds its numbers to those ranges, and `refusals` of a record, an effect or a chain names each one that was outside. A native plan refuses them, so an effect hands it `record.held`
+- `PresetsPlugin` generates `limits.cpp` for compiled Clang targets from the same header annotations as [CMake](Cpp.md#03-manifests)
+- For a Swift target, the plugin generates extensions for its direct Clang dependencies, skipping modules already reached through a Swift dependency. Fixed looks from JSON become `<record>.<look>` and `<record>.presets`
+- Annotated records conform to `NativeRecord` unless they contain pointers, in which case they conform to `ListedRecord`. On bitwise-copyable records, `<record>.parameter(\.<member>)` reads the declared range, unit and meaning
+- `record.refusals` reports out-of-range values. Pass `record.held` to a native plan to constrain them to the declared ranges
 - App library targets exclude what the app project or another tool builds (`icons`, `server`, `Info.plist`, entry files, helpers)
 - Remote requirements take `from:` or `.upToNextMinor(from:)`, the forms `upgrade` moves, and `exact:` and `revision:` pins stay where they are
 - Pins at `revision:` hold an upstream fix no tag carries, and return to `from:` at the first tag holding it
@@ -106,7 +106,7 @@ Packages outside root:
 
 Benchmark manifests:
 - `tests/support/swift/BenchmarkSupport` shares measurement code across benchmark packages
-- `swift-headless-benchmarks` declares one `BenchmarkPlugin` executable per `suites` entry. All Metal suites share `MetalBenchmarks`
+- `swift-headless-benchmarks` declares one `BenchmarkPlugin` executable per `suites` entry. All Metal workloads share `MetalBenchmarks`
 - Benchmark executables sit at `Benchmarks/<Suite>`
 - Benchmark manifests declare each remote package whose products a suite names
 - Omitted target settings inherit package defaults. Insert them into an explicit list with `.defaults`
@@ -404,8 +404,8 @@ Add a Metal suite:
 
 Add a suite under `tests/benchmarks/swift/`:
 - For headless cases, create `headless/Benchmarks/<Suite>Benchmarks/` and add the executable and its products to `suites` in `headless/Package.swift`
-- For Metal cases, add `<Suite>Suite.swift` under `metal/Benchmarks/MetalBenchmarks/` and call `<Suite>Suite.register()` in `MetalBenchmarks.swift`
-- Declare any additional Metal dependencies on the `MetalBenchmarks` target in `metal/Package.swift`
+- For Metal cases, add a `Workload` row to the list of its family under `metal/Benchmarks/MetalBenchmarks/`. `MetalBenchmarks.swift` registers each list
+- List any additional module in `products` of `metal/Package.swift`
 - Name the production change and affected metric for each case in `docs/benchmarks/swift.md`
 
 ## [09]-[TRAPS]

@@ -13,7 +13,7 @@ from typing import Literal, Protocol, Required, runtime_checkable, TYPE_CHECKING
 
 from bl_keymap_utils import keymap_hierarchy, platform_helpers
 import bpy
-from expression import Error, Ok, Option, option
+from expression import Error, identity, Ok, Option, option
 from expression.extra.result import catch
 import rna_keymap_ui
 
@@ -22,9 +22,10 @@ from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupKind, Pop
 from rasm.addons.operators.operator import OperatorType
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import OperatorFunction, OperatorValue
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -216,11 +217,7 @@ def tool_keymap(name: str, space: "rna_enums.SpaceTypeItems", rows: tuple[Row, .
                 case _:
                     return Ok(None)
 
-        try:
-            result = context_member(bpy.context, bpy.types.WindowManager).to_option().map(lambda manager: installed(manager.keyconfigs)).default_value(Ok(None))
-        except (RuntimeError, TypeError) as error:
-            result = Error(Fault.of(Reason.FAILED, name, error))
-        yield result
+        yield context_member(bpy.context, bpy.types.WindowManager).to_option().map(lambda manager: bpy_call(name, installed, manager.keyconfigs).bind(identity)).default_value(Ok(None))
 
 
 def _added(keymap: bpy.types.KeyMap, row: Row, /, owned: ExitStack | None = None) -> Outcome[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]]:
@@ -306,14 +303,11 @@ def _parameters_for(manager: bpy.types.WindowManager, inputs: bpy.types.Preferen
 
     def loaded(default: bpy.types.KeyConfig) -> Outcome[_Parameters]:
         active = option.of_optional(manager.keyconfigs.active).filter(lambda config: config.name == "Industry_Compatible").default_value(default)
-        return (
-            option
-            .of_optional(bpy.utils.preset_find(active.name, "keyconfig"))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, active.name, member="keyconfig preset"))
-            .bind(lambda preset: catch(built, exception=Exception)(preset, active).map_error(partial(Fault.of, Reason.FAILED, active.name)))
+        return present(active.name, "keyconfig preset", bpy.utils.preset_find(active.name, "keyconfig")).bind(
+            lambda preset: catch(built, exception=Exception)(preset, active).map_error(partial(Fault.of, Reason.FAILED, active.name))
         )
 
-    return option.of_optional(manager.keyconfigs.default).to_result_with(partial(Fault.of, Reason.ABSENT, manager.keyconfigs, member="default")).bind(loaded)
+    return present(manager.keyconfigs, "default", manager.keyconfigs.default).bind(loaded)
 
 
 @cache

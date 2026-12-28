@@ -15,7 +15,7 @@ from rasm.compositing.color.transforms import hsy, logarithmic
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
-from rasm.compositing.panels.viewers import READ
+from rasm.compositing.panels.viewers import measuring
 from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.values import combine_color, Expr, Input, math
 from rasm.nodes.interfaces.controls import item_key
@@ -29,8 +29,6 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 # --- [VALUES] ---------------------------------------------------------------------------
 
 STRAIGHT: Final = ((0.0, 0.0), (1.0, 1.0))
-CHANNEL_CURVES: Final = CurvePoints(maps=(STRAIGHT,) * 4, clip=(0.0, 0.0, 1.0, 1.0), handle="AUTO", tone="STANDARD")
-TONE_CURVE: Final = CurvePoints(maps=(STRAIGHT,), clip=(0.0, 0.0, 1.0, 1.0), handle="AUTO")
 HUE_CURVE: Final = CurvePoints(maps=(tuple((index / 6.0, 0.5) for index in range(7)),), clip=(0.0, 0.0, 1.0, 1.0), handle="AUTO", clipped=True, extend="HORIZONTAL")
 LEVEL_CURVE: Final = CurvePoints(maps=(((0.0, 0.5), (1.0, 0.5)),), clip=(0.0, 0.0, 1.0, 1.0), handle="AUTO", clipped=True, extend="HORIZONTAL")
 RED: Final = 1.0 / 6.0
@@ -42,8 +40,8 @@ TONES: Final = 16.0
 class Curves(CompositorRecord, frozen=True, kw_only=True):
     """Curves over all channels together and over red, green and blue apart."""
 
-    curves: Annotated[Input[CurvePoints], bpy.types.NodeSocketClosure, msgspec.Meta(description="Dark values on the left, bright ones on the right, in the values of the grading space")] = (
-        CHANNEL_CURVES
+    curves: Annotated[Input[CurvePoints], bpy.types.NodeSocketClosure, msgspec.Meta(description="Dark values on the left, bright ones on the right, in the values of the grading space")] = CurvePoints(
+        maps=(STRAIGHT,) * 4, clip=(0.0, 0.0, 1.0, 1.0), handle="AUTO", tone="STANDARD"
     )
     space: Annotated[ColorspaceName, Fixed] = PyOpenColorIO.ROLE_COLOR_TIMING
 
@@ -74,7 +72,9 @@ class HueCurves(CompositorRecord, frozen=True, kw_only=True):
     luminance_vs_saturation: Annotated[Input[CurvePoints], bpy.types.NodeSocketClosure, msgspec.Meta(description="Saturation per luminance, unchanged at half height")] = LEVEL_CURVE
     saturation_vs_saturation: Annotated[Input[CurvePoints], bpy.types.NodeSocketClosure, msgspec.Meta(description="Saturation per saturation, unchanged at half height")] = LEVEL_CURVE
     saturation_vs_luminance: Annotated[Input[CurvePoints], bpy.types.NodeSocketClosure, msgspec.Meta(description="Brightness per saturation, unchanged at half height")] = LEVEL_CURVE
-    luminance_vs_luminance: Annotated[Input[CurvePoints], bpy.types.NodeSocketClosure, msgspec.Meta(description="Tone curve that keeps hue and saturation")] = TONE_CURVE
+    luminance_vs_luminance: Annotated[Input[CurvePoints], bpy.types.NodeSocketClosure, msgspec.Meta(description="Tone curve that keeps hue and saturation")] = CurvePoints(
+        maps=(STRAIGHT,), clip=(0.0, 0.0, 1.0, 1.0), handle="AUTO"
+    )
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
@@ -92,10 +92,10 @@ class HueCurves(CompositorRecord, frozen=True, kw_only=True):
             stops = (curve(self.luminance_vs_luminance, tone) - 0.5) * TONES
             turned = math("FRACT", hue + periodic(self.hue_vs_hue, turn) - 0.5)
             return logarithmic(inverse, combine_color(stops, stops, stops)).bind(
-                lambda decoded: hsy(inputs.config, inverse, combine_color(turned, vivid, decoded["Blue"] * lit * strength(curve(self.saturation_vs_luminance, vivid))))
+                lambda decoded: hsy(inputs.context.config, inverse, combine_color(turned, vivid, decoded["Blue"] * lit * strength(curve(self.saturation_vs_luminance, vivid))))
             )
 
-        return hsy(inputs.config, forward, inputs.color).bind(lambda spaced: logarithmic(forward, spaced).bind(partial(changed, spaced)))
+        return hsy(inputs.context.config, forward, inputs.color).bind(lambda spaced: logarithmic(forward, spaced).bind(partial(changed, spaced)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -146,15 +146,17 @@ def add_hue_points(effect: PlacedEffect[HueCurves], file: ImageFile, /) -> Outco
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-curves: Final = READ.picking(
+curves: Final = measuring(
     CompositorEffect(Curves, mix=Mix.STRAIGHT, pointwise=True, synonyms=("curves", "rgb curves", "tone curve", "s-curve", "contrast curve", "master curve", "spline", "color curves", "custom curves")),
     add_curve_points,
+    spot=True,
 )
-hue_curves: Final = READ.picking(
+hue_curves: Final = measuring(
     CompositorEffect(
         HueCurves, mix=Mix.STRAIGHT, pointwise=True, synonyms=("hue curves", "hue vs hue", "hue vs sat", "hue vs lum", "lum vs sat", "hsy", "hsl", "selective color", "secondary", "hue correct")
     ),
     add_hue_points,
+    spot=True,
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

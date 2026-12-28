@@ -255,7 +255,7 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
             ghosts = switch(self.ghosts.use, (0.0, 0.0, 0.0), self.ghosts.lit(axis, frame.about(), ghost))
             return add_light(inputs.color, sum(rest, first) + ghosts, strength=visible)
 
-        return accumulated(part.light.emitter(inputs.config) for part in (self.hotspot, burst, line, ring, self.ghosts)).map(summed)
+        return accumulated(part.light.emitter(inputs.context.config) for part in (self.hotspot, burst, line, ring, self.ghosts)).map(summed)
 
     requested = PassRequest(passes=frozenset({"use_pass_z"}), precise=True)
 

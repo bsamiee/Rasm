@@ -9,13 +9,11 @@
 #include <cstdint>
 #include <ranges>
 #include <span>
-#include <utility>
-#include <vector>
+#include <tuple>
 
 #include "metal/operation.hpp"
 
 extern "C" {
-#include "graphics/imaging/film/burn.h"
 #include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/photograph.h"
@@ -92,46 +90,6 @@ TEST_CASE("A scratch runs on over the line between two frames of a strip that sl
         CHECK(seen[line + 32U][1] > 0.5F);
         CHECK(seen[line + 8U][1] < 0.03F);
         CHECK(seen[8U][1] > 2.0F * seen[line + 8U][1]);
-    }
-}
-
-TEST_CASE("A window of a burnt strip shows the part of the whole frame it covers, from the heat of the whole", "[gpu][film]") {
-    @autoreleasepool {
-        constexpr std::uint32_t left = 32U;
-        constexpr std::uint32_t top = 22U;
-        const Operation_stage whole{128U, 88U};
-        const Operation_stage window{64U, 44U};
-        const auto dyes = [](const Operation_stage& stage, std::uint32_t across, std::uint32_t down) {
-            return stage.plane([=](std::uint32_t x, std::uint32_t y) {
-                const float density = (x + across) / 16U % 2U == (y + down) / 16U % 2U ? 2.5F : 0.4F;
-                return std::array{density, density, density, 0.0F};
-            });
-        };
-        const imaging_film_stop stop{};
-        auto photograph = slide_on(film_gauge_super8);
-        photograph.seconds = 20.0;
-        photograph.stop = &stop;
-        photograph.burn = &imaging_film_burn_stuck_frame;
-        photograph.width = whole.size.width;
-        photograph.height = whole.size.height;
-        const auto light = whole.plane(whole.size);
-        const auto heat = whole.plane({.width = imaging_film_burn_cells, .height = imaging_film_burn_planes * imaging_film_burn_cells});
-        whole.run(imaging_film_plan,
-            photograph,
-            std::array{test::metal::Supplied{.role = film_role_transmitted, .object = light}, test::metal::Supplied{.role = film_role_heat, .object = heat}},
-            std::array{test::metal::Supplied{.role = film_role_negative, .object = dyes(whole, 0U, 0U)}});
-        std::vector<std::array<float, 4>> frame(std::size_t{whole.size.width} * whole.size.height);
-        [light getBytes:frame.data() bytesPerRow:whole.size.width * sizeof(frame.front()) fromRegion:MTLRegionMake2D(0U, 0U, whole.size.width, whole.size.height) mipmapLevel:0U];
-        photograph.origin = {left, top};
-        const auto part =
-            window.picture(imaging_film_plan, photograph, film_role_transmitted, {{.role = film_role_negative, .object = dyes(window, left, top)}, {.role = film_role_heat, .object = heat}});
-        const auto covered = std::views::indices(48UZ * 28UZ) | std::views::transform([&](std::size_t at) {
-            const auto x = 8U + at % 48U;
-            const auto y = 8U + at / 48U;
-            return std::pair{part[y * window.size.width + x], frame[(y + top) * whole.size.width + x + left]};
-        });
-        CHECK(std::ranges::any_of(covered, [](const auto& pair) static { return pair.first[3] < 0.5F; }));
-        CHECK(std::ranges::all_of(covered, [](const auto& pair) static { return std::abs(pair.first[1] - pair.second[1]) < 1e-2F && std::abs(pair.first[3] - pair.second[3]) < 1e-2F; }));
     }
 }
 

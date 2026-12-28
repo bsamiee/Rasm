@@ -30,6 +30,8 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/motion.h"
 
 #pragma clang assume_nonnull begin
 
@@ -39,6 +41,7 @@ using data::outcomes::traverse;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
+using graphics::scheduling::grants;
 using graphics::scheduling::reported;
 using graphics::scheduling::required;
 using graphics::scheduling::valid;
@@ -145,10 +148,9 @@ struct Form {
 
 // --- [CAMERA]
 
-auto matrix(const metal_packed_float4x4& packed) -> simd_float4x4 {
-    const auto rows = std::bit_cast<std::array<simd_float4, 4>>(packed);
-    return simd_matrix_from_rows(rows[0], rows[1], rows[2], rows[3]);
-}
+auto matrix(const metal_packed_float4x4& columns) -> simd_float4x4 { return std::bit_cast<simd_float4x4>(columns); }
+
+auto falls(const shading_camera_depth& depth) -> bool { return (depth.scale > 0.0F) == (depth.reciprocal != 0U); }
 
 struct Lens {
     float nearest;
@@ -156,20 +158,21 @@ struct Lens {
     float field_of_view;
     float aspect;
 
-    static auto of(const reconstruction_frame& frame) -> Lens {
-        const auto clip = matrix(frame.view_to_clip);
-        const auto divisor = clip.columns[2].w;
-        const auto distance = [&](float depth) {
-            const auto along = std::abs((depth * clip.columns[3].w - clip.columns[3].z) / (clip.columns[2].z - depth * divisor));
+    static auto of(const shading_camera_view& view) -> Lens {
+        const auto& depth = view.depth;
+        const auto size = view.camera.lens.size;
+        const auto distance = [&](float stored) {
+            const auto line = depth.scale * stored + depth.offset;
+            const auto along = std::abs(depth.reciprocal != 0U ? 1.0F / line : line);
             return std::isfinite(along) ? along : FLT_MAX;
         };
-        const auto front = frame.depth_reversed != 0U ? 1.0F : 0.0F;
+        const auto front = falls(depth) ? 1.0F : 0.0F;
         constexpr auto degrees = 180.0F / std::numbers::pi_v<float>;
         return {
             .nearest = distance(front),
             .farthest = distance(1.0F - front),
-            .field_of_view = divisor != 0.0F ? 2.0F * degrees * std::atan(std::abs(divisor / clip.columns[1].y)) : 0.0F,
-            .aspect = std::abs(clip.columns[1].y / clip.columns[0].x)
+            .field_of_view = view.camera.lens.kind == shading_camera_projection_rectilinear ? 2.0F * degrees * std::atan(0.5F * size.y) : 0.0F,
+            .aspect = size.x / size.y
         };
     }
 };
@@ -183,12 +186,22 @@ auto content_of(const reconstruction_frame& frame, Extent whole) -> Extent {
     return width != 0U ? Extent{.width = width, .height = height} : whole;
 }
 
-constexpr auto place_frame = [](auto scaler, const reconstruction_frame& frame) static {
-    scaler.jitterOffsetX = frame.jitter.x;
-    scaler.jitterOffsetY = frame.jitter.y;
-    scaler.motionVectorScaleX = factor_of(frame.motion_scale.x);
-    scaler.motionVectorScaleY = factor_of(frame.motion_scale.y);
-    scaler.depthReversed = frame.depth_reversed != 0U;
+auto vectors_of(const reconstruction_frame& frame) -> motion_field { return frame.vectors.span != 0.0F ? frame.vectors : motion_field_displacement(-1.0F); }
+
+constexpr auto place_frame = [](auto scaler, const reconstruction_frame& frame, const Key& key) static {
+    const auto vectors = vectors_of(frame);
+    const auto stored = Extent::of(frame.motion);
+    scaler.jitterOffsetX = frame.view.jitter.x;
+    scaler.jitterOffsetY = frame.view.jitter.y;
+    scaler.motionVectorScaleX = vectors.across.x * static_cast<float>(key.rendered.width) / static_cast<float>(stored.width);
+    scaler.motionVectorScaleY = vectors.down.y * static_cast<float>(key.rendered.height) / static_cast<float>(stored.height);
+    scaler.depthReversed = falls(frame.view.depth);
+};
+
+constexpr auto place_camera = [](auto scaler, const reconstruction_frame& frame) static {
+    const auto matrices = shading_camera_matrices_of(frame.view);
+    scaler.worldToViewMatrix = matrix(matrices.world_to_view);
+    scaler.viewToClipMatrix = matrix(matrices.view_to_clip);
 };
 
 auto unlimited(id<MTLDevice>) -> Limits { return {}; }
@@ -272,7 +285,7 @@ constexpr Form<MTLFXTemporalScalerDescriptor, id<MTLFXTemporalScalerBase>, 5UZ> 
         [](id<MTLFXTemporalScalerBase> scaler, const reconstruction_frame& frame, const Key& key, bool restarts) static {
             const auto content = content_of(frame, key.rendered);
             const auto [x, y, width, height] = frame.content;
-            place_frame(scaler, frame);
+            place_frame(scaler, frame, key);
             scaler.reset = restarts;
             scaler.inputContentWidth = content.width;
             scaler.inputContentHeight = content.height;
@@ -297,7 +310,7 @@ constexpr Form<MTLFXTemporalDenoisedScalerDescriptor, id<MTLFXTemporalDenoisedSc
             NEEDED(render, specularAlbedo, guides->specular_albedo),
             NEEDED(render, normal, guides->normal),
             NEEDED(render, roughness, guides->roughness),
-            OPTIONAL(render, specularHitDistance, guides->hit_distance),
+            OPTIONAL(render, specularHitDistance, guides->reflections),
             OPTIONAL(render, denoiseStrengthMask, guides->strength),
             OPTIONAL(render, transparencyOverlay, guides->overlay),
             OPTIONAL(render, reactiveMask, reactive),
@@ -305,11 +318,10 @@ constexpr Form<MTLFXTemporalDenoisedScalerDescriptor, id<MTLFXTemporalDenoisedSc
     .limits = limits_of<MTLFXTemporalDenoisedScalerDescriptor>,
     .describe = [](MTLFXTemporalDenoisedScalerDescriptor* descriptor, const Key&, const Building& with) static { descriptor.requiresSynchronousInitialization = with.waits; },
     .configure =
-        [](id<MTLFXTemporalDenoisedScalerBase> scaler, const reconstruction_frame& frame, const Key&, bool restarts) static {
-            place_frame(scaler, frame);
+        [](id<MTLFXTemporalDenoisedScalerBase> scaler, const reconstruction_frame& frame, const Key& key, bool restarts) static {
+            place_frame(scaler, frame, key);
+            place_camera(scaler, frame);
             scaler.shouldResetHistory = restarts;
-            scaler.worldToViewMatrix = matrix(frame.world_to_view);
-            scaler.viewToClipMatrix = matrix(frame.view_to_clip);
             scaler.preExposure = factor_of(frame.pre_exposure);
         },
     MADE(TemporalDenoisedScaler)
@@ -329,8 +341,9 @@ constexpr Form<MTLFXFrameInterpolatorDescriptor, id<MTLFXFrameInterpolatorBase>,
     .configure =
         [](id<MTLFXFrameInterpolatorBase> scaler, const reconstruction_frame& frame, const Key& key, bool restarts) static {
             const auto content = content_of(frame, key.rendered);
-            const auto lens = Lens::of(frame);
-            place_frame(scaler, frame);
+            const auto lens = Lens::of(frame.view);
+            place_frame(scaler, frame, key);
+            place_camera(scaler, frame);
             scaler.shouldResetHistory = restarts;
             scaler.contentWidth = content.width;
             scaler.contentHeight = content.height;
@@ -343,8 +356,6 @@ constexpr Form<MTLFXFrameInterpolatorDescriptor, id<MTLFXFrameInterpolatorBase>,
             scaler.farPlane = lens.farthest;
             scaler.fieldOfView = lens.field_of_view;
             scaler.aspectRatio = lens.aspect;
-            scaler.worldToViewMatrix = matrix(frame.world_to_view);
-            scaler.viewToClipMatrix = matrix(frame.view_to_clip);
             scaler.uiTextureComposited = frame.interval->overlay_composited != 0U;
         },
     MADE(FrameInterpolator)
@@ -472,6 +483,8 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
 auto check_values(const reconstruction_frame& frame, Effect effect) -> std::expected<void, Failure> {
     const bool moving = effect != Effect::spatial;
     const bool projected = effect == Effect::denoised || effect == Effect::interpolated;
+    const auto matrices = shading_camera_matrices_of(frame.view);
+    const auto vectors = vectors_of(frame);
     const auto finite = [](packed_float2 pair) static { return std::isfinite(pair.x) && std::isfinite(pair.y); };
     const auto inverts = [](const metal_packed_float4x4& transform) static {
         const auto volume = simd_determinant(matrix(transform));
@@ -479,11 +492,20 @@ auto check_values(const reconstruction_frame& frame, Effect effect) -> std::expe
     };
     const auto lasts = [](float seconds) static { return seconds > 0.0F && std::isfinite(seconds); };
     return valid(
-        {{.holds = !moving || finite(frame.jitter), .reason = "must be finite", .control = "jitter"},
-            {.holds = !moving || finite(frame.motion_scale), .reason = "must be finite", .control = "motion_scale"},
+        {{.holds = !moving || finite(frame.view.jitter), .reason = "must be finite", .control = "view.jitter"},
+            {.holds = !moving || (frame.view.depth.scale != 0.0F && std::isfinite(frame.view.depth.scale) && std::isfinite(frame.view.depth.offset)),
+                .reason = "must state how depth is stored",
+                .control = "view.depth"},
+            {.holds = !moving || (vectors.span < 0.0F && vectors.moment == 0.0F && vectors.across.y == 0.0F && vectors.down.x == 0.0F && finite({vectors.across.x, vectors.down.y})),
+                .reason = "must lead from this frame to the one before, along the sides of the picture",
+                .control = "vectors"},
             {.holds = !moving || (frame.pre_exposure >= 0.0F && std::isfinite(frame.pre_exposure)), .reason = "must be positive, or 0 for none", .control = "pre_exposure"},
-            {.holds = !projected || inverts(frame.world_to_view), .reason = "must have an inverse", .control = "world_to_view"},
-            {.holds = !projected || inverts(frame.view_to_clip), .reason = "must have an inverse", .control = "view_to_clip"},
+            {.holds = !projected || (matrices.exact != 0U && matrices.stores_depth != 0U),
+                .cause = Cause::unsupported,
+                .reason = "has a lens or a coding of depth no matrix can state",
+                .control = "view"},
+            {.holds = !projected || inverts(matrices.world_to_view), .reason = "must have an inverse", .control = "view.camera.view_to_world"},
+            {.holds = !projected || inverts(matrices.view_to_clip), .reason = "must show a window of some size", .control = "view.camera.lens"},
             {.holds = effect != Effect::interpolated || lasts(frame.interval->seconds), .reason = "must be positive", .control = "interval->seconds"}});
 }
 
@@ -519,8 +541,6 @@ auto hand_over(NSArray* held, id<MTLCommandBuffer> _Nullable keeper, void* _Null
     });
     std::ranges::for_each(borrowed(resources), [&](void* _Nullable& into) { into = (__bridge_retained void*)held; });
 }
-
-auto grants(id<MTLTexture> image, MTLTextureUsage usage) -> bool { return image.usage == MTLTextureUsageUnknown || (image.usage & usage) == usage; }
 
 auto batch_of(std::span<const Copy> copies) -> std::optional<std::span<const Copy>> { return copies.empty() ? std::nullopt : std::optional{copies}; }
 
@@ -702,15 +722,11 @@ auto reconstruction_render_size(METAL_OBJECT(MTLDevice) device, reconstruction_s
     return {.width = side(output.width), .height = side(output.height)};
 }
 
-auto reconstruction_jitter(uint32_t frame, reconstruction_size color, reconstruction_size output) noexcept -> packed_float2 {
+auto reconstruction_jitter(uint32_t frame) noexcept -> packed_float2 {
     constexpr auto inverse = [](this const auto& self, std::uint32_t index, std::uint32_t base) -> float {
         return index == 0U ? 0.0F : (static_cast<float>(index % base) + self(index / base, base)) / static_cast<float>(base);
     };
-    constexpr auto samples_per_pixel = 8.0F;
-    const auto growth = [](std::uint32_t from, std::uint32_t into) static { return static_cast<float>(std::max(into, 1U)) / static_cast<float>(std::max(from, 1U)); };
-    const auto phases = static_cast<std::uint32_t>(std::ceil(samples_per_pixel * std::max(growth(color.width, output.width) * growth(color.height, output.height), 1.0F)));
-    const auto index = frame % phases + 1U;
-    return {inverse(index, 2U) - 0.5F, inverse(index, 3U) - 0.5F};
+    return {inverse(frame + 1U, 2U) - 0.5F, inverse(frame + 1U, 3U) - 0.5F};
 }
 
 // --- [SCALER_API]

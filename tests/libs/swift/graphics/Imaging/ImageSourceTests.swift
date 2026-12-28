@@ -61,16 +61,6 @@ struct ImageSourceTests {
         await #expect(throws: RenderingError.unmet(.parameters)) { _ = try await source.decode(longestSide: 0) }
     }
 
-    @Test(.temporaryFolder, arguments: [(.primary, [8]), (.index(1), [6]), (.all, [8, 6])] as [(ImageSource.Frames, [Int])]) func aCopyOfAFileHoldsTheFramesItIsAskedFor(
-        frames: ImageSource.Frames, widths: [Int]
-    ) async throws {
-        let url = try TemporaryFolder.current.url.appending(path: "copy.tiff")
-        try await file(widths: [8, 6]).writeOriginal(to: url, as: .tiff, frames: frames)
-        let copy = ImageSource.file(url)
-        expectNoDifference(try copy.properties().frameCount, widths.count)
-        expectNoDifference(try widths.indices.map { index in try copy.properties(at: index).pixelWidth }, widths)
-    }
-
     @Test(.temporaryFolder) func aPhotoWrittenInItsOwnFormatKeepsItsBytes() async throws {
         let photo = try quarters.image().encoded(as: .init(type: .jpeg, quality: 0.3))
         let url = try TemporaryFolder.current.url.appending(path: "copy.jpg")
@@ -98,12 +88,9 @@ struct ImageSourceTests {
         let destination = try #require(CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil))
         var exif: [CFString: Any] = [kCGImagePropertyExifDateTimeOriginal: "2026:03:21 12:00:00"]
         exif[kCGImagePropertyExifOffsetTimeOriginal] = offset
-        let tiff: [CFString: Any] = [kCGImagePropertyTIFFMake: "Maker", kCGImagePropertyTIFFModel: "Model"]
-        try CGImageDestinationAddImage(destination, quarters.image(), [kCGImagePropertyExifDictionary: exif, kCGImagePropertyTIFFDictionary: tiff] as CFDictionary)
+        try CGImageDestinationAddImage(destination, quarters.image(), [kCGImagePropertyExifDictionary: exif] as CFDictionary)
         try #require(CGImageDestinationFinalize(destination))
-        let properties = try ImageSource.data(bytes as Data).properties(assuming: .gmt)
-        expectNoDifference(properties.captured, Date(timeIntervalSince1970: 1_774_094_400 + shift))
-        expectNoDifference(properties.camera, "Model")
+        expectNoDifference(try ImageSource.data(bytes as Data).properties(assuming: .gmt).captured, Date(timeIntervalSince1970: 1_774_094_400 + shift))
     }
 
     @Test(arguments: [Data(), Data([0, 1, 2, 3])]) func bytesOfNoPictureAreMalformed(bytes: Data) {

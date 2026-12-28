@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -17,7 +17,7 @@ from rasm.compositing.operations.blending import Blend
 from rasm.compositing.operations.filters import bilateral
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import Clock, random_offset
-from rasm.datablocks.animation.curves import Keyframes, numeric_value, sample
+from rasm.datablocks.animation import Keyframes, sample
 from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct
@@ -29,7 +29,7 @@ from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import GRAY, Stops
 from rasm.rasters.sampling.noise import Seed, stream
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier, NonNegative, Unit
 from rasm.render.compositor_effects import Enabled
 from rasm.render.view_layers.passes import PassRequest
@@ -97,7 +97,7 @@ class LocalExposure(CompositorRecord, frozen=True, kw_only=True):
             detail = (log - base) * math("SUBTRACT", self.clarity, 1.0)
             return exposed(source, math("MULTIPLY_ADD", base - gray, where(base > gray, self.highlights, self.shadows) - 1.0, detail))
 
-        return luminance(inputs.config, source).map(built)
+        return luminance(inputs.context.config, source).map(built)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -139,17 +139,12 @@ def gain(addon: Addon, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.REN
     def read(graph: bpy.types.Depsgraph, /) -> Outcome[float]:
         if (evaluated := graph.scene_eval) is None:
             return Error(Fault.of(Reason.ABSENT, graph, member=bpy.types.Scene))
-        found = _products((held.at(evaluated) for held in placed), 1, enabled, lambda owner, path: numeric_value(owner, path).map(lambda value: numpy.asarray((value,))))
+        found = _products((held.at(evaluated) for held in placed), 1, enabled, sample)
         return found.map(lambda result: float(numpy.log2(result[0])))
 
     with bpy.context.temp_override(scene=scene):
         layer = bpy.context.view_layer
-        return (
-            option
-            .of_optional(layer)
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member=bpy.types.ViewLayer))
-            .bind(lambda selected: evaluate_frames(selected, (SceneFrame.of(scene),), read).map(lambda values: values[0]))
-        )
+        return present(scene, bpy.types.ViewLayer, layer).bind(lambda selected: evaluate_frames(selected, (SceneFrame.of(scene),), read).map(lambda values: values[0]))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

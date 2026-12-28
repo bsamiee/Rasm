@@ -62,13 +62,13 @@ internal import simd
             return SIMD4(light.x, light.y, light.z, context.reduceTransparency && light.w > 0 ? 1 : light.w)
         }
         var record = effect_level()
-        record.surface = Capacity(of: edge.silhouette(over: frame.bounds.size), isRound: depth == .round).surface(holding: Double(level.unitShare), falling: SIMD2(sin(lean), cos(lean)))
+        record.surface = Capacity(of: edge.silhouette(over: frame.bounds.size), isRound: depth == .round).surface(holding: min(max(Double(level), 0), 1), falling: SIMD2(sin(lean), cos(lean)))
         record.rim = isIncreased && line.w > 0 ? SIMD4(line.x, line.y, line.z, 1) : line
         record.width = Float(max(frame.points(rimWidth), (isIncreased ? 2 : 1) * pixel))
         (record.lengths, record.phase) = (SIMD2<Float>(lengths), turned(rates))
         (record.back_phase, record.back) = (turned(backWavesPerSecond ?? -0.72 * rates), backWave)
-        (record.amplitude, record.meniscus) = (isStill ? 0 : Float(max(0, frame.points(amplitude))), Float(max(0, frame.points(meniscus))))
-        (record.noise, record.crest, record.seed, record.colors) = (noise.nonnegative, crest.unitShare, seed, UInt32(palette.count))
+        (record.amplitude, record.meniscus) = (isStill ? 0 : Float(frame.points(amplitude)), Float(frame.points(meniscus)))
+        (record.noise, record.crest, record.seed, record.colors) = (Float(noise), Float(crest), seed, UInt32(palette.count))
         (record.source, record.flow, record.regions) = (edge.source, Float(edge.flow), UInt32(edge.regions.count))
         return EffectDraw(record, payload: edge.rows(), colors: palette, picture: edge.image.map(FieldPicture.image))
     }
@@ -98,9 +98,7 @@ extension Capacity {
         let fallen = cells.map { cell in simd_dot(cell.place, down) }
         return fallen.minAndMax().map { ends in
             let (top, foot) = (ends.min - reach, ends.max + reach)
-            let volume = { (height: Double) in
-                zip(cells, fallen).reduce(0) { held, cell in held + cell.0.amount * min(max((cell.1 + reach - height) / (2 * reach), 0), 1) }
-            }
+            let volume = { (height: Double) in zip(cells, fallen).reduce(0) { held, cell in held + cell.0.amount * min(max((cell.1 + reach - height) / (2 * reach), 0), 1) } }
             let place = { (step: Int) in top + (foot - top) * Double(step) / Double(Self.steps) }
             let wanted = share * volume(top)
             let height = place((0..<Self.steps).partitioningIndex { step in volume(place(step)) <= wanted })

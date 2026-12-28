@@ -56,7 +56,7 @@ class Offscreen(msgspec.Struct, frozen=True, kw_only=True):
 
     def drawn(self, canvas: Canvas, draw: Callable[[Canvas], None], *, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
         """Returns a drawing made with a canvas's sizes and colors over the empty image, as RGBA rows with the top row first."""
-        pixels = msgspec.structs.replace(canvas, extent=self.bounds, clipping=NOTHING, pointer=NOTHING)
+        pixels = msgspec.structs.replace(canvas, extent=self.bounds, clipping=None, pointer=NOTHING)
 
         def painted(target: gpu.types.GPUOffScreen) -> Outcome[NDArray[numpy.float32]]:
             with pixel_projection(target) as framebuffer, pixels.drawn(), depth_tested("NONE"):

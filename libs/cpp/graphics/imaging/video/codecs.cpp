@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/imaging/filters/resizing.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/lowering.h"
@@ -135,28 +136,6 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
 
 // --- [JPEG]
 
-auto resized(Plan& plan, const Saved& from, const scheduling_resource& output) -> Resource {
-    struct Step {
-        const char* function;
-        std::uint32_t width;
-        std::uint32_t height;
-    };
-
-    const auto width = output.extent[0];
-    const auto height = output.extent[1];
-    const auto narrow = std::min(from.width, width);
-    const auto low = std::min(from.height, height);
-    std::vector<Step> steps{};
-    steps.append_range(std::views::repeat(Step{.function = "imaging_area_mean", .width = narrow, .height = from.height}, narrow < from.width ? 1 : 0));
-    steps.append_range(std::views::repeat(Step{.function = "imaging_area_mean", .width = narrow, .height = low}, low < from.height ? 1 : 0));
-    steps.append_range(std::views::repeat(Step{.function = "imaging_cubic_upsample", .width = width, .height = height}, narrow < width || low < height ? 1 : 0));
-    return std::ranges::fold_left(std::views::enumerate(steps), from.picture, [&](Resource held, const auto& row) {
-        const auto& [index, step] = row;
-        const bool ends = static_cast<std::size_t>(index) + 1U == steps.size();
-        return plan.run({.function = step.function}, ends ? output : plane(scheduling_format_rgba16_float, step.width, step.height), {.resources = {held}});
-    });
-}
-
 auto coded(Plan& plan, const imaging_jpeg_save& save, Resource picture, const scheduling_resource& output) -> Resource {
     constexpr std::uint32_t across = jpeg_limit_tile_width;
     constexpr std::uint32_t down = jpeg_limit_tile_height;
@@ -186,15 +165,16 @@ auto planned(const imaging_jpeg_history& history, const scheduling_request& requ
     const auto finished = as_role(imaging_jpeg_role_saved, plan.picture(scheduling_format_any));
     const Saved first{.picture = plan.required(imaging_jpeg_role_picture, plan.picture(scheduling_format_any)), .width = request.width, .height = request.height};
     const auto copies = borrowed(history.copies, history.copy_count);
+    const auto sized_as = [&](const Saved& from, const scheduling_resource& output) { return resized(plan, from.picture, plane(scheduling_format_any, from.width, from.height), output); };
     const auto last = std::ranges::fold_left(std::views::enumerate(copies), first, [&](const Saved& before, const auto& row) {
         const auto& [index, copy] = row;
         const auto width = copy.width > 0U ? copy.width : before.width;
         const auto height = copy.height > 0U ? copy.height : before.height;
         const auto image = plane(scheduling_format_rgba16_float, width, height);
         const bool ends = static_cast<std::size_t>(index) + 1U == copies.size() && width == request.width && height == request.height;
-        return Saved{.picture = coded(plan, copy.save, resized(plan, before, image), ends ? finished : image), .width = width, .height = height};
+        return Saved{.picture = coded(plan, copy.save, sized_as(before, image), ends ? finished : image), .width = width, .height = height};
     });
-    resized(plan, last, finished);
+    (last.width == request.width && last.height == request.height) ? last.picture : sized_as(last, finished);
     return plan;
 }
 

@@ -43,8 +43,8 @@ typedef struct SUBJECT(motion) effect_lightning_flash {
     uint32_t strokes PARAMETER(parameter_unit_one, 1, effect_lightning_stroke_limit, "Times it strikes down the same channel") USUAL(1, 6);
     float pause PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time from one stroke to the next") USUAL(0.02F, 0.4F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Spread of those times and of the light of each stroke, as an exponent. 0 repeats them alike") USUAL(0.0F, 1.0F);
-    float decay PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time in which the light of a stroke falls to 1/e") USUAL(0.001F, 0.2F);
-    float repeat PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of each stroke over that of the one before it") USUAL(0.4F, 1.0F);
+    float decay PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time in which the light of a stroke falls to 1/e") USUAL(1.0e-4F, 0.2F);
+    float repeat PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of each later stroke over that of the first") USUAL(0.2F, 1.0F);
     float afterglow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the channel keeps after a stroke, over that of the stroke") USUAL(0.0F, 0.3F);
     float cooling PARAMETER(parameter_unit_second, 0.0F, 60.0F, "Time in which that light falls to 1/e") USUAL(0.02F, 1.0F);
     float leader PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of the leader on its way over that of the first stroke") USUAL(0.0F, 0.1F);
@@ -85,7 +85,7 @@ typedef struct SUBJECT(form) effect_lightning {
     effect_lightning_channel channel;
     effect_lightning_flash flash;
     effect_lightning_gas gas;
-    float light PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Light of the core at the peak of the first stroke, in the light of the picture") USUAL(1.0F, 1000.0F);
+    float light PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, __FLT_MAX__, "Light of the core at the peak of the first stroke, in the light of the picture") USUAL(1.0F, 1.0e+5F);
     float glow PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light at the edge of the core over that of the core, 0 for a bare channel") USUAL(0.0F, 1.0F);
     float air PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which the air lets 1/e of that light through") USUAL(0.1F, 100.0F);
     float brightening PARAMETER(parameter_unit_stop, -24.0F, 24.0F, "Stops of light the whole picture gains at the peak") USUAL(0.0F, 2.0F);
@@ -103,38 +103,6 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_lightning_role :
 } effect_lightning_role;
 
 #endif
-
-// --- [PRESETS]
-
-PRESET effect_lightning_channel effect_lightning_channel_cloud_to_ground = {
-    .width = 0.3F,
-    .unevenness = 0.22F,
-    .taper = 0.48F,
-    .forks = 16U,
-    .chance = 0.68F,
-    .fork_length = 0.46F,
-    .spread = 0.7F,
-    .speed = 2.0e+5F,
-    .bends = {.displacement = 0.09F, .roughness = 0.5F, .depth = 6U}
-};
-
-PRESET effect_lightning_channel effect_lightning_channel_arc = {
-    .width = 0.004F, .unevenness = 0.1F, .taper = 0.4F, .forks = 3U, .chance = 0.5F, .fork_length = 0.15F, .spread = 0.7F, .bends = {.displacement = 0.12F, .roughness = 0.5F, .depth = 5U}
-};
-
-PRESET effect_lightning_flash effect_lightning_flash_storm = {
-    .strokes = 4U, .pause = 0.057F, .variety = 0.5F, .decay = 0.02F, .repeat = 0.7F, .afterglow = 0.12F, .cooling = 0.15F, .leader = 0.02F, .forks = 0.6F
-};
-
-PRESET effect_lightning_gas effect_lightning_gas_air = {.core = {0.61F, 0.695F, 1.0F}, .halo = {0.1F, 0.24F, 1.0F}, .cooling = {1.0F, 0.659F, 0.379F}};
-
-PRESET effect_lightning_gas effect_lightning_gas_neon = {.core = {1.0F, 0.42F, 0.2F}, .halo = {1.0F, 0.09F, 0.015F}, .cooling = {0.6F, 0.04F, 0.005F}};
-
-PRESET effect_lightning_gas effect_lightning_gas_argon = {.core = {0.72F, 0.55F, 1.0F}, .halo = {0.4F, 0.14F, 1.0F}, .cooling = {0.3F, 0.05F, 0.6F}};
-
-PRESET effect_lightning_gas effect_lightning_gas_krypton = {.core = {0.9F, 0.93F, 1.0F}, .halo = {0.6F, 0.68F, 1.0F}, .cooling = {0.36F, 0.5F, 0.42F}};
-
-PRESET effect_lightning_gas effect_lightning_gas_xenon = {.core = {0.74F, 0.9F, 1.0F}, .halo = {0.3F, 0.55F, 1.0F}, .cooling = {0.2F, 0.3F, 0.5F}};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

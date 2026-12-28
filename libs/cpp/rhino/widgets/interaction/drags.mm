@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
@@ -37,6 +39,7 @@
 #include "rhino/widgets/text/formats.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 
+using data::outcomes::borrowed;
 using data::outcomes::each;
 using data::outcomes::Overloaded;
 using data::outcomes::require;
@@ -507,7 +510,7 @@ auto Motion_start::at(const Reader& reader, const rhino_motion& motion, std::spa
     const ON_Plane plane = local ? held() : motion.kind == rhino_motion_kind_outward ? station_of(reader, motion) : frame_at(reader, motion);
     Motion_axes frame{.plane = plane, .directions = axes_of(plane), .slots = {}, .count = static_cast<std::size_t>(std::popcount(motion.axes))};
     std::ranges::copy(std::views::indices(frame.slots.size()) | std::views::filter([axes = motion.axes](std::size_t axis) { return (axes & (1U << axis)) != 0U; }), frame.slots.begin());
-    auto track = motion.kind == rhino_motion_kind_along ? track_of(reader, motion.rail).transform([](const Track& rail) static { return rail; }) : std::nullopt;
+    auto track = motion.kind == rhino_motion_kind_along ? track_of(reader.in_world(), motion.rail).transform([](const Track& rail) static { return rail; }) : std::nullopt;
     const auto length = track.and_then([](const Track& rail) {
         double measured{};
         return rail.by_length && rail.curve->GetLength(&measured) && std::isnormal(measured) ? std::optional{measured} : std::nullopt;
@@ -553,8 +556,7 @@ auto stations_of(const Reader& reader, std::uint32_t primitive) -> std::span<con
 
 auto Calibration::of(const Reader& reader, const rhino_ruler& ruler, std::uint32_t component) -> Calibration {
     const auto motions = drag_motions(reader.rows(), reader.part());
-    const auto found = std::ranges::find_if(motions, [&](const rhino_motion& motion) { return carries(motion, ruler, component); });
-    const auto motion = found == motions.end() ? std::nullopt : std::optional<const rhino_motion&>{*found};
+    const auto motion = data::outcomes::find(motions, [&](const rhino_motion& moved) { return carries(moved, ruler, component); });
     return {.reader = reader, .motion = motion, .offset = motion.transform([component](const rhino_motion& placed) { return component - placed.components.first; }).value_or(0U)};
 }
 
@@ -563,8 +565,7 @@ auto ruler_label(const Reader& reader, const rhino_ruler& ruler, double value, s
     auto labels = slice(rows.graduations, ruler.graduations) | std::views::reverse | std::views::transform([&](const rhino_graduation& graduation) {
         return rung_of(reader, ruler, graduation)(value).transform([&](double index) { return tick_writer_of(rows, graduation, document, space)({.value = value, .index = index}); });
     }) | std::views::join;
-    const auto match = labels.begin();
-    return match == labels.end() ? std::nullopt : std::optional{*match};
+    return borrowed(labels.begin(), labels.end());
 }
 
 auto digest_of(std::ranges::input_range auto&& values, std::uint64_t seed) -> std::uint64_t {
@@ -716,8 +717,7 @@ auto tick_of(const Reader& reader, std::uint32_t component) -> std::optional<dou
             });
         });
     }) | std::views::join;
-    const auto found = increments.begin();
-    return found == increments.end() ? std::nullopt : std::optional{*found};
+    return borrowed(increments.begin(), increments.end());
 }
 
 auto steps_of(const rhino_component& component, double increment, double value) -> std::optional<double> {

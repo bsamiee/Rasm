@@ -13,15 +13,16 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
-from rasm.datablocks.animation.curves import held_curves, held_drivers
+from rasm.datablocks.animation import held_curves, held_data, held_drivers
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence, property_identifier
-from rasm.datablocks.ids.references import embedding_id
-from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.ids.references import embedding
+from rasm.datablocks.rna.contents import Address, anchor, Held, held_at, Items, replaced
+from rasm.datablocks.rna.descriptors import member_at
 from rasm.datablocks.rna.paths import joined
-from rasm.datablocks.rna.structs import held_path, path_from_id, RnaOwner, struct_at
-from rasm.datablocks.rna.values import scalar_value
-from rasm.datablocks.rna.writes import Address, anchor, Assignable, Held, held_at, Items, member_at, put, replaced, traced, WriteReport
+from rasm.datablocks.rna.structs import path_from_id, RnaOwner, struct_at
+from rasm.datablocks.rna.values import Assignable, scalar_value
+from rasm.datablocks.rna.writes import put, traced, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import accumulated, combined, converted_value, Outcome, typed
@@ -183,7 +184,7 @@ class RevertibleEdit[T = None](msgspec.Struct, frozen=True, kw_only=True):
 
         def applied(held: Ledger) -> Outcome[WriteReport]:
             chosen = canonical({at: value for owner, snapshot in rows for at, value in replaced(owner, snapshot.values).items()})
-            before = dict(chosen)
+            before = chosen.copy()
 
             def write(owner: RnaOwner, snapshot: Snapshot) -> WriteReport:
                 answer, moved = traced(owner, snapshot.values)
@@ -293,14 +294,14 @@ def parted(changes: tuple[Change, ...], gone: Collection[Edit], /) -> tuple[tupl
 
 def canonical(values: Mapping[Address, Held], /) -> dict[Address, Held]:
     """Names each member by the data-block that holds it, so every tool names it alike, and data embedded in another one by that one."""
-    embedding = cache(lambda block: embedding_id(block).bind(lambda root: held_path(block, root).map(lambda place: (root, place))))
+    belongs = cache(embedding)
 
     def named(root: RnaOwner, path: str) -> Address:
         for holder, member in member_at(root, path).to_list():
             block, place = anchor(holder)
             if isinstance(block, bpy.types.ID):
-                outer, base = embedding(block).default_value((block, "")) if block.is_embedded_data else (block, "")
-                return outer, joined(joined(base, place), member.name)
+                outer, prop = belongs(block, bpy.data) or (block, None)
+                return outer, joined(joined("" if prop is None else prop.identifier, place), member.name)
         return root, path
 
     return {named(*at): value for at, value in values.items()}
@@ -316,15 +317,15 @@ def animated(block: RnaOwner, path: str, /) -> frozenset[int]:
     """Returns the elements of a member an F-curve, a strip or a driver computes, the first one for a member that is a single value."""
 
     def curves(owner: bpy.types.ID) -> Iterable[bpy.types.FCurve]:
-        data = getattr(owner, "animation_data", None)
-        strips = (strip for track in (data.nla_tracks if isinstance(data, bpy.types.AnimData) else ()) for strip in track.strips)
+        data = held_data(owner)
+        strips = (strip for track in (() if data is None else data.nla_tracks) for strip in track.strips)
         bags = (held_drivers(owner), held_curves(owner), *(held_curves(owner, strip.action_slot) for strip in strips if strip.action_slot is not None))
         return (curve for bag in bags if bag is not None for curve in bag if not curve.mute)
 
     for holder, member in member_at(block, path).to_list():
-        (owner, place), index = anchor(holder), member.array_index.to_optional() if isinstance(member, Descriptor) else None
+        (owner, place), index = anchor(holder), member.array_index.to_optional()
         if isinstance(owner, bpy.types.ID):
-            name = joined(place, member.prop.identifier if isinstance(member, Descriptor) else member.name)
+            name = joined(place, member.identifier)
             held = frozenset(curve.array_index for curve in curves(owner) if curve.data_path == name)
             return held if index is None else frozenset({0}) if index in held else frozenset()
     return frozenset()
@@ -350,7 +351,7 @@ def decoded(value: object, /) -> Held:
 
     def single(held: object) -> Assignable:
         match held:
-            case list() as items:
+            case list(items):
                 return tuple(map(scalar_value, items))
             case bpy.types.ID() | bytes() | None:
                 return held
@@ -358,7 +359,7 @@ def decoded(value: object, /) -> Held:
                 return scalar_value(held)
 
     match value:
-        case {"values": dict() as items}:
+        case {"values": dict(items)}:
             return Items({str(path): single(held) for path, held in items.items()})
         case _:
             return single(value)

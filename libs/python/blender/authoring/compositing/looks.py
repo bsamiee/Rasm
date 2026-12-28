@@ -26,19 +26,21 @@ from rasm.addons.operators.files import FileHandler, OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
-from rasm.compositing.color.luts import reloaded
+from rasm.compositing.color.transform_nodes import reloaded
 from rasm.compositing.effects.color.colorspace import LUT
 from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.panels.fields import holds_file
-from rasm.compositing.previews.tiles import TilePlan
+from rasm.compositing.previews import TilePlan
 from rasm.compositing.registration import EffectChain
-from rasm.compositing.stacks.layers import Adjustment, LayerStack
+from rasm.compositing.stacks.layers import Adjustment, LayerStack, NodeSource, PictureFile, StackLayer
 from rasm.compositing.stacks.looks import Look, SceneLook
 from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import display_view, working_space
+from rasm.image_data.images import IMAGE_EXTENSIONS
+from rasm.image_data.settings import ImageSettings
 from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.rasters.color.processors import called
 from rasm.rasters.files.luts import LutFormat, LutOutput
@@ -71,7 +73,7 @@ class LookFile[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=Tr
 
     look: Look[SceneLook[R]]
     view: SavedView | None = None
-    files: dict[str, bytes] = {}
+    files: Mapping[str, bytes] = {}
 
 
 class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -100,7 +102,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return context_member(call.context, bpy.types.Scene).bind(lambda scene: self.write(call.addon, scene, call.paths[0])).map(told)
 
-        return Operator.of(condition=~JobRunning(kind="RENDER"), invoke=SaveFile(extensions=lambda _: (self.suffix,)), options=frozenset(), icon="EXPORT")(save_look)
+        return Operator.of(condition=~JobRunning(kind="RENDER"), invoke=SaveFile(extensions=(self.suffix,)), options=frozenset(), icon="EXPORT")(save_look)
 
     @cached_property
     def opening(self) -> Operator:
@@ -118,7 +120,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return combined(self.read(path), context_member(call.context, bpy.types.Scene)).bind(given)
 
-        return Operator.of(condition=~JobRunning(kind="RENDER"), invoke=OpenFiles(extensions=lambda _: (self.suffix,)), icon="IMPORT")(open_look)
+        return Operator.of(condition=~JobRunning(kind="RENDER"), invoke=OpenFiles(extensions=(self.suffix,)), icon="IMPORT")(open_look)
 
     def declarations(self, _addon: Addon, /) -> Declarations:
         """Returns the menu entries of both commands and the handler of dropped files, which takes the suffix from the LUT effect."""
@@ -147,7 +149,8 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Reads the look a scene has, with the files and the view it needs."""
 
         def joined(look: SceneLook) -> Outcome[LookFile]:
-            paths = dict.fromkeys(path for entry in look.entries for path in file_fields(entry.record).values())
+            layers = () if look.stack is None else look.stack.walked()
+            paths = dict.fromkeys((*(path for entry in look.entries for path in file_fields(entry.record).values()), *(path for layer in layers for path in picture_file(layer))))
             files = accumulated(read_bytes(Path(bpy.path.abspath(path))) for path in paths).map(lambda found: dict(zip(paths, found, strict=True)))
             view = Ok(None) if self.forms(look) else Snapshot.capture(scene.view_settings).map(lambda found: SavedView(display=scene.display_settings.display_device, settings=found))
             return combined(files, view).map(lambda found, shown: LookFile(look=Look.of(look), files=found, view=shown))
@@ -264,13 +267,22 @@ def file_fields(record: CompositorRecord, /) -> Mapping[str, str]:
     return {field.name: path for field in msgspec.structs.fields(record) if holds_file(field.type) and (path := getattr(record, field.name))}
 
 
+def picture_file(layer: StackLayer, /) -> tuple[str, ...]:
+    """Returns the file of the image a layer shows, none for a sequence, tiles or a movie, which stay where they are."""
+    match layer.source:
+        case NodeSource(picture=PictureFile(path=path, settings=ImageSettings(source=None))) if path.lower().endswith(IMAGE_EXTENSIONS) and Path(bpy.path.abspath(path)).is_file():
+            return (path,)
+        case _:
+            return ()
+
+
 def shown(scene: bpy.types.Scene, view: SavedView, scope: ExitStack, /) -> Outcome[object]:
     """Shows a scene through a saved display and view."""
     return write(scene, {"display_settings.display_device": view.display}, scope=scope).bind(lambda _: view.settings.apply(scene.view_settings, scope=scope).outcome)
 
 
 def relinked(addon: Addon, files: Mapping[str, bytes], look: SceneLook, /) -> Outcome[SceneLook]:
-    """Points each effect at its file: where it was if that file is unchanged, else a copy in the add-on's folder."""
+    """Points each effect and layer at its file: where it was if that file is unchanged, else a copy in the add-on's folder."""
 
     def placed(path: str, held: bytes) -> Outcome[tuple[str, str]]:
         original, name = Path(bpy.path.abspath(path)), Path(path)
@@ -283,8 +295,13 @@ def relinked(addon: Addon, files: Mapping[str, bytes], look: SceneLook, /) -> Ou
         return msgspec.structs.replace(entry, _record=msgspec.structs.replace(entry.record, **named)) if named else entry
 
     def renamed(paths: Mapping[str, str]) -> SceneLook:
-        layers = () if look.stack is None else tuple(msgspec.structs.replace(layer, _effects=tuple(moved(paths, entry) for entry in layer.effects)) for layer in look.stack.layers)
-        return msgspec.structs.replace(look, effects={name: moved(paths, held) for name, held in look.effects.items()}, stack=None if look.stack is None else LayerStack(layers))
+        def placed(layer: StackLayer) -> StackLayer:
+            source = layer.source
+            if isinstance(source, NodeSource) and source.picture is not None:
+                source = msgspec.structs.replace(source, picture=msgspec.structs.replace(source.picture, path=paths.get(source.picture.path, source.picture.path)))
+            return msgspec.structs.replace(layer, source=source, _effects=tuple(moved(paths, entry) for entry in layer.effects))
+
+        return msgspec.structs.replace(look, effects={name: moved(paths, held) for name, held in look.effects.items()}, stack=None if look.stack is None else look.stack.edited(placed))
 
     return accumulated(starmap(placed, files.items())).map(dict[str, str]).map(renamed)
 
@@ -294,7 +311,7 @@ def narrowed(stack: LayerStack, keeps: Callable[[Entry], bool], /) -> LayerStack
     layers = tuple(
         msgspec.structs.replace(layer, _effects=tuple(filter(keeps, layer.effects)))
         for layer in stack.composited()
-        if isinstance(layer.source, Adjustment) and layer.visible and not layer.blend.masks and any(map(keeps, layer.effects))
+        if isinstance(layer.source, Adjustment) and not layer.blend.masks and any(map(keeps, layer.effects))
     )
     return LayerStack(layers) if layers else None
 

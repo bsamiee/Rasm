@@ -25,14 +25,13 @@ from rasm.addons.operators.operator import Call, Draw, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import DEFAULT_CONTEXT, Panel
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
-from rasm.addons.settings.attachments import Attached, Attachment
+from rasm.addons.settings.attachments import Attached, Attachment, PropertyOwner
 from rasm.addons.settings.definitions import group_target, property_definitions
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.structs import BpyStruct, context_member, path_from_context, property_at, rna_definition
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.storage import PropertyOwner
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.history import Retention
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -207,7 +206,7 @@ class Form(msgspec.Struct, frozen=True, dict=True):
         def located(read: HostReader) -> Outcome[PropertyOwner]:
             pointer = getattr(context, self.pointer, None)
             host = Some(pointer) if isinstance(pointer, self.attachment.owner) else read(context, context)
-            return host.to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=self.attachment.owner))
+            return present("bpy.context", self.attachment.owner, host)
 
         return combined(self.attachment.bound(addon), self.host_reader(addon).bind(located)).outcome
 

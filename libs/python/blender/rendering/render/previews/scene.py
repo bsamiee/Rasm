@@ -31,13 +31,12 @@ from rasm.nodes.expressions.values import Expr, mix, set_alpha
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import DATA_TYPES
-from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.processors import space_processor, WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
 from rasm.render.cameras import framed
@@ -58,12 +57,13 @@ class Readback(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     plane: NDArray[numpy.float32]
     colorspace: str
-    values: Option[NDArray[numpy.float32]] = NOTHING
+    values: NDArray[numpy.float32] | None = None
 
     @property
     def uniform(self) -> Option[float]:
         """Mean of the samples where their range is within a thousandth of their magnitude."""
-        return self.values.filter(lambda held: held.size > 0 and float(numpy.ptp(held)) <= 1e-3 * max(1.0, float(numpy.abs(held).max()))).map(lambda held: float(held.mean()))
+        held = self.values
+        return Some(float(held.mean())) if held is not None and held.size > 0 and float(numpy.ptp(held)) <= 1e-3 * max(1.0, float(numpy.abs(held).max())) else NOTHING
 
     def formed(self, view: DisplayView, config: PyOpenColorIO.Config) -> Outcome[Self]:
         """Applies a display view to the captured pixels."""
@@ -98,12 +98,10 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             def environment(scene: bpy.types.Scene) -> Outcome[None]:
                 match staging.lighting.ambient:
                     case IdName() as named:
-                        world = named.resolve(bpy.types.World).to_result_with(partial(Fault.of, Reason.ABSENT, bpy.data.worlds, member=named.name))
+                        world = named.resolve(bpy.types.World)
                     case _:
                         held = self.world.acquire(addon.manifest.id, lambda: bpy_call("Preview World", bpy.data.worlds.new, "Preview World"))
-                        world = combined(held, staging.lighting.graph()).bind(
-                            lambda block, graph: tree_of(block).bind(lambda tree: reconcile_tree(graph, tree, addon.manifest.id)).map(lambda _: block)
-                        )
+                        world = combined(held, staging.lighting.graph()).bind(lambda block, graph: reconcile_tree(graph, block, addon.manifest.id).map(lambda _: block))
                 return world.bind(lambda block: write(scene, {"world": block}, scope=release)).map(lambda _: None)
 
             def viewed(scene: bpy.types.Scene, camera: bpy.types.Object, data: bpy.types.Camera) -> Outcome[None]:
@@ -198,7 +196,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                     return Multilayer.read(Path(directory, f"{item}.exr")).bind(lambda file: file.picked(("",), channels))
 
                 def readback(_: object) -> Outcome[Readback]:
-                    samples = combined(read("value", "R"), read("coverage", "R")).map(_covered) if staging.value else Ok(NOTHING)
+                    samples = combined(read("value", "R"), read("coverage", "R")).map(_covered) if staging.value else Ok(None)
                     return combined(read("image", "R", "G", "B", "A"), samples).map(lambda plane, values: Readback(plane=plane, colorspace=colorspace, values=values))
 
                 added = remove_on_exit(release, aovs.remove, bpy_call(scene, aovs.add)).map(measured) if staging.value else Ok(dict[str, Expr]())
@@ -215,9 +213,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             lambda owners: Snapshot.capture(scene, owners) if owners else Ok(Snapshot.of(bpy.types.Scene, {}))
         )
         previewed = accumulated(
-            Descriptor.resolve(bpy.types.Scene, preview, bpy.types.Property).bind(
-                lambda held: struct_at(scene, held.owner).map(lambda owner: (final, held.read(owner))).to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member=held.owner))
-            )
+            Descriptor.resolve(bpy.types.Scene, preview, bpy.types.Property).bind(lambda held: present(scene, held.owner, struct_at(scene, held.owner).map(lambda owner: (final, held.read(owner)))))
             for final, preview in samples.to_list()
         )
 
@@ -286,10 +282,10 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _covered(samples: NDArray[numpy.float32], coverage: NDArray[numpy.float32], /) -> Option[NDArray[numpy.float32]]:
+def _covered(samples: NDArray[numpy.float32], coverage: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     alpha = coverage[..., 0]
     mask = alpha > 0.5
-    return Some(samples[..., 0][mask] / alpha[mask])
+    return samples[..., 0][mask] / alpha[mask]
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

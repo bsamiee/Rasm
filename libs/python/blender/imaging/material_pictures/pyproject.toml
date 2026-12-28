@@ -1,0 +1,33 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-material-pictures"
+version           = "0.1.0"
+description       = "Picture and measured look of every material the library ships, to show and to find them by"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.material_pictures"]
+import-namespaces = ["rasm"]
+requires-python   = ">=3.13"
+
+[dependency-groups]
+build = ["hatchling", "packaging"]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling", "packaging"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-material-pictures"]
+exclude                    = ["*", "!*.py", "!py.typed", "hatch_build.py"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/material_pictures" }
+
+[tool.hatch.build.hooks.custom]
+configuration = { darwin = "xcode", linux = "release", win32 = "release" }
+files         = ["{}.json", "{}"]
+projects      = ["rasm-materials-looks"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "hatch_build.py" }, { file = "../../../../../.artifacts/cmake/{release,xcode}/rasm-materials-looks/rasm-materials-looks.json" }] # An editable install holds the pictures a build in this checkout wrote

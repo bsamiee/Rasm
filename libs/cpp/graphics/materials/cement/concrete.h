@@ -90,20 +90,19 @@ inline auto material_cement::set(const material_matrix matrix, const float gaine
 
     const Formed_face face = form.pressed(held, ties.rim(held));
     const bool layered = lifts.height > 0.0F;
-    const Lift lift = layered ? lifts.laid(held.site, wall_period(held)) : Lift{};
+    const Lift lift = layered ? lifts.laid(held.site, held.period) : Lift{};
     const Dual<2> worn = max(held.surroundings.worn, 0.0F);
     const Dual<2> skin = 1.0F - saturate((worn + face.state.unit.break_depth.field() + exposure.recess) / metal::max(matrix.skin.thickness, finest_relief));
 
     // --- [BODY]
 
     const float risen = layered ? lifts.tone * lift.visibility(held.site).value * lift.standard + lift.gathered(lifts, held.site) : 0.0F;
-    const auto drawn = [&] {
-        const uint pour = layered ? lift.key : face.draw;
-        return float3(batches.first[row_drawn<&material_batch::share, &material_batch::name>(batches, [&](const uint name) { return unit_draws(pour, seed, name).x; })].tint);
-    };
+    const uint pour = layered ? lift.key : face.draw;
+    const material_batch batch = row_at(batches, 1U + row_drawn<&material_batch::share, &material_batch::name>(batches, [&](const uint name) { return unit_draws(pour, seed, name).x; }));
+    const bool mixed = batches.count > 0U;
     const material_matrix closed = with<&material_matrix::skin>(matrix, with<&material_skin::burnish>(matrix.skin, matrix.skin.burnish * face.polish));
     const material_mix poured{
-        .matrix = cement.set(closed, skin.value * (risen - face.drawn.value - cement.dryness), batches.count > 0U ? drawn() : float3(1.0F)),
+        .matrix = cement.set(closed, skin.value * (risen - face.drawn.value - cement.dryness), mixed ? float3(batch.tint) : float3(1.0F)),
         .aggregate = aggregate,
         .exposure = with<&material_exposure::debonding>(exposure, face.state.unit.sawn == 0U ? exposure.debonding * face.state.unit.broken.value : 0.0F)
     };
@@ -115,7 +114,8 @@ inline auto material_cement::set(const material_matrix matrix, const float gaine
         return {.bubbles = hole.occupied_share() * near, .sunk = hole.front.relief * near};
     };
     const Matrix_face cast = air.volume > 0.0F ? trapped() : Matrix_face{};
-    return pierced(form.marked(poured.cast(face.state, cast), held, skin * (1.0F - cast.bubbles)) >> with<&material_lifts::tone, &material_lifts::bleed>(lifts, 0.0F, 0.0F) >> ties);
+    const Surface_state wall = form.marked(poured.cast(face.state, cast), held, skin * (1.0F - cast.bubbles)).with<&Surface_state::lot>(mixed ? batch.name : face.state.lot);
+    return pierced(wall >> with<&material_lifts::tone, &material_lifts::bleed>(lifts, 0.0F, 0.0F) >> ties);
 }
 
 #endif

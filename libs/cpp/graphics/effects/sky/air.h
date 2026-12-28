@@ -33,7 +33,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_sky_datum : uint
 } effect_sky_datum;
 
 typedef struct SUBJECT(light) effect_sky_matter {
-    float extinction PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Light lost along a meter at 0.55 um where the matter is densest. 3.912 over the distance at which a dark hill fades")
+    float extinction PARAMETER(parameter_unit_per_meter, 0.0F, __FLT_MAX__, "Light lost along a meter at 0.55 um where the matter is densest. 3.912 over the distance at which a dark hill fades")
         USUAL(1.0e-6F, 0.05F);
     float power PARAMETER(parameter_unit_one, -1.0F, 4.0F, "Power of wavelength by which that loss falls. 4 for molecules, 1.3 for haze, 0 for fog");
     packed_float4 spectrum PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Loss at 0.45, 0.51, 0.57 and 0.63 um over that at 0.55. All 0 follows the power") USUAL(0.0F, 2.0F);
@@ -47,7 +47,7 @@ typedef struct SUBJECT(light) effect_sky_matter {
 
 typedef struct SUBJECT(light) effect_sky_air {
     effect_sky_matter matter[effect_sky_most_matter];
-    uint32_t count COUNTS("matter");
+    uint32_t count PARAMETER(parameter_unit_one, 0, effect_sky_most_matter, "Kinds of matter in the air") COUNTS("matter");
     packed_float3 ground COLOR("Share of light the ground sends back");
     float elevation PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Height of the ground of the site above sea level. 1200 in Tehran") USUAL(0.0F, 4000.0F);
     float radius PARAMETER(parameter_unit_meter, 1.0F, INFINITY, "Distance from the middle of the planet to sea level. 6.36e6 on Earth");
@@ -59,7 +59,7 @@ typedef struct SUBJECT(light) effect_sky_air {
 typedef struct SUBJECT(light) effect_sky_body {
     packed_float3 direction SUPPLIED("Unit direction toward it, y up");
     float angular_radius PARAMETER(parameter_unit_radian, 0.0F, 0.8F, "Half the angle it covers. 0.00465 for the sun and 0.0045 for the moon from Earth");
-    packed_float3 light PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light above the air over that of the sun at Earth. 2.4e-6 for a full moon") USUAL(0.0F, 4.0F);
+    packed_float3 light PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light above the air over that of the sun at Earth. 2.4e-6 for a full moon") USUAL(0.0F, 4.0F);
     float limb PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkening toward its rim. 0.6 for the sun, 0 for the moon");
     packed_float3 lit SUPPLIED("Unit direction from it toward the light it sends back, as from the moon toward the sun. All 0 for a body that shines itself");
     packed_float3 north SUPPLIED("Direction of its north pole, which turns the picture of its disc a caller gives");
@@ -68,7 +68,7 @@ typedef struct SUBJECT(light) effect_sky_body {
 typedef struct SUBJECT(light) effect_sky_town {
     packed_float2 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Middle of its lit ground along x and z of the scene") USUAL(-50000.0F, 50000.0F) LANES("x", "z");
     float radius PARAMETER(parameter_unit_meter, 1.0F, INFINITY, "Distance from there to its edge. Infinite for ground that glows everywhere") USUAL(500.0F, 30000.0F);
-    packed_float3 light PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Light its ground sends up, 0.3 in the middle of a large city") USUAL(0.0F, 2.0F)
+    packed_float3 light PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, __FLT_MAX__, "Light its ground sends up, 0.3 in the middle of a large city") USUAL(0.0F, 2.0F)
         LANES("red", "green", "blue");
 } effect_sky_town;
 
@@ -149,37 +149,7 @@ PRESET effect_sky_air effect_sky_air_earth SOURCE("Haze as AERONET measured it o
     .top = 1.0e5F
 };
 
-PRESET effect_sky_matter effect_sky_matter_fog = {
-    .extinction = 0.0196F, .color = {1.0F, 1.0F, 1.0F}, .height = 40.0F, .thickness = 20.0F, .datum = effect_sky_datum_ground, .phase = {.first = {.asymmetry = 0.85F}}
-};
-
-PRESET effect_sky_matter effect_sky_matter_dust SOURCE("Desert dust as AERONET measured it, 140 skies, level 2 at 555 nm") = {
-    .extinction = 2.0e-4F,
-    .power = 0.25F,
-    .color = {0.97F, 0.935F, 0.905F},
-    .height = 3000.0F,
-    .thickness = 2500.0F,
-    .profile = effect_sky_profile_layer,
-    .phase = {.first = {.asymmetry = 0.47F, .alpha = 0.7F}, .second = {.asymmetry = 0.94F}, .share = 0.48F}
-};
-
-PRESET effect_sky_matter effect_sky_matter_smoke SOURCE("Savanna smoke as AERONET measured it, 21 skies, level 2 at 555 nm") = {
-    .extinction = 4.0e-4F,
-    .power = 1.8F,
-    .color = {0.83F, 0.845F, 0.86F},
-    .height = 4000.0F,
-    .thickness = 1500.0F,
-    .profile = effect_sky_profile_layer,
-    .phase = {.first = {.asymmetry = 0.57F, .alpha = 0.2F}, .second = {.asymmetry = 0.971F}, .share = 0.03F}
-};
-
-PRESET effect_sky_matter effect_sky_matter_ash = {
-    .extinction = 2.0e-5F, .power = 1.0F, .color = {1.0F, 1.0F, 1.0F}, .height = 20000.0F, .thickness = 5000.0F, .profile = effect_sky_profile_layer, .phase = {.first = {.asymmetry = 0.75F}}
-};
-
 PRESET effect_sky_body effect_sky_body_sun = {.direction = {0.0F, 1.0F, 0.0F}, .angular_radius = 0.00465F, .light = {1.0F, 1.0F, 1.0F}, .limb = 0.6F};
-
-PRESET effect_sky_town effect_sky_town_city = {.radius = 12000.0F, .light = {0.42F, 0.28F, 0.14F}};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

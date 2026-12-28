@@ -3,7 +3,7 @@ internal import Concurrency
 internal import Encoding
 public import Foundation
 internal import Imaging
-public import MaterialsLayout
+internal import MaterialsLayout
 internal import OrderedCollections
 public import Rendering
 public import ShadingLayout
@@ -27,6 +27,7 @@ internal import Synchronization
     }
 
     let handle: material_design
+    private let document = Mutex<JSONValue?>(nil)
     public let library: MaterialLibrary
     private let directory: URL?
     private let held: [String: FieldPicture]
@@ -100,8 +101,10 @@ internal import Synchronization
 
     public func control(at place: String) -> Control? {
         func inner(_ controls: [Control], _ whole: String) -> Control? {
-            controls.first { control in whole == control.place }
-                ?? controls.first { control in whole.hasPrefix("\(control.place).") || whole.hasPrefix("\(control.place)[") }.flatMap { control -> Control? in
+            let own = controls.first { control in whole == control.place }
+            let around = controls.first { control in whole.hasPrefix("\(control.place).") || whole.hasPrefix("\(control.place)[") }
+            return own
+                ?? around.flatMap { control -> Control? in
                     switch control.value {
                     case .part(let controls): inner(controls, whole)
                     case .rows(let rows): inner(rows.flatMap(\.self), whole)
@@ -116,11 +119,13 @@ internal import Synchronization
     }
 
     fileprivate func word(at place: String) -> String {
-        let whole = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
-        let stated = place.split { letter in letter == "." || letter == "[" || letter == "]" }.reduce(whole) { held, key in
-            held?[String(key)] ?? Int(key).flatMap { index in held?.array?.dropFirst(index).first }
+        let whole = document.withLock { held in
+            held = held ?? (try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)))
+            return held
         }
-        return stated?.string ?? ""
+        let keys = place.split { letter in letter == "." || letter == "[" || letter == "]" }
+        let found: JSONValue? = keys.reduce(whole) { held, key in held?[String(key)] ?? Int(key).flatMap { index in held?.array?.dropFirst(index).first } }
+        return found?.string ?? ""
     }
 
     // --- [EDITS]
@@ -178,10 +183,13 @@ internal import Synchronization
     @concurrent public func write(to url: URL, gatheringPictures gathers: Bool = false) async throws(RenderingError) {
         let folder = url.deletingLastPathComponent()
         let pictures = OrderedSet(images.compactMap(\.picture))
-        let names = Dictionary(uniqueKeysWithValues: zip(pictures, pictures.indices.map { index in "\(url.deletingPathExtension().lastPathComponent)_\(index + 1)" }))
-        let paths = try await pictures.elements.concurrentMap { picture async throws(RenderingError) in (picture, try await picture.saved(in: folder, named: names[picture] ?? "", copies: gathers)) }
+        let stem = url.deletingPathExtension().lastPathComponent
+        let paths = try await pictures.elements.indices.concurrentMap { index async throws(RenderingError) -> (FieldPicture, String) in
+            let picture = pictures[index]
+            return (picture, try await picture.saved(in: folder, named: "\(stem)_\(index + 1)", copies: gathers, by: library.pictures.context))
+        }
         let places = Dictionary(uniqueKeysWithValues: paths)
-        let moved = images.compactMap { image in image.picture.flatMap { picture in places[picture] }.map { path in Edit.write(image.place, path) } }
+        let moved = images.compactMap { image -> Edit? in image.picture.flatMap { picture in places[picture] }.map { path in .write(image.place, path) } }
         let design = try moved.isEmpty ? self : applying(moved)
         try RenderingError.bridging(as: RenderingError.unwritten) { try design.text.write(to: url, atomically: true, encoding: .utf8) }
     }
@@ -266,7 +274,8 @@ extension MaterialDesign {
         }
 
         private func listed(_ list: String, around path: Substring) -> [String?] {
-            let outer = sequence(first: path) { path in path.lastIndex(of: ".").map { dot in path[..<dot] } }.dropFirst().map { path in "\(path).\(list)" } + [list]
+            let around: [Substring] = Array(sequence(first: path) { path in path.lastIndex(of: ".").map { dot in path[..<dot] } }.dropFirst())
+            let outer: [String] = around.map { path in "\(path).\(list)" } + [list]
             let named = outer.lazy.compactMap { list -> [Int: String?]? in
                 let rows = entries.compactMap { entry -> (Int, String?)? in
                     let row = entry.place.hasPrefix("\(list)[") && entry.place.hasSuffix("]") ? Int(entry.place.dropFirst(list.count + 1).dropLast()) : nil
@@ -504,7 +513,7 @@ extension MaterialDesign {
 // --- [PICTURES] ------------------------------------------------------------------------
 
 extension FieldPicture {
-    fileprivate func saved(in folder: URL, named name: String, copies: Bool) async throws(RenderingError) -> String {
+    fileprivate func saved(in folder: URL, named name: String, copies: Bool, by context: CIContext) async throws(RenderingError) -> String {
         let image: CIImage?
         let options: [CIImageOption: Any] = holds == .color ? [:] : [.colorSpace: NSNull()]
         switch source {
@@ -527,7 +536,7 @@ extension FieldPicture {
         case nil: throw .refused(RenderingError.Refusal(.unfit, stating: "A picture made for each frame has no file a design can name"))
         case let image?:
             let (extent, width, height) = try image.extent.finitePixelExtent()
-            let pixels = try await CIContext().floatPixels(of: image, in: extent, colorSpace: holds == .color ? PixelColorSpace.extendedLinearSRGB.cgColorSpace : nil, alphaMode: .unpremultiplied)
+            let pixels = try await context.floatPixels(of: image, in: extent, colorSpace: holds == .color ? PixelColorSpace.extendedLinearSRGB.cgColorSpace : nil, alphaMode: .unpremultiplied)
             let file = OpenEXR(width: width, height: height, layers: [OpenEXR.Layer("", channels: ["R", "G", "B", "A"])])
             try await file.write(to: folder.appending(component: "\(name).exr")) { lines in [Array(pixels[(lines.lowerBound * width)..<(lines.upperBound * width)])] }
             return "\(name).exr"

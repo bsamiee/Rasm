@@ -145,7 +145,7 @@
                 "base": "sandfaced",
                 "units": { "bond": "running", "zones": ["segmental"], "size": [0.261, 0.084], "tolerance": { "base": "molded", "tilt": [0.015, 0.015], "thickness": 0.0009 } },
                 "clays": { "limy": { "body": { "matrix": { "porosity": 0.18, "body": { "color": [0.489, 0.363, 0.206] } } } } },
-                "formings": { "sandfaced": { "sand": { "size": 0.0013 } } }
+                "formings": { "sandfaced": { "sand": { "marks": { "size": 0.0013 } } } }
             },
             { "stage": "material_pointing", "base": "sanded", "joint": { "recess": 0.0018 }, "mortar": { "matrix": { "body": { "color": [0.36, 0.306, 0.223] } } } }
         ]
@@ -186,7 +186,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_fired_clay", "base": "pressed", "units": { "size": [0.21, 0.068], "joint": [0.012, 0.012] }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.195, 0.054, 0.031] } } } } }, "formings": ["sandfaced"] },
-            { "stage": "material_spots", "base": "pebbles", "color": [0.6, 0.5, 0.42], "dark": [0.45, 0.33, 0.25], "size": 0.02, "share": 0.16, "relief": -0.08, "opacity": 0.9 },
+            { "stage": "material_spots", "base": "pebbles", "color": [0.6, 0.5, 0.42], "dark": [0.45, 0.33, 0.25], "marks": { "share": 0.1744, "size": 0.02, "depth": 0.04 }, "opacity": 0.9 },
             {
                 "stage": "material_pointing",
                 "base": "cement",

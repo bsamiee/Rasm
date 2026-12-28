@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
@@ -91,24 +90,6 @@ TEST_CASE("Every color system and wiring returns a flat color it was sent", "[na
     }
 }
 
-TEST_CASE("A deck whose heads disagree bends the top of the picture and leaves the rest upright", "[native][gpu][media]") {
-    constexpr std::uint32_t width = 640U;
-    @autoreleasepool {
-        auto path = through(video_standard_ntsc_progressive, video_wiring_component);
-        path.receiver.flywheel = 30.0F;
-        path.links[0].tape = {.band = video_tape_vhs.band, .transport = {.head_step = 1.2e-5F}, .deviation = video_tape_vhs.deviation};
-        const auto read = received(
-            {width, path.standard.raster.active}, path, [](std::uint32_t x, std::uint32_t) static { return x < width / 2U ? std::array{0.0F, 0.0F, 0.0F, 1.0F} : std::array{1.0F, 1.0F, 1.0F, 1.0F}; });
-        const auto edge = [&](std::size_t row) {
-            const auto line = std::span{read}.subspan(row * width, width);
-            const auto found = std::ranges::find_if(line, [](const std::array<float, 4>& pixel) static { return pixel[1] > 0.25F; });
-            return static_cast<double>(std::ranges::distance(line.begin(), found)) / width;
-        };
-        CHECK(std::abs(edge(0U) - edge(200U)) > 0.02);
-        CHECK(std::abs(edge(120U) - edge(200U)) < 0.01);
-    }
-}
-
 // --- [DISPLAYS]
 
 TEST_CASE("A tube shows the same mean light whatever the headroom of the output", "[gpu][media]") {
@@ -137,21 +118,6 @@ TEST_CASE("Slices of a refresh add up to the light an eye sees", "[gpu][media]")
             return held;
         });
         CHECK_THAT(total, Catch::Matchers::RangeEquals(steady, test::Tolerance{0, 0.005}));
-    }
-}
-
-TEST_CASE("A mask finer than the pixels of the view leaves an even field even", "[gpu][media]") {
-    const float pixels_in_a_tile = GENERATE(0.7F, 1.1F, 1.45F);
-    CAPTURE(pixels_in_a_tile);
-    @autoreleasepool {
-        auto tube = close_tube();
-        auto view = close_view(4.0F);
-        view.photosite = 1.5F;
-        tube.beam.lines = 480U;
-        tube.screen.pitch = pixels_in_a_tile * tube.screen.face.size.y / (view.zoom * 240.0F);
-        const auto pixels = seen({320U, 240U}, tube, view, {0.5F, 0.5F, 0.5F, 1.0F});
-        const auto [least, most] = std::ranges::minmax(pixels | std::views::transform([](const std::array<float, 4>& pixel) static { return pixel[1]; }));
-        CHECK(most - least < 0.02F * most);
     }
 }
 

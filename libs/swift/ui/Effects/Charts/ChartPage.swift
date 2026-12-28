@@ -10,13 +10,15 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ChartLayer: Equatable, Sendable {
+public protocol ChartLayer: Equatable, Ranged<EffectFrame>, Sendable {
     func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass]
 
     func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit?
 }
 
 extension ChartLayer {
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { [] }
+
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
         pointer.drawn.map { row in ChartHit(row: row, across: pointer.values.x...pointer.values.x, up: pointer.values.y...pointer.values.y) }
     }
@@ -102,9 +104,7 @@ extension ChartPage {
 
 extension ChartPage {
     func channels(_ channels: [ChartChannel], graph: borrowing PassGraph) throws(RenderingError) -> (records: [chart_channel], buffers: [any MTLBuffer]) {
-        let all = channels.flatMap { channel in
-            channel.stops.map { stop in SIMD8(lowHalf: SIMD4(stop.share, 0, 0, 0), highHalf: stop.color.sRGB(in: context).faded(by: channel.opacity)) }
-        }
+        let all = channels.flatMap { channel in channel.stops.map { stop in SIMD8(lowHalf: SIMD4(stop.share, 0, 0, 0), highHalf: stop.color.sRGB(in: context).faded(by: channel.opacity)) } }
         let knots = try session.resources(of: ChartChannel.self, for: all, in: graph) { allocator throws(RenderingError) in
             try allocator.buffer(copying: (all.isEmpty ? [.zero] : all).map { stop in field_knot(at: stop.lowHalf.x, value: stop.highHalf) }.span, label: "Chart.Knots")
         }
@@ -138,8 +138,9 @@ extension ChartPage {
         var laid = unsafe chart_scaled(colors.scale, columns: lattice.columns, rows: lattice.rows, width: Float(target.width), height: Float(target.height))
         unsafe (laid.frame, laid.lattice) = (frame.record(in: CGRect(x: 0, y: 0, width: target.width, height: target.height)), lattice)
         unsafe laid.edge = chart_edge(corners: edge.corners * min(scale.x, scale.y), gap: edge.gap * scale, least: edge.least * scale)
-        unsafe (laid.sizing, laid.encoding) = (held(sizing, in: 0...1), placement.encoding)
-        return try unsafe [colors.pass(values, in: lane, covering: coverage, tinted: tints, into: picture, laid: laid, resolving: context)] + ImagePresentation().passes(picture, into: target, load: .load)
+        unsafe (laid.sizing, laid.encoding) = (sizing, placement.encoding)
+        return try unsafe [colors.pass(values, in: lane, covering: coverage, tinted: tints, into: picture, laid: laid, resolving: context)]
+            + ImagePresentation().passes(picture, into: target, load: .load)
     }
 }
 
@@ -157,9 +158,7 @@ extension ChartPointer {
         return across.flatMap { across in up.map { up in ChartHit(row: row, across: across, up: up, value: value, turn: turn) } }
     }
 
-    func texel(
-        at cell: SIMD2<UInt32>, of picture: @Sendable (ComputeEffectSession, inout PassGraph) throws(RenderingError) -> (any MTLTexture)?
-    ) async throws(RenderingError) -> SIMD4<Float>? {
+    func texel(at cell: SIMD2<UInt32>, of picture: @Sendable (ComputeEffectSession, inout PassGraph) throws(RenderingError) -> (any MTLTexture)?) async throws(RenderingError) -> SIMD4<Float>? {
         let found = try renderer.device.buffer(copying: SIMD4<Float>(repeating: .nan), label: "Chart.Cell")
         let session = ComputeEffectSession(device: renderer.device)
         let ticket = try await renderer.offscreen.submit(label: "Chart.Cell") { graph throws(RenderingError) in

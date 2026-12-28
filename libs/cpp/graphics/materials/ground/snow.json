@@ -54,6 +54,19 @@
             "synonyms": ["wet snow", "slushy snow"],
             "source": "studies/evidence/masonry/ground.md [05]: melt and freeze grains from 0.65 mm. Wet snow holds 3 to 6% of water by volume before it drains"
         },
+        "slush": {
+            "base": "melting",
+            "fall": 0.02,
+            "snow": { "pitch": 0.012, "relief": 0.0015, "moisture": 1.0, "mottle": 0.3, "patch": 0.08, "body": { "roughness": 0.2 } },
+            "swell": { "amplitude": 0.003, "wavelength": 0.25 },
+            "density": 0.845,
+            "radius": 0.00093,
+            "leveling": 0.95,
+            "repose": 0.3,
+            "dirt": [10.5, 10.0, 11.5],
+            "synonyms": ["salted snow", "snow broth"],
+            "source": "studies/evidence/masonry/ground.md [05]: slush of 775 kg/m3, 650 to 900. Its dirt lets 20 mm over asphalt give back the middle sample, 0.506 0.513 0.489, by Kubelka and Munk. Its depth and relief are choices"
+        },
         "firn": {
             "base": "fresh",
             "age": 0.35,
@@ -81,7 +94,7 @@
             "snow": { "relief": 0.0, "porosity": 0.0, "body": { "roughness": 0.12 } },
             "density": 1.0,
             "radius": 0.01,
-            "synonyms": ["rain crust", "sun crust", "firnspiegel"],
+            "synonyms": ["rain crust", "sun crust", "firnspiegel", "black ice", "freezing rain"],
             "source": "studies/evidence/masonry/ground.md [05]: rain and sun leave a thin, clear film of ice. Its thickness is a choice, as the classification gives none"
         },
         "hoarfrosted": { "base": "settled", "snow": { "pitch": 0.009, "relief": 0.0022 }, "hoar": 0.009, "synonyms": ["surface hoar"], "source": "studies/evidence/masonry/ground.md [05]: surface hoar of 0 to 14 mm in open forest" },
@@ -89,7 +102,7 @@
             "base": "melting",
             "fall": 0.2,
             "age": 0.1,
-            "snow": { "pitch": 0.03, "relief": 0.004, "moisture": 0.2, "mottle": 0.6, "spots": { "color": [0.12, 0.1, 0.08], "dark": [0.03, 0.028, 0.026], "opacity": 0.9, "size": 0.006, "share": 0.1, "relief": 0.3, "raggedness": 0.3, "roughness": 0.9, "halvings": 3, "seed": 15 } },
+            "snow": { "pitch": 0.03, "relief": 0.004, "moisture": 0.2, "mottle": 0.6, "spots": { "color": [0.12, 0.1, 0.08], "dark": [0.03, 0.028, 0.026], "opacity": 0.9, "marks": { "base": "specks", "share": 0.1054, "size": 0.006, "depth": -0.15, "raggedness": 0.3, "halvings": 3, "seed": 15 }, "roughness": 0.9 } },
             "density": 0.5,
             "dirt": [30.0, 42.0, 60.0],
             "synonyms": ["dirty snow", "roadside snow", "plowed bank"],
@@ -97,8 +110,8 @@
         }
     },
     "material_thaw": {
-        "mild_night": { "melt": 0.0075, "ripening": 2.0, "holding": 1.0, "seed": 21, "source": "A day at 3 degrees above freezing at 2.74 mm of water a degree, within the 1.6 to 6 of the USDA National Engineering Handbook 630, chapter 11" },
-        "warm_spell": { "base": "mild_night", "melt": 0.03, "seed": 22, "source": "The same rate over four such days" },
+        "mild_night": { "melt": 0.0082, "ripening": 2.0, "holding": 1.0, "seed": 21, "source": "A day at 3 degrees above freezing at 2.74 mm of water a degree, within the 1.6 to 6 of the USDA National Engineering Handbook 630, chapter 11" },
+        "warm_spell": { "base": "mild_night", "melt": 0.0329, "seed": 22, "source": "The same rate over four such days" },
         "suncups": {
             "cups": { "pitch": [0.4, 0.4], "depth": -0.07, "flattening": 0.0, "rounding": 0.15, "scatter": 0.8, "spread": 0.5 },
             "melt": 0.058,
@@ -134,7 +147,7 @@
             "source": "studies/evidence/masonry/ground.md [05]: a boot sinks through soft new snow to its firm base",
             "stages": [
                 { "stage": "material_snow", "base": "fresh", "age": 0.006, "dirt": [0.12, 0.14, 0.19] },
-                { "stage": "material_tracks", "base": "walkers", "strength": { "base": "snow", "firm": 0.13 } }
+                { "stage": "material_tracks", "base": "walkers" }
             ]
         },
         "driven_snow": {
@@ -143,7 +156,7 @@
             "source": "studies/evidence/masonry/ground.md [05]: a tire packs snow of any density to about 550 kg/m3",
             "stages": [
                 { "stage": "material_snow", "base": "fresh", "age": 0.003, "dirt": [0.4, 0.45, 0.6] },
-                { "stage": "material_tracks", "base": "car", "strength": { "base": "snow", "firm": 0.13 } }
+                { "stage": "material_tracks", "base": "car" }
             ]
         },
         "raised_footprints": {
@@ -154,7 +167,7 @@
                 { "stage": "material_bed", "base": "compacted_gravel" },
                 { "stage": "material_litter", "base": "wet_leaves" },
                 { "stage": "material_snow", "base": "fresh", "fall": 0.09, "age": 0.003, "snow": { "moisture": 0.35 } },
-                { "stage": "material_tracks", "base": "walkers", "strength": { "base": "snow", "firm": 0.07 }, "lanes": { "spacing": 1.6, "share": 1.0 }, "disorder": 0.0, "crossings": 1 },
+                { "stage": "material_tracks", "base": "walkers", "lanes": { "spacing": 1.6, "share": 1.0 }, "disorder": 0.0, "crossings": 1 },
                 { "stage": "material_thaw", "base": "mild_night" }
             ]
         },
@@ -213,6 +226,459 @@
             "stages": [
                 { "stage": "material_snow", "base": "plowed", "fall": 0.4 },
                 { "stage": "material_thaw", "base": "warm_spell", "melt": 0.1 }
+            ]
+        },
+        "layered_snow": {
+            "width": 2.5,
+            "synonyms": ["snow on trodden snow", "old and new snow", "half filled footprints in snow"],
+            "source": "studies/evidence/masonry/ground.md [05]: snow five weeks old under a melt and freeze crust, with a day of new snow over the prints in it. The depths are choices",
+            "stages": [
+                { "stage": "material_snow", "base": "fresh", "name": "first_fall", "fall": 0.12, "age": 0.1, "snow": { "moisture": 0.35 } },
+                { "stage": "material_snow", "base": "crust" },
+                { "stage": "material_tracks", "base": "walkers", "breaking": { "base": "crushed", "depth": 0.004 } },
+                { "stage": "material_snow", "base": "fresh", "name": "second_fall", "fall": 0.05, "age": 0.003, "snow": { "moisture": 0.35, "seed": 4 } }
+            ]
+        },
+        "half_thawed_snow": {
+            "width": 2.5,
+            "synonyms": ["patchy snow", "thawing snow", "last snow"],
+            "source": "studies/evidence/masonry/ground.md [05]: two mild days at 3 degrees and 2.74 mm of water a degree over two falls. Which day it is, and that a cart and people passed before, are choices",
+            "stages": [{ "chain": "layered_snow" }, { "stage": "material_tracks", "base": "cart", "lanes": { "spacing": 8.0 }, "passes": 1.0 }, { "stage": "material_litter", "base": "winter_grit" }, { "stage": "material_thaw", "base": "mild_night", "melt": 0.0164 }]
+        },
+        "driven_slush": {
+            "width": 4.0,
+            "synonyms": ["slush in wheel tracks", "slushy road"],
+            "source": "studies/evidence/masonry/ground.md [05]: slush of 775 kg/m3. Wheels press it aside down to the road, and what they leave there melts first. The melt is a choice",
+            "stages": [
+                { "stage": "material_snow", "base": "slush" },
+                { "stage": "material_tracks", "base": "car" },
+                { "stage": "material_thaw", "base": "mild_night", "melt": 0.0015, "ripening": 0.0 }
+            ]
+        },
+        "icicle_drip": {
+            "width": 2.4,
+            "synonyms": ["drip line", "eaves drip", "dripping icicles"],
+            "source": "Spacing of icicles, Cold Regions Science and Technology 1993: 2 cm apart along an edge, whatever the weather. How deep the drops melt, how far they spread and that their splash froze again are choices. Hand the chain other drops for another line",
+            "fields": {
+                "drops": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "shape": { "operation": "repeated", "frame": { "rows": { "[0]": [0.02, 0.0], "[1]": [0.0, 2.4], "[2]": [0.0, 1.2] } }, "second": [1.0, 0.0, 1.0, 0.0] } },
+                        { "shape": { "operation": "ellipse", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [0.003, 0.003, 2.0, 0.0] } }
+                    ],
+                    "depth": 1
+                }
+            },
+            "stages": [
+                {
+                    "stage": "material_thaw",
+                    "base": "mild_night",
+                    "melt": {
+                        "field": "drops",
+                        "knots": [
+                            [0.0, 0.03],
+                            [0.006, 0.02],
+                            [0.03, 0.004],
+                            [0.08, 0.0]
+                        ],
+                        "blend": "smooth"
+                    }
+                },
+                {
+                    "stage": "material_snow",
+                    "base": "glaze",
+                    "fall": {
+                        "field": "drops",
+                        "knots": [
+                            [0.0, 0.0],
+                            [0.01, 0.0008],
+                            [0.06, 0.0]
+                        ],
+                        "blend": "smooth"
+                    }
+                }
+            ]
+        },
+        "winter": {
+            "width": 3.0,
+            "synonyms": ["October to March", "from leaf fall to thaw", "a winter over any ground"],
+            "source": "Every event reads the ground the ones before it left, so the chain follows any ground. Thaw at 2.74 mm of water a degree and a day, snow and slush by studies/evidence/masonry/ground.md [05], salt by the National Salt Spreading Research Group, and a lift under the 20 mm at which East Sussex repairs a footway. The dates and the depths are choices. Hand it another day, in years since 1 October, or another line for the eave",
+            "fields": {
+                "today": { "stage": "field_value", "value": 0.375, "least": 0.0, "most": 0.5, "unit": "year" },
+                "eave": { "stage": "field_combination", "operation": "apart", "first": { "stage": "field_ramp", "past": "repeated", "start": [0.0, 0.0, 0.0], "end": [0.0, 3.0, 0.0] }, "other": 0.6, "share": 1.0 },
+                "ways": { "stage": "material_wheel_paths", "lanes": { "base": "car_lane", "spacing": 8.0, "gauge": 1.4, "wander": 0.05, "reach": 5.0, "seed": 8 }, "width": 0.12 },
+                "lifted": { "stage": "field_combination", "operation": "above", "first": { "stage": "material_identity", "source": "element", "seed": 8 }, "other": 0.94, "share": 1.0 },
+                "leaning": { "stage": "field_combination", "operation": "product", "first": "lifted", "second": { "stage": "material_piece_side", "base": "upper" }, "second_lane": "y", "share": 1.0 },
+                "frozen": {
+                    "stage": "field_combination",
+                    "operation": "product",
+                    "first": "leaning",
+                    "other": {
+                        "field": "today",
+                        "knots": [
+                            [0.2, 0.0],
+                            [0.23, 1.0],
+                            [0.4, 1.0],
+                            [0.45, 0.4]
+                        ],
+                        "blend": "linear"
+                    },
+                    "share": 1.0
+                },
+                "dripping": {
+                    "stage": "field_combination",
+                    "operation": "product",
+                    "first": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.012 }, "second": "eave", "share": 1.0, "softness": 0.03 },
+                    "other": {
+                        "field": "today",
+                        "knots": [
+                            [0.33, 0.0],
+                            [0.36, 1.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "share": 1.0
+                },
+                "slushy": {
+                    "stage": "field_combination",
+                    "operation": "product",
+                    "first": "ways",
+                    "other": {
+                        "field": "today",
+                        "knots": [
+                            [0.355, 0.0],
+                            [0.365, 1.0],
+                            [0.39, 1.0],
+                            [0.4, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "share": 1.0
+                },
+                "dry": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.3 }, "second": { "stage": "material_reading", "base": "moisture" }, "share": 1.0, "softness": 0.2 },
+                "salted": {
+                    "stage": "field_combination",
+                    "operation": "product",
+                    "first": "dry",
+                    "other": {
+                        "field": "today",
+                        "knots": [
+                            [0.42, 0.0],
+                            [0.46, 1.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "share": 1.0
+                }
+            },
+            "stages": [
+                {
+                    "stage": "material_litter",
+                    "base": "wet_leaves",
+                    "name": "leaf_fall",
+                    "age": {
+                        "field": "today",
+                        "knots": [
+                            [0.03, 0.0],
+                            [0.53, 0.5]
+                        ],
+                        "blend": "linear"
+                    },
+                    "moisture": {
+                        "field": "today",
+                        "knots": [
+                            [0.08, 0.1],
+                            [0.1, 0.95],
+                            [0.42, 0.95],
+                            [0.47, 0.3]
+                        ],
+                        "blend": "linear"
+                    },
+                    "blown": {
+                        "field": "today",
+                        "knots": [
+                            [0.02, 1.0],
+                            [0.09, 0.0],
+                            [0.125, 0.1],
+                            [0.18, 0.85]
+                        ],
+                        "blend": "linear"
+                    },
+                    "staining": {
+                        "field": "today",
+                        "knots": [
+                            [0.08, 0.0],
+                            [0.18, 0.5]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_displacement",
+                    "name": "lifted_slab",
+                    "height": {
+                        "field": "frozen",
+                        "knots": [
+                            [0.0, 0.0],
+                            [1.0, 0.014]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_snow",
+                    "base": "fresh",
+                    "name": "first_fall",
+                    "fall": {
+                        "field": "today",
+                        "knots": [
+                            [0.1999, 0.0],
+                            [0.2, 0.12]
+                        ],
+                        "blend": "linear"
+                    },
+                    "age": {
+                        "field": "today",
+                        "knots": [
+                            [0.2, 0.0],
+                            [0.5, 0.3]
+                        ],
+                        "blend": "linear"
+                    },
+                    "snow": {
+                        "moisture": {
+                            "field": "today",
+                            "knots": [
+                                [0.34, 0.0],
+                                [0.36, 0.35]
+                            ],
+                            "blend": "linear"
+                        }
+                    }
+                },
+                {
+                    "stage": "material_snow",
+                    "base": "crust",
+                    "name": "frozen_crust",
+                    "fall": {
+                        "field": "today",
+                        "knots": [
+                            [0.2249, 0.0],
+                            [0.225, 0.004]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_tracks",
+                    "base": "walkers",
+                    "name": "people",
+                    "lanes": {
+                        "share": {
+                            "field": "today",
+                            "knots": [
+                                [0.2299, 0.0],
+                                [0.23, 0.6]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "breaking": { "base": "crushed", "depth": 0.004 }
+                },
+                {
+                    "stage": "material_tracks",
+                    "base": "bicycle",
+                    "name": "bicycle",
+                    "lanes": {
+                        "spacing": 4.0,
+                        "wander": 0.25,
+                        "share": {
+                            "field": "today",
+                            "knots": [
+                                [0.2399, 0.0],
+                                [0.24, 1.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "crossings": 1,
+                    "breaking": { "base": "crushed", "depth": 0.004 }
+                },
+                {
+                    "stage": "material_snow",
+                    "base": "fresh",
+                    "name": "second_fall",
+                    "fall": {
+                        "field": "today",
+                        "knots": [
+                            [0.2849, 0.0],
+                            [0.285, 0.06]
+                        ],
+                        "blend": "linear"
+                    },
+                    "age": {
+                        "field": "today",
+                        "knots": [
+                            [0.285, 0.0],
+                            [0.585, 0.3]
+                        ],
+                        "blend": "linear"
+                    },
+                    "snow": {
+                        "moisture": {
+                            "field": "today",
+                            "knots": [
+                                [0.34, 0.0],
+                                [0.36, 0.35]
+                            ],
+                            "blend": "linear"
+                        },
+                        "seed": 4
+                    }
+                },
+                {
+                    "stage": "material_tracks",
+                    "base": "walkers",
+                    "name": "people_again",
+                    "lanes": {
+                        "share": {
+                            "field": "today",
+                            "knots": [
+                                [0.2899, 0.0],
+                                [0.29, 0.4]
+                            ],
+                            "blend": "linear"
+                        },
+                        "seed": 31
+                    }
+                },
+                {
+                    "stage": "material_tracks",
+                    "base": "cart",
+                    "name": "cart",
+                    "lanes": {
+                        "spacing": 8.0,
+                        "share": {
+                            "field": "today",
+                            "knots": [
+                                [0.2929, 0.0],
+                                [0.293, 1.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "passes": 1.0
+                },
+                {
+                    "stage": "material_litter",
+                    "base": "winter_grit",
+                    "name": "gritting",
+                    "debris": {
+                        "grit": {
+                            "heap": {
+                                "share": {
+                                    "field": "today",
+                                    "knots": [
+                                        [0.2999, 0.0],
+                                        [0.3, 0.04]
+                                    ],
+                                    "blend": "linear"
+                                }
+                            }
+                        },
+                        "salt": {
+                            "heap": {
+                                "share": {
+                                    "field": "today",
+                                    "knots": [
+                                        [0.2999, 0.0],
+                                        [0.3, 0.0084],
+                                        [0.34, 0.0]
+                                    ],
+                                    "blend": "linear"
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "stage": "material_thaw",
+                    "base": "mild_night",
+                    "name": "icicle_drip",
+                    "melt": {
+                        "field": "dripping",
+                        "knots": [
+                            [0.0, 0.0],
+                            [1.0, 0.03]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_thaw",
+                    "base": "mild_night",
+                    "name": "thaw",
+                    "melt": {
+                        "field": "today",
+                        "knots": [
+                            [0.345, 0.0],
+                            [0.375, 0.0185],
+                            [0.41, 0.045]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_snow",
+                    "base": "slush",
+                    "name": "slush",
+                    "fall": {
+                        "field": "slushy",
+                        "knots": [
+                            [0.3, 0.0],
+                            [0.8, 0.012]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_liquid",
+                    "base": "puddle",
+                    "name": "meltwater",
+                    "level": {
+                        "field": "today",
+                        "knots": [
+                            [0.35, -0.2],
+                            [0.36, -0.003],
+                            [0.42, -0.003],
+                            [0.46, -0.2]
+                        ],
+                        "blend": "linear"
+                    },
+                    "film": {
+                        "field": "today",
+                        "knots": [
+                            [0.355, 0.0],
+                            [0.36, 2e-5],
+                            [0.43, 2e-5],
+                            [0.44, 0.0]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_dust",
+                    "base": "road_salt",
+                    "name": "salt",
+                    "fall": {
+                        "field": "salted",
+                        "knots": [
+                            [0.0, 0.0],
+                            [1.0, 20000.0]
+                        ],
+                        "blend": "linear"
+                    }
+                }
             ]
         }
     }

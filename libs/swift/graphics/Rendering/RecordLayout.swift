@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import Containers
 @unsafe @preconcurrency internal import Metal
+internal import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,11 +22,21 @@ public struct RecordLayout: Equatable, Sendable {
         let place: Range<Int>
         let isReal: Bool
         let limits: ClosedRange<Double>
+        private let part: Range<Int>
 
         private var length: Int { place.count }
         private var isSigned: Bool { limits.lowerBound.isFinite && limits.lowerBound < 0 }
 
-        fileprivate init?(_ field: Field) {
+        var scalar: parameter_scalar {
+            switch (isReal, length) {
+            case (true, _): parameter_scalar_float32
+            case (false, 1): parameter_scalar_uint8
+            case (false, 2): parameter_scalar_uint16
+            case (false, _): isSigned ? parameter_scalar_int32 : parameter_scalar_uint32
+            }
+        }
+
+        fileprivate init?(_ field: Field, within part: Range<Int>? = nil) {
             let stated = field.parameter.flatMap { parameter in parameter.kind == .color ? nil : parameter.limits } ?? -.infinity ... .infinity
             switch (field.scalar, field.length) {
             case (.real, 2): limits = Double(Float16(stated.lowerBound))...Double(Float16(stated.upperBound))
@@ -33,7 +44,7 @@ public struct RecordLayout: Equatable, Sendable {
             case (.real, _), (.integer, ...4): limits = stated
             case (.integer, _), (.opaque, _), (.sampler, _), (.allocation, _), (.unreflected, _): return nil
             }
-            (place, isReal) = (field.place, field.scalar == .real)
+            (place, isReal, self.part) = (field.place, field.scalar == .real, part ?? field.place)
         }
 
         func shown(_ value: Double) -> Double {
@@ -73,9 +84,11 @@ public struct RecordLayout: Equatable, Sendable {
 
         @unsafe fileprivate func hold(in record: UnsafeMutableRawBufferPointer) -> Double? {
             let value = unsafe value(in: UnsafeRawBufferPointer(record))
-            let held = min(max(value, limits.lowerBound), limits.upperBound)
+            let nearest = min(max(value, limits.lowerBound), limits.upperBound)
+            let isUnused = unsafe value == 0 && nearest != 0 && record[part].allSatisfy { byte in byte == 0 }
+            let held = isUnused ? value : nearest
             unsafe store(held, in: record)
-            return held == value || abs(value - held) <= abs(held) * 0x1p-22 ? nil : shown(value)
+            return held == value || value == 0 || abs(value - held) <= abs(held) * 0x1p-22 ? nil : shown(value)
         }
     }
 
@@ -85,6 +98,7 @@ public struct RecordLayout: Equatable, Sendable {
         let length: Int
         let scalar: Scalar
         var parameter: RecordParameter? = nil
+        var row: [RecordLayout] = []
 
         var place: Range<Int> { offset..<(offset + length) }
         var number: Number? { Number(self) }
@@ -94,13 +108,14 @@ public struct RecordLayout: Equatable, Sendable {
 
     indirect enum Content {
         case scalars(Scalar, width: Int, count: Int = 1, stating: RecordParameter? = nil)
+        case rows(RecordLayout, width: Int)
         case members([(name: String, offset: Int, content: Self)])
         case array(Self, count: Int, stride: Int)
 
         fileprivate func fields(named name: String = "", at offset: Int = 0) -> [Field] {
             switch self {
-            case .scalars(let scalar, let width, let count, let parameter):
-                (0..<count).map { Field(name: name, offset: offset + $0 * width, length: width, scalar: scalar, parameter: parameter) }
+            case .scalars(let scalar, let width, let count, let parameter): (0..<count).map { Field(name: name, offset: offset + $0 * width, length: width, scalar: scalar, parameter: parameter) }
+            case .rows(let row, let width): [Field(name: name, offset: offset, length: width, scalar: .opaque, row: [row])]
             case .members(let members): members.flatMap { $0.content.fields(named: name.isEmpty ? $0.name : "\(name).\($0.name)", at: offset + $0.offset) }
             case .array(let element, let count, let stride): (0..<count).flatMap { element.fields(named: "\(name)[\($0)]", at: offset + $0 * stride) }
             }
@@ -122,7 +137,7 @@ public struct RecordLayout: Equatable, Sendable {
             case .array? where members.count == 1: self.init(members[0].content, stride: stride)
             default: self.init(stride: stride, isRecord: true, fields: content.fields())
             }
-        case .scalars: self.init(stride: stride, isRecord: false, fields: content.fields())
+        case .scalars, .rows: self.init(stride: stride, isRecord: false, fields: content.fields())
         }
     }
 
@@ -130,7 +145,17 @@ public struct RecordLayout: Equatable, Sendable {
         self.stride = stride
         self.isRecord = isRecord
         self.fields = fields
-        numbers = fields.map(\.number)
+        numbers = zip(fields, Self.parts(of: fields)).map { field, part in Number(field, within: part) }
+    }
+
+    private static func parts(of fields: [Field]) -> [Range<Int>] {
+        func owner(of name: some StringProtocol) -> String { name.lastIndex(of: ".").map { end in String(name[..<end]) } ?? "" }
+        let extents = fields.reduce(into: [String: Range<Int>]()) { extents, field in
+            sequence(first: owner(of: field.name)) { part in part.isEmpty ? nil : owner(of: part) }.forEach { part in
+                extents[part] = extents[part].map { held in min(held.lowerBound, field.offset)..<max(held.upperBound, field.place.upperBound) } ?? field.place
+            }
+        }
+        return fields.map { field in extents[owner(of: field.name)] ?? field.place }
     }
 
     public init<Element: BitwiseCopyable>(of type: Element.Type) {
@@ -150,17 +175,19 @@ public struct RecordLayout: Equatable, Sendable {
     func limits(at offset: Int) -> ClosedRange<Double> { zip(fields, numbers).first { field, _ in field.offset == offset }?.1?.limits ?? -.infinity ... .infinity }
 
     package func hold<Record: BitwiseCopyable>(_ record: inout Record, row: Int? = nil) -> [RenderingError.Refusal] {
-        let wrong = withUnsafeMutableBytes(of: &record) { bytes in
-            zip(fields.indices, numbers).compactMap { field, number in unsafe number?.hold(in: bytes).map { value in (field: fields[field], value: value) } }
-        }
-        return wrong.map { field, value in
-            let name = String(describing: Record.self)
-            let place = "\(name)\(row.map { row in "[\(row)]" } ?? "").\(field.name)"
-            return field.parameter?.refusal(of: value, at: place) ?? .init(.invalid, at: place, stating: "\(field.name) of \(name) is not a number")
+        withUnsafeMutableBytes(of: &record) { bytes in unsafe hold(in: bytes, at: "\(String(describing: Record.self))\(row.map { row in "[\(row)]" } ?? "")") }
+    }
+
+    @unsafe func hold(in record: UnsafeMutableRawBufferPointer, at place: @autoclosure () -> String) -> [RenderingError.Refusal] {
+        zip(fields.indices, numbers).compactMap { index, number in
+            unsafe number?.hold(in: record).map { value in
+                let (field, record) = (fields[index], place())
+                return field.parameter?.refusal(of: value, at: "\(record).\(field.name)") ?? .init(.invalid, at: "\(record).\(field.name)", stating: "\(field.name) of \(record) is not a number")
+            }
         }
     }
 
-    package func hold<Record: BitwiseCopyable>(_ records: inout [Record]) -> [RenderingError.Refusal] { records.indices.flatMap { row in hold(&records[row], row: row) } }
+    package func hold<Record: BitwiseCopyable>(_ records: inout [Record]) -> [RenderingError.Refusal] { isRecord ? records.indices.flatMap { row in hold(&records[row], row: row) } : [] }
 
     // --- [COMPARISON]
 
@@ -229,8 +256,13 @@ extension RecordLayout.Content {
         func lanes<Vector: SIMD>(_: Vector) -> Self {
             .scalars(Vector.Scalar.self is any BinaryFloatingPoint.Type ? .real : .integer, width: MemoryLayout<Vector.Scalar>.size, count: Vector.scalarCount, stating: parameter)
         }
+        func rows<Rows: FieldRows>(_: Rows) -> RecordLayout { RecordLayout(of: Rows.Row.self) }
         let size = prototype.measure.size
+        let isPicture = unsafe prototype.zero is field_picture_slot
         switch (prototype.zero, prototype.shape) {
+        case (is any NativeChoice, _): self = .scalars(.integer, width: size, stating: parameter)
+        case (let list as any FieldRows, _): self = .rows(rows(list), width: size)
+        case _ where isPicture: self = .scalars(.opaque, width: size, stating: parameter)
         case (let vector as any SIMD, _): self = lanes(vector)
         case (is any BinaryFloatingPoint, _): self = .scalars(.real, width: size, stating: parameter)
         case (is any BinaryInteger, _), (is Bool, _): self = .scalars(.integer, width: size, stating: parameter)

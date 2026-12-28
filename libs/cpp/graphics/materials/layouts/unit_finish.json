@@ -1,1 +1,0 @@
-{ "material_bevel": { "eased": { "section": "eased" } }, "material_shade_variation": { "slight": { "shades": [{ "name": "pieces", "spread": [0.1, 0.1, 0.1], "roughness": 0.03 }] } } }

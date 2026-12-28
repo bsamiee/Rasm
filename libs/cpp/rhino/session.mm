@@ -19,7 +19,6 @@
 #include "arguments.hpp"
 #include "boundary.hpp"
 #include "buffers.h"
-#include "callbacks.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/requirements.hpp"
@@ -30,9 +29,9 @@
 #include "identities.hpp"
 #include "pixels.h"
 #include "registrations.hpp"
+#include "rhino/document/documents.h"
+#include "rhino/document/documents.hpp"
 #include "rhino/document/history.h"
-#include "rhino/document/leases.hpp"
-#include "rhino/document/snapshots.h"
 #include "rhino/events/watchers.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/interface_digest.h"
@@ -41,6 +40,7 @@
 #include "rhino/render/sessions.hpp"
 #include "rhino/shading/shadings.hpp"
 #include "rhino/shading/surfaces.h"
+#include "rhino/viewport/captures.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/drawings.h"
 #include "rhino/viewport/frames.h"
@@ -111,7 +111,7 @@ public:
         std::ranges::for_each(closed, [](auto& entry) static {
             auto& owner = entry.second;
             static_cast<void>(owner->closing.request_stop());
-            values::Protected_region::end(std::move(owner));
+            values::Protected_region::retire(std::move(owner));
         });
     }
 
@@ -264,6 +264,16 @@ extern "C" rhino_status rhino_drawing_add(rhino_session* session, const rhino_dr
 extern "C" rhino_status rhino_drawing_draw(rhino_session* session, CRhinoDisplayPipeline* pipeline, rhino_handle handle, rhino_region destination) noexcept {
     return entry<&Session::viewport>(
         session, [handle, destination](const viewport::Displays& held, CRhinoDisplayPipeline& target) { return viewport::draw(held, target, handle, destination); }, borrowed(pipeline));
+}
+
+// --- [CAPTURES]
+
+extern "C" rhino_status rhino_view_render_start(rhino_session* session, const rhino_view_capture* capture, rhino_handle* render) noexcept {
+    return entry<&Session::viewport>(session, borrowed(render), viewport::start_render, borrowed(capture));
+}
+
+extern "C" rhino_status rhino_view_render_read(rhino_session* session, rhino_handle render, rhino_view_layer layer, rhino_rows images) noexcept {
+    return entry<&Session::viewport>(session, std::bind_back(viewport::read_render, render, layer), values::receiver_of(images));
 }
 
 // --- [PIPELINES]

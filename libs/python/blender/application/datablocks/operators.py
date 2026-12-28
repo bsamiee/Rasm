@@ -6,9 +6,11 @@ from typing import Protocol, runtime_checkable, TYPE_CHECKING
 
 import bpy
 from expression import Error, Ok
+from expression.extra.result import catch
 
 from rasm.datablocks.rna.values import Scalar
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.transactions import unwrap
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -55,45 +57,28 @@ def call_operator(
             return Error(Fault.of(Reason.FAILED, request(), error))
         return Ok(answer).filter_with(lambda returned: not accept or not returned.isdisjoint(accept), lambda returned: Fault.of(Reason.FAILED, request(), ", ".join(sorted(returned))))
 
-    return _resolved_operator(operator).bind(invoked)
+    return _handle(operator).bind(invoked)
 
 
-def _resolved_operator(operator: OperatorFunction | str, /) -> Outcome[_Handle]:
-    """Resolves either a `category.name` `bl_idname` string or a live `bpy.ops` callable handle."""
+def _handle(operator: OperatorFunction | str, /) -> Outcome[_Handle]:
+    """Returns the native callable of a `bpy.ops` function or of its `category.name`."""
     match operator:
-        case str(bl_idname):
-            category, _, name = bl_idname.partition(".")
-            if not (category and name):
-                return Error(Fault.of(Reason.INVALID, bl_idname, "expected 'category.name' bl_idname"))
-            try:
-                return Ok(getattr(getattr(bpy.ops, category), name))
-            except AttributeError as error:
-                return Error(Fault.of(Reason.ABSENT, "bpy.ops", error, member=bl_idname))
-        case _Handle() as handle:
-            return Ok(handle)
+        case str():
+            category, _, name = operator.partition(".")
+            found: object = getattr(getattr(bpy.ops, category, None), name, None) if category and name else None
         case _:
-            return Error(Fault.of(Reason.INVALID, operator, member="bpy.ops"))
+            found = operator
+    return Ok(found) if isinstance(found, _Handle) else Error(Fault.of(Reason.INVALID, operator, "expected a function of bpy.ops or its 'category.name'"))
 
 
 def operator_type(operator: OperatorFunction | str, /) -> Outcome[bpy.types.Struct]:
     """Returns the RNA definition of the operator callable or identifier."""
-
-    def definition(handle: _Handle) -> Outcome[bpy.types.Struct]:
-        try:
-            return Ok(handle.get_rna_type())
-        except KeyError as error:
-            return Error(Fault.of(Reason.ABSENT, "bpy.ops", error, member=handle.idname_py()))
-
-    return _resolved_operator(operator).bind(definition)
+    return _handle(operator).bind(lambda held: catch(held.get_rna_type, exception=KeyError)().map_error(lambda error: Fault.of(Reason.ABSENT, "bpy.ops", error, member=held.idname_py())))
 
 
-def operator_idname(operator: object, /) -> str:
-    """Returns the `category.name` Python identifier of a `bpy.ops` operator handle."""
-    match operator:
-        case _Handle() as native:
-            return native.idname_py()
-        case _:
-            raise TypeError(operator)
+def operator_idname(operator: OperatorFunction | str, /) -> str:
+    """Returns the `category.name` Python identifier of an operator."""
+    return unwrap(_handle(operator)).idname_py()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

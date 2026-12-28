@@ -12,6 +12,23 @@ public struct TextureProfile: Equatable, Sendable {
         public var isInverted: Bool
 
         public init(_ property: material_property, index: Int = 0, isInverted: Bool = false) { (self.property, self.index, self.isInverted) = (property, index, isInverted) }
+
+        var stored: material_property {
+            switch property {
+            case .resolved_roughness, .joined_roughness: .specular_roughness
+            case .coat_resolved_roughness: .coat_roughness
+            case .haze_resolved_roughness: .haze_roughness
+            default: property
+            }
+        }
+
+        func value(in texel: material_texel) -> Float {
+            switch property {
+            case .geometry_normal: SIMD3(material_slope_normal(texel.slope))[index]
+            case .geometry_coat_normal: SIMD3(material_slope_normal(texel.coat_slope))[index]
+            default: texel.float(at: Int(stored.rawValue) + index)
+            }
+        }
     }
 
     public struct File: Equatable, Sendable {
@@ -27,6 +44,20 @@ public struct TextureProfile: Equatable, Sendable {
 
         public init(_ suffix: String, _ lanes: [Lane], isColor: Bool = false, depth: Depth = .eight) {
             (self.suffix, self.lanes, self.isColor, self.depth) = (suffix, lanes, isColor, depth)
+        }
+
+        var packing: [Lane] { lanes + (lanes.count == 2 ? [lanes[1]] : []) }
+
+        func lanes(of texel: material_texel) -> SIMD4<Float> { packing.enumerated().reduce(into: .zero) { held, lane in held[lane.offset] = lane.element.value(in: texel) } }
+
+        func stored(as name: String, in ranges: [ClosedRange<Float>], stating text: [(String, String)] = []) -> PictureFile {
+            let file = PictureFile(name: name, lanes: packing.count, isDeep: depth == .sixteen, isColor: isColor, text: OrderedDictionary(text) { first, _ in first })
+            return zip(packing, ranges).enumerated().reduce(into: file) { file, row in
+                let (lane, range) = row.element
+                let span = range.upperBound - range.lowerBound
+                file.gain[row.offset] = span > 0 ? (lane.isInverted ? -1 : 1) / span : 0
+                file.offset[row.offset] = (lane.isInverted ? 1 : 0) - range.lowerBound * file.gain[row.offset]
+            }
         }
     }
 
@@ -79,44 +110,62 @@ public struct TextureNames: Sendable {
 
     // --- [RECOGNITION]
 
-    func found(_ names: [String]) -> [(kind: Kind?, material: String, resolution: Int)] {
+    func found(_ names: [String], stated: [Kind?]) -> [(kind: Kind?, material: String, resolution: Int)] {
         let read = names.map(Name.init)
         let following = read.reduce(into: [String: Set<String>]()) { held, name in
             (0..<name.words.count).dropFirst().filter(name.isWord).forEach { end in held[name.joined(0..<end), default: []].insert(name.joined(end..<end + 1)) }
         }
-        return read.map { name in
-            func parts(_ end: Int) -> Bool { name.isWord(end) && following[name.joined(0..<end)]?.subtracting([name.joined(end..<end + 1)]).isEmpty == false }
-            let spans = name.words.indices.flatMap { first in (first + 1...name.words.count).map { end in first..<end } }
-            let ranked = spans.sorted { one, other in (one.upperBound, one.count) > (other.upperBound, other.count) }
-            let found = ranked.lazy.compactMap { span -> (kind: Kind, span: Range<Int>)? in
-                kind(span, of: name).flatMap { kind in
-                    let isPacked = Set(kind.file.lanes.map(\.property)).count > 1
-                    return span.lowerBound == 0 && parts(span.count) || isPacked && span.dropFirst().contains(where: parts) ? nil : (kind, span)
-                }
-            }.first
-            let before = found.map { _, span in Name.bare(name.text[..<name.words[span.lowerBound].lowerBound]) } ?? Name.bare(name.text)
-            let after = found.flatMap { _, span in span.upperBound < name.words.count ? Name.bare(name.text[name.words[span.upperBound].lowerBound...]) : nil } ?? ""
-            return (found?.kind, before.isEmpty ? after : before, name.resolution)
+        let guesses = read.map { name in guess(name, among: following) }
+        let sets = Dictionary(grouping: guesses.indices) { index in guesses[index].material.lowercased() }.mapValues { rows -> (isPaired: Bool, isSpelled: Bool) in
+            let told = rows.compactMap { index in stated[index] ?? guesses[index].kind }.flatMap(\.file.lanes).map(\.property)
+            let isPaired = told.contains(.geometry_normal) && told.contains { property in property == .color || property == .base }
+            return (isPaired, isPaired || rows.contains { index in stated[index] != nil || guesses[index].kind != nil && guesses[index].letters == 0 })
+        }
+        return zip(read, guesses).map { name, guess in
+            let (isPaired, isSpelled) = sets[guess.material.lowercased()] ?? (false, false)
+            let isTold = guess.letters == 0 || (guess.letters == 1 ? isPaired : isSpelled)
+            return isTold ? (guess.kind, guess.material, name.resolution) : (nil, Name.bare(name.text), name.resolution)
         }
     }
 
-    private func kind(_ span: Range<Int>, of name: Name) -> Kind? {
+    private func guess(_ name: Name, among following: [String: Set<String>]) -> (kind: Kind?, letters: Int, material: String) {
+        func parts(_ end: Int) -> Bool { name.isWord(end) && following[name.joined(0..<end)]?.subtracting([name.joined(end..<end + 1)]).isEmpty == false }
+        let spans = name.words.indices.flatMap { first in (first + 1...name.words.count).map { end in first..<end } }
+        let ranked = spans.sorted { one, other in (one.upperBound, one.count) > (other.upperBound, other.count) }
+        let found = ranked.lazy.compactMap { span -> (kind: Kind, letters: Int, span: Range<Int>)? in
+            kind(span, of: name).flatMap { kind, letters in
+                let isPacked = Set(kind.file.lanes.map(\.property)).count > 1
+                return span.lowerBound == 0 && parts(span.count) || isPacked && span.dropFirst().contains(where: parts) ? nil : (kind, letters, span)
+            }
+        }.first
+        let before = found.map { found in Name.bare(name.text[..<name.words[found.span.lowerBound].lowerBound]) } ?? Name.bare(name.text)
+        let after = found.flatMap { found in found.span.upperBound < name.words.count ? Name.bare(name.text[name.words[found.span.upperBound].lowerBound...]) : nil } ?? ""
+        return (found?.kind, found?.letters ?? 0, before.isEmpty ? after : before)
+    }
+
+    private func kind(_ span: Range<Int>, of name: Name) -> (kind: Kind, letters: Int)? {
         let (text, word) = (name.joined(span), name.words[span.lowerBound])
+        let isCapital = name.text[word].allSatisfy(\.isUppercase)
+        func told(_ kind: Kind?, by letters: Int) -> (kind: Kind, letters: Int)? { kind.map { kind in (kind, letters) } }
         return switch (text.count, name.isAlone(word)) {
-        case (1, true): Name.bare(name.text[word.upperBound...]).isEmpty ? kinds[text] : nil
+        case (1, true): Name.bare(name.text[word.upperBound...]).isEmpty ? told(kinds[text], by: 1) : nil
         case (1, false): nil
         case (_, let isAlone):
-            kinds[text] ?? (text.count > 4 && text.hasSuffix("map") ? kinds[String(text.dropLast(3))] : nil)
-                ?? (span.count == 1 && (isAlone || name.text[word].allSatisfy(\.isUppercase)) ? packed(text) : nil)
+            told(kinds[text] ?? (text.count > 4 && text.hasSuffix("map") ? kinds[String(text.dropLast(3))] : nil), by: 0)
+                ?? (span.count == 1 && (isAlone || isCapital) ? told(packed(text), by: isCapital ? 0 : text.count) : nil)
         }
     }
 
     private func packed(_ text: String) -> Kind? {
-        func lanes(_ rest: Substring) -> [TextureProfile.Lane]? {
-            rest.isEmpty ? [] : letters.first { row in rest.hasPrefix(row.spelled) }.flatMap { row in lanes(rest.dropFirst(row.spelled.count)).map { following in [row.lane] + following } }
+        let lanes = sequence(state: text[...]) { rest in
+            letters.first { row in rest.hasPrefix(row.spelled) }.map { row in
+                rest = rest.dropFirst(row.spelled.count)
+                return row
+            }
         }
-        let kind = Kind(file: TextureProfile.File(text, lanes(text[...]) ?? []))
-        let isWhole = (3...4).contains(kind.file.lanes.count) && kind.lanes.count == kind.file.lanes.count
+        let read = Array(lanes)
+        let kind = Kind(file: TextureProfile.File(text, read.map { row in row.lane }))
+        let isWhole = read.reduce(0) { held, row in held + row.spelled.count } == text.count && (3...4).contains(read.count) && kind.lanes.count == read.count
         return isWhole && kind.file.lanes.contains { lane in lane.property == .joined_roughness } ? kind : nil
     }
 }
@@ -190,5 +239,32 @@ extension TextureProfile.Lane {
         case (let channel?, let index?) where index < channel.lanes: self.init(channel.property, index: index, isInverted: address.hasPrefix("-"))
         default: throw .functionNotFound([address])
         }
+    }
+}
+
+// --- [OPEN_PBR] ------------------------------------------------------------------------
+
+extension MaterialLibrary {
+    public var openPbr: TextureProfile {
+        let taken: Set<material_property> = [.slope_variance, .slope_covariance, .coat_slope_variance, .coat_slope_covariance, .coat_thickness]
+        let seen: [material_property: material_property] = [
+            .specular_roughness: .resolved_roughness, .coat_roughness: .coat_resolved_roughness, .haze_roughness: .haze_resolved_roughness, .slope: .geometry_normal, .coat_slope: .geometry_coat_normal
+        ]
+        let listed = Dictionary(uniqueKeysWithValues: channels.values.map { channel in (channel.property, channel) })
+        let files = (deliveries["open_pbr"]?.properties ?? []).filter { property in !taken.contains(property) }.flatMap { property -> [TextureProfile.File] in
+            let shown = seen[property] ?? property
+            let name = listed[property == .slope || property == .coat_slope ? shown : property]?.exchange ?? ""
+            return listed[shown].map { channel in files(of: channel, named: name) } ?? []
+        }
+        return TextureProfile("OpenPBR", OrderedDictionary(files.map { file in (file.suffix, file) }) { first, _ in first }.values.elements)
+    }
+
+    private func files(of channel: Channel, named name: String) -> [TextureProfile.File] {
+        let lanes = (0..<channel.lanes).map { lane in TextureProfile.Lane(channel.property, index: lane) }
+        let single = channels.values.first { other in other.lanes == 1 && other.property.rawValue == channel.property.rawValue + 3 }
+        let weight = single.map(\.exchange) ?? (channel.property == .emission ? "emission_luminance" : "\(name.replacing("_color", with: ""))_weight")
+        return channel.isColor && channel.lanes == 4
+            ? [TextureProfile.File(name, Array(lanes.prefix(3)), isColor: true, depth: .sixteen), TextureProfile.File(weight, [single.map { single in TextureProfile.Lane(single.property) } ?? lanes[3]], depth: .sixteen)]
+            : [TextureProfile.File(name, lanes, isColor: channel.isColor, depth: .sixteen)]
     }
 }

@@ -12,7 +12,7 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 from PIL import Image
-from PIL.ExifTags import Base, IFD, TAGS
+from PIL.ExifTags import Base, GPSTAGS, IFD, TAGS
 import pillow_heif
 import rawpy
 
@@ -20,6 +20,7 @@ from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.images import cicp_to_srgb, emitted, Subimage
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.hashes import ContentHash, file_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -69,6 +70,20 @@ def develop(photo: pathlib.Path, target: pathlib.Path, /, *, exposure: float = 0
     return emitted(target, (part,))
 
 
+def developed(file: pathlib.Path, folder: pathlib.Path, /) -> Outcome[pathlib.Path]:
+    """Develops camera raw and HEIC into a folder once, each below the hash of its content, and leaves any other file where it is.
+
+    Returns:
+        The file that `read_display` shows, or the faults of `develop`.
+    """
+
+    def kept(digest: ContentHash, /) -> Outcome[pathlib.Path]:
+        target = folder / digest.hex() / f"{file.name}.tif"
+        return Ok(target) if target.is_file() else develop(file, target)
+
+    return file_hash(file).bind(kept) if file.suffix.lower() in SUFFIXES else Ok(file)
+
+
 def distinct(files: Iterable[pathlib.Path], /) -> tuple[pathlib.Path, ...]:
     """Leaves out what a camera wrote twice: the raw file or HEIC beside another still of one name, and the seconds of film a phone keeps beside its HEIC."""
     given = tuple(files)
@@ -100,7 +115,7 @@ def _heif(photo: pathlib.Path) -> tuple[NDArray[numpy.uint16], bytes, bytes]:
 
 
 def _attributes(exif: bytes) -> Iterator[tuple[str, OpenImageIO.TypeDesc, object]]:
-    """Reads the camera and exposure fields of an EXIF block or a TIFF-based raw file under the names OpenImageIO writes to a TIFF, none where a photograph holds neither."""
+    """Reads the camera, exposure and satellite fields of an EXIF block or a TIFF-based raw file under the names OpenImageIO writes to a TIFF, none where a photograph holds neither."""
     block = Image.Exif()
     try:
         block.load(exif)
@@ -109,7 +124,8 @@ def _attributes(exif: bytes) -> Iterator[tuple[str, OpenImageIO.TypeDesc, object
     names = {**TAGS, Base.ISOSpeedRatings: "RecommendedExposureIndex"}
     camera = ((names[tag], block.get(tag)) for tag in (Base.Make, Base.Model, Base.Software, Base.DateTime))
     taken = ((name if name in {"ExposureTime", "FNumber"} else f"Exif:{name}", value) for tag, value in block.get_ifd(IFD.Exif).items() if (name := names.get(tag)) is not None)
-    for name, value in (*camera, *taken):
+    located = ((f"GPS:{name.removeprefix('GPS')}", value) for tag, value in block.get_ifd(IFD.GPSInfo).items() if (name := GPSTAGS.get(tag)) is not None)
+    for name, value in (*camera, *taken, *located):
         match value:
             case str() if text := value.strip("\0 "):
                 yield name, OpenImageIO.TypeString, text
@@ -117,10 +133,12 @@ def _attributes(exif: bytes) -> Iterator[tuple[str, OpenImageIO.TypeDesc, object
                 yield name, OpenImageIO.TypeInt, value
             case Rational(numerator=over, denominator=under) | (int() as over, int() as under) if under:
                 yield name, OpenImageIO.TypeFloat, over / under
+            case (Rational() as degrees, Rational() as minutes, Rational() as seconds) if degrees.denominator and minutes.denominator and seconds.denominator:
+                yield name, OpenImageIO.TypeDesc("float[3]"), (float(degrees), float(minutes), float(seconds))
             case _:
                 pass
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SUFFIXES", "develop", "distinct"]
+__all__ = ["SUFFIXES", "develop", "developed", "distinct"]

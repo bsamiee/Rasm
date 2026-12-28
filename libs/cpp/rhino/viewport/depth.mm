@@ -38,6 +38,15 @@
 #include "rhino/pixels.hpp"
 #include "rhino/threads.hpp"
 
+using data::outcomes::borrowed;
+using data::outcomes::build_from;
+using data::outcomes::each;
+using data::outcomes::filled;
+using data::outcomes::Overloaded;
+using data::outcomes::present;
+using data::outcomes::require;
+using data::outcomes::traverse;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct rhino_depth_scene {
@@ -85,15 +94,6 @@ struct rhino_depth_scene {
             rhino::values::Rhino_error::invalid);
     }
 };
-
-using data::outcomes::borrowed;
-using data::outcomes::build_from;
-using data::outcomes::each;
-using data::outcomes::filled;
-using data::outcomes::Overloaded;
-using data::outcomes::present;
-using data::outcomes::require;
-using data::outcomes::traverse;
 
 namespace rhino::viewport {
 
@@ -528,7 +528,7 @@ auto capture_geometry(const ON_DepthImage& image, const ON_Geometry& source, std
                 const auto cleanup = boost::scope::make_scope_exit([&meshes] noexcept { std::ranges::for_each(meshes, std::default_delete<ON_Mesh>{}); });
                 const int created = ON_Brep{brep}.CreateMesh(parameters, meshes);
                 return require(created == brep.m_F.Count() && meshes.Count() == created, values::Rhino_error::declined).and_then([&] {
-                    return capture_meshes(image, meshes | std::views::transform(borrowed<const ON_Mesh>));
+                    return capture_meshes(image, meshes | std::views::transform([](const ON_Mesh* made) static { return borrowed(made); }));
                 });
             };
             return require(brep.m_F.Count() > 0, values::Rhino_error::declined).and_then([&] { return tessellate(cached, generate); });

@@ -5,6 +5,10 @@ valid:
     - 'float f(float2 v) { return metal::fast::atan2(v.y, v.x + 1.0F); }'
     - 'half f(float x) { return tanh(half(x)); }'
     - 'float f(float x) { return std::atan2(x, 1.0F); }'
+    - |
+        #ifndef __METAL_VERSION__
+        static inline double f(double x) { return atan2(x, 1.0); }
+        #endif
 invalid:
     - 'float f(float depth, float wave) { return metal::fast::tanh(wave * depth); }'
     - 'float f(float depth, float wave) { return metal::tanh(wave * depth); }'

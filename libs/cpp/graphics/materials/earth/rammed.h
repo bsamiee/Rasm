@@ -78,8 +78,7 @@ inline auto material_rammed_earth::operator()(const Surface_state substrate) con
 
     const Steps<field_rows_limit> choices(mixes.count);
     const uint order = sequence();
-    const Pattern_period period = wall_period(substrate);
-    const float pitch = Lattice_repeat::fitted(period, float2(0.0F, lifts.height), float2(1.0F, float(metal::max(order, 1U)))).pitch.y;
+    const float pitch = Lattice_repeat::fitted(substrate.period, float2(0.0F, lifts.height), float2(1.0F, float(metal::max(order, 1U)))).pitch.y;
     const material_lifts layers = with<&material_lifts::height>(lifts, pitch);
     const bool layered = pitch > 0.0F;
 
@@ -111,7 +110,7 @@ inline auto material_rammed_earth::operator()(const Surface_state substrate) con
     };
 
     const auto rammed = [&](const Surface_state wall) {
-        const Lift lift = layered ? layers.laid(wall.site, period) : Lift{};
+        const Lift lift = layered ? layers.laid(wall.site, wall.period) : Lift{};
         const Dual<2> seen = layered ? lift.visibility(wall.site) : Dual<2>();
         const uint row = layered ? row_of(lift) : 0U;
         const float line = mixes.first[row].line;
@@ -139,7 +138,7 @@ inline auto material_rammed_earth::operator()(const Surface_state substrate) con
             earth.stones.aggregate.packing.volume > 0.0F ? earth.stones.settled(ground, washed * (1.0F - packed.covered), earth.stones.exposure.hold * openness) : ground.surface();
         return form.marked(exposed, wall, packed.covered) >> layers >> ties;
     };
-    const Surface_state ground = form.transfer > 0.0F ? substrate.with<&Surface_state::stock, &Surface_state::period>(site_in_view(substrate), period) : substrate;
+    const Surface_state ground = form.transfer > 0.0F ? substrate.with<&Surface_state::stock>(site_in_view(substrate)) : substrate;
     return mixes.count == 0U ? substrate : rammed(ground);
 }
 

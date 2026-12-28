@@ -27,54 +27,63 @@ constexpr std::array blue{0.0F, 0.0F, 1.0F, 1.0F};
 constexpr std::array green{0.0F, 1.0F, 0.0F, 1.0F};
 constexpr Light_weights even_light{.rgb = {.x = 0.25F, .y = 0.25F, .z = 0.5F}};
 
+constexpr float hatch_pitch = 4;
+constexpr float hatch_duty = 0.5F;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto hatched = [](std::size_t x, std::size_t y, float filter_width) static -> float {
+    const float phase = std::fmod(static_cast<float>(x + y + 1), hatch_pitch) / hatch_pitch;
+    const float width = 2 * filter_width / hatch_pitch;
+    const auto inked = [](float at) static { return std::floor(at) * hatch_duty + std::min(at - std::floor(at), hatch_duty); };
+    return width == 0.0F ? static_cast<float>(phase < hatch_duty) : std::isinf(width) ? hatch_duty : (inked(phase + width / 2) - inked(phase - width / 2)) / width;
+};
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("One measure lays a color over each span of stops, a zebra over a band and a line of its width at every second stop", "[gpu][color]") {
-    constexpr std::size_t side = 96;
+TEST_CASE("Quarter-size light places a signed isoline at the interpolated stop and hatches only the burnt side by its filtered duty", "[gpu][color]") {
+    const auto stops = GENERATE(-2, 0, 2);
+    const auto filter_width = GENERATE(0.0F, 1.0F, 3.0F, std::numeric_limits<float>::infinity());
+    CAPTURE(stops, filter_width);
     constexpr float reference = 0.24F;
-    constexpr std::array yellow{1.0F, 1.0F, 0.0F, 1.0F};
-    constexpr std::array white{1.0F, 1.0F, 1.0F, 1.0F};
-    constexpr std::array black{0.0F, 0.0F, 0.0F, 1.0F};
-    with_image(side, 1, [&](const Image& image) {
-        const auto field = image.plane(side, 1, [](NSUInteger x, NSUInteger) static {
-            const float light = reference * std::exp2((static_cast<float>(x) + 0.5F) / 16 - 3);
+    with_image(8, 4, [&](const Image& image) {
+        const auto exposure = [stops](float fraction) {
+            const float light = std::ldexp(reference * fraction, stops);
             return std::array{light, light, light, 1.0F};
-        });
-        const auto above = image.solid(white);
-        const auto below = image.solid(black);
-        const auto hatch = image.solid(yellow);
-        const auto scale = image.plane(std::array{red, green, blue}, 3);
+        };
+        const auto light = image.plane(std::array{exposure(0.625F), exposure(1.625F)}, 2);
+        const auto above = image.solid(red);
+        const auto below = image.solid(blue);
+        const auto burn = image.solid(green);
         const imaging_overlay settings{
-            .field = std::bit_cast<metal_table_texture>(field.gpuResourceID),
+            .field = std::bit_cast<metal_table_texture>(light.gpuResourceID),
             .above = std::bit_cast<metal_table_texture>(above.gpuResourceID),
             .below = std::bit_cast<metal_table_texture>(below.gpuResourceID),
-            .hatch = std::bit_cast<metal_table_texture>(hatch.gpuResourceID),
-            .scale = std::bit_cast<metal_table_texture>(scale.gpuResourceID),
+            .hatch = std::bit_cast<metal_table_texture>(burn.gpuResourceID),
             .measure = imaging_measure_light,
             .light = even_light,
             .reference = reference,
             .spacing = 2,
-            .origin_width = 2,
+            .origin_width = 0.5F,
             .line_width = 1,
-            .above_opacity = 1,
-            .below_opacity = 1,
-            .kept_from = -std::numeric_limits<float>::infinity(),
-            .hatched_from = 1.5F,
-            .hatched_span = 1,
-            .hatch_opacity = 1,
-            .hatch_duty = 1,
-            .scale_low = -2,
-            .scale_high = 1,
-            .scale_opacity = 1
+            .above_opacity = 0.5F,
+            .below_opacity = 0.5F,
+            .kept_from = std::numeric_limits<float>::infinity(),
+            .saturation = 0,
+            .dim = 0.5F,
+            .hatched_from = static_cast<float>(stops) + 0.5F,
+            .hatch_opacity = 0.75F,
+            .hatch_duty = hatch_duty,
+            .hatch_filter = filter_width,
+            .hatch_wave = {1 / hatch_pitch, 1 / hatch_pitch}
         };
-        const auto actual = image.color_program("imaging_overlaid", settings, image.solid(subject, side, 1), {field, above, below, hatch, scale});
-        image.each_pixel(actual, [&](std::size_t x, std::size_t, const auto& pixel) {
-            CAPTURE(x);
-            const auto under = x >= 72 && x < 88 ? yellow : x >= 48 && x < 64 ? blue : x >= 32 && x < 48 ? green : x >= 16 && x < 32 ? red : subject;
-            const auto ink = x < 64 ? black : white;
-            const float covered = x == 47 || x == 48 ? 1.0F : x == 15 || x == 16 || x == 79 || x == 80 ? 0.5F : 0.0F;
-            const std::array expected{std::lerp(under[0], ink[0], covered), std::lerp(under[1], ink[1], covered), std::lerp(under[2], ink[2], covered), 1.0F};
-            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-3}));
+        const auto actual = image.color_program("imaging_overlaid", settings, image.solid(subject, image.extent.width, image.extent.height), {light, above, below, burn});
+        image.each_pixel(actual, [&](std::size_t x, std::size_t y, const auto& pixel) {
+            const auto ink = x == 3 ? (stops > 0 ? red : blue) : green;
+            const float coverage = x == 3 ? (stops == 0 ? 0.25F : 0.5F) : x >= 5 ? 0.75F * hatched(x, y, filter_width) : 0.0F;
+            const std::array expected{std::lerp(0.25F, ink[0], coverage), std::lerp(0.25F, ink[1], coverage), std::lerp(0.25F, ink[2], coverage), 1.0F};
+            CAPTURE(x, y);
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(expected, test::Tolerance{3e-6}));
         });
     });
 }

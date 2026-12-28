@@ -298,19 +298,6 @@ struct Flowed {
     Dual<2> strain;
 };
 
-struct Layer_group {
-    Dual<3> base;
-    Dual<3> roof;
-    Dual_vector<4, 3> grade;
-    Dual_vector<4, 3> unseen;
-    float4 enrichment;
-    float unevenness;
-    float drawn;
-    Dual<3> resolved;
-    int index;
-    uint key;
-};
-
 struct Layer {
     Dual<3> height;
     Dual<3> span;
@@ -485,7 +472,20 @@ static inline auto log_variance(const T variation) -> T {
     return metal::log(1.0F + variation * variation);
 }
 
-static inline auto sample_layer_group(const material_rhythm sequence, const Layer_grading gradings, const Strata_point at, const Dual<3> depth, const uint field) -> Layer_group {
+[[gnu::always_inline]] static inline auto layer(const material_rhythm sequence, const Layer_grading gradings, const Strata_point at, const uint field) -> Layer {
+    struct Group {
+        Dual<3> base;
+        Dual<3> roof;
+        Dual_vector<4, 3> grade;
+        Dual_vector<4, 3> unseen;
+        float4 enrichment;
+        float unevenness;
+        float drawn;
+        Dual<3> resolved;
+        int index;
+        uint key;
+    };
+
     const Steps<material_rhythm_doublings> steps(sequence.doublings);
     const auto portioned = [&](const auto left, const auto share, const uint step) { return left * metal::mix(share, decltype(share)(1.0F), float(step == steps.count)); };
     const auto deviation = [](const auto variance) { return metal::sqrt(metal::exp(variance) - 1.0F); };
@@ -502,73 +502,72 @@ static inline auto sample_layer_group(const material_rhythm sequence, const Laye
         const float shift = metal::clamp(M_SQRT1_2_F * deviation(loose) * standard(unit_draws(int2(int(index), 0), field).x), -0.5F, 0.5F);
         return (metal::fma(size, index, -at.origin.y) - at.depth.value) + size * shift;
     };
-    const float nearest = metal::rint((at.position().y + depth.value) / size);
-    const float pivot = boundary(nearest);
-    const bool before = depth.value < pivot;
-    const float first = nearest - float(before);
-    const Dual<3> whole = shown(2.0F * size);
-    const float4 concentration = metal::clamp(deviation(rich) * standard(unit_draws(int2(int(first), 1), field)), -1.0F, 1.0F);
-    const Layer_group group{
-        .base = before ? boundary(first) : pivot,
-        .roof = before ? pivot : boundary(first + 1.0F),
-        .grade = Dual_vector<4, 3>::made([&](const int axis) { return 1.0F + whole * concentration[axis]; }),
-        .unseen = Dual_vector<4, 3>::made([&](const int axis) { return enrichment[axis] - rich[axis] * squared(whole); }),
-        .enrichment = enrichment - rich,
-        .unevenness = unevenness - loose,
-        .drawn = size,
-        .resolved = whole,
-        .index = int(first),
-        .key = branch(field, as_type<uint>(int(first)))
-    };
-
     const float wedge = sequence.pinching / noise_reach;
     const float gain = metal::rsqrt(1.0F + wedge * wedge);
-    const auto halved = [&](const uint step, const Layer_group held) {
-        const Dual<3> body = held.roof - held.base;
-        const float4 mineral = portioned(held.enrichment, gradings.coherence, step + 1U);
-        const float spread = portioned(held.unevenness, sequence.correlation, step + 1U);
-        const Dual<3> change = sequence.pinching > 0.0F ? at.drift(sequence.extent * size * metal::exp2(-float(step)), held.key) * sequence.pinching : Dual<3>(0.0F);
-        const float laid = standard(unit_draws(uint2(held.key)).x);
-        const float swelling = 0.5F * gain * deviation(spread);
-        const float even = metal::saturate(laid * swelling + 0.5F);
-        const Dual<3> share = saturate((change + laid) * swelling + 0.5F);
-        const Dual<3> contact = held.base + body * share;
-        const Dual<3> offset = depth - contact;
-        const bool upper = offset.value >= 0.0F;
-        const Dual<3> graded = min(share, 1.0F - share) * (sequence.gradation / (1.0F + metal::abs(sequence.fading)));
-        const Dual<3> ramp = graded * body;
-        const Dual<3> lower = ramp.value > 0.0F ? 1.0F - smootherstep(saturate(0.5F * (offset / ramp + (1.0F - sequence.fading)))) : Dual<3>(float(!upper));
-        const float4 draw = standard(unit_draws(int2(0), held.key));
-        const float4 swing = 2.0F * gain * deviation(mineral);
-        const Dual<3> mean = share + sequence.fading * graded;
-        const Dual<3> least = -1.0F / (1.0F - mean + FLT_EPSILON);
-        const Dual<3> most = 1.0F / (mean + FLT_EPSILON);
-        const Dual<3> resolved = shown(body);
-        const Dual<3> contrast = resolved * (lower - mean);
-        const auto grade = [&](const int axis) {
-            const Dual<3> enriched = min(most, max(least, swing[axis] * (draw[axis] + change)));
-            return max(0.0F, held.grade[axis] * (1.0F + enriched * contrast));
+    const auto grouped = [&](const Dual<3> place) __attribute__((always_inline)) -> Group {
+        const float nearest = metal::rint((at.position().y + place.value) / size);
+        const float pivot = boundary(nearest);
+        const bool before = place.value < pivot;
+        const float first = nearest - float(before);
+        const Dual<3> whole = shown(2.0F * size);
+        const float4 concentration = metal::clamp(deviation(rich) * standard(unit_draws(int2(int(first), 1), field)), -1.0F, 1.0F);
+        const Group group{
+            .base = before ? boundary(first) : pivot,
+            .roof = before ? pivot : boundary(first + 1.0F),
+            .grade = Dual_vector<4, 3>::made([&](const int axis) { return 1.0F + whole * concentration[axis]; }),
+            .unseen = Dual_vector<4, 3>::made([&](const int axis) { return enrichment[axis] - rich[axis] * squared(whole); }),
+            .enrichment = enrichment - rich,
+            .unevenness = unevenness - loose,
+            .drawn = size,
+            .resolved = whole,
+            .index = int(first),
+            .key = branch(field, as_type<uint>(int(first)))
         };
-        const Dual<3> visible = squared(resolved) * (1.0F - gain * gain * change.variance);
-        return Layer_group{
-            .base = select(held.base, contact, upper),
-            .roof = select(contact, held.roof, upper),
-            .grade = Dual_vector<4, 3>::made(grade),
-            .unseen = Dual_vector<4, 3>::made([&](const int axis) { return held.unseen[axis] - mineral[axis] * visible; }),
-            .enrichment = held.enrichment - mineral,
-            .unevenness = held.unevenness - spread,
-            .drawn = held.drawn * (upper ? 1.0F - even : even),
-            .resolved = resolved,
-            .index = 2 * held.index + int(upper),
-            .key = branch(held.key, uint(upper))
+        const auto halved = [&](const uint step, const Group held) {
+            const Dual<3> body = held.roof - held.base;
+            const float4 mineral = portioned(held.enrichment, gradings.coherence, step + 1U);
+            const float spread = portioned(held.unevenness, sequence.correlation, step + 1U);
+            const Dual<3> change = sequence.pinching > 0.0F ? at.drift(sequence.extent * size * metal::exp2(-float(step)), held.key) * sequence.pinching : Dual<3>(0.0F);
+            const float laid = standard(unit_draws(uint2(held.key)).x);
+            const float swelling = 0.5F * gain * deviation(spread);
+            const float even = metal::saturate(laid * swelling + 0.5F);
+            const Dual<3> share = saturate((change + laid) * swelling + 0.5F);
+            const Dual<3> contact = held.base + body * share;
+            const Dual<3> offset = place - contact;
+            const bool upper = offset.value >= 0.0F;
+            const Dual<3> graded = min(share, 1.0F - share) * (sequence.gradation / (1.0F + metal::abs(sequence.fading)));
+            const Dual<3> ramp = graded * body;
+            const Dual<3> lower = ramp.value > 0.0F ? 1.0F - smootherstep(saturate(0.5F * (offset / ramp + (1.0F - sequence.fading)))) : Dual<3>(float(!upper));
+            const float4 draw = standard(unit_draws(int2(0), held.key));
+            const float4 swing = 2.0F * gain * deviation(mineral);
+            const Dual<3> mean = share + sequence.fading * graded;
+            const Dual<3> least = -1.0F / (1.0F - mean + FLT_EPSILON);
+            const Dual<3> most = 1.0F / (mean + FLT_EPSILON);
+            const Dual<3> resolved = shown(body);
+            const Dual<3> contrast = resolved * (lower - mean);
+            const auto grade = [&](const int axis) {
+                const Dual<3> enriched = min(most, max(least, swing[axis] * (draw[axis] + change)));
+                return max(0.0F, held.grade[axis] * (1.0F + enriched * contrast));
+            };
+            const Dual<3> visible = squared(resolved) * (1.0F - gain * gain * change.variance);
+            return Group{
+                .base = select(held.base, contact, upper),
+                .roof = select(contact, held.roof, upper),
+                .grade = Dual_vector<4, 3>::made(grade),
+                .unseen = Dual_vector<4, 3>::made([&](const int axis) { return held.unseen[axis] - mineral[axis] * visible; }),
+                .enrichment = held.enrichment - mineral,
+                .unevenness = held.unevenness - spread,
+                .drawn = held.drawn * (upper ? 1.0F - even : even),
+                .resolved = resolved,
+                .index = 2 * held.index + int(upper),
+                .key = branch(held.key, uint(upper))
+            };
         };
+        return fold(steps, group, halved, [](const Group held) { return held.resolved.value > 0.0F; });
     };
-    return fold(steps, group, halved, [](const Layer_group held) { return held.resolved.value > 0.0F; });
-}
 
-static inline auto layer(const material_rhythm sequence, const Layer_grading gradings, const Strata_point at, const uint field) -> Layer {
     const Dual<3> depth = with<&Dual<3>::value>(at.depth, 0.0F);
-    const Layer_group own = sample_layer_group(sequence, gradings, at, depth, field);
+    const Group own = grouped(depth);
     const Dual<3> above = depth - own.base;
     const Dual<3> below = own.roof - depth;
     const Dual<3> thickness = own.roof - own.base;
@@ -580,7 +579,7 @@ static inline auto layer(const material_rhythm sequence, const Layer_grading gra
     const Dual<3> width = at.blur(margin);
     const bool near = margin.value < 0.5F * width.value;
     const Dual<3> inside = near ? saturate(0.5F + margin / width) : Dual<3>(1.0F);
-    const Layer_group other = near ? sample_layer_group(sequence, gradings, at, depth + (upper ? 2.0F : -2.0F) * margin, field) : own;
+    const Group other = near ? grouped(depth + (upper ? 2.0F : -2.0F) * margin) : own;
     const auto blended = [&] { return Dual_vector<4, 3>::made([&](const int axis) { return mix(other.grade[axis], own.grade[axis], inside); }); };
     return {
         .height = above,
@@ -601,21 +600,20 @@ static inline auto layer(const material_rhythm sequence, const Layer_grading gra
     };
 }
 
-static inline auto dipping(const material_layering layers, const Strata_point at, const Layer bed) -> Strata_point {
-    const float4 draw = unit_draws(int2(0), bed.key);
-    const float2 dip = bearing(layers.foreset * draw.y);
-    const Strata_point run = at.turned(bearing(layers.wander * (2.0F * draw.x - 1.0F)));
-    const Dual<3> rise = bed.height * powr(max(bed.place, FLT_EPSILON), -layers.tangency) / (1.0F - layers.tangency);
-    return with<&Strata_point::along, &Strata_point::depth, &Strata_point::origin, &Strata_point::sides>(
-        run, run.along * dip.x + rise * dip.y, rise * dip.x - run.along * dip.y, float3(run.origin.x * dip.x, -run.origin.x * dip.y, run.origin.z), metal::float2x3(0.0F));
-}
-
 inline auto material_layering::bed(const Strata_point at, const Layer_grading graded) const -> Layer { return layer(beds, graded, at, branch(seed, beds.seed)); }
 
 inline auto material_layering::laminated(const Strata_point at, const Layer bed, const Layer_grading graded, const bool renewed) const -> Stratigraphy_sample {
     const bool dipped = foreset > 0.0F && beds.thickness > 0.0F;
     const bool own = dipped || renewed;
-    const Layer lamina = layer(laminae, graded, dipped ? dipping(*this, at, bed) : at, branch(own ? bed.key : branch(seed, beds.seed), laminae.seed));
+    const auto dipping = [&] {
+        const float4 draw = unit_draws(int2(0), bed.key);
+        const float2 dip = bearing(foreset * draw.y);
+        const Strata_point run = at.turned(bearing(wander * (2.0F * draw.x - 1.0F)));
+        const Dual<3> rise = bed.height * powr(max(bed.place, FLT_EPSILON), -tangency) / (1.0F - tangency);
+        return with<&Strata_point::along, &Strata_point::depth, &Strata_point::origin, &Strata_point::sides>(
+            run, run.along * dip.x + rise * dip.y, rise * dip.x - run.along * dip.y, float3(run.origin.x * dip.x, -run.origin.x * dip.y, run.origin.z), metal::float2x3(0.0F));
+    };
+    const Layer lamina = layer(laminae, graded, dipped ? dipping() : at, branch(own ? bed.key : branch(seed, beds.seed), laminae.seed));
     const Dual<3> seen = own ? saturate(2.0F * bed.contact / at.blur(bed.contact)) : Dual<3>(1.0F);
     const float4 variance = log_variance(graded.contrast);
     const auto grade = [&](const int axis) { return bed.grade[axis] * mix(1.0F, lamina.grade[axis], seen); };

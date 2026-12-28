@@ -12,7 +12,7 @@ from typing import Final
 from uuid import NAMESPACE_URL, uuid5
 
 import bpy
-from expression import Error, Ok, Option
+from expression import Error, Ok, Option, option
 from expression.extra.result import catch
 import msgspec
 
@@ -21,7 +21,7 @@ from rasm.addons.lifecycle.scheduler import Scheduler
 from rasm.addons.registration.lifetimes import EventListeners
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import property_identifier
-from rasm.datablocks.rna.structs import addon_preferences, BpyStruct
+from rasm.datablocks.rna.structs import BpyStruct, struct_at
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 
@@ -124,7 +124,7 @@ class Addon(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def preferences[T: bpy.types.AddonPreferences](self, kind: type[T], /) -> Option[T]:
         """Return the extension's preferences as a class, `bpy.types.AddonPreferences` for any, and Nothing while they are of another or none is registered."""
-        return addon_preferences(bpy.context, self.package, kind).to_option()
+        return option.of_optional(bpy.context.preferences).bind(lambda held: struct_at(held, f'addons["{self.package}"].preferences', kind))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

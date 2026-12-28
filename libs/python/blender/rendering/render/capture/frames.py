@@ -22,7 +22,7 @@ from rasm.rasters.color.processors import color_space
 from rasm.rasters.color.viewing import captured_scene_source, DisplayView
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Layer, Multilayer
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.color_origins import output_origin
 from rasm.render.files.written import Written
@@ -97,42 +97,42 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     origin: RenderOrigin = RenderOrigin()
     encoding: Outcome[Option[PyOpenColorIO.Processor]]
     source_encoding: Outcome[Option[PyOpenColorIO.Processor]]
-    scene: Option[IdReference[bpy.types.Scene]] = NOTHING
-    space: Option[str] = NOTHING
-    raw: Option[RenderSource] = NOTHING
-    view: Option[DisplayView] = NOTHING
+    scene: IdReference[bpy.types.Scene] | None = None
+    space: str | None = None
+    raw: RenderSource | None = None
+    view: DisplayView | None = None
     finished: str | None = None
     codes: Outcome[Path | None] = Ok(None)
     written: tuple[Written, ...] = ()
 
     @classmethod
-    def stored(cls, file: Multilayer, config: PyOpenColorIO.Config, *, space: Option[str], raw: Option[RenderSource] = NOTHING, origin: RenderOrigin | None = None) -> Self:
+    def stored(cls, file: Multilayer, config: PyOpenColorIO.Config, *, space: str | None, raw: RenderSource | None = None, origin: RenderOrigin | None = None) -> Self:
         """Reads an explicitly selected ordinary file under current color definitions without copying the OCIO config."""
-        encodings = {name: captured_scene_source(config, name) for name in dict.fromkeys((*space.to_list(), *(source.space for source in raw.to_list())))}
+        encodings = {name: captured_scene_source(config, name) for name in dict.fromkeys((space, None if raw is None else raw.space)) if name is not None}
         return cls(
             file=file,
             config=config,
             space=space,
             raw=raw,
             origin=origin or RenderOrigin(),
-            finished=raw.bind(lambda source: option.of_optional(source.layer)).to_optional(),
-            encoding=space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="encoding colorspace")).bind(lambda name: encodings[name]),
-            source_encoding=raw.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="raw render source")).bind(lambda source: encodings[source.space]),
+            finished=None if raw is None else raw.layer,
+            encoding=present(file.path, "encoding colorspace", space).bind(lambda name: encodings[name]),
+            source_encoding=present(file.path, "raw render source", raw).bind(lambda source: encodings[source.space]),
         )
 
     def layer(self, view: str | None = None) -> Outcome[Layer]:
         """Returns the layer `read` decodes, from the file's headers alone."""
-        return combined_layer(self.file, view=option.of_optional(view), preferred=option.of_optional(self.finished))
+        return combined_layer(self.file, view=view, preferred=self.finished)
 
-    def read(self, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
+    def read(self, *, view: str | None = None) -> Outcome[ImageFile]:
         """Reads final pixels in their captured encoding."""
-        return self.space.to_result_with(partial(Fault.of, Reason.ABSENT, self.file.path, member="encoding colorspace")).bind(
-            lambda space: self.layer(view.to_optional()).bind(partial(combined_image, self.file, self.config)).map(lambda file: msgspec.structs.replace(file, colorspace=space))
+        return present(self.file.path, "encoding colorspace", self.space).bind(
+            lambda space: self.layer(view).bind(partial(combined_image, self.file, self.config)).map(lambda file: msgspec.structs.replace(file, colorspace=space))
         )
 
-    def source(self, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
+    def source(self, *, layer: str | None = None, view: str | None = None) -> Outcome[ImageFile]:
         """Reads pre-effects pixels using captured native source selection."""
-        return self.raw.to_result_with(partial(Fault.of, Reason.ABSENT, self.file.path, member="raw render source")).bind(lambda raw: source_image(self.file, self.config, raw, layer=layer, view=view))
+        return present(self.file.path, "raw render source", self.raw).bind(lambda raw: source_image(self.file, self.config, raw, layer=layer, view=view))
 
 
 class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
@@ -221,19 +221,19 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
         layer = finished or (self.first_layer if self.first_layer in raw else raw[0] if len(raw) == 1 else None)
         plain: Option[tuple[str, Option[DisplayView]]] = option.of_optional(self.view).map(lambda view: (self.source_space, Some(view)))
         output = self.output if COMPOSITE in owners else plain
-        space = output.map(lambda held: held[0])
+        space = output.map(lambda held: held[0]).to_optional()
         return CompletedRender(
             file=file,
             config=self.config,
             number=self.number,
             picture=picture,
             origin=self.origin,
-            scene=Some(self.scene),
+            scene=self.scene,
             space=space,
-            raw=Some(RenderSource(space=self.source_space, layer=layer, view=self.view, camera=self.optics)) if raw else NOTHING,
-            view=output.bind(lambda held: held[1]),
+            raw=RenderSource(space=self.source_space, layer=layer, view=self.view, camera=self.optics) if raw else None,
+            view=output.bind(lambda held: held[1]).to_optional(),
             finished=finished,
-            encoding=space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="encoding colorspace")).bind(lambda name: self.encodings[name]),
+            encoding=present(file.path, "encoding colorspace", space).bind(lambda name: self.encodings[name]),
             source_encoding=self.encodings[self.source_space],
             codes=Ok(None) if codes is None else codes,
             written=written,
@@ -248,13 +248,13 @@ def source_file(namespace: str, /) -> RecordProperty[str]:
     return RecordProperty.of(namespace, "source_file", msgspec.msgpack.Decoder(str))
 
 
-def source_image(file: Multilayer, config: PyOpenColorIO.Config, raw: RenderSource, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
+def source_image(file: Multilayer, config: PyOpenColorIO.Config, raw: RenderSource, *, layer: str | None = None, view: str | None = None) -> Outcome[ImageFile]:
     """Reads a captured raw encoding and selected native view layer, requiring a choice when no default is proven."""
     return (
-        layer
-        .or_else_with(lambda: option.of_optional(raw.layer))
+        option
+        .of_optional(raw.layer if layer is None else layer)
         .to_result_with(partial(Fault.of, Reason.UNMET, file.path, member="raw render view layer"))
-        .bind(lambda name: combined_layer(file, layer=Some(name), view=view))
+        .bind(lambda name: combined_layer(file, layer=name, view=view))
         .bind(partial(combined_image, file, config))
         .map(lambda image: msgspec.structs.replace(image, colorspace=raw.space))
     )
@@ -264,6 +264,21 @@ def owners_of(file: Multilayer) -> Mapping[str, tuple[Layer, ...]]:
     """Indexes every native Combined layer under its output owner."""
     entries = sorted(((owner, found) for found in file.layers for owner, _, kind in (found.name.rpartition("."),) if kind in {COMBINED, ""}), key=lambda pair: pair[0])
     return MappingProxyType({owner: tuple(found for _, found in group) for owner, group in groupby(entries, key=lambda pair: pair[0])})
+
+
+def combined_pass(path: Path, config: PyOpenColorIO.Config, /, *, layer: str | None = None, view: str | None = None) -> Outcome[ImageFile]:
+    """Reads the picture of a multilayer file as associated RGBA, opaque where the file holds no alpha.
+
+    Args:
+        path: File any program wrote.
+        config: Color definitions naming the space its header states.
+        layer: View layer to read, the compositor's result or else the first view layer when left out.
+        view: Camera view to read, which a file with several asks for.
+
+    Returns:
+        The picture in the file's color space, or the fault of the file, or of a layer or view it does not hold.
+    """
+    return Multilayer.read(path).bind(lambda file: combined_layer(file, layer=layer, view=view).bind(partial(combined_image, file, config)))
 
 
 def combined_channels(available: tuple[str, ...]) -> tuple[str, ...]:
@@ -276,25 +291,21 @@ def combined_image(file: Multilayer, config: PyOpenColorIO.Config, layer: Layer,
     return file.image(layer, combined_channels(layer.channels), config).map(lambda image: msgspec.structs.replace(image, pixels=image.rgba()))
 
 
-def combined_layer(file: Multilayer, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING, preferred: Option[str] = NOTHING) -> Outcome[Layer]:
+def combined_layer(file: Multilayer, *, layer: str | None = None, view: str | None = None, preferred: str | None = None) -> Outcome[Layer]:
     """Selects a Combined layer by its owner and camera view, the compositor's result first, or a `REQUIRED` fault where a file has several views and none is named."""
-    owners, views = owners_of(file), {index: Some(spec.get_string_attribute("view")).filter(bool) for index, spec in file.parts.items()}
-
-    def fallback() -> Option[str]:
-        return (
-            next((Some(name) for name in (COMPOSITE, "") if name in owners), NOTHING).or_else(preferred.filter(owners.__contains__)).or_else_with(lambda: option.of_optional(next(iter(owners), None)))
-        )
+    owners, views = owners_of(file), {index: spec.get_string_attribute("view") or None for index, spec in file.parts.items()}
+    owner = next((name for name in (COMPOSITE, "", preferred) if name in owners), next(iter(owners), None)) if layer is None else layer
 
     def selected(owner: str) -> Outcome[Layer]:
-        match tuple(found for found in owners.get(owner, ()) if view.is_none() or views[found.part] == view):
+        match tuple(found for found in owners.get(owner, ()) if view is None or views[found.part] == view):
             case (found,):
                 return Ok(found)
             case (first, *rest):
                 return Error(Fault.of(BlenderReason.REQUIRED, f"camera view for {owner}.{COMBINED} in {file.path}", tuple(views[found.part] for found in (first, *rest))))
             case _:
-                return Error(Fault.of(Reason.ABSENT, file.path, member=f"{owner}.{COMBINED}" + view.map(lambda name: f" ({name})").default_value("")))
+                return Error(Fault.of(Reason.ABSENT, file.path, member=f"{owner}.{COMBINED}" + ("" if view is None else f" ({view})")))
 
-    return layer.or_else_with(fallback).to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member=COMBINED)).bind(selected)
+    return present(file.path, COMBINED, owner).bind(selected)
 
 
 def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[ContentHash]:
@@ -311,4 +322,4 @@ def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[Conte
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CompletedRender", "RenderOrigin", "RenderSource", "picture_hash"]
+__all__ = ["CompletedRender", "RenderOrigin", "RenderSource", "combined_pass", "picture_hash"]

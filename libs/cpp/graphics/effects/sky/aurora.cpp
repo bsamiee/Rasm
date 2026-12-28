@@ -24,15 +24,16 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
+using scheduling::standing_whole;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto heights_table = plane(scheduling_format_rgba32_float, 64U, 256U);
+constexpr auto heights_table = standing_whole(plane(scheduling_format_rgba32_float, 64U, 256U));
 constexpr packed_float3 green_light{.x = 5.66e-2F, .y = 2.559e-1F, .z = -3.23e-2F};
 constexpr packed_float3 red_light{.x = 3.679e-1F, .y = -3.08e-2F, .z = -3.6e-3F};
 constexpr packed_float3 nitrogen_light{.x = 3.449e-1F, .y = -6.66e-2F, .z = 4.105e-1F};
@@ -78,24 +79,10 @@ auto curtains_of(const effect_aurora& aurora, const effect_aurora_drawing& drawi
 
 auto drawable(const effect_aurora& aurora, bool painted) -> std::expected<void, scheduling_refusal> {
     const auto& axis = aurora.axis;
-    const auto& curtains = aurora.curtains;
     const auto length = std::hypot(axis.x, axis.y, axis.z);
     return every(within("way_count", static_cast<double>(data::outcomes::borrowed(aurora.way, aurora.way_count).size()), painted ? 0.0 : 2.0, static_cast<double>(field_tree_leaf_limit) / 2.0),
-        within("curtains.thickness", double{curtains.thickness}, 1.0, 1.0e+6),
-        within("curtains.count", curtains.count, 1.0, effect_aurora_curtain_limit),
-        within("curtains.spacing", double{curtains.spacing}, 0.0, greatest_finite),
-        within("curtains.fast.flux", double{curtains.fast.flux}, 0.0, greatest_finite),
-        within("curtains.fast.energy", double{curtains.fast.energy}, 0.1F, 100.0),
-        within("curtains.slow.flux", double{curtains.slow.flux}, 0.0, greatest_finite),
-        within("curtains.slow.energy", double{curtains.slow.energy}, 0.1F, 100.0),
-        within("curtains.folds.length", double{curtains.folds.length}, 1.0, greatest_finite),
-        within("curtains.curls.length", double{curtains.curls.length}, 1.0, greatest_finite),
-        within("curtains.ray_length", double{curtains.ray_length}, 1.0, greatest_finite),
         within("axis.y", length > 0.0F ? double{axis.y / length} : 1.0, 0.05, 1.0 + 1.0e-6),
-        within("radius", double{aurora.radius}, 1.0e+5, 1.0e+9),
-        within("exposure", double{aurora.exposure}, 0.0, greatest_finite),
-        within("samples", aurora.samples, 8.0, effect_aurora_sample_limit),
-        within("resolution", aurora.resolution, 256.0, 8192.0));
+        within_limits(aurora));
 }
 
 // --- [PASSES]
@@ -104,17 +91,17 @@ auto planned(const effect_aurora& aurora, const scheduling_request& request) -> 
     Plan plan{request, effect_aurora_role_picture};
     return drawable(aurora, plan.holds(effect_aurora_role_current)).transform([&] {
         const auto drawing = drawing_of(aurora, request);
-        const auto painted = [&](effect_aurora_role role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };
+        const auto painted = [&](effect_aurora_role role) { return plan.supplied(role, standing_whole(plane(scheduling_format_any, 0U, 0U))); };
         const auto output = [&](effect_aurora_role role, scheduling_format format) { return plan.wants(role) ? as_role(role, plan.picture(format)) : scheduling_resource{}; };
         const auto footprint = plan.run({.function = "effect_aurora_footprint", .weight = 8.0F},
-            as_role(effect_aurora_role_footprint, plane(scheduling_format_rgba16_float, aurora.resolution, aurora.resolution)),
+            as_role(effect_aurora_role_footprint, standing_whole(plane(scheduling_format_rgba16_float, aurora.resolution, aurora.resolution))),
             {.resources = {painted(effect_aurora_role_current), painted(effect_aurora_role_energy)}, .records = {curtains_of(aurora, drawing)}});
         const auto heights = plan.prepared(effect_aurora_role_heights, heights_table, [](Plan& made) static {
             return made.run({.function = "effect_aurora_heights", .weight = 64.0F}, as_role(effect_aurora_role_heights, heights_table));
         });
         plan.output({.function = "effect_aurora", .weight = static_cast<float>(aurora.samples)},
             std::array{output(effect_aurora_role_picture, scheduling_format_any), output(effect_aurora_role_light, scheduling_format_rgba16_float)},
-            {.resources = {footprint, heights, plan.supplied(effect_aurora_role_depth), plan.supplied(effect_aurora_role_scene)}, .records = {Record{drawing}}});
+            {.resources = {footprint, heights, plan.supplied(effect_aurora_role_depth), plan.supplied(effect_aurora_role_scene)}, .records = {Record{drawing}}, .reach = {scheduling::Reach{}}});
         return std::move(plan);
     });
 }

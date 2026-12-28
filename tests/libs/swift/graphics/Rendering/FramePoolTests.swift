@@ -10,8 +10,8 @@ private final class Lender {
 
     var held: [Int] { pool.elements.sorted() }
 
-    func lend(_ key: String = "slab", shared: Bool = false) throws(RenderingError) -> Int {
-        try pool.lend(key, shared: shared) { () throws(RenderingError) in
+    func lend(_ key: String = "slab") throws(RenderingError) -> Int {
+        try pool.lend(key) { () throws(RenderingError) in
             made += 1
             return made
         }
@@ -33,13 +33,6 @@ struct FramePoolTests {
         #expect(throws: RenderingError.cancelled) { try lender.refuse() }
         lender.beginFrame()
         #expect(try [lender.lend(), lender.lend("table"), lender.lend(), lender.lend()] == [1, 3, 2, 4])
-    }
-
-    @Test func aSharedElementIsLentToEveryUseOfItsFrame() throws {
-        let lender = Lender()
-        #expect(try [lender.lend(shared: true), lender.lend(shared: true)] == [1, 1])
-        lender.beginFrame()
-        #expect(try lender.lend(shared: true) == 1)
     }
 
     @Test func aRefusedFrameTakesBackWhatItMadeAndLeavesTheRest() throws {

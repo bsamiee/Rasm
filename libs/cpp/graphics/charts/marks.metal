@@ -8,8 +8,6 @@
 
 constant bool identity_stated [[function_constant(chart_constant_identified)]];
 constant bool crowding_stated [[function_constant(chart_constant_crowded)]];
-constant bool identified = is_function_constant_defined(identity_stated) && identity_stated;
-constant bool crowded = is_function_constant_defined(crowding_stated) && crowding_stated;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,7 +32,7 @@ struct Bar_vertex {
 
 struct Drawn {
     float4 color [[color(0)]];
-    uint row [[color(1), function_constant(identified)]];
+    uint row [[color(1), function_constant(identity_stated)]];
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -133,12 +131,13 @@ template <typename Contour>
 
 [[vertex]] auto chart_marks_vertex(const constant chart_marks& settings [[buffer(0)]],
     const device chart_shape* const shapes [[buffer(1)]],
-    const device chart_bin* const bins [[buffer(2), function_constant(crowded)]],
+    const device chart_bin* const bins [[buffer(2), function_constant(crowding_stated)]],
     const device uint* const rows [[buffer(3)]],
     const uint corner [[vertex_id]],
     const uint instance [[instance_id]]) -> Mark_vertex {
     const uint row = rows[instance];
     const charts::Page page(settings.page);
+    const bool crowded = is_function_constant_defined(crowding_stated) && crowding_stated;
     const auto mark = charts::Placed_mark::of(settings, shapes, crowded ? bins : nullptr, crowded, row);
     const float2 local = (mark.reach + page.pixel(mark.center)) * (2.0F * quad_corner(corner) - 1.0F);
     const float2 at = mark.center + rotation(charts::answered<&chart_mark_columns::turn>(settings, mark.passing, row).x) * local;
@@ -146,7 +145,7 @@ template <typename Contour>
 }
 
 [[fragment]] auto chart_marks_fragment(const Mark_vertex input [[stage_in]],
-    const uint held [[color(1), function_constant(identified)]],
+    const uint held [[color(1), function_constant(identity_stated)]],
     const constant chart_marks& settings [[buffer(0)]],
     const device chart_shape* const shapes [[buffer(1)]]) -> Drawn {
     const chart_shape shape = shapes[input.shape];
@@ -156,7 +155,14 @@ template <typename Contour>
     const float4 outline = charts::Page(settings.page).ink(settings.outline) * input.strength;
     return charts::shape_drawn(shape, input.radius, [&](const auto figure, const Shape_bounds bounds) {
         const auto contour = [&] { return Shape_contour::of(figure, at); };
-        return charts::outlined(shape_coverage(figure, at, bounds, step), contour, step, input.fill, outline, settings.outline_width, input.row, identified ? held : 0U);
+        return charts::outlined(shape_coverage(figure, at, bounds, step),
+            contour,
+            step,
+            input.fill,
+            outline,
+            settings.outline_width,
+            input.row,
+            is_function_constant_defined(identity_stated) && identity_stated ? held : 0U);
     });
 }
 
@@ -193,7 +199,8 @@ template <typename Contour>
     return passing.shown > 0.0F ? drawn() : Bar_vertex{charts::nowhere, float4(0.0F), float4(0.0F), float2(0.0F), 0.0F, row};
 }
 
-[[fragment]] auto chart_bars_fragment(const Bar_vertex input [[stage_in]], const uint held [[color(1), function_constant(identified)]], const constant chart_bars& settings [[buffer(0)]]) -> Drawn {
+[[fragment]] auto chart_bars_fragment(const Bar_vertex input [[stage_in]], const uint held [[color(1), function_constant(identity_stated)]], const constant chart_bars& settings [[buffer(0)]])
+    -> Drawn {
     const chart_frame frame = settings.frame;
     const charts::Page page(settings.page);
     const metal::float2x2 moved(metal::dfdx(input.at), metal::dfdy(input.at));
@@ -226,6 +233,13 @@ template <typename Contour>
         return glow.strength * metal::exp2(-glow.falloff * away) * (1.0F - metal::smoothstep(0.75F, 1.0F, away));
     };
     const float around = glow.radius > 0.0F ? shed() : 0.0F;
-    const auto drawn = charts::outlined(bar.coverage(local, step), contour, step, fill, page.ink(settings.outline) * input.opacity, settings.outline_width, input.row, identified ? held : 0U);
+    const auto drawn = charts::outlined(bar.coverage(local, step),
+        contour,
+        step,
+        fill,
+        page.ink(settings.outline) * input.opacity,
+        settings.outline_width,
+        input.row,
+        is_function_constant_defined(identity_stated) && identity_stated ? held : 0U);
     return with<&Drawn::color>(drawn, drawn.color + (1.0F - drawn.color.a) * around * fill);
 }

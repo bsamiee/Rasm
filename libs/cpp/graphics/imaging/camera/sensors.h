@@ -7,10 +7,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 
-#ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
-#include "graphics/shading/random/distributions.h"
-#else
+#ifndef __METAL_VERSION__
 #include "graphics/scheduling/plan.h"
 
 #ifdef __cplusplus
@@ -26,7 +23,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_sensor_role : u
     imaging_sensor_role_lamp MEANING("The part of the scene a flashing lamp lights, which alone flickers"),
     imaging_sensor_role_raw MEANING("Share of full scale each sensel reads, below 0 where noise falls under black"),
     imaging_sensor_role_developed MEANING("Linear light at the rows of the raw picture"),
-    imaging_sensor_role_picture MEANING("The finished picture")
+    imaging_sensor_role_picture MEANING("The finished picture"),
+    imaging_sensor_role_columns MEANING("Mean light of each column of the whole picture, which a CCD smears over it. One row of any width, so a small copy of the picture gives it for every window")
 } imaging_sensor_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_sensor_filter : uint32_t {
@@ -49,7 +47,7 @@ typedef struct SUBJECT(tone) imaging_sensor {
     imaging_sensor_filter filter;
     imaging_sensor_quantity quantity;
     float pitch PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Distance between sensels") USUAL(0.8F, 12.0F);
-    float efficiency PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Electrons the most sensitive sensel frees for each visible photon that reaches the sensor, filter included") USUAL(0.05F, 0.4F);
+    float efficiency PARAMETER(parameter_unit_one, 0x1p-126F, 1.0F, "Electrons the most sensitive sensel frees for each visible photon that reaches the sensor, filter included") USUAL(0.05F, 0.4F);
     float well PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Electrons a sensel holds") USUAL(2000.0F, 1.0e+5F);
     float speed PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "ISO speed at which a full well reaches full scale") USUAL(50.0F, 800.0F);
     float read PARAMETER(parameter_unit_one, 0.0F, 1.0e+7F, "Electrons by which a reading departs, from noise before the amplifier") USUAL(0.5F, 10.0F);
@@ -94,7 +92,7 @@ typedef struct SUBJECT(tone) imaging_sensor_capture {
     uint32_t rows PARAMETER(
         parameter_unit_one, 0, 16384, "Rows of the whole raw picture, 0 for those of the sensor or of the picture, whichever are fewer. Fewer than the sensor holds are read together");
     metal_seed_parameters seed MEANING("The sensor by its seed, whose flaws stay, and the frame by its draw");
-    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. Parts meet without a seam where it falls on a whole sensel");
+    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it");
     metal_grid_origin whole SUPPLIED("Pixels of the whole picture, 0 where the picture is all of it");
     metal_working_gamut working SUPPLIED("Primaries of the picture");
 } imaging_sensor_capture;
@@ -114,91 +112,4 @@ static_assert(__builtin_offsetof(imaging_sensor_capture, flicker) == 140U && __b
 #ifdef __cplusplus
 }
 #endif
-#endif
-
-#ifdef __METAL_VERSION__
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant float daylight_photons = 10821.0F;
-constexpr constant float heat_rate = 1438.777F;
-constexpr constant float heat_reference = 300.0F;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Sensor_scale {
-    float joined;
-    float unit;
-    float well;
-    float full;
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [FILTERS]
-
-static inline auto sensor_color(const imaging_sensor_filter filter, const uint2 sensel) -> uint {
-    const auto bayer = [](const uint2 cell) { return (cell.x & 1U) + (cell.y & 1U); };
-    const auto x_trans = [&] {
-        const uint2 inside = sensel % 3U;
-        const uint2 block = sensel / 3U;
-        const bool turned = ((block.x + block.y) & 1U) != 0U;
-        return ((inside.x + inside.y) & 1U) == 0U ? 1U : (inside.x == 1U) != turned ? 2U : 0U;
-    };
-    switch (filter) {
-    case imaging_sensor_filter_bayer:
-        return bayer(sensel);
-    case imaging_sensor_filter_quad_bayer:
-        return bayer(sensel / 2U);
-    case imaging_sensor_filter_x_trans:
-        return x_trans();
-    case imaging_sensor_filter_layered:
-    case imaging_sensor_filter_none:
-        return 1U;
-    }
-}
-
-static inline auto sensor_whites(const thread imaging_sensor& sensor) -> float3 {
-    const float4 white(1.0F, 1.0F, 1.0F, metal::dot(float3(sensor.assumed_infrared), float3(1.0F)));
-    const auto seen = [&](const int color) { return metal::dot(float4(sensor.response[color]), white); };
-    return sensor.quantity == imaging_sensor_quantity_heat ? float3(1.0F) : float3(seen(0), seen(1), seen(2));
-}
-
-// --- [ELECTRONS]
-
-static inline auto sensor_scale(const thread imaging_sensor_capture& capture) -> Sensor_scale {
-    const float side = 1.0e+6F * capture.height / float(capture.rows);
-    const float joined = side / capture.sensor.pitch;
-    const float well = capture.sensor.well * joined * joined;
-    const float exposed = metal::exp2(capture.bias) * imaging_white_exposure(capture.exposure.sensitivity);
-    const float unit = capture.sensor.quantity == imaging_sensor_quantity_heat ? well : exposed * daylight_photons * side * side;
-    return {joined, capture.sensor.efficiency * unit, well, well * metal::min(capture.sensor.speed / capture.exposure.sensitivity, 1.0F)};
-}
-
-static inline auto sensor_arrivals(const float mean, const float rank) -> float {
-    const auto many = [&] {
-        const float deviate = normal_quantile(rank);
-        return metal::max(mean + deviate * metal::sqrt(mean) + (deviate * deviate - 1.0F) / 6.0F, 0.0F);
-    };
-    return mean <= 0.0F ? 0.0F : mean < 24.0F ? poisson_quantile(mean, rank) : many();
-}
-
-// --- [LAMPS]
-
-static inline auto sensor_flicker_share(const imaging_sensor_flicker flicker, const float opened, const float seconds) -> float {
-    const auto lit = [&](const float moment) {
-        const float turns = moment * flicker.frequency;
-        const float whole = metal::floor(turns);
-        const float smooth = turns + metal::sinpi(2.0F * (turns - whole)) / math_tau;
-        return flicker.duty > 0.0F ? whole + metal::min(turns - whole, flicker.duty) / flicker.duty : smooth;
-    };
-    const float cycles = seconds * flicker.frequency;
-    return cycles > 0.0F ? (lit(opened + seconds) - lit(opened)) / cycles : 1.0F;
-}
-
-static inline auto heat_glow(const float kelvin) -> float {
-    return kelvin > 0.0F ? (metal::exp(heat_rate / heat_reference) - 1.0F) / (metal::exp(metal::min(heat_rate / kelvin, 80.0F)) - 1.0F) : 0.0F;
-}
-
-static inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::log(1.0F + (metal::exp(heat_rate / heat_reference) - 1.0F) / metal::max(glow, 1.0e-20F)); }
 #endif

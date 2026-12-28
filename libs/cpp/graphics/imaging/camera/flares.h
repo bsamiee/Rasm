@@ -3,6 +3,7 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -55,7 +56,8 @@ typedef struct Anchor_parameters {
 typedef struct SUBJECT(light) imaging_lamp {
     Anchor_parameters anchor SUPPLIED("Place on the picture, or a target the camera sees");
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1.0e+9F, "Light of its disc, in the scale of the picture") USUAL(0.0F, 1000.0F);
-    float radius PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Radius of its disc in short sides of the picture, which lights the ghosts, softens their edges and widens the spikes of a star")
+    float radius PARAMETER(
+        parameter_unit_short_side, 0.0F, __FLT_MAX__, "Radius of its disc in short sides of the picture, which lights the ghosts, softens their edges and widens the spikes of a star")
         USUAL(0.0F, 0.1F);
     float measured PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light read from the scene at its place, where its stated light is then a factor on what is read. 0 outside the frame");
 } imaging_lamp;
@@ -94,7 +96,7 @@ typedef struct SUBJECT(light) imaging_flare_element {
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the red, green and blue light of the lamp") USUAL(0.0F, 4.0F);
     float first PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Place of the first copy on that line, 1 at the lamp, 0 at the axis, below 0 across from the lamp") USUAL(-2.0F, 2.0F);
     float last PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Place of the last copy") USUAL(-2.0F, 2.0F);
-    float spacing PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Power that gathers copies at the first place, 1 for even steps") USUAL(0.5F, 3.0F);
+    float spacing PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Power that gathers copies at the first place, 1 for even steps") USUAL(0.5F, 3.0F);
     packed_float2 offset LANES("right", "down")
         PARAMETER(parameter_unit_short_side, -16.0F, 16.0F, "Short sides right and down from that line, which places a piece of a streak or a second row by hand") USUAL(-1.0F, 1.0F);
     float pitch PARAMETER(parameter_unit_short_side,
@@ -152,7 +154,7 @@ typedef struct SUBJECT(light) imaging_ghost_copies {
 // --- [SHAFTS]
 
 typedef struct SUBJECT(light) imaging_shafts {
-    imaging_lamp lamp SUPPLIED("The lamp behind what casts the shafts. Its disc softens an edge the more the farther it stands from what cast it");
+    imaging_lamp lamp SUPPLIED("The lamp behind what casts the shafts, where no list gives each lamp its own. Its disc softens an edge the more the farther it stands from what cast it");
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the red, green and blue light the source holds. 0 with no shade for none") USUAL(0.0F, 4.0F);
     float reach PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Short sides over which light gathers toward the lamp") USUAL(0.0F, 2.0F);
     float density PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Share of the way to the lamp over which light gathers, above 1 for past it") USUAL(0.0F, 1.0F);
@@ -163,6 +165,18 @@ typedef struct SUBJECT(light) imaging_shafts {
     metal_seed_parameters seed;
 } imaging_shafts;
 
+typedef struct imaging_flare_part {
+    packed_float2 origin MEANING("First pixel drawn in the whole picture");
+    packed_float2 whole MEANING("Pixels of the whole picture");
+
+#ifdef __METAL_VERSION__
+    auto side() const -> float { return metal::min(whole.x, whole.y); }
+
+    auto placed(const float2 pixel) const -> float2 { return float2(origin) + pixel; }
+#endif
+} imaging_flare_part;
+
+static_assert(sizeof(imaging_flare_part) == 16U && alignof(imaging_flare_part) == 4U);
 static_assert(sizeof(Anchor_parameters) == 164U && alignof(Anchor_parameters) == 4U && sizeof(imaging_lamp) == 184U && alignof(imaging_lamp) == 4U);
 static_assert(sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_element) == 352U && alignof(imaging_flare_element) == 4U);
 static_assert(
@@ -181,16 +195,17 @@ static_assert(__builtin_offsetof(imaging_shafts, reach) == 196U && __builtin_off
 // --- [PLANS]
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_role : uint32_t {
-    imaging_flare_role_scene MEANING("Linear picture a lamp is measured in"),
+    imaging_flare_role_scene MEANING("The whole picture, linear, in which lamps are measured and whose bright light casts shafts and shows in the glass"),
     imaging_flare_role_source
-    MEANING("Light a glare selects with an opacity of 1, linear, which casts shafts and whose images the glass shows. Alpha holds the share of a lamp that shows there where no depth tells it"),
+    MEANING("That bright light where the caller has selected it, as a glare does with an opacity of 1. Alpha holds the share of a lamp that shows there where no depth tells it"),
     imaging_flare_role_depth MEANING("Meters along the view to each surface, in red, which hides a lamp behind it"),
     imaging_flare_role_before MEANING("Light to add to, linear, such as that of another flare, the spread of glare or a finished picture. A picture keeps its coverage where shafts have no shade"),
     imaging_flare_role_reflections MEANING("What each pair of faces reflects, kept while the glass stays"),
     imaging_flare_role_aperture MEANING("Picture hung in the opening, by whose mean light passes, which ghosts then show"),
     imaging_flare_role_opening MEANING("Light each point of the opening passes, 1 on average, prepared from the glass or that picture"),
     imaging_flare_role_lamps MEANING("Light of each lamp that shows, with the share of it that shows in alpha, a texel to a lamp. One the caller holds is taken as it is"),
-    imaging_flare_role_light MEANING("Light of all parts, linear, which glare takes as its spread. Alpha holds the share of the picture the shafts hold back")
+    imaging_flare_role_light MEANING("Light of all parts, linear, which glare takes as its spread. Alpha holds the share of the picture the shafts hold back"),
+    imaging_flare_role_coverage MEANING("Share of its light each place of the scene may give, in red")
 } imaging_flare_role;
 
 ROWS(imaging_lamp);
@@ -201,9 +216,16 @@ typedef struct SUBJECT(light) imaging_flare_scene {
     imaging_flare flare;
     imaging_lamp_rows lamps SUPPLIED("Lamps seen through the lens");
     imaging_flare_element_rows elements MEANING("Elements drawn about each lamp");
-    Lens_prescription glass MEANING("Faces whose reflections of the lamps are traced. None traces nothing");
+    Lens_prescription glass
+        MEANING("Faces whose reflections of the lamps are traced, with a focal length of their own. None traces nothing. A lamp as white as the picture leaves no ghost one could see, the sun does");
     imaging_ghost_copies ghosts MEANING("Images of the whole picture in the glass");
-    imaging_shafts shafts MEANING("Shafts around what stands before their lamp");
+    imaging_shafts shafts MEANING("Shafts around what stands before each lamp");
+    float size PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the size of all that is drawn by hand") USUAL(0.25F, 4.0F);
+    float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light at which the scene starts to cast shafts and to show in the glass, 0 for all of it") USUAL(0.0F, 4.0F);
+    float knee PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light around that threshold over which it eases in") USUAL(0.0F, 1.0F);
+    uint32_t halvings SUPPLIED("Times the whole picture was halved to the scene, its light, its depth and its coverage, which a part of a large picture reads so");
+    metal_grid_origin origin SUPPLIED("First pixel drawn in the whole picture, for a part of it. A lamp stands where it does in the part");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture. 0 where all of it is drawn");
 } imaging_flare_scene;
 
 [[gnu::nothrow]] MEANING("Passes that draw the light a lens and the air add to a picture. Each part left out costs nothing") size_t imaging_flare_plan(

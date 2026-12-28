@@ -80,6 +80,21 @@ class Network(msgspec.Struct, frozen=True):
         return held
 
     @staticmethod
+    def port(node: Node, name: str, /) -> Input:
+        """Finds an input as a node states it, or as its definition does.
+
+        Returns:
+            The input.
+
+        Raises:
+            MaterialXError: The node has none of that name.
+        """
+        found = (port for owner in (node, node.getNodeDef()) if owner is not None and (port := owner.getActiveInput(name)) is not None)
+        if (held := next(found, None)) is None:
+            raise MaterialXError(node.getNamePath(), "has no input", name)
+        return held
+
+    @staticmethod
     def measure(port: Input, unit: str, /) -> Input:
         """States the unit of a length."""
         port.setUnitType("distance")
@@ -104,7 +119,8 @@ def _text(value: float | str | tuple[float, ...], /) -> str:
 
 def _accepts(definition: NodeDef, inputs: Mapping[str, Operand], /) -> bool:
     ports = {port.getName(): port.getType() for port in definition.getActiveInputs()}
-    return all((kind := ports.get(name)) is not None and _fits(kind, _shape(value)) for name, value in inputs.items())
+    shapes = ((ports.get(name, ""), _shape(value)) for name, value in inputs.items())
+    return all(kind == shape or (kind in _TEXT if shape == 0 else component_count(kind) == shape) for kind, shape in shapes)
 
 
 def _shape(value: Operand, /) -> str | int:
@@ -118,10 +134,6 @@ def _shape(value: Operand, /) -> str | int:
             return len(value)
         case _:
             return 1
-
-
-def _fits(kind: str, shape: str | int, /) -> bool:
-    return kind == shape if isinstance(shape, str) else kind in _TEXT if shape == 0 else component_count(kind) == shape
 
 
 # --- [EVALUATION]

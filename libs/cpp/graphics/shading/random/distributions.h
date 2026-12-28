@@ -33,11 +33,15 @@ typedef struct metal_distribution_parameters {
         INFINITY,
         "Deviation of a normal law, of the logarithm of a log-normal, exponent of N(>x) of a power, shape of a gamma or Weibull, draw units in a meter of a Marshall-Palmer");
     float least PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Smallest draw");
-    float most PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Largest draw. A law without an end stops at the rarest rank a draw can have");
+    float most PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Largest draw, the last value for a table. A law without an end stops at the rarest rank a draw can have");
     uint32_t reserved;
 } metal_distribution_parameters;
 
 static_assert(sizeof(metal_distribution_parameters) == 32U && alignof(metal_distribution_parameters) == 8U);
+
+MEANING("Scale of the sizes of raindrops after Marshall and Palmer, in the units of a draw") static inline float metal_distribution_drop_scale(const metal_distribution_parameters law) {
+    return law.spread * PRECISE(pow)(law.location, 0.21F) / 4.1e3F;
+}
 
 #ifdef __METAL_VERSION__
 
@@ -124,9 +128,7 @@ private:
             return use([&](const float x) { return gamma_tails(x < law.most ? metal::ceil(metal::max(x, 0.0F)) : metal::floor(x) + 1.0F, law.location).x; },
                 [&](const float tail) { return poisson_quantile(law.location, tail); });
         case metal_distribution_code_marshall_palmer: {
-            constexpr float slope_per_meter = 4.1e3F;
-            constexpr float rain_exponent = 0.21F;
-            const float scale = law.spread * metal::powr(law.location, rain_exponent) / slope_per_meter;
+            const float scale = metal_distribution_drop_scale(law);
             return use([&](const float x) { return metal::exp(-metal::max(x, 0.0F) / scale); }, [&](const float tail) { return -scale * metal::log(tail); });
         }
         case metal_distribution_code_weibull:

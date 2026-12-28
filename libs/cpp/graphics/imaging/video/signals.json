@@ -43,20 +43,23 @@
         "camcorder": { "source": "Estimated, one small chip", "clip": 0.95, "detail": 1.1, "detail_time": 3e-7, "noise": 0.02 }
     },
     "Video_patch": {
-        "inverted": { "source": "Estimated", "gain": -2.0, "bias": 0.4 },
-        "folded": { "source": "Estimated", "gain": 1.2, "fold": 0.55, "kept_sync": 1 },
-        "smeared": { "source": "Estimated", "smear": 1.6, "smear_time": 4e-6 },
-        "ringing_tail": { "title": "Ringing", "source": "Estimated", "smear": 0.7, "smear_time": 1.2e-6, "ringing": 1800000.0 },
-        "oscillating": { "source": "Estimated", "oscillator": 0.35, "frequency": 94400.0, "kept_sync": 1 },
-        "pulled": { "source": "Estimated", "pull": 6e-6, "kept_sync": 1 },
-        "feedback": { "source": "Estimated", "mix": 0.85, "kept_sync": 1 }
+        "straight": { "title": "Straight through", "source": "Estimated. Changes nothing, and holds the times each fault takes once it is given an amount", "smear_time": 4e-6, "frequency": 94400.0 },
+        "inverted": { "base": "straight", "source": "Estimated", "gain": -2.0, "bias": 0.4 },
+        "folded": { "base": "straight", "source": "Estimated", "gain": 1.2, "fold": 0.55, "kept_sync": 1 },
+        "smeared": { "base": "straight", "source": "Estimated", "smear": 1.6 },
+        "ringing_tail": { "base": "straight", "title": "Ringing", "source": "Estimated", "smear": 0.7, "smear_time": 1.2e-6, "ringing": 1800000.0 },
+        "oscillating": { "base": "straight", "source": "Estimated", "oscillator": 0.35, "kept_sync": 1 },
+        "pulled": { "base": "straight", "source": "Estimated", "pull": 6e-6, "kept_sync": 1 },
+        "feedback": { "base": "straight", "source": "Estimated", "mix": 0.85, "kept_sync": 1 }
     },
     "Video_channel": {
-        "cable": { "source": "Estimated", "noise": 0.002 },
-        "long_cable": { "source": "Estimated", "loss": 0.5, "noise": 0.01, "bandwidth": 3200000.0, "hum": 0.03, "mains": 60.0 },
-        "antenna": { "source": "Estimated", "carrier_noise": 0.025, "bandwidth": 4200000.0, "echo": 0.18, "echo_delay": 1.6e-6, "echo_phase": 0.4 },
-        "fringe": { "source": "Estimated", "carrier_noise": 0.2, "bandwidth": 4200000.0, "echo": 0.12, "echo_delay": 2.4e-6, "echo_phase": 2.6, "beat": 0.03, "beat_frequency": 920000.0, "hum": 0.02, "mains": 60.0 },
-        "empty": { "title": "Empty channel", "source": "Estimated, noise a hundred times the carrier", "carrier_noise": 100.0, "bandwidth": 4200000.0 }
+        "wire": { "title": "Clean wire", "source": "Estimated. Changes nothing, and holds the times and frequencies each fault takes once it is given an amount", "echo_delay": 1.6e-6, "beat_frequency": 920000.0, "mains": 60.0 },
+        "cable": { "base": "wire", "source": "Estimated", "noise": 0.002 },
+        "cable_50_hertz": { "title": "Cable, mains of 50 Hz", "base": "cable", "mains": 50.0 },
+        "long_cable": { "base": "wire", "source": "Estimated", "loss": 0.5, "noise": 0.01, "bandwidth": 3200000.0, "hum": 0.03 },
+        "antenna": { "base": "wire", "source": "Estimated", "carrier_noise": 0.025, "bandwidth": 4200000.0, "echo": 0.18, "echo_phase": 0.4 },
+        "fringe": { "base": "wire", "source": "Estimated", "carrier_noise": 0.2, "bandwidth": 4200000.0, "echo": 0.12, "echo_delay": 2.4e-6, "echo_phase": 2.6, "beat": 0.03, "hum": 0.02 },
+        "empty": { "base": "wire", "title": "Empty channel", "source": "Estimated, noise a hundred times the carrier", "carrier_noise": 100.0, "bandwidth": 4200000.0 }
     },
     "Video_decoder": {
         "trap": { "source": "Estimated, a trap that cuts luma at the carrier", "band": { "luma": 3000000.0, "chroma": [500000.0, 500000.0], "lobes": 2.0, "delay": 1.2e-7 } },
@@ -65,8 +68,10 @@
         "studio": { "source": "Estimated, a monitor of a control room", "band": { "luma": 6000000.0, "chroma": [1300000.0, 1300000.0], "lobes": 2.0 }, "comb": 1.0, "comb_luma": 1.0, "comb_caution": 12.5 }
     },
     "Video_transport": {
-        "vhs": { "title": "VHS", "source": "Estimated", "head_step": 4e-6, "head_lines": 7.0, "jitter": 2e-8, "wow": 4e-8, "wow_lines": 60.0 },
-        "vhs_long_play": { "title": "VHS, long play", "source": "Estimated", "head_step": 7e-6, "head_lines": 7.0, "jitter": 5e-8, "wow": 1.2e-7, "wow_lines": 60.0 }
+        "steady": { "source": "Estimated. Runs true, and holds the place and pace each fault takes once it is given an amount", "head_lines": 7.0, "switch_rate": 2.0, "wow_lines": 60.0, "tracking_position": 0.85, "tracking_height": 0.12 },
+        "vhs": { "title": "VHS", "base": "steady", "source": "Estimated", "head_step": 4e-6, "jitter": 2e-8, "wow": 4e-8 },
+        "vhs_long_play": { "title": "VHS, long play", "base": "steady", "source": "Estimated", "head_step": 7e-6, "jitter": 5e-8, "wow": 1.2e-7 },
+        "vhs_worn": { "title": "VHS, worn", "base": "steady", "source": "Estimated", "head_step": 9e-6, "head_lines": 9.0, "switch_sway": 6.0, "jitter": 8e-8, "wow": 3e-7, "tracking": 0.45, "tracking_position": 0.88, "tracking_height": 0.1 }
     },
     "Video_tape": {
         "vhs": {
@@ -105,6 +110,7 @@
             "dropout_length": 1e-5,
             "compensation": 0.7
         },
+        "vhs_worn": { "title": "VHS, worn", "base": "vhs", "source": "Carrier and emphasis as at standard play. The rest estimated", "transport": "vhs_worn", "carrier_noise": 0.06, "chroma_noise": 0.03, "hue_noise": 0.1, "dropouts": 220.0, "dropout_length": 1.4e-5, "compensation": 0.5 },
         "super_vhs": {
             "title": "Super VHS",
             "source": "1.6 MHz from sync tip to white, https://github.com/oyvindln/vhs-decode/blob/vhs_decode/vhsdecode/format_defs/vhs.py. Luma of 5 MHz, https://en.wikipedia.org/wiki/VHS. The rest estimated",
@@ -128,7 +134,7 @@
             "source": "2 MHz from sync tip to white and bands of 4.5 and 1.5 MHz as commonly stated. The rest estimated",
             "input": "studio",
             "band": { "luma": 4500000.0, "chroma": [1500000.0, 1500000.0], "lobes": 3.0 },
-            "transport": { "correction": 1.0 },
+            "transport": { "base": "steady", "correction": 1.0 },
             "deviation": 1430000.0,
             "emphasis": 2.0,
             "emphasis_time": 6e-7,
@@ -148,22 +154,22 @@
         "capture": { "title": "Capture", "source": "Estimated. Signal values without the gamma of a set, each line put straight by its own sync, as a time base corrector does", "base": "comb", "decoder": "comb_filter", "leveling": 1.0, "gamma": 1.0, "flywheel": 0.0 },
         "capture_pal": { "title": "Capture, PAL", "base": "capture", "decoder": "delay_line" }
     },
-    "Video_link": { "wire": { "source": "One run of a clean wire", "copies": 1 } },
+    "Video_link": { "wire": { "source": "One run of a clean wire", "patch": "straight", "channel": "wire", "copies": 1 } },
     "Video_path": {
-        "ntsc": { "title": "NTSC", "standard": "ntsc", "links": [{ "channel": "cable", "copies": 1 }], "receiver": "portable" },
-        "comb": { "title": "NTSC with a comb filter", "standard": "ntsc", "links": [{ "channel": "cable", "copies": 1 }], "receiver": "comb" },
-        "console": { "standard": "nes", "links": [{ "channel": "cable", "copies": 1 }], "receiver": "portable" },
-        "pal": { "title": "PAL", "standard": "pal", "links": [{ "channel": "cable", "copies": 1 }], "receiver": "pal" },
-        "secam": { "title": "SECAM", "standard": "secam", "links": [{ "channel": "cable", "copies": 1 }], "receiver": "pal" },
-        "antenna": { "standard": "ntsc", "camera": "studio", "links": [{ "channel": "antenna", "copies": 1 }], "receiver": "portable" },
-        "fringe": { "title": "Fringe reception", "standard": "ntsc", "camera": "studio", "links": [{ "channel": "fringe", "copies": 1 }], "receiver": "portable" },
-        "empty": { "title": "Empty channel", "standard": "ntsc", "links": [{ "channel": "empty", "copies": 1 }], "receiver": "portable" },
+        "ntsc": { "title": "NTSC", "standard": "ntsc", "links": [{ "base": "wire", "channel": "cable" }], "receiver": "portable" },
+        "comb": { "title": "NTSC with a comb filter", "standard": "ntsc", "links": [{ "base": "wire", "channel": "cable" }], "receiver": "comb" },
+        "console": { "standard": "nes", "links": [{ "base": "wire", "channel": "cable" }], "receiver": "portable" },
+        "pal": { "title": "PAL", "standard": "pal", "links": [{ "base": "wire", "channel": "cable_50_hertz" }], "receiver": "pal" },
+        "secam": { "title": "SECAM", "standard": "secam", "links": [{ "base": "wire", "channel": "cable_50_hertz" }], "receiver": "pal" },
+        "antenna": { "standard": "ntsc", "camera": "studio", "links": [{ "base": "wire", "channel": "antenna" }], "receiver": "portable" },
+        "fringe": { "title": "Fringe reception", "standard": "ntsc", "camera": "studio", "links": [{ "base": "wire", "channel": "fringe" }], "receiver": "portable" },
+        "empty": { "title": "Empty channel", "standard": "ntsc", "links": [{ "base": "wire", "channel": "empty" }], "receiver": "portable" },
         "vhs": {
             "title": "VHS",
             "standard": "ntsc",
             "links": [
-                { "channel": { "wiring": "component" }, "tape": "vhs", "copies": 1 },
-                { "channel": "cable", "copies": 1 }
+                { "base": "wire", "channel": { "wiring": "component" }, "tape": "vhs" },
+                { "base": "wire", "channel": "cable" }
             ],
             "receiver": "portable"
         },
@@ -171,17 +177,18 @@
             "title": "VHS, long play",
             "standard": "ntsc",
             "links": [
-                { "channel": { "wiring": "component" }, "tape": "vhs_long_play", "copies": 1 },
-                { "channel": "cable", "copies": 1 }
+                { "base": "wire", "channel": { "wiring": "component" }, "tape": "vhs_long_play" },
+                { "base": "wire", "channel": "cable" }
             ],
             "receiver": "portable"
         },
+        "vhs_worn": { "title": "VHS, worn", "base": "vhs", "links": { "[0]": { "tape": "vhs_worn" } } },
         "super_vhs": {
             "title": "Super VHS",
             "standard": "ntsc",
             "links": [
-                { "channel": { "wiring": "component" }, "tape": "super_vhs", "copies": 1 },
-                { "channel": { "wiring": "separate", "noise": 0.002 }, "copies": 1 }
+                { "base": "wire", "channel": { "wiring": "component" }, "tape": "super_vhs" },
+                { "base": "wire", "channel": { "wiring": "separate", "noise": 0.002 } }
             ],
             "receiver": "comb"
         },
@@ -189,8 +196,8 @@
             "title": "Betacam SP",
             "standard": "ntsc",
             "links": [
-                { "channel": { "wiring": "component" }, "tape": "betacam_sp", "copies": 1 },
-                { "channel": { "wiring": "component", "noise": 0.002 }, "copies": 1 }
+                { "base": "wire", "channel": { "wiring": "component" }, "tape": "betacam_sp" },
+                { "base": "wire", "channel": { "wiring": "component", "noise": 0.002 } }
             ],
             "receiver": "monitor"
         },
@@ -198,8 +205,8 @@
             "standard": "ntsc",
             "camera": "studio",
             "links": [
-                { "channel": "antenna", "tape": "vhs", "copies": 1 },
-                { "channel": "cable", "copies": 1 }
+                { "base": "wire", "channel": "antenna", "tape": "vhs" },
+                { "base": "wire", "channel": "cable" }
             ],
             "receiver": "portable"
         },
@@ -208,14 +215,14 @@
             "standard": "ntsc",
             "camera": "camcorder",
             "links": [
-                { "channel": { "wiring": "component" }, "tape": "vhs", "copies": 1 },
-                { "channel": "cable", "tape": "vhs_long_play", "copies": 2 },
-                { "channel": "cable", "copies": 1 }
+                { "base": "wire", "channel": { "wiring": "component" }, "tape": "vhs" },
+                { "base": "wire", "channel": "cable", "tape": "vhs_long_play", "copies": 2 },
+                { "base": "wire", "channel": "cable" }
             ],
             "receiver": "portable"
         },
-        "inverted_sync": { "standard": "ntsc", "links": [{ "patch": "inverted", "channel": "cable", "copies": 1 }], "receiver": "portable" },
-        "feedback": { "standard": "ntsc", "camera": "vidicon", "links": [{ "patch": "feedback", "channel": "cable", "drive": "shown", "copies": 1 }], "receiver": "portable" },
-        "vhs_pal": { "title": "VHS, PAL", "base": "vhs", "standard": "pal", "receiver": "pal" }
+        "inverted_sync": { "standard": "ntsc", "links": [{ "base": "wire", "patch": "inverted", "channel": "cable" }], "receiver": "portable" },
+        "feedback": { "standard": "ntsc", "camera": "vidicon", "links": [{ "base": "wire", "patch": "feedback", "channel": "cable", "drive": "shown" }], "receiver": "portable" },
+        "vhs_pal": { "title": "VHS, PAL", "base": "vhs", "standard": "pal", "links": { "[1]": { "channel": "cable_50_hertz" } }, "receiver": "pal" }
     }
 }

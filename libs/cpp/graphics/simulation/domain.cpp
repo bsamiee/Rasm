@@ -7,8 +7,10 @@
 #include <cstdint>
 #include <expected>
 #include <iterator>
+#include <limits>
 #include <ranges>
 #include <span>
+#include <vector>
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.hpp"
@@ -37,6 +39,17 @@ constexpr auto halves(std::uint32_t count) -> bool {
 
 }
 
+auto spacing_of(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells) -> std::array<float, 3> {
+    auto spacing = dimensions(domain);
+    std::ranges::transform(spacing, cells, spacing.begin(), [](float size, std::uint32_t count) static { return size / static_cast<float>(count); });
+    return spacing;
+}
+
+auto narrowest(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells) -> float {
+    return std::ranges::min(
+        std::views::zip_transform([](float side, std::uint32_t count) static { return count > 1U ? side : std::numeric_limits<float>::infinity(); }, spacing_of(domain, cells), cells));
+}
+
 auto bounded(const simulation_domain& domain) -> std::expected<void, scheduling_refusal> {
     return each_row(std::views::zip(dimensions(domain), domain.lower, domain.upper), [](const auto& axis, std::uint32_t row) static {
         const auto& [size, lower, upper] = axis;
@@ -49,6 +62,16 @@ auto bounded(const simulation_domain& domain) -> std::expected<void, scheduling_
 
 auto bounded(const simulation_domain& domain, std::span<const std::uint32_t, 3> cells) -> std::expected<void, scheduling_refusal> {
     return bounded(domain).and_then([&] { return each_row(cells, [](std::uint32_t count, std::uint32_t row) static { return within("cells", count, 1U, +simulation_most_side, row); }); });
+}
+
+auto run(scheduling::Plan& plan,
+    const char* function,
+    const std::array<std::uint32_t, 3>& cells,
+    const std::vector<scheduling::Resource>& targets,
+    const scheduling::Reads& reads,
+    double weight,
+    scheduling_access access) -> void {
+    plan.update({.function = function, .grid = {cells[0], cells[1], cells[2]}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(weight)}, targets, reads, access);
 }
 
 extern "C" auto simulation_domain_cells_read(const simulation_domain* domain, float cell, uint32_t* cells) noexcept -> void {

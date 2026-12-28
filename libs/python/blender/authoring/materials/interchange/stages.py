@@ -16,6 +16,7 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.values import length_scale
+from rasm.datablocks.rna.writes import write
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.materials import install_material, material_document, material_plan, MaterialPlan, THICKNESS
 from rasm.materials.interchange.meshes import bound_meshes, CANDELA, mesh_charts
@@ -88,7 +89,7 @@ class PackagedImage(FileImage, frozen=True, kw_only=True):
 
 def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: Callable[[str, Outcome[tuple[Fault, ...]]], None], /) -> type[bpy.types.USDHook]:
     """Writes each exported material as MaterialX nodes that open again as they were, with a Preview Surface beside them."""
-    meters = length_scale(scene.unit_settings)
+    meters = length_scale(scene)
     held: dict[object, tuple[LiveTree, Mapping[bpy.types.Image, str], str]] = {}
 
     def on_material_export(context: HookContext, material: bpy.types.Material, target: object, /) -> bool:
@@ -125,10 +126,8 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
             if settings["generate_materialx_network"]:
                 author_document(prim, document)
             kept = tuple(dict.fromkeys(losses))
-            prim.SetCustomDataByKey(
-                _LOSSES,
-                msgspec.json.encode([(TextureReason(fault.reason).name, *map(str, (fault.subject, fault.member, fault.cause))) for fault in kept if isinstance(fault.reason, TextureReason)]).decode(),
-            )
+            rows = tuple((fault.reason.name, fault.subject, fault.member, None if fault.cause is None else str(fault.cause)) for fault in kept if isinstance(fault.reason, TextureReason))
+            prim.SetCustomDataByKey(_LOSSES, msgspec.json.encode(rows).decode())
             return kept
 
         outcomes = {path: bpy_call(path, written, path, *material) for path, material in held.items()}
@@ -203,7 +202,10 @@ def author_document(prim: object, document: Document, /) -> None:
             usd.Prim.SetCustomDataByKey(prim, _RECORD, {"blender_displacement_method": method})
     if (thickness := document.getOutput(THICKNESS)) is not None:
         port = material.CreateOutput(f"{_RECORD}:{THICKNESS}", sdf.ValueTypeNames.Float)
-        wired(port, authored(name), thickness) if (name := thickness.getNodeName()) else port.Set(thickness.getValue())
+        if name := thickness.getNodeName():
+            wired(port, authored(name), thickness)
+        else:
+            port.Set(thickness.getValue())
 
 
 # --- [IMPORT]
@@ -211,7 +213,7 @@ def author_document(prim: object, document: Document, /) -> None:
 
 def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, object], report: Callable[[str, Outcome[tuple[Fault, ...]]], None], /) -> type[bpy.types.USDHook]:
     """Opens the MaterialX network of each imported material as editable nodes, and reports what it lost here or on its way into the file."""
-    meters = length_scale(scene.unit_settings)
+    meters = length_scale(scene)
 
     def loaded(path: str, reading: ImageSettings, /) -> FileImage:
         packaged = ar.IsPackageRelativePath(path)
@@ -249,7 +251,7 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
 
     def told(source: object, /) -> tuple[Fault, ...]:
         """Reads what the material lost when it was written."""
-        rows = msgspec.json.decode(shade.Material.GetPrim(source).GetCustomDataByKey(_LOSSES) or "[]", type=tuple[tuple[str, str, str, str], ...])
+        rows = msgspec.json.decode(shade.Material.GetPrim(source).GetCustomDataByKey(_LOSSES) or "[]", type=tuple[tuple[str, str, str | None, str | None], ...])
         return tuple(fault for name, subject, member, cause in rows if name in TextureReason.__members__ for fault in Fault.of(TextureReason[name], subject, cause, member=member))
 
     def completed(context: HookContext, /) -> bool:
@@ -265,11 +267,12 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
         def relit(path: object, material: bpy.types.Material, /) -> None:
             """Restates the light of a Preview Surface Blender read itself, where the file states what 1 stands for."""
             surface, *_ = shade.Material(usd.Stage.GetPrimAtPath(stage, path)).ComputeSurfaceSource()
-            light = surface.GetInput("emissiveColor") if surface else None
+            light, tree, strength = surface.GetInput("emissiveColor") if surface else None, material.node_tree, 'inputs["Emission Strength"].default_value'
             candela = light.GetAttr().GetCustomDataByKey(CANDELA) if light else None
-            for node in material.node_tree.nodes if candela is not None and material.node_tree is not None else ():
+            for node in () if candela is None or tree is None else tree.nodes:
                 if isinstance(node, bpy.types.ShaderNodeBsdfPrincipled):
-                    node.inputs["Emission Strength"].default_value *= candela / REFERENCE_WHITE
+                    (held,) = float_values(node.path_resolve(strength))
+                    write(node, {strength: held * float(candela) / REFERENCE_WHITE})
 
         seq.iter(lambda held: relit(*held))((path, material) for path, materials in created.items() if path not in installed for material in materials)
         seq.iter(lambda path: report(str(path), outcome(path)))(created.keys() | installed.keys())
@@ -400,7 +403,10 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
         raise MaterialXError(prim.GetPath(), f"has no {SURFACE_SHADER_TYPE_STRING} for MaterialX")
     if port := connected.GetOutput(f"{_RECORD}:{THICKNESS}"):
         output, (held, feed) = document.addOutput(THICKNESS, "float"), source(port.GetAttr())
-        output.setValue(float(usd.Attribute.Get(held))) if feed is None else output.setConnectedNode(placed(held))
+        if feed is None:
+            output.setValue(float(usd.Attribute.Get(held)))
+        else:
+            output.setConnectedNode(placed(held))
     worn.setAttribute("blender_displacement_method", (prim.GetCustomDataByKey(_RECORD) or {}).get("blender_displacement_method", ""))
     return document, any(native) and not prim.GetCustomDataByKey(_LOSSES)
 

@@ -144,7 +144,23 @@
         "bookmatched_walnut_veneer": { "synonyms": ["walnut veneer"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "crown_book" }, { "stage": "material_log", "base": "walnut" }, { "chain": "oil_finish" }] },
         "walnut_burl_veneer": { "synonyms": ["burr walnut"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "burl" }, { "stage": "material_log", "base": "walnut", "stem": "burl", "grain": "burl" }, { "chain": "oil_finish" }] },
         "box_matched_walnut_burl": { "synonyms": ["diamond-matched burr walnut"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "crown_box" }, { "stage": "material_log", "base": "walnut", "stem": "burl", "grain": "burl" }, { "chain": "oil_finish" }] },
-        "walnut_crotch_veneer": { "synonyms": ["feather crotch", "flame walnut"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "center" }, { "stage": "material_log", "base": "walnut", "stem": "forked", "grain": "curly" }, { "chain": "oil_finish" }] },
+        "walnut_crotch_veneer": { "synonyms": ["feather crotch", "flame walnut"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "center", "height": -0.15, "across": 0.25 }, { "stage": "material_log", "base": "forked_walnut" }, { "chain": "oil_finish" }] },
+        "walnut_crotch_slab": {
+            "synonyms": ["live edge walnut", "bookmatched crotch slab", "waney walnut table top"],
+            "source": "Two slabs through a fork, opened like a book and sanded with their bark on. The board, the bowl and the sheet below come from the same log, each at its height up the stem",
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "slabs", "bond": "stack", "size": [1.0, 0.5], "joint": [0.0, 0.0] },
+                { "stage": "material_sawing", "base": "live_edge_book" },
+                { "stage": "material_log", "base": "forked_walnut", "waned": 1 },
+                { "stage": "material_bark", "base": "walnut", "clad": 1 },
+                { "chain": "oil_finish" }
+            ]
+        },
+        "riven_walnut": { "synonyms": ["cleft walnut", "split walnut board"], "width": 0.4, "stages": [{ "stage": "material_sawing", "base": "cleft" }, { "stage": "material_log", "base": "forked_walnut", "riven": 1.0 }, { "chain": "oil_finish" }] },
+        "turned_walnut": { "synonyms": ["walnut bowl", "lathe-turned walnut"], "width": 0.3, "stages": [{ "stage": "material_sawing", "base": "turned" }, { "stage": "material_log", "base": "forked_walnut" }, { "chain": "french_polish" }] },
+        "peeled_walnut_veneer": { "synonyms": ["walnut column veneer", "rotary walnut"], "width": 1.2, "stages": [{ "stage": "material_sawing", "base": "peeled" }, { "stage": "material_log", "base": "forked_walnut" }, { "chain": "french_polish" }] },
+        "padauk_boards": { "synonyms": ["African padauk", "vermilion", "coral wood"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "plank_floor" }, { "stage": "material_sawing", "base": "quarter" }, { "stage": "material_log", "base": "padauk", "drying": 0.04 }, { "chain": "oiled_floor_finish" }] },
         "maple_floor": { "synonyms": ["hard maple boards", "gym floor"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "plank_floor" }, { "stage": "material_sawing", "base": "plain" }, { "stage": "material_log", "base": "maple", "drying": 0.04 }, { "chain": "hardwaxed_floor_finish" }] },
         "curly_maple": { "synonyms": ["fiddleback maple", "tiger maple"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "quarter" }, { "stage": "material_log", "base": "maple", "grain": "curly" }, { "chain": "oil_finish" }] },
         "quilted_maple": { "synonyms": ["guitar top maple"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "plain" }, { "stage": "material_log", "base": "maple", "grain": "quilted" }, { "chain": "oil_finish" }] },
@@ -467,7 +483,7 @@
                 { "stage": "material_pointing", "base": "glue_line" }
             ]
         },
-        "pine_log_end": { "synonyms": ["tree end", "log cross section"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "round" }, { "stage": "material_log", "base": "pine_in_bark", "stem": "pole" }, { "chain": "seasoned_sawn_end" }] },
+        "pine_log_end": { "synonyms": ["tree end", "log cross section"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "round" }, { "stage": "material_log", "base": "pine", "stem": "pole", "waned": 1 }, { "stage": "material_bark", "base": "pine", "clad": 1 }, { "chain": "seasoned_sawn_end" }] },
         "glued_oak_panel": {
             "synonyms": ["oak table top", "edge-glued oak"],
             "source": "Boards of one log, 28 mm apart with the kerf. Movement: Wood Handbook table 4-3",
@@ -575,7 +591,7 @@
                 { "stage": "material_units", "base": "logs" },
                 { "stage": "material_sawing", "base": "log" },
                 { "stage": "material_log", "base": "pine", "stem": { "base": "conifer", "radius": 0.115, "sweep": 0.004 } },
-                { "stage": "material_greying", "base": "seasoned" }
+                { "stage": "material_greying", "base": "centuries" }
             ]
         },
         "birch_sanded_through": {
@@ -607,7 +623,7 @@
             "width": 1.2,
             "stages": [
                 { "stage": "material_units", "base": "slabs" },
-                { "stage": "material_panel", "base": "veneered_chipboard", "damp": { "reach": 0.018, "swelling": 0.13, "parting": 1.8, "blister": 0.0008, "places": { "share": 0.12, "size": 0.3, "finest": 0.1, "hurst": 0.9, "border": 0.03, "seed": 22 } } },
+                { "stage": "material_panel", "base": "veneered_chipboard", "damp": { "base": "leak", "blister": 0.0008 } },
                 { "stage": "material_oiling", "base": "hardwax" }
             ]
         },

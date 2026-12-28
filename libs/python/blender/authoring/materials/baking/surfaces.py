@@ -23,7 +23,7 @@ from rasm.image_data.pixels import write_pixels
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.baking.positions import SurfaceDomain, UnwrappedObject, uv_density
 from rasm.materials.slots import assign_material
-from rasm.materials.surfaces.fields import REFERENCE_WHITE, SurfaceFields
+from rasm.materials.surfaces.fields import REFERENCE_WHITE, shared_summary, SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface, subdivided
 from rasm.materials.texture_maps.sampling import ImagePlane
 from rasm.nodes.trees.editing import emptied
@@ -38,6 +38,7 @@ from rasm.textures.materials.programs import Program, Raster, RasterOptions, Til
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+PACKED_TEXELS: Final = 2**24
 _SESSION: Final = "session_image"
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -120,7 +121,7 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
                     raster = edited(program)
                 case _:
                     raster = program.raster(atlas, **chosen)
-            for made in raster.to_list():
+            for made in raster.to_option().to_list():
                 domain.formed[slots] = atlas, lying, made
             return raster
 
@@ -201,7 +202,7 @@ def install_maps(
     - `packed`: Off, images of maps in memory live in this session alone, and the next maps of the same `name` go into them, as a preview
       that follows a control does several times a minute
     - `folder`: Where image files go, beside the bake where unstated. One is written anew only where its tile changed
-    - `repeat`: Times a tile lies along one unit of the UV map, right and up. By default it lies at its real size where the maps state one
+    - `repeat`: Times a tile, in memory or in a file, lies along one unit of the UV map, right and up. By default it lies at its real size where the maps state one
 
     Returns:
         The materials, or a fault with every slot, modifier and material as it was.
@@ -212,23 +213,25 @@ def install_maps(
 
     def bound(maps: MaterialMaps, coarse: Plane | float, times: tuple[float, float], /) -> Outcome[tuple[SurfaceFields, frozenset[Path]]]:
         image = (lambda plane, _: plane) if packed else _session_image
-        made = bpy_call(name, SurfaceFields.from_maps, maps, uv_map=uv_map, name=name, white_luminance=white_luminance, padding=0, repeat=times, mesh_height=coarse, image=image)
+        made = bpy_call(name, SurfaceFields.from_maps, maps, uv_map=chart, name=name, white_luminance=white_luminance, padding=0, repeat=times, mesh_height=coarse, image=image)
         return made.map(lambda fields: (fields, frozenset()))
 
+    if not maps:
+        return Error(Fault.of(Reason.ABSENT, name, member="tiles"))
+    summary = maps if isinstance(maps, MaterialMaps) else shared_summary(maps)
+    chart = uv_map or summary.uv_map or ""
+    placed = _laid(context, summary, receiver, chart, repeat)
     match maps:
-        case MaterialMaps(uv_map=chart, edge=edge):
+        case MaterialMaps(edge=edge):
             coarse = 0.0 if edge is None else _carried(maps)
             yield 1.0
-            tiled = _laid(context, maps, receiver, uv_map or chart or "", repeat).bind(partial(bound, maps, coarse))
-        case _ if maps:
+            tiled = placed.bind(partial(bound, maps, coarse))
+        case _:
             edge = min((file.summary.edge for file in maps.values() if file.summary.edge is not None), default=None)
             place = next(file.file.path.parent for file in maps.values()) if folder is None else folder
-            coarse = None if edge is None else (lambda file: file.maps(("height", "coat_height")).map(_carried))
-            made = yield from SurfaceFields.from_tiles(maps, place, name=name, uv_map=uv_map, white_luminance=white_luminance, mesh_height=coarse)
+            coarse = 0.0 if edge is None else (lambda file: file.maps(("height", "coat_height")).map(_carried))
+            tiled = yield from continued(placed, lambda times: SurfaceFields.from_tiles(maps, place, name=name, uv_map=chart, white_luminance=white_luminance, mesh_height=coarse, repeat=times))
             yield 1.0
-            tiled = made.bind(lambda held: (Ok(None) if receiver is None else uv_density(context, receiver, held[0].uv_map)).map(lambda _: held))
-        case _:
-            return Error(Fault.of(Reason.ABSENT, name, member="tiles"))
 
     def shown(fields: SurfaceFields, written: frozenset[Path], /) -> Outcome[ShownMaps]:
         placed = _targets(receiver, slots, into, name).bind(lambda targets: _shown(context, receiver, fields, edge, targets, shared=shared, namespace=namespace))
@@ -241,6 +244,14 @@ def pack_session_images() -> Outcome[None]:
     """Packs every image that `install_maps` left to this session, so that a file saved next opens with what it shows."""
     images = (image for image in bpy.data.images if _SESSION in image and image.users and image.is_dirty)
     return accumulated(bpy_call(image, image.pack) for image in images).map(lambda _: None)
+
+
+def texture_folder(*, packed: bool) -> Outcome[Path]:
+    """Folder of baked images beside the open file. A file nobody saved has none, so a bake that is not to be kept goes to the folder of this session."""
+    if packed and not bpy.data.filepath:
+        return Error(Fault.of(Reason.UNMET, "This bake", "Its images are too large for the .blend file, or lie on several tiles", member="a saved file to stand beside"))
+    folder = Path(bpy.path.abspath("//") if bpy.data.filepath else bpy.app.tempdir, "textures")
+    return bpy_call(folder, folder.mkdir, parents=True, exist_ok=True).map(lambda _: folder)
 
 
 def _shown(
@@ -257,7 +268,7 @@ def _shown(
     """Puts one surface in the material of each group of slots, all of them or none."""
     if (scene := context.scene) is None:
         return Error(Fault.of(Reason.ABSENT, context, member="scene"))
-    unit = length_scale(scene.unit_settings)
+    unit = length_scale(scene)
     terms = fields.outputs(unit)
 
     def surfaced(scope: ExitStack, material: bpy.types.Material, /) -> Outcome[bpy.types.Material]:
@@ -348,8 +359,8 @@ def plain(value: object, /) -> object:
 
 def form_slots(domain: SurfaceDomain, surfaces: Mapping[int, Surface], /) -> Outcome[FormedSlots]:
     """Makes the surface of each slot that lies on a tile, once where slots share it."""
-    present = frozenset((numpy.flatnonzero(numpy.bincount(domain.slots.ravel())[1:])).tolist())
-    held = {surface: frozenset(slot for slot in present if surfaces.get(slot) is surface) for slot, surface in surfaces.items() if slot in present}
+    worn = domain.worn
+    held = {surface: frozenset(slot for slot in worn if surfaces.get(slot) is surface) for slot, surface in surfaces.items() if slot in worn}
     return completed(surface(domain).map(lambda formed, slots=slots: (slots, formed)) for surface, slots in held.items())
 
 
@@ -357,12 +368,8 @@ def _joined(
     domain: SurfaceDomain, parts: tuple[tuple[frozenset[int], Raster], ...], padding: int, properties: Mapping[str, Channel], window: Window, reduction: int, /
 ) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
     """Takes each texel of a window from the surface of its slot, those that go on past the border of a chart included, and any other from the nearest one formed, found across the edge of the window up to `padding` texels away."""
-    (rows, columns), margin = domain.shape, math.ceil(padding / reduction)
-    left, top = (min(margin, start // reduction) for start in (window.left, window.top))
-    right, below = (min(margin, (size - start - span) // reduction) for size, start, span in ((columns, window.left, window.width), (rows, window.top, window.height)))
-    height, width = window.height // reduction, window.width // reduction
-    grown = Window(window.left - left * reduction, window.top - top * reduction, (left + width + right) * reduction, (top + height + below) * reduction)
-    middles = tuple(slice(start + reduction // 2, start + extent, reduction) for start, extent in ((grown.top, grown.height), (grown.left, grown.width)))
+    grown, inner = window.grown(domain.shape, math.ceil(padding / reduction), reduction)
+    middles = grown.texels(reduction)
     slots, points = domain.slots[middles], domain.positions[middles]
     lying = tuple((mask, raster) for held, raster in parts if (mask := numpy.isin(slots, [slot + 1 for slot in held])).any())
     formed: Outcome[tuple[tuple[NDArray[numpy.bool_], MaterialMaps], ...]] = Ok(())
@@ -378,7 +385,6 @@ def _joined(
         whole = held[0][1] if len(held) == 1 else MaterialMaps.composed(held)
         missed = (whole[COVERAGE][..., 0] <= 0.0) & (points[..., 3] > 0.0)
         bare = missed | ~numpy.any([mask for mask, _ in held], axis=0)
-        inner = numpy.s_[top : top + height, left : left + width]
         nearest = tuple(distance_transform_edt(bare, return_distances=False, return_indices=True)[:, *inner]) if bare.any() and not bare.all() else inner
 
         def filled(name: str, plane: Plane, /) -> Plane:
@@ -399,7 +405,7 @@ def _held(maps: MaterialMaps, domain: SurfaceDomain, pitch: float, /) -> Outcome
         def cut(plane: Plane, /) -> Plane:
             if plane.shape[:2] == (1, 1):
                 return plane
-            part = plane[window.top : window.top + window.height, window.left : window.left + window.width]
+            part = plane[window.texels()]
             return part if reduction == 1 else part.reshape(window.height // reduction, reduction, window.width // reduction, reduction, -1).mean(axis=(1, 3))
 
         yield 1.0

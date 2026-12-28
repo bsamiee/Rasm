@@ -54,10 +54,10 @@ extension Tone_by_area {
         Pass.Plan(
             reading: reading.mapValues { texture in .texture(texture) }, writing: writing.mapValues { texture in .texture(texture) }, library: .imaging
         ) { request, storage, size, refusal in
-            unsafe gains.withUnsafeBufferPointer { gains in
+            gains.withUnsafeBufferPointer { gains in
                 let settings = unsafe Self(
                     tone: tone, gains: gains.baseAddress, gain_count: gains.count, area: area, veil: veil, density: density, measures_air: measuresAir ? 1 : 0)
-                return unsafe withUnsafePointer(to: settings) { settings in unsafe imaging_local_tone_plan(settings, request, storage, size, refusal) }
+                return withUnsafePointer(to: settings) { settings in unsafe imaging_local_tone_plan(settings, request, storage, size, refusal) }
             }
         }
     }

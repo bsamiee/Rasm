@@ -7,6 +7,12 @@
 #include "graphics/shading/textures.h"
 #include "pyramids.h"
 
+struct Pyramid_tile {
+    float4 even[pyramid_tile_reach * pyramid_tile_reach];
+    float4 odd[pyramid_tile_threads * pyramid_tile_threads];
+    uint finished;
+};
+
 namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -20,12 +26,6 @@ constexpr constant uint upper_side = pixel_maximum_texture_side >> (2U * tile_le
 static_assert(pixel_maximum_texture_side >> (pyramid_level_slots - 1U) == 1U, "The last level of the largest texture is one texel");
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Tile_memory {
-    float4 even[tile_reach * tile_reach];
-    float4 odd[tile_threads * tile_threads];
-    uint finished;
-};
 
 struct Weighed {
     float4 sum;
@@ -143,7 +143,7 @@ struct Reduction {
 
 struct Tile {
     const thread metal::array<metal::texture2d<float, metal::access::write>, pyramid_level_slots>& levels;
-    threadgroup Tile_memory& memory;
+    threadgroup Pyramid_tile& memory;
     uint2 position;
     Reduction reduction;
 
@@ -201,8 +201,6 @@ struct Tile {
     }
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -213,13 +211,12 @@ struct Tile {
     constant Imaging_pyramid& settings [[buffer(0)]],
     coherent(device) device metal::atomic_uint* const finished [[buffer(2)]],
     coherent(device) device float4* const cells [[buffer(3)]],
-    threadgroup Tile_memory& memory [[threadgroup(0)]],
+    threadgroup Pyramid_tile& memory [[threadgroup(0)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 position [[thread_position_in_threadgroup]]) {
     const Reduction reduction{settings};
-    const uint2 origin(settings.origin.x, settings.origin.y);
-    const uint2 stated(settings.extent.x, settings.extent.y);
-    const uint2 base = metal::select(texture_extent(source) - origin, stated, stated > 0U);
+    const Pixel_bounds region = Pixel_bounds::of(settings.region, texture_extent(source));
+    const uint2 base = region.size();
     const uint2 tiles = level_extent(base, tile_levels);
     const uint2 placed = grid_group(group, uint2(tile_threads));
     const Tile tile{levels, memory, position, reduction};
@@ -228,7 +225,7 @@ struct Tile {
     const bool leads = metal::all(position == 0U);
     const auto kept = [&](const uint at) { cells[at] = tile.slot(tile_levels, uint2(0U)); };
     const auto texels = [&](const uint2 at, const uint width, const auto writes) {
-        const int2 place = int2(origin + at);
+        const int2 place = int2(region.first + at);
         const auto [left, right] = clamped_pair<2, 1>(source, place);
         const metal::float3x4 read(left, right, width > 2U ? clamped(source, place, int2(2, 0)) : float4(0.0F));
         return collected<3U>([&](const uint column) {
@@ -261,24 +258,4 @@ struct Tile {
     };
     tile(base, placed, 0U, metal::min(deepest, tile_levels), texels);
     static_cast<void>(rounds > 0U ? joined() : 0U);
-}
-
-[[kernel]] void imaging_area_mean(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]]) {
-    const uint2 position = grid_position();
-    const bool across = output.get_width() != source.get_width();
-    const uint2 along(uint(across), uint(!across));
-    const uint axis = along.y;
-    const uint pixels = texture_extent(source)[axis];
-    const uint cells = texture_extent(output)[axis];
-    const uint low = position[axis] * pixels;
-    const uint high = low + pixels;
-    const uint first = low / cells;
-    const uint2 start = position * along.yx + first * along;
-    const float4 sum = fold(Steps<pixel_maximum_texture_side>((high - 1U) / cells + 1U - first), float4(0.0F), [&](const uint index, const float4 held) {
-        const uint at = (first + index) * cells;
-        const uint overlap = metal::min(at + cells, high) - metal::max(at, low);
-        const float4 stored = source.read(start + index * along);
-        return stored.a > 0.0F ? metal::fma(float4(stored.rgb, metal::saturate(stored.a)), float4(float(overlap)), held) : held;
-    });
-    output.write(sum / float(pixels), position);
 }

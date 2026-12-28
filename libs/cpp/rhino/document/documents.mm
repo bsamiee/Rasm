@@ -8,17 +8,20 @@
 #include <array>
 #include <bit>
 #include <compare>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/requirements.hpp"
@@ -30,14 +33,17 @@
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
+#include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
 using data::outcomes::each;
+using data::outcomes::filled;
 using data::outcomes::present;
 using data::outcomes::require;
 
@@ -46,6 +52,8 @@ namespace rhino::document {
 namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
+
+constexpr ON_UUID snapshots_plug_in{0x73B88F43U, 0xC32CU, 0x4306U, {0x93U, 0xB5U, 0x1DU, 0x00U, 0x82U, 0xFFU, 0xFEU, 0xE8U}};
 
 constexpr auto write_states = values::Correspondence{
     values::Row{.encoded = rhino_write_state_idle, .decoded = CRhinoFileWriteOptions::kNotWriting},
@@ -83,14 +91,12 @@ auto object_at(const rhino_object& object) -> std::expected<std::reference_wrapp
     return values::require_main_thread().and_then([&object] { return values::object_of(object); });
 }
 
-auto is_editable(const CRhinoObject& object) -> bool { return !object.IsReference() && object.IsNormal(); }
+namespace {
 
-auto is_grip_replaceable(const CRhinoObject& object) -> bool { return object.GripsOn() == 0 || object.DocumentRuntimeSerialNumber() == CRhinoDoc::ModelessUserInterfaceDocSerialNumber(); }
+auto live_document(std::uint32_t serial) -> std::optional<CRhinoDoc&> {
+    return borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)).and_then([](CRhinoDoc& doc) static { return borrowed(doc.IsClosing() ? nullptr : &doc); });
+}
 
-auto replacement_control(const ON_MorphControl& shape, std::optional<const ON_MorphControl&> previous) -> ON_MorphControl {
-    ON_MorphControl replacement{shape};
-    replacement.m_captive_id = previous ? previous->m_captive_id : ON_UuidList{};
-    return replacement;
 }
 
 extern "C" rhino_status rhino_documents_read(rhino_documents* documents) noexcept {
@@ -212,8 +218,7 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
         CRhinoFileWriteOptions restored;
         const auto restore = boost::scope::make_scope_exit([&, serial = found.RuntimeSerialNumber()] noexcept {
             values::contain([&] {
-                auto open = borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)) | std::views::filter([](const CRhinoDoc& doc) static { return !doc.IsClosing(); });
-                std::ranges::for_each(open, [&](CRhinoDoc& doc) {
+                std::ranges::for_each(live_document(serial), [&](CRhinoDoc& doc) {
                     auto& live = doc.Properties();
                     const auto current = live.IOSettings();
                     restored.SetIncludeTextures(textures_changed ? previous.SaveTextures() : current.SaveTextures());
@@ -234,45 +239,26 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
 extern "C" rhino_status rhino_document_file_write(
     uint32_t document, const CRhinoFileWriteOptions* options, rhino_text path, rhino_write_flags stated, rhino_write_flags values, rhino_rows write) noexcept {
     return values::boundary(
-        [=](const CRhinoFileWriteOptions& asked, const rhino_rows& receiver) {
-            values::Text_rows texts;
+        write,
+        [=](values::Text_rows& texts, const CRhinoFileWriteOptions& asked) {
             return build_from([&](const ON_wString& target, rhino_write_flags given, rhino_write_flags chosen, CRhinoDoc& found) { return write_file(asked, target, given, chosen, found, texts); },
                 values::terminated_text(path),
                 values::flag_set_of(stated),
                 values::flag_set_of(values),
-                document_at(document))
-                .transform([&receiver](const rhino_file_write& written) { values::deliver(receiver, std::views::single(written)); });
+                document_at(document));
         },
-        borrowed(options),
-        values::receiver_of(write));
+        borrowed(options));
 }
 
 extern "C" rhino_status rhino_document_file_write_read(uint32_t document, rhino_rows write) noexcept {
-    return values::boundary(
-        [document](const rhino_rows& receiver) {
-            values::Text_rows texts;
-            return document_at(document)
-                .and_then([](const CRhinoDoc& found) static { return present(found.WriteFileInProgress(), values::Rhino_error::missing); })
-                .and_then([&texts](const CRhinoFileWriteOptions& options) { return write_facts(options, texts); })
-                .transform([&receiver](const rhino_file_write& facts) { values::deliver(receiver, std::views::single(facts)); });
-        },
-        values::receiver_of(write));
+    return values::boundary(write, [document](values::Text_rows& texts) {
+        return document_at(document)
+            .and_then([](const CRhinoDoc& found) static { return present(found.WriteFileInProgress(), values::Rhino_error::missing); })
+            .and_then([&texts](const CRhinoFileWriteOptions& options) { return write_facts(options, texts); });
+    });
 }
 
 // --- [UNDO]
-
-namespace {
-
-auto undo_records_of(const CRhinoDoc& doc, int before) -> rhino_undo_records {
-    const auto count = doc.UndoRecordCount();
-    return {.bytes = doc.UndoRecordMemorySize(), .count = static_cast<std::uint32_t>(std::max(0, count)), .culled = static_cast<std::uint32_t>(std::max(0, before - count))};
-}
-
-}
-
-extern "C" rhino_status rhino_undo_records_read(uint32_t document, rhino_undo_records* records) noexcept {
-    return values::boundary(borrowed(records), [document] { return document_at(document).transform([](const CRhinoDoc& found) static { return undo_records_of(found, found.UndoRecordCount()); }); });
-}
 
 extern "C" rhino_status rhino_undo_records_cull(uint32_t document, uint32_t kept, size_t budget, rhino_undo_records* records) noexcept {
     return values::boundary(borrowed(records), [document, kept, budget] {
@@ -280,11 +266,185 @@ extern "C" rhino_status rhino_undo_records_cull(uint32_t document, uint32_t kept
             [budget](int floor, CRhinoDoc& found) {
                 const auto before = found.UndoRecordCount();
                 found.CullUndoRecords(floor, budget);
-                return undo_records_of(found, before);
+                const auto count = found.UndoRecordCount();
+                return rhino_undo_records{
+                    .bytes = found.UndoRecordMemorySize(), .count = static_cast<std::uint32_t>(std::max(0, count)), .culled = static_cast<std::uint32_t>(std::max(0, before - count))
+                };
             },
             values::bounded_count<int>(kept),
             document_at(document));
     });
+}
+
+// --- [SNAPSHOTS]
+
+namespace {
+
+auto with_snapshot(std::uint32_t document, const rhino_text& name, std::invocable<CRhinoDocProperties&, const ON_wString&> auto use) {
+    return build_from(
+        [&use](const ON_wString& title, CRhinoDoc& doc) {
+            auto& properties = doc.Properties();
+            return require(properties.SnapshotLookUp(title), values::Rhino_error::missing).and_then([&] { return std::invoke(use, properties, title); });
+        },
+        require(name.count != 0U, values::Rhino_error::invalid).and_then([&name] { return values::terminated_text(name); }),
+        document_at(document));
+}
+
+auto with_client(std::uint32_t document, const rhino_text& name, const ON_UUID& client, std::invocable<CRhinoDocProperties&, const ON_wString&> auto use) {
+    return with_snapshot(document, name, [&](CRhinoDocProperties& properties, const ON_wString& title) {
+        ON_SimpleArray<ON_UUID> clients;
+        return require(properties.SnapshotsClients(title, clients), values::Rhino_error::declined)
+            .and_then([&] { return require(std::ranges::contains(clients, client), values::Rhino_error::missing); })
+            .and_then([&] { return std::invoke(use, properties, title); });
+    });
+}
+
+auto with_table(std::uint32_t document, std::invocable<CRhinoPlugIn&, CRhinoDoc&> auto use) -> std::expected<void, values::Rhino_error> {
+    return document_at(document).and_then([&use](CRhinoDoc& doc) {
+        return present(CRhinoPlugIn::GetLoadedPlugIn(snapshots_plug_in), values::Rhino_error::missing)
+            .and_then([](const CRhinoPlugInRecord& record) static { return present(record.PlugIn(), values::Rhino_error::missing); })
+            .and_then([&](CRhinoPlugIn& keeper) { return std::invoke(use, keeper, doc); });
+    });
+}
+
+}
+
+extern "C" rhino_status rhino_snapshot_view_read(uint32_t document, rhino_text name, ON_3dmView* view) noexcept {
+    return values::boundary(
+        [document, &name](ON_3dmView& target) {
+            return with_snapshot(
+                document, name, [&target](const CRhinoDocProperties& held, const ON_wString& title) { return require(held.SnapshotsGetView(title, target), values::Rhino_error::missing); });
+        },
+        borrowed(view));
+}
+
+extern "C" rhino_status rhino_snapshot_data_read(uint32_t document, rhino_text name, rhino_uuid client, rhino_rows bytes) noexcept {
+    return values::boundary(
+        [=](const rhino_rows& receiver) {
+            const auto table = [&] {
+                return with_table(document, [&receiver](CRhinoPlugIn& keeper, CRhinoDoc& doc) {
+                    return values::with_archive([&](ON_BinaryArchive& archive) { return require(keeper.WriteDocument(doc, archive, CRhinoFileWriteOptions{}) != 0, values::Rhino_error::failed); },
+                        [&receiver](std::span<const std::uint8_t> written) { return values::answer(receiver, written); });
+                });
+            };
+            const auto data = [&] {
+                const auto id = std::bit_cast<ON_UUID>(client);
+                return with_client(document, name, id, [&](const CRhinoDocProperties& held, const ON_wString& title) {
+                    ON_Buffer buffer;
+                    return require(held.SnapshotsClientData(title, id, buffer), values::Rhino_error::declined)
+                        .and_then([&buffer] {
+                            return filled(std::vector<std::uint8_t>(buffer.Size()), values::Rhino_error::declined, [&buffer](std::vector<std::uint8_t>& read) {
+                                return read.empty() || (buffer.SeekFromStart(0) && buffer.Read(read.size(), read.data()) == read.size());
+                            });
+                        })
+                        .and_then([&receiver](const std::vector<std::uint8_t>& read) { return values::answer(receiver, read); });
+                });
+            };
+            return name.units == nullptr ? table() : data();
+        },
+        values::receiver_of(bytes));
+}
+
+extern "C" rhino_status rhino_snapshot_data_write(uint32_t document, rhino_text name, rhino_uuid client, const uint8_t* _Nullable bytes, size_t count) noexcept {
+    return values::boundary([=] {
+        return values::elements_of(bytes, count).and_then([&](std::span<const std::uint8_t> stated) {
+            const auto table = [&] {
+                return require(!stated.empty(), values::Rhino_error::invalid).and_then([&] {
+                    return with_table(document, [stated](CRhinoPlugIn& keeper, CRhinoDoc& doc) {
+                        ON_Read3dmBufferArchive archive{stated.size(), stated.data(), false, ON_BinaryArchive::CurrentArchiveVersion(), ON::Version()};
+                        CRhinoFileReadOptions options;
+                        options.SetMode(CRhinoFileReadOptions::ModeFlag::OpenMode, true);
+                        return require(keeper.ReadDocument(doc, archive, options) != 0, values::Rhino_error::declined);
+                    });
+                });
+            };
+            const auto data = [&] {
+                ON_Buffer buffer;
+                const auto id = std::bit_cast<ON_UUID>(client);
+                return require(stated.empty() || buffer.Write(stated.size(), stated.data()) == stated.size(), values::Rhino_error::out_of_memory).and_then([&] {
+                    return with_client(
+                        document, name, id, [&](CRhinoDocProperties& held, const ON_wString& title) { return require(held.SnapshotsSetClientData(title, id, buffer), values::Rhino_error::declined); });
+                });
+            };
+            return name.units == nullptr ? table() : data();
+        });
+    });
+}
+
+extern "C" rhino_status rhino_snapshot_client_partial_restore_set(uint32_t document, rhino_text name, rhino_uuid client, const bool* _Nullable partial, bool* held) noexcept {
+    return values::boundary(borrowed(held), [=, id = std::bit_cast<ON_UUID>(client)] {
+        return with_client(document, name, id, [&](CRhinoDocProperties& properties, const ON_wString& title) {
+            return require(partial == nullptr || properties.SnapshotsEnableClientForPartialRestore(title, id, *partial), values::Rhino_error::declined).transform([&] {
+                bool enabled{};
+                properties.SnapshotsIsClientEnabledForPartialRestore(title, id, enabled);
+                return enabled;
+            });
+        });
+    });
+}
+
+// --- [LEASES]
+
+namespace {
+
+auto open_document(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, values::Rhino_error> {
+    return values::require_main_thread().and_then([serial] { return present(live_document(serial), values::Rhino_error::missing); });
+}
+
+auto held_until_released(std::uint32_t document, std::invocable<CRhinoDoc&> auto end) -> std::shared_ptr<const void> {
+    const auto leave = [document, end] noexcept { values::contain([&] { std::ranges::for_each(live_document(document), end); }); };
+    return std::make_shared<const boost::scope::scope_exit<std::remove_const_t<decltype(leave)>>>(leave);
+}
+
+}
+
+auto Leases::save_snapshot(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
+    return open_document(document)
+        .and_then(
+            [](CRhinoDoc& doc) static { return filled(ON_nil_uuid, values::Rhino_error::declined, [&doc](ON_UUID& id) { return doc.Properties().SnapshotsTemporarySave(id) && !ON_UuidIsNil(id); }); })
+        .and_then([this, document](const ON_UUID& id) {
+            return leases_.emplace(Lease{.document = document, .snapshot = id, .hold = held_until_released(document, [id](CRhinoDoc& doc) { doc.Properties().SnapshotsDeleteTemporarySave(id); })});
+        });
+}
+
+auto Leases::restore_snapshot(rhino_handle handle) const -> std::expected<void, values::Rhino_error> {
+    return values::require_main_thread().and_then([this, handle] { return leases_.copy(handle); }).and_then([](const Lease& lease) static {
+        return build_from([](const ON_UUID& id, CRhinoDoc& doc) static { return require(doc.Properties().SnapshotsTemporaryRestore(id), values::Rhino_error::declined); },
+            present(lease.snapshot, values::Rhino_error::mismatched),
+            open_document(lease.document));
+    });
+}
+
+auto Leases::pause_history(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
+    [[clang::no_destroy]] static ankerl::unordered_dense::map<std::uint32_t, std::weak_ptr<const void>> pauses;
+    const auto pause = [document](CRhinoHistoryManager& history) {
+        const bool next = history.RecordNextCommand();
+        const auto depth = history.RecordSettingStackCount();
+        history.PushRecordSetting();
+        return require(history.RecordSettingStackCount() > depth, values::Rhino_error::out_of_memory).transform([&] {
+            auto hold = held_until_released(document, [next](CRhinoDoc& doc) {
+                std::ranges::for_each(borrowed(RhinoHistoryManager(&doc)), [next](CRhinoHistoryManager& held) {
+                    held.PopRecordSetting();
+                    held.SetRecordNextCommand(next);
+                });
+            });
+            pauses.insert_or_assign(document, hold);
+            history.EnableHistoryRecording(false);
+            return hold;
+        });
+    };
+    return open_document(document)
+        .and_then([&](CRhinoDoc& doc) {
+            std::erase_if(pauses, [](const auto& row) static { return row.second.expired(); });
+            const auto found = pauses.find(document);
+            return found == pauses.end() ? present(RhinoHistoryManager(&doc), values::Rhino_error::missing).and_then(pause)
+                                         : std::expected<std::shared_ptr<const void>, values::Rhino_error>{found->second.lock()};
+        })
+        .and_then([this, document](std::shared_ptr<const void> hold) { return leases_.emplace(Lease{.document = document, .snapshot = std::nullopt, .hold = std::move(hold)}); });
+}
+
+auto Leases::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
+    return all(values::require_main_thread().and_then([this, handle] { return leases_.take(handle); }));
 }
 
 }

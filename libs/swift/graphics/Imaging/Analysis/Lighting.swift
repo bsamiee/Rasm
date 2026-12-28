@@ -22,9 +22,9 @@ public struct LightReadings: Sendable {
     public func light(under lighting: imaging_lighting) -> imaging_light? {
         var light = imaging_light()
         let (rows, faces) = (ImageGPU.texels(of: table), facings.map(ImageGPU.texels))
-        unsafe rows.withUnsafeBytes { rows in
-            unsafe (faces ?? []).withUnsafeBytes { faces in
-                unsafe withUnsafePointer(to: lighting) { lighting in
+        rows.withUnsafeBytes { rows in
+            (faces ?? []).withUnsafeBytes { faces in
+                withUnsafePointer(to: lighting) { lighting in
                     let (rows, faces) = unsafe (rows.assumingMemoryBound(to: Float.self), faces.assumingMemoryBound(to: Float.self))
                     unsafe imaging_light_read(lighting, rows.baseAddress.unsafelyUnwrapped, faces.isEmpty ? nil : faces.baseAddress, &light)
                 }
@@ -48,7 +48,7 @@ extension imaging_lighting {
         let reading: [imaging_light_role: Pass.Plan.Resource?] = measures.merging([.scene: scene]) { _, scene in scene }.mapValues { texture in .texture(texture) }
         let writing: [imaging_light_role: Pass.Plan.Resource?] = [.readings: .texture(readings.table), .facings: readings.facings.map { .texture($0) }]
         return Pass.Plan(
-            imaging_lighting_plan, self, size: SIMD2(scene.width, scene.height), reading: reading, writing: writing.compactMapValues(\.self), stream: stream, library: .imaging)
+            unsafe imaging_lighting_plan, self, size: SIMD2(scene.width, scene.height), reading: reading, writing: writing.compactMapValues(\.self), stream: stream, library: .imaging)
     }
 
     public func light(
@@ -61,5 +61,5 @@ extension imaging_lighting {
 }
 
 extension imaging_light {
-    public func lamp(seen view: shading_camera_view, albedo: Float = 0.18) -> Relighting_lamp { imaging_light_lamp(self, view.camera, albedo) }
+    public func lamp(seen view: shading_camera_view, albedo: Float = 0.18) -> metal_light { imaging_light_lamp(self, view.camera, albedo) }
 }

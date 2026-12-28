@@ -107,7 +107,7 @@ typedef struct SUBJECT(light) viewport_exposure {
     float whole PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light the suns of all passes send, so what arrived so far stands for all of it while passes still add up. 0 for the sum alone");
 } viewport_exposure;
 
-static_assert(sizeof(viewport_occlusion) == 200U && alignof(viewport_occlusion) == 4U && __builtin_offsetof(viewport_occlusion, filter) == 188U);
+static_assert(sizeof(viewport_occlusion) == 204U && alignof(viewport_occlusion) == 4U && __builtin_offsetof(viewport_occlusion, filter) == 188U);
 static_assert(sizeof(viewport_shadow) == 248U && alignof(viewport_shadow) == 4U);
 static_assert(__builtin_offsetof(viewport_shadow, sun) == 192U && __builtin_offsetof(viewport_shadow, reach) == 220U);
 static_assert(sizeof(viewport_reflection) == 252U && alignof(viewport_reflection) == 4U);
@@ -119,7 +119,7 @@ static_assert(__builtin_offsetof(viewport_exposure, reading) == 172U && __builti
 // --- [PRESETS]
 
 PRESET viewport_occlusion viewport_occlusion_standard = {
-    .occlusion = {.radius = 0.6F, .thickness = 0.15F, .power = 1.2F, .slices = 2U, .steps = 6U}, .filter = {.smoothing = 0.4F, .normal_power = 8.0F, .stride = 2U}
+    .occlusion = {.radius = 0.6F, .thickness = 0.15F, .power = 1.2F, .slices = 2U, .steps = 6U}, .filter = {.smoothing = 0.4F, .normal_power = 8.0F, .stride = 1.0F, .pixel = 1.0F}
 };
 
 PRESET viewport_shadow viewport_shadow_contact = {

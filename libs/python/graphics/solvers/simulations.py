@@ -1,15 +1,17 @@
 """Solvers that share one time, and whole frames of them that hold still while they are read."""
 
 from collections.abc import Mapping
+import ctypes
+from itertools import chain
 
 from expression import Error, Ok
 import msgspec
 
 from rasm.bindings.library import Handle, NativeLibrary, Progress
-from rasm.bindings.listing import named, Parameter
+from rasm.bindings.listing import Field, named, Parameter, Signature
 from rasm.bindings.metal import Queue, Volume
-from rasm.bindings.values import Records
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.bindings.values import Records, to_builtins
+from rasm.records.faults import accumulated, Fault, keyed, Outcome, present, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -77,6 +79,35 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         stated = named(records.listing.interface.functions, function, solver.kind).bind(lambda signature: accumulated(map(argument, signature.parameters[:-1])))
         return stated.bind(lambda values: self.library.call(function, solver.kind, *values)).bind(placed)
 
+    def read(self, solver: Solver, name: str, /) -> Outcome[Mapping[str, object]]:
+        """Reads what else a solver holds, as the `planes` of a sea, the `motion` of a fluid or the `buffers` of particles.
+
+        `held["particles"][held["order"][: held["store"]["living"][0]]]` are the living particles, oldest first.
+
+        Returns:
+            Values by member of the records the library fills, a picture as a texture and a buffer as an array of its rows, or a fault for a name the solver does not have.
+        """
+        records, queue = self.library.records, self.library.queue
+        layouts, function = records.listing.interface.records, f"simulation_{solver.kind}_{name}_read"
+
+        def shown(member: Field, value: object, /) -> Outcome[object]:
+            if member.type != "void" or not isinstance(value, int):
+                return Ok(to_builtins(value))
+            return queue.texture(value, keeper=self) if member.record is None else Ok(queue.rows(value, records.rows(member.record), keeper=self))
+
+        def answered(signature: Signature, /) -> Outcome[Mapping[str, object]]:
+            outputs = signature.parameters[2:-1]
+            filled = {given.name: records.types.structure(given.type)() for given in outputs if given.type in layouts}
+            pictures = {given.name: ctypes.c_void_p() for given in outputs if given.type not in layouts}
+
+            def told(_: None, /) -> Outcome[Mapping[str, object]]:
+                held = ((member, getattr(filled[given.name], member.name)) for given in outputs if given.name in filled for member in layouts[given.type].members.values())
+                return keyed((member.name, shown(member, value)) for member, value in chain(held, ((Field(name=name), picture.value) for name, picture in pictures.items())))
+
+            return self.library.call(function, solver.kind, solver.native, self.native, *(filled.get(given.name, pictures.get(given.name)) for given in outputs)).bind(told)
+
+        return named(records.listing.interface.functions, function, solver.kind).bind(answered)
+
 
 class Simulation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Solvers that share one time, `frame` the seconds from one state to the next.
@@ -114,8 +145,7 @@ class Simulation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """
 
         def reached(_: None, /) -> Outcome[Frame]:
-            frame = self.library.take("simulation_world_frame_read", self.native)
-            return Error(Fault.of(Reason.ABSENT, "simulation", member="frame")) if frame is None else Ok(Frame(library=self.library, native=frame))
+            return present("simulation", "frame", self.library.take("simulation_world_frame_read", self.native)).map(lambda frame: Frame(library=self.library, native=frame))
 
         return self.library.call("simulation_world_advance", f"{time:g} s", self.native, time=time, pace=pace or {}, **(progress or Progress()).members).bind(reached)
 

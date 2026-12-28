@@ -123,13 +123,13 @@ extension PNG {
 extension Data {
     fileprivate static func chunk(_ type: String, _ content: Data) -> Data {
         let body = Data(type.utf8) + content
-        let check = body.withUnsafeBytes { bytes in unsafe crc32(0, bytes.bindMemory(to: Bytef.self).baseAddress, uInt(body.count)) }
+        let check = unsafe body.withUnsafeBytes { bytes in unsafe crc32(0, bytes.bindMemory(to: Bytef.self).baseAddress, uInt(body.count)) }
         return UInt32(content.count).stored + body + UInt32(truncatingIfNeeded: check).stored
     }
 
     fileprivate var latinText: String { String(validating: self, as: UTF8.self) ?? String(map { byte in Character(Unicode.Scalar(byte)) }) }
 
-    fileprivate func number(at place: Int) -> UInt32 { withUnsafeBytes { bytes in unsafe UInt32(bigEndian: bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) } }
+    fileprivate func number(at place: Int) -> UInt32 { unsafe withUnsafeBytes { bytes in unsafe UInt32(bigEndian: bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) } }
 }
 
 extension UInt32 { fileprivate var stored: Data { Swift.withUnsafeBytes(of: bigEndian) { bytes in unsafe Data(bytes) } } }

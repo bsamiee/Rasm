@@ -51,9 +51,9 @@ class _Saving(bpy.types.Operator):
 
 
 class OpenFiles[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
-    """Browser for one or more files to read, showing the suffixes the settings accept. Files dropped on Blender are confirmed without it."""
+    """Browser for one or more files to read, showing files of these suffixes, stated or read from the settings. Files dropped on Blender are confirmed without it."""
 
-    extensions: Callable[[T], tuple[str, ...]]
+    extensions: tuple[str, ...] | Callable[[T], tuple[str, ...]]
     confirm_text: str = ""
     asks: bool = True
 
@@ -91,12 +91,12 @@ class OpenFolder(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class SaveFile[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
-    """Browser for a file to write, taking the first suffix the settings give.
+    """Browser for a file to write, which takes the first of its suffixes, stated or read from the settings.
 
     `destinations` names every file one choice writes. Blender then asks once before any of them is replaced.
     """
 
-    extensions: Callable[[T], tuple[str, *tuple[str, ...]]]
+    extensions: tuple[str, *tuple[str, ...]] | Callable[[T], tuple[str, *tuple[str, ...]]]
     destinations: Callable[[Path, T], tuple[Path, ...]] | None = None
     asks: bool = True
 
@@ -128,7 +128,7 @@ class SaveFile[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
             return execute()
 
         def extension(operator: bpy.types.Operator) -> str:
-            return self.extensions(body.properties(operator))[0]
+            return (self.extensions(body.properties(operator)) if callable(self.extensions) else self.extensions)[0]
 
         def opened(operator: _Saving, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set[str]]:
             show: Callable[[bpy.types.Context, bpy.types.Event], set[str]] = MethodType(ExportHelper.invoke, operator)
@@ -204,7 +204,7 @@ def _browser[T: bpy.types.PropertyGroup, O: bpy.types.Operator](
 
     def checked(operator: O, context: bpy.types.Context) -> bool:
         browser = native is not None and bool(MethodType(native.check, operator)(context))
-        return browser | (check(operator, context) if check is not None else False)
+        return browser | (check(body.call(operator, context)) if check is not None else False)
 
     callbacks = {"check": checked} if native is not None else {}
     mixins = (native, helper) if native is not None else (helper,)
@@ -217,11 +217,11 @@ def _selected_paths(filename: str, directory: str = "", files: Iterable[bpy.type
     return tuple(folder / item.name for item in files if item.name) or ((path,) if path is not None else ())
 
 
-def _globbed[T: bpy.types.PropertyGroup](extensions: Callable[[T], tuple[str, ...]], /) -> bpy.props._PropertyDeferred:
-    """File browser `filter_glob` property over the extensions the properties choose."""
+def _globbed[T: bpy.types.PropertyGroup](extensions: tuple[str, ...] | Callable[[T], tuple[str, ...]], /) -> bpy.props._PropertyDeferred:
+    """File browser `filter_glob` property over the extensions stated or chosen by the properties."""
 
     def glob(properties: T) -> str:
-        return ";".join(f"*{extension}" for extension in extensions(properties))
+        return ";".join(f"*{extension}" for extension in (extensions(properties) if callable(extensions) else extensions))
 
     return bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"}, get=glob)
 

@@ -8,7 +8,6 @@ import bpy
 from expression import identity, Ok
 import msgspec.structs
 
-from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.controls import item_key, Part, parts
 from rasm.nodes.interfaces.items import MenuItem, MenuItems
 from rasm.nodes.interfaces.sockets import meaning, NodeInput, Socket, value_types
@@ -74,10 +73,6 @@ class Interface(msgspec.Struct, frozen=True, kw_only=True):
         sources = dict.fromkeys(source for socket in self.socket_items() for source in socket.source.to_list())
         found = accumulated(source.declared().map(lambda socket: (source, socket)) for source in sources).map(dict[NodeInput, Socket])
         return found.map(lambda declared: self.mapped(lambda socket: socket.resolved(declared))) if sources else Ok(self)
-
-    def defaulted(self, values: Mapping[Identifier, Value], /) -> Self:
-        """Returns the interface with the default of each socket at any depth `values` keys replaced."""
-        return self.mapped(lambda held: msgspec.structs.replace(held, default_value=values[held.key]) if held.key in values else held)
 
     def mapped(self, socket: Callable[[Socket], Socket], panel: Callable[["InterfacePanel"], "InterfacePanel"] = identity) -> Self:
         """Transforms sockets and panels bottom up, preserving root type and every other field."""

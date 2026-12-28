@@ -27,6 +27,15 @@ struct Pyramid_level {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+constexpr auto region_of(const Sample_region& region, std::uint32_t width, std::uint32_t height) -> Sample_region {
+    return (region.left | region.top | region.right | region.bottom) == 0 ? Sample_region{.left = 0, .top = 0, .right = static_cast<std::int32_t>(width), .bottom = static_cast<std::int32_t>(height)}
+                                                                          : region;
+}
+
+constexpr auto region_extent(const Sample_region& region) -> std::array<std::uint32_t, 2> {
+    return {static_cast<std::uint32_t>(std::max(region.right - region.left, 0)), static_cast<std::uint32_t>(std::max(region.bottom - region.top, 0))};
+}
+
 constexpr auto format_ceiling(scheduling_format format) -> float {
     constexpr std::array halves{scheduling_format_r16_float, scheduling_format_rg16_float, scheduling_format_rgba16_float};
     return std::ranges::contains(halves, format) ? 65504.0F : format == scheduling_format_rg11b10_float ? 64512.0F : 0.0F;
@@ -37,7 +46,8 @@ inline auto fill_levels(scheduling::Plan& plan, scheduling::Resource picture, co
     const auto height = content.extent[1];
     const auto cells = [&](std::uint32_t halvings) { return std::uint64_t{pyramid_level_side(width, halvings)} * pyramid_level_side(height, halvings); };
     settings.ceiling = std::max(settings.ceiling, format_ceiling(content.format));
-    settings.extent = {width, height};
+    settings.region.right = settings.region.left + static_cast<std::int32_t>(width);
+    settings.region.bottom = settings.region.top + static_cast<std::int32_t>(height);
     std::vector<scheduling_argument> arguments{
         {.kind = scheduling_argument_kind_texture, .slot = pyramid_level_slots, .resource = std::to_underlying(picture), .access = scheduling_access_read, .reach = {1U, 1U}},
         scheduling::storage(2U, plan.scratch(scheduling::buffer(sizeof(std::uint32_t), true)), scheduling_access_updated),
@@ -66,7 +76,7 @@ inline auto leveled(scheduling::Plan& plan, scheduling::Resource picture, schedu
 inline auto reduced(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, std::uint32_t halvings, const Imaging_pyramid& settings) -> scheduling::Resource {
     const auto made = [&] {
         auto level = scheduling::plane(content.format, pyramid_level_side(content.extent[0], halvings), pyramid_level_side(content.extent[1], halvings));
-        level.step = std::max(content.step, 1U) << halvings;
+        level.step = scheduling::step_at(content, halvings);
         const auto smaller = plan.scratch(level);
         fill_levels(plan, picture, content, {{.halvings = halvings, .target = smaller, .mip = 0U}}, settings);
         return smaller;

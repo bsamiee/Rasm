@@ -56,6 +56,10 @@ extension VectorStrokeStyle {
     }
 }
 
+extension VectorStrokeStyle: Ranged {
+    public func refusals(in _: Void) -> [RenderingError.Refusal] { record(width: 1, firstDash: 0, firstWidth: 0).refusals + profile.flatMap(\.refusals) }
+}
+
 extension VectorRibbons {
     package func pass(
         _ runs: [(ribbons: Pass.Argument, grid: Pass.MeshGrid)], into target: any MTLTexture, load: MTLLoadAction = .load, naming names: (any MTLTexture)? = nil, label: String, graph: inout PassGraph
@@ -77,17 +81,16 @@ extension VectorRibbons {
         let isSketched = strokes.contains { stroke in stroke.sketch != nil }
         let isInked = strokes.contains { stroke in stroke.medium != nil }
         let firsts = zip(strokes.map(\.style.dashes.count).reductions(0, +), strokes.map(\.style.widths.count).reductions(0, +))
-        let records = zip(strokes, firsts).map { stroke, first in stroke.style.record(width: stroke.width, firstDash: first.0, firstWidth: first.1) }
-        let (dashes, widths) = (strokes.flatMap(\.style.dashes), strokes.flatMap(\.style.profile))
+        let records = zip(strokes, firsts).map { stroke, first in stroke.style.record(width: stroke.width, firstDash: first.0, firstWidth: first.1).held }
+        let (dashes, widths) = (strokes.flatMap(\.style.dashes), strokes.flatMap(\.style.profile).map(\.held))
         let paints = paints.map { color in
             var paint = vector_paint()
             paint.tint = color
             return paint
         }
-        let sketches: [Pass.Binding: Pass.Argument] = isSketched ? [slot(vector_ribbon_slot_sketches): .array(strokes.map { stroke in stroke.sketch ?? .once })] : [:]
+        let sketches: [Pass.Binding: Pass.Argument] = isSketched ? [slot(vector_ribbon_slot_sketches): .array(strokes.map { stroke in (stroke.sketch ?? .once).held })] : [:]
         let laid: [Pass.Binding: Pass.Argument] =
-            isInked
-            ? [slot(vector_ribbon_slot_media): .array(strokes.map { stroke in stroke.medium ?? .even }), slot(vector_ribbon_slot_page): .value(page), .texture(0): .texture(heights)] : [:]
+            isInked ? [slot(vector_ribbon_slot_media): .array(strokes.map { stroke in (stroke.medium ?? .even).held }), slot(vector_ribbon_slot_page): .value(page), .texture(0): .texture(heights)] : [:]
         let painted: [Pass.Binding: Pass.Argument] = [
             slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes), slot(vector_ribbon_slot_paints): painted ?? .array(paints),
             slot(vector_ribbon_slot_widths): .array(widths.isEmpty ? [vector_width()] : widths)

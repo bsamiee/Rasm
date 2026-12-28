@@ -91,7 +91,7 @@ public:
 
 private:
     struct Entry {
-        std::uint64_t workload;
+        std::uint64_t workload{};
         std::shared_ptr<Timing> timing;
     };
 

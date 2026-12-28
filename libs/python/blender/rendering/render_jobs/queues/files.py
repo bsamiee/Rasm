@@ -45,9 +45,10 @@ class Watched(msgspec.Struct, frozen=True, kw_only=True):
         return {name: tasks for name, tasks in self.progress.machines.items() if name not in silent}
 
     def status(self, timeout: datetime.timedelta, /) -> Status:
-        """Returns how the run ended, or what it does now. One whose record has just changed counts as rendering, as its machines take a while to start."""
-        alive = bool(self.machines(timeout)) or time.monotonic() - self.changed < timeout.total_seconds()
-        return self.progress.ending or (Status.STOPPED if not alive else Status.STOPPING if self.progress.stopping else Status.RENDERING)
+        """Returns how the run ended, or what it does now: it waits while no machine in it holds a task, and just after a change of its record, as machines take a while to start."""
+        machines = self.machines(timeout)
+        alive = bool(machines) or time.monotonic() - self.changed < timeout.total_seconds()
+        return self.progress.ending or (Status.STOPPED if not alive else Status.STOPPING if self.progress.stopping else Status.RENDERING if any(machines.values()) else Status.WAITING)
 
 
 class QueueFile(msgspec.Struct, frozen=True, kw_only=True):

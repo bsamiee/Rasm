@@ -104,5 +104,5 @@ class ErrorIteratedAbsence(Rule):
         return (
             cls.at(operand, f"`{stringify(operand)}` can hold `{info.name}`, whose iteration raises `EffectError`, read the value through its members or a pattern")
             for operand, found in dict(operands).items()
-            if (info := _held(found)) is not None
+            if operand not in file.raised and (info := _held(found)) is not None
         )

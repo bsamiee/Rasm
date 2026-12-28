@@ -6,7 +6,7 @@ from enum import IntEnum
 from functools import cache
 import math
 from pathlib import Path
-from typing import Final, Self
+from typing import Any, Final, Self
 
 from expression import Error
 import msgspec
@@ -342,7 +342,7 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False):
             shapes = made.map(lambda _: tuple(cls(native, native.own("mesh_shape", handle), body.triangles.size // 3) for handle, body in zip(handles, bodies, strict=True)))
             return _refused(shapes, "mesh", refused.value, len(bodies))
 
-        return _library(library or SHIPPED.with_name("meshes")).bind(prepared)
+        return _library(library or SHIPPED.with_name("rasm-meshes")).bind(prepared)
 
     def edges(self, *, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
         """Reads the edges between places as `EDGE` rows, and for each triangle the three from each corner to the next.
@@ -352,7 +352,7 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False):
         """
         edges, sides, count = ctypes.POINTER(self.library.records.types.structure("mesh_edge"))(), ctypes.POINTER(ctypes.c_uint32)(), ctypes.c_size_t()
         read = self.library.call("mesh_shape_edges_read", "edges", self.native, **(progress or Progress()).members, edges=edges, count=count, sides=sides)
-        return read.map(lambda _: (_copied(edges, count.value, EDGE), _copied(sides, 3 * self.triangles, numpy.dtype(numpy.uint32)).reshape(-1, 3)))
+        return read.map(lambda _: (_copied(edges, count.value, EDGE), _copied(sides, 3 * self.triangles, numpy.uint32).reshape(-1, 3)))
 
     def tiles(self, *, slot: int = EVERY) -> Outcome[tuple[tuple[float, float], ...]]:
         """Lists the lower left corners of the UV tiles the mapping of a material slot covers."""
@@ -473,12 +473,12 @@ def _refused[T](outcome: Outcome[T], kind: str, index: int, count: int, /) -> Ou
     return outcome.map_error(lambda faults: Fault.of(faults[0].reason, f"{kind} {index}", faults[0].cause)) if index < count else outcome
 
 
-def _records(shape: int | tuple[int, ...], kind: "numpy.dtype[numpy.void]", /) -> NDArray[numpy.void]:
+def _records(shape: int | tuple[int, ...], kind: "numpy.typing.DTypeLike", /) -> NDArray[numpy.void]:
     return numpy.empty(shape, kind)
 
 
-def _copied[K: numpy.generic](rows: "ctypes._Pointer[ctypes.Structure] | ctypes._Pointer[ctypes.c_uint32]", count: int, kind: "numpy.dtype[K]", /) -> NDArray[K]:
-    return numpy.frombuffer(ctypes.string_at(rows, count * kind.itemsize), kind) if count else numpy.empty(0, kind)
+def _copied(rows: "ctypes._Pointer[ctypes.Structure] | ctypes._Pointer[ctypes.c_uint32]", count: int, kind: "numpy.typing.DTypeLike", /) -> NDArray[Any]:
+    return numpy.frombuffer(ctypes.string_at(rows, count * numpy.dtype(kind).itemsize), kind) if count else numpy.empty(0, kind)
 
 
 def _packed(values: "NDArray[numpy.generic]", kind: "numpy.typing.DTypeLike", /) -> "NDArray[numpy.generic]":
@@ -488,7 +488,7 @@ def _packed(values: "NDArray[numpy.generic]", kind: "numpy.typing.DTypeLike", /)
 def _frame(matrix: NDArray[numpy.float64] | None, /) -> Mapping[str, tuple[float, ...]]:
     """States the three axes and the origin."""
     rows = numpy.asarray(numpy.eye(4) if matrix is None else matrix, numpy.float32)[:3, :4].T
-    return {name: tuple(map(float, row)) for name, row in zip(("x", "y", "z", "origin"), rows, strict=True)}
+    return {name: tuple(row) for name, row in zip(("x", "y", "z", "origin"), rows.tolist(), strict=True)}
 
 
 def _body(body: MeshBody, /) -> Mapping[str, object]:

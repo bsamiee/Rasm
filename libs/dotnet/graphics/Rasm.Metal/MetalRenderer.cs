@@ -70,7 +70,7 @@ public sealed record GpuSupport {
                 ViewReconstruction.Spatial => SpatialScaling.IsSome,
                 ViewReconstruction.Temporal { Guides.IsSome: var cleaned } => (cleaned ? DenoisedScaling : TemporalScaling).IsSome,
                 ViewReconstruction.Interpolated => FrameInterpolation,
-                ViewReconstruction.Accumulated => true,
+                ViewReconstruction.Refined or ViewReconstruction.Accumulated => true,
             }, MetalReason.Unsupported, method.GetType().Name),
             _ => unit,
         };

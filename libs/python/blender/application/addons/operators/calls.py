@@ -179,9 +179,10 @@ class Macro(OperatorType, frozen=True, kw_only=True):
     steps: tuple[OperatorCall | OperatorType | OperatorFunction, *tuple[OperatorCall | OperatorType | OperatorFunction, ...]]
 
     @property
+    @override
     def prerequisites(self) -> Declarations:
-        """The operators of the steps, where the add-on declares them."""
-        return declared_by(map(OperatorCall.of, self.steps))
+        """The macro's icon and the operators of the steps, where the add-on declares them."""
+        return (*super().prerequisites, *declared_by(map(OperatorCall.of, self.steps)))
 
     @override
     def declarations(self, addon: Addon, /) -> Declarations:

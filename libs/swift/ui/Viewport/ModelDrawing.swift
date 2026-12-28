@@ -104,7 +104,6 @@ final class ModelTurns: Sendable {
 
 struct ModelDrawing {
     private let record: viewport_section
-    private let isNotched: Bool
     private let rows: Int
     private let shown: [UInt32]
     private let buffer: any MTLBuffer
@@ -112,54 +111,52 @@ struct ModelDrawing {
 
     init(_ draws: ModelDraws, of bodies: ModelBodies, in buffer: any MTLBuffer, from camera: Camera, cut section: ModelSection, width: Int, height: Int) throws(RenderingError) {
         record = try section.record(in: camera, width: width, height: height)
-        isNotched = section.removal == .beyondEveryPlane
         (rows, shown, self.buffer, materials) = (max(1, bodies.rows.count), draws.shown, buffer, bodies.numbering.materials)
     }
 
     private var reached: [PassResourceUsage] { [materials].compactMap(\.self).map { materials in PassResourceUsage(resource: materials, access: .read(stages: [.vertex, .fragment])) } }
 
     func surfaces(_ batches: [viewport_batch], into planes: SurfacePlanes) -> Pass.Plan {
-        let written: [SurfaceRole: (any MTLTexture)?] = [
-            SurfaceRole(viewport_surface_role.positions): planes.positions, SurfaceRole(viewport_surface_role.normals): planes.normals, SurfaceRole(viewport_surface_role.identities): planes.identities,
-            SurfaceRole(viewport_surface_role.depths): planes.depth, SurfaceRole(viewport_model_role.colors): planes.colors
-        ]
-        return Pass.Plan(
-            reading: [SurfaceRole(viewport_model_role.bodies): .buffer(buffer, accesses: reached)], writing: written.compactMapValues { texture in texture.map { texture in .texture(texture) } },
-            library: SurfacePicture.library
-        ) { [record, isNotched, rows, shown] request, storage, size, refusal in
-            unsafe shown.withUnsafeBufferPointer { shown in
-                unsafe batches.withUnsafeBufferPointer { batches in
-                    let model = unsafe viewport_model(
-                        section: record, notched: isNotched ? 1 : 0, bodies: UInt32(rows), shown: shown.baseAddress, batches: batches.baseAddress, shown_count: UInt32(shown.count),
-                        batch_count: UInt32(batches.count))
-                    return unsafe withUnsafePointer(to: model) { model in unsafe viewport_model_plan(model, request, storage, size, refusal) }
-                }
-            }
+        plan(
+            batches,
+            writing: [
+                SurfaceRole(viewport_surface_role.positions): planes.positions, SurfaceRole(viewport_surface_role.normals): planes.normals,
+                SurfaceRole(viewport_surface_role.identities): planes.identities, SurfaceRole(viewport_surface_role.depths): planes.depth, SurfaceRole(viewport_model_role.colors): planes.colors
+            ])
+    }
+
+    func layers(
+        _ layers: [SurfaceLayers], drawn draws: [[viewport_batch]], of bodies: ModelBodies, behind depth: any MTLTexture, before nearest: (any MTLTexture)?, over picture: any MTLTexture
+    ) -> [Pass] {
+        let colors = bodies.scene.materials.map(\.color)
+        return zip(layers, draws).filter { _, batches in !batches.isEmpty }.map { layer, batches in
+            let record = layer.record(focusing: layer.focus.flatMap(bodies.parts) ?? 0..<UInt32.max, colors: UInt32(colors.count))
+            return .plan(
+                plan(
+                    batches, as: [record], of: colors, reading: [SurfaceRole(viewport_model_role.scene): depth, SurfaceRole(viewport_model_role.nearest): nearest],
+                    writing: [SurfaceRole(viewport_model_role.picture): picture]))
         }
     }
 
-    // --- [LAYERS]
-
-    func layers(
-        _ layers: [SurfaceLayers], drawn draws: [[viewport_batch]], of bodies: ModelBodies, behind depth: any MTLTexture, before nearest: (any MTLTexture)?, through planes: LayerPlanes,
-        over picture: any MTLTexture, graph: inout PassGraph
-    ) throws(RenderingError) -> [Pass] {
-        let shown = try graph.scratch.allocate((shown.isEmpty ? [0] : shown).span)
-        let read: [Pass.Binding: Pass.Argument] = [.buffer(0): .value(record), .buffer(1): .buffer(buffer, accesses: reached)]
-        func command(_ vertex: String, _ fragment: String, _ draw: Pass.Draw, vertexBindings: [Pass.Binding: Pass.Argument] = [:], with own: [Pass.Binding: Pass.Argument], resolves: Bool) -> Pass.RenderCommand {
-            .draw(
-                .functions(
-                    vertex: vertex, fragment: fragment, library: SurfacePicture.library, constants: [Int(viewport_section_constant_notched.rawValue): .bool(isNotched)],
-                    writeMasks: (0..<6).map { index in (index == 0) == resolves ? .all : [] }), draw, vertexBindings: vertexBindings, fragmentBindings: own, state: RenderState())
-        }
-        return zip(layers, draws).filter { _, batches in !batches.isEmpty }.map { layer, batches in
-            let record = Pass.Argument.value(layer.record(focusing: layer.focus.flatMap(bodies.parts) ?? 0..<UInt32.max, colors: UInt32(bodies.scene.materials.count)))
-            let draw = Pass.Draw.batch(batches.map { batch in .primitives(.triangle, vertexCount: 3 * Int(batch.triangles), instances: Int(batch.count), baseInstance: Int(batch.first)) })
-            return .render(descriptor: planes.descriptor(over: picture), label: "Viewport.Layers") {
-                command(
-                    "viewport_surface_vertex", "viewport_layers_gather", draw, vertexBindings: read.merging([.buffer(2): .buffer(shown.buffer, offset: shown.offset)]) { _, own in own },
-                    with: read.merging([.buffer(2): record, .buffer(3): .buffer(bodies.colors), .texture(0): .texture(depth), .texture(1): .texture(nearest)]) { _, own in own }, resolves: false)
-                command("viewport_fullscreen_vertex", "viewport_layers_resolve", .primitives(.triangle, vertexCount: 3), with: [.buffer(2): record], resolves: true)
+    private func plan(
+        _ batches: [viewport_batch], as layers: [viewport_layers] = [], of colors: [SIMD4<Float>] = [], reading: [SurfaceRole: (any MTLTexture)?] = [:], writing: [SurfaceRole: (any MTLTexture)?]
+    ) -> Pass.Plan {
+        let bodies: [SurfaceRole: Pass.Plan.Resource?] = [SurfaceRole(viewport_model_role.bodies): .buffer(buffer, accesses: reached)]
+        return Pass.Plan(
+            reading: bodies.merging(reading.mapValues { texture in texture.map { texture in .texture(texture) } }) { bodies, _ in bodies },
+            writing: writing.compactMapValues { texture in texture.map { texture in .texture(texture) } }, library: SurfacePicture.library
+        ) { [record, rows, shown] request, storage, size, refusal in
+            shown.withUnsafeBufferPointer { shown in
+                batches.withUnsafeBufferPointer { batches in
+                    layers.withUnsafeBufferPointer { layers in
+                        colors.withUnsafeBufferPointer { colors in
+                            let model = unsafe viewport_model(
+                                section: record, bodies: UInt32(rows), shown: shown.baseAddress, batches: batches.baseAddress, layers: layers.isEmpty ? nil : layers.baseAddress,
+                                colors: colors.baseAddress, shown_count: UInt32(shown.count), batch_count: UInt32(batches.count))
+                            return withUnsafePointer(to: model) { model in unsafe viewport_model_plan(model, request, storage, size, refusal) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -204,7 +201,7 @@ struct ModelPicture {
         }
 
         var picture = SurfacePicture(
-            points: .positions(held.planes.positions), normals: style.isFaceted ? nil : held.planes.normals, identities: held.planes.identities, tint: held.planes.colors, camera: camera, pixel: pixel,
+            points: .depths(held.planes.depth), normals: style.isFaceted ? nil : held.planes.normals, identities: held.planes.identities, tint: held.planes.colors, camera: camera, pixel: pixel,
             colors: scene.materials.map(\.color), cuts: style.section.planes, context: context)
         picture.number = { material in scene.number(of: material) }
         picture.lit = light?.lit(numbered: bodies.numbering)
@@ -225,9 +222,7 @@ struct ModelPicture {
         switch style.layers.isEmpty {
         case true: ()
         case false:
-            let planes = try session.resources(of: LayerPlanes.self, for: (width, height), in: graph) { _ throws(RenderingError) in try LayerPlanes(width: width, height: height, on: device) }
-            let layers = try drawing.layers(
-                style.layers, drawn: draws.layers, of: bodies, behind: held.planes.depth, before: shown.nearest, through: planes, over: shown.picture, graph: &graph)
+            let layers = drawing.layers(style.layers, drawn: draws.layers, of: bodies, behind: held.planes.depth, before: shown.nearest, over: shown.picture)
             try graph.encode(layers, label: "Viewport.Layers")
         }
         return (shown.picture, camera, isRefining || isInking)
@@ -274,7 +269,7 @@ struct ModelPicture {
     }
 
     func seen(through pose: CameraPose, width: Int, height: Int, pixel: Float, graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, camera: Camera, isRefining: Bool) {
-        let points = style.marks.map(\.record.outline_width).reduce(style.relief.map { relief in max(relief.near_radius, relief.far_radius) } ?? 0, max)
+        let points = style.marks.map(\.record.held.outline_width).reduce((style.relief?.held).map { relief in max(relief.near_radius, relief.far_radius) } ?? 0, max)
         let neighbors = max(points / pixel, style.lines?.reach(across: pixel) ?? 0)
         let faces = LensFaces(around: pose, width: width, height: height, neighbors: Double(neighbors))
         let picture = try graph.texture(SurfacePlanes.descriptor(.rgba16Float, width: width, height: height), label: "Viewport.Lens")

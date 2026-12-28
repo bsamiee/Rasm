@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "design.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "library.h"
@@ -175,6 +176,9 @@ public:
     std::vector<material_chain> histories{};
     std::map<std::string, glz::generic, std::less<>> chains{};
     std::map<std::string, std::array<double, 3U>, std::less<>> colors{};
+    std::set<std::string, std::less<>> lists{};
+
+    auto read(const material_shaders& source) -> std::expected<Listed, scheduling::Failure>;
 
     auto read(std::string_view listing) -> std::expected<Listed, scheduling::Failure>;
 
@@ -208,20 +212,14 @@ constexpr auto name_of(Enum held) -> std::string_view {
 
 template <typename Enum>
 constexpr auto case_of(std::string_view name) -> std::optional<Enum> {
-    const auto found = std::ranges::find_if(magic_enum::enum_values<Enum>(), [&](Enum held) { return name_of(held) == name; });
-    return found != magic_enum::enum_values<Enum>().end() ? std::optional{*found} : std::nullopt;
+    constexpr auto cases = magic_enum::enum_values<Enum>();
+    return data::outcomes::find(cases, name, [](Enum held) static { return name_of(held); });
 }
 
 // --- [JSON]
 
 inline auto member(const glz::generic& of [[clang::lifetimebound]], std::string_view key) -> std::optional<const glz::generic&> {
-    const auto* const object = of.get_if<glz::generic::object_t>();
-    const auto absent = [] static { return std::optional<const glz::generic&>{}; };
-    const auto search = [&] {
-        const auto found = object->find(key);
-        return found != object->end() ? std::optional<const glz::generic&>{found->second} : absent();
-    };
-    return object != nullptr ? search() : absent();
+    return data::outcomes::borrowed(of.get_if<glz::generic::object_t>()).and_then([key](const glz::generic::object_t& object [[clang::lifetimebound]]) { return data::outcomes::find(object, key); });
 }
 
 template <typename Held>

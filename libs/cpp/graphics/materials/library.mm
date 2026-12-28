@@ -28,6 +28,7 @@
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/fields/control.h"
+#include "ground/snow.h"
 #include "interface.h"
 #include "weathering/exposure.h"
 
@@ -61,6 +62,10 @@ auto Library::spanned_by(const Node& node) const -> float {
             const auto stated = got<material_film>(record);
             return stated.thickness > 0.0F ? std::max(stated.leveling, stated.filling) : 0.0F;
         };
+        const auto snow = [&] {
+            const auto stated = got<material_snow>(record);
+            return stated.leveling > 0.0F ? 2.0F * stated.fall : 0.0F;
+        };
         const auto inside = [&] {
             return std::ranges::fold_left(std::views::zip(of.parameters, of.parts), 0.0F, [&](float held, const auto& row) {
                 const auto& [parameter, part] = row;
@@ -74,7 +79,7 @@ auto Library::spanned_by(const Node& node) const -> float {
                     std::views::indices(count), held, [&](float wide, std::size_t index) { return std::max(wide, self(*part, rows.subspan(index * part->size, part->size))); });
             });
         };
-        return of.name == film_record ? film() : of.name == contribution_record ? got<material_contribution>(record).detail : inside();
+        return of.name == film_record ? film() : of.name == snow_record ? snow() : of.name == contribution_record ? got<material_contribution>(record).detail : inside();
     };
     return catalog->record(node.stage).transform([&](const Definition& stage) { return widest(stage, node.made.record); }).value_or(0.0F);
 }

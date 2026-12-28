@@ -1,6 +1,6 @@
 """Cases a run gives one Blender, and what that Blender writes as each starts and ends, which outlives it."""
 
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 import inspect
 from io import FileIO, TextIOWrapper
 from pathlib import Path
@@ -33,7 +33,7 @@ class Finished(msgspec.Struct, frozen=True, tag=True):
     """Case that ended, with pytest's report of each of its phases, whose sequences are tuples."""
 
     nodeid: str
-    reports: tuple[dict[str, _Field], ...]
+    reports: tuple[Mapping[str, _Field], ...]
 
 
 class _Journal:
@@ -42,7 +42,7 @@ class _Journal:
     def __init__(self, config: pytest.Config, stream: FileIO, log: Path, /) -> None:
         self._config, self._stream, self._log = config, stream, log
         self._read = 0
-        self._reports: tuple[dict[str, _Field], ...] = ()
+        self._reports: tuple[Mapping[str, _Field], ...] = ()
 
     def _write(self, event: Started | Finished, /) -> None:
         self._stream.write(msgspec.json.encode(event, enc_hook=repr) + b"\n")
@@ -111,11 +111,10 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item: pytest.Item) -> Generator[None, object, object]:
-    """Save the scene as a case that ended its Blender once begins and before each of its lines, so the last file holds what the line that ends it again works on."""
+    """Save the scene before each line of a case that ended its Blender once, so the last file holds what the line that ends it again works on."""
     if (scene := item.config.getoption("--blender-scene")) is not None and isinstance(item, pytest.Function):
         monitoring, tool = sys.monitoring, 4
         save = catch(bpy.ops.wm.save_as_mainfile, exception=RuntimeError)
-        save(filepath=str(scene), copy=True)
         monitoring.use_tool_id(tool, __name__)
         monitoring.register_callback(tool, monitoring.events.LINE, lambda _code, _line: save(filepath=str(scene), copy=True))
         monitoring.set_local_events(tool, inspect.unwrap(item.function).__code__, monitoring.events.LINE)

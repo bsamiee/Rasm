@@ -13,6 +13,7 @@
 #include "design.h"
 #include "geometry/meshes/body.h"
 #include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/queue.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/sources.h"
@@ -143,7 +144,9 @@ typedef struct SUBJECT(form) material_view {
 typedef enum __attribute__((enum_extensibility(closed))) material_method : uint32_t {
     material_method_shaded MEANING("First surface alone under filtered light, which casts no shadows. One plane needs no ray tracing"),
     material_method_traced MEANING("Paths gathered over passes, which end at the true light"),
-    material_method_denoised MEANING("A few paths rebuilt by MetalFX at the size of the picture"),
+    material_method_denoised
+    MEANING("One frame of a moving view, a few paths cleaned and enlarged to the size of the picture. While nothing changes from call to call the frames gather as well, and lead over to the "
+            "true light without a jump"),
     material_method_formed MEANING("As shaded, with each program formed at the pixels of the picture, sharp however near the camera comes. Rain, wash and regions stay as coarse as one look over the "
                                    "whole surface finds them, and strands, given rows and drawn units show their maps")
 } material_method;
@@ -154,6 +157,7 @@ typedef struct material_sampling {
     uint32_t samples PARAMETER(parameter_unit_one, 1.0F, 65536.0F, "Samples of every pixel this call adds, one for each dispatch");
     uint32_t bounces PARAMETER(parameter_unit_one, 0.0F, material_most_bounces, "Surfaces a path meets after the first") USUAL(2.0F, 16.0F);
     uint32_t scatterings PARAMETER(parameter_unit_one, 1.0F, material_most_scatterings, "Scattering events along a path before diffusion takes over") USUAL(8.0F, 24.0F);
+    uint32_t settled PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Samples of every pixel with which a denoised picture at rest is finished, 0 for 256") USUAL(64.0F, 1024.0F);
     uint32_t seed SEED("Another number draws other grain");
     float brightest PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Most light one bounced path may add. Infinity removes nothing") USUAL(1.0F, 100.0F);
     float white_luminance PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Luminance of a radiance of 1") USUAL(1.0F, 1000.0F);
@@ -167,9 +171,18 @@ typedef struct material_shot {
     uint32_t restarts MEANING("1 to forget what the texture holds, as for one whose pixels came from elsewhere");
 } material_shot;
 
+typedef struct denoising_filter denoising_filter;
+
+typedef struct denoising_request denoising_request;
+
+typedef struct material_cleaning {
+    denoising_filter* filter MEANING("Filter of rasm-denoising. The call waits for it");
+    scheduling_status (*execute MEANING("denoising_filter_execute, or that function of its interface"))(denoising_filter* filter, const denoising_request* request, void* _Nullable* _Nullable error);
+} material_cleaning;
+
 typedef struct material_picture {
     void* radiance MEANING("Linear light with coverage in alpha, in any storage. Traced light gathers in 32-bit float and any other in 16 or 32-bit float, both read and written by shaders. A "
-                           "denoised picture takes a format MetalFX writes");
+                           "denoised picture takes a format MetalFX writes, in a texture shaders write too");
     void* _Nullable reflected MEANING("Part of the radiance mirrored by the surface shown or by a pane before it, which moves with its image. Gathered as the radiance is, in a texture of the same "
                                       "kind. A denoised picture has none");
     void* _Nullable normals MEANING("Shading normal in the scene. This and every plane below is null where nobody reads it. All but the identities show the first surface that is no clear pane, "
@@ -185,6 +198,11 @@ typedef struct material_picture {
     void* _Nullable changes MEANING("1 where the shape seen changed its material or form since the picture before");
     void* _Nullable identities
         MEANING("Two 32-bit unsigned channels holding the object with its part, the material and the cut of the first surface met, panes too, as viewport_identity_packed lays them out");
+    void* _Nullable follows
+        MEANING("Radiance texture this view was drawn into before, null for the same one. Motion counts from there, and a denoised view keeps its frames across textures, so it can go through a ring "
+                "of them. Shaded and traced light gathers in the texture itself and starts anew in another");
+    void* _Nullable cleaned MEANING("Finished picture without its grain, in a texture of any format the filter takes, written once a traced picture holds all samples of the call");
+    const material_cleaning* _Nullable cleaning MEANING("What cleans it, required with that texture. Pictures too large for the memory at hand are cleaned in windows");
 } material_picture;
 
 // --- [PRESETS]
@@ -204,7 +222,7 @@ PRESET material_sampling material_sampling_quick = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #define MATERIAL_SCENE_OPERATIONS(OPERATION) \
-    OPERATION(method_supports, bool, (const material_library* library, material_method method), MEANING("Whether this device draws any shape by a method. One shaded plane is drawn on all of them")) \
+    OPERATION(scene_supported, bool, (const material_library* library), MEANING("Whether this device draws every shape by every method. One shaded plane is drawn on all of them")) \
     OPERATION(lighting_create, \
         material_status, \
         (material_library * library, const material_light_rig* _Nullable rig, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error), \
@@ -241,7 +259,8 @@ PRESET material_sampling material_sampling_quick = {
             size_t count, \
             const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"), \
             const material_error* _Nullable* _Nullable error), \
-        MEANING("Takes the shapes as they are now and keeps every bake and form that stays the same, so a moved shape costs its place alone. The first shape of an object follows the first of that " \
+        MEANING("Takes the shapes as they are now and keeps every bake and form that stays the same, so a moved shape costs its place alone and shapes stated again cost nothing. The first shape of " \
+                "an object follows the first of that " \
                 "object before, the second the second. A surface whose program or instance changes goes on from its first changed stage at the next change, as long as a quarter of the free memory " \
                 "holds what came before it. A failure leaves the scene as it was")) \
     OPERATION(scene_bounds_read, material_bounds, (const material_scene* scene), MEANING("Least and most corner in meters")) \
@@ -261,8 +280,14 @@ PRESET material_sampling material_sampling_quick = {
             const material_error* _Nullable* _Nullable error), \
         MEANING("Returns once the picture is whole, or with material_status_cancelled and the whole samples it reached, which scene_samples_read counts and the next call goes on from. Shaded and " \
                 "traced samples add to those the radiance texture holds until a shape, the lights, the camera or the shot changes, which starts them anew. A " \
-                "denoised picture carries its history through all of these. Where no shape stands the picture shows the surroundings with no coverage")) \
-    OPERATION(scene_samples_read, uint32_t, (const material_scene* scene, void* radiance), MEANING("Samples a texture holds of its last picture, 0 for one this scene never drew")) \
+                "denoised picture carries its history through all of these, and through the sizes a window passes on its way to another. Where no shape stands the picture shows the surroundings " \
+                "with no " \
+                "coverage")) \
+    OPERATION(scene_samples_read, \
+        uint32_t, \
+        (const material_scene* scene, void* radiance), \
+        MEANING("Samples a texture holds of its last picture, 0 for one this scene never drew. A denoised picture counts those it gathered at rest, and is finished at the number its sampling " \
+                "states")) \
     OPERATION(scene_destroy, void, (material_scene* _Nullable scene))
 
 MATERIAL_SCENE_OPERATIONS(MATERIAL_DECLARATION)
@@ -291,6 +316,7 @@ MATERIAL_SCENE_OPERATIONS(MATERIAL_DECLARATION)
         .wall = float4(float2(texel.wall), texel.wall_lean, texel.wall_roughness),
         .wall_depth = texel.wall_depth,
         .wall_share = texel.wall_share,
+        .wall_from = texel.wall_from,
     };
     return shading::Lit_surface::facing(texel.surface, relief, plane, toward, glints, walks);
 }

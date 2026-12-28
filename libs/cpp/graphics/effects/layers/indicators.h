@@ -115,7 +115,7 @@ typedef struct SUBJECT(form) effect_front {
     float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points from the middle of the crest to its rim") USUAL(0.5F, 48.0F);
     float feather PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that width over which the crest fades");
     float base PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of the crest where the picture has no edge");
-    packed_float2 glow MEANING("Points the light of the crest reaches into the fill, and its share");
+    packed_float2 glow PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Points the light of the crest reaches into the fill, and its share") LANES("reach", "share");
     float wake PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points over which the grid and the tints fade to 1/e behind the front, 0 for none") USUAL(20.0F, 200.0F);
     float grid PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points between the lines of the grid, 0 for none") USUAL(8.0F, 48.0F);
     float guides PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the grid");

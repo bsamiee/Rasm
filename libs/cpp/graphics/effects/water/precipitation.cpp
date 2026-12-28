@@ -12,10 +12,11 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
-#include "graphics/effects/scene.hpp"
+#include "graphics/effects/seen_scene.hpp"
 #include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/weather.h"
 
@@ -26,15 +27,15 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::greatest_finite;
+using scheduling::everywhere;
 using scheduling::Handle;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::unlimited;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -112,7 +113,7 @@ auto population_of(const effect_precipitation_scene& scene, const shading_camera
     const auto pitch = start / static_cast<float>(look.sheets);
     const packed_float4 stands = camera.view_to_world.rows[3];
     const std::array eye{double{stands.x}, double{stands.y}, double{stands.z}};
-    const auto wind = shading_weather_wind_at(falling.spell.wind, stands.y + (drops.speed * drops.speed / gravity));
+    const auto wind = shading_weather_wind_at(falling.spell.wind, stands.y + (drops.speed * drops.speed / standard_gravity));
     const auto fallen = std::max(drops.speed - wind.y, slowest);
     const packed_float2 slant{wind.x / fallen, wind.z / fallen};
 
@@ -201,7 +202,7 @@ auto frame_of(const effect_precipitation_scene& scene, std::span<const shading_w
         .shutter = look.shutter,
         .aperture = look.aperture,
         .inverse_focus = 1.0F / look.focus,
-        .carried = look.pace * shading_weather_mean_pace(form, shading_weather_drops_of(fall, form)).speed / gravity,
+        .carried = look.pace * shading_weather_mean_pace(form, shading_weather_drops_of(fall, form)).speed / standard_gravity,
         .mist = mean([](const shading_weather_precipitation& each) static { return each.mist; }),
         .veil = look.count * look.width * look.width * mean([](const shading_weather_precipitation& each) static { return shading_weather_extinction(each) - each.mist; }),
         .frozen = fall.frozen,
@@ -219,14 +220,8 @@ auto drawable(const effect_precipitation_scene& scene) -> std::expected<void, sc
     const auto& look = scene.look;
     return every(accepted(scene.storm),
         accepted(scene.view),
-        within("look.nearest", look.nearest, least_normal, greatest_finite),
+        within_limits(scene, look.nearest, look.sheets, look.rimed, look.shutter, look.focus, look.streak.falloff, scene.time),
         within("look.farthest", look.farthest, look.nearest, std::ldexp(double{look.nearest}, effect_precipitation_most_doublings)),
-        within("look.sheets", look.sheets, 1U, effect_precipitation_most_sheets),
-        within("look.rimed", look.rimed, 0.0, 1.0),
-        within("look.shutter", look.shutter, 0.0, greatest_finite),
-        within("look.focus", look.focus, least_normal, unlimited),
-        within("look.streak.falloff", look.streak.falloff, least_normal, greatest_finite),
-        within("time", scene.time, -greatest_finite, greatest_finite),
         within("lamp_count", scene.lamp_count, 0U, effect_precipitation_most_lamps));
 }
 
@@ -245,7 +240,7 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
         const auto populations = populations_of(scene, camera, spells);
         const auto frame = frame_of(scene, spells, seen, populations.size());
         const std::vector<Handle> handles{
-            {.record = 0U, .offset = offsetof(effect_precipitation_frame, surroundings) + offsetof(metal_environment, radiance), .texture = plan.supplied(effect_precipitation_role_surroundings)}
+            {.record = 0U, .offset = offsetof(effect_precipitation_frame, surroundings) + offsetof(metal_environment, radiance), .texture = given_whole(plan, effect_precipitation_role_surroundings)}
         };
 
         const auto down = std::max(static_cast<std::uint32_t>(std::lround(static_cast<float>(across) * static_cast<float>(camera.lens.height) / static_cast<float>(camera.lens.width))), 2U);
@@ -261,9 +256,10 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
         const auto gusts = gusty ? plan.run({.function = "effect_precipitation_gusts"}, volume, {.records = {Record{air}}}) : Resource::none;
         plan.output({.function = "effect_precipitation_drawn", .weight = static_cast<float>((populations.size() * look.sheets) + 1UZ)},
             as_role(effect_precipitation_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = {seen.picture, seen.depth, plan.supplied(effect_precipitation_role_cover), plan.supplied(effect_precipitation_role_shelter), seen.light, sent[0], sent[1], gusts},
+            {.resources = {seen.picture, seen.depth, plan.supplied(effect_precipitation_role_cover), given_whole(plan, effect_precipitation_role_shelter), seen.light, sent[0], sent[1], gusts},
                 .records = {Record{frame}, Record{populations}, Record{borrowed(scene.lamps, scene.lamp_count)}},
-                .handles = handles});
+                .handles = handles,
+                .reach = {Reach{}, Reach{}, Reach{}, Reach{}, everywhere}});
         return plan;
     });
 }

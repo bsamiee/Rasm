@@ -74,13 +74,13 @@ test.concurrent('checks a workspace ty alone reads under its root, installing th
     expect([installed.has('ty'), installed.has('iniconfig'), 'check' in (graph.nodes['library']?.data.targets ?? {})]).toStrictEqual([true, false, false]);
 });
 
-test.concurrent('reads a linked member under the name others import it by, prints its own folder, and still finds a dependency it does not declare', async ({ workspace, lock, root, member }) => {
+test.concurrent('reads a linked member under the name others import it by, prints its own folder, and finds the one dependency it does not declare', async ({ workspace, lock, root, member }) => {
     const link = 'links/names/library';
     const source = 'proj/library/src/library';
     lock({
         ...root({ dev: ['ty', 'packaging'] }, { tool: { ty: { 'project-manager': { project: 'uv' }, environment: { 'extra-paths': ['links'] }, rules: { all: 'error' } } } }),
-        ...member('proj/library', { tool: { hatch: { build: { 'dev-mode-dirs': ['../../links'] } } } }),
-        [`${source}/records.py`]: 'from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from names.library.src.library.graphs import Inputs\n\n\nclass Record:\n    def graph(self, inputs: "Inputs") -> int:\n        return inputs.size\n',
+        ...member('proj/library', { project: { dependencies: ['iniconfig'] }, tool: { hatch: { build: { 'dev-mode-dirs': ['../../links'] } } } }),
+        [`${source}/records.py`]: 'from typing import TYPE_CHECKING\n\nfrom iniconfig import IniConfig\n\nif TYPE_CHECKING:\n    from names.library.src.library.graphs import Inputs\n\n\nclass Record:\n    config: IniConfig\n\n    def graph(self, inputs: "Inputs") -> int:\n        return inputs.size\n',
         [`${source}/graphs.py`]: 'from names.library.src.library.records import Record\nfrom packaging.version import Version\n\n\nclass Inputs:\n    size: int = 1\n\n\ndef graphed(record: Record) -> int:\n    return record.graph(Inputs())\n\n\nwrong: int = Version("1").public\n',
     });
     mkdirSync(join(workspace.root, posix.dirname(link)), { recursive: true });

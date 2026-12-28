@@ -47,17 +47,15 @@ internal import Synchronization
         let grout = joints.displayP3(in: frame.context)
         let placed = placed(in: grout, over: frame)
         let isGrid = placed.arrangement == .lattice && laid.isEmpty && placed.cuts.scatter == 0 && placed.cuts.wander == 0
-        return EffectDraw(
-            placed, colors: [grout], reach: frame.reach(of: placed.size, proportion: placed.proportion), refusal: isGrid ? nil : .textureInputs)
+        return EffectDraw(placed, colors: [grout], reach: frame.reach(of: placed.held.size, proportion: placed.held.proportion), refusal: isGrid ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let placed = placed(in: frame.context.straight(joints, in: frame.context.working(for: source)), over: frame)
+        let placed = placed(in: frame.context.straight(joints, in: frame.context.working(for: source)), over: frame).held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, graph throws(RenderingError) in
-            try guides.passes(Self.self, for: (input.pixelFormat, placed.size, placed.proportion), of: input, into: output, by: textures, in: frame, into: &graph) {
-                step, shown, stream in
+            try guides.passes(Self.self, for: (input.pixelFormat, placed.size, placed.proportion), of: input, into: output, by: textures, in: frame, into: &graph) { step, shown, stream in
                 var placed = placed
                 placed.course = guides.course(work.course, at: step)
                 return placed.plan(of: input, led: guides.pictures, reading: laid, into: shown, on: stream, step: stream.map { _ in step.index })
@@ -129,8 +127,8 @@ internal import Synchronization
         let placed = placed(in: inks, setting: sheet, over: frame)
         let isRanked = placed.course.following == 0 && placed.shaping == 0 && placed.evenness == 1 && placed.jitter == 0 && placed.coloring != .glyph_coloring_code_per_cell
         return EffectDraw(
-            placed, colors: inks, picture: sheet.drawn.map { drawn in .image(drawn.image) },
-            reach: frame.reach(of: placed.size, proportion: placed.aspect, turned: placed.follow > 0), refusal: isRanked ? nil : .textureInputs)
+            placed, colors: inks, picture: sheet.drawn.map { drawn in .image(drawn.image) }, reach: frame.reach(of: placed.held.size, proportion: placed.held.aspect, turned: placed.follow > 0),
+            refusal: isRanked ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -149,11 +147,10 @@ internal import Synchronization
         }
         var placed = placed(in: colors.map { color in frame.context.straight(color, in: working) }, setting: sheet, over: frame)
         placed.luminance = .init(working.gamut.luminanceWeights)
-        let set = placed
+        let set = placed.held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, graph throws(RenderingError) in
-            try guides.passes(Self.self, for: (input.pixelFormat, set.size, set.aspect), of: input, into: output, by: textures, in: frame, into: &graph) {
-                step, shown, stream in
+            try guides.passes(Self.self, for: (input.pixelFormat, set.size, set.aspect), of: input, into: output, by: textures, in: frame, into: &graph) { step, shown, stream in
                 var page = set
                 page.course = guides.course(set.course, at: step)
                 return page.plan(of: input, from: glyphs, led: guides.pictures, into: shown, on: stream, step: stream.map { _ in step.index })
@@ -164,16 +161,14 @@ internal import Synchronization
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension GlyphMosaic.Glyphs {
-    public static func characters(_ characters: String, font: String? = nil) -> Self { .text(characters.map { character in String(character) }, font: font) }
-}
+extension GlyphMosaic.Glyphs { public static func characters(_ characters: String, font: String? = nil) -> Self { .text(characters.map { character in String(character) }, font: font) } }
 
 extension EffectFrame {
     private var shortSide: Double { Double(max(context.pixelLength, min(bounds.width, bounds.height))) }
 
     fileprivate var pixelShare: Float { Float(Double(context.pixelLength) / shortSide) }
 
-    internal func share(of length: EffectLength?) -> Float? { length.map { length in Float(max(0, points(length)) / shortSide) } }
+    internal func share(of length: EffectLength?) -> Float? { length.map { length in Float(points(length) / shortSide) } }
 
     fileprivate func reach(of height: Float, proportion: Float, turned: Bool = false) -> CGSize {
         let extent = SIMD2(Float(bounds.width), Float(bounds.height))
@@ -190,8 +185,7 @@ extension GlyphMosaic.Sheet {
         let tiles = tiles.sorted { left, right in left.ink < right.ink }
         let columns = Int(Double(tiles.count).squareRoot().rounded(.up))
         let sheet = tiles.isEmpty ? nil : canvas(columns, (tiles.count + columns - 1) / columns)
-        tiles.enumerated().forEach { index, tile in
-            sheet?.draw(tile.image, in: CGRect(x: side * (index % columns), y: (sheet?.height ?? 0) - side * (index / columns + 1), width: side, height: side))
+        tiles.enumerated().forEach { index, tile in sheet?.draw(tile.image, in: CGRect(x: side * (index % columns), y: (sheet?.height ?? 0) - side * (index / columns + 1), width: side, height: side))
         }
         return sheet?.makeImage().map { image in Drawn(image: image, count: tiles.count) }
     }

@@ -1,19 +1,16 @@
-"""Compositor Viewer selection, capture sampling, and deferred frame delivery."""
+"""The Viewer that shows the picture in or out of an effect, and commands that set an effect from the picture that enters it."""
 
-from collections.abc import Callable, Generator
-from contextlib import contextmanager, ExitStack
-from functools import cached_property, partial, update_wrapper, wraps
-from typing import Annotated, ClassVar, Final, Protocol, TYPE_CHECKING
+from contextlib import ExitStack
+from functools import cached_property, partial, wraps
+from typing import Annotated, ClassVar, Protocol, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Ok, option
 from expression.collections import Block
 import msgspec
-import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Draw, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
@@ -21,15 +18,13 @@ from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.screens.arrangements import EditorState
-from rasm.addons.screens.image_editor import shown_image
 from rasm.addons.screens.quads import PickPoint, rectangle_picker
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord
 from rasm.compositing.effects.entries import PlacedEffect, VIEWER
 from rasm.compositing.panels.effect_commands import EffectForm
-from rasm.compositing.preparation.graph import captured_input
+from rasm.compositing.preparation.graph import entering_picture
 from rasm.datablocks.ids.ownership import OwnershipTag
-from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Condition, JobRunning
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.datablocks.rna.writes import write
@@ -37,13 +32,10 @@ from rasm.nodes.groups.graphs import End, INPUTS, OUTPUTS
 from rasm.nodes.trees.editing import new_node, remove_item
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import endpoints, links_of, new_link, socket_at
-from rasm.rasters.color.processors import called
-from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.transactions import commit, remove_on_exit
-from rasm.render.capture.color_origins import entering_space
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 
 if TYPE_CHECKING:
@@ -53,7 +45,7 @@ if TYPE_CHECKING:
 
 
 class Measure[R: CompositorRecord](Protocol):
-    """Read of an entry's entering frame writing what it measures into the entry, its name titling the undo step."""
+    """Sets an effect from the picture that enters it, answering whether it changed. Its name and docstring are those of the command."""
 
     __name__: str
 
@@ -75,133 +67,6 @@ class PickedSpot(PickPoint, EffectForm):
     radius: Annotated[int, bpy.props.IntProperty(name="Sample Radius", description="Pixels sampled each side of pick", min=0, max=3, default=2)]
 
 
-class PendingRead(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Captured input encoding, crop, and consumer for one requested prefix read."""
-
-    name: str
-    encoding: Option[PyOpenColorIO.Processor]
-    region: Option[Rectangle]
-    consume: Callable[[Addon, bpy.types.Scene, bpy.types.SceneCompositorEffect, ImageFile], Outcome[Option[str]]]
-
-
-type PendingReads = tuple[dict[IdReference[bpy.types.Scene], PendingRead], Callable[[IdReference[bpy.types.Scene], PendingRead, ImageFile], None]]
-
-
-class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """Owned prefix captures delivered to one pending consumer per scene, forgotten at file load."""
-
-    @cached_property
-    def _pending(self) -> Resource[PendingReads]:
-        """Pending reads and their scoped delivery queue."""
-        return Resource(made=self._held, renewed=lambda held: (dict[IdReference[bpy.types.Scene], PendingRead](), held[1]))
-
-    @contextmanager
-    def _held(self, addon: Addon) -> Generator[PendingReads]:
-        """Keeps captured files deliverable while the declaration is acquired."""
-        with addon.scheduler.deferred(partial(self._delivered, addon)) as deferred:
-            yield dict[IdReference[bpy.types.Scene], PendingRead](), deferred
-
-    def entering(
-        self,
-        addon: Addon,
-        scene: bpy.types.Scene,
-        name: str,
-        consume: Callable[[Addon, bpy.types.Scene, bpy.types.SceneCompositorEffect, ImageFile], Outcome[Option[str]]],
-        region: Option[Rectangle] = NOTHING,
-        *,
-        native: bool = False,
-    ) -> Outcome[None]:
-        """Captures the entry input and delivers working-space pixels or the original encoded samples."""
-        entry = scene.compositor_effects[name]
-
-        def queued(encoding: Option[PyOpenColorIO.Processor], file: ImageFile) -> None:
-            held, deferred = self._pending[addon]
-            handle = IdReference.of(scene)
-            pending = held[handle] = PendingRead(name=name, encoding=encoding, region=region, consume=consume)
-            deferred(handle, pending, file)
-
-        def prepared(config: PyOpenColorIO.Config, keyed_nodes: KeyedTree, source: bpy.types.NodeSocket) -> Outcome[None]:
-            return (
-                entering_space(config, entry, source.identifier)
-                .to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="encoding colorspace"))
-                .bind(lambda space: (Ok(NOTHING) if native else captured_scene_source(config, space)).map(lambda encoding: (space, encoding)))
-                .bind(
-                    lambda found: connected_viewer(addon, entry, keyed_nodes, source).bind(lambda _: captured_input(scene, entry, found[0], namespace=addon.manifest.id)).map(partial(queued, found[1]))
-                )
-            )
-
-        return combined(
-            called(PyOpenColorIO.GetCurrentConfig, entry.name),
-            KeyedTree.used_by(entry, addon.manifest.id).bind(lambda keys: keys.socket(INPUTS, COLOR_INPUT.key, output=True).map(lambda source: (keys, source))),
-        ).bind(lambda config, nodes: prepared(config, *nodes))
-
-    def _delivered(self, addon: Addon, handle: IdReference[bpy.types.Scene], pending: PendingRead, file: ImageFile) -> Outcome[Option[str]]:
-        """Consumes captured pixels while the capture is the scene's pending read."""
-        held, _ = self._pending[addon]
-
-        def consumed(current: PendingRead) -> Outcome[Option[str]]:
-            del held[handle]
-            cropped = current.region.map(lambda region: msgspec.structs.replace(file, pixels=file.pixels[region.window(*file.pixels.shape[:2])])).default_value(file)
-            return handle.resolve().bind(
-                lambda scene: (
-                    option
-                    .of_optional(scene.compositor_effects.get(current.name))
-                    .map(
-                        lambda entry: (
-                            cleared_viewer(addon, entry)
-                            .bind(lambda _: called(PyOpenColorIO.GetCurrentConfig, current.name))
-                            .bind(lambda config: converted_image(config, bpy.data.colorspace.working_space, cropped, source=current.encoding))
-                            .bind(lambda normalized: current.consume(addon, scene, entry, normalized))
-                        )
-                    )
-                    .default_value(Ok(NOTHING))
-                )
-            )
-
-        return option.of_optional(held.get(handle)).filter(lambda current: current is pending).map(consumed).default_value(Ok(NOTHING))
-
-    def measuring[R: CompositorRecord](
-        self, effect: CompositorEffect[R], measure: Measure[R], /, *, icon: "rna_enums.IconItems | None" = None, condition: Condition | None = None, native: bool = False
-    ) -> CompositorEffect[R]:
-        """Returns the effect with a command that measures the picture entering it, available while no render runs and the condition holds."""
-        running = ~JobRunning(kind="RENDER")
-        command = Operator(
-            form=EffectForm,
-            run=update_wrapper(partial(self.measured, effect, measure, native=native), measure),
-            options=frozenset(),
-            icon=icon,
-            condition=running if condition is None else running & condition,
-        )
-        return msgspec.structs.replace(effect, registers=(*effect.registers, command))
-
-    def picking[R: CompositorRecord](self, effect: CompositorEffect[R], measure: Measure[R], /) -> CompositorEffect[R]:
-        """Returns the effect with a command that measures the spot clicked on in the shown render, as it enters the effect."""
-
-        @wraps(measure)
-        def picked(call: Call[PickedSpot], box: Rect) -> Outcome[OperatorResult]:
-            return self.measured(effect, measure, call, region=Some(Rectangle(left=box.x, bottom=box.y, right=box.right, top=box.top)))
-
-        command = msgspec.structs.replace(rectangle_picker("EYEDROPPER", PickedSpot, picked), icon="EYEDROPPER", options=frozenset())
-        return msgspec.structs.replace(effect, registers=(*effect.registers, command))
-
-    def measured[R: CompositorRecord, F: EffectForm](
-        self, effect: CompositorEffect[R], measure: Measure[R], call: Call[F], *, native: bool = False, region: Option[Rectangle] = NOTHING
-    ) -> Outcome[OperatorResult]:
-        """Views the picture that enters the effect, which the measure reads once the frame is complete."""
-        title = bpy.path.display_name(measure.__name__)
-
-        def consumed(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[Option[str]]:
-            placed = PlacedEffect(effect=effect, scene=scene, owner=entry, namespace=addon.manifest.id)
-            return measure(placed, file).map(lambda wrote: Some(title) if wrote else NOTHING)
-
-        viewed = EffectForm.placed(call, effect).bind(lambda held: self.entering(call.addon, held.scene, call.properties.name, consumed, region, native=native))
-        return viewed.map(lambda _: Finished())
-
-    def declarations(self, _addon: Addon) -> Declarations:
-        """Acquires the pending deliveries."""
-        return (self._pending,)
-
-
 class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Show or clear a pinned result in the compositor or Render Viewer."""
 
@@ -213,11 +78,12 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def entry(self, addon: Addon, scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.SceneCompositorEffect]:
         """Finds a named offered or pinned entry."""
         keys = frozenset((*self.catalog.keyed, *(pinned.ownership.key for pinned in self.catalog.pinned)))
-        return (
-            option
-            .of_optional(scene.compositor_effects.get(name))
-            .filter(lambda entry: option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, addon.manifest.id)).filter(lambda mark: mark.key in keys).is_some())
-            .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=name))
+        return present(
+            scene.compositor_effects,
+            name,
+            option.of_optional(scene.compositor_effects.get(name)).filter(
+                lambda entry: option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, addon.manifest.id)).filter(lambda mark: mark.key in keys).is_some()
+            ),
         )
 
     def view_output(self, call: Call[ViewTarget]) -> Outcome[OperatorResult]:
@@ -275,8 +141,8 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Operator(form=EffectForm, run=self.clear_viewer, options=frozenset({"INTERNAL", "UNDO"}))
 
     def declarations(self, _addon: Addon) -> Declarations:
-        """Returns the entering-frame read and the view and clear commands."""
-        return READ, self.viewing, self.clearing
+        """Returns the view and clear commands."""
+        return self.viewing, self.clearing
 
     def drawn(self, _addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Returns the row of Input, Result, and Clear buttons over the drawing entry."""
@@ -297,10 +163,30 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def viewer_image(scene: bpy.types.Scene, context: bpy.types.Context | None = None) -> Option[bpy.types.Image]:
-    """Resolve the active viewer image from the editor and scene."""
-    from_space = option.of_optional(context).bind(lambda held: shown_image(held.space_data, scene))
-    return from_space.or_else_with(lambda: option.of_optional(scene.viewer_image))
+def measuring[R: CompositorRecord](
+    effect: CompositorEffect[R], measure: Measure[R], /, *, spot: bool = False, icon: "rna_enums.IconItems | None" = None, condition: Condition | None = None, native: bool = False
+) -> CompositorEffect[R]:
+    """Returns the effect with a command that sets it from the picture entering it, or only from the spot a person clicks on in the shown render.
+
+    The command is available while no render runs and the condition holds. A `native` measure gets the picture as it is encoded, any other in the working space.
+    """
+
+    def measured[F: EffectForm](call: Call[F], region: Rectangle | None = None) -> Outcome[OperatorResult]:
+        changed = EffectForm.placed(call, effect).bind(lambda held: entering_picture(held, region=region, native=native).bind(partial(measure, held)))
+        return changed.map(lambda wrote: Finished() if wrote else Cancelled(reason=f"{call.properties.name} has these values"))
+
+    @wraps(measure)
+    def whole(call: Call[EffectForm]) -> Outcome[OperatorResult]:
+        return measured(call)
+
+    @wraps(measure)
+    def picked(call: Call[PickedSpot], box: Rect) -> Outcome[OperatorResult]:
+        return measured(call, Rectangle(left=box.x, bottom=box.y, right=box.right, top=box.top))
+
+    idle = ~JobRunning(kind="RENDER")
+    command = rectangle_picker("EYEDROPPER", PickedSpot, picked) if spot else Operator(form=EffectForm, run=whole)
+    ready = msgspec.structs.replace(command, icon="EYEDROPPER" if spot and icon is None else icon, condition=idle if condition is None else idle & condition)
+    return msgspec.structs.replace(effect, registers=(*effect.registers, ready))
 
 
 def cleared_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect) -> Outcome[bool]:
@@ -338,10 +224,6 @@ def connected_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect, keyed
         ).bind(lambda node: write(entry, {"is_active": True}).bind(lambda _: write(tree.nodes, {"active": node})).map(lambda _: None))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-READ: Final = ViewerRead()
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["READ", "Measure"]
+__all__ = ["measuring"]

@@ -110,13 +110,13 @@ type Notice = Started | Estimated | Completed | Cancelled | Failed | Test
 
 
 def due_notice(queue: RenderQueue, before: Progress, after: Progress, now: datetime.datetime, /) -> Option[Notice]:
-    """Returns the notice a change of a run calls for: its first machine, the first forecast over every job, or its end."""
+    """Returns the notice a change of a run calls for: its first task taken, the first forecast over every job, or its end."""
 
     def measured(progress: Progress) -> bool:
         return progress.finished.keys() >= queue.keyed.keys()
 
     match after.ending:
-        case None if after.machines and not before.machines and not after.finished:
+        case None if any(after.machines.values()) and not any(before.machines.values()) and not after.finished:
             return Some(Started(jobs=len(queue.jobs), frames=sum(map(queue.frames, queue.tasks()))))
         case None if measured(after) and not measured(before):
             return after.forecast(queue, now).map(lambda finish: Estimated(left=finish - now, finish=finish.astimezone()))

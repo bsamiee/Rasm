@@ -87,24 +87,30 @@ inline auto material_shell_growth::grown(const Surface_location at) const -> Sur
 
 inline auto material_nacre::operator()(const Surface_state held) const -> Surface_state {
     constexpr float faintest = 0.2F;
-    const float facing = layers.attitude()[0].z;
+    constexpr float oblique = 0.5F;
+    const float3 across = layers.attitude()[0] * surface_axes(held.stock);
+    const float facing = across.z;
     const auto lustrous = [&] {
         const Dual<2> thickness = evenness.content(layers, layers.restored(held.stock), held.strain.field(), seed) * tablet;
         const Repeated_layers stack{{ior, thickness.value}, {organic_ior, organic}, disorder, metal::sqrt(thickness.variance), tablets};
         const auto returned = [&](const float cosine) { return metal::saturate(observed(visible_light, illuminant_d65, [&](const Wavelengths light) { return stack(cosine, light); }).reflectance()); };
         const float3 straight = returned(1.0F);
-        const float3 tilted = returned(conductor_edge_cosine);
+        const float3 tilted = safe_div(returned(oblique), metal::max(straight, faintest * metal::max3(straight.x, straight.y, straight.z)), float3(1.0F));
         const float3 flash = straight * (weight * facing * facing);
         const float3 left = (1.0F - flash) * shading::sheet_light(held.surface).reflected;
         const float3 part = safe_div(flash, flash + left);
         const float share = metal::max3(part.x, part.y, part.z);
         const float3 whole = metal::max(metal::min(safe_div(left, float3(1.0F - share)), 1.0F), safe_div(flash, float3(share)));
-        const auto pearly =
-            with<&metal_surface_properties::haze, &metal_surface_properties::haze_roughness, &metal_surface_properties::haze_within, &metal_surface_properties::edge>(recolored(held.surface, whole),
-                float4(safe_div(flash, share * whole), share),
-                metal::max(held.surface.roughness, mosaic),
-                1.0F,
-                safe_div(tilted, metal::max(straight, faintest * metal::max3(straight.x, straight.y, straight.z)), float3(1.0F)));
+        const auto pearly = with<&metal_surface_properties::haze,
+            &metal_surface_properties::haze_roughness,
+            &metal_surface_properties::haze_within,
+            &metal_surface_properties::haze_lean,
+            &metal_surface_properties::edge>(recolored(held.surface, whole),
+            float4(safe_div(flash, share * whole), share),
+            metal::max(held.surface.roughness, mosaic),
+            1.0F,
+            across.xy * metal::sign(facing),
+            metal::max(1.0F + (tilted - 1.0F) * ((1.0F - conductor_edge_cosine * conductor_edge_cosine) / (1.0F - oblique * oblique)), 0.0F));
         return held.with<&Surface_state::surface>(pearly);
     };
     return weight * metal::abs(facing) > 0.0F ? lustrous() : held;

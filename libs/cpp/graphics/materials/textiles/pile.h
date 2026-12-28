@@ -78,7 +78,7 @@ MEANING("Tufts across and along the rows after which the pile comes round again"
 
 inline auto material_pile::spacings() const -> metal::array<Pattern_steps, 3> {
     const float2 drawn(1.0F, 1.0F / fed());
-    const Pattern_steps dyed = dye_steps(yarn.dyeing, pitch().x, true);
+    const Pattern_steps dyed = yarn.dyeing.steps(pitch().x, true);
     return {
         {grid_steps(pitch() * repeat()),
             Pattern_steps{float2(nap.swaths.active() ? 2.0F * nap.swaths.width : 0.0F, 0.0F), float2(0.0F), nap.swaths.direction + M_PI_2_F},
@@ -89,14 +89,15 @@ inline auto material_pile::spacings() const -> metal::array<Pattern_steps, 3> {
 inline auto material_pile::operator()(const Surface_state held) const -> Surface_state {
     const bool walled = ridged();
     const float2 rib = ribs();
-    const Lattice_repeat grid = Lattice_repeat::fitted(held.period, pitch(), repeat());
-    const Repeating_lattice stretches = repeating(spacings()[2], held.period);
+    const Pattern_period tile = held.period.on(held.stock);
+    const Lattice_repeat grid = Lattice_repeat::fitted(tile, pitch(), repeat());
+    const Repeating_lattice stretches = repeating(spacings()[2], tile);
     const float wide = rib.x * grid.pitch.x / rib.y;
     const field_pressing ridge =
         with<&field_pressing::pitch, &field_pressing::origin>(wale, packed_float2(wide, 0.0F), packed_float2(wale.origin.x + metal::fract(0.5F * (rib.y - 1.0F)) * wide, wale.origin.y));
     const float narrow = metal::min(grid.pitch.x, grid.pitch.y);
     const bool drawn = carving.figure.field != 0U;
-    const material_nap combed = nap.closing(held.period).wetted(wet);
+    const material_nap combed = nap.closing(tile).wetted(wet);
     const material_tufts soaked = tufts.wetted(wet);
     const material_tufts trod = with<&material_tufts::disorder, &material_tufts::droop, &material_tufts::crimp>(
         soaked, soaked.disorder + matted, metal::mix(soaked.droop, 1.0F, matted), metal::length(float2(soaked.crimp * (1.0F + matted), yarn.wander)));
@@ -156,9 +157,8 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     const auto looped = [&](const Cut cut) { return metal::mix(tufts.looped, carving.looped, cut.inside); };
     const auto second_share = [&](const float inside) { return 1.0F - (1.0F - heather_share) * (1.0F - carving.inlaid * inside); };
     const auto spun_at = [&](const float2 at, const float lane, const float width) {
-        const float home = grid.wrapped(float2(lane, 0.0F)).x;
-        const float3 stretched = dyed_along(yarn.dyeing, yarn.color, stretches, at, width * fed(), as_type<uint>(int(home)), seed);
-        return bathed(yarn.dyeing, stretched, held.stock, at, metal::float2x2(float2(0.0F, 1.0F / fed()), float2(grid.pitch.x, 0.0F)), home, width * fed(), seed);
+        const metal::float2x2 way(float2(0.0F, 1.0F / fed()), float2(grid.pitch.x, 0.0F));
+        return yarn.dyeing(yarn.color, (stretches.inverse * at).x, held.stock, at, way, grid.wrapped(float2(lane, 0.0F)).x, width * fed(), seed);
     };
     const auto dyed = [&](const Tuft tuft, const float width) {
         const float2 draw = unit_draws(tuft.key.x, seed, 9U).xy;
@@ -292,7 +292,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const float apart = walled ? metal::sqrt(metal::max(safe_div((length.value * length.value + length.variance) * grown, length.value * length.value) - 1.0F, 0.0F)) : 0.0F;
         const float reached = walled ? metal::min(grown + 1.8F * trod.disorder * crown.value / wide, 1.0F) : grown;
         const auto variation = [&](const uint stream, const float size, const float deviation) {
-            const Dual<2> dye = gradient_noise(branch(seed, stream)).repeating(held.period.length, float2(size))(center, width);
+            const Dual<2> dye = gradient_noise(branch(seed, stream)).repeating(tile.length, float2(size))(center, width);
             const float visible = metal::saturate(1.0F - dye.variance);
             return deviation * (dye.value - 0.5F * deviation * visible);
         };

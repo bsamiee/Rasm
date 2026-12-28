@@ -18,6 +18,7 @@
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/primitives.h"
 #include "measurement.h"
+#include "pyramids.hpp"
 #include "scores.hpp"
 
 #pragma clang assume_nonnull begin
@@ -29,6 +30,7 @@ namespace {
 using data::outcomes::borrowed;
 using data::outcomes::each;
 using scheduling::as_role;
+using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::Plan;
 using scheduling::plane;
@@ -170,10 +172,7 @@ auto carried(const imaging_measurement& measurement, const scheduling_request& r
     return every(sized(request, longest),
         within("row_count", measurement.row_count, 1.0, most_rows),
         asked(measurement.ranks, [](const imaging_ranks& ranks) static { return within("ranks.count", ranks.count, 1.0, imaging_ranks_limit); }),
-        asked(measurement.palette,
-            [](const imaging_palette& palette) static {
-                return every(within("palette.count", palette.count, 1.0, imaging_palette_limit), within("palette.turns", palette.turns, 1.0, imaging_palette_turn_limit));
-            }),
+        asked(measurement.palette, [](const imaging_palette& palette) static { return entry_within_limits<&imaging_measurement::palette>(palette, 0U, palette.count, palette.turns); }),
         asked(measurement.scope,
             [](const imaging_scope_view& view) static {
                 const auto& scope = view.drawing.scope;
@@ -189,7 +188,7 @@ auto carried(const imaging_measurement& measurement, const scheduling_request& r
                 return every(within("tiles.columns", tiles.columns, 1.0, longest),
                     within("tiles.rows", tiles.rows, 1.0, longest),
                     within("tiles.high", tiles.high, tiles.low, 1.0),
-                    within("tiles.low", tiles.low, 0.0, 1.0));
+                    entry_within_limits<&imaging_measurement::tiles>(tiles, 0U, tiles.low));
             }))
         .and_then([&] { return asked(measurement.tiles, [&](const imaging_tiles& tiles) { return within("tiles.pixels", tile_pixels(*measurement.rows, tiles), 1.0, imaging_tile_most_pixels); }); });
 }

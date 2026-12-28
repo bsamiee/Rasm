@@ -18,7 +18,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.masks import luminance
-from rasm.compositing.panels.viewers import READ
+from rasm.compositing.panels.viewers import measuring
 from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, vector_math
@@ -181,7 +181,7 @@ class PrimaryGrade(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Grades scene light directly, and log, lift, gamma and gain in the grading space."""
-        config, working = inputs.config, PyOpenColorIO.ROLE_SCENE_LINEAR
+        config, working = inputs.context.config, PyOpenColorIO.ROLE_SCENE_LINEAR
         entering = PyOpenColorIO.ColorSpaceTransform(src=working, dst=self.space)
         gray = converted(config, entering, numpy.full((1, 3), GRAY, dtype=numpy.float32)).map(lambda found: float(found[0, 1]))
 
@@ -233,7 +233,7 @@ class Saturation(CompositorRecord, frozen=True, kw_only=True):
         vivid = 1.0 - muted
         weight = switch(math("GREATER_THAN", self.vibrance, 0.0), vivid * vivid * 0.5, muted * muted)
         factor = math("MULTIPLY_ADD", self.vibrance, weight, 1.0) * self.saturation
-        return luminance(inputs.config, color).map(lambda level: vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", color, level), factor, level))
+        return luminance(inputs.context.config, color).map(lambda level: vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", color, level), factor, level))
 
 
 NEUTRAL: Final = PyOpenColorIO.GradingTone(PyOpenColorIO.GRADING_LIN)
@@ -251,7 +251,33 @@ class TonalZones(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        return tone(inputs.color, blacks=self.blacks, shadows=self.shadows, midtones=self.midtones, highlights=self.highlights, whites=self.whites, contrast=self.contrast)
+        """`GradingToneTransform` in `GRADING_LIN` style on OCIO's log stop axis: each zone by channel, then as a whole, then the contrast."""
+        blacks, shadows, midtones, highlights, whites, contrast = self.blacks, self.shadows, self.midtones, self.highlights, self.whites, self.contrast
+        zones = tuple((zone.master, zone.adjustments) for zone in (midtones, highlights, whites, shadows, blacks))
+        whites_start, whites_end = (tone_highlights(edge, highlights.master, highlights.start, highlights.width) for edge in (whites.start, math("ADD", whites.start, whites.width)))
+        blacks_start, blacks_end = (tone_shadows(edge, shadows.master, shadows.start, shadows.width) for edge in (blacks.start, math("SUBTRACT", blacks.start, blacks.width)))
+        curves = (
+            (tone_midtones, midtones.start, midtones.width),
+            (tone_highlights, highlights.start, highlights.width),
+            (tone_whites, whites_start, whites_end - whites_start),
+            (tone_shadows, shadows.start, shadows.width),
+            (tone_blacks, blacks_start, blacks_start - blacks_end),
+        )
+        offsets = (math("SUBTRACT", amount, 1.0) for amount in (*(amount for master, channels in zones for amount in (master, *channels)), contrast))
+        total = reduce(lambda held, offset: math("MULTIPLY_ADD", offset, offset, held), offsets, 0.0)
+
+        def graded(index: int, value: Expr) -> Expr:
+            steps = ((curve, amount, low, extent) for (master, channels), (curve, low, extent) in zip(zones, curves, strict=True) for amount in (channels[index], master))
+            return tone_contrast(reduce(lambda held, step: step[0](held, *step[1:]), steps, value), contrast)
+
+        def returned(entering: Expr) -> Outcome[Expr]:
+            return logarithmic(PyOpenColorIO.TRANSFORM_DIR_INVERSE, combine_color(*starmap(graded, enumerate((entering["Red"], entering["Green"], entering["Blue"])))))
+
+        return (
+            logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, inputs.color)
+            .bind(returned)
+            .map(lambda linear: switch(math("GREATER_THAN", total, 0.0), linear, vector_math("MINIMUM", linear, (65504.0, 65504.0, 65504.0))))
+        )
 
 
 class ChannelMixer(CompositorRecord, frozen=True, kw_only=True):
@@ -275,35 +301,6 @@ def bent(values: Expr, gamma: Expr, black: Input, white: Input, /) -> Expr:
     span = math("SUBTRACT", white, black)
     share = vector_math("DIVIDE", vector_math("SUBTRACT", values, black), span)
     return vector_math("MULTIPLY_ADD", vector_math("MULTIPLY", vector_math("SIGN", share), vector_math("POWER", vector_math("ABSOLUTE", share), 1.0 / gamma)), span, black)
-
-
-def tone(color: Expr, *, blacks: Zone, shadows: Zone, midtones: Zone, highlights: Zone, whites: Zone, contrast: Input[float]) -> Outcome[Expr]:
-    """`GradingToneTransform` in `GRADING_LIN` style on OCIO's log stop axis: zone chain per channel with master placement, then S-contrast."""
-    zones = tuple((zone.master, zone.adjustments) for zone in (midtones, highlights, whites, shadows, blacks))
-    whites_start, whites_end = (tone_highlights(edge, highlights.master, highlights.start, highlights.width) for edge in (whites.start, math("ADD", whites.start, whites.width)))
-    blacks_start, blacks_end = (tone_shadows(edge, shadows.master, shadows.start, shadows.width) for edge in (blacks.start, math("SUBTRACT", blacks.start, blacks.width)))
-    curves = (
-        (tone_midtones, midtones.start, midtones.width),
-        (tone_highlights, highlights.start, highlights.width),
-        (tone_whites, whites_start, whites_end - whites_start),
-        (tone_shadows, shadows.start, shadows.width),
-        (tone_blacks, blacks_start, blacks_start - blacks_end),
-    )
-    offsets = (math("SUBTRACT", amount, 1.0) for amount in (*(amount for master, channels in zones for amount in (master, *channels)), contrast))
-    total = reduce(lambda held, offset: math("MULTIPLY_ADD", offset, offset, held), offsets, 0.0)
-
-    def graded(index: int, value: Expr) -> Expr:
-        steps = ((curve, amount, low, extent) for (master, channels), (curve, low, extent) in zip(zones, curves, strict=True) for amount in (channels[index], master))
-        return tone_contrast(reduce(lambda held, step: step[0](held, *step[1:]), steps, value), contrast)
-
-    def returned(entering: Expr) -> Outcome[Expr]:
-        return logarithmic(PyOpenColorIO.TRANSFORM_DIR_INVERSE, combine_color(*starmap(graded, enumerate((entering["Red"], entering["Green"], entering["Blue"])))))
-
-    return (
-        logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, color)
-        .bind(returned)
-        .map(lambda linear: switch(math("GREATER_THAN", total, 0.0), linear, vector_math("MINIMUM", linear, (65504.0, 65504.0, 65504.0))))
-    )
 
 
 @node_group(bpy.types.CompositorNodeTree, key="grades_segment")
@@ -460,7 +457,7 @@ def sample_white(placed: PlacedEffect[WhiteBalance], file: ImageFile, /) -> Outc
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-primary_grade: Final = READ.measuring(
+primary_grade: Final = measuring(
     CompositorEffect(
         PrimaryGrade,
         mix=Mix.STRAIGHT,
@@ -473,7 +470,7 @@ primary_grade: Final = READ.measuring(
     icon="SEQ_HISTOGRAM",
 )
 
-white_balance: Final = READ.picking(
+white_balance: Final = measuring(
     CompositorEffect(
         WhiteBalance,
         mix=Mix.STRAIGHT,
@@ -482,6 +479,7 @@ white_balance: Final = READ.picking(
         main=(WhiteBalance.source, White.temperature),
     ),
     sample_white,
+    spot=True,
 )
 
 saturation: Final = CompositorEffect(
@@ -520,6 +518,5 @@ __all__ = [
     "primary_grade",
     "saturation",
     "tonal_zones",
-    "tone",
     "white_balance",
 ]

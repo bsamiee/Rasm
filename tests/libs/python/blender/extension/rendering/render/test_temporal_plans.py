@@ -6,41 +6,48 @@ import bpy
 import pytest
 
 from rasm.blender_host.addons import Registered
-from rasm.blender_host.scenes import use_cycles
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import Outcome, Reason
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.plans import JobScope, Plan
 from rasm.render.queues.temporal import temporal_denoise
-from rasm.render_jobs.queues.jobs import JobCamera
+from rasm.render_jobs.queues.jobs import JobCamera, Marker
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.usefixtures("render_output_directory")
-def test_a_scene_without_true_motion_vectors_is_refused_before_it_renders(registered: Registered, camera_scene: bpy.types.Scene) -> None:
-    """Motion blur, a panorama and strips over the picture each stop a plan the scene passes without them, as does a path both passes would write to."""
-    paths, camera, frame = ScenePaths(), camera_scene.camera, camera_scene.render
-    assert camera is not None
-    optics = camera.data
-    assert isinstance(optics, bpy.types.Camera)
+def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states(registered: Registered, scene: bpy.types.Scene) -> None:
+    """Exclude cross-cut neighbors when planning a stepped frame range."""
+    paths = ScenePaths()
     addon = registered((paths, temporal_denoise))
-    use_cycles(camera_scene)
-    settled(temporal_denoise.settings.read(addon, camera_scene)).enabled = True
-    outputs = settled(paths.attachment.read(addon, camera_scene))
+    settled(temporal_denoise.settings.read(addon, scene)).enabled = True
+    settled(write(scene, {"render.engine": "CYCLES", "frame_start": 1, "frame_end": 7, "frame_step": 3}))
+    optics, other = bpy.data.cameras.new("CamA"), bpy.data.cameras.new("CamB")
+    for lens in (optics, other):
+        scene.collection.objects.link(bpy.data.objects.new(lens.name, lens))
+    scene.camera = scene.objects["CamA"]
+    outputs = settled(paths.attachment.read(addon, scene))
     outputs.template = "{layer}/v{version:3}/{frame:4}"
-    plan = Plan(moment=datetime.datetime(2026, 5, 1, tzinfo=datetime.UTC), scopes=(JobScope(scene=camera_scene.name, camera=JobCamera(camera=camera.name)),))
+    cut = JobCamera(markers=(Marker(frame=1, camera="CamA"), Marker(frame=5, camera="CamB")))
+    plan = Plan(moment=datetime.datetime(2026, 5, 1, tzinfo=datetime.UTC), scopes=(JobScope(scene=scene.name, camera=cut),))
 
     def planned() -> Outcome[Plan]:
         return temporal_denoise.planned(addon, plan)
 
-    assert [scope.raw_source for scope in settled(planned()).scopes] == [None, 0]
-    frame.use_motion_blur = True
-    refused(planned(), Reason.UNMET)
-    frame.use_motion_blur, optics.type = False, "PANO"
+    raw, delivery = settled(planned()).scopes
+    assert raw.raw_frames == (1, 2, 3, 4, 6, 7)
+    assert (delivery.raw_source, delivery.prerequisites) == (0, (0,))
+
+    scene.render.use_motion_blur = True
+    (motion,) = refused(planned(), Reason.UNMET)
+    assert motion.member == "Motion Blur off for the temporal Vector pass"
+    scene.render.use_motion_blur, optics.type = False, "PANO"
     refused(planned(), Reason.OUTSIDE)
-    optics.type, frame.use_sequencer = "PERSP", True
-    camera_scene.sequence_editor_create().strips.new_effect(name="Title", type="COLOR", channel=1, frame_start=1, length=4)
-    refused(planned(), Reason.UNMET)
-    frame.use_sequencer, outputs.template = False, "{layer}/{frame:4}"
+    optics.type, scene.render.use_sequencer = "PERSP", True
+    scene.sequence_editor_create().strips.new_effect(name="ColorStrip", type="COLOR", channel=1, frame_start=1, length=4)
+    (sequencer,) = refused(planned(), Reason.UNMET)
+    assert sequencer.member == "temporal render without active video sequencer output"
+    scene.render.use_sequencer, outputs.template = False, "{layer}/{frame:4}"
     refused(planned(), Reason.ABSENT)

@@ -29,11 +29,11 @@ typedef struct SUBJECT(light) effect_sky_fog {
 #else
     const void* _Nullable fields
         MEANING("Chain of what the extinction follows, as field_graph_lower writes it for this record, so fog lies in banks, clearings and billows. Its places are meters from the origin of the fog, "
-                "y up, and shares of the picture for a field of the frame. Null for even fog");
+                "y up, and shares of the picture drawn, whole or a piece, for a field of the frame. Null for even fog");
 #endif
     packed_float3 travel MEANING("Meters from the ground under the eye to the origin of the fog, which wind and a moving camera change");
     packed_float3 toward MEANING("Unit direction toward the light it glows around, y up");
-    float extinction PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Light lost along a meter where it is densest. 3.912 over the distance at which a dark hill fades") USUAL(1.0e-4F, 0.05F);
+    float extinction PARAMETER(parameter_unit_per_meter, 0.0F, __FLT_MAX__, "Light lost along a meter where it is densest. 3.912 over the distance at which a dark hill fades") USUAL(1.0e-4F, 0.05F);
     float height PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Height above that ground up to which it is full, or the middle of a layer. Infinite for even fog");
     float thickness PARAMETER(parameter_unit_meter, 0.1F, INFINITY, "Rise over which it thins") USUAL(5.0F, 2000.0F);
     effect_sky_profile profile;

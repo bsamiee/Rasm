@@ -207,6 +207,7 @@ typedef struct shading_ornament_rows {
     float overlap MEANING("Area the bands share where they meet, less what round ends add, for straps of width 1 in a unit of area");
     float crossings MEANING("Part of it where one passes over another");
     packed_float2 kinds MEANING("Mean of the kinds of its pieces by area, and of their squares");
+    float farthest MEANING("Half the width at which straps have closed every piece, past which none grows. Infinite for a border or a single figure, whose straps have open ground beside them");
 } shading_ornament_rows;
 
 ROWS(shading_ornament_rows);
@@ -216,7 +217,7 @@ static_assert(sizeof(shading_ornament_courses) == 24U && __builtin_offsetof(shad
 static_assert(sizeof(shading_ornament_strap) == 84U && alignof(shading_ornament_strap) == 4U);
 static_assert(sizeof(shading_ornament_end) == 52U && sizeof(shading_ornament_band) == 124U && alignof(shading_ornament_band) == 4U);
 static_assert(sizeof(shading_ornament_piece) == 16U && sizeof(shading_ornament_bucket) == 8U);
-static_assert(sizeof(shading_ornament_rows) == 96U && alignof(shading_ornament_rows) == 4U);
+static_assert(sizeof(shading_ornament_rows) == 100U && alignof(shading_ornament_rows) == 4U);
 
 // --- [FIELD]
 
@@ -497,9 +498,10 @@ private:
         return first + (rows.choosing == shading_ornament_choosing_courses ? coursed() : metal::min(uint(draw.y * float(count)), count - 1U));
     }
 
-    static auto half_width_at(const device shading_ornament_band& band, const shading_ornament_strap strap, const float share) -> float {
+    auto half_width_at(const device shading_ornament_band& band, const shading_ornament_strap strap, const float share) const -> float {
         const float at = metal::saturate(share);
-        return 0.5F * strap.width * metal::mix(band.from.width, band.to.width, at) * (1.0F + strap.swell * metal::smoothstep(0.0F, 1.0F, metal::mix(band.from.freedom, band.to.freedom, at)));
+        const float swollen = 1.0F + strap.swell * metal::smoothstep(0.0F, 1.0F, metal::mix(band.from.freedom, band.to.freedom, at));
+        return metal::min(0.5F * strap.width * metal::mix(band.from.width, band.to.width, at) * swollen, rows.farthest);
     }
 
     static auto level_at(const device shading_ornament_band& band, const View view, const float share) -> float {
@@ -628,7 +630,9 @@ private:
         const shading_ornament_strap strap = view.strap;
         const float resolved = 1.0F - metal::smoothstep(0.5F, 1.0F, view.footprint * rows.length);
         const float crossing = metal::saturate(strap.width * strap.width * rows.crossings);
-        const float mean = metal::saturate(strap.width * (rows.length + strap.swell * rows.freed - strap.width * rows.overlap - 2.0F * strap.gap * strap.weave * rows.crossings));
+        const float inked = metal::fdim(rows.length + strap.swell * rows.freed, 2.0F * strap.gap * strap.weave * rows.crossings);
+        const float widest = rows.overlap > 0.0F ? metal::min(strap.width, 0.5F * inked / rows.overlap) : strap.width;
+        const float mean = metal::saturate(widest * (inked - widest * rows.overlap));
         const bool topped = met.top_rank > -INFINITY;
         const bool crossed = met.under_rank > -INFINITY;
         const Laid top = topped ? laid_at(met.top, view, at, shift) : Laid{};

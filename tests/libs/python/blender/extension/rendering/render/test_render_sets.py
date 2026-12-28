@@ -13,9 +13,9 @@ from rasm.testing.outcomes import refused, settled
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_a_member_follows_its_source_until_it_is_locked_and_stays_locked_as_a_view_layer(registered: Registered, scene: bpy.types.Scene) -> None:
-    """Sync the width of a copy, take it back, and refuse to sync a locked one, which keeps its lock in the other form."""
-    render_set = RenderSet(capture=SettingSetups(), categories=(Category(key="frame", settings=("render.resolution_x",), root=bpy.types.Scene),))
+def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Registered, scene: bpy.types.Scene) -> None:
+    """Apply synchronization and membership changes across copies and layers."""
+    render_set = RenderSet(capture=SettingSetups(), categories=(Category(key="frame_cat", settings=("render.resolution_x", "render.resolution_y"), root=bpy.types.Scene),))
     addon = registered((render_set,))
     members = settled(render_set.bound(addon))
     (sync,) = render_set.syncs
@@ -25,9 +25,11 @@ def test_a_member_follows_its_source_until_it_is_locked_and_stays_locked_as_a_vi
     def called(key: str, **properties: str) -> Outcome[object]:
         return call_operator(addon.name(bpy.types.Operator, key), properties)
 
-    scene.render.resolution_x = 1280
+    scene.render.resolution_x, scene.render.resolution_y = 1280, 720
     settled(called(render_set.add.key))
-    _, member = settled(members.copies(bpy.context))
+    source, member = settled(members.copies(bpy.context))
+    assert source == scene
+
     scene.render.resolution_x = 1920
     settled(called(sync.key))
     assert member.render.resolution_x == 1920
@@ -36,12 +38,15 @@ def test_a_member_follows_its_source_until_it_is_locked_and_stays_locked_as_a_vi
 
     with bpy.context.temp_override(scene=member):
         settled(called(render_set.lock.key))
+    assert members.membership(member).locked
+    scene.render.resolution_x = 2560
     refused(called(sync.key), Reason.FAILED)
     assert member.render.resolution_x == 1280
 
-    name = member.name
     settled(called(render_set.convert.key, form="LAYERS"))
-    assert members.membership(scene.view_layers[name]).locked
+    assert tuple(layer.use for layer in scene.view_layers) == (True, True)
     settled(called(render_set.convert.key, form="COPIES"))
+    assert len(settled(members.copies(bpy.context))) == 3
+
     settled(called(render_set.restore.key))
     assert settled(members.copies(bpy.context)) == (scene,)

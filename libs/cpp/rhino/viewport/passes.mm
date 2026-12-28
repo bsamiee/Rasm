@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "frames.h"
 #include "graphics/scheduling/outcome.hpp"
@@ -105,10 +106,8 @@ auto Pass_pipelines::compiled(const Pass::Format& format, const Stage& stage) co
 }
 
 auto Pass_pipelines::find(const Pass::Format& format, const Stage& stage) const -> std::optional<id<MTLRenderPipelineState>> {
-    return gate_.run([&] {
-        const auto found = std::ranges::find_if(compiled_, [&](const Compiled& held) { return held.draws(format, stage); });
-        return found != compiled_.end() ? std::optional{found->state} : std::nullopt;
-    });
+    return gate_.run(
+        [&] -> std::optional<id<MTLRenderPipelineState>> { return data::outcomes::find(compiled_, [&](const Compiled& held) { return held.draws(format, stage); }).transform(&Compiled::state); });
 }
 
 auto Pass_pipelines::prepare(const Pass::Format& format, std::span<const Stage> stages) -> void {

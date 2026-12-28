@@ -9,5 +9,20 @@
         "foil": { "ink": "gold_foil", "cover": 1.0, "thickness": 2e-6, "load": 1.0, "bite": 6e-5, "reach": 6e-5, "roughness": 0.12 },
         "block_print": { "ink": "indigo", "cover": 1.0, "thickness": 8e-6, "load": 0.9, "soaking": 0.5, "bite": 5e-5, "reach": 5e-5, "roughness": 0.8 },
         "show_through": { "ink": "offset_black", "cover": 1.0, "thickness": 1e-6, "load": 1.0, "soaking": 0.3, "roughness": 0.4, "behind": 1 }
+    },
+    "material_printed_sheet": {
+        "poster": {
+            "source": "Bare rag paper of 95 g/m2 by two-flux theory, for the planes of a print to follow. Ink and pores estimated",
+            "synonyms": ["finished print", "printed page", "book page"],
+            "color": [0.72, 0.7, 0.61, 1.0],
+            "passed": [0.205, 0.186, 0.131, 0.0],
+            "mirrored": [0.04, 0.04, 0.04, 0.7],
+            "height": 0.00017,
+            "caliper": 0.00017,
+            "ink": 2e-6,
+            "paper": [0.72, 0.7, 0.61],
+            "pores": 0.3,
+            "diffuse_roughness": 0.6
+        }
     }
 }

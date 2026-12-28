@@ -45,7 +45,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_edge_trace_role
 typedef struct SUBJECT(pattern) imaging_edge_trace {
     imaging_edge_source source MEANING("Quantity whose steps are edges, any but a hue");
     float deviation PARAMETER(parameter_unit_pixel, 0.5F, 64.0F, "Standard deviation of the softening under which finer detail shows no edge") USUAL(1.0F, 3.0F);
-    float low PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Height of a step, in the unit of the measure, that carries on an edge already begun") USUAL(0.02F, 0.2F);
+    float low PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Height of a step, in the unit of the measure, that carries on an edge already begun") USUAL(0.02F, 0.2F);
     float high PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Height of a step that begins an edge") USUAL(0.05F, 0.4F);
     uint32_t rounds PARAMETER(parameter_unit_one, 0U, 64U, "Times faint edges are followed on from those that began one, each time across a tile of 16 pixels. 0 for the latter alone") USUAL(1U, 8U);
 } imaging_edge_trace;
@@ -98,27 +98,27 @@ typedef struct SUBJECT(pattern) imaging_coherent_lines {
     packed_float4 ink;
     packed_float4 paper;
     Light_weights light MEANING("Shares of the channels in the light a line stands out by");
-    float width MEANING("Width of a line in texels");
-    float threshold MEANING("Least difference in light between a line of that width and its surroundings, as a share of white");
-    float softness MEANING("Rise in that difference from paper to full ink");
-    float coherence MEANING("Reach of the smoothing each way along a line in line widths, 0 to keep every break");
+    float width PARAMETER(parameter_unit_pixel, 0x1p-126F, __FLT_MAX__, "Width of a line in texels") USUAL(0.5F, 16.0F);
+    float threshold PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Least difference in light between a line of that width and its surroundings, as a share of white") USUAL(0.0F, 0.1F);
+    float softness PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Rise in that difference from paper to full ink") USUAL(0.0F, 0.1F);
+    float coherence PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Reach of the smoothing each way along a line in line widths, 0 to keep every break") USUAL(0.0F, 2.0F);
     float fill PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light below which the paper fills with ink, 0 for lines alone") USUAL(0.0F, 0.5F);
     imaging_structure structure MEANING("How the directions along which lines join are gathered, where no form is supplied");
 } imaging_coherent_lines;
 
 typedef struct Edge_matte {
     Threshold_matte matte MEANING("Slope of light at which a texel counts as an edge, where 1 is black to white within the reach, and its two colors");
-    float reach MEANING("Width each way over which the slope is measured, 0 for none");
+    float reach PARAMETER(parameter_unit_pixel, 0.0F, __FLT_MAX__, "Width each way over which the slope is measured, 0 for none") USUAL(0.0F, 8.0F);
 } Edge_matte;
 
 // --- [SHARPNESS]
 
 typedef struct Adaptive_sharpen_parameters {
     Light_weights light MEANING("Shares of the channels in the light whose contrast sets the gain");
-    float amount;
-    float radius MEANING("Pixels to the neighbors compared");
-    float onset MEANING("Contrast at which the gain starts to fall");
-    float ceiling MEANING("Contrast that stays as it is");
+    float amount PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Contrast added where the neighbors differ little, 0 for none") USUAL(0.0F, 1.0F);
+    float radius PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Pixels to the neighbors compared") USUAL(0.5F, 3.0F);
+    float onset PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast at which the gain starts to fall") USUAL(0.0F, 1.0F);
+    float ceiling PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast that stays as it is") USUAL(0.0F, 1.0F);
 } Adaptive_sharpen_parameters;
 
 static_assert(sizeof(imaging_edge_source) == 16U && alignof(imaging_edge_source) == 4U);

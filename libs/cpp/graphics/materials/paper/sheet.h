@@ -4,6 +4,7 @@
 #include "graphics/materials/structure/interlacing.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/paper.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -11,14 +12,8 @@
 typedef struct SUBJECT(color) material_pulp {
     material_strands fibers MEANING("Fibers seen one by one at the face, with their dimensions and alignment");
     packed_float3 color COLOR("Color of a thick stack of the paper, linear Rec.709");
-    float weight PARAMETER(parameter_unit_kilogram_per_square_meter, 0.001F, 2.0F, "Mass of a square meter of the sheet") USUAL(0.005F, 0.4F);
-    float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 50.0F, 1500.0F, "Mass over volume of the dry sheet, 1500 without any air") USUAL(250.0F, 1200.0F);
-    float scattering PARAMETER(
-        parameter_unit_square_meter_per_kilogram, 0.0F, 500.0F, "Light a kilogram over a square meter turns back, high for filler and loose fibers, low for fibers beaten together") USUAL(3.0F, 80.0F);
+    paper_grade grade;
     float beating PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the fibers' free surface that further beating bonds, which closes and clears the sheet");
-    float grain PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the machine laid the fibers in, which their own spread departs from");
-    float formation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the weight from place to place over the mean") USUAL(0.02F, 0.15F);
-    float floc PARAMETER(parameter_unit_meter, 0.0005F, 0.5F, "Longest distance between flocs, long for well dispersed pulp") USUAL(0.003F, 0.03F);
     float mottle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of absorption between flocs, high for recycled pulp") USUAL(0.0F, 0.2F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Further absorption of the fibers seen one by one, as a logarithm") USUAL(0.0F, 0.4F);
     float lift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of their thickness those fibers stand out of the face, low where the sheet dried against a smooth cylinder") USUAL(0.1F, 0.8F);
@@ -113,7 +108,7 @@ inline auto material_mold::relief(const material_interlacing laid, const Surface
     constexpr float distant = 64.0F;
     const auto settled = [&] {
         const float span = distant * fold(Steps<field_rows_limit>(laid.ways.count), 0.0F, [&](const uint way, const float widest) { return metal::max(widest, laid.ways.first[way].pitch); });
-        return laid(Surface_location{at.point, float3(span, 0.0F, 0.0F), float3(0.0F, span, 0.0F)}, period).height.value;
+        return laid(at.widened(safe_div(span, at.footprint())), period).height.value;
     };
     return laid.ways.count > 0U ? laid(at, period).height - settled() : Dual<2>();
 }
@@ -131,25 +126,25 @@ inline auto material_mold::rim(const Surface_location at, const uint field) cons
 
 inline auto material_paper::operator()(const Surface_state held) const -> Surface_state {
     constexpr float cellulose_density = 1500.0F;
-    constexpr float flocculation = 0.15F;
     const Surface_location at = held.stock;
-    const Strand_guide run = straight_guide(at, pulp.grain, held.period);
-    const float open = (1.0F - pulp.density / cellulose_density) * metal::sqrt(1.0F - pulp.beating);
-    const float caliper = pulp.weight / (cellulose_density * (1.0F - open));
+    const paper_grade grade = pulp.grade;
+    const Strand_guide run = straight_guide(at, grade.grain, held.period);
+    const float open = metal::max(1.0F - grade.density / cellulose_density, 0.0F) * metal::sqrt(1.0F - pulp.beating);
+    const float caliper = grade.weight / (cellulose_density * (1.0F - open));
 
     const auto furnish = with<&material_strands::seed>(pulp.fibers, branch(pulp.fibers.seed, seed));
     const Strand_sample web = furnish.sampled<4U * material_strand_visits>(run);
     const Dual<2> fibers = web.area() + expm1(-furnish.density);
-    const auto clouds = [&](const uint lane) { return rough(at, patch_wavelength * pulp.floc, flocculation, branch(branch(seed, 0U), lane)); };
+    const auto clouds = [&](const uint lane) { return grade.clouds(at, branch(branch(seed, 0U), lane)); };
     const Dual<2> thinned = (mold.kept > 0.0F ? material_mold::relief(mold.wires, at, held.period) * mold.kept : Dual<2>()) + mold.watermark;
-    const Dual<2> gathered = clouds(0U) * pulp.formation + material_mold::relief(mold.ribs, at, held.period) * (1.0F / caliper);
+    const Dual<2> gathered = clouds(0U) * grade.formation + material_mold::relief(mold.ribs, at, held.period) * (1.0F / caliper);
 
     const Dual<2> rim = mold.bounded() ? mold.rim(at, branch(seed, 2U)) : Dual<2>(-INFINITY);
     const Dual<2> spread_out = mold.bounded() && mold.deckle > 0.0F ? smoothstep(0.0F, 1.0F, rim * (-1.0F / mold.deckle)) : Dual<2>(1.0F);
     const Dual<2> mass = max(1.0F + gathered + (fibers * metal::abs(furnish.depth) - thinned) * (1.0F / caliper), 0.0F) * spread_out;
 
     const float tone = metal::exp(pulp.mottle * clouds(1U).value + pulp.contrast * fibers.value);
-    const Pigment whole = Pigment::from(float3(pulp.color), pulp.scattering) * pulp.weight;
+    const Pigment whole = Pigment::from(float3(pulp.color), grade.scattering) * grade.weight;
     const Pigment body{whole.absorption * tone, whole.scattering * (1.0F - pulp.beating)};
     const float deviation = metal::sqrt(metal::max(mass.variance, 0.0F));
     const metal::array<Pigment, 2> pulps{{body * metal::max(mass.value - deviation, 0.0F), body * (mass.value + deviation)}};

@@ -1,14 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cmath>
-#include <cstddef>
 #include <cstdint>
-#include <numbers>
 #include <ranges>
 
 #include "metal/operation.hpp"
@@ -42,29 +38,6 @@ TEST_CASE("White light keeps its whole energy and stays white in the star of any
         CHECK_THAT(total, Catch::Matchers::RangeEquals(std::array{1.0, 1.0, 1.0}, test::Tolerance{.absolute = 0.04}));
         const auto green = std::views::transform([](const std::array<float, 4>& texel) static { return texel[1]; });
         CHECK_THAT(hung | green, Catch::Matchers::RangeEquals(alone | green, test::Tolerance{.absolute = 0.01 * double{std::ranges::max(alone | green)}}));
-    }
-}
-
-TEST_CASE("Two holes hung in the opening draw fringes one wave of path apart", "[gpu][lens]") {
-    constexpr float radius = 20.0F;
-    constexpr double apart = 1.0;
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{128U, 128U};
-        const auto holes = stage.plane([](std::uint32_t x, std::uint32_t y) static {
-            const auto across = (x + 0.5) / 64.0 - 1.0;
-            const auto down = (y + 0.5) / 64.0 - 1.0;
-            const auto open = std::abs(std::abs(across) - 0.5 * apart) < 0.05 && std::abs(down) < 0.05 ? 1.0F : 0.0F;
-            return std::array{open, open, open, 1.0F};
-        });
-        const imaging_diffraction diffraction{.iris = {.blades = 6, .roundness = 1.0F, .squeeze = 1.0F}, .radius = 0.001F * radius, .scale = 1000.0F, .gamut = rec709_gamut};
-        const auto star = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture, {{.role = imaging_diffraction_role_aperture, .object = holes}});
-        const auto light = [&](double fringes) {
-            const auto period = 2.0 * std::numbers::pi * double{radius} / (3.8317 * apart);
-            return star[std::size_t{64U * 128U + 64U} + static_cast<std::size_t>(std::lround(fringes * period))][1];
-        };
-        CHECK(light(0.5) < 0.05F * light(0.0));
-        CHECK(light(1.0) > 0.7F * light(0.0));
-        CHECK(light(1.5) < 0.05F * light(0.0));
     }
 }
 

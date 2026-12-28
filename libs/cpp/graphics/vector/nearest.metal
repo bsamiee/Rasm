@@ -263,7 +263,7 @@ struct Painted_order {
     const float reach = part.query.reach;
     const uint most = part.query.hit_count;
     const Drawing_block block{drawing};
-    const float2 point = float2(points[index]) - float2(int2(window.origin[0], window.origin[1]));
+    const float2 point = float2(points[index]) - float2(as_type<int2>(uint2(window.origin[0], window.origin[1])));
     const float2 grid = float2(window_grid(window));
     const float2 low = metal::floor((point - reach) / side);
     const float2 high = metal::floor((point + reach) / side);

@@ -17,6 +17,10 @@ internal import SwiftUI
     public var authoredColors: [EffectColor] { groups.flatMap(\.authoredColors) }
     public var withoutTransparency: Self { Self(groups: groups.enumerated().map { index, group in group.solid(over: groups.prefix(index).contains { below in below.covers(group) }) }) }
 
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        groups.flatMap { group in group.body.refusals(in: EffectFrame(bounds: group.frame, context: frame.context, budget: frame.budget)) }
+    }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let target = textures.destination
         switch textures.source {
@@ -65,14 +69,25 @@ private struct RowList<Row: BitwiseCopyable & Sendable>: Sendable {
     private let starts: [Int]
 
     init(_ lists: [[Row]]) {
-        rows = lists.flatMap(\.self)
+        var rows = lists.flatMap(\.self)
+        _ = RecordLayout(of: Row.self).hold(&rows)
+        self.rows = rows
         starts = lists.map(\.count).reductions(0) { start, count in start + count }
     }
 
     func count(at index: Int) -> UInt32 { UInt32(starts[index + 1] - starts[index]) }
 
     @unsafe func withPlaces<Value>(_ body: ([UnsafePointer<Row>?]) -> Value) -> Value {
-        unsafe rows.withUnsafeBufferPointer { held in unsafe body(starts.map { start in unsafe held.baseAddress.map { first in unsafe first + start } }) }
+        rows.withUnsafeBufferPointer { held in unsafe body(starts.map { start in unsafe held.baseAddress.map { first in unsafe first + start } }) }
+    }
+}
+
+extension Data {
+    fileprivate var words: [UInt32] {
+        let stride = MemoryLayout<UInt32>.stride
+        var words = [UInt32](repeating: 0, count: (count + stride - 1) / stride)
+        _ = words.withUnsafeMutableBytes { place in unsafe copyBytes(to: place) }
+        return words
     }
 }
 
@@ -92,6 +107,7 @@ internal struct SheetRows: Sendable {
     private let knots: RowList<field_knot>
     private let corners: RowList<field_section_corner>
     private let colors: RowList<SIMD4<Float16>>
+    private let tiles: RowList<UInt32>
 
     init(_ stated: [RegionGroup], in frame: EffectFrame, stored format: MTLPixelFormat) {
         let context = frame.context
@@ -102,7 +118,7 @@ internal struct SheetRows: Sendable {
         groups = stated
         corner = frame.canvas.map { canvas in CGSize(width: frame.bounds.minX - canvas.minX, height: frame.bounds.minY - canvas.minY) } ?? .zero
         openings = unsafe zip(stated, lowered).map { group, layer in unsafe group.opening(around: layer.edge.regions) }
-        bodies = unsafe Data(elements: lowered.map { layer in unsafe layer.record })
+        bodies = unsafe RecordRows(lowered.map { layer in unsafe layer.record }).bytes
         regions = unsafe RowList(lowered.map { layer in unsafe layer.edge.regions })
         sides = unsafe RowList(lowered.map { layer in unsafe layer.edge.sides })
         styles = unsafe RowList(lowered.map { layer in unsafe layer.styles })
@@ -111,17 +127,18 @@ internal struct SheetRows: Sendable {
         knots = unsafe RowList(lowered.map { layer in unsafe layer.knots })
         corners = unsafe RowList(lowered.map { layer in unsafe layer.corners })
         colors = unsafe RowList(lowered.map { layer in unsafe layer.colors.map { color in SIMD4<Float16>(EffectDraw.stored(color, in: context, for: format)) } })
+        tiles = unsafe RowList(lowered.map { layer in unsafe layer.tile.words })
     }
 
     private func number(of picture: (any MTLTexture)?) -> UInt32 { picture.flatMap { held in pictures.firstIndex { place in place === held } }.map { index in UInt32(index + 1) } ?? 0 }
 
     @unsafe func withSheet<Value>(isCleared: Bool, _ body: (UnsafePointer<effect_layer_sheet>) -> Value) -> Value {
         unsafe withLayers { layers in
-            unsafe layers.withUnsafeBufferPointer { layers in
+            layers.withUnsafeBufferPointer { layers in
                 let placed = unsafe groups.indices.compactMap { index in unsafe layers.baseAddress.map { first in unsafe self.placed(at: index, drawing: first + index) } }
-                return unsafe placed.withUnsafeBufferPointer { placed in
+                return placed.withUnsafeBufferPointer { placed in
                     let sheet = unsafe effect_layer_sheet(groups: placed.baseAddress, group_count: placed.count, pixel: pixel, encoding: encoding, cleared: isCleared ? 1 : 0, reserved: 0)
-                    return unsafe withUnsafePointer(to: sheet, body)
+                    return withUnsafePointer(to: sheet, body)
                 }
             }
         }
@@ -152,13 +169,16 @@ internal struct SheetRows: Sendable {
                             unsafe corners.withPlaces { corners in
                                 unsafe sides.withPlaces { sides in
                                     unsafe colors.withPlaces { colors in
-                                        unsafe body(
-                                            groups.indices.map { index in
-                                                unsafe effect_layer(
-                                                    body: self.body(at: index, corners: corners[index]), regions: regions[index], styles: styles[index], lines: lines[index], lamps: lamps[index],
-                                                    knots: knots[index], sides: sides[index], colors: colors[index], knot_count: self.knots.count(at: index),
-                                                    side_count: self.sides.count(at: index), color_count: self.colors.count(at: index))
-                                            })
+                                        unsafe tiles.withPlaces { tiles in
+                                            unsafe body(
+                                                groups.indices.map { index in
+                                                    let tile = unsafe self.tiles.count(at: index) > 0 ? UnsafeRawPointer(tiles[index])?.assumingMemoryBound(to: metal_surface_tile.self) : nil
+                                                    return unsafe effect_layer(
+                                                        body: self.body(at: index, corners: corners[index]), regions: regions[index], styles: styles[index], lines: lines[index], lamps: lamps[index],
+                                                        knots: knots[index], sides: sides[index], colors: colors[index], tile: tile, knot_count: self.knots.count(at: index),
+                                                        side_count: self.sides.count(at: index), color_count: self.colors.count(at: index))
+                                                })
+                                        }
                                     }
                                 }
                             }
