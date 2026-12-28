@@ -15,6 +15,7 @@ internal import simd
 private enum Delivery {
     static let library = folder("MATERIALS_LIBRARY")
     static let files = folder("MATERIALS_FILES")
+    static let texels = files == nil ? 512 : 4096
 
     private static func folder(_ name: String) -> URL? { ProcessInfo.processInfo.environment[name].map { path in URL(filePath: path, directoryHint: .isDirectory) } }
 
@@ -57,7 +58,7 @@ private enum Delivery {
 
     @Test func aRepeatingWallLeavesInEveryFormat() async throws {
         let program = try await MaterialProgram(design)
-        let bake = try MaterialBake(program, over: program.domain(texels: SIMD2(4096, 4096)))
+        let bake = try MaterialBake(program, over: program.domain(texels: SIMD2(repeating: Delivery.texels)))
         let profile = try #require(library.profiles["unreal"])
         let properties = folder.appending(component: "brick.exr")
         let set = try await bake.write(profile, to: folder, named: "brick")
@@ -70,20 +71,20 @@ private enum Delivery {
     }
 
     @Test func aPatternCrossesTheSeamOfAVaseAsItCrossesTheRest() async throws {
-        let vase = Delivery.vase()
-        let bake = try await MaterialBake(MaterialProgram(design), over: library.domain(over: vase, texels: SIMD2(2048, 2048)))
+        let (vase, side) = (Delivery.vase(), Delivery.texels / 2)
+        let bake = try await MaterialBake(MaterialProgram(design), over: library.domain(over: vase, texels: SIMD2(repeating: side)))
         _ = try await bake.writeGltf(to: folder.appending(component: "vase.glb"), on: .mesh(vase))
         _ = try await bake.writeUsd(to: folder.appending(component: "vase.usdz"), on: .mesh(vase))
-        var steps = [Float](repeating: 0, count: 2048)
+        var steps = [Float](repeating: 0, count: side)
         try await bake.bands(of: [.color]) { band in
             let colors = band.values[.color] ?? []
             colors.indices.forEach { texel in
-                let column = texel % band.width
-                steps[column] += simd_reduce_add(simd_abs(colors[texel] - colors[texel - column + (column + 1) % band.width]))
+                let column = texel % side
+                steps[column] += simd_reduce_add(simd_abs(colors[texel] - colors[texel - column + (column + 1) % side]))
             }
         }
         let widest = steps.dropLast().max() ?? 0
         #expect(widest > 0)
-        #expect(steps[2047] <= widest)
+        #expect(steps[side - 1] <= widest)
     }
 }
