@@ -277,6 +277,7 @@ template <typename Rich>
                 .kept = around.content.value / ceiling
             };
             const auto [area, volume] = law.moments();
+            const float typical = metal::sqrt(area / slender);
             const float steep = metal::max(2.0F * metal::abs(depth) / slender, faintest);
             const float varied = 1.0F - spread + spread * spread / 3.0F;
             const float mean = volume / area * (1.0F - 0.5F * spread);
@@ -352,7 +353,7 @@ template <typename Rich>
                     const Dual<2> lost = earlier + slanted * metal::sqrt(4.0F * varied * further.w / (deep.x + deep.y));
                     const Impression far = before.shown(followed(1.0F - any.none, any.rate), 0.5F * (1.0F - any.none));
                     const float unseen = 1.0F - level.seen;
-                    const Dual<2> draw = grain_deviation(place, level.size * metal::sqrt(area / slender), level.seen, evenness, branch(seed, as_type<uint>(level.size)));
+                    const Dual<2> draw = grain_deviation(place, level.size * typical, level.seen, evenness, branch(seed, as_type<uint>(level.size)));
                     const Dual<2> fluctuation = draw * metal::sqrt(metal::fdim(scatter, before.rise.variance));
                     return with<&Impression::rise, &Impression::pressed, &Impression::tone>(near,
                         max(near.rise * level.seen + known * unseen + fluctuation, 0.0F) + lost * metal::sqrt(level.hidden()),
