@@ -25,10 +25,13 @@ internal static class SearchMatches {
     }
 
     extension(Option<Bound<string>> query) {
-        internal Option<View> Field => query.Map<View>(static asked => new TextField(asked) { Key = Slots.Search.Under(asked.Key), Kind = ControlKind.Search, Clears = true });
+        internal Option<TextField> Field => query.Map(static asked => new TextField(asked) { Key = Slots.Search.Under(asked.Key), Kind = ControlKind.Search, Clears = true });
 
-        internal View Above(View listed)
-            => query.Field.Map<View>(entry => new View.Flex(PhysicalAxis.Vertical, entry, listed) { Gap = Gap.Row, BoxSizing = listed.BoxSizing }).IfNone(listed);
+        internal View Above(View listed, Option<IO<Unit>> first = default)
+            => query.Field.Map<View>(entry => new View.Flex(PhysicalAxis.Vertical, entry with { Submitted = first.Map<Func<string, IO<Unit>>>(static run => _ => run) }, listed) {
+                Gap = Gap.Row,
+                BoxSizing = listed.BoxSizing,
+            }).IfNone(listed);
 
         internal Option<View> Unfound(CultureInfo culture)
             => query.Bind(static asked => asked.Value).Filter(static text => !Search.Of(text).Terms.IsEmpty)

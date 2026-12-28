@@ -183,7 +183,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                 held.Column.Footer.Map(draw => draw(rows.Found)).IfNone(static () => new Layers()), AccessRole.GridCell, footer, index + offset)))) : [])) {
             Spoken = grid,
         }.Grown()) { Style = ElementStyle.None with { States = [StyleState.Borderless] } }.Grown();
-        return Query.Above(table);
+        return Query.Above(table, Keyed.First(rows.Selectable, Activated, Chosen));
 
         View Body() {
             Selection selection = Selection.Of(Chosen);

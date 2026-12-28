@@ -3,6 +3,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
@@ -82,6 +83,22 @@ public sealed class CollectionViewTests(RasterFixture ui) {
         Assert.False(choose.Ordered);
         Assert.DoesNotContain(drawn, static view => view.Style.Role == Some(StyleRole.Header));
         Assert.Contains("moss in the joints", Texts(drawn), StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public void ReturnInTheSearchFieldOpensTheBestMatch() {
+        Seq<Key> keys = [new Key.Named("glass"), new Key.Named("brick"), new Key.Named("brick slip")];
+        Atom<Seq<Key>> opened = Atom(Seq<Key>());
+        CollectionView<Key> list = new(new Bound<Seq<Key>>(RasterFixture.Pane, "Materials", Some(keys), static _ => unitIO), static key => new Item<Key>(key.Identifier), identity) {
+            Query = Some(new Bound<string>(new Key.Named("query"), "Search", Some("brick"), static _ => unitIO) { Settable = true }),
+            Matched = Some<Func<Key, Option<SearchMatch>>>(key => key == keys[2] ? Some(new SearchMatch(Fraction.Create(0.8f))) : None),
+            Activated = Some(Observe(opened)),
+        };
+
+        TextField field = Assert.Single(Flattened(list, ui.Context).OfType<TextField>());
+        _ = Assert.Single(field.Submitted.ToSeq())("brick").Run();
+
+        Assert.Equal<Key>([keys[2]], opened.Value);
     }
 
     public static TheoryData<Arrangement> Arrangements => [new Arrangement.List { Height = Fixed(320f) }, new Arrangement.Gallery { Tile = Fixed(96f), FillOdd = false }];

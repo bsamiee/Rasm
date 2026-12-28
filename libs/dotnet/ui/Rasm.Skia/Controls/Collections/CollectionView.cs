@@ -119,16 +119,17 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Selected = toHashSet(Selection.Of(Chosen).Ordered),
             Layout = context.Layout.Filter(static held => held.Settable),
         };
-        View drawn = shown.Arranged(context);
-        View marked = Items.Mixed ? drawn.WithState(StyleState.Mixed) : drawn;
-        return Query.Above(Disabled ? marked.WithState(StyleState.Disabled) : marked);
+        (View drawn, Option<IO<Unit>> first) = shown.Arranged(context);
+        View mixed = Items.Mixed ? drawn.WithState(StyleState.Mixed) : drawn;
+        View marked = Disabled ? mixed.WithState(StyleState.Disabled) : mixed;
+        return Arrangement is Arrangement.Table ? marked : Query.Above(marked, first);
     }
 
     // --- [ARRANGEMENTS]
 
-    private View Arranged(Context context) {
+    private (View Drawn, Option<IO<Unit>> First) Arranged(Context context) {
         (HashSet<Key> unfolded, Option<Key> owner) = Unfolded;
-        return Arrangement is Arrangement.Table ? Tabulated(context) : Listed(context.Remembered(
+        return Arrangement is Arrangement.Table ? (Tabulated(context), None) : Listed(context.Remembered(
             new CollectionContents<T>(Face, Identity, Holds, Arrangement is Arrangement.Tabs ? Search.Everything : Asked, context.Format.Culture) {
                 Indexed = Indexed,
                 Matched = Matched,
@@ -140,8 +141,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 Items = Current,
             }, static contents => contents.Rowed()));
 
-        View Listed(CollectionRows<T> rows)
-            => (rows.Keys.IsEmpty ? Query.Unfound(context.Format.Culture) : None).IfNone(() => Arrangement switch {
+        (View Drawn, Option<IO<Unit>> First) Listed(CollectionRows<T> rows)
+            => ((rows.Keys.IsEmpty ? Query.Unfound(context.Format.Culture) : None).IfNone(() => Arrangement switch {
                 Arrangement.List list => new ListRows<T>(this, rows, list).Drawn(context),
                 Arrangement.Form or Arrangement.Outline
                     => new ListRows<T>(this, rows, new Arrangement.List { Height = Sizing.Fill, ScrollChosenIntoView = true }).Drawn(context),
@@ -152,7 +153,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 Arrangement.Line or Arrangement.Sentence => Segmented(rows, context, static item => ListRows<T>.Faced(item).Stretched(PhysicalAxis.Horizontal)),
                 Arrangement.Tabs => Tabbed(rows, context),
                 Arrangement.Table => Tabulated(context),
-            });
+            }), Keyed.First(rows.Keys, Activating(rows.Find), Chosen));
     }
 
     private View Segmented(CollectionRows<T> rows, Context context, Func<ItemViews<T>, View> faced)
@@ -200,7 +201,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 var actions => Toolbar<T>.Listed(actions, SnapshotOf(Selected.Contains(key)
                     ? addresses.Filter(row => Selected.Contains(Keyed.Address(row.Path, ScopeDescendants))).Strict() : Lookup(key).ToSeq())),
             },
-            Find = Asked,
+            Find = Find,
+            Query = Query,
             Matched = Matched,
             Children = Children,
             ScopeDescendants = ScopeDescendants,

@@ -2,6 +2,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 
 namespace Rasm.Skia.Controls.Collections;
@@ -18,6 +19,11 @@ internal static class Keyed {
     internal static Bound<Selection> Chosen<T>(Bound<T> value, Func<T, Option<Key>> key, Func<T, Key, Option<T>> pick) where T : notnull
         => value.Focused(held => Some<Selection>(new Selection.One(key(held))),
             (held, chosen) => chosen.Lead.Bind(lead => pick(held, lead)).ToFin(Fault.Of(SkiaReason.Missing, value.Key)));
+
+    internal static Option<IO<Unit>> First(Seq<Key> keys, Option<Func<Key, IO<Unit>>> activated, Option<Bound<Selection>> chosen)
+        => keys.Head.Bind(key => activated.Map(run => run(key))
+            || chosen.Filter(static bound => bound.Settable).Map(bound => bound.Edited(new Edit<Selection>(EditPhase.Commit,
+                selection => selection.Pressed(keys, key, KeyModifiers.None, clicked: true)))));
 
     internal static Option<IO<Unit>> Toggled(Bound<HashSet<Key>> opened, Key key)
         => opened.Settable ? Some(opened.Edited(new Edit<HashSet<Key>>(EditPhase.Commit, held => held.SymmetricExcept([key])) { Value = opened.Value.IfNone([]) })) : None;

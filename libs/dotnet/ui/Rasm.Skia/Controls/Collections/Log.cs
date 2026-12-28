@@ -113,7 +113,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
                 Content = [new Layers { Style = new(StyleRole.Status) { States = Signal(level) } }, new Text(label),
                     new Text(group.Count.ToString(culture)) { Role = TypeRole.Note }],
             };
-        })).IfNone([]) + Query.Field.ToSeq();
+        })).IfNone([]) + Query.Field.Map<View>(static field => field).ToSeq();
         return entries.IsEmpty ? None : Some<View>(new Flex(PhysicalAxis.Horizontal, entries) {
             Style = StyleRole.Toolbar,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
