@@ -2,9 +2,9 @@
 
 #include "control.h"
 #include "evaluation.h"
+#include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "pictures.h"
 #include "preparation.h"
 
 #ifndef __METAL_VERSION__
