@@ -522,8 +522,7 @@ public:
         const auto results = results_of(request);
         const auto shows = [this](std::size_t at) { return windows_[at].record.drawn[0] > 0U && windows_[at].record.drawn[1] > 0U; };
         const auto seen = std::views::indices(windows_.size()) | std::views::filter(shows) | std::ranges::to<std::vector>();
-        std::ranges::for_each(
-            std::views::indices(filled ? 0UZ : windows_.size()), [&](std::size_t at) { fill(windows_[at], totals[at], kept(resources, at), slice(area_rows, areas, at)); });
+        std::ranges::for_each(std::views::indices(filled ? 0UZ : windows_.size()), [&](std::size_t at) { fill(windows_[at], totals[at], kept(resources, at), slice(area_rows, areas, at)); });
         std::ranges::for_each(std::views::indices(grown ? 0UZ : leaves.size()) | std::views::filter([&](std::size_t tree) { return trees.sizes[tree] > 0U; }),
             [&](std::size_t tree) { grow(tree, static_cast<std::uint32_t>(leaves[tree]), totals, resources, slice(tree_rows, trees, tree)); });
         std::ranges::for_each(std::span{seen}.first(results.empty() ? 0UZ : seen.size()),
@@ -605,9 +604,7 @@ private:
         state(over("vector_place_levels", record.level_count), {drawing, levels.written()}, {stated, batches});
         state(over("vector_place_counts", instances), {drawing, places.written(), strip_sums.written(), curve_sums.written()}, {stated, batches});
         std::ranges::for_each(std::span{sums}.first(instances > 0U ? sums.size() : 0U), [&](const Slice& held) { summed(plan_, held.resource, instances); });
-        state(over("vector_place", instances),
-            {drawing, places, strip_sums, curve_sums, placed.written(), strips.written(), levels.updated(), totals.updated()},
-            {stated, batches, measured});
+        state(over("vector_place", instances), {drawing, places, strip_sums, curve_sums, placed.written(), strips.written(), levels.updated(), totals.updated()}, {stated, batches, measured});
 
         // --- [OUTLINES]
 
@@ -633,9 +630,8 @@ private:
 
         // --- [EDGES]
 
-        state(over("vector_edges", window.reaches() ? traced * room.arcs : 0U),
-            {drawing, levels, placed, strips, tiles, arcs, segments, lists, references, edges.written(), totals.updated()},
-            {stated});
+        state(
+            over("vector_edges", window.reaches() ? traced * room.arcs : 0U), {drawing, levels, placed, strips, tiles, arcs, segments, lists, references, edges.written(), totals.updated()}, {stated});
     }
 
     auto made(const Shared_buffer& held) -> Resource {

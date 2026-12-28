@@ -174,8 +174,10 @@ typedef struct vector_view {
     uint32_t node_count MEANING("Nodes to draw, with what is inside them. 0 for all from the first");
     uint32_t regions PARAMETER(parameter_unit_one, 2U, 512U, "Regions a pixel is divided into at most, where several edges cross it") USUAL(2U, 16U);
     float flatness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pixels an outline may leave its curve by. 0 takes the finest step") USUAL(0x1p-11F, 0x1p-4F);
-    float spread PARAMETER(parameter_unit_pixel, 0.0F, 32768.0F, "Pixels from an edge at which distance ends, which finds edges as far beside the view. A distance needs more than 0, and a stroke answers inside its line alone at 0")
-        USUAL(0.0F, 256.0F);
+    float spread PARAMETER(parameter_unit_pixel,
+        0.0F,
+        32768.0F,
+        "Pixels from an edge at which distance ends, which finds edges as far beside the view. A distance needs more than 0, and a stroke answers inside its line alone at 0") USUAL(0.0F, 256.0F);
     float dither PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Amplitude of the noise in a gradient. One step of the format of the result hides its steps");
     uint32_t strokes MEANING("1 to trace the middles of strokes, which the stroke result is read from");
 } vector_view;

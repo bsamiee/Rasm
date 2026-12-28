@@ -299,19 +299,19 @@ static inline auto swept(const Sample tap, const float reach) -> decltype(tap(0.
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING(
-    "Prepares outlines once for any number of letters, sizes and views, and returns the bytes they take. Writes nothing where size is smaller. contour_counts states how many contours "
-    "each outline takes, in order, and every contour closes. tolerance is the farthest a curve may stray, in the space of the letter") size_t
-    vector_glyph_set_write(const vector_curve* _Nullable curves,
-        const vector_contour* _Nullable contours,
-        const uint32_t* _Nullable contour_counts,
-        uint32_t outline_count,
-        float tolerance,
-        void* _Nullable storage,
-        size_t size);
+[[gnu::nothrow]]
+MEANING("Prepares outlines once for any number of letters, sizes and views, and returns the bytes they take. Writes nothing where size is smaller. contour_counts states how many contours "
+        "each outline takes, in order, and every contour closes. tolerance is the farthest a curve may stray, in the space of the letter")
+size_t vector_glyph_set_write(const vector_curve* _Nullable curves,
+    const vector_contour* _Nullable contours,
+    const uint32_t* _Nullable contour_counts,
+    uint32_t outline_count,
+    float tolerance,
+    void* _Nullable storage,
+    size_t size);
 
-[[gnu::nothrow]] MEANING("Bytes of the tree over the outline of one tile of an atlas, 0 where it needs more than field_tree_leaf_limit leaves") size_t
-    vector_outline_tree_size(const vector_arc* _Nullable arcs, uint32_t arc_count);
+[[gnu::nothrow]] MEANING("Bytes of the tree over the outline of one tile of an atlas, 0 where it needs more than field_tree_leaf_limit leaves") size_t vector_outline_tree_size(
+    const vector_arc* _Nullable arcs, uint32_t arc_count);
 
 [[gnu::nothrow]] MEANING("Writes the tree an atlas of distances is read from. placed holds the channels an arc counts in, one bit each") void vector_outline_tree_write(
     const vector_arc* _Nullable arcs, uint32_t arc_count, field_tree* _Nonnull tree);

@@ -172,10 +172,8 @@ struct Painted_order {
 
 // --- [TREES]
 
-[[kernel]] void vector_tree_keys(const device vector_edge* const edges [[buffer(0)]],
-    device uint2* const pairs [[buffer(1)]],
-    device vector_edge* const gathered [[buffer(2)]],
-    constant vector_distance_part& part [[buffer(3)]]) {
+[[kernel]] void vector_tree_keys(
+    const device vector_edge* const edges [[buffer(0)]], device uint2* const pairs [[buffer(1)]], device vector_edge* const gathered [[buffer(2)]], constant vector_distance_part& part [[buffer(3)]]) {
     constexpr float cells = 0x1p16F;
     const uint index = grid_index().x;
     const uint row = part.first + index;
@@ -192,9 +190,7 @@ struct Painted_order {
     const auto placed = [&] {
         const vector_edge edge = gathered[pairs[index].y];
         const auto place = [](const packed_float2 at) { return packed_float3(float3(float2(at), 0.0F)); };
-        Tree_writer{tree, layout}.leaves()[index] = {
-            place(edge.start), edge.along.x, place(edge.control), edge.along.y, place(edge.end), 0U, edge.half_width, packed_float2(edge.side), field_none
-        };
+        Tree_writer{tree, layout}.leaves()[index] = {place(edge.start), edge.along.x, place(edge.control), edge.along.y, place(edge.end), 0U, edge.half_width, packed_float2(edge.side), field_none};
     };
     index == 0U ? void(*tree = layout) : void();
     index < layout.leaf_count ? placed() : void();
@@ -303,10 +299,12 @@ struct Painted_order {
         const float2 outward = metal::dot(way, reached.outward) < 0.0F ? -way : way;
         constant vector_batch& batch = batches[own.batch];
         const int2 cell = repeat_of(batch, own.copy);
-        rows[place] = {{block.items()[own.item].id, own.copy % metal::max(batch.placement_count, 1U), {cell.x, cell.y}, reached.inside ? -apart : apart, packed_float2(outward)},
+        rows[place] = {
+            {block.items()[own.item].id, own.copy % metal::max(batch.placement_count, 1U), {cell.x, cell.y}, reached.inside ? -apart : apart, packed_float2(outward)},
             own.batch,
             own.item,
-            uint(reached.inside)};
+            uint(reached.inside)
+        };
     };
     const Steps<vector_item_limit / simd_lanes> steps(asked.extent.x > 0U ? vector_steps(part.placed_count, simd_lanes) : 0U);
     const uint written = fold(

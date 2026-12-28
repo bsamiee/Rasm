@@ -43,7 +43,6 @@ struct Channel_distances {
     }
 };
 
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[vertex]] auto vector_glyph_vertex(const device vector_glyph* const glyphs [[buffer(0)]],
@@ -125,8 +124,7 @@ struct Channel_distances {
     const auto beside = [&](const device field_tree_node& node) {
         return metal::select(float4(INFINITY), float4(0.0F), float4(node.high[0]) >= at.x && float4(node.low[1]) <= at.y && float4(node.high[1]) >= at.y);
     };
-    const int winding =
-        tree.walked(0, beside, [](const int) { return 1.0F; }, [&](const field_tree_leaf leaf, const uint, const int sum) { return sum + arc_of(leaf).winding(float2(0.0F)); });
+    const int winding = tree.walked(0, beside, [](const int) { return 1.0F; }, [&](const field_tree_leaf leaf, const uint, const int sum) { return sum + arc_of(leaf).winding(float2(0.0F)); });
     const Channel_distances nearest = tree.walked(
         Channel_distances{float3(INFINITY), float3(-1.0F)},
         [&](const device field_tree_node& node) { return tree.apart(node, float3(at, 0.0F)); },

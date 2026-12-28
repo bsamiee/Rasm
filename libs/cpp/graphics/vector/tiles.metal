@@ -525,9 +525,7 @@ struct Clip_cover {
             const auto stored = [&] {
                 const uint slot = increment_count(totals.found.middles, totals.most);
                 const float side = run.half_width.x + run.half_width.y < 0.0F ? -1.0F : 1.0F;
-                slot < window.room.middles
-                    ? void(middles[slot] = {packed_float2(arc.start), packed_float2(arc.control), packed_float2(arc.end), run.along, packed_float2(half_width), side})
-                    : void();
+                slot < window.room.middles ? void(middles[slot] = {packed_float2(arc.start), packed_float2(arc.control), packed_float2(arc.end), run.along, packed_float2(half_width), side}) : void();
             };
             near ? stored() : void();
         };
@@ -536,7 +534,7 @@ struct Clip_cover {
             const float flatness = metal::max(window.flatness, 1.0F / float(vector_pixel_steps));
             stroke_middle(rows.source(shape, item.first_curve), rows.drawing.strokes()[item.stroke], widths, piece, {transform(shape.matrix)}, flatness, sink);
         };
-        seen && item.stroke != vector_none ? stroked() : void();
+        seen&& item.stroke != vector_none ? stroked() : void();
     };
     position < metal::min(totals.found.pieces, window.room.pieces) ? traced() : void();
 }
@@ -899,9 +897,7 @@ struct Clip_cover {
             const Tile_region region{levels, placed, strips, references, {drawing}, {window, tiles, segments, nullptr}, lists[tile_index(window, tile)], tile};
             const auto kept = [&](const Quadratic_arc run) {
                 const uint slot = increment_count(totals.found.edges, totals.most);
-                slot < window.room.edges
-                    ? void(edges[slot] = {packed_float2(run.start), packed_float2(run.control), packed_float2(run.end), packed_float2(0.0F), packed_float2(0.0F), 1.0F})
-                    : void();
+                slot < window.room.edges ? void(edges[slot] = {packed_float2(run.start), packed_float2(run.control), packed_float2(run.end), packed_float2(0.0F), packed_float2(0.0F), 1.0F}) : void();
             };
             (region.list.count > 0U && metal::any(arc.start != arc.end) && !region.whole()) ? Edge_search{region, arc, index}(kept) : void();
         };

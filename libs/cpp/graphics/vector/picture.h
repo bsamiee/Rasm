@@ -34,8 +34,9 @@ typedef struct vector_results {
     METAL_OBJECT(MTLTexture) _Nullable coverage MEANING("Share of each pixel the nodes cover, whatever their opacity");
     METAL_OBJECT(MTLTexture) _Nullable distance MEANING("Pixels to the nearest edge, negative inside, then the unit direction out of the shape, then coverage");
     METAL_OBJECT(MTLTexture) _Nullable multichannel_distance MEANING("Distance in three channels, for a map read larger than it was drawn");
-    METAL_OBJECT(MTLTexture) _Nullable stroke MEANING("Distance along the path, pixels from the middle with the left negative, half width in pixels, heading in radians, as vector_picture_role_stroke "
-                                                      "says. Distances along a long path need 32-bit floats");
+    METAL_OBJECT(MTLTexture)
+    _Nullable stroke MEANING("Distance along the path, pixels from the middle with the left negative, half width in pixels, heading in radians, as vector_picture_role_stroke "
+                             "says. Distances along a long path need 32-bit floats");
     METAL_OBJECT(MTLTexture) _Nullable identity MEANING("Name of the node on top over most of a pixel, 0 for empty ground, in a format of 32-bit unsigned integers");
 } vector_results;
 

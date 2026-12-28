@@ -21,6 +21,7 @@
 
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/vector/drawings.h"
 #include "graphics/vector/paints.h"
@@ -82,12 +83,14 @@ struct Drawing {
     std::vector<vector_shape> shapes{};
     std::vector<vector_group> groups{};
     std::vector<vector_instances> instances{};
+    std::vector<vector_placement> placements{};
     std::vector<vector_stroke> strokes{};
     std::vector<float> dashes{};
     std::vector<vector_paint> paints{};
     std::vector<vector_stop> stops{};
     std::vector<vector_mesh_point> mesh{};
     std::vector<id<MTLTexture>> images{};
+    shading_color_encoding encoding{};
 
     Drawing(std::uint32_t width, std::uint32_t height, simd_float4 background = simd_float4{0, 0, 0, 0})
         : view{
@@ -166,6 +169,8 @@ struct Drawing {
             .group_count = groups.size(),
             .instances = instances.data(),
             .instances_count = instances.size(),
+            .placements = placements.data(),
+            .placement_count = placements.size(),
             .strokes = strokes.data(),
             .stroke_count = strokes.size(),
             .dashes = dashes.data(),
@@ -177,7 +182,8 @@ struct Drawing {
             .mesh_points = mesh.data(),
             .mesh_point_count = mesh.size(),
             .images = reinterpret_cast<const __unsafe_unretained id<MTLTexture>*>(images.data()),
-            .image_count = images.size()
+            .image_count = images.size(),
+            .encoding = encoding
         };
     }
 

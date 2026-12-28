@@ -159,7 +159,9 @@ auto operation_of(const vector_picture& picture, std::span<const std::byte> plan
 // --- [PREPARATION]
 
 auto started(vector_picture& picture, const vector_preparation& stated) -> Preparing {
-    Prepared_views views{.views = viewed(stated.views, stated.view_count) | std::ranges::to<std::vector>(), .scratch = stated.scratch, .counts = picture.counts, .resources = std::vector<Bound>(role_count)};
+    Prepared_views views{
+        .views = viewed(stated.views, stated.view_count) | std::ranges::to<std::vector>(), .scratch = stated.scratch, .counts = picture.counts, .resources = std::vector<Bound>(role_count)
+    };
     views.resources[vector_picture_role_drawing].resource = picture.drawing;
     return {.picture = picture, .views = std::move(views)};
 }
@@ -177,7 +179,8 @@ auto opened(Preparing& preparing) -> std::expected<void, Failure> {
             views.resources[vector_picture_role_drawing].resource = picture.drawing;
             return asked();
         };
-        return views.resources[vector_picture_role_lists].resource != nil && names(plan_of(stated), vector_picture_role_counts) ? restart() : std::expected<std::vector<std::byte>, Failure>{std::move(stated)};
+        return views.resources[vector_picture_role_lists].resource != nil && names(plan_of(stated), vector_picture_role_counts) ? restart()
+                                                                                                                                : std::expected<std::vector<std::byte>, Failure>{std::move(stated)};
     };
     return asked().and_then(counted_again).and_then([&](std::vector<std::byte> stated) {
         plan = std::move(stated);
