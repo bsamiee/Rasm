@@ -214,21 +214,18 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
         const material_tone shown = matter.tone(*this);
         const shading_surface_properties cover = shade_deposit(held.surface, matter, *this);
         const Dual<2> lying = depth * area;
-        const Surface_state holding = held.replaced(cover, area, kind, held.pores).raised(lying * (1.0F - matter.loose));
-        const Surface_state stood = matter.loose > 0.0F ? holding.strewn(lying * matter.loose, matter.face(shown)) : holding;
-        const Dual<2> hidden = area * -expm1(depth * -matter.scattering);
-        const Dual<2> open = mix(held.pores, matter.porosity, hidden);
+        const Dual<2> hides = -expm1(depth * -matter.scattering);
+        const Dual<2> open = mix(held.pores, matter.porosity, hides);
         const auto cleared = [&] { return held.soaked_under(held.bands(), Pigment::from(float3(shown.color), matter.scattering) * depth.value, matter.ior, matter.porosity, open.value); };
         const auto veiled = [&]() -> shading::Soaked_face {
-            const float hides = hiding(matter);
-            return {metal::mix(held.soaked.tint, float3(1.0F), hides), held.soaked.view * (1.0F - hides), held.soaked.roughness, held.soaked.mirror};
+            return {metal::mix(held.soaked.tint, float3(1.0F), hides.value), held.soaked.view * (1.0F - hides.value), held.soaked.roughness, held.soaked.mirror};
         };
-        return stood.with<&Surface_state::deposit, &Surface_state::color_ior, &Surface_state::pores, &Surface_state::flakes, &Surface_state::soaked>(
-            held.deposit + (1.0F - held.deposit) * hidden.value,
-            held.color_ior_beside(1.0F, matter.porosity, hidden.value),
-            open,
-            held.flakes.thinned(1.0F - hidden.value),
-            held.soaked_beside(cover, depth.value * matter.porosity > 0.0F ? cleared() : veiled(), open.value, open.value, area.value));
+        const auto wet = depth.value * matter.porosity > 0.0F ? cleared() : veiled();
+        const Surface_state holding = held.replaced(cover, area, kind, open, 1.0F, wet).raised(lying * (1.0F - matter.loose));
+        const Surface_state stood = matter.loose > 0.0F ? holding.strewn(lying * matter.loose, matter.face(shown)) : holding;
+        const float hidden = area.value * hides.value;
+        return stood.with<&Surface_state::deposit, &Surface_state::color_ior, &Surface_state::flakes>(
+            held.deposit + (1.0F - held.deposit) * hidden, held.color_ior_beside(1.0F, matter.porosity, hidden), held.flakes.thinned(1.0F - hidden));
     });
 }
 

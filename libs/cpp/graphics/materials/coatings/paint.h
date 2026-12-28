@@ -414,7 +414,7 @@ template <typename Body>
         const Dual<2> bed = with<&Dual<2>::slope_covariance>(ground.coat, ground.coat.slope_covariance * metal::mix(1.0F, response * response, area.value));
         const Dual<2> hollow = film.porosity * (1.0F - hand.closed);
         const Dual<2> left = mix(ground.pores, hollow, area);
-        const auto cleared = [&] { return ground.soaked_under(met, layer.pigment + layer.upper, film.ior, hollow.value, left.value); };
+        const auto cleared = [&] { return ground.soaked_under(met, layer.pigment + layer.upper, film.ior, hollow.value, hollow.value); };
         const auto face = shade_film(finish, layer, ground, met, closed, depth.value, clear.value, chalked, hand.tone);
         const Surface_state coated = ground.with<&Surface_state::surface,
             &Surface_state::height,
@@ -431,7 +431,7 @@ template <typename Body>
             &Surface_state::color_ior>(phase_mixed(ground.surface, face, area.value),
             mix(ground.height, bed + depth, opaque) + lifted * area,
             bed + (depth + lifted) * area,
-            ground.soaked_beside(face, hollow.value > 0.0F ? cleared() : shading::Soaked_face{}, hollow.value > 0.0F ? left.value : 0.0F, left.value, area.value),
+            ground.soaked_beside(face, hollow.value > 0.0F ? cleared() : shading::Soaked_face{}, hollow.value, left.value, area.value),
             left,
             mix(ground.pore_depth, depth, area),
             ground.pore_light * (1.0F - opaque),

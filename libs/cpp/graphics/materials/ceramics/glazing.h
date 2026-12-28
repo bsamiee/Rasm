@@ -279,11 +279,8 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
             float(luster.metalness * luster.cover > 0.0F),
             luster.cover,
             ior);
-        const float covered = shape_coverage(mark.edge, bleeding).value * kept.value * (luster.metalness > 0.0F ? load : 1.0F);
-        return glazed
-            .with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked>(
-                phase_mixed(under, enamel, covered), glazed.color_ior_beside(ior, 0.0F, covered), glazed.soaked_beside(enamel, {}, 0.0F, glazed.pores.value, covered))
-            .raised(raised);
+        const Dual<2> covered = shape_coverage(mark.edge, bleeding) * kept * (luster.metalness > 0.0F ? load : 1.0F);
+        return glazed.replaced(enamel, covered, glazed.constituent, 0.0F, ior).raised(raised);
     });
 }
 

@@ -195,7 +195,7 @@ struct Surface_wall {
     auto nearer(const Surface_wall other) const -> Surface_wall { return other.away() < away() ? other : *this; }
 
     auto following(const Surface_wall candidate, const Surface_wall first) const -> Surface_wall {
-        const bool same = candidate.from == first.from && candidate.depth == first.depth && candidate.distance.value == first.distance.value && candidate.lean == first.lean
+        const bool same = metal::all(float4(candidate.from, candidate.depth, candidate.distance.value, candidate.lean) == float4(first.from, first.depth, first.distance.value, first.lean))
                           && metal::all(float2(candidate.distance.slope) == float2(first.distance.slope));
         const bool apart = candidate.depth <= first.from || candidate.from >= first.depth;
         const bool separate = depth <= first.from || from >= first.depth;
@@ -494,7 +494,8 @@ struct Surface_state {
 
     MEANING("Another matter in view over that share, open to liquids by its own pores, whose color was worked out through a face of that index. One that is this matter changed passes both on")
     [[gnu::always_inline]] auto
-    replaced(const shading_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F, const float index = 1.0F) const -> Surface_state {
+    replaced(const shading_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F, const float index = 1.0F, const shading::Soaked_face wet = {}) const
+        -> Surface_state {
         return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
             const Dual<2> left = mix(pores, open, share);
             const float kept = safe_div(metal::min(left.value, pores.value), pores.value, 1.0F);
@@ -513,7 +514,7 @@ struct Surface_state {
                 left,
                 cells.field() * kept,
                 pore_light * (1.0F - share),
-                soaked_beside(other, {}, open.value, left.value, share.value));
+                soaked_beside(other, wet, open.value, left.value, share.value));
         });
     }
 
