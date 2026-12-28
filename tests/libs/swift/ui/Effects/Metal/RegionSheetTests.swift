@@ -34,7 +34,7 @@ import simd
     {
         var whole = border
         whole.style.styles.append(.fill(.clear))
-        let regions = unsafe border.body.lowered(in: EffectFrame(size: border.frame.size)).regions
+        let regions = unsafe border.body.lowered(in: EffectFrame(size: border.frame.size)).edge.regions
         #expect(border.opening(around: regions) > 0)
         #expect(whole.opening(around: regions) < 0)
         let (framed, full) = (try await RegionSheet(groups: [border]).drawn(), try await RegionSheet(groups: [whole]).drawn())
@@ -81,10 +81,54 @@ import simd
 
     @Test func aPictureFillsItsOutlineAlone() async throws {
         let picture = try GPU.current.device.texture(.rgba16, 40, 40) { x, _ in x < 20 ? SIMD4<Float16>(1, 0, 0, 1) : SIMD4(0, 0, 1, 1) }
-        let image = try await RegionSheet(groups: [RegionGroup(SurfaceRegion(Self.window.frame, radius: 14), style: RegionStyle(), picture: picture)]).drawn()
+        let image = try await RegionSheet(groups: [RegionGroup(SurfaceRegion(Self.window.frame, radius: 14), style: RegionStyle(), picture: .texture(picture))]).drawn()
         #expect(image[20, 32] == SIMD4(1, 0, 0, 1))
         #expect(image[44, 32] == SIMD4(0, 0, 1, 1))
         #expect([image[12, 12], image[51, 12], image[12, 51], image[51, 51], image[4, 32]].allSatisfy { pixel in pixel == .zero })
+    }
+
+    @Test func everyGroupShowsItsOwnPictureHoweverManyThereAre() async throws {
+        let device = try GPU.current.device
+        let places = (0..<100).map { index in (shade: Float16(index + 1) / 128, corner: SIMD2(6 * (index % 10), 6 * (index / 10))) }
+        let groups = try places.map { shade, corner in
+            let picture = try device.texture(.rgba16, 2, 2) { _, _ in SIMD4<Float16>(shade, 0, 0, 1) }
+            return RegionGroup(SurfaceRegion(CGRect(x: corner.x, y: corner.y, width: 4, height: 4)), style: RegionStyle(), picture: .texture(picture))
+        }
+        let image = try await RegionSheet(groups: groups).drawn()
+        #expect(places.allSatisfy { shade, corner in abs(image[corner.x + 2, corner.y + 2].x - shade) < 0.001 })
+    }
+
+    @Test(arguments: [(0, SIMD4(1, 0, 0, 1)), (1, SIMD4(0, 0, 1, 1))] as [(Double, SIMD4<Float16>)]) func aChangingPictureStartsAsItsFirstAndEndsAsItsSecondWithinItsPart(
+        progress: Double, color: SIMD4<Float16>
+    ) async throws {
+        let device = try GPU.current.device
+        let first = try device.texture(.rgba16, 8, 8) { _, _ in SIMD4<Float16>(1, 0, 0, 1) }
+        let second = try device.texture(.rgba16, 8, 8) { _, _ in SIMD4<Float16>(0, 0, 1, 1) }
+        let change = RegionPicture.change(
+            PictureTransition<FlatGeometry>.burn, from: .texture(first), to: .texture(second), progress: progress, within: CGRect(x: 16, y: 16, width: 32, height: 32))
+        let image = try await RegionSheet(groups: [RegionGroup(SurfaceRegion(CGRect(x: 0, y: 0, width: 64, height: 64)), style: RegionStyle(), picture: change)]).drawn()
+        #expect(simd_distance(SIMD4<Float>(image[32, 32]), SIMD4<Float>(color)) < 0.01)
+        #expect([image[8, 32], image[56, 32], image[32, 8], image[32, 56]].allSatisfy { pixel in pixel == .zero })
+    }
+
+    @Test func glassOverADrawnSheetShowsTheGroupsBeneathIt() async throws {
+        let half = RegionGroup(SurfaceRegion(CGRect(x: 0, y: 0, width: 20, height: 40)), style: RegionStyle(styles: [.fill(.red)]))
+        let glass = LayerSurface(material: .glass(dispersion: 0), backing: LayerBacking(thickness: 0), lighting: LayerLighting(lamps: [], room: LayerRoom(intensity: 0)))
+        let image = try await RegionSheet(groups: [RegionGroup(Self.window, style: RegionStyle(surface: glass), picture: .sheet([half]))]).drawn()
+        #expect(image[20, 32].x > 0.8)
+        #expect(image[44, 32].x < 0.05)
+    }
+
+    @Test func aPartOfASheetIsThatPartOfTheWhole() async throws {
+        let sheet = RegionSheet(groups: [Self.border(.glow, thickness: 2), RegionGroup(Self.window, style: RegionStyle(styles: [.fill(.red)]))])
+        let part = CGRect(x: 8, y: 4, width: 20, height: 40)
+        let (whole, cut) = (try await sheet.drawn(), try await sheet.drawn(showing: part))
+        #expect((0..<40).allSatisfy { y in (0..<20).allSatisfy { x in simd_distance(SIMD4<Float>(cut[x, y]), SIMD4<Float>(whole[x + 8, y + 4])) < 0.001 } })
+    }
+
+    @Test func aSheetWithoutGroupsIsClear() async throws {
+        let image = try await RegionSheet(groups: []).drawn()
+        #expect(image.values.allSatisfy { pixel in pixel == .zero })
     }
 
     @Test func aSheetWithASourceIsDrawnOverIt() async throws {
@@ -150,13 +194,14 @@ import simd
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RegionSheet {
-    fileprivate func drawn(over source: (any MTLTexture)? = nil) async throws -> Raster<SIMD4<Float16>> {
+    fileprivate func drawn(over source: (any MTLTexture)? = nil, showing part: CGRect? = nil) async throws -> Raster<SIMD4<Float16>> {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
-        let target = try device.output(.rgba16, source?.width ?? 64, source?.height ?? 64)
+        let target = try device.output(.rgba16, source?.width ?? part.map { part in Int(part.width) } ?? 64, source?.height ?? part.map { part in Int(part.height) } ?? 64)
         let context = EffectContext(destination: .extendedLinearSRGB)
+        let frame = part.map { part in EffectFrame(bounds: CGRect(x: 0, y: 0, width: 64, height: 64), context: context, canvas: part) } ?? EffectFrame(covering: target, context: context)
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try encode(EffectTextures(source: source, destination: target, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: target, context: context), into: &graph)
+            try encode(EffectTextures(source: source, destination: target, session: ComputeEffectSession(device: device)), in: frame, into: &graph)
         }
         try #require(try await ring.awaitCompletion(ticket).error == nil)
         return try target.raster(.rgba16)
