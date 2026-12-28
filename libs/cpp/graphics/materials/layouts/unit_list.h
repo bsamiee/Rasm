@@ -69,7 +69,7 @@ typedef struct material_unit_object {
 
 MATERIAL_ROWS(material_unit_object);
 
-typedef struct material_unit_window {
+typedef struct material_unit_search {
     packed_float3 low MEANING("Corner of the region on the wall");
     packed_float2 cell MEANING("Sides of a square that is searched at once, no wider than the smallest unit");
     uint32_t across MEANING("Axis the squares run along, 0 to 2");
@@ -78,7 +78,7 @@ typedef struct material_unit_window {
     uint32_t unit_capacity;
     uint32_t corner_capacity;
     material_unit_state state;
-} material_unit_window;
+} material_unit_search;
 
 typedef struct material_unit_totals {
     uint32_t units MEANING("Units found, those past the capacity included");
@@ -91,7 +91,7 @@ typedef struct material_unit_measure {
     packed_float3 high;
 } material_unit_measure;
 
-static_assert(sizeof(material_unit_window) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 36U);
+static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 36U);
 static_assert(sizeof(material_set_corner) == 12U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
 static_assert(sizeof(material_set_unit) == 88U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 56U);
 static_assert(sizeof(material_unit_object) == 64U && alignof(material_unit_object) == 8U);
