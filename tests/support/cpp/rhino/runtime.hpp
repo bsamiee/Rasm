@@ -18,8 +18,8 @@
 #include <string_view>
 #include <utility>
 
-#include "rhino/geometry_kernel.hpp"
-#include "rhino/headless_document.hpp"
+#include "geometry_kernel.hpp"
+#include "headless_document.hpp"
 #include "rhino/session/interface.h"
 #include "rhino/session/interface_digest.h"
 #include "rhino/session/library.h"

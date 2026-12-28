@@ -13,8 +13,8 @@
 #include <ranges>
 #include <span>
 
-#include "bench/ledger.h"
-#include "bench/trace.hpp"
+#include "ledger.h"
+#include "trace.hpp"
 
 namespace {
 

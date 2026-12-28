@@ -21,7 +21,7 @@
 #include <variant>
 #include <vector>
 
-#include "metal/compute_harness.hpp"
+#include "compute_harness.hpp"
 
 namespace test::metal {
 

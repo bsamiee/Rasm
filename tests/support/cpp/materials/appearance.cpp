@@ -1,4 +1,4 @@
-#include "materials/appearance.hpp"
+#include "appearance.hpp"
 
 #include <algorithm>
 #include <array>

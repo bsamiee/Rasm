@@ -11,8 +11,8 @@
 #include <optional>
 #include <tuple>
 
-#include "bench/ledger.h"
-#include "bench/trace.hpp"
+#include "ledger.h"
+#include "trace.hpp"
 
 #define BENCH_OBJC_HOOK(symbol, counter) "counted " #symbol ", objc_" #counter "\n"
 __asm__(R"(

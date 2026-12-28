@@ -1,4 +1,4 @@
-#include "bench/runner.hpp"
+#include "runner.hpp"
 
 #include <benchmark/benchmark_api.h>
 #include <benchmark/counter.h>
@@ -39,10 +39,10 @@
 #include <variant>
 #include <vector>
 
-#include "bench/host.hpp"
-#include "bench/ledger.h"
-#include "bench/metric.hpp"
-#include "bench/oracle.hpp"
+#include "host.hpp"
+#include "ledger.h"
+#include "metric.hpp"
+#include "oracle.hpp"
 
 namespace bench {
 namespace {

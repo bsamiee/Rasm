@@ -13,8 +13,8 @@
 #include <new>
 #include <ranges>
 
-#include "bench/ledger.h"
-#include "bench/trace.hpp"
+#include "ledger.h"
+#include "trace.hpp"
 
 extern "C" auto system_malloc(std::size_t size) noexcept -> void* __asm__("__libc_malloc");
 
