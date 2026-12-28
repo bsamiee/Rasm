@@ -168,12 +168,27 @@ class Clipping(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
     low_channels: NDArray[numpy.bool]
     high_channels: NDArray[numpy.bool]
+    covered: NDArray[numpy.bool]
 
     @classmethod
     def of(cls, codes: NDArray[numpy.uint8 | numpy.uint16]) -> Self:
         """Returns channel masks at code endpoints of array dtype."""
         color, covered = codes[..., :3], numpy.asarray((codes[..., 3:] > 0).all(axis=-1), dtype=numpy.bool)
-        return cls(low_channels=(color == 0) & covered[..., None], high_channels=(color == numpy.iinfo(codes.dtype).max) & covered[..., None])
+        return cls(low_channels=(color == 0) & covered[..., None], high_channels=(color == numpy.iinfo(codes.dtype).max) & covered[..., None], covered=covered)
+
+    @property
+    def low(self) -> NDArray[numpy.bool]:
+        """Pixels with a channel at the lowest code."""
+        return self.low_channels.any(axis=-1)
+
+    @property
+    def high(self) -> NDArray[numpy.bool]:
+        """Pixels with a channel at the highest code."""
+        return self.high_channels.any(axis=-1)
+
+    def percent(self, clipped: NDArray[numpy.bool]) -> float:
+        """Share of covered pixels a mask holds, in percent."""
+        return 100.0 * numpy.count_nonzero(clipped) / max(1, numpy.count_nonzero(self.covered))
 
 
 class Bands(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -232,6 +247,14 @@ class Chromaticity(ArrayRecord, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def stop_contours(samples: Samples) -> NDArray[numpy.bool]:
+    """Marks covered pixels whose right or lower neighbor lies in another whole stop from middle gray."""
+    stops, held = numpy.floor(StopHistogram.stop_of(samples.luminance)), samples.finite
+    down = numpy.pad(held[:-1] & held[1:] & (stops[1:] != stops[:-1]), ((0, 1), (0, 0)))
+    across = numpy.pad(held[:, :-1] & held[:, 1:] & (stops[:, 1:] != stops[:, :-1]), ((0, 0), (0, 1)))
+    return down | across
+
+
 def density_trace(density: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float32], NDArray[numpy.float32]]:
     """Returns occupied bin centers in unit coordinates and normalized log-count weights."""
     indices = numpy.nonzero(density > 0.0)
@@ -243,4 +266,4 @@ def density_trace(density: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float3
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bands", "ChromaticProfile", "Chromaticity", "Clipping", "Histogram", "StopHistogram", "Vectorscope", "density_trace"]
+__all__ = ["Bands", "ChromaticProfile", "Chromaticity", "Clipping", "Histogram", "StopHistogram", "Vectorscope", "density_trace", "stop_contours"]

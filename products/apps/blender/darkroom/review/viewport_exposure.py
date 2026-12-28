@@ -13,7 +13,6 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 import numpy
-from numpy.typing import NDArray
 import PyOpenColorIO
 from rasm.image_data.color.views import viewed, working_space
 
@@ -43,12 +42,9 @@ from rasm.editors.image_editor.quads import QuadEdit, QuadHandles
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.editors.theme import display_color, Metrics, Spacing
-from rasm.rasters.analysis.metering import Meter, Samples
-from rasm.rasters.color.colorimetry import bradford_matrix
+from rasm.rasters.analysis.metering import Meter, neutral_levels
 from rasm.rasters.color.lattices import Lattice, Logarithmic
-from rasm.rasters.color.processors import basis, GRAY, processor, WorkingSpace
-from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.files.buffers import applied
+from rasm.rasters.color.processors import luma, processor
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import accumulated, combined, converted_value, Outcome, typed
@@ -441,17 +437,27 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 return Ok(NOTHING)
             reduce = partial(LUMINANCE_REDUCERS[addon].reduce, weights=weights, selection=meter.middle.window if meter.center_weight else None)
 
+            curve = view.curve_processor().map(lambda built: Some(built.getDefaultCPUProcessor())) if view.curve_lut is not None else Ok(NOTHING)
+            undoing = Ok(inverse) if inverse.is_some() else curve
+
             def reduced(projection: CameraProjection) -> Outcome[LuminanceHistogram]:
                 return viewport_texture(OFFSCREENS[addon], surface, at, projection, reduce, do_color_management=managed)
 
-            def scored(histogram: LuminanceHistogram) -> Outcome[Option[Option[float]]]:
-                return log_luminance(histogram, view=view, inverse=inverse, compensation=compensation, weights=weights).map(lambda levels: Some(histogram_stops(histogram, meter, levels)))
+            def scored(histogram: LuminanceHistogram, undone: Option[PyOpenColorIO.CPUProcessor]) -> Option[Option[float]]:
+                (low, high), bins = histogram.log_range, histogram.counts.size
+                shown = low + (numpy.arange(bins, dtype=numpy.float64) + 0.5) * (high - low) / bins
+                levels = undone.map(lambda cpu: neutral_levels(shown, cpu, numpy.array(weights), gain=compensation)).default_with(lambda: shown + math.log2(compensation))
+                return Some(meter.counted_stops(histogram.counts, levels, middle=histogram.selected))
 
-            return capture_projection(scene, viewport.space, viewport.projection, depsgraph, (surface.width, surface.height), region=meter.region).bind(reduced).bind(scored)
+            return (
+                capture_projection(scene, viewport.space, viewport.projection, depsgraph, (surface.width, surface.height), region=meter.region)
+                .bind(reduced)
+                .bind(lambda histogram: undoing.map(partial(scored, histogram)))
+            )
 
         inverse = Sampling.of(config, scene, entries, Some(view)).map(lambda request: INVERSES[addon].value(scene.session_uid, request)) if managed else Ok(NOTHING)
         compensation = self.gain(addon, scene, enabled=Enabled.PREVIEW).map(lambda stops: math.exp2(-stops)) if viewport.composited else Ok(1.0)
-        return combined(graph, inverse, compensation, working_luma_weights(config, working_space(), view, apply_white_balance=not managed)).bind(captured)
+        return combined(graph, inverse, compensation, (luma if managed else view.luma)(config, working_space()).map(lambda row: (float(row[0]), float(row[1]), float(row[2])))).bind(captured)
 
     @staticmethod
     def record_reading(
@@ -560,58 +566,6 @@ def scheduled(addon: Addon, schedule: Callable[[Observation], None], wanted: Obs
     """Makes a measurement the one its viewport waits for."""
     MEASUREMENTS[addon].pending[wanted.key] = wanted
     schedule(wanted)
-
-
-# --- [LUMINANCE]
-
-
-def working_luma_weights(config: PyOpenColorIO.Config, working: WorkingSpace | str, view: DisplayView, *, apply_white_balance: bool) -> Outcome[tuple[float, float, float]]:
-    """Returns the luminance weights of a working space, seen under the view's white balance when it applies."""
-    white = view.white_balance if apply_white_balance else None
-
-    def weights(matrix: NDArray[numpy.float64]) -> tuple[float, float, float]:
-        y = matrix[1] if white is None else bradford_matrix(white.xyz, matrix.sum(axis=1))[1] @ matrix
-        return float(y[0]), float(y[1]), float(y[2])
-
-    return basis(config, working).map(weights)
-
-
-def histogram_stops(histogram: LuminanceHistogram, meter: Meter, log_luminance: NDArray[numpy.float64], /) -> Option[float]:
-    """Returns the stops to middle gray of a log-luminance histogram under a meter's trims and center weight."""
-    counts = histogram.counts
-    cumulative = numpy.cumsum(counts, dtype=numpy.float64)
-    total = float(cumulative[-1])
-    if not total:
-        return NOTHING
-    low, high = sorted((meter.low * total / 100.0, meter.high * total / 100.0))
-    start = min(math.floor(low), int(total) - 1)
-    stop = max(math.ceil(high), start + 1)
-    kept = numpy.clip(numpy.minimum(cumulative, stop) - numpy.maximum(cumulative - counts, start), 0.0, None)
-    middle = histogram.selected
-    center_share = 1.0 if middle is None else numpy.divide(middle, counts, out=numpy.zeros_like(kept), where=counts > 0)
-    weights = kept * (1.0 - meter.center_weight * (1.0 - center_share))
-    return Some(weights).filter(lambda found: bool(found.any())).map(lambda found: math.log2(GRAY) - float(numpy.average(log_luminance, weights=found)))
-
-
-def log_luminance(
-    histogram: LuminanceHistogram, *, view: DisplayView, inverse: Option[PyOpenColorIO.CPUProcessor], compensation: float, weights: tuple[float, float, float]
-) -> Outcome[NDArray[numpy.float64]]:
-    """Returns the scene log luminance of each histogram bin, before the compositor's color and exposure."""
-    (low, high), bins = histogram.log_range, histogram.counts.size
-    centers = low + (numpy.arange(bins, dtype=numpy.float64) + 0.5) * (high - low) / bins
-
-    def mapped(cpu: PyOpenColorIO.CPUProcessor) -> NDArray[numpy.float64]:
-        neutral = numpy.broadcast_to(numpy.exp2(centers)[:, None], (centers.size, len(weights))).astype(numpy.float32)
-        luminance = numpy.matmul(applied(cpu, neutral), weights, dtype=numpy.float64) * compensation
-        return numpy.asarray(numpy.log2(numpy.maximum(luminance, Samples.floor)), dtype=numpy.float64)
-
-    match inverse, view.curve_lut:
-        case Some(cpu), _:
-            return Ok(mapped(cpu))
-        case _, numpy.ndarray():
-            return view.curve_processor().map(lambda proc: mapped(proc.getDefaultCPUProcessor()))
-        case _:
-            return Ok(centers + math.log2(compensation))
 
 
 # --- [DRAWING]

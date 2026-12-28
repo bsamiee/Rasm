@@ -24,7 +24,7 @@ from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.drawing.textures import uploaded
 from rasm.editors.image_editor.viewers import image_editors, mask_texture
 from rasm.rasters.analysis.metering import Samples
-from rasm.rasters.analysis.scopes import Clipping, StopHistogram
+from rasm.rasters.analysis.scopes import Clipping, stop_contours, StopHistogram
 from rasm.rasters.color.processors import basis
 from rasm.rasters.color.viewing import converted_image, DisplayView
 from rasm.rasters.files.buffers import rgba
@@ -73,20 +73,14 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     # --- [CLIPPING]
 
     @cached_property
-    def clipped(self) -> Outcome[Option[tuple[NDArray[numpy.bool], NDArray[numpy.bool]]]]:
-        """Pixels with a channel at the lowest and at the highest code of the written file, absent for a file without integer codes."""
-
-        def ends(codes: NDArray[numpy.uint8 | numpy.uint16]) -> tuple[NDArray[numpy.bool], NDArray[numpy.bool]]:
-            found = Clipping.of(codes)
-            return found.low_channels.any(axis=-1), found.high_channels.any(axis=-1)
-
-        return self.codes.map(lambda held: held.map(ends))
+    def clipped(self) -> Outcome[Option[Clipping]]:
+        """Pixels with a channel at the lowest or highest code of the written file, absent for a file without integer codes."""
+        return self.codes.map(lambda held: held.map(Clipping.of))
 
     @cached_property
     def clipped_share(self) -> Option[tuple[float, float]]:
         """Shares of covered pixels at the lowest and highest code, in percent."""
-        covered = max(1, int(numpy.count_nonzero(self.linear[..., 3])))
-        return self.clipped.to_option().bind(lambda held: held).map(lambda ends: (100.0 * numpy.count_nonzero(ends[0]) / covered, 100.0 * numpy.count_nonzero(ends[1]) / covered))
+        return self.clipped.to_option().bind(lambda held: held).map(lambda found: (found.percent(found.low), found.percent(found.high)))
 
     # --- [TEXTURES]
 
@@ -94,8 +88,8 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def clipping_textures(self) -> Outcome[Option[tuple[gpu.types.GPUTexture, gpu.types.GPUTexture]]]:
         """Uploads both clipping masks at the first draw that asks for one."""
 
-        def uploads(ends: tuple[NDArray[numpy.bool], NDArray[numpy.bool]]) -> Outcome[Option[tuple[gpu.types.GPUTexture, gpu.types.GPUTexture]]]:
-            low, high = (mask_texture(mask.astype(numpy.float32)) for mask in ends)
+        def uploads(found: Clipping) -> Outcome[Option[tuple[gpu.types.GPUTexture, gpu.types.GPUTexture]]]:
+            low, high = (mask_texture(mask.astype(numpy.float32)) for mask in (found.low, found.high))
             return combined(low, high).outcome.map(Some)
 
         return self.clipped.bind(lambda held: held.map(uploads).default_value(Ok(NOTHING)))
@@ -103,8 +97,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     @cached_property
     def contour_texture(self) -> Outcome[gpu.types.GPUTexture]:
         """Uploads a line at each whole stop from middle gray."""
-        samples = Samples.in_basis(self.linear, self.basis)
-        return mask_texture(stop_contours(samples.luminance, samples.finite))
+        return mask_texture(stop_contours(Samples.in_basis(self.linear, self.basis)).astype(numpy.float32))
 
     @cached_property
     def display_texture(self) -> Outcome[gpu.types.GPUTexture]:
@@ -235,11 +228,3 @@ def shown_frame(addon: Addon, context: bpy.types.Context, /) -> Option[Frame]:
 def shown_editors() -> tuple[tuple[bpy.types.Scene, bpy.types.SpaceImageEditor], ...]:
     """Returns every Image Editor and Render Viewer on screen with the scene of its window."""
     return tuple((at.window.scene, space) for at in IMAGE_AREA.areas() if isinstance(space := at.area.spaces.active, bpy.types.SpaceImageEditor))
-
-
-def stop_contours(luminance: NDArray[numpy.float64], covered: NDArray[numpy.bool], /) -> NDArray[numpy.float32]:
-    """Marks pixels whose right or lower neighbor lies in another whole stop from middle gray."""
-    stops = numpy.floor(StopHistogram.stop_of(luminance))
-    rows = numpy.pad(covered[:-1, :] & covered[1:, :] & (stops[1:, :] != stops[:-1, :]), ((0, 1), (0, 0)))
-    columns = numpy.pad(covered[:, :-1] & covered[:, 1:] & (stops[:, 1:] != stops[:, :-1]), ((0, 0), (0, 1)))
-    return numpy.asarray(rows | columns, dtype=numpy.float32)

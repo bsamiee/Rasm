@@ -13,7 +13,7 @@ import PyOpenColorIO
 from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, GRAY, WorkingSpace
 from rasm.rasters.errors import RasterReason
-from rasm.rasters.files.buffers import unassociated
+from rasm.rasters.files.buffers import applied, unassociated
 from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Fault, Outcome
 from rasm.records.fields import Percent, Unit
@@ -144,12 +144,28 @@ class Meter(msgspec.Struct, frozen=True, kw_only=True):
         def metered(samples: Samples) -> Option[float]:
             covered = samples.finite
             found, weights = samples.luminance[covered], numpy.where(self.middle.mask(*samples.covered.shape), 1.0, 1.0 - self.center_weight)[covered]
-            start = min(math.floor(found.size * min(self.low, self.high) / 100.0), found.size - 1)
-            stop = max(math.ceil(found.size * max(self.low, self.high) / 100.0), start + 1)
+            start, stop = self._ranks(found.size)
             kept = numpy.argsort(found, stable=True)[start:stop] if stop - start < found.size else numpy.s_[:]
             return Some(weights[kept]).filter(lambda selected: bool(selected.sum(dtype=numpy.float64) > 0.0)).map(lambda selected: Samples.stops(found[kept], selected))
 
         return Samples.of(config, plane[self.region.window(*plane.shape[:2])], working=working).map(metered)
+
+    def counted_stops(self, counts: NDArray[numpy.integer], levels: NDArray[numpy.float64], /, *, middle: NDArray[numpy.integer] | None = None) -> Option[float]:
+        """Returns stops to scene gray from pixel counts at ascending log2 luminance `levels`, `middle` the counts inside the middle region, or absence without weighted samples."""
+        upper = numpy.cumsum(counts, dtype=numpy.float64)
+        total = int(upper[-1])
+        if not total:
+            return NOTHING
+        start, stop = self._ranks(total)
+        kept = numpy.maximum(numpy.minimum(upper, stop) - numpy.maximum(upper - counts, start), 0.0)
+        inside = 1.0 if middle is None else numpy.divide(middle, counts, out=numpy.zeros_like(kept), where=counts > 0)
+        weights = kept * (1.0 - self.center_weight * (1.0 - inside))
+        return Some(math.log2(GRAY) - float(numpy.average(levels, weights=weights))) if weights.any() else NOTHING
+
+    def _ranks(self, total: int) -> tuple[int, int]:
+        """First rank and end of the samples both trims keep, at least one."""
+        start = min(math.floor(total * min(self.low, self.high) / 100.0), total - 1)
+        return start, max(math.ceil(total * max(self.low, self.high) / 100.0), start + 1)
 
 
 class Reach(msgspec.Struct, frozen=True, kw_only=True):
@@ -225,6 +241,12 @@ class TileTones(ArrayRecord, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def neutral_levels(levels: NDArray[numpy.float64], cpu: PyOpenColorIO.CPUProcessor, weights: NDArray[numpy.float64], /, *, gain: float = 1.0) -> NDArray[numpy.float64]:
+    """Returns the log2 luminance a processor and `gain` give neutrals at log2 luminance `levels`."""
+    neutrals = numpy.repeat(numpy.exp2(levels).astype(numpy.float32)[:, None], 3, axis=1)
+    return numpy.asarray(numpy.log2(numpy.maximum(numpy.matmul(applied(cpu, neutrals), weights, dtype=numpy.float64) * gain, Samples.floor)), dtype=numpy.float64)
+
+
 def pq_peak(color: NDArray[numpy.float32], covered: NDArray[numpy.bool], /) -> Option[float]:
     """Returns the covered percentile of the largest straight PQ channel, in cd/m²."""
     codes = color.max(axis=-1)
@@ -239,4 +261,4 @@ def _sampled[D: (numpy.float32, numpy.float64)](values: NDArray[D], /) -> Option
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ClippedCounts", "Extent", "Meter", "Reach", "Samples", "TileTones", "pq_peak"]
+__all__ = ["ClippedCounts", "Extent", "Meter", "Reach", "Samples", "TileTones", "neutral_levels", "pq_peak"]
