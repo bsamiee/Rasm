@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Materials.Designs;
 
 namespace Rasm.Materials;
@@ -46,10 +47,10 @@ public unsafe class MaterialLibrary : IDisposable {
     internal static nint Matched(material_interface* table)
         => table is null ? throw new InvalidOperationException($"{nameof(material_interface)} rejected headers 0x{NativeMethods.InterfaceDigest:X16}") : (nint)table;
 
-    internal static Fin<NativeResource> Opened(material_interface* table, void* queue, material_shaders* sources, int count, sbyte* archives)
+    internal static Fin<NativeResource> Opened(material_interface* table, void* queue, material_shaders* sources, int count, scheduling_opening* opening)
         => Answered(table, null, (_, error) => {
             material_library* made = null;
-            material_status status = table->library_open(NativeMethods.InterfaceDigest, queue, sources, (nuint)count, archives, &made, error);
+            material_status status = table->library_open(NativeMethods.InterfaceDigest, queue, sources, (nuint)count, opening, &made, error);
             return (status, (nint)made);
         }, nameof(MaterialLibrary)).Map(made => new NativeResource(made, address => table->library_destroy((material_library*)address)));
 
@@ -106,7 +107,7 @@ public unsafe class MaterialLibrary : IDisposable {
     [Description("Longest and whole time its commands took, and the most memory its work held")]
     public IO<(NodaTime.Duration Longest, NodaTime.Duration Total, ulong PeakBytes)> Usage
         => IO.lift(() => Called((library, _) => {
-            material_usage usage = Table->library_usage_read(library);
+            scheduling_usage usage = Table->library_usage_read(library);
             return (material_status.done, (NodaTime.Duration.FromSeconds(usage.longest), NodaTime.Duration.FromSeconds(usage.seconds), usage.peak));
         }, nameof(Usage)));
 }

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Metal;
+using Rasm.Imaging;
 using Rasm.Imaging.Shading;
 using UnitsNet;
 

@@ -5,6 +5,7 @@ using Foundation;
 using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Commands;
