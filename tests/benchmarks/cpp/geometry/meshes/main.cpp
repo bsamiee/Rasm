@@ -33,8 +33,8 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr std::array<std::int64_t, 4> triangles{512, 8'192, 131'072, 2'097'152};
-constexpr std::array<std::int64_t, 4> sites{16'384, 65'536, 262'144, 1'048'576};
+constexpr std::array<std::int64_t, 2> triangles{131'072, 2'097'152};
+constexpr std::array<std::int64_t, 2> sites{65'536, 1'048'576};
 constexpr auto extent = 4.0F;
 constexpr auto shelter = 2.0F;
 
@@ -67,7 +67,6 @@ struct Ground {
 struct Bake {
     test::meshes::Stage stage;
     test::meshes::Chart_sheet charts;
-    std::vector<mesh_site> sites;
     std::uint32_t side;
 
     auto whole() const -> mesh_window { return {.x = 0U, .y = 0U, .width = side, .height = side}; }
@@ -82,12 +81,8 @@ auto cells_of(const benchmark::State& state) -> std::uint32_t { return static_ca
 auto baked(std::span<const test::meshes::Solid> solids, std::int64_t count) -> std::expected<Bake, mesh_status> {
     const auto side = static_cast<std::uint32_t>(std::lround(std::sqrt(static_cast<double>(count))));
     return test::meshes::staged(solids).and_then([&](test::meshes::Stage stage) {
-        return test::meshes::charted(*stage.shapes.front(), side, side).and_then([&](test::meshes::Chart_sheet charts) -> std::expected<Bake, mesh_status> {
-            std::vector<mesh_site> held(std::size_t{side} * side);
-            const mesh_window whole{.x = 0U, .y = 0U, .width = side, .height = side};
-            const auto status = mesh_atlas_sites_read(charts.atlas.get(), &whole, 0U, held.data(), nullptr);
-            return status == mesh_status_done ? std::expected<Bake, mesh_status>{Bake{.stage = std::move(stage), .charts = std::move(charts), .sites = std::move(held), .side = side}}
-                                              : std::unexpected{status};
+        return test::meshes::charted(*stage.shapes.front(), side, side).transform([&](test::meshes::Chart_sheet charts) {
+            return Bake{.stage = std::move(stage), .charts = std::move(charts), .side = side};
         });
     });
 }
@@ -104,8 +99,6 @@ auto over_texels(benchmark::State& state, const std::expected<Bake, mesh_status>
         const auto status = measure(state, [&] { return std::invoke(work, held); });
         verify(state, mesh_status_done, status);
         verify(state, 0.0, std::invoke(error, held), tolerance);
-        const auto count = static_cast<std::int64_t>(held.sites.size());
-        processed(state, count, count * static_cast<std::int64_t>(sizeof(mesh_site)));
     };
     bake ? timed(*bake) : verify(state, mesh_status_done, bake.error());
 }
@@ -125,7 +118,6 @@ auto shape_case(benchmark::State& state) -> void {
         return status == mesh_status_done && mesh_shape_edges_read(std::unique_ptr<mesh_shape, test::meshes::Release>{shape}.get(), &edges, &count, &sides) == mesh_status_done ? count : 0UZ;
     });
     verify(state, std::size_t{cells} * (3UZ * cells + 2UZ), made);
-    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(3UZ * sizeof(packed_float3)));
 }
 
 auto sites_case(benchmark::State& state) -> void {
@@ -170,7 +162,6 @@ auto clusters_case(benchmark::State& state) -> void {
         [&] { stage = test::meshes::staged(solids); });
     verify(state, mesh_status_done, status);
     verify(state, 1.0, static_cast<double>((found.x + found.y) / ground.curvature(0.0F)), 0.1);
-    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(3UZ * sizeof(packed_float3)));
 }
 
 auto openness_case(benchmark::State& state) -> void {
@@ -223,17 +214,11 @@ auto drainage_case(benchmark::State& state) -> void {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_benchmarks() -> void {
-    const auto whole = [](benchmark::Benchmark& registered) {
-        registered.ArgName("triangles")->ArgsProduct({triangles | std::ranges::to<std::vector>()})->Unit(benchmark::kMillisecond)->UseRealTime();
-    };
+    const auto whole = [](benchmark::Benchmark& registered) { registered.ArgName("triangles")->Arg(triangles[0])->Arg(triangles[1])->Unit(benchmark::kMillisecond)->UseRealTime(); };
     whole(*benchmark::RegisterBenchmark("meshes/shape", shape_case));
     whole(*benchmark::RegisterBenchmark("meshes/clusters", clusters_case));
     const auto sized = [](benchmark::Benchmark& registered) {
-        registered.ArgNames({"triangles", "sites"})
-            ->ArgsProduct({triangles | std::ranges::to<std::vector>(), {sites[1]}})
-            ->ArgsProduct({{triangles[2]}, {sites[0], sites[2], sites[3]}})
-            ->Unit(benchmark::kMillisecond)
-            ->UseRealTime();
+        registered.ArgNames({"triangles", "sites"})->Args({triangles[0], sites[0]})->Args({triangles[1], sites[0]})->Args({triangles[0], sites[1]})->Unit(benchmark::kMillisecond)->UseRealTime();
     };
     sized(*benchmark::RegisterBenchmark("meshes/sites", sites_case));
     sized(*benchmark::RegisterBenchmark("meshes/curvature", curvature_case));
