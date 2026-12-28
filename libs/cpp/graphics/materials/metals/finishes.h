@@ -68,6 +68,7 @@ struct Finished_face {
     float clean MEANING("Share of its light the bare metal returns") = 1.0F;
     float grain MEANING("Facets the face showed before the first pass, as roughness squared") = 0.0F;
     float open MEANING("Share of the grain relief left open") = 1.0F;
+    float taken MEANING("Meters the tools took off") = 0.0F;
     float intact MEANING("Share of the film left") = 1.0F;
     float untouched MEANING("Share of the face no tool reached") = 1.0F;
     float facets MEANING("Dents that can flash, per square meter") = 0.0F;
@@ -93,8 +94,13 @@ struct Finished_face {
         const Dual<2> moved = (form + relief.height + held.recess).without_unresolved_variance();
         const float hidden = metal::max(form.variance + relief.height.variance - held.recess.variance, 0.0F);
         return held
-            .with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::oxide, &Surface_state::recess, &Surface_state::glint_density, &Surface_state::glint_roughness>(
-                shown, conductor, held.oxide - removed, relief.crest - relief.height, facets, facet_roughness)
+            .with<&Surface_state::surface,
+                &Surface_state::conductor,
+                &Surface_state::oxide,
+                &Surface_state::recess,
+                &Surface_state::taken,
+                &Surface_state::glint_density,
+                &Surface_state::glint_roughness>(shown, conductor, held.oxide - removed, relief.crest - relief.height, held.taken + taken, facets, facet_roughness)
             .raised(with<&Dual<2>::variance>(moved, hidden));
     }
 };
@@ -173,6 +179,7 @@ struct Worked_metal {
         .clean = met.clean,
         .grain = met.grain,
         .open = metal::mix(met.open, etch, area),
+        .taken = met.taken + met.relief.height.value - contact.relief.height.value,
         .intact = met.intact * intact,
         .untouched = met.untouched * (1.0F - area),
         .facets = metal::mix(met.facets, blows.facets, area),
@@ -193,8 +200,8 @@ inline auto material_metal_finish::operator()(const Surface_state held) const ->
     const auto rubbed = with<&metal_surface_properties::roughness, &metal_surface_properties::haze_roughness, &metal_surface_properties::coat_roughness>(
         coated.surface, dull(coated.surface.roughness), dull(coated.surface.haze_roughness), dull(coated.surface.coat_roughness));
     return coated
-        .with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::oxide, &Surface_state::recess>(
-            rubbed, made.conductor, metal::mix(coated.oxide, ground.oxide, opened), made.relief.crest - made.relief.height)
+        .with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::oxide, &Surface_state::recess, &Surface_state::taken>(
+            rubbed, made.conductor, metal::mix(coated.oxide, ground.oxide, opened), made.relief.crest - made.relief.height, coated.taken + made.taken)
         .replaced(made.surface, opened, ground.constituent)
         .raised(made.relief.height);
 }
