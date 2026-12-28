@@ -41,7 +41,7 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_foaming {
         const material_marks largest = cells.first[0];
         const Dual<2> cut = max(held.surroundings.worn, 0.0F);
         const Surface_location whole = held.stock.moved(held.stock.normal(), cut);
-        const auto axes = metal::transpose(basis(whole.normal(), float3(1.0F, 0.0F, 0.0F)));
+        const auto axes = metal::transpose(shading::basis(whole.normal(), float3(1.0F, 0.0F, 0.0F)));
         const Surface_location face = axes * whole;
         const float width = largest.size * metal::exp2(-largest.stretch);
         const auto strayed = [&](const uint stream) { return undulation(face, float3(0.5F * width), branch(largest.seed, stream)) * (0.5F * irregularity * width); };
