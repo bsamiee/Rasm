@@ -4,6 +4,7 @@
 
 #include "exposure.h"
 #include "fronts.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/primitives.h"
@@ -72,24 +73,36 @@ struct Traced {
     float3 point;
 };
 
+static inline auto pupil(const effect_transition_camera& camera, const Transition_location at) -> float2 {
+    const auto sampled = [&] {
+        const float squeeze = camera.iris.squeeze > 0.0F ? camera.iris.squeeze : 1.0F;
+        return iris_point(with<&imaging_iris::circumradius, &imaging_iris::squeeze>(camera.iris, camera.defocus * at.excursion(), squeeze), at.lens);
+    };
+    return camera.defocus > 0.0F ? sampled() : float2(0.0F);
+}
+
 struct Eye_ray {
     float2 point;
     float perspective;
+    float2 slope;
 
     static auto clear_of(const float height, const float perspective) -> float {
         constexpr float nearest = 0.9F;
         return metal::min(perspective, nearest / metal::max(height, FLT_EPSILON));
     }
 
-    static auto through(const Transition_location at, const float perspective, const float2 offset) -> Eye_ray { return {at.point() + offset * at.step(), perspective}; }
+    auto beside(const float2 offset) const -> Eye_ray { return {point + offset, perspective, slope - perspective * offset}; }
 
     static auto through(const effect_transition_scene& scene, const Transition_location at, const float height = 0.0F) -> Eye_ray {
-        return through(at, clear_of(height, scene.camera.perspective / at.side), at.jitter);
+        const float perspective = clear_of(height, scene.camera.perspective / at.side);
+        const float2 point = at.point() + at.jitter * at.step();
+        const float2 tilt = pupil(scene.camera, at) / at.side;
+        return {point - tilt * scene.camera.focus, perspective, tilt - point * perspective};
     }
 
-    auto at(const float height) const -> float3 { return float3(point * (1.0F - perspective * height), height); }
+    auto at(const float height) const -> float3 { return float3(point + slope * height, height); }
 
-    auto rising() const -> float3 { return float3(-point * perspective, 1.0F); }
+    auto rising() const -> float3 { return float3(slope, 1.0F); }
 
     auto falling(const float top) const -> Ray { return {at(1.0F / metal::max(perspective, 1.0F / top)), -rising()}; }
 
@@ -227,8 +240,8 @@ struct Cell_path {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Place, typename Shown>
-[[gnu::always_inline]] static inline auto printed(const Transition_location at, const float perspective, const Place place, const Shown shown) {
-    const auto source = [&](const float2 offset) { return at.frame_uv(place(Eye_ray::through(at, perspective, offset))); };
+[[gnu::always_inline]] static inline auto printed(const Transition_location at, const Eye_ray sight, const Place place, const Shown shown) {
+    const auto source = [&](const float2 offset) { return at.frame_uv(place(sight.beside((offset - at.jitter) * at.step()))); };
     const float2 center = source(float2(0.0F));
     return shown(center, metal::float2x2(source(float2(1.0F, 0.0F)) - center, source(float2(0.0F, 1.0F)) - center));
 }
@@ -265,15 +278,15 @@ template <typename Walk>
 }
 
 template <typename Solid, typename Shown>
-[[gnu::always_inline]] static inline auto printed(const Transition_location at, const float perspective, const Traced<Solid> found, const Shown shown) {
-    return printed(at, perspective, [&](const Eye_ray eye) { return found.solid.source(eye.met(found.hit.normal, found.point), found.hit.face); }, shown);
+[[gnu::always_inline]] static inline auto printed(const Transition_location at, const Eye_ray sight, const Traced<Solid> found, const Shown shown) {
+    return printed(at, sight, [&](const Eye_ray eye) { return found.solid.source(eye.met(found.hit.normal, found.point), found.hit.face); }, shown);
 }
 
 template <typename Pictures>
 static inline auto second_behind(
-    const effect_transition_scene& scene, const Transition_location& at, const float perspective, const float height, const Sheet_layer sheet, const float shade, const Pictures& pictures) -> float4 {
+    const effect_transition_scene& scene, const Transition_location& at, const Eye_ray sight, const float height, const Sheet_layer sheet, const float shade, const Pictures& pictures) -> float4 {
     const auto shown = [&](const float2 uv, const metal::float2x2 steps) { return pictures.second(uv + sheet.beyond, steps); };
-    return bared(scene, at, printed(at, perspective, [&](const Eye_ray eye) { return eye.at(height).xy; }, shown), shade);
+    return bared(scene, at, printed(at, sight, [&](const Eye_ray eye) { return eye.at(height).xy; }, shown), shade);
 }
 
 // --- [PRISMS]
@@ -340,13 +353,12 @@ template <typename Pictures>
         });
     };
     const float bottom = at.half_size().y;
-    const float perspective = Eye_ray::clear_of(settings.lift + form.swing - form.apothem, scene.camera.perspective / at.side);
-    const Eye_ray sight = Eye_ray::through(at, perspective, at.jitter);
-    const bool floored = settings.mirror > 0.0F && perspective > 0.0F && sight.at(wall).y > bottom;
-    const float receiver = floored ? (1.0F - bottom / sight.point.y) / perspective : wall;
+    const Eye_ray sight = Eye_ray::through(scene, at, settings.lift + form.swing - form.apothem);
+    const bool floored = settings.mirror > 0.0F && sight.slope.y < 0.0F && sight.at(wall).y > bottom;
+    const float receiver = floored ? (bottom - sight.point.y) / sight.slope.y : wall;
     const Traced<Prism> found = visible(sight.falling(1.0F + highest + away), float2(highest, metal::clamp(receiver, wall, highest)));
     const bool met = found.hit.met() && found.point.z >= receiver;
-    const Sheet_layer sheet = met ? shown(found, sight.toward(), [&](const auto picture) { return printed(at, perspective, found, picture); }) : Sheet_layer{};
+    const Sheet_layer sheet = met ? shown(found, sight.toward(), [&](const auto picture) { return printed(at, sight, found, picture); }) : Sheet_layer{};
     return sheet.before([&] {
         const float3 beyond = sight.at(receiver);
         const float4 ground = settings.ground;
@@ -359,7 +371,7 @@ template <typename Pictures>
             const Traced<Prism> image = visible(bounced, float2(metal::clamp(beyond.z, wall, highest), wall));
             const auto print = [&](const auto picture) {
                 const auto source = [&](const Eye_ray eye) { return image.solid.source(reflected_point(eye.met(image.hit.normal * flip, reflected_point(image.point))), image.hit.face); };
-                return printed(at, perspective, source, picture);
+                return printed(at, sight, source, picture);
             };
             const auto seen = [&] { return shown(image, -metal::normalize(bounced.direction), print); };
             return image.hit.met() ? source_over(stood, seen().color * fresnel_schlick(metal::saturate(-sight.toward().y), settings.mirror)) : stood;
@@ -399,14 +411,14 @@ template <typename Pictures>
         const float valley = swinging ? 0.0F : metal::saturate(-found.point.z / width);
         const Sheet_view seen = found.solid.seen(found.hit, sight.toward(), 1.0F - occluded(found.point, found.hit.normal), 1.0F - scene.light.shadow * valley);
         const auto source = [&](const Eye_ray eye) { return found.solid.source(eye.met(found.hit.normal, found.point), 0U); };
-        return printed(at, sight.perspective, source, [&](const float2 uv, const metal::float2x2 steps) { return sheet_layer(scene, at, uv, steps, seen, pictures); });
+        return printed(at, sight, source, [&](const float2 uv, const metal::float2x2 steps) { return sheet_layer(scene, at, uv, steps, seen, pictures); });
     };
     const Sheet_layer sheet = found.hit.met() ? shown() : Sheet_layer{};
     return sheet.before([&] {
         const float depth = settings.recede * (1.0F - at.progress) * (1.0F - at.progress);
         const float2 place = sight.at(-depth).xy;
         const float shade = sheet.left * occluded(float3(place, -metal::max(depth, deepest)), float3(0.0F, 0.0F, 1.0F));
-        return metal::all(metal::abs(place) <= at.half_size()) ? second_behind(scene, at, sight.perspective, -depth, sheet, shade, pictures) : bared(scene, at, scene.frame.surround, shade);
+        return metal::all(metal::abs(place) <= at.half_size()) ? second_behind(scene, at, sight, -depth, sheet, shade, pictures) : bared(scene, at, scene.frame.surround, shade);
     });
 }
 

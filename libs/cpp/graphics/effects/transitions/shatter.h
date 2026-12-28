@@ -254,7 +254,7 @@ struct Shard_pane {
             constexpr float edge_on = 0.2F;
             const float2 bend = (stock.ior - 1.0F) * (surface.xy - hit.normal.xy) * (found.point.z - pane_wall(scene, settings));
             const float2 slab = piece.thickness * (1.0F - 1.0F / stock.ior) * hit.normal.xy;
-            const float4 beyond = pictures.second(at.frame_uv(sight.point - bend - slab));
+            const float4 beyond = pictures.second(at.frame_uv(sight.at(pane_wall(scene, settings)).xy - bend - slab));
             return beyond.rgb * metal::powr(metal::max(stock.edge.rgb, FLT_EPSILON), 1.0F / metal::max(metal::abs(hit.normal.z), edge_on));
         };
         const float through = faced ? stock.clarity * opening : 0.0F;
@@ -267,7 +267,7 @@ struct Shard_pane {
             .coat = float4(metal::mix(clear, stock.edge.rgb, whitened), 1.0F - (1.0F - through) * (1.0F - whitened)),
             .reverse = hit.face == 1U
         };
-        const Sheet_layer sheet = printed(at, sight.perspective, found, [&](const float2 uv, const metal::float2x2 steps) { return sheet_layer(scene, at, uv, steps, seen, pictures); });
+        const Sheet_layer sheet = printed(at, sight, found, [&](const float2 uv, const metal::float2x2 steps) { return sheet_layer(scene, at, uv, steps, seen, pictures); });
         return float4(sheet.color.rgb, 1.0F - sheet.passing.a);
     }
 
@@ -335,7 +335,8 @@ struct Shard_pane {
             return nearest < INFINITY ? over() : with<&Stack::more>(held, false);
         };
         const Stack stack = fold(Steps<effect_transition_limit_shards>(count), Stack{}, nearer, [](const Stack held) { return held.more && held.color.a < 1.0F; });
-        const float4 background = metal::simd_broadcast_first(metal::simd_is_first() ? pictures.second(at.uv) : float4(0.0F));
+        const float2 behind = Eye_ray::through(scene, at).at(pane_wall(scene, settings)).xy;
+        const float4 background = metal::simd_broadcast_first(metal::simd_is_first() ? pictures.second(at.frame_uv(behind)) : float4(0.0F));
         return source_over(bared(scene, at, background, metal::simd_max(seen.shade)), stack.color);
     }
 };

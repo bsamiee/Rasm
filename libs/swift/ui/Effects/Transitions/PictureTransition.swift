@@ -276,6 +276,7 @@ extension effect_transition_shatter: SheetGeometry {
 
 nonisolated extension Transition where Self == PictureTransition<FlatGeometry> {
     public static var crossfade: Self { Self(preset: .crossfade) }
+    public static var opticalDissolve: Self { Self(preset: .opticalDissolve) }
     public static var tracedOutline: Self { Self(preset: .tracedOutline) }
     public static var linearWipe: Self { Self(preset: .linearWipe) }
     public static var irisWipe: Self { Self(preset: .irisWipe) }
@@ -315,6 +316,7 @@ nonisolated extension Transition where Self == PictureTransition<FlatGeometry> {
 
 nonisolated extension Transition where Self == PictureTransition<effect_transition_prisms> {
     public static var cube: Self { Self(preset: .cube) }
+    public static var selectiveFocus: Self { Self(preset: .selectiveFocus) }
     public static var cards: Self { Self(preset: .cards) }
     public static var slats: Self { Self(preset: .slats) }
 }

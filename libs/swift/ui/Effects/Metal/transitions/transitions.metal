@@ -141,6 +141,8 @@ struct Layer_pair {
         return float3((incoming ? -1.0F : 1.0F) * float2(first.mirrored ? -moved.x : moved.x, moved.y), moved.w);
     }
 
+    auto has_depth(const bool) const -> bool { return false; }
+
     auto depth(const float2, const bool) const -> float { return 1.0F; }
 
     auto guided(const float2 uv, const bool smooth) const -> float4 {
@@ -169,8 +171,8 @@ template <typename Geometry>
 [[gnu::always_inline]] static inline auto viewed(const float2 position,
     const SwiftUI::Layer layer,
     const float4 bounds,
-    const effect_transition_scene scene,
-    const Geometry geometry,
+    const effect_transition_scene& scene,
+    const Geometry& geometry,
     const Value_grid moves,
     const Value_grid guides,
     const half4 gray,
@@ -277,7 +279,7 @@ template <typename Geometry>
                 const shading_color_pixel pixels{swiftui_display_encoding(gray, red), shading_color_alpha_premultiplied};
                 const Letter_picture letter{layer, pixels, bounds.xy, low, high, (seen - held) * extent, across * (text.rise * (1.0F - here)), across, text.blur * (1.0F - here), alone};
                 const auto dimmed = [&] { return letter.at(local) * half(reveal_opacity(local, here, text.grain, text.softness)); };
-                const auto played = [&](const effect_transition_scene stated) {
+                const auto played = [&](const effect_transition_scene& stated) {
                     const float side = line.side * metal::min(extent.x, extent.y) / (line.end - line.start);
                     const float slope = time * (1.0F - time);
                     const effect_transition_scene scene = with<&effect_transition_scene::frame, &effect_transition_scene::timing>(stated,

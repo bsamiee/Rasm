@@ -96,6 +96,8 @@ struct Picture_pair {
         return float3(found.offset / extent * float2(first.mirrored ? -1.0F : 1.0F, 1.0F), found.confidence);
     }
 
+    auto has_depth(const bool incoming) const -> bool { return !metal::is_null_texture((incoming ? second_depth : first_depth).image); }
+
     auto depth(const float2 uv, const bool incoming) const -> float { return (incoming ? second_depth : first_depth).value(uv, false).x; }
 
     auto guided(const float2 uv, const bool smooth) const -> float4 { return guide.value(guide.placed(uv), smooth); }

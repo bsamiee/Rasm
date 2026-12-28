@@ -309,13 +309,16 @@ struct Contact {
     const float2 low = (float2(index.xy) * tile_side - grid.origin - 0.5F * grid.extent) * unit;
     const float4 edges(-low, low + tile_side * unit);
     const float4 slants = metal::sqrt(1.0F + perspective * perspective * edges * edges);
-    const float spread = 0.5F * M_SQRT2_F * tile_side * unit * scale;
+    const float squeeze = scene.camera.iris.squeeze;
+    const float slope = scene.camera.defocus * (1.0F + scene.camera.iris.play) / (side * (squeeze > 0.0F ? metal::min(squeeze, 1.0F) : 1.0F));
+    const float spread = 0.5F * M_SQRT2_F * tile_side * unit * scale + slope * metal::abs(wall - scene.camera.focus);
     const Lamp lamp = Lamp::of(scene.light);
     const Ray falling{float3((low + 0.5F * tile_side * unit) * scale, wall), lamp.direction};
     const auto reaches = [&](const Solid_bounds bounds) {
         const float nearing = 1.0F - perspective * bounds.center.z;
-        const bool seen = bounds.center.z + bounds.radius > wall && nearing + perspective * bounds.radius > 0.0F
-                          && metal::all(edges * nearing + float4(bounds.center.xy, -bounds.center.xy) >= -slants * bounds.radius);
+        const bool seen =
+            bounds.center.z + bounds.radius > wall && nearing + perspective * bounds.radius > 0.0F
+            && metal::all(edges * nearing + float4(bounds.center.xy, -bounds.center.xy) >= -slants * bounds.radius - slope * (metal::abs(bounds.center.z - scene.camera.focus) + bounds.radius));
         const Bounds_pass pass = bounds.passed(falling);
         return seen || (lamp.depth > 0.0F && pass.along + pass.radius + spread > 0.0F && lamp.reached(pass, scale * unit) >= -spread * (1.0F + lamp.radius));
     };

@@ -3,6 +3,7 @@
     "effect_transition_stock": { "card": { "synonyms": ["paper"], "roughness": 0.3, "ior": 1.5 }, "glass": { "synonyms": ["pane"], "back": [0.25, 0.28, 0.28, 1.0], "edge": [0.72, 0.86, 0.82, 0.5], "thickness": 0.006, "roughness": 0.12, "ior": 1.5, "bevel": 0.004 } },
     "effect_transition": {
         "crossfade": { "scene": { "timing": { "seconds": 0.4 }, "camera": { "center": [0.5, 0.5], "dissolve": { "leaving": [0.0, 1.0], "arriving": [0.0, 1.0] } } } },
+        "optical_dissolve": { "base": "crossfade", "scene": { "camera": { "dissolve": { "density": 1.0 } } } },
         "linear_wipe": { "scene": { "timing": { "seconds": 0.6 }, "wipe": { "center": [0.5, 0.5], "corners": 1.0 }, "fronts": [{ "duration": 0.08 }] } },
         "iris_wipe": { "scene": { "timing": { "seconds": 0.6 }, "wipe": { "center": [0.5, 0.5] }, "fronts": [{ "duration": 0.02 }] } },
         "traced_outline": { "base": "iris_wipe", "scene": { "wipe": { "ranked": 1, "influence": 1.0 } } },
@@ -115,6 +116,7 @@
             "geometry": "prisms",
             "prisms": { "ground": [0.02, 0.02, 0.025, 1.0], "count": [6.0, 4.0], "turn": 3.1415927, "lift": 0.12 }
         },
+        "selective_focus": { "base": "cards", "scene": { "frame": { "taps": 24 }, "camera": { "defocus": 0.12, "focus": 0.08, "iris": { "blades": 7, "roundness": 0.5, "squeeze": 1.0 } } } },
         "slats": {
             "scene": { "timing": { "stagger": 0.55, "seconds": 1.0 }, "camera": { "perspective": 0.3 }, "wipe": { "center": [0.5, 0.5], "corners": 1.0 }, "stock": { "base": "card", "edge": [0.05, 0.05, 0.05, 1.0] }, "light": "key" },
             "geometry": "prisms",

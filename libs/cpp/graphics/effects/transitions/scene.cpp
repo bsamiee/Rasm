@@ -83,7 +83,7 @@ auto weight(const effect_transition_scene& scene) -> float {
 
 auto marched(const effect_transition_camera& camera) -> float {
     const auto depths = 2U * (std::min<std::uint32_t>(camera.steps, effect_transition_limit_steps) + 1U);
-    return camera.parallax.x == 0.0F && camera.parallax.y == 0.0F ? 1.0F : 1.0F + static_cast<float>(depths) / static_cast<float>(effect_transition_scene::visits);
+    return camera.parallax.x == 0.0F && camera.parallax.y == 0.0F && camera.defocus == 0.0F ? 1.0F : 1.0F + static_cast<float>(depths) / static_cast<float>(effect_transition_scene::visits);
 }
 
 // --- [SHEETS]

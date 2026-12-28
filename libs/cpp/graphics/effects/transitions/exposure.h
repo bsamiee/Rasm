@@ -173,7 +173,9 @@ struct Exposures {
 template <typename Geometry, typename Pictures>
 [[gnu::always_inline]] static inline auto transition_drawn(const effect_transition_scene& scene, const Geometry& geometry, const Transition_location at, const Pictures pictures) -> float4 {
     const effect_transition_camera& camera = scene.camera;
-    const uint depths = metal::any(float2(camera.parallax) != 0.0F) ? 2U * (metal::min(camera.steps, uint(effect_transition_limit_steps)) + 1U) : 0U;
+    const uint depths = metal::any(float2(camera.parallax) != 0.0F) || (camera.defocus > 0.0F && (pictures.has_depth(false) || pictures.has_depth(true)))
+                            ? 2U * (metal::min(camera.steps, uint(effect_transition_limit_steps)) + 1U)
+                            : 0U;
     const uint reads = uint(Geometry::visits) + (scene.front_count > 0U ? uint(effect_transition_scene::visits) : 0U) + depths;
     const auto shown = [&](const Transition_location moment) __attribute__((always_inline)) { return drawn(scene, geometry, moment, pictures); };
     return Exposures::of(scene, located(scene, at), uint(Geometry::least_taps), uint(effect_transition_limit_visits) / reads).gathered(shown);
