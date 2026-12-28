@@ -138,7 +138,7 @@ inline auto agx_log(const float3 light) -> float3 {
         .linear_side_break = {black, black, black},
         .linear_slope = {toe, toe, toe},
     };
-    return log_curve_applied(curve, light, Inverted);
+    return curve(light, Inverted);
 }
 
 // --- [STEPS]

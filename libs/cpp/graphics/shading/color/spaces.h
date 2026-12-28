@@ -71,9 +71,7 @@ static inline packed_float3 shading_transformed(const metal_packed_float3x3 matr
     return moved;
 }
 
-MEANING("Light three kinds of cone take from XYZ, by CAT16")
-
-static inline packed_float3 shading_adapting_cones(const packed_float3 xyz) {
+MEANING("Light three kinds of cone take from XYZ, by CAT16") static inline packed_float3 shading_adapting_cones(const packed_float3 xyz) {
     const packed_float3 cones = {
         0.401288F * xyz.x + 0.650173F * xyz.y - 0.051461F * xyz.z, -0.250268F * xyz.x + 1.204414F * xyz.y + 0.045854F * xyz.z, -0.002079F * xyz.x + 0.048952F * xyz.y + 0.953127F * xyz.z
     };
@@ -81,9 +79,8 @@ static inline packed_float3 shading_adapting_cones(const packed_float3 xyz) {
 }
 
 MEANING("What a color in XYZ seen beside one white looks like beside another, by CAT16. adaptation is the share of the first white the eye takes for white, 0 to 1. A white one kind of cone does "
-        "not see, as that of a sodium line, leaves those cones as they are")
-
-static inline packed_float3 shading_white_converted(const packed_float3 xyz, const packed_float3 from, const packed_float3 to, const float adaptation) {
+        "not see, as that of a sodium line, leaves those cones as they are") static inline packed_float3
+shading_white_converted(const packed_float3 xyz, const packed_float3 from, const packed_float3 to, const float adaptation) {
     const packed_float3 color = shading_adapting_cones(xyz);
     const packed_float3 before = shading_adapting_cones(from);
     const packed_float3 after = shading_adapting_cones(to);
@@ -103,17 +100,12 @@ static inline packed_float3 shading_white_converted(const packed_float3 xyz, con
 
 // --- [OKLAB]
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wfloat-equal"
-
 static inline float shading_oklab_root(const float light) {
     const float root = PRECISE(pow)(light < 0.0F ? -light : light, 1.0F / 3.0F);
     return light < 0.0F ? -root : root;
 }
 
-MEANING("Light three kinds of cone take from linear Rec.709")
-
-static inline packed_float3 shading_rgb_to_cones(const packed_float3 rgb) {
+MEANING("Light three kinds of cone take from linear Rec.709") static inline packed_float3 shading_rgb_to_cones(const packed_float3 rgb) {
     const packed_float3 cones = {
         0.4122214708F * rgb.x + 0.5363325363F * rgb.y + 0.0514459929F * rgb.z,
         0.2119034982F * rgb.x + 0.6806995451F * rgb.y + 0.1073969566F * rgb.z,
@@ -122,18 +114,7 @@ static inline packed_float3 shading_rgb_to_cones(const packed_float3 rgb) {
     return cones;
 }
 
-static inline packed_float3 shading_cones_to_rgb(const packed_float3 cones) {
-    const packed_float3 rgb = {
-        4.0767416621F * cones.x - 3.3077115913F * cones.y + 0.2309699292F * cones.z,
-        -1.2684380046F * cones.x + 2.6097574011F * cones.y - 0.3413193965F * cones.z,
-        -0.0041960863F * cones.x - 0.7034186147F * cones.y + 1.7076147010F * cones.z
-    };
-    return rgb;
-}
-
-MEANING("Cube roots of the light three kinds of cone take from linear Rec.709")
-
-static inline packed_float3 shading_oklab_cones(const packed_float3 rgb) {
+MEANING("Cube roots of the light three kinds of cone take from linear Rec.709") static inline packed_float3 shading_oklab_cones(const packed_float3 rgb) {
     const packed_float3 light = shading_rgb_to_cones(rgb);
     const packed_float3 roots = {shading_oklab_root(light.x), shading_oklab_root(light.y), shading_oklab_root(light.z)};
     return roots;
@@ -159,19 +140,19 @@ static inline packed_float3 shading_oklab_to_rgb(const packed_float3 lab) {
     const float cone_m = lab.x - 0.1055613458F * lab.y - 0.0638541728F * lab.z;
     const float cone_s = lab.x - 0.0894841775F * lab.y - 1.2914855480F * lab.z;
     const packed_float3 light = {cone_l * cone_l * cone_l, cone_m * cone_m * cone_m, cone_s * cone_s * cone_s};
-    const packed_float3 rgb = shading_cones_to_rgb(light);
+    const packed_float3 rgb = {
+        4.0767416621F * light.x - 3.3077115913F * light.y + 0.2309699292F * light.z,
+        -1.2684380046F * light.x + 2.6097574011F * light.y - 0.3413193965F * light.z,
+        -0.0041960863F * light.x - 0.7034186147F * light.y + 1.7076147010F * light.z
+    };
     const packed_float3 gray = {light.x, light.x, light.x};
     return lab.y * lab.y + lab.z * lab.z > 0.0F ? rgb : gray;
 }
 
-MEANING("Length of the step from one Oklab color to another, with a and b doubled")
-
-static inline float shading_oklab_difference(const packed_float3 from, const packed_float3 to) {
+MEANING("Length of the step from one Oklab color to another, with a and b doubled") static inline float shading_oklab_difference(const packed_float3 from, const packed_float3 to) {
     const packed_float3 step = {to.x - from.x, 2.0F * (to.y - from.y), 2.0F * (to.z - from.z)};
     return PRECISE(sqrt)(step.x * step.x + step.y * step.y + step.z * step.z);
 }
-
-#pragma clang diagnostic pop
 
 #ifdef __METAL_VERSION__
 

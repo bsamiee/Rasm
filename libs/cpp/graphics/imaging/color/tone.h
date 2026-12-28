@@ -471,21 +471,23 @@ template <typename Parameters>
 inline auto eetf_applied(const float3 color, const Eetf_parameters parameters) -> float3 {
     const bool mirrored = parameters.black <= 0.0F;
     const float fitted = metal::min(parameters.peak, parameters.source);
-    const float black = pq_encoded(float3(0.0F), {1.0F, 0.0F}).x;
-    const float3 levels = pq_encoded(float3(parameters.source, fitted, parameters.black * fitted), {1.0F, 0.0F}) - black;
+    const Perceptual_quantizer absolute;
+    const Perceptual_quantizer signal{parameters.signal.white};
+    const float black = absolute.encoded(float3(0.0F)).x;
+    const float3 levels = absolute.encoded(float3(parameters.source, fitted, parameters.black * fitted)) - black;
     const float ceiling = levels.x;
     const float peak = metal::saturate(safe_div(levels.y, ceiling));
     const float floor = metal::clamp(safe_div(levels.z, ceiling), 0.0F, peak);
     const float start = (1.0F + parameters.knee_offset) * peak - parameters.knee_offset;
     const float power = floor > 0.25F ? 1.0F / floor : 4.0F;
     const float gain = 1.0F / (1.0F + safe_div(floor, peak) * metal::powr(1.0F - peak, power));
-    const float3 code = metal::saturate(safe_div(pq_encoded(mirrored ? metal::abs(color) : color, parameters.signal) - black, float3(ceiling)));
+    const float3 code = metal::saturate(safe_div(signal.encoded(mirrored ? metal::abs(color) : color) - black, float3(ceiling)));
     const float3 t = start < 1.0F ? metal::saturate((code - start) / (1.0F - start)) : float3(0.0F);
     const float3 rolled = metal::mix(float3(start), float3(peak), metal::smoothstep(0.0F, 1.0F, t)) + (1.0F - start) * t * (1.0F - t) * (1.0F - t);
     const float3 knee = metal::select(code, rolled, code > start);
     const float3 toe = metal::fast::powr(metal::max(1.0F - knee, 0.0F), power);
     const float3 adjusted = metal::clamp(gain * (knee + floor * toe - floor) + floor, floor, peak);
-    const float3 shown = pq_decoded(metal::fma(adjusted, float3(ceiling), float3(black)), parameters.signal);
+    const float3 shown = signal.decoded(metal::fma(adjusted, float3(ceiling), float3(black)));
     return mirrored ? metal::copysign(shown, color) : shown;
 }
 

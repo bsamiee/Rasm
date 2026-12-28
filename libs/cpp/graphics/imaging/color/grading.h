@@ -243,7 +243,7 @@ uint32_t imaging_tone_zones_table(imaging_tone_zones zones, Grading_style_code s
 #ifdef __METAL_VERSION__
 template <bool Inverse>
 inline auto styled(const Grading_style_parameters style, const float3 color) -> float3 {
-    return style.style == grading_style_code_linear ? log_curve_applied(style.encoding, color, Inverse) : color;
+    return style.style == grading_style_code_linear ? style.encoding(color, Inverse) : color;
 }
 
 static inline auto hsy_saturation(const Grading_style_parameters style, const float3 rgb, const float luma) -> float {
