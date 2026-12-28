@@ -47,6 +47,7 @@ extension ViewportSurfaces {
     public func marked(
         _ rows: [viewport_mark], as marks: viewport_marks = .drawn, on plane: ViewportPlane = .ground, toned light: (any MTLTexture)? = nil, into ink: any MTLTexture
     ) throws(RenderingError) -> Pass.Plan {
+        try RenderingError.require(none: viewport_marks.refusals(of: Double(rows.count), at: \.count))
         let held = rows.map { row in viewport_mark(row.family.held, ink: row.ink, on: row.material, cut: row.cut) }
         let sheets = ([plane] + cuts).map(\.sheet)
         let (scene, visible) = ((camera.origin.x, camera.origin.y, camera.origin.z), camera.visibleHeight ?? 0)
