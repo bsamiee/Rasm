@@ -218,6 +218,11 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         return copy.replace(self, unknown=self.unknown | other.unknown, estimated=self.estimated | other.estimated)
 
     @property
+    def size(self) -> tuple[int, int]:
+        """Its columns and rows."""
+        return self.columns, self.rows
+
+    @property
     def moving(self) -> bool:
         """Whether the frame belongs to a clip."""
         return self.rate > 0.0
@@ -230,7 +235,7 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
     @property
     def identity(self) -> tuple[object, ...]:
         """What its pixels follow from."""
-        return self.content, self.bounds, self.columns, self.rows, self.gain, self.gray
+        return self.content, self.bounds, *self.size, self.gain, self.gray
 
     @property
     def uncut(self) -> tuple[object, ...]:
@@ -296,7 +301,7 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
             Factor.SPEED: self.moving,
         }
         open_to = (self.unknown, ""), (self.estimated - self.unknown, "only an estimate, so ")
-        few = beside.native[2] > 1.01 * beside.columns and max(beside.columns, beside.rows) < shot.pixels[0]
+        few = beside.reduction > 1.01 and max(beside.size) < shot.pixels[0]
         slow = Factor.CADENCE not in self.unknown | beside.unknown and self.rate < 0.98 * beside.rate
         rows = (
             *((needed and factor in held, f"{said}{factor.lacks}", factor.holds) for held, said in open_to for factor, needed in asked.items()),
@@ -381,12 +386,17 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
     @property
     def resolution(self) -> int:
         """Pixels of the source its shorter side holds."""
-        return min(self.columns, self.rows, self.sampled)
+        return min(*self.size, self.sampled)
 
     @property
     def native(self) -> tuple[float, float, float, float]:
         """The part of its source it shows."""
         return self.bounds or (0.0, 0.0, float(self.columns), float(self.rows))
+
+    @property
+    def reduction(self) -> float:
+        """Pixels of its source across one of its own."""
+        return self.native[2] / self.columns
 
     def source_pixel(self, x: int, y: int, /) -> tuple[float, float]:
         """Center of a pixel in the upright source, counted from pixel centers."""
@@ -403,19 +413,23 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         """Shows a region at a size of its own."""
         (x, y, wide, high), (columns, rows), (left, top, width, height) = region, size, self.native
         dx, dy = width / self.columns, height / self.rows
-        bounds, sampled = (left + dx * x, top + dy * y, wide * dx, high * dy), round(self.resolution * min(wide, high) / min(self.columns, self.rows))
+        bounds, sampled = (left + dx * x, top + dy * y, wide * dx, high * dy), round(self.resolution * min(wide, high) / min(self.size))
         return copy.replace(self, crop=crop or self.crop, columns=columns, rows=rows, bounds=bounds, sampled=sampled, origin=self.position(x, y), width=self.width * wide / self.columns)
+
+    def reduced(self, share: float, /) -> "Frame":
+        """The whole of it averaged down to a share of its size, never enlarged."""
+        columns, rows = (max(1, round(count * min(1.0, share))) for count in self.size)
+        return self.cut((0.0, 0.0, *self.size), (columns, rows))
 
     @property
     def fitted(self) -> "Frame":
-        """The whole of it averaged down to the longest edge every judge takes whole, so no client reduces it out of sight."""
-        share = min(1.0, WHOLE / max(self.columns, self.rows))
-        return self.cut((0.0, 0.0, self.columns, self.rows), (max(1, round(self.columns * share)), max(1, round(self.rows * share))))
+        """The whole of it at the longest edge every judge takes whole, so no client reduces it out of sight."""
+        return self.reduced(WHOLE / max(self.size))
 
     def around(self, x: int, y: int, size: int = CROP, /) -> "Frame":
         """The largest square of a size that fits around a pixel, at full size as far as a judge takes it whole."""
-        side = min(size, self.columns, self.rows)
-        left, top = (max(0, min(at - side // 2, count - side)) for at, count in ((x, self.columns), (y, self.rows)))
+        side = min(size, *self.size)
+        left, top = (max(0, min(at - side // 2, count - side)) for at, count in zip((x, y), self.size, strict=True))
         return self.cut((left, top, side, side), (side, side)).fitted
 
 

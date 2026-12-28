@@ -56,14 +56,14 @@ class Defect(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     def moved(self, own: Frame, other: Frame, name: str, /) -> "Defect":
         """The same loss in another cut of its source, under the name of that picture."""
         x, y = own.seen_in(other, self.x, self.y)
-        across = round(self.across * own.native[2] / own.columns * other.columns / other.native[2])
-        return copy.replace(self, picture=name, x=x, y=y, across=min(max(1, across), max(other.columns, other.rows)))
+        across = round(self.across * own.reduction / other.reduction)
+        return copy.replace(self, picture=name, x=x, y=y, across=min(max(1, across), max(other.size)))
 
     def touches(self, other: "Defect", pictures: Mapping[str, Frame], /) -> bool:
         """Whether two defects meet in the source both their pictures were cut out of."""
         own, beside = pictures[self.picture], pictures[other.picture]
         apart = math.dist(own.source_pixel(self.x, self.y), beside.source_pixel(other.x, other.y))
-        reach = self.across * own.native[2] / own.columns + other.across * beside.native[2] / beside.columns
+        reach = self.across * own.reduction + other.across * beside.reduction
         return (own.source, own.index) == (beside.source, beside.index) and apart <= reach / 2.0
 
 
@@ -164,7 +164,7 @@ class Session(msgspec.Struct, frozen=True, kw_only=True):
 
     def flaws(self, answer: Answer, /) -> Iterator[tuple[bool, str]]:
         """States what would keep an answer in the right form from being one to this question, by its field, with whether it does."""
-        sizes = {(name, frame.side): (frame.columns, frame.rows) for name, frame in self.pictures.items()}
+        sizes = {(name, frame.side): frame.size for name, frame in self.pictures.items()}
 
         def stray(defect: Defect, side: Side, /) -> bool:
             columns, rows = sizes.get((defect.picture, side), (0, 0))
@@ -232,7 +232,7 @@ def questions(comparison: Comparison, /) -> tuple[Session, ...]:
             first, moments = ordered[0][0], numpy.linspace(ordered[0][-1].time, ordered[-1][-1].time, RUN)
             yield tuple(dict.fromkeys(min(ordered, key=lambda pair: abs(pair[-1].time - at)) for at in moments)), every
             starts = dict.fromkeys(round(float(at)) for at in numpy.linspace(0, len(ordered) - RUN, RUNS) if len(ordered) > RUN)
-            spots = comparison.draw(f"crops of {first.match}").integers((first.columns, first.rows), size=(RUNS, 2)).tolist()
+            spots = comparison.draw(f"crops of {first.match}").integers(first.size, size=(RUNS, 2)).tolist()
             for start, (x, y) in zip(starts, spots, strict=False):
                 adjacent = tuple(tuple(frame.around(x, y) for frame in pair) for pair in ordered[start : start + RUN])
                 yield adjacent, frozenset((Attribute.VARIETY, Attribute.DETAIL, Attribute.MOTION))
@@ -261,7 +261,7 @@ def closer(comparison: Comparison, seen: Iterable[tuple[Session, Recognition]], 
         for session, held in seen
         for own in session.pictures.values()
         for pair in comparison.views
-        if own.file in {frame.file for frame in pair} and max(pair[0].columns, pair[0].rows) > WHOLE
+        if max(pair[0].size) > WHOLE and any(own.file == frame.file for frame in pair)
     )
     places = tuple(tuple(frame.around(x, y) for frame in pair) for pair, x, y in chosen)
     return (_rated(comparison, places, lead="closer "),) if places else ()
@@ -374,7 +374,7 @@ def _numbered(comparison: Comparison, frames: Iterable[Frame], /) -> tuple[str, 
 
     def line(nth: int, frame: Frame, /) -> str:
         whole = comparison.pictures.get(copy.replace(frame, crop=0).file, comparison.pictures[frame.file])
-        times = frame.native[2] / frame.columns * whole.columns / whole.native[2]
+        times = frame.reduction / whole.reduction
         return f"{nth}  {frame.description}{f', reduced {times:.2g} times' if times > 1.001 else ''}"
 
     return tuple(starmap(line, enumerate(frames, 1)))

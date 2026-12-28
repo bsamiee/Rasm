@@ -161,14 +161,9 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
         return self.origins.get(Side.REFERENCE, Provenance())
 
     @property
-    def real_reference(self) -> bool:
-        """Whether the reference is the real thing, straight off an instrument."""
-        return self.opposite.route.recorded
-
-    @property
     def claim(self) -> tuple[int, int]:
         """The fewest independent samples a claim takes, and the most test pairs that are shown for it."""
-        return (FEWEST, TRIALS) if self.real_reference else (CONTESTS, CONTESTS)
+        return (FEWEST, TRIALS) if self.opposite.route.recorded else (CONTESTS, CONTESTS)
 
     @cached_property
     def views(self) -> tuple[tuple[Frame, ...], ...]:
@@ -228,7 +223,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
 
     def tried(self) -> "Comparison":
         """Shuffles test pairs, their swaps and controls. Tests show each sample before one comes back, in a crop at native size where there is one, and an anchor each once without controls."""
-        draw, real, alone = self.draw("trials"), self.real_reference, self.anchor is None
+        draw, real, alone = self.draw("trials"), self.opposite.route.recorded, self.anchor is None
         visible = tuple(pair for pair in self.matching.pairs if pair[0].channel is None and pair[0].content != pair[1].content)
         distinct = tuple({pair[0].identity: pair for pair in {pair[1].identity: pair for pair in visible}.values()}.values())
         shuffled = sorted(mixed(draw, distinct), key=lambda pair: not pair[0].crop or min(frame.resolution for frame in pair) < CROP)
@@ -329,10 +324,9 @@ def _detailed[P: tuple[Frame, ...]](views: tuple[P, ...], seed: int, /) -> tuple
     """Adds crops of each still a judge sees reduced: some at its own pixels, and of one over ten times as wide two halfway to the whole."""
 
     def cuts(view: P, /) -> Iterator[P]:
-        columns, rows = view[0].columns, view[0].rows
-        least = min(columns, rows)
-        halfway = ((2, math.isqrt(least * CROP)),) if least > 10 * CROP else ()
+        columns, rows = view[0].size
+        halfway = ((2, math.isqrt(min(columns, rows) * CROP)),) if min(columns, rows) > 10 * CROP else ()
         return cut_alike(view, seed, *halfway, (min(TRIALS, columns // CROP * (rows // CROP)), CROP))
 
-    reduced = (view for view in uncropped(views) if view[0].plain and max(view[0].columns, view[0].rows) > WHOLE and min(view[0].columns, view[0].rows) >= CROP)
+    reduced = (view for view in uncropped(views) if view[0].plain and max(view[0].size) > WHOLE and min(view[0].size) >= CROP)
     return (*views, *chain.from_iterable(map(cuts, reduced)))

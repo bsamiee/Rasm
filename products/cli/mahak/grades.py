@@ -25,7 +25,7 @@ from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Codes, displayed
 from rasm.mahak.subjects.sources import Anchor, Provenance
 from rasm.mahak.views.frames import Factor, Frame, Side
-from rasm.mahak.views.matching import listed, RUN, worded
+from rasm.mahak.views.matching import RUN, worded
 from rasm.mahak.views.shots import CROP
 from rasm.rasters.files.images import write_codes
 from rasm.records.faults import accumulated, completed, Outcome
@@ -199,7 +199,7 @@ class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
     @property
     def headline(self) -> str:
         """The number with what it covers and how sure it is."""
-        absent = listed(attribute.label.casefold() for attribute in Attribute if attribute not in self.attributes)
+        absent = worded(frozenset(Attribute) - self.attributes.keys())
         match self:
             case Grade(reasons={State.UNUSABLE: (_, *_)}):
                 return f"{self.subject}: unusable"
@@ -328,7 +328,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return Share(specimens * count / max(total, 1), specimens)
 
         wanted = {side: among(sum(judgment.wanted.get(side, 0) for judgment in self.counted.values())) for side in Side}
-        return among(self.told[Discrimination.NOT_AT_ALL]) if self.comparison.real_reference else Share(), wanted
+        return among(self.told[Discrimination.NOT_AT_ALL]) if self.comparison.opposite.route.recorded else Share(), wanted
 
     @cached_property
     def caps(self) -> Mapping[str, float]:
@@ -349,7 +349,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             (soon >= _SHARE * total > 0, f"told at once in {soon} of {total} pairs", Discrimination.AT_ONCE.leaves),
             (late >= _SHARE * total > soon, f"told in {late} of {total} pairs", Discrimination.AFTER_A_LOOK.leaves),
         )
-        return {said: leaves for applies, said, leaves in rows if applies and self.comparison.real_reference}
+        return {said: leaves for applies, said, leaves in rows if applies and self.comparison.opposite.route.recorded}
 
     @cached_property
     def margin(self) -> float | None:
@@ -380,7 +380,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def claims(self) -> Iterator[str]:
         """States what a claim about a thing under study takes beside them."""
         comparison, judges, least, controls = self.comparison, len(self.counted), self.comparison.medium.judges, sum(pair.role is Role.REFERENCE for pair in self.comparison.pairs)
-        real, settled, (untold, wanted) = comparison.real_reference, comparison.coverage.settled, self.shares
+        real, settled, (untold, wanted) = comparison.opposite.route.recorded, comparison.coverage.settled, self.shares
         few = tuple(item for item in settled if judges >= least > len(self.given.get(item, ())))
         unopposed = tuple(item for item in settled if judges >= least > sum(item in judgment.reference for judgment in self.counted.values()))
         apart = tuple(item for item, scores in self.given.items() if len(scores) == 2 and scores[1] - scores[0] > (0.5 if scores[1] < HALVES else 0.0))

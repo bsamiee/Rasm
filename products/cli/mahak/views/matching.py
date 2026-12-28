@@ -163,7 +163,7 @@ def shared(first: Frame, second: Frame, /) -> tuple[Frame, Frame]:
         width, height = (columns, rows) if exact else (min(wide * density, frame.columns), min(high * density, frame.rows))
         x, y = (frame.columns - width) / 2.0, (frame.rows - height) / 2.0
         corner = (x // 1.0, y // 1.0) if exact else (x, y)
-        return frame if (width, height) == (frame.columns, frame.rows) == (columns, rows) else frame.cut((*corner, width, height), (columns, rows))
+        return frame if (width, height) == frame.size == (columns, rows) else frame.cut((*corner, width, height), (columns, rows))
 
     first, second = cut(own), cut(other)
     top = min(rows - 1, max(math.ceil(rows * frame.beyond / frame.rows) for frame in (own, other)))
@@ -184,13 +184,14 @@ def crops(width: int, height: int, count: int, seed: int, /, *, size: int = CROP
 
 def cut_alike[P: tuple[Frame, ...]](view: P, seed: int, /, *asked: tuple[int, int]) -> Iterator[P]:
     """Cuts every picture of a view at the same squares, as many of each size as asked for, numbered from 1."""
-    squares = chain.from_iterable(crops(view[0].columns, view[0].rows, count, seed, size=size) for count, size in asked)
+    squares = chain.from_iterable(crops(*view[0].size, count, seed, size=size) for count, size in asked)
     return (type(view)(frame.cut((x, y, size, size), (min(size, CROP), min(size, CROP)), crop=nth) for frame in view) for nth, (x, y, size) in enumerate(squares, 1))
 
 
 def worded(attributes: Iterable[Attribute], /) -> str:
     """Names attributes in the order of the rubric."""
-    return listed(attribute.label.casefold() for attribute in sorted(attributes, key=tuple(Attribute).index))
+    held = frozenset(attributes)
+    return listed(attribute.label.casefold() for attribute in Attribute if attribute in held)
 
 
 def listed(names: Iterable[str], /) -> str:

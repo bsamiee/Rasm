@@ -88,11 +88,7 @@ def framed_alike(comparison: Comparison, recorded: Mapping[Side, Evidence], /) -
     """
     tracks = grouped(((own.source, other.source), (own, other)) for own, other in comparison.matching.pairs if not own.crop)
     chosen = tuple(pair for held in tracks.values() for pair in held[:: len(held) // 5 + 1])
-    whole = {frame.source: (frame.columns, frame.rows) for evidence in recorded.values() for frame, _ in evidence.frames}
-
-    def small(frame: Frame, /) -> Frame:
-        share = min(1.0, 512.0 / min(frame.columns, frame.rows))
-        return frame.cut((0.0, 0.0, frame.columns, frame.rows), (round(frame.columns * share), round(frame.rows * share)))
+    whole = {frame.source: frame.size for evidence in recorded.values() for frame, _ in evidence.frames}
 
     def parts(pairs: tuple[tuple[Frame, Frame], ...], found: Registration, /) -> Iterator[tuple[str, tuple[int, int, int, int]]]:
         """Names what each source of a track keeps by its left, top, width and height in pixels."""
@@ -117,7 +113,7 @@ def framed_alike(comparison: Comparison, recorded: Mapping[Side, Evidence], /) -
 
         return {side: copy.replace(own, frames=tuple((shown(frame) if frame.source in kept else frame, path) for frame, path in own.frames)) for side, own in recorded.items()}
 
-    return visited(((small(frame), comparison.source(frame)) for pair in chosen for frame in pair), lambda _, codes: Ok(codes.mean(-1))).map(cut)
+    return visited(((frame.reduced(512.0 / min(frame.size)), comparison.source(frame)) for pair in chosen for frame in pair), lambda _, codes: Ok(codes.mean(-1))).map(cut)
 
 
 def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], selection: Selection, /, *, study: str, home: Path, reference: str | None = None) -> Outcome[Prepared]:
@@ -175,7 +171,7 @@ def prepared(catalog: Catalog, subject: Subject, library: Outcome[Shaders], sele
                 for (side, _), (drawing, _) in drawings.items()
             )
             taken = tuple((side, source, stated, tuple(map(order.index, names))) for side, source, stated, names in said)
-            digest = named(medium, selection.seed, crossed, own.anchor, held.real_reference, taken, made)
+            digest = named(medium, selection.seed, crossed, own.anchor, held.opposite.route.recorded, taken, made)
             return Prepared(comparison=copy.replace(held, digest=digest), captured=captured, drawings=drawings, described=described)
 
         comparison = Comparison(

@@ -80,8 +80,8 @@ def planned(
 
     def followed(frame: Frame, /) -> Frame:
         """Draws a picture as it was taken, which decides all but what stays `unknown`."""
-        reduced = min(1.0, (pixels or 8192) / max(frame.columns, frame.rows))
-        columns, rows = (max(1, round(count * reduced)) for count in (frame.columns, frame.rows))
+        reduced = min(1.0, (pixels or 8192) / max(frame.size))
+        columns, rows = (max(1, round(count * reduced)) for count in frame.size)
         unknown = frame.unknown.intersection((Factor.WIDTH, Factor.LIGHT, Factor.THICKNESS, Factor.CADENCE))
         return copy.replace(frame, side=side, source="", content="", specimen="", columns=columns, rows=rows, unknown=unknown, estimated=frozenset[Factor](), gray=None)
 
@@ -121,7 +121,7 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
         known, whole = Factor.WIDTH not in frame.unknown, tuple(frame.shot.whole * length for length in bounds or ())
         match whole:
             case (across, down) if across > 0.0:
-                pitch, room = (frame.width / frame.columns, frame.extent) if known else (max(whole) / max(frame.columns, frame.rows), whole)
+                pitch, room = (frame.width / frame.columns, frame.extent) if known else (max(whole) / max(frame.size), whole)
                 wide, high = min(across, room[0]), min(down, room[1])
                 held = copy.replace(frame, width=wide, columns=max(1, round(wide / pitch)), rows=max(1, round(high / pitch)), unknown=frame.unknown - {Factor.WIDTH})
             case _ if known:
