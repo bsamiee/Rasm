@@ -19,7 +19,7 @@
 #include "graphics/emulation/kernel.hpp"
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/materials/library.hpp"
-#include "layouts.h"
+#include "layouts.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -42,12 +42,6 @@ constexpr char own_listing[]{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto compiled(const Listed& listed) -> std::expected<void, Failure> {
-    return each(listed.stages | std::views::filter([](const Definition* stage) static { return stage->role != material_role_field; }), [](const Definition* stage) static {
-        return kernel_named(stage->name) != nullptr ? std::expected<void, Failure>{} : failure(Cause::missing, stage->name + " is listed, and this library was built without it");
-    });
-}
-
 auto level_rows(id<MTLTexture> texture, std::size_t length) {
     const auto& level = *texture.object()->image().level;
     return std::views::indices(level.height) | std::views::transform([&level, length](std::uint32_t row) {
@@ -63,7 +57,7 @@ auto level_rows(id<MTLTexture> texture, std::size_t length) {
 
 auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, scheduling::Opening opening) -> std::expected<std::unique_ptr<material_library>, Failure> {
     const auto catalog = std::make_shared<Catalog>();
-    const auto read = [&](const material_shaders& source) { return catalog->read(source).and_then(compiled); };
+    const auto read = [&](const material_shaders& source) { return catalog->read(source).transform([](const Listed&) static {}); };
     return (queue == nil ? std::expected<void, Failure>{} : failure(Cause::unsupported, "this library forms surfaces on the processor and takes no queue"))
         .and_then([&] { return read({.listing = std::data(own_listing), .listing_size = std::size(own_listing)}); })
         .and_then([&] { return each(sources, read); })
