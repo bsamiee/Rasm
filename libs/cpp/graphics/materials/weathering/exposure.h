@@ -46,7 +46,8 @@ inline auto material_weathering::operator()(const Surface_state held, const Dual
     const Surface_state worn = held.with<&Surface_state::surface, &Surface_state::wear>(face, metal::max(held.wear, polish)).raised(grained ? standing() : Dual<2>());
     const Dual<2> lying = max(held.surroundings.loose - held.surroundings.worn, 0.0F);
     const Dual<2> hidden = 1.0F - exp(lying * (-1.0F / opaque));
-    return worn.replaced(dielectric_surface(held.surroundings.matter, loose_roughness), hidden, worn.constituent, loose_pores).with<&Surface_state::coat>(worn.coat + lying);
+    return worn.replaced(dielectric_surface(held.surroundings.matter, loose_roughness), hidden, worn.constituent, loose_pores)
+        .with<&Surface_state::coat, &Surface_state::surroundings>(worn.coat + lying, with<&Surface_surroundings::loose>(held.surroundings, lying));
 }
 
 #endif
