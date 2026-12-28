@@ -77,7 +77,7 @@ class RigFocus(DescribedEnum):
 class RigAxes(DescribedEnum):
     """What the angles of a rig are counted from."""
 
-    CAMERA = auto(), "Scene camera"
+    CAMERA = auto(), "Scene camera, or the world while there is none"
     VIEW = auto(), "3D view"
     TARGET = auto(), "Target, seen from its -Y"
     WORLD = auto(), "World, seen from -Y"
@@ -125,7 +125,7 @@ def place_rig(
 
         def frame(depsgraph: bpy.types.Depsgraph) -> Outcome[tuple[Matrix, float]]:
             if pose is None:
-                return rig_frame(depsgraph, members, target=target, axes=RigAxes.WORLD if scene.camera is None else RigAxes.CAMERA, upright=rig.outdoors)
+                return rig_frame(depsgraph, members, target=target, upright=rig.outdoors)
             return object_bounds(depsgraph, members).bind(lambda bounds: rig_radius(bounds, pose.to_translation())).map(lambda held: (pose, held))
 
         return evaluated_depsgraph(layer).bind(frame)
@@ -226,6 +226,7 @@ def rig_frame(
     """Returns the `pose` and `radius` that `place_rig` takes, measured around the objects a rig lights.
 
     `focus` is its middle, `bone` the pose bone of a bone focus, `axes` what its angles are counted from, and `view` the rotation of a 3D view for view axes, that of the largest open one when left out. The world stands in for a missing target.
+    Camera axes are those of the world in a scene without a camera, as lamps can stand before one does.
     An `upright` rig keeps the world's up and only the heading of its axes, as a sun stands over level ground however a camera tilts or rolls.
     """
     scene, evaluated = depsgraph.scene, None if target is None else target.evaluated_get(depsgraph)
@@ -254,12 +255,12 @@ def rig_frame(
 
     def orientation() -> Outcome[Matrix]:
         match axes:
-            case RigAxes.CAMERA:
-                return present(scene, "camera", scene.camera).map(lambda camera: camera.evaluated_get(depsgraph).matrix_world.to_quaternion().to_matrix())
+            case RigAxes.CAMERA if scene.camera is not None:
+                return Ok(scene.camera.evaluated_get(depsgraph).matrix_world.to_quaternion().to_matrix())
             case RigAxes.VIEW:
                 shown = AreaQuery(space=bpy.types.SpaceView3D)
                 return Ok(view.to_matrix()) if view is not None else shown.largest(where=lambda at: at.window.view_layer == depsgraph.view_layer).bind(facing)
-            case RigAxes.TARGET | RigAxes.WORLD:
+            case RigAxes.TARGET | RigAxes.WORLD | RigAxes.CAMERA:
                 return Ok((world.to_quaternion().to_matrix() if axes is RigAxes.TARGET else Matrix.Identity(3)) @ axis_conversion(to_forward="-Z", to_up="Y").transposed())
 
     def leveled(turned: Matrix) -> Matrix:
