@@ -80,37 +80,37 @@ def both(captured: Mapping[Side, Evidence], made: Iterable[tuple[Side, Evidence]
 def framed_alike(comparison: Comparison, recorded: Mapping[Side, Evidence], /) -> Outcome[Mapping[Side, Evidence]]:
     """Cuts two recordings of one film to the part of its picture both hold, as each scanner frames it its own way.
 
-    One cut serves every moment of a clip, so the weave of a gate stays.
+    One cut serves every moment of a clip, of numbered pictures as of one file, so the weave of a gate stays.
 
     Returns:
         Both sides, recordings of other pictures and those that lie over each other already as they were, or the fault of a picture nothing reads.
     """
-    tracks = grouped(((own.source, other.source), (own, other)) for own, other in comparison.matching.pairs if not own.crop)
+    tracks = grouped(((own.uncut, other.uncut), (own, other)) for own, other in comparison.matching.pairs if not own.crop)
     chosen = tuple(pair for held in tracks.values() for pair in held[:: len(held) // 5 + 1])
-    whole = {frame.source: frame.size for evidence in recorded.values() for frame, _ in evidence.frames}
+    whole = {(side, frame.uncut): frame.size for side, evidence in recorded.items() for frame, _ in evidence.frames}
 
-    def parts(pairs: tuple[tuple[Frame, Frame], ...], found: Registration, /) -> Iterator[tuple[str, tuple[int, int, int, int]]]:
-        """Names what each source of a track keeps by its left, top, width and height in pixels."""
+    def parts(pairs: tuple[tuple[Frame, Frame], ...], found: Registration, /) -> Iterator[tuple[tuple[Side, tuple[object, ...]], tuple[int, int, int, int]]]:
+        """Names what each side of a track keeps of all its pictures, by its left, top, width and height in pixels."""
         left, top, width, height = numpy.array([frame.native for frame in pairs[0]]).T
         middles = numpy.stack((left + width / 2.0, top + height / 2.0), 1)
-        ends = (numpy.array(((0.0, 0.0), whole[frame.source])) for frame in pairs[0])
+        ends = (numpy.array(((0.0, 0.0), whole[frame.side, frame.uncut])) for frame in pairs[0])
         spans = found.overlap(*((corners - middle) / across for corners, middle, across in zip(ends, middles, width, strict=True)))
         for frame, span, middle, across in zip(pairs[0], spans, middles, width, strict=True):
             x, y, right, down = map(int, numpy.rint(span * across + middle).flat)
-            yield frame.source, (x, y, right - x, down - y)
+            yield (frame.side, frame.uncut), (x, y, right - x, down - y)
 
     def cut(planes: tuple[NDArray[numpy.float64], ...], /) -> Mapping[Side, Evidence]:
-        laid = grouped(((own.source, other.source), Registration.of(*pair)) for (own, other), pair in zip(chosen, batched(planes, 2, strict=True), strict=True))
+        laid = grouped(((own.uncut, other.uncut), Registration.of(*pair)) for (own, other), pair in zip(chosen, batched(planes, 2, strict=True), strict=True))
         middle = {track: numpy.median([(held.scale, *held.shift, held.agreement) for held in found], 0).tolist() for track, found in laid.items()}
         found = {track: Registration(scale=scale, shift=(right, down), agreement=agreement) for track, (scale, right, down, agreement) in middle.items()}
         framed = {track: held for track, held in found.items() if held.agreement >= AGREEING and max(abs(held.scale - 1.0), *map(abs, held.shift)) > APART}
         kept = dict(chain.from_iterable(parts(tracks[track], held) for track, held in framed.items()))
 
-        def shown(frame: Frame, /) -> Frame:
-            x, y, across, down = kept[frame.source]
-            return frame.cut((x, y, across, down), (across, down))
+        def shown(side: Side, frame: Frame, /) -> Frame:
+            x, y, across, down = kept.get((side, frame.uncut), (0, 0, *frame.size))
+            return frame if (across, down) == frame.size else frame.cut((x, y, across, down), (across, down))
 
-        return {side: copy.replace(own, frames=tuple((shown(frame) if frame.source in kept else frame, path) for frame, path in own.frames)) for side, own in recorded.items()}
+        return {side: copy.replace(own, frames=tuple((shown(side, frame), path) for frame, path in own.frames)) for side, own in recorded.items()}
 
     return visited(((frame.reduced(512.0 / min(frame.size)), comparison.source(frame)) for pair in chosen for frame in pair), lambda _, codes: Ok(codes.mean(-1))).map(cut)
 

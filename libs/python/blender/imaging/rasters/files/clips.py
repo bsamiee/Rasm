@@ -15,6 +15,7 @@ from av.filter import Graph
 from av.video.reformatter import ColorRange, Colorspace, Interpolation
 from expression import Error, Ok, Some
 from expression.collections import seq
+from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -53,7 +54,7 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def plays(cls, path: pathlib.Path, /) -> bool:
         """Whether a file is a clip: by its suffix, and by its header for a PNG or a WebP, which names a still and an animation alike."""
-        return path.suffix.lower() in cls.suffixes or (path.suffix.lower() in {".png", ".webp"} and path.is_file() and _animated(path))
+        return path.suffix.lower() in cls.suffixes or (path.suffix.lower() in {".png", ".webp"} and catch(_animated, exception=OSError)(path).default_value(value=False))
 
     @classmethod
     def read(cls, path: pathlib.Path, /) -> Outcome[Self]:
@@ -320,7 +321,7 @@ def _displayed(frame: av.VideoFrame, pixel_shape: float, /) -> NDArray[numpy.uin
             codes = numpy.rint(shown.clip(0.0, 1.0) * numpy.iinfo(numpy.uint8).max).astype(numpy.uint8)
         case _:
             codes = frame.to_ndarray(format="rgb24", width=width, height=height, src_colorspace=stated, interpolation=smooth).astype(numpy.uint8, copy=False)
-    clear = any(part.is_alpha for part in frame.format.components)
+    clear = frame.format.has_palette or any(part.is_alpha for part in frame.format.components)
     laid = _over_gray(codes, frame.to_ndarray(format="rgba", width=width, height=height, interpolation=smooth)[..., 3:].astype(numpy.uint8, copy=False)) if clear else codes
     return numpy.ascontiguousarray(numpy.rot90(laid, round(frame.rotation / 90)))
 

@@ -50,7 +50,7 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
         root = next((root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file()), None)
         if root is None:
             held = (listing,) if listed else tuple(form.format(project) for project in projects for form in self.config["files"])
-            build_data["artifacts"] = [(self._folder / Path(file).name).as_posix() for file in (*held, *self.config.get("documents", ()))]
+            build_data["artifacts"] = [(self._folder / file).as_posix() for file in (*held, *(Path(document).name for document in self.config.get("documents", ())))]
             return
         documents = {str(root / "libs/cpp" / file): self._placed(Path(file).name) for file in self.config.get("documents", ())}
         native = self.target_name == "wheel" and version == "standard" and f"{sys.platform}-{platform.machine()}".lower() in platforms
