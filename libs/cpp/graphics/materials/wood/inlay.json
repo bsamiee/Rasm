@@ -521,7 +521,7 @@
         },
         "khatam": {
             "synonyms": ["khatamkari", "Persian star marquetry", "Shiraz inlay"],
-            "source": "V&A O114687 by eye: stars 9 mm wide of rods near 1.25 mm, in strips 13 mm high that drift a millimeter against each other. Rods of 1 to 2 mm in slices of 1 to 1.5 mm, https://en.irancultura.it/khatam/ and https://cutthewood.com/featured/khatam-iranian-woodworking-method/. The order of its colors is drawn here",
+            "source": "V&A O114687 by eye: stars 9 mm wide of rods near 1.25 mm, in strips 13 mm high that drift a millimeter against each other. Rods of 1 to 2.5 mm in slices of 1 to 1.5 mm, https://cutthewood.com/featured/khatam-iranian-woodworking-method/. The order of its colors is drawn here",
             "width": 0.09,
             "fields": {
                 "slipped": { "stage": "material_identity", "source": "element", "seed": 9 },

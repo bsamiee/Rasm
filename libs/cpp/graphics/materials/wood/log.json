@@ -446,7 +446,7 @@
             "pith_width": 0.003
         },
         "purpleheart": {
-            "source": "Peltogyne purpurea, dry: CIELAB (D65, 10 degrees) 42.07, 29.40, 1.08 for heartwood and 56.80, 1.20, 32.81 for sapwood, density 0.78 and vessels of 0.149 mm, http://scielo.sld.cu/scielo.php?pid=S2310-34692020000200262. Its 27 vessels on a square millimeter leave too little wood for that density, so 7 is an estimate, as are its other figures. Shrinkage: Wood Handbook table 4-4",
+            "source": "Peltogyne purpurea, dry: CIELAB (D65, 10 degrees) 42.07, 29.40, 1.08 for heartwood and 56.80, 1.20, 32.81 for sapwood, density 0.78 and vessels of 0.149 mm, http://scielo.sld.cu/scielo.php?pid=S2310-34692020000200262. Its 27 vessels on a square millimeter leave too little wood for that density, so 7 is an estimate, as are its other figures. Shrinkage: The Wood Database",
             "fine_rays": { "pitch": 0.00014, "height": 0.0004, "width": 3e-05, "spread": 0.4 },
             "heartwood": [0.28, 0.08, 0.123],
             "sapwood": [0.335, 0.238, 0.077],
@@ -469,20 +469,20 @@
             "interlock_span": 0.05,
             "vessel_disorder": 0.2,
             "vessel_weave": 0.15,
-            "radial_shrinkage": 0.032,
-            "tangential_shrinkage": 0.061,
+            "radial_shrinkage": 0.038,
+            "tangential_shrinkage": 0.064,
             "chatoyance": 1.0,
             "pith": [0.2, 0.06, 0.09],
             "pith_width": 0.003
         },
         "satinwood": {
-            "source": "Chloroxylon swietenia, golden, dense and interlocked, the wood of banded and rayed inlay. No measurement found: every figure is an estimate",
+            "source": "Chloroxylon swietenia. Density, shrinkage and interlocked grain: The Wood Database. Its color, light to golden yellow there, and its other figures are estimates",
             "fine_rays": { "pitch": 0.00013, "height": 0.0003, "width": 2.5e-05, "spread": 0.3 },
             "heartwood": [0.68, 0.43, 0.19],
             "sapwood": [0.74, 0.55, 0.31],
             "extractive": [0.46, 0.24, 0.08],
             "deposit": [0.4, 0.2, 0.07],
-            "earlywood_density": 0.92,
+            "earlywood_density": 0.95,
             "latewood_density": 1.0,
             "extractive_share": 0.08,
             "deposit_share": 0.3,
@@ -499,6 +499,8 @@
             "interlock_span": 0.03,
             "vessel_disorder": 0.2,
             "vessel_weave": 0.15,
+            "radial_shrinkage": 0.056,
+            "tangential_shrinkage": 0.078,
             "chatoyance": 1.45,
             "pith": [0.5, 0.31, 0.14],
             "pith_width": 0.002

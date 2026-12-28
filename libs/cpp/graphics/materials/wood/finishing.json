@@ -79,7 +79,7 @@
         },
         "torched": { "source": "Fast pass under a burner, 0.1 to 0.3 mm of charcoal", "color": [0.014, 0.013, 0.0125], "roughness": 0.6, "depth": 0.0002, "degree": 0.62, "reach": 0.004, "thickness": 0.0003, "scorch": 0.0003 },
         "hot_sand": {
-            "source": "Veneer dipped along one side into sand that tans it from about 505 K, https://www.marquetry.org/sand_shading.htm and https://www.redbridgemarquetrygroup.org/sand%20shading.html. The brown fades over 5 to 15 mm on V&A O120855 by eye, and the curve between is an estimate",
+            "source": "Veneer dipped along one side into hot sand. It starts to tan at 450 degrees, read as Fahrenheit, which is 505 K: https://hellerandhellerfurniture.com/running-with-chisels-vol-2/. The brown fades over 5 to 15 mm on V&A O120855 by eye, and the curve between is an estimate",
             "color": [0.014, 0.013, 0.0125],
             "roughness": 0.6,
             "reach": 0.004,
