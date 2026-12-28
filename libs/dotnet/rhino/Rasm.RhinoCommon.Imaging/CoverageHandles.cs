@@ -23,7 +23,7 @@ public sealed record CoverageHandles(Scale LightStops, WidgetPaint Outline,
     public static double StopsAt(Scale scale, float light, double by = 0d) => double.Clamp(Metering.Stops(light) + by, scale.Low.At, scale.High.At);
 
     public static Widget LightBar(Scale scale, Rectangle3d sheet, params Seq<(Bound<double> Stops, Option<string> Label)> values) {
-        Track rail = new(new Primitive.Path(sheet.PointAt(0.22d, 0.2d), sheet.PointAt(0.78d, 0.2d)), scale.Low.At, scale.High.At);
+        Track rail = new(sheet.Slider(), scale.Low.At, scale.High.At);
         return new WidgetPart(new Primitive.Ruler(rail, [new Graduation(1d, scale.Notation)]) { Ends = false }) { Role = WidgetRole.Tick }
             + Monoid.combine(values.Map(value => (Widget)Handles.Along(value.Stops, rail)
                 .Gripped(grip => grip with { Readout = value.Label.Map(static text => (Readout)text) || grip.Readout })));
@@ -65,8 +65,8 @@ public sealed record CoverageHandles(Scale LightStops, WidgetPaint Outline,
             => frame.DepthRange.Map(depth => frame.Camera.Depths(distance.Of(new Property<CoverageSource.Distance, (UnitsNet.Length Near, UnitsNet.Length Far)>(
                     new Key.Named(nameof(CoverageSource.Distance)), Names.Distance, static held => Some((held.Near, held.Far))) {
                 Domain = static _ => new Domain<(UnitsNet.Length Near, UnitsNet.Length Far)>.Measured(Scale.Length.Above(0d)),
-                Write = Some<Func<CoverageSource.Distance, (UnitsNet.Length Near, UnitsNet.Length Far), Fin<CoverageSource.Distance>>>(static (held, next) =>
-                    new CoverageSource.Distance(next.Near, held.Near == held.Far ? next.Near : next.Far)),
+                Write = Some<Func<CoverageSource.Distance, (UnitsNet.Length Near, UnitsNet.Length Far), Fin<CoverageSource.Distance>>>(static (_, next) =>
+                    new CoverageSource.Distance(next.Near, next.Far)),
             }), Names.Depths, (at, near) => label(layer.Units.Format(at), near), depth.Far)).IfNone(Widget.Empty);
 
         Widget Light(WidgetState<CoverageSource.Light> light)
@@ -93,7 +93,7 @@ public sealed record CoverageHandles(Scale LightStops, WidgetPaint Outline,
                     held with { Noise = held.Noise with { Octaves = held.Noise.Octaves with { Roughness = 1f - share } } }),
             });
             return Handles.Radius(size, sheet.Plane with { Origin = sheet.PointAt(0.5d, 0.5d) }, 12d, 104d)
-                + softness.Value.Map(_ => (Widget)Handles.Along(softness, new Track(new Primitive.Path(sheet.PointAt(0.4d, 0.27d), sheet.PointAt(0.6d, 0.27d)), 0d, 1d))).IfNone(Widget.Empty);
+                + softness.Value.Map(_ => (Widget)Handles.Along(softness, new Track(sheet.Slider(height: 0.27d, inset: 0.4d), 0d, 1d))).IfNone(Widget.Empty);
         }
     }
 

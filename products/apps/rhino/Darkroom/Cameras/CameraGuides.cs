@@ -33,8 +33,8 @@ internal static class CameraGuides {
             Write = Some<Func<Workspace, Seq<Point3d>, Fin<Workspace>>>((workspace, vertices) =>
                 from held in workspace.Chosen.Filter(held => held.Id == entry && workspace.View.CameraPlayback.IsNone).ToFin(Fault.Of(FinishingReason.Missing, entry))
                 from drawn in Drawn(held, target).ToFin(Fault.Of(FinishingReason.NoAnimation, entry))
-                let points = drawn.Points with { Points = vertices, Closed = drawn.Points.IsClosed }
-                from valid in CameraRail.Through(vertices, points.Smooth, points.Closed)
+                from points in drawn.Points.Moved(vertices, workspace.Document.ModelAbsoluteTolerance)
+                from valid in points.Rail(workspace.Document)
                 select workspace with {
                     Queue = workspace.Queue.Replaced(held with { Series = Some(drawn.Series.With(drawn.Path.Redrawn(points))) }),
                     View = workspace.View with { Pinned = None },

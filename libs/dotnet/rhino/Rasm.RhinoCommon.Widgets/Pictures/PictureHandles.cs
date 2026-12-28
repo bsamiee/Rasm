@@ -59,6 +59,8 @@ public static class PictureHandles {
 
         internal Seq<Point3d> CornerPoints => s_corners.Map(point => sheet.PointAt(point));
 
+        public Primitive.Path Slider(double height = 0.2d, double inset = 0.22d) => new(sheet.PointAt(inset, height), sheet.PointAt(1d - inset, height));
+
         public Primitive.Path Outline() => new(sheet.CornerPoints.Map(static point => (ScalarPoint)point)) { Closed = true };
 
         public Widget Brackets(double points, WidgetStyle style)
@@ -152,12 +154,12 @@ public static class PictureHandles {
                 Vector2 center = held.At(Fraction.Half).Vector;
                 return toward.Unitize()
                     ? sheet.Seam(state, held.IsUpright ? (middle.Number(), center.Y) : (center.X, middle.Number()), (toward.X, toward.Y),
-                        Handles.Along(middle, new LineCurve(Track(margin), Track(1d - margin))).Grip.Input, None, names, ink, shade)
+                        Handles.Along(middle, new Track(new Primitive.Path(Station(margin), Station(1d - margin)), margin, 1d - margin)).Grip.Input, None, names, ink, shade)
                     : Widget.Empty;
 
                 float Along(UnitLine line) => Vector2.Dot(line.At(Fraction.Half).Vector, axis);
 
-                Point3d Track(double at) => held.IsUpright ? sheet.PointAt(at, 0.5d) : sheet.PointAt(0.5d, 1d - at);
+                Point3d Station(double at) => held.IsUpright ? sheet.PointAt(at, 0.5d) : sheet.PointAt(0.5d, 1d - at);
             }).IfNone(Widget.Empty);
 
         [Description("Draws, moves and turns a line across a view, naming the side a look draws on first. It catches on the middle of the view and where it stands upright or level")]
@@ -272,7 +274,7 @@ public static class PictureHandles {
             double reached = span.Value.Map(ends => Quantities.As(ends.Near > ends.Far ? ends.Near : ends.Far, camera.Unit)).Filter(double.IsFinite).IfNone(0d);
             double most = double.Max(reached + Quantities.As(UnitsNet.Length.FromMeters(1d), camera.Unit), farthest.Map(far => Quantities.As(far, camera.Unit)).IfNone(camera.Window.Far));
             return Monoid.combine((span.Value.Exists(static ends => ends.Near != ends.Far) ? Seq(a: true, b: false) : Seq(value: true)).Map(near => (Widget)camera.DepthHandle(
-                span.Focused(ends => Optional(near ? ends.Near : ends.Far).Filter(static at => double.IsFinite(at.Meters.ToDouble())), (ends, value) => near ? (value, ends.Far) : (ends.Near, value)) with {
+                span.Focused(ends => Optional(near ? ends.Near : ends.Far).Filter(static at => double.IsFinite(at.Meters.ToDouble())), (ends, value) => ends.Near == ends.Far ? (value, value) : near ? (value, ends.Far) : (ends.Near, value)) with {
                     Key = new Key.Named(near ? nameof(names.Near) : nameof(names.Far)).Under(span.Key),
                     Name = near ? names.Near : names.Far,
                     Domain = new Domain<UnitsNet.Length>.Measured(Scale.Length.Within(0d, Quantities.From(most, camera.Unit).Meters.ToDouble())),
@@ -292,10 +294,10 @@ public static class PictureHandles {
             Bound<double> traveled = distance.Focused(length => Some((Quantities.As(length, camera.Unit) - start) / scale), (_, moved) => Quantities.From(moved * scale + start, camera.Unit)) with {
                 Domain = new Domain<double>.Measured(Scale.Free.Within(-start / scale, (most - start) / scale)),
             };
-            (Point3d left, Point3d right) = floor ? (OnFloor(0d), OnFloor(1d)) : (sheet.PointAt(0.22d, 0.2d), sheet.PointAt(0.78d, 0.2d));
-            Handle handle = floor ? Handles.Along(traveled, new Ray3d(origin, along / scale)) : Handles.Along(traveled, new LineCurve(left, right));
+            Primitive.Path line = floor ? new Primitive.Path(OnFloor(0d), OnFloor(1d)) : sheet.Slider();
+            Handle handle = floor ? Handles.Along(traveled, new Ray3d(origin, along / scale)) : Handles.Along(traveled, new Track(line, 0d, most));
             return handle.Gripped(grip => grip with { Readout = Some<Readout>(label(Quantities.From(at, camera.Unit))) }) with {
-                Beside = [new WidgetPart(new Primitive.Path(left, right)) { Role = WidgetRole.Line, Style = new WidgetStyle { Width = Some<Scalar>(4d), Cover = 1.5d } }],
+                Beside = [new WidgetPart(line) { Role = WidgetRole.Line, Style = new WidgetStyle { Width = Some<Scalar>(4d), Cover = 1.5d } }],
             };
 
             Point3d OnFloor(double edge) {

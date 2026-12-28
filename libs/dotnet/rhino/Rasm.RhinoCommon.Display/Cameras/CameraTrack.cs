@@ -26,17 +26,21 @@ public closed record CameraPath {
         [Description("Takes the same time from each point to the next, as points recorded at a steady rate do. The pace is even along the path otherwise")]
         public bool Timed { get; init; }
 
-        public bool IsClosed => Closed || (!Timed && Points.Count > 2 && Points[0] == Points[^1]);
+        private bool RepeatsStart => !Timed && Points.Count > 2 && Points[0] == Points[^1];
 
-        public Seq<Point3d> Vertices => !Timed && Points.Count > 2 && Points[0] == Points[^1] ? Points.Take(Points.Count - 1).Strict() : Points;
+        public bool IsClosed => Closed || RepeatsStart;
+
+        public Seq<Point3d> Vertices => RepeatsStart ? Points.Take(Points.Count - 1).Strict() : Points;
 
         public Fin<FromPoints> Moved(int index, Point3d destination, double tolerance)
-            => from present in Conversions.Within(index, Vertices.Count)
-               let changed = this with { Points = Vertices.Map((point, at) => at == index ? destination : point).Strict(), Closed = IsClosed }
-               let passed = changed.Closed ? changed.Points + changed.Points.Head.ToSeq() : changed.Points
-               from valid in Fault.Unless(destination.IsValid && tolerance is >= 0d and < double.PositiveInfinity && passed.Zip(passed.Skip(1))
-                   .ForAll(pair => pair.First.DistanceTo(pair.Second) > tolerance), RhinoReason.Invalid, destination)
-               select changed;
+            => Conversions.Within(index, Vertices.Count).Bind(_ => Moved(Vertices.Map((point, at) => at == index ? destination : point).Strict(), tolerance));
+
+        public Fin<FromPoints> Moved(Seq<Point3d> vertices, double tolerance) {
+            Seq<Point3d> passed = IsClosed ? vertices + vertices.Head.ToSeq() : vertices;
+            return Fault.Unless(!vertices.IsEmpty && vertices.ForAll(static point => point.IsValid) && tolerance is >= 0d and < double.PositiveInfinity
+                    && passed.Zip(passed.Skip(1)).ForAll(pair => pair.First.DistanceTo(pair.Second) > tolerance), RhinoReason.Invalid, vertices)
+                .Map(_ => this with { Points = vertices, Closed = IsClosed });
+        }
     }
 
     [Description("The plan walked over the ground below it, stairs and ramps included, with the eye at this height. The stride is the length over which a step evens out")]

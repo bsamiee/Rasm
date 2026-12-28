@@ -13,7 +13,7 @@ namespace Rasm.RhinoCommon.Widgets.Pictures;
 public static class CameraHandles {
     public static Widget Rail(Bound<Seq<Point3d>> vertices, bool closed, bool target, bool guides, Func<int, string> label) {
         Seq<Bound<Point3d>> points = vertices.Value.IfNone([]).Map((_, index) =>
-            vertices.Focused(held => held.At(index), (held, position) => toSeq(toList(held).SetItem(index, position))) with {
+            vertices.Focused(held => held.At(index), (held, position) => held.Map((point, at) => at == index ? position : point).Strict()) with {
                 Key = new Key.Ordinal((uint)index).Under(vertices.Key),
                 Name = $"{vertices.Name} · {label(index)}",
             }).Strict();
@@ -29,13 +29,11 @@ public static class CameraHandles {
 
     public static Widget Rail(CameraPath.FromPoints path, bool target, Option<int> active = default)
         => new([
-            .. path.Vertices.Count > 1 ? Seq(Stroke(path, target)) : [],
+            .. path.Vertices.Count > 1 ? Seq(Stroke(path.Vertices.Map(static point => (ScalarPoint)point), target, path.IsClosed)) : [],
             .. active.Bind(index => path.Vertices.At(index)).Map(point => new WidgetPart(new Primitive.Grip(point) {
                 Marker = target ? GripUserInterfaceObjectShape.Square : GripUserInterfaceObjectShape.Circle,
             }) { Role = WidgetRole.Caught }).ToSeq(),
         ]);
-
-    private static WidgetPart Stroke(CameraPath.FromPoints path, bool target) => Stroke(path.Vertices.Map(static point => (ScalarPoint)point), target, path.IsClosed);
 
     private static WidgetPart Stroke(Seq<ScalarPoint> points, bool target, bool closed)
         => new(new Primitive.Path(points) { Closed = closed, End = closed || target ? DimensionStyle.ArrowType.None : DimensionStyle.ArrowType.OpenArrow }) {
