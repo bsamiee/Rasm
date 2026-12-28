@@ -27,6 +27,13 @@ internal struct SkyTextures: Sendable {
 
     private(set) var bound: [any MTLTexture]
 
+    mutating func number(of texture: any MTLTexture) throws(RenderingError) -> UInt32 {
+        let place = bound.firstIndex { held in held === texture } ?? bound.count
+        bound += place == bound.count ? [texture] : []
+        try RenderingError.require(bound.count <= Int(effect_cloud_most_textures), .capacity(bound.count, limit: Int(effect_cloud_most_textures)))
+        return UInt32(place + 1)
+    }
+
     mutating func followed<Record: BitwiseCopyable>(
         _ form: Record, _ follows: [FieldMember<Record>], at time: Double, on device: (any MTLDevice)?
     ) throws(RenderingError) -> Followed? {
