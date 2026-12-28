@@ -19,7 +19,7 @@ enum { field_rows_limit = 1U << 16U };
     typedef struct SLOT(rows) record##_rows { \
         ROWS_OF(record) first; \
         uint32_t count; \
-        uint32_t reserved; \
+        uint32_t offset; \
     } record##_rows
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
