@@ -246,7 +246,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     private Fin<ArchRing> Accepted(ArchRing ring, double tolerance)
         => from section in SectionOf(ring, tolerance)
            from depth in Fault.Unless(ring.Depth > tolerance && double.IsFinite(ring.Depth), ArchReason.DepthClosed, ring.Depth)
-           from orders in Fault.Unless(ring.Orders.ForAll(order => double.IsFinite(order.Kind.Projection) && -order.Kind.Projection < order.Depth.IfNone(ring.Depth) - tolerance),
+           from orders in Fault.Unless(ring.Orders.ForAll(order => double.IsFinite(order.Kind.Projection) && -(order.Kind.Projection + double.Min(0d, order.Proud)) < order.Depth.IfNone(ring.Depth) - tolerance),
                ArchReason.OrdersDeep, ring.Orders)
            from jambs in Fault.Unless(1d + ring.Splay(ring.Depth) / Length is > 0d and < double.PositiveInfinity && double.IsFinite(ring.Skew(ring.Depth)),
                ArchReason.JambsCross, ring.Depth)

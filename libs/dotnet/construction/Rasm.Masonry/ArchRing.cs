@@ -15,8 +15,17 @@ public sealed record ArchOrder {
     [Description("Thickness of one of its headers over that of an order which states none. Half of it is a quarter of a brick")]
     public double Thickness { get; init; } = 1d;
 
-    [Description("Pieces from foot to foot of a strip along the curve, which bears nothing: 1 for a strip without beds. None for stones that bear, each about as wide as those of the arch")]
-    public Option<int> Pieces { get; init => field = value.Map(static pieces => int.Max(1, pieces)); }
+    [Description("Laid along the curve from foot to foot, where it bears nothing")]
+    public bool Strip { get; init; }
+
+    [Description("Length of each piece along the curve over the thickness of a header. None for stones about as wide as those of the arch, and for a strip without beds")]
+    public Option<double> Length { get; init; }
+
+    [Description("How far every second stone from the foot stands out beyond the others")]
+    public double Proud { get; init; }
+
+    [Description("How far it runs on along the wall from each foot in a level course, over the thickness of a header")]
+    public double Returns { get; init; }
 
     [Display(Name = "Whole bricks")]
     public bool Rough { get; init; }
@@ -74,7 +83,7 @@ public sealed record ArchRing(
     [Description("The orders with every one that bears in one piece with the next")]
     internal Seq<ArchOrder> Merged
         => Orders.Map(static order => order with { Headers = 1, Thickness = order.Headers * order.Thickness })
-            .Fold(Seq<ArchOrder>(), static (held, order) => held.Last.Filter(last => last.Pieces.IsNone && order.Pieces.IsNone).Match(
+            .Fold(Seq<ArchOrder>(), static (held, order) => held.Last.Filter(last => !last.Strip && !order.Strip).Match(
                 Some: last => held.Init.Add(last with { Thickness = last.Thickness + order.Thickness }), None: () => held.Add(order)));
 
     // --- [KEYSTONE]
@@ -119,6 +128,7 @@ public sealed record ArchRing(
         Depth = Depth * through,
         Orders = Orders.Map(order => order with {
             Kind = order.Kind with { Projection = order.Kind.Projection * through },
+            Proud = order.Proud * through,
             Depth = order.Depth.Map(depth => depth * through),
         }),
     };

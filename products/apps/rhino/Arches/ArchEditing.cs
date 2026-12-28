@@ -50,7 +50,7 @@ internal static class ArchEditing {
 
     // --- [VALUES]
 
-    private static readonly HashSet<Key> s_ofRow = HashSet(ArchParameters.Bays.Key, ArchParameters.Piers.Key, ArchParameters.Heading.Key, ArchParameters.Tilt.Key, ArchParameters.Thrust.Key);
+    private static readonly HashSet<Key> s_ofRow = HashSet(ArchParameters.Bays.Key, ArchParameters.Piers.Key, ArchParameters.OneSpringer.Key, ArchParameters.Heading.Key, ArchParameters.Tilt.Key, ArchParameters.Thrust.Key);
 
     private static Seq<Property<ArchState>> OfOne(ArchState state) => s_values.Filter(handle => handle.Offered(state) && !s_ofRow.Contains(handle.Value.Key)).Map(static handle => handle.Value).Strict();
 
@@ -184,7 +184,7 @@ internal static class ArchEditing {
          let said = LocalText.Of(count is 1 ? "1 stone, grouped and numbered" : "{0} stones, grouped and numbered", LocalText.Culture.Figure(count)).Local
          from placed in run.Commit(said, prepared.MapM(held => Loosened(run.Document, held.Source, held.Name, held.Members))
              .Bind(pieces => Selected(run.Document, pieces.Flatten().Strict())))
-         from told in said.Cons(MasonryUnit.Schedule(prepared.Bind(static held => held.Units).Strict(), tolerances.Absolute)
+         from told in said.Cons(MasonryUnit.Schedule(prepared.Bind(static held => held.Units).Filter(static unit => unit.Kind != UnitKind.Mortar).Strict(), tolerances.Absolute)
              .Map(row => Scheduled(row.Unit, row.Count, value => format.Write(Scale.Length.Notation, value)))).IterM(Notice.Tell)
          select unit).Bracket()) with {
         Presentation = new("ArchStones") { Caption = "Stones", Help = "Make every stone its own solid, numbered from the left foot, and say how many of each to cut", Icon = ArchesPlugIn.Icon("Stones") },
@@ -192,8 +192,7 @@ internal static class ArchEditing {
 
     private static string Scheduled(MasonryUnit unit, int count, Func<double, string> measured) {
         UnitKind kind = unit.Kind with { Projection = 0d };
-        string named = kind == UnitKind.Key ? "Keystone" : kind == UnitKind.Voussoir ? "Stone" : kind == UnitKind.Jamb ? "Jamb stone" : "Strip brick";
-        return LocalText.Of("{0} × {1}   {2} by {3}, {4} deep", LocalText.Of(named).Local, LocalText.Culture.Figure(count),
+        return LocalText.Of("{0} × {1}   {2} by {3}, {4} deep", LocalText.Of(kind == UnitKind.Voussoir ? "Stone" : kind.Name).Local, LocalText.Culture.Figure(count),
             measured(unit.Size.Length), measured(unit.Size.Height), measured(unit.Depth.IfNone(0d))).Local;
     }
 

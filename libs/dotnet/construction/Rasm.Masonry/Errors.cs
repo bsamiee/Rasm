@@ -44,6 +44,7 @@ public sealed partial class MasonryReason : IFaultReason {
     public static readonly MasonryReason NoStone = new("One stone is the least");
     public static readonly MasonryReason KeystoneAlone = new("A keystone needs a stone on each side");
     public static readonly MasonryReason NothingBears = new("A strip carries nothing, so one ring has to bear");
+    public static readonly MasonryReason BrickUnmeasured = new("A brick of a ring has to have a length");
     public static readonly MasonryReason CoursesLevel = new("Level up to the crown and no stone wedges the arch");
     public static readonly MasonryReason RingsThin = new("More and a ring is thinner than the joint around it");
     public static readonly MasonryReason StonesThin = new("More and a stone is thinner than its joints");

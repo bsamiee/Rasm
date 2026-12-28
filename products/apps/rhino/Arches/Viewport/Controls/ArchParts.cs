@@ -511,6 +511,8 @@ internal static class ArchParts {
     internal static PropertyHandle<ArchState, double> Left { get; } = Jambed(static ring => ring.LeftJamb, static ring => ring.RightJamb, -1d);
     internal static PropertyHandle<ArchState, double> Right { get; } = Jambed(static ring => ring.RightJamb, static ring => ring.LeftJamb, 1d);
 
+    private static Option<RingBack> Backed(ArchState state) => state.Arch.Ring.Map(static ring => RingBack.Of(ring.Orders)).Filter(static back => back != RingBack.Nothing);
+
     public static Seq<PropertyHandle<ArchState>> Controls { get; } = [
         s_springings,
         Part(ArchParameters.Stilt, SpringingLine) with {
@@ -584,6 +586,9 @@ internal static class ArchParts {
             Follows = static state => RingOrders.Of(state.Stone) is { EdgeStrip: true } orders
                 ? Readout.Of($"{Readout.Length(RingOrders.Thickness(state.Stone, orders.Strip.ToSeq()))} wide") : new Readout(),
         },
+        Typed(ArchParameters.Back) with { Offered = static state => state.Arch.Ring.IsSome },
+        Typed(ArchParameters.BackWidth) with { Offered = static state => Backed(state).IsSome },
+        Typed(ArchParameters.BackProud) with { Offered = static state => Backed(state).Exists(static back => back != RingBack.Lip) },
         RingPart(ArchParameters.LevelCourses, Level) with {
             Offered = static state => state.Arch.Ring.IsSome && !state.Type.HasSkewback,
             Follows = static state => state.Arch.Standard.Bind(static bay => bay.Section).Filter(static section => section.Ring.Level > 0d)

@@ -12,12 +12,26 @@ namespace Rasm.Masonry;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record UnitKind(string Name, double Projection = 0d) {
-    public static UnitKind Voussoir { get; } = new("voussoir");
-    public static UnitKind Key { get; } = new("key");
-    public static UnitKind Jamb { get; } = new("jamb");
+    public static UnitKind Voussoir { get; } = new("Voussoir");
+    public static UnitKind Key { get; } = new("Keystone");
+    public static UnitKind Jamb { get; } = new("Jamb stone");
 
     [Description("The stone at the foot two neighbors share over a pier")]
-    public static UnitKind Springer { get; } = new("springer");
+    public static UnitKind Springer { get; } = new("Springer");
+
+    public static UnitKind Strip { get; } = new("Strip brick");
+
+    [Description("A lip between rough rings and the wall behind them")]
+    public static UnitKind Mortar { get; } = new("Mortar");
+
+    [Description("A flat brick along the back of a ring")]
+    public static UnitKind Cover { get; } = new("Cover brick");
+
+    [Description("A brick of a ring in which every second one stands out")]
+    public static UnitKind Dentil { get; } = new("Dentil brick");
+
+    [Description("A brick along the back of a ring that stands out over what is below it")]
+    public static UnitKind Hood { get; } = new("Hood brick");
 }
 
 public readonly record struct UnitAddress(int Place, int Course, int Layer = 0) {

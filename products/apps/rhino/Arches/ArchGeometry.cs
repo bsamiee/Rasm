@@ -59,7 +59,7 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
     public Fin<Unit> Describe(ObjectAttributes attributes, int row, Option<double> volume = default) {
         ArchivableDictionary data = new();
         UnitKind kind = Unit.Kind with { Projection = 0d };
-        string role = kind == UnitKind.Key ? "Keystone" : kind == UnitKind.Springer ? "Springer" : kind == UnitKind.Voussoir ? "Voussoir" : kind != UnitKind.Jamb ? kind.Name : Unit.Address.Place < 0 ? "Left jamb" : "Right jamb";
+        string role = kind != UnitKind.Jamb ? kind.Name : Unit.Address.Place < 0 ? "Left jamb" : "Right jamb";
         return Fault.Unless(data.Set("Bay", row + 1) && data.Set(nameof(UnitAddress.Layer), Unit.Address.Layer) && data.Set(nameof(UnitAddress.Course), Unit.Address.Course) && data.Set(nameof(UnitAddress.Place), Unit.Address.Place)
             && data.Set("Role", role) && volume.ForAll(held => data.Set(nameof(VolumeMassProperties.Volume), held)) && (Unit.Beds is not [var start, var end] || Measured(start, end))
             && attributes.UserDictionary.Set("Stone", data), RhinoReason.Unwritable, (row, Unit.Address));
