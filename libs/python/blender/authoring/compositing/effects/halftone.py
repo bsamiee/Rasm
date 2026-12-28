@@ -201,8 +201,9 @@ def screen(
         Coverage from 0 to 1, each point ranked by the tone whose dot first reaches it. Where dots come closer than two pixels the plain tone shows.
     """
     lattice = vector_rotate(position, angle, inverted=True) / pitch + phase
-    offset = lattice - Voronoi(voronoi_dimensions="2D", scale=1.0, randomness=irregularity).node(lattice, socket="Position")
-    across, along, distance = abs(offset["X"]), abs(offset["Y"]), vector_math("LENGTH", offset)
+    distance = Voronoi(voronoi_dimensions="2D", scale=1.0, randomness=irregularity).node(lattice, socket="Distance")
+    offset = lattice - distance.at("Position", bpy.types.NodeSocketVector)
+    across, along = abs(offset["X"]), abs(offset["Y"])
 
     reach = math("MAXIMUM", distance, 0.5)
     segment = math("MULTIPLY_ADD", reach * reach, math("ARCCOSINE", 0.5 / reach), math("SQRT", reach * reach - 0.25) * -0.5)
