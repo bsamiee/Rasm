@@ -156,14 +156,18 @@ template <uint Bins, typename Count, typename Observe>
     return recorded;
 }
 
-template <typename Read>
-static inline auto histogram_rank(const uint bins, const float share, const Read read) -> uint {
+static inline auto nearest_rank(const uint count, const float share) -> uint {
     constexpr uint fraction_bits = FLT_MANT_DIG - 1U;
     constexpr uint leading = 1U << fraction_bits;
     const uint bits = as_type<uint>(metal::saturate(share));
     const uint shift = metal::min(FLT_MAX_EXP - 1U + fraction_bits - (bits >> fraction_bits), uint(sizeof(ulong) * CHAR_BIT) - 1U);
-    const ulong product = ulong(leading | (bits & (leading - 1U))) * ulong(read(bins - 1U));
-    const uint rank = 1U + uint((metal::max(product, 1UL) - 1UL) >> shift);
+    const ulong product = ulong(leading | (bits & (leading - 1U))) * ulong(count);
+    return 1U + uint((metal::max(product, 1UL) - 1UL) >> shift);
+}
+
+template <typename Read>
+static inline auto histogram_rank(const uint bins, const float share, const Read read) -> uint {
+    const uint rank = nearest_rank(read(bins - 1U), share);
     return partition_point(0U, bins, [&](const uint at) { return read(at) < rank; });
 }
 #endif
