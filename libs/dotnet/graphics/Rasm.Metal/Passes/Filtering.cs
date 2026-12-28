@@ -101,11 +101,7 @@ internal static class Filtering {
             ImageFilter.Deblurred blurred => Pass(target => Restoration.Deblurred(target, blurred)),
             ImageFilter.FringeRemoval fringes => Pass(target => Restoration.Defringed(target, fringes)),
             ImageFilter.FlickerRemoval flicker => Pass(target => Restoration.Steadied(target, flicker)),
-            ImageFilter.Foreground foreground => Pass(target => target.Scope.Record(nameof(Planners.imaging_foreground_plan), _ => new imaging_foreground {
-                smoothness = foreground.Smoothness, edge_weight = foreground.EdgeWeight, sweeps = (uint)foreground.Sweeps,
-            }, (foreground.Part.Map(cutout: imaging_foreground_role.cutout, subject: imaging_foreground_role.subject, backdrop: imaging_foreground_role.backdrop), target.Destination), [
-                (imaging_foreground_role.picture, target.Source), (imaging_foreground_role.matte, foreground.Matte),
-            ])),
+            ImageFilter.Foreground parts => Pass(target => Selections.Parted(target.Scope, parts, target.Source, target.Destination)),
             ImageFilter.Flattened flattened => Pass(target => Painting.Flatten(target, flattened)),
             ImageFilter.EdgeResponse { Operator: var edge } => Pass(target =>
                 Correlate(target, edge.Kernels, edge.Strongest ? imaging_correlation_joining.strongest : imaging_correlation_joining.norm, edge.Gain)),

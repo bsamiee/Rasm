@@ -178,10 +178,13 @@ public sealed record DepthRelight : IEffect<DepthRelight> {
         => Lamps.Fold(new EffectNeeds { Guides = [PlaneRole.Depth], OptionalGuides = [PlaneRole.Normal, PlaneRole.Albedo] }, static (needs, lamp) => needs + lamp.Place.Needs)
             + Search.Clock.Reseeding;
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Over(input, context).Map(static lit => Some<EffectResult>(lit));
+
+    [Description("A picture of the surfaces in view under these lamps")]
+    internal Fin<Picture> Over(Picture input, EffectContext context)
         => from surface in context.Sampled(Search.Clock)
            from lamps in Lamps.Traverse(lamp => lamp.In(context)).As()
-           select Some<EffectResult>(surface.Drawn(this with { Lamps = lamps.Somes().Strict() }, input));
+           select surface.Drawn(this with { Lamps = lamps.Somes().Strict() }, input);
 
     internal Picture Lit(Picture input, ViewSurface surface) {
         bool evens = Retained < 1f;

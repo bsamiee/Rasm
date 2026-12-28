@@ -192,7 +192,7 @@ public sealed class EffectCatalog {
             Main = Lens(static focus => focus.Radius),
             Controls = [Lens(static focus => focus.Radius), Shaken(static shake => shake.Length), Shaken(static shake => shake.Direction), Effect.Setting(static (Deblurring state) => state.Overshoot)],
         },
-        Registered<Cutout>("cutout", EffectStage.SceneLight, EffectFamily.Detail, ["hair", "matte", "replace background", "decontaminate", "spill", "edge color", "backdrop"]) with { Exposure = 0f },
+        Registered<Cutout>("cutout", EffectStage.SceneLight, EffectFamily.Detail, ["hair", "matte", "replace background", "replace sky", "decontaminate", "spill", "edge color", "backdrop", "relight subject"]) with { Exposure = 0f },
         Registered("defringe", EffectStage.SceneLight, EffectFamily.Detail, ["purple fringe", "chromatic aberration"], static (Defringe state) => state.Amount) with { Fine = true },
         Registered("ink-adjustment", EffectStage.SceneLight, EffectFamily.Grading, ["cmyk", "ink", "hue families", "whites", "blacks"], static (InkAdjustment state) => state.Amount),
         Registered("monochrome", EffectStage.SceneLight, EffectFamily.Grading, ["black and white", "red filter", "panchromatic"], static (Monochrome state) => state.Amount),
