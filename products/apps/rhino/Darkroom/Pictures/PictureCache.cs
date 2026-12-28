@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
@@ -8,6 +9,7 @@ using Darkroom.Output.Proofs;
 using Darkroom.Queue;
 using Darkroom.Styles;
 using Metal;
+using Rasm.Diagnostics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;
@@ -63,6 +65,8 @@ internal sealed class PictureCache : IDisposable {
     private readonly Atom<Option<(DocumentStamp Scene, CameraView Camera)>> _compared = Atom(Option<(DocumentStamp Scene, CameraView Camera)>.None);
     private readonly Channel<Unit> _displaying = Channel.CreateBounded<Unit>(1);
     private readonly Channel<Unit> _reading = Channel.CreateBounded<Unit>(1);
+    private readonly Lock _gate = new();
+    private readonly Dictionary<(object Cache, object Key), (int Callers, CancellationTokenSource Wanted)> _wanted = [];
     private int _disposed;
     internal EnvIO Lifetime { get; } = EnvIO.New(token: CancellationToken.None);
 
@@ -187,15 +191,47 @@ internal sealed class PictureCache : IDisposable {
             : IO.pure(unit);
     }
 
+    [Description("An entry of a cache, made once for all who ask for it at one time. It is given up once the last of them has left, its page was turned or its document has closed")]
     private IO<Lifetime<T>> Lease<TKey, T>(IScopedAsyncCache<TKey, T> cache, TKey key, Func<IO<T>> create, Option<ComparisonPage> page = default) where TKey : notnull where T : class, IDisposable
         => IO.liftVAsync(async caller => {
-            caller.Token.ThrowIfCancellationRequested();
             Option<Owned<(ComparisonPage Page, CancellationToken Token)>> owner = page.Bind(requested => _active.Value.Filter(held => held.Value.Page == requested));
-            CancellationToken token = page.IsNone ? Lifetime.Token : owner.Map(static held => held.Value.Token).IfNone(static () => new CancellationToken(canceled: true));
-            Ready();
-            Lifetime<T> held = await cache.ScopedGetOrAddAsync(key, async _ => {
+            CancellationToken ended = page.IsNone ? Lifetime.Token : owner.Map(static held => held.Value.Token).IfNone(static () => new CancellationToken(canceled: true));
+            CancellationToken wanted = Joined((cache, key), ended);
+            bool made = false;
+            try {
+                return await HeldAsync().ConfigureAwait(false);
+            } finally {
+                Left((cache, key));
+            }
+
+            async Task<Lifetime<T>> HeldAsync() {
+                caller.Token.ThrowIfCancellationRequested();
                 Ready();
-                using EnvIO scope = EnvIO.New(token: token);
+                Task<Lifetime<T>> making = cache.ScopedGetOrAddAsync(key, MadeAsync).AsTask();
+                Lifetime<T> held;
+                try {
+                    held = await making.WaitAsync(caller.Token).ConfigureAwait(false);
+                } catch (Exception) when (caller.Token.IsCancellationRequested) {
+                    _ = making.Map(static late => fun(late.Dispose)());
+                    throw;
+                } catch (Exception left) when (!made && !wanted.IsCancellationRequested && Error.New(left).IsCancellation) {
+                    return await HeldAsync().ConfigureAwait(false);
+                }
+
+                try {
+                    Ready();
+                    return held;
+                } catch {
+                    held.Dispose();
+                    _ = (Volatile.Read(ref _disposed) is not 0 || page.Exists(requested => !_active.Value.Exists(next => next.Value.Page == requested))) && cache.TryRemove(key);
+                    throw;
+                }
+            }
+
+            async Task<Scoped<T>> MadeAsync(TKey _) {
+                made = true;
+                Ready();
+                using EnvIO scope = EnvIO.New(token: wanted);
                 T loaded = await create().RunAsync(scope).ConfigureAwait(false);
                 try {
                     Ready();
@@ -204,25 +240,37 @@ internal sealed class PictureCache : IDisposable {
                     loaded.Dispose();
                     throw;
                 }
-            }).ConfigureAwait(false);
-            try {
-                caller.Token.ThrowIfCancellationRequested();
-                Ready();
-                return held;
-            } catch {
-                held.Dispose();
-                ReleaseObsolete();
-                throw;
             }
 
             void Ready() {
-                token.ThrowIfCancellationRequested();
+                ended.ThrowIfCancellationRequested();
                 ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) is not 0, this);
                 _ = guard<Error>(page.IsNone || _active.Value == owner, () => Errors.Cancelled).ToFin().ThrowIfFail();
             }
-
-            void ReleaseObsolete()
-                => _ = (Volatile.Read(ref _disposed) is not 0 || page.Exists(requested => !_active.Value.Exists(next => next.Value.Page == requested)))
-                    && cache.TryRemove(key);
         });
+
+    private CancellationToken Joined((object Cache, object Key) entry, CancellationToken ended) {
+        lock (_gate) {
+            (int callers, CancellationTokenSource wanted) = _wanted.TryGetValue(entry, out (int Callers, CancellationTokenSource Wanted) held)
+                ? held : (0, CancellationTokenSource.CreateLinkedTokenSource(ended));
+            _wanted[entry] = (callers + 1, wanted);
+            return wanted.Token;
+        }
+    }
+
+    private void Left((object Cache, object Key) entry) {
+        CancellationTokenSource wanted;
+        lock (_gate) {
+            (int callers, wanted) = _wanted[entry];
+            if (callers > 1) {
+                _wanted[entry] = (callers - 1, wanted);
+                return;
+            }
+
+            _ = _wanted.Remove(entry);
+        }
+
+        wanted.Cancel();
+        wanted.Dispose();
+    }
 }

@@ -53,7 +53,15 @@ internal static class RenderPicture {
 
     [Description("A picture for a viewport, with the tones that keep what lies over it legible, read as it is drawn")]
     public static Func<Size, IO<CameraFrame>> Shown(Workspace workspace, GradedFrame frame, PictureKind kind)
-        => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => Render(workspace, frame, kind, extent)).Map(static drawn => Framed(drawn.Picture, drawn.Tones));
+        => size => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+                   from drawn in Render(workspace, frame, kind, extent)
+                   from followed in (kind switch {
+                       PictureKind.Graded graded => Some(graded.Stack),
+                       PictureKind.Stops stops => Some(stops.Stack),
+                       PictureKind.Keyed keyed => Some(keyed.Stack),
+                       PictureKind.Isolated or PictureKind.Film or PictureKind.Channel => None,
+                   }).Filter(_ => workspace.Picture.Frame.Exists(held => ReferenceEquals(held, frame))).Traverse(stack => PictureReading.Drew(workspace.Document, stack)).As()
+                   select Framed(drawn.Picture, drawn.Tones);
 
     private static CameraFrame Framed(TextureLease texture, Option<ToneField.Grid> tones = default)
         => new(texture.Detached(), texture) { Tones = tones, ColorSpace = Some(s_srgb) };
