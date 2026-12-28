@@ -103,6 +103,7 @@ public import ShadingLayout
     public let chains: OrderedDictionary<String, Chain>
     public let channels: OrderedDictionary<String, Channel>
     public let profiles: OrderedDictionary<String, TextureProfile>
+    public let textureNames: TextureNames
     public let deliveries: OrderedDictionary<String, MaterialDelivery>
 
     public var device: any MTLDevice { queue.device }
@@ -162,7 +163,10 @@ public import ShadingLayout
         chains = unsafe Self.listed(runtime.library_chains_read, in: handle, Chain.init, by: \.name)
         channels = unsafe Self.listed(runtime.library_channels_read, in: handle, Channel.init, by: \.name)
         deliveries = MaterialDelivery.listed(in: listings.map(\.interchange.deliveries), naming: channels)
-        do throws(RenderingError) { profiles = try TextureProfile.listed(in: listings.map(\.interchange.profiles), naming: channels) } catch {
+        do throws(RenderingError) {
+            let listed = listings.map(\.interchange.profiles)
+            (profiles, textureNames) = try (TextureProfile.listed(in: listed, naming: channels), TextureNames(in: listed, naming: channels))
+        } catch {
             unsafe runtime.library_destroy(handle)
             throw error
         }
