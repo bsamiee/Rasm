@@ -535,7 +535,7 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
     const auto ridged = [&] {
         const float span = metal::max(furrows.length, furrows.spacing);
         const Dual<2> thickening = undulation(groove.stock, float3(2.0F * span, span, span), branch(seed, uneven_change));
-        return thickness * (uneven(thickening, trunk.unevenness) - 1.0F) * (1.0F - groove.open);
+        return thickness * (uneven(thickening, trunk.unevenness) - 1.0F);
     };
     const Dual<2> ridges = parting.share > 0.0F && furrows.spacing > 0.0F ? ridged() : Dual<2>();
     const Surface_location& seated = groove.stock;
