@@ -236,6 +236,8 @@ internal sealed class PictureGraph {
             KernelOutput.Updated updated => HashRead((held.Digest.Integer(3), held.Edges), updated.Prior),
         };
 
+    internal Option<GraphItem> Item(UInt128 digest) => toSeq(_digests).Find(entry => entry.Value == digest).Bind(static entry => Optional(entry.Key as GraphItem));
+
     // --- [CONTENT]
 
     internal Seq<(Node Node, bool Required)> Identified() {

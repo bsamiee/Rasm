@@ -22,6 +22,8 @@ namespace Rasm.Metal.Commands;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+internal enum CommandPurpose { Own, Lent, Rehearsal }
+
 internal sealed class CommandStream : MPSCommandBuffer {
     private enum Submission { Open, Submitted, Abandoned }
 
@@ -51,11 +53,14 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal GpuPace Pace { get; }
 
+    internal CommandPurpose Purpose { get; }
+
     internal Option<(double GpuStart, double ScheduleStart)> FirstTimes { get; private set; }
 
     internal CommandStream(
-        IMTLCommandBuffer first, CommandResources resources, PipelineCache pipelines, PacedQueue queue, GpuPace pace, CancellationToken cancellation) : base(first) {
-        (Resources, Pipelines) = (resources, pipelines);
+        IMTLCommandBuffer first, CommandResources resources, PipelineCache pipelines, PacedQueue queue, GpuPace pace, CommandPurpose purpose, CancellationToken cancellation)
+        : base(first) {
+        (Resources, Pipelines, Purpose) = (resources, pipelines, purpose);
         (_queue, Pace, _cancellation) = (queue, pace, cancellation);
     }
 
@@ -227,17 +232,23 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     // --- [SUBMISSION]
 
-    public override void Commit()
-        => ignore(Interlocked.CompareExchange(ref _submission, Submission.Submitted, Submission.Open) is Submission.Open ? Submitted() : unit);
+    public override void Commit() => ignore(Handed());
+
+    internal Unit Handed()
+        => Interlocked.CompareExchange(ref _submission, Submission.Submitted, Submission.Open) is Submission.Open ? Submitted() : unit;
+
+    internal CommandStream Written() {
+        Interlocked.Exchange(ref _copyOutput, value: null)?.Run();
+        return Settled();
+    }
 
     private Unit Submitted() {
         using NSAutoreleasePool pool = new();
         _cancellation = CancellationToken.None;
         try {
-            Interlocked.Exchange(ref _copyOutput, value: null)?.Run();
-            ignore(Settled());
+            ignore(Written());
             AddCompletedHandler(Completed);
-            ignore(_queue.Commit(RootCommandBuffer, _work, _added, Pace, Following(base.Commit), _cancellation));
+            ignore(Purpose is CommandPurpose.Own ? _queue.Commit(RootCommandBuffer, _work, _added, Pace, Following(base.Commit), _cancellation) : unit);
             return unit;
         } catch (Exception error) {
             Fin<Unit> failure = LanguageExt.Common.Error.New(error);
@@ -247,8 +258,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
     }
 
     internal Unit After(Seq<(IMTLSharedEvent Event, ulong Value)> waits) {
-        _waits = waits;
-        return unit;
+        _waits = Purpose is CommandPurpose.Own ? waits : [];
+        return Purpose is CommandPurpose.Lent ? waits.Iter(signal => Settled().RootCommandBuffer.EncodeWait(signal.Event, signal.Value)) : unit;
     }
 
     private Action Following(Action commit)
@@ -355,6 +366,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     public override void CommitAndContinue() {
         using NSAutoreleasePool pool = new();
+        ignore(Fault.Unless(Purpose is CommandPurpose.Own, MetalReason.Unsupported, Purpose).ThrowIfFail());
         IMTLCommandBuffer segment = Settled().RootCommandBuffer;
         TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         ObserveCompletion(segment, completion);
@@ -365,7 +377,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal Unit Spent(WorkKey work, double threads) {
         double seconds = _queue.Timings.Predicted(work, threads);
-        ignore(_seconds > 0d && _seconds + seconds > Pace.Slice.TotalSeconds ? Continued(0d) : this);
+        ignore(Purpose is CommandPurpose.Own && _seconds > 0d && _seconds + seconds > Pace.Slice.TotalSeconds ? Continued(0d) : this);
         _work = _work.AddOrUpdate(work, held => held + threads, threads);
         _seconds += seconds;
         return unit;
@@ -384,7 +396,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     }
 
     internal Seq<MTLRegion> Regions(WorkKey work, nuint width, nuint height, MTLSize step, double threads = 1d) {
-        double cells = Pace.Slice.TotalSeconds / _queue.Timings.Predicted(work, threads);
+        double cells = (Purpose is CommandPurpose.Own ? Pace.Slice.TotalSeconds : double.PositiveInfinity) / _queue.Timings.Predicted(work, threads);
         nint rows = nint.Min((nint)height, step.Height);
         return (width, height) switch {
             (0, _) or (_, 0) => [],
@@ -437,7 +449,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
     }
 
     private IO<Unit> Closing() {
-        bool abandoned = Interlocked.CompareExchange(ref _submission, Submission.Abandoned, Submission.Open) is Submission.Open;
+        bool abandoned = Interlocked.CompareExchange(ref _submission, Submission.Abandoned, Submission.Open) is Submission.Open
+            || (Purpose is CommandPurpose.Lent && RootCommandBuffer.Status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued);
         IO<Unit> release = IO.lift(Released);
         if (!abandoned)
             return IO.liftAsync(environment => _completion.Task.WaitAsync(environment.Token)).Map(unit).Ensuring(release);

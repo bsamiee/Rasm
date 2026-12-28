@@ -5,7 +5,6 @@ using Foundation;
 using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
-using Rasm.Metal.Frames;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 
@@ -50,34 +49,23 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     internal Fin<HashMap<(int Operation, uint Role), IMTLResource>> Record(CommandStream stream, Seq<PlannedOperation> operations, object subject)
         => Written(stream, operations, subject)
-            .BindFail(error => error is Fault<MetalReason> fault && fault.HasReason(MetalReason.Unsupported)
+            .BindFail(error => stream.Purpose is not CommandPurpose.Lent && error is Fault<MetalReason> fault && fault.HasReason(MetalReason.Unsupported)
                 ? Prepared(operations, subject).Bind(_ => Written(stream, operations, subject))
                 : error)
             .Map(made => made.Map(resource => stream.Resources.Hold(resource)));
 
     private Fin<HashMap<(int Operation, uint Role), IMTLResource>> Written(CommandStream stream, Seq<PlannedOperation> operations, object subject) {
         using GCHandle<object> context = new(stream);
+        bool splits = stream.Purpose is CommandPurpose.Own;
+        delegate* unmanaged[Cdecl]<void*, double, void*> next = &Next;
         scheduling_commands commands = new() {
-            current = (void*)(nint)stream.Settled().RootCommandBuffer.Handle, longest = stream.Pace.Slice.TotalSeconds,
-            next = &Next, context = (void*)GCHandle<object>.ToIntPtr(context),
+            current = (void*)(nint)stream.Settled().RootCommandBuffer.Handle, longest = splits ? stream.Pace.Slice.TotalSeconds : 0d,
+            next = splits ? next : null, context = (void*)GCHandle<object>.ToIntPtr(context),
         };
         (Fin<HashMap<(int Operation, uint Role), IMTLResource>> made, Option<NSObject> retained) = Recorded(&commands, operations, subject);
         ignore(retained.Iter(held => stream.Resources.Keep(held)));
         ignore(stream.Added(commands.seconds));
         return made;
-    }
-
-    internal (Fin<HashMap<(int Operation, uint Role), IMTLResource>> Made, Option<NSObject> Retained) Record(
-        FrameCommands lent, Seq<PlannedOperation> operations, object subject) {
-        scheduling_commands commands = new() {
-            current = (void*)(nint)(lent switch {
-                IMTLCommandBuffer buffer => buffer.Handle,
-                IMTLComputeCommandEncoder encoder => encoder.Handle,
-                IMTL4CommandBuffer buffer => buffer.Handle,
-                IMTL4ComputeCommandEncoder encoder => encoder.Handle,
-            }),
-        };
-        return Recorded(&commands, operations, subject);
     }
 
     private (Fin<HashMap<(int Operation, uint Role), IMTLResource>> Made, Option<NSObject> Retained) Recorded(

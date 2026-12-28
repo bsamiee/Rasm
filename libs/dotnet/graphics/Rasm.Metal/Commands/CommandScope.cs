@@ -191,16 +191,21 @@ internal sealed class CommandScope {
             (double gpuStart, double scheduleStart) = stream.FirstTimes.IfNone((timing.GpuStart, timing.ScheduleStart));
             double gpu = double.Max(timing.GpuEnd - gpuStart, 0d);
             double schedule = double.Max(timing.ScheduleEnd - scheduleStart, 0d);
-            MetalRenderer.RecordMetrics(gpu, schedule, outcome.IsSucc, _operation);
+            ignore(stream.Purpose is CommandPurpose.Own ? fun(() => MetalRenderer.RecordMetrics(gpu, schedule, outcome.IsSucc, _operation))() : unit);
             _ = active?.SetTag("metal.device", Renderer.Device.Name).SetTag("metal.stages", _stages).SetTag("metal.gpu.duration_s", gpu)
                 .SetTag("metal.schedule.duration_s", schedule);
             ignore(outcome.IfFail(error => active.Failed(error)));
         });
     }
 
+    private Error Refused(Node node, Error error)
+        => Stream.Purpose is not CommandPurpose.Own && error is Fault<MetalReason> fault && fault.HasReason(MetalReason.Unsupported)
+            ? _graph.Item(node.Digest).Match(Some: item => Fault.Of(MetalReason.Unsupported, item.GetType(), inner: error), None: () => error)
+            : error;
+
     private IO<Unit> Encoded(Node node, int stage)
         => from pins in IO.lift(() => Pin(node.Inputs))
-           from made in Encoded(node).Ensuring(IO.lift(() => Unpin(node)))
+           from made in Encoded(node).Ensuring(IO.lift(() => Unpin(node))).MapFail(error => Refused(node, error))
            select Recorded(node.Digest, made, stage);
 
     private IO<Made> Encoded(Node node)
