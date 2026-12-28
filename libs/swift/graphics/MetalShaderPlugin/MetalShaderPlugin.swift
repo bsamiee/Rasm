@@ -218,12 +218,13 @@ extension URL {
                 "-Dinterface_output:STRING=\(constant.filePath);\(stamp.filePath)", "-Dinterface_content:STRING=let \(interfaceConstant): UInt64 = 0x@digest@;[[visible]] void layout_@digest@() {}",
                 "-P", script.filePath
             ]
-            let arguments = digest.indices.map { "\"$\($0 + 1)\"" }.joined(separator: " ")
-            let compile = ["-c", "cmake \(arguments) && shift \(digest.count) && exec \"$@\"", "sh"] + digest + [compiler.url.filePath, output.filePath, directory.filePath]
             return [
                 .buildCommand(
-                    displayName: "Compile \(target.name) Metal library", executable: URL(filePath: "/bin/sh"), arguments: compile + options + partitions,
-                    inputFiles: configuration + sources + headers + textures + [script, compiler.url], outputFiles: [constant, output])
+                    displayName: "Generate \(target.name) shader interface", executable: URL(filePath: "/usr/bin/env"), arguments: ["cmake"] + digest, inputFiles: interface + [script],
+                    outputFiles: [constant]),
+                .buildCommand(
+                    displayName: "Compile \(target.name) Metal library", executable: compiler.url, arguments: [output.filePath, directory.filePath] + options + partitions,
+                    inputFiles: configuration + sources + headers + textures + [constant, compiler.url], outputFiles: [output])
             ]
         } ?? []
     }
