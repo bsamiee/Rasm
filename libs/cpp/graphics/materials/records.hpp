@@ -210,6 +210,8 @@ auto index_of(std::string_view token) -> std::optional<std::size_t>;
 
 auto refused(material_refusal kind, const std::string& place, std::string_view reason, std::array<double, 2U> fits = {}) -> std::unexpected<Refusal>;
 
+auto unfit(const glz::generic& value, const std::string& place, std::string_view reason) -> std::unexpected<Refusal>;
+
 auto offered(std::string_view wanted, std::vector<std::string> names) -> std::string;
 
 inline auto accepted() -> std::expected<void, Refusal> { return {}; }
@@ -243,7 +245,7 @@ auto change_named(std::map<std::string, Row>& held, const glz::generic& value, c
                : known == held.end()   ? refused(material_refusal_absent, at, std::format("does not stand there. {}", offered(row.first, keys_of(held))))
                                        : accepted().transform([&] { held.erase(known); });
     };
-    return rows != nullptr ? data::outcomes::each(*rows, change) : refused(material_refusal_unfit, place, std::format("is {}, no object of names", shown(value)));
+    return rows != nullptr ? data::outcomes::each(*rows, change) : unfit(value, place, ", no object of names");
 }
 
 // --- [NODES]
