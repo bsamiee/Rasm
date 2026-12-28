@@ -14,18 +14,13 @@ public struct VoiceActivity: Equatable, Sendable {
         case speaking
     }
 
-    public let phase: Double
-    public let level: Double
-    public let bands: SIMD3<Double>
-    public let mix: SIMD3<Double>
+    public private(set) var phase: Double
+    public private(set) var level: Double
+    public private(set) var bands: SIMD3<Double>
+    public private(set) var mix: SIMD3<Double>
 
-    public init(state: State = .listening, phase: Double = 0, level: Double = 0, bands: SIMD3<Double> = .zero) { self.init(phase: phase, level: level, bands: bands, mix: state.mix) }
-
-    private init(phase: Double, level: Double, bands: SIMD3<Double>, mix: SIMD3<Double>) {
-        self.phase = phase
-        self.level = level
-        self.bands = bands
-        self.mix = mix
+    public init(state: State = .listening, phase: Double = 0, level: Double = 0, bands: SIMD3<Double> = .zero) {
+        (self.phase, self.level, self.bands, mix) = (phase, level, bands, state.mix)
     }
 
     public func advancing(
@@ -36,13 +31,14 @@ public struct VoiceActivity: Equatable, Sendable {
         let target = min(max(0, target), 1)
         let response = max(0.001, response)
         let blend = -expm1(-elapsed / response)
-        let level = self.level + (target - self.level) * blend
-        let bands = bands + (targetBands - bands) * blend
-        let mix = mix + (state.mix - mix) * blend
         let stableRate = restRate + levelRate * target + speechRate * state.mix.z
-        let transientRate = levelRate * (self.level - target) + speechRate * (self.mix.z - state.mix.z)
-        let phase = phase + stableRate * elapsed + transientRate * response * blend
-        return Self(phase: phase, level: level, bands: bands, mix: mix)
+        let transientRate = levelRate * (level - target) + speechRate * (mix.z - state.mix.z)
+        var next = self
+        next.phase += stableRate * elapsed + transientRate * response * blend
+        next.level += (target - level) * blend
+        next.bands += (targetBands - bands) * blend
+        next.mix += (state.mix - mix) * blend
+        return next
     }
 }
 
