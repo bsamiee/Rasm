@@ -209,12 +209,18 @@ public import SimulationLayout
             density: step > 0 ? flown.design.volume(of: .pressure).volume.scale * Float(step) : air.density, step: step, heat: flown.design.volume(of: .heat).volume.scale)
         let grids = try (0..<simulation_fluid_role.measures.rawValue).map { index throws(RenderingError) -> (any MTLTexture)? in
             switch simulation_fluid_role(rawValue: index) {
-            case let role? where role != .air && role != .walls && role != .picture && flown.stream.states(of: role, at: flown.last.index).current != nil:
-            let source = try flown.texture(role, into: &graph)
-            let target = try source.device.texture(.volume(source.pixelFormat, of: SIMD3(source.width, source.height, source.depth)))
-            try graph.encode(.copy(from: source, to: target))
-            return target
-            case nil, .some: return nil
+            case let role?:
+                switch flown.stream.states(of: role, at: flown.last.index).current?.texture {
+                case let current?:
+                    let source = try role == .air || role == .walls || role == .picture ? current : flown.texture(role, into: &graph)
+                    let descriptor = MTLTextureDescriptor.volume(source.pixelFormat, of: SIMD3(source.width, source.height, source.depth))
+                    descriptor.textureType = source.textureType
+                    let target = try source.device.texture(descriptor)
+                    try graph.encode(.copy(from: source, to: target))
+                    return target
+                case nil: return nil
+                }
+            case nil: return nil
             }
         }
         return Snapshot(record: record, textures: grids)
