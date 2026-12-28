@@ -35,6 +35,7 @@ internal import simd
     public var squash: CGFloat = 1
     public var squashPeriod: Int32 = 0
     public var colorSpread: CGFloat = 1
+    public var feather: CGFloat = 0
     public var seed: UInt32 = 0
 
     public var authoredColors: Set<Color> { Set([color, cellColor, alternateColor].compactMap(\.self)) }
@@ -67,21 +68,22 @@ internal import simd
         }
         let record = imaging_ornament_picture(
             frame: metal_packed_float3x2(rows: (placed.0 * scale, placed.1 * scale, placed.2 * scale)), strap: strap, kinds: pattern == .checker ? 1 : 0,
-            spread: [.brick, .hexagon, .triangle].contains(pattern) ? Float(colorSpread.unit) : 0)
+            spread: [.brick, .hexagon, .triangle].contains(pattern) ? Float(colorSpread.unit) : 0, edge: Float(max(0, feather)) / row)
         return (record, rows(for: strap))
     }
 
     private func rows(for strap: shading_ornament_strap) -> Data {
-        switch pattern {
-        case .hexagon: return OrnamentDesign.hexagons.rows(for: strap)
-        case .triangle: return OrnamentDesign.triangles.rows(for: strap)
-        case .grid, .dots, .checker, .brick:
-            let courses = imaging_courses(
-                width: Float(max(.ulpOfOne, widthRatio)), offset: Float(offset), offset_every: UInt32(max(0, offsetPeriod)), squash: Float(max(.ulpOfOne, squash)),
-                squash_every: UInt32(max(0, squashPeriod)), alternating: pattern == .checker ? 1 : 0, dotted: pattern == .dots ? 1 : 0)
-            return unsafe withUnsafePointer(to: courses) { courses in
-                unsafe withUnsafePointer(to: strap) { strap in unsafe Data(ornament: { block in unsafe imaging_courses_build(courses, strap, block) }) }
+        let cell: imaging_courses_cell =
+            switch pattern {
+            case .hexagon: .hexagon
+            case .triangle: .triangle
+            case .grid, .dots, .checker, .brick: .rectangle
             }
+        let courses = imaging_courses(
+            cell: cell, width: Float(max(.ulpOfOne, widthRatio)), offset: Float(offset), offset_every: UInt32(max(0, offsetPeriod)), squash: Float(max(.ulpOfOne, squash)),
+            squash_every: UInt32(max(0, squashPeriod)), alternating: pattern == .checker ? 1 : 0, dotted: pattern == .dots ? 1 : 0)
+        return unsafe withUnsafePointer(to: courses) { courses in
+            unsafe withUnsafePointer(to: strap) { strap in unsafe Data(ornament: { block in unsafe imaging_courses_build(courses, strap, block) }) }
         }
     }
 }

@@ -2,34 +2,47 @@ public import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension imaging_density_picture {
-    public func passes(coloring colors: ImageColorTable, glow: ImageColorTable? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let lengths = ([matter.noise] + (matter.bend_reach == 0 ? [] : [matter.bend])).flatMap { noise in [noise.wavelength.x, noise.wavelength.y, noise.wavelength.z] }
-        let parameters = [
-            paint.extinction.x, paint.extinction.y, paint.extinction.z, paint.shadow, paint.level, matter.bend_reach, matter.contrast, matter.bank, matter.threshold_offset, matter.lean.x,
-            matter.lean.y, sun.x, sun.y, sun.z
-        ]
-        try RenderingError.require(
-            colors.texture.height == 1 && glow?.texture.height ?? 1 == 1 && lengths.allSatisfy { $0.isFinite && $0 >= 0 } && parameters.allSatisfy(\.isFinite) && matter.contrast >= 0
-                && [paint.absorbed, paint.lit, paint.risen, cover].allSatisfy((0...1).contains) && matter.bank >= 0, .parameters)
-        return [try ImageGPU.pass(self, function: "imaging_density", into: target, attaching: [(\.paint.colors, colors.texture), (\.paint.glow, glow?.texture)])]
+extension [any MTLTexture] {
+    fileprivate func followed<Role: RawRepresentable<UInt32> & Hashable>(from first: Role, beside own: [Role: (any MTLTexture)?]) -> [Role: Pass.Plan.Resource?] {
+        let roles = enumerated().compactMap { index, texture in Role(rawValue: first.rawValue + UInt32(index)).map { role in (role, texture) } }
+        return own.compactMapValues(\.self).merging(roles) { own, _ in own }.mapValues { texture in .texture(texture) }
     }
 }
 
-extension imaging_ornament_picture: ImageKernel {
-    public static let function = "imaging_ornament"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(strap.width.isFinite && strap.width >= 0 && (0...1).contains(kinds) && (0...1).contains(spread), .parameters)
+extension imaging_density_picture {
+    public func plan(
+        coloring colors: any MTLTexture, glow: (any MTLTexture)? = nil, following fields: Data = Data(), over pictures: [any MTLTexture] = [], on canvas: imaging_canvas = .pixels,
+        into shown: any MTLTexture
+    ) -> Pass.Plan {
+        Pass.Plan(reading: pictures.followed(from: imaging_density_role.followed, beside: [.colors: colors, .glow: glow]), writing: [.shown: .texture(shown)], library: .imaging) {
+            request, storage, size, refusal in
+            unsafe fields.withUnsafeBytes { chain in
+                unsafe withUnsafePointer(to: imaging_density(picture: self, canvas: canvas, fields: chain.isEmpty ? nil : chain.baseAddress)) { density in
+                    unsafe imaging_density_plan(density, request, storage, size, refusal)
+                }
+            }
+        }
     }
+}
 
-    public func passes(coloring palette: ImageColorTable, laying rows: Data, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(palette.texture.height == 1 && palette.count == 3 && rows.count >= MemoryLayout<shading_ornament_rows>.size, .parameters)
-        return [try ImageGPU.pass(self, into: target, sampling: [palette.texture], buffers: [.bytes(Array(rows))])]
+extension imaging_ornament_picture {
+    public func plan(
+        laying courses: imaging_courses, coloring colors: any MTLTexture, following fields: Data = Data(), over pictures: [any MTLTexture] = [], on canvas: imaging_canvas = .pixels,
+        into shown: any MTLTexture
+    ) -> Pass.Plan {
+        Pass.Plan(reading: pictures.followed(from: imaging_ornament_role.followed, beside: [.colors: colors]), writing: [.shown: .texture(shown)], library: .imaging) {
+            request, storage, size, refusal in
+            unsafe fields.withUnsafeBytes { chain in
+                unsafe withUnsafePointer(to: courses) { courses in
+                    unsafe withUnsafePointer(to: imaging_ornament(picture: self, canvas: canvas, design: nil, courses: courses, fields: chain.isEmpty ? nil : chain.baseAddress)) { ornament in
+                        unsafe imaging_ornament_plan(ornament, request, storage, size, refusal)
+                    }
+                }
+            }
+        }
     }
 }
 
