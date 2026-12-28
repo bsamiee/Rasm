@@ -249,7 +249,9 @@ internal static class GradePanel {
         Seq<Row<Workspace>> settings = controls.Settings.Map<Row<Workspace>>(setting => Row.Of(
             setting.Under<Workspace>(static state => Some(state.Stack), static (state, grade) => state with { Stack = grade })));
         Seq<Row<Workspace>> resets = controls.Edits(workspace.Stack).ToOption().Map(change => change.Steps.Map<Row<Workspace>>(step =>
-            Row.Change<Workspace>(step.Name, state => step.Reset(state.Stack).Map(grade => state with { Stack = grade })))).IfNone([]);
+            Row.Change<Workspace>(string.Equals(step.Name, step.Effect.Kind.Name, StringComparison.Ordinal) ? step.Name
+                : Wording.Write(form.State.Format.Culture, "Picture.EffectSetting", ("effect", step.Effect.Kind.Name), ("setting", step.Name)),
+                state => step.Without(state.Stack).Map(grade => state with { Stack = grade })))).IfNone([]);
         return new Form<Workspace>(form.State, [
             new Group<Workspace>(settings) { Name = active.DisplayName(form.State.Format.Culture) },
             .. resets.IsEmpty ? [] : Seq(new Group<Workspace>(resets) {

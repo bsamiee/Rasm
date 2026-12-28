@@ -67,6 +67,7 @@
     "Picture.Blacks": "Blacks",
     "Picture.Midtones": "Midtones",
     "Picture.History": "Earlier edits",
+    "Picture.EffectSetting": "{effect}, {setting}",
     "Picture.AddLayer": "Add layer",
     "Picture.Animate": "Animate",
     "Picture.Blend": "Blend",
