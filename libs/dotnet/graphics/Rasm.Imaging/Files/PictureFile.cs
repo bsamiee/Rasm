@@ -47,12 +47,24 @@ public sealed record ImageReading {
     public bool Partial { get; init; }
 }
 
+public sealed record EmbeddedGainMap(PixelFrame Samples, Color.Views.GainMap Settings, bool UsesBaseColorSpace, Option<Gamut> AlternateGamut) {
+    [Description("Apply the map to the stored base or a window of it, in linear light of the working gamut the file names")]
+    public Fin<Picture> Decode(PixelFrame basis, float displayHeadroom)
+        => from encoding in basis.Content.Encoding.ToFin(Fault.Of(ImagingReason.Unsupported, basis.Content))
+           from gamut in (UsesBaseColorSpace ? Some(encoding.Gamut) : AlternateGamut).ToFin(Fault.Of(ImagingReason.Missing, nameof(AlternateGamut)))
+           from shown in Settings.Decode(Picture.Of(basis, ColorEncoding.Linear(gamut)), Picture.Of(Samples), displayHeadroom, basis.Size, Some((basis.Extent, basis.Origin)))
+           select shown;
+}
+
 [Description("An open picture file. Its header is read, and its pixels are as regions of a stream are asked for")]
 public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, Func<ImageReading, IO<PixelReader>> Pixels) {
     public IO<int> Pages { get; init; } = IO.pure(1);
 
-    [Description("What a standard display shows of a file whose gain map reaches further")]
+    [Description("Stored base picture before the gain map is applied, usually the standard rendition")]
     public Option<IO<PixelReader>> Standard { get; init; }
+
+    [Description("Normalized samples and settings of the embedded gain map, read on demand")]
+    public IO<Option<EmbeddedGainMap>> GainMap { get; init; } = IO.pure(Option<EmbeddedGainMap>.None);
 
     [Description("The layers the picture was made from, where a TIFF or a PSD keeps them")]
     public IO<Option<PictureFile.Document>> Document { get; init; } = IO.pure(Option<PictureFile.Document>.None);

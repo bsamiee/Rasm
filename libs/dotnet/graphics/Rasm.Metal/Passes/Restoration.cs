@@ -29,9 +29,10 @@ internal static class Restoration {
         => PlannedOperation.Of(nameof(Planners.imaging_gain_map_plan), map, imaging_gain_map_role.mapped, [(imaging_gain_map_role.standard, standard), (imaging_gain_map_role.other, other)]);
 
     private static imaging_gain_map Gains(GainMap map, Vector3 luminance) {
-        Vector3 Lanes(Vector3 values) => map.PerChannel ? values : new Vector3(values.X);
+        Vector3 Lanes(Vector3 values) => map.PerChannel || map.ChannelMetadata ? values : new Vector3(values.X);
+        float direction = map.StandardHeadroom > map.AlternateHeadroom ? -1f : 1f;
         return new() {
-            least = Lanes(map.MinimumLogGain), greatest = Lanes(map.MaximumLogGain), gamma = Lanes(map.Gamma), standard_offset = Lanes(map.StandardOffset),
+            least = direction * Lanes(map.MinimumLogGain), greatest = direction * Lanes(map.MaximumLogGain), gamma = Lanes(map.Gamma), standard_offset = Lanes(map.StandardOffset),
             alternate_offset = Lanes(map.AlternateOffset), luminance = map.PerChannel ? Vector3.Zero : luminance,
         };
     }
