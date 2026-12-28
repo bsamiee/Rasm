@@ -54,20 +54,14 @@ static_assert(sizeof(Film_variation) == 16U && alignof(Film_variation) == 4U && 
 // --- [FILMS]
 
 static inline auto varied(const Film_variation variation, const float2 point, const float texel, const uint field) -> float {
-    const float2 along = rotation(-variation.angle) * point;
-    const auto drawn = [&] { return gradient_noise(along / float2(variation.length, variation.width), field) * frequency_clamp(texel / variation.width); };
+    const auto turn = rotation(-variation.angle);
+    const float2 size(variation.length, variation.width);
+    const auto drawn = [&] { return gradient_noise(field)(turn * point / size, metal::float2x2(turn[0] * texel / size, turn[1] * texel / size)).value; };
     return variation.amount > 0.0F ? drawn() : 0.0F;
 }
 
 static inline auto roughened(const float2 point, const float size, const float texel, const uint field, const float falloff = 0.8F) -> float {
-    constexpr uint octaves = 7U;
-    const float4 sums = fold(Steps<octaves>(), float4(0.0F), [&](const uint octave, const float4 held) {
-        const float finer = metal::exp2(float(octave));
-        const float weight = metal::exp2(-falloff * float(octave));
-        const float seen = frequency_clamp(texel * finer / size);
-        return held + float4(seen > 0.0F ? weight * seen * gradient_noise(point * finer / size, branch(field, octave)) : 0.0F, weight * weight, 0.0F, 0.0F);
-    });
-    return sums.x * metal::rsqrt(sums.y);
+    return fbm(field, {.detail = 6.0F, .roughness = metal::exp2(-falloff), .lacunarity = 2.0F})(point / size, texel / size).value;
 }
 
 static inline auto tide_mark(const float distance, const float width) -> float { return metal::exp(-metal::abs(distance) / width); }

@@ -127,11 +127,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     const float3 surface = paper.rgb * (falloff * shaded) + (1.0F - paper.a) * float3(scan.lid) * shadow;
 
     const auto line = [&](const float at, const float width, const uint stream) {
-        const auto octave = [&](const uint index) {
-            const float finer = metal::exp2(2.0F * float(index));
-            return gradient_noise(at * finer / width, branch(machine, stream + index)) * frequency_clamp(texel * finer / width);
-        };
-        return (octave(0U) + octave(1U) + octave(2U)) / metal::sqrt(3.0F);
+        return fbm(branch(machine, stream), {.detail = 2.0F, .roughness = 1.0F, .lacunarity = 4.0F})(at / width, texel / width).value;
     };
     const float gain = metal::exp(scan.streaks * line(point.x, scan.streak_width, 1U) + scan.banding * line(point.y, scan.drag_length, 5U));
     const float dirt = settled_debris(scan.debris, point, texel, field);
@@ -265,7 +261,7 @@ static inline auto machine_field(const metal_seed_parameters seed) -> uint { ret
     const float near = spread(copier.blur);
     const float wide = copier.starvation > 0.0F ? spread(copier.starvation_reach) : 0.0F;
     const float held = near * (1.0F - copier.starvation * wide);
-    const float clumps = gradient_noise(point / copier.grain_size, branch(field, 1U)) * frequency_clamp(texel / copier.grain_size);
+    const float clumps = gradient_noise(branch(field, 1U))(point / copier.grain_size, texel / copier.grain_size).value;
     const Film_variation fading = copier.fading;
     const float supplied = copier.supply + fading.amount * varied(fading, point, texel, branch(field, 2U));
     const float toner = metal::saturate(0.5F + copier.contrast * (held * supplied - copier.exposure + copier.grain * clumps * metal::smoothstep(0.0F, copier.exposure, near)));

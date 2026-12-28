@@ -511,7 +511,7 @@ template <typename Paths>
     const uint field = seeded(sheet.seed);
     const float tooth_size = stock.tooth_size;
     const float2 grain = bearing(stock.grain);
-    const auto fibers_at = [&](const float2 point) { return gradient_noise(point / tooth_size, branch(field, 0U)) * frequency_clamp(texel / tooth_size); };
+    const auto fibers_at = [&](const float2 point) { return gradient_noise(branch(field, 0U))(point / tooth_size, texel / tooth_size).value; };
     const auto strands_at = [&](const float2 point) { return roughened(point, 12.0F * tooth_size, texel, branch(field, 1U)); };
     const auto cut_at = [&](const float2 point) { return sheet_cut(rows, paths, grain, point, fibers_at(point), strands_at(point), tooth_size, texel, branch(field, 2U)); };
 
