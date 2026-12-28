@@ -172,7 +172,7 @@ struct Placed_rig {
         : lights(rig.lamps.count + shading_light_rig_added_lamps),
           emitters(lights.size()),
           cards(rig.cards.count),
-          placed{shading_rig_place(&rig, &light_daylight_measured, standing, lights.data(), emitters.data(), cards.data())} {}
+          placed{shading_rig_place(&rig, &shading_light_daylight_measured, standing, lights.data(), emitters.data(), cards.data())} {}
 
     auto sources() const [[clang::lifetimebound]] -> material_light_sources {
         return {
@@ -1623,7 +1623,7 @@ auto sun_in(std::span<const material_sky_cell> cells, std::span<const material_s
         const auto open = [&](const material_sky_cell& at) { return std::abs(std::asin(std::clamp(at.toward.z, -1.0F, 1.0F)) - height) > sun_apart; };
         const auto sky = std::ranges::fold_left(
             cells | std::views::filter(open), simd_float2(0.0F), [](simd_float2 sum, const material_sky_cell& at) static { return simd_float2{sum + simd_float2{at.level, at.share}}; });
-        const auto day = shading_light_daylight_read(&light_daylight_measured, height, light_sky_clear.haze, light_sky_clear.altitude);
+        const auto day = shading_light_daylight_read(&shading_light_daylight_measured, height, shading_light_sky_clear.haze, shading_light_sky_clear.altitude);
         return simd_float3{loaded(day.sun) * (sky.x / std::max(sky.y, std::numeric_limits<float>::min()) / shading_luminance(day.sky))};
     };
     const auto found = [&] {
