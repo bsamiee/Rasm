@@ -546,7 +546,7 @@ inline auto material_inclusion::parted(const Strata_point at, const Surface_loca
 
     const Bed_reading cut = beds_at(laid, solid, 0.0F);
     const Rock_texture texture = bodied(cut, point);
-    const material_constituent light = read_through(matter(cut, texture), -outward, slab, block.footprint(), [&](const float3 step, const float depth) {
+    const material_constituent light = read_through(matter(cut, texture), -outward, slab, block.footprint(), [&](const float3 step, const float depth, const float) {
         const Bed_reading buried = beds_at(laid.displaced(step), solid.displaced(step), 0.5F * depth);
         return matter(buried, bodied(buried, point.displaced(step)));
     });

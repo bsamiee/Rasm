@@ -11,6 +11,23 @@
         "emerald_glass": { "source": "refractiveindex.info specs/isuzu/filter/IVG550", "absorption": [826.9, 294.5, 1854.7], "ior": 1.5208, "dispersion": 0.016 },
         "opal_glass": { "source": "Scattering set so half a millimeter passes a quarter of the light, no measurement found", "absorption": [3.1, 1.0, 1.2], "scattering": [8000.0, 8000.0, 8000.0], "ior": 1.5234, "dispersion": 0.0156 }
     },
+    "material_zoning": {
+        "streaks": {
+            "source": "Strings of cobalt 0.3 to 1 mm wide that fold and run in bundles, read from five cast pieces 12 to 18 mm thick in the Wedgwood collection of the Victoria and Albert Museum. Their share follows the deep blue piece WE.18779-2014",
+            "layers": {
+                "folds": [
+                    { "name": "major", "amplitude": 0.012, "wavelength": 0.045, "hinge": 0.2, "persistence": 0.05, "roughness": 0.3, "octaves": 3 },
+                    { "name": "minor", "amplitude": 0.15, "wavelength": 0.5, "hinge": 0.4, "persistence": 0.3, "roughness": 0.3, "octaves": 2 }
+                ],
+                "beds": { "thickness": 0.006, "variation": 1.1, "correlation": 0.3, "extent": 20.0, "pinching": 1.2, "gradation": 0.2, "doublings": 4 },
+                "laminae": { "thickness": 0.0006, "variation": 1.0, "correlation": 0.3, "extent": 40.0, "pinching": 1.2, "gradation": 0.2, "doublings": 5 },
+                "attitude": { "strike": -1.07, "lean": 0.12 }
+            },
+            "content": { "grading": { "contrast": 4.0, "coherence": 0.4 }, "clouds": { "size": 0.02, "stretch": 4.0, "contrast": 1.6, "hurst": 0.5 } },
+            "second": "cobalt_glass",
+            "share": 0.016
+        }
+    },
     "material_glass_forming": {
         "table": {
             "center": [0.15, 0.15],
@@ -84,6 +101,7 @@
         "cathedral": { "sheet": { "matrix": { "absorption": [95.0, 22.0, 48.0], "ior": 1.5234, "dispersion": 0.0156 }, "inclusions": ["drawn_seeds"], "cords": { "base": "melt", "amplitude": 1.24e-5, "wavelength": 0.004, "stretch": 2.0 }, "faces": ["wavy", "rolled"], "thickness": 0.003 } },
         "amber_cathedral": { "base": "cathedral", "sheet": { "matrix": "amber_glass" } },
         "bubbled": { "sheet": { "matrix": "low_iron_glass", "inclusions": [{ "name": "seeds", "base": "seeds", "content": 0.0004, "diameter": 0.0016, "spread": 2.0 }], "faces": ["wavy", "wavy"], "thickness": 0.008 } },
+        "streaky_cobalt": { "synonyms": ["streaky glass", "art glass"], "base": "low_iron", "sheet": { "zoning": "streaks", "inclusions": [{ "base": "seeds", "content": 0.0006, "diameter": 0.0018, "spread": 1.5 }], "faces": ["buffed", "buffed"], "thickness": 0.015 } },
         "cut_crystal": { "sheet": { "matrix": "lead_crystal", "faces": [{}, {}], "thickness": 0.009 }, "roller": "pyramid" },
         "laminated": {
             "base": "float",

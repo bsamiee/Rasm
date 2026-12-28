@@ -386,9 +386,10 @@ template <typename Below>
     const material_constituent front = face.solved();
     const float reach = thickness > 0.0F ? thickness : metal::max(reached * metal::dot(float3(front.free_path), float3(1.0F / 3.0F)), FLT_EPSILON);
     const uint count = reach > pixel ? slices : 1U;
+    const float clouded = 1.0F - front.transmitted(reach).a;
     const auto edge = [&](const uint slice) {
         const float share = float(slice) / float(count);
-        return reach * share * share;
+        return reach * share * metal::mix(1.0F, share, clouded);
     };
     const auto layered = [&] {
         const Light light = fold(Steps<slices>(count), Light{}, [&](const uint index, const Light after) {
@@ -396,7 +397,7 @@ template <typename Below>
             const float2 span(edge(slice), edge(slice + 1U));
             const float middle = 0.5F * (span.x + span.y);
             const float width = span.y - span.x;
-            const material_constituent found = slice > 0U ? below(inward * middle, middle).solved() : front;
+            const material_constituent found = slice > 0U || thickness > 0.0F ? below(inward * middle, middle, width).solved() : front;
             const float3 turned(found.scattering);
             const auto own = index > 0U || thickness > 0.0F ? found.matter().sheet(width) : shading::Sheet{float3(found.color), float3(0.0F)};
             return Light{

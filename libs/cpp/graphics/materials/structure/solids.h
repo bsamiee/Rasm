@@ -205,21 +205,21 @@ inline auto material_face::operator()(const Surface_state held) const -> Surface
 // --- [INTERNAL_STRUCTURE]
 
 inline auto material_zoning::dispersed(const Surface_state held, const material_constituent first, const float thickness) const -> material_constituent {
-    constexpr float finest = 0x1p-4F;
     const float side = metal::max(-held.edge.value, 0.0F);
-    const Surface_location face = held.stock.widened(metal::max(1.0F, safe_div(finest * metal::min(thickness, content.clouds.size), held.stock.footprint())));
+    const float3 inward = -held.stock.normal();
     const uint piece = held.pieces.finest().key;
     const float contrast = content.clouds.contrast;
     const float parted = piece != 0U ? apart : 0.0F;
     const auto within = with<&material_dispersion::clouds>(content, with<&material_cloud::contrast>(content.clouds, contrast * metal::sqrt(1.0F - parted)));
     const float amount = parted > 0.0F ? share * lognormal(contrast * metal::sqrt(parted), normal_quantile(unit_draws(piece, seed, 9U).x)) : share;
-    const auto laden = [&](const float3 step, const float depth) {
+    const auto laden = [&](const float load) { return mixed<Mixing::intimate>(first, second, -expm1(-amount * load)); };
+    const auto layered = [&](const float3 step, const float depth, const float width) {
         const float near = metal::min(depth, side);
         const float front = closing > 0.0F && closing < 1.0F ? metal::min(near, (thickness - depth) * closing / (1.0F - closing)) : near;
-        const float load = smootherstep(skin, skin + onset, front) * within.content(layers, layers.restored(face.shifted(step)), held.strain.field(), seed).value;
-        return mixed<Mixing::intimate>(first, second, -expm1(-amount * load));
+        const auto block = with<&Strata_point::passed>(Strata_point::framed(layers.attitude, held.stock.shifted(step)), inward * width);
+        return laden(smootherstep(skin, skin + onset, front) * within.content(layers, layers.restored(block), held.strain.field(), seed).value);
     };
-    return read_through(laden(0.0F, 0.0F), -held.stock.normal(), thickness, 0.0F, laden);
+    return read_through(laden(1.0F), inward, thickness, 0.0F, layered);
 }
 
 inline auto material_zoning::operator()(const Surface_state held) const -> Surface_state {
