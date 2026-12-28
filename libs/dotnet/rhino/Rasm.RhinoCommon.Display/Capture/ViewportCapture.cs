@@ -175,7 +175,8 @@ public sealed record ViewportCapture(ViewportSet Views) {
                 viewport = port.Id, mode = mode, document = doc.RuntimeSerialNumber, samples = Samples.IfNone(0), conduits = IncludesPlugInDrawing || pause.IsSome,
                 screen_scale = ScaleScreenItems ? Enlarged(whole.Pixels, port.Viewport.Size) : 1f,
             }
-            from render in pause.Traverse(wait => Once(ViewTile.Render(part.Area, view, request, draft)).Map(started => (Started: started, Pause: wait))).As()
+            from owner in IO.env
+            let render = pause.Map(wait => (Started: Scopes.Shared(ViewTile.Render(part.Area, view, request, draft), owner), Pause: wait))
             from value in read(new ViewTile(whole.Pixels, camera, part, view, draft, request, render))
             select value).Bracket();
 
@@ -185,13 +186,6 @@ public sealed record ViewportCapture(ViewportSet Views) {
             ( < 1f and var across, < 1f and var down) => float.Max(across, down),
             _ => 1f,
         };
-
-    private static IO<IO<rhino_handle>> Once(IO<rhino_handle> start)
-        => from scope in IO.env
-           from held in IO.lift(static () => Atom(Option<rhino_handle>.None))
-           select held.ValueIO.Bind(found => found.Match(
-               Some: IO.pure,
-               None: () => start.Scoped(Some(scope)).Bind(render => held.SwapIO(_ => Some(render)).Map(_ => render))));
 
     // --- [PICTURES]
 

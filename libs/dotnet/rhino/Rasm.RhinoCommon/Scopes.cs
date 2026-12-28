@@ -159,6 +159,12 @@ public static class Scopes {
 
     public static IO<T> Attached<T>(IO<T> body) => IO.env.Bind(parent => body.Bind(value => IO.lift(scope => parent.Resources.Acquire(scope).Return(value))).BracketFail());
 
+    [Description("Starts on first use and shares that one result among every reader. The owning scope supplies the lifetime, each reader may stop waiting")]
+    public static IO<T> Shared<T>(IO<T> body, EnvIO owner) {
+        AsyncLazy<T> shared = new(() => body.RunAsync(owner).AsTask(), joinableTaskFactory: null);
+        return IO.liftAsync(scope => shared.GetValueAsync(scope.Token));
+    }
+
     public static IO<ForkIO<T>> Forked<T>(IO<T> body)
         => IO.env.Bind(parent => Owned(Acquired(Transfer(
                 () => EnvIO.New(token: parent.Token),

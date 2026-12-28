@@ -119,16 +119,11 @@ public sealed class ComputeServer(Uri endpoint) {
                    Some: static count => IO.pure(count),
                    None: () => units.Count > 1 ? ActiveChildren | @catch(static error => !error.IsCancellation, static _ => IO.pure(1)) : IO.pure(1))
                from scope in IO.env
-               let known = new ConcurrentDictionary<ComputeRequirements, Lazy<Task<Unit>>>()
-               let met = fun((ComputeRequirements wanted) => IO.liftAsync<Unit>(async () => {
-                   Lazy<Task<Unit>> held = known.GetOrAdd(wanted, need => new Lazy<Task<Unit>>(() => Meets(need).RunAsync(scope).AsTask()));
-                   try {
-                       return await held.Value.ConfigureAwait(false);
-                   } catch {
-                       _ = known.TryRemove(new KeyValuePair<ComputeRequirements, Lazy<Task<Unit>>>(wanted, held));
-                       throw;
-                   }
-               }))
+               let known = new ConcurrentDictionary<ComputeRequirements, IO<Unit>>()
+               let met = fun((ComputeRequirements wanted) => IO.lift(() => known.GetOrAdd(wanted,
+                   static (need, batch) => Scopes.Shared(batch.Server.Meets(need), batch.Scope), (Server: this, Scope: scope)))
+                   .Bind(held => held | @catch(static error => !error.IsCancellation, error =>
+                       IO.lift(() => ignore(known.TryRemove(new KeyValuePair<ComputeRequirements, IO<Unit>>(wanted, held)))) >> IO.fail<Unit>(error))))
                from rows in units.MapM(int.Max(room, 1), unit => Settled(unit, met).Bind(answers => answers.MapM(row => Delivered(row.Index, row.Held)).Uninterrupted))
                select toSeq(rows.Flatten().OrderBy(static row => row.Index)).Map(static row => row.Read).Strict();
 

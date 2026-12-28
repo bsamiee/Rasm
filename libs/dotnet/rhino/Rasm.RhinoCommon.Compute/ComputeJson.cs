@@ -15,6 +15,7 @@ namespace Rasm.RhinoCommon.Compute;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[JsonSourceGenerationOptions(RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
 [JsonSerializable(typeof(GrasshopperItem))]
 [JsonSerializable(typeof(TreeWire))]
 internal sealed partial class GrasshopperJson : JsonSerializerContext;
