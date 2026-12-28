@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Media;
@@ -18,11 +17,7 @@ public sealed record Screening(PrintProcess Process, float TexelSize, Vector2 Co
 
 public sealed record Halftone(
     [property: Description("Plates in print order with their inks, screens and press units, and the paper")] PrintProcess Process,
-    [property: Description("Distance between neighboring dots of the first plate")] ShortSideLength Size) : IEffect<Halftone>, IDomains<Halftone> {
-    public static Seq<DomainRule<Halftone>> Domains { get; } = [
-        DomainRule.Of(static (Halftone state) => state.Size, static _ => Scale.Free with { Usual = Some((0.005d, 0.08d)) }),
-    ];
-
+    [property: Description("Distance between neighboring dots of the first plate")][property: Usual(0.005d, 0.08d)] ShortSideLength Size) : IEffect<Halftone> {
     public static Halftone Default { get; } = new(PrintProcess.BlackNewsprint, ShortSideLength.Create(PixelExtent.Reference.Share(8d)));
     public static Halftone Newsprint { get; } = Default with { Process = PrintProcess.Newsprint };
     public static Halftone Offset { get; } = Default with { Process = PrintProcess.Offset };

@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
@@ -60,11 +59,7 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
 public closed record EdgeRendering {
     public sealed record Magnitude : EdgeRendering;
 
-    public sealed record Lines(float Threshold = 0.1f) : EdgeRendering, IDomains<Lines> {
-        public static Seq<DomainRule<Lines>> Domains { get; } = [
-            DomainRule.Of(static (Lines state) => state.Threshold, static _ => Scale.Free with { Usual = Some((0.02d, 0.5d)) }),
-        ];
-
+    public sealed record Lines([property: Usual(0.02d, 0.5d)] float Threshold = 0.1f) : EdgeRendering {
         public Unicolour Line { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
         public Option<Unicolour> Fill { get; init; }
         [Description("How far image luminance blends the fill toward the line color")]

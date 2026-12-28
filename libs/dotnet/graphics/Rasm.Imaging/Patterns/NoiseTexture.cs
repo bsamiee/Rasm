@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -16,11 +15,7 @@ namespace Rasm.Imaging.Patterns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<NoiseTexture>, IDomains<NoiseTexture> {
-    public static Seq<DomainRule<NoiseTexture>> Domains { get; } = [
-        DomainRule.Of(static (NoiseTexture state) => state.Warp, static _ => Scale.Free with { Usual = Some((0d, 0.5d)) }),
-    ];
-
+public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, int Seed = 0) : IEffect<NoiseTexture> {
     private static readonly WaveNoise s_wave = NoiseBasis.Wave.Default.Noise;
     private static readonly NoiseBasis s_shimmer =
         NoiseBasis.Perlin.Fbm(Octaves.Create(3f, 0.5f, 2.1f, default)).ThrowIfFail();

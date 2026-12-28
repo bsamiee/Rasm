@@ -15,9 +15,6 @@ namespace Rasm.Imaging.Cameras;
 public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<CameraMotionBlur> {
     public static Seq<DomainRule<CameraMotionBlur>> Domains { get; } = [
         DomainRule.Of(static (CameraMotionBlur state) => state.Interval, static _ => new Scale(new Notation.Time(NodaTime.Duration.FromMilliseconds(1))).Above(0d)),
-        DomainRule.Of(static (CameraMotionBlur state) => state.Pan, static _ => Scale.Angle),
-        DomainRule.Of(static (CameraMotionBlur state) => state.Tilt, static _ => Scale.Angle),
-        DomainRule.Of(static (CameraMotionBlur state) => state.Discontinuity, static _ => Scale.Length.Above(0d)),
     ];
 
     public static CameraMotionBlur Default { get; } = new();
@@ -31,7 +28,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
     public Vector2 Readout { get; init; }
 
     public ShortSideLength MaximumRadius { get; init; } = ShortSideLength.Create(0.06f);
-    public UnitsNet.Length Discontinuity { get; init; } = UnitsNet.Length.FromMeters(1);
+    [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Discontinuity { get; init; } = UnitsNet.Length.FromMeters(1);
     [Range(1, 256)] public int Taps { get; init; } = 24;
     [Range(1, 64)] public int Tile { get; init; } = 8;
 

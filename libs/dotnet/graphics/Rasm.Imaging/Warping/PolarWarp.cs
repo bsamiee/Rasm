@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
@@ -10,12 +9,8 @@ namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Kaleidoscope([property: Range(1, int.MaxValue)] int Mirrors = 3, [property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float Zoom = 1f)
-    : Displacement(WrapMode.Mirror), IEffect<Kaleidoscope>, IDomains<Kaleidoscope> {
-    public static Seq<DomainRule<Kaleidoscope>> Domains { get; } = [
-        DomainRule.Of(static (Kaleidoscope state) => state.Mirrors, static _ => Scale.Count.Above(1d) with { Usual = Some((2d, 12d)) }),
-    ];
-
+public sealed record Kaleidoscope([property: Range(1, int.MaxValue), Usual(2d, 12d)] int Mirrors = 3, [property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float Zoom = 1f)
+    : Displacement(WrapMode.Mirror), IEffect<Kaleidoscope> {
     public Angle Rotation { get; init; } = Angle.FromDegrees(90);
 
     public static Kaleidoscope Default { get; } = new();

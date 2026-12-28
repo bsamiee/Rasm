@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -14,17 +13,13 @@ namespace Rasm.Imaging.Patterns;
 public sealed record Grid(
     GridPattern Pattern,
     FieldPlacement Placement,
-    [property: Description("Height of a row of cells")] ShortSideLength Cell,
+    [property: Description("Height of a row of cells")][property: Usual(0.02d, 0.5d)] ShortSideLength Cell,
     [property: Description("Brick width over cell height")] Factor Aspect,
     [property: Description("Shift of alternate rows as a share of a brick")] float Offset,
     Unicolour LineColor,
     Unicolour CellColor,
     [property: Description("Color of alternate checks, which each brick blends toward by a seeded draw")] Unicolour AlternateColor,
-    int Seed = 0) : IEffect<Grid>, IDomains<Grid> {
-    public static Seq<DomainRule<Grid>> Domains { get; } = [
-        DomainRule.Of(static (Grid state) => state.Cell, static _ => Scale.Free with { Usual = Some((0.02d, 0.5d)) }),
-    ];
-
+    int Seed = 0) : IEffect<Grid> {
     public static Grid Default { get; } = new(
         GridPattern.Lines, FieldPlacement.Default, ShortSideLength.Create(1f / 8f), Factor.Unit, 0f, new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d, 0.48d),
         new Unicolour(ColourSpace.Rgb, 0.10d, 0.14d, 0.18d, 0.17d), new Unicolour(ColourSpace.Rgb, 0.88d, 0.83d, 0.72d, 0.23d)) {

@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -17,14 +16,10 @@ namespace Rasm.Imaging.Film;
 
 public sealed record Halation(
     [property: Range(0d, double.PositiveInfinity)] float Threshold = 0.65f, [property: Range(0d, double.PositiveInfinity)] float Knee = 0.15f)
-    : IEffect<Halation>, IDomains<Halation> {
-    public static Seq<DomainRule<Halation>> Domains { get; } = [
-        DomainRule.Of(static (Halation state) => state.Radius, static _ => Scale.Free.Above(0d) with { Usual = Some((0d, 0.04d)) }),
-    ];
-
+    : IEffect<Halation> {
     public static Halation Default { get; } = new();
 
-    public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(64d * 0.2d));
+    [Range(0d, double.PositiveInfinity), Usual(0d, 0.04d)] public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(64d * 0.2d));
     [Range(0d, 1d)] public float Strength { get; init; } = 0.24f;
     [Description("Red layer reach as a share of the radius")][Range(0d, 1d)] public float Red { get; init; } = 1f;
     [Description("Green layer reach as a share of the radius")][Range(0d, 1d)] public float Green { get; init; } = 0.35f;

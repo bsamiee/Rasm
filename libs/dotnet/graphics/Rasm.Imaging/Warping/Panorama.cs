@@ -1,6 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -10,13 +9,9 @@ namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Panorama : IEffect<Panorama>, IDomains<Panorama> {
-    public static Seq<DomainRule<Panorama>> Domains { get; } = [
-        DomainRule.Of(static (Panorama state) => state.Heading, static _ => Scale.Angle with { Usual = Some((-double.Pi, double.Pi)) }),
-    ];
-
+public sealed record Panorama : IEffect<Panorama> {
     public PanoramaProjection Output { get; init; } = new PanoramaProjection.Rectilinear();
-    public Angle Heading { get; init; } = Angle.Zero;
+    [Usual(-double.Pi, double.Pi)] public Angle Heading { get; init; } = Angle.Zero;
     public Angle Elevation { get; init; } = Angle.Zero;
     public Angle Roll { get; init; } = Angle.Zero;
     public Sampler Sampler { get; init; } = Sampler.Default;
@@ -38,16 +33,12 @@ public closed record PanoramaProjection {
 
     public sealed record Equirectangular : PanoramaProjection;
 
-    public sealed record Cylindrical(float Height = 0f) : PanoramaProjection, IDomains<Cylindrical> {
-        public Angle Sweep { get; init; } = Angle.FromDegrees(180);
-
-        public static Seq<DomainRule<Cylindrical>> Domains { get; } = [DomainRule.Of(static (Cylindrical held) => held.Sweep, static _ => Scale.Angle.Above(0d))];
+    public sealed record Cylindrical(float Height = 0f) : PanoramaProjection {
+        [Range(0d, double.PositiveInfinity)] public Angle Sweep { get; init; } = Angle.FromDegrees(180);
     }
 
-    public sealed record Equidistant : PanoramaProjection, IDomains<Equidistant> {
-        public Angle Sweep { get; init; } = Angle.FromDegrees(180);
-
-        public static Seq<DomainRule<Equidistant>> Domains { get; } = [DomainRule.Of(static (Equidistant held) => held.Sweep, static _ => Scale.Angle.Above(0d))];
+    public sealed record Equidistant : PanoramaProjection {
+        [Range(0d, double.PositiveInfinity)] public Angle Sweep { get; init; } = Angle.FromDegrees(180);
     }
 
     public sealed record Equisolid(float FullTurn = 2f * 10.5f / 12f) : PanoramaProjection {
@@ -56,16 +47,12 @@ public closed record PanoramaProjection {
         public static Equisolid MirrorBall { get; } = new(FullTurn: 1f) { Sweep = Angle.FromDegrees(360) };
     }
 
-    public sealed record Stereographic : PanoramaProjection, IDomains<Stereographic> {
-        public Angle Sweep { get; init; } = Angle.FromDegrees(180);
-
-        public static Seq<DomainRule<Stereographic>> Domains { get; } = [DomainRule.Of(static (Stereographic held) => held.Sweep, static _ => Scale.Angle.Within(0d, double.Tau))];
+    public sealed record Stereographic : PanoramaProjection {
+        [Range(0d, double.Tau)] public Angle Sweep { get; init; } = Angle.FromDegrees(180);
     }
 
-    public sealed record Panini([property: Range(0f, float.MaxValue)] float Distance = 1f, float Compression = 0f) : PanoramaProjection, IDomains<Panini> {
-        public Angle Field { get; init; } = Angle.FromDegrees(60);
-
-        public static Seq<DomainRule<Panini>> Domains { get; } = [DomainRule.Of(static (Panini held) => held.Field, static _ => Scale.Angle.Within(0d, double.Tau))];
+    public sealed record Panini([property: Range(0f, float.MaxValue)] float Distance = 1f, float Compression = 0f) : PanoramaProjection {
+        [Range(0d, double.Tau)] public Angle Field { get; init; } = Angle.FromDegrees(60);
     }
 
     public Fin<Projection> Of(Projection.Rectilinear rendering)

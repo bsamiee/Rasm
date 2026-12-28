@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Text.Json;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
@@ -13,11 +12,7 @@ namespace Rasm.Imaging.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record LensProfile(double Dispersion = 0.05d, [property: Range(0d, 1d)] float Fit = 0f) : IEffect<LensProfile>, IDomains<LensProfile> {
-    public static Seq<DomainRule<LensProfile>> Domains { get; } = [
-        DomainRule.Of(static (LensProfile state) => state.Dispersion, static _ => Scale.Free with { Usual = Some((0d, 0.15d)) }),
-    ];
-
+public sealed record LensProfile([property: Usual(0d, 0.15d)] double Dispersion = 0.05d, [property: Range(0d, 1d)] float Fit = 0f) : IEffect<LensProfile> {
     public static LensProfile Default { get; } = new();
 
     [Description("Radial order of dispersion, 2 for the first coefficient, 4 for the second or 6 for the third")]

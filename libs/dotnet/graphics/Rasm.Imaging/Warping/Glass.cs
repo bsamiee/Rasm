@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Text.Json.Serialization;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
@@ -17,13 +16,9 @@ namespace Rasm.Imaging.Warping;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Glass(
-    float Strength = 0.06f,
+    [property: Usual(0d, 2d)] float Strength = 0.06f,
     [property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float RefractiveIndex = 1.5f,
-    [property: Description("Fractional change of refraction between green and either end of the spectrum")] float Dispersion = 0f, int Seed = 0) : IEffect<Glass>, IDomains<Glass> {
-    public static Seq<DomainRule<Glass>> Domains { get; } = [
-        DomainRule.Of(static (Glass state) => state.Strength, static _ => Scale.Free with { Usual = Some((0d, 2d)) }),
-    ];
-
+    [property: Description("Fractional change of refraction between green and either end of the spectrum")] float Dispersion = 0f, int Seed = 0) : IEffect<Glass> {
     public GlassSurface Texture { get; init; } = GlassSurface.Raindrops.Default;
     public ShortSideLength Pitch { get; init; } = ShortSideLength.Create(0.085f);
     public ShortSideLength Smoothness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d));

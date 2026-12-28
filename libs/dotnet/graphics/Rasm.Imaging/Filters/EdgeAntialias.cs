@@ -1,21 +1,19 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
+using UnitsNet.Units;
 
 namespace Rasm.Imaging.Filters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record EdgeAntialias(
-    [property: Range(0f, 1f)] float Threshold = 0.06f,
-    [property: Range(1, byte.MaxValue)] int Search = 12) : IEffect<EdgeAntialias>, IDomains<EdgeAntialias> {
+    [property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Threshold = 0.06f,
+    [property: Range(1, byte.MaxValue)] int Search = 12) : IEffect<EdgeAntialias> {
     public static EdgeAntialias Default { get; } = new();
-
-    public static Seq<DomainRule<EdgeAntialias>> Domains { get; } = [DomainRule.Of(static (EdgeAntialias state) => state.Threshold, static _ => Scale.Percent)];
 
     [Description("What antialiasing leaves alone")]
     public Option<Coverage> Protection { get; init; }

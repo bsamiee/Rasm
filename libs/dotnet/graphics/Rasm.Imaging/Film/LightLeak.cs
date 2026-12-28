@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using UnitsNet;
@@ -11,12 +10,8 @@ namespace Rasm.Imaging.Film;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record LightLeak([property: Range(0d, double.PositiveInfinity)] float Strength = 1f) : IEffect<LightLeak>, IDomains<LightLeak> {
+public sealed record LightLeak([property: Range(0d, double.PositiveInfinity), Usual(0d, 32d)] float Strength = 1f) : IEffect<LightLeak> {
     public static LightLeak Default { get; } = new();
-
-    public static Seq<DomainRule<LightLeak>> Domains { get; } = [
-        DomainRule.Of(static (LightLeak state) => state.Strength, static _ => Scale.Free with { Usual = Some((0d, 32d)) }),
-    ];
 
     public Unicolour Color { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
     public Angle Angle { get; init; }

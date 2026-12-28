@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Numerics.Tensors;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -13,12 +12,8 @@ namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record WaveWarp([property: Range(1, int.MaxValue)] int Count = 5, float MinAmplitude = 1f / 7f, float MaxAmplitude = 1f, float Rate = 0f, int Seed = 0)
-    : Displacement(WrapMode.Mirror), IEffect<WaveWarp>, IDomains<WaveWarp> {
-    public static Seq<DomainRule<WaveWarp>> Domains { get; } = [
-        DomainRule.Of(static (WaveWarp state) => state.MaxAmplitude, static _ => Scale.Free with { Usual = Some((0d, 2d)) }),
-    ];
-
+public sealed record WaveWarp([property: Range(1, int.MaxValue)] int Count = 5, float MinAmplitude = 1f / 7f, [property: Usual(0d, 2d)] float MaxAmplitude = 1f, float Rate = 0f, int Seed = 0)
+    : Displacement(WrapMode.Mirror), IEffect<WaveWarp> {
     [Description("Exponential decay per short side from the center of the waves")]
     [Range(0f, float.MaxValue)]
     public float Decay { get; init; }

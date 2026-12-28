@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Filters;
@@ -56,11 +55,9 @@ public sealed record FilmProcess([property: Description("Stock in the camera")] 
     private static readonly PixelExtent s_table = PixelExtent.Validated((int)MediaTypes.film_table_width, (int)MediaTypes.film_table_height).ThrowIfFail();
 
     public static Seq<DomainRule<FilmProcess>> Domains { get; } = [
-        DomainRule.Of(static (FilmProcess state) => state.Exposure, static _ => Scale.Free.Within(-8d, 8d) with { Usual = Some((-2d, 4d)) }),
         DomainRule.Of(static (FilmProcess state) => state.Print, static _ => toSeq(FilmStock.Items)),
         DomainRule.Of(static (FilmProcess state) => state.Crystals, static _ => toSeq(FilmStock.Items)),
         DomainRule.Of(static (FilmProcess state) => state.Halation, static _ => toSeq(FilmStock.Items)),
-        .. DomainRule.Each(static (FilmProcess state) => state.PrinterPoints, static _ => Scale.Free.Within(-25d, 25d), static light => light.X, static light => light.Y, static light => light.Z),
     ];
 
     public static FilmProcess Default { get; } = new(FilmStock.Vision3Daylight250);
@@ -85,13 +82,13 @@ public sealed record FilmProcess([property: Description("Stock in the camera")] 
     ];
 
     [Description("Stock the camera film is printed on. Omit to look through the camera film")] public Option<FilmStock> Print { get; init; } = FilmStock.Vision2383;
-    [Description("Stops of exposure over the metered one")] public float Exposure { get; init; }
+    [Description("Stops of exposure over the metered one")] [Range(-8d, 8d), Usual(-2d, 4d)] public float Exposure { get; init; }
     [Description("Light of the scene. Omit for the light the stock is balanced for")] public Option<UnitsNet.Temperature> Illuminant { get; init; }
     [Description("Even light given to the camera film as a share of middle gray")][Range(0d, 1d)] public float Flash { get; init; }
     [Description("Antihalation backing against the published stock, 0 once it is removed")][Range(0d, 4d)] public float Backing { get; init; } = 1f;
     [Description("Development of the camera film")] public FilmDevelopment Negative { get; init; } = new();
     [Description("Development of the print")] public FilmDevelopment Positive { get; init; } = new();
-    [Description("Red, green and blue printer lights over the timed ones, 12 points to a stop")] public Vector3 PrinterPoints { get; init; }
+    [Description("Red, green and blue printer lights over the timed ones, 12 points to a stop")] [Range(-25d, 25d)] public Vector3 PrinterPoints { get; init; }
     [Description("Share of the exposure and color error of a gray card that the printer corrects")][Range(0d, 1d)] public float Timing { get; init; } = 1f;
     [Description("Share of the drift from gray between shadows and highlights that is corrected")][Range(0d, 1d)] public float Tracking { get; init; } = 0.8f;
     [Description("Light of the projector")][Range(2000d, 10_000d)] public UnitsNet.Temperature Lamp { get; init; } = UnitsNet.Temperature.FromKelvins(5400);

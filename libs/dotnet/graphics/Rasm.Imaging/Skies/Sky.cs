@@ -5,8 +5,6 @@ using System.Resources;
 using System.Runtime.Intrinsics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
@@ -73,11 +71,7 @@ public sealed record CloudCover(metal_cloud_parameters Form) {
     }
 }
 
-public sealed record Sky : IEffect<Sky>, IDomains<Sky> {
-    public static Seq<DomainRule<Sky>> Domains { get; } = [
-        DomainRule.Of(static (Sky state) => state.Altitude, static _ => Scale.Length.Above(0d)),
-    ];
-
+public sealed record Sky : IEffect<Sky> {
     public static Sky Default { get; } = new();
     public static Sky Overcast { get; } = new() { Haze = 3f, Clouds = Some(CloudCover.Stratus) };
     public static Sky Fair { get; } = new() { Clouds = Some(CloudCover.Humilis) };
@@ -100,7 +94,7 @@ public sealed record Sky : IEffect<Sky>, IDomains<Sky> {
     public Vector3 Ground { get; init; } = new(0.3f);
 
     [Description("Height of the place above sea level")]
-    public UnitsNet.Length Altitude { get; init; }
+    [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Altitude { get; init; }
 
     [Description("Half the angle the sun covers")]
     public Angle SolarRadius { get; init; } = Angle.FromDegrees(0.2665);

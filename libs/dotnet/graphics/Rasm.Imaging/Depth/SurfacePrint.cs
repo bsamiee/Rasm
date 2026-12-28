@@ -38,11 +38,10 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
 
     public static Seq<DomainRule<SurfacePrint>> Domains { get; } = [
         DomainRule.Of(static (SurfacePrint state) => state.Angle, static _ => Scale.Angle with { Curve = new ScaleCurve.Periodic(double.Tau) }),
-        DomainRule.Of(static (SurfacePrint state) => state.Spacing, static _ => Scale.Free.Above(0d) with { Usual = Some((0.002d, 0.03d)) }),
     ];
 
     [Description("Spacing between marks as a share of the shorter frame edge")]
-    public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
+    [Range(0d, double.PositiveInfinity), Usual(0.002d, 0.03d)] public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
 
     public UnitsNet.Angle Angle { get; init; } = UnitsNet.Angle.FromDegrees(45d);
     public Unicolour Paper { get; init; } = Css.White;

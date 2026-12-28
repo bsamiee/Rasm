@@ -10,6 +10,7 @@ using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
+using UnitsNet.Units;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Cameras;
@@ -24,25 +25,22 @@ public sealed record LensDirt(float Coverage = 0.2f, int Seed = 0) {
 
 public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float DirtGain = 1f) : IEffect<Bloom>, IDomains<Bloom> {
     public static Seq<DomainRule<Bloom>> Domains { get; } = [
-        DomainRule.Of(static (Bloom state) => state.Strength, static _ => Scale.Percent with { Usual = Some((0d, 0.25d)) }),
-        DomainRule.Of(static (Bloom state) => state.Size, static _ => Scale.Percent with { High = double.PositiveInfinity, Usual = Some((0d, 1d)) }),
         DomainRule.Of(static (Bloom state) => state.Threshold, static _ => Scale.Free.Stepped(0.01d) with { Signed = true, Usual = Some((-4d, 4d)) }),
-        DomainRule.Of(static (Bloom state) => state.Falloff, static _ => Scale.Free.Above(0d) with { Usual = Some((0d, 8d)) }),
     ];
 
     public static Bloom Default { get; } = new();
 
     [Display(Name = "Spread")]
     [Description("Reach of the outermost halo as a share of a picture's short side")]
-    public ShortSideLength Size { get; init; } = ShortSideLength.Create(0.5f);
-    [Range(0d, 1d)] public float Strength { get; init; } = 0.12f;
+    [Unit(RatioUnit.DecimalFraction), Range(0d, double.PositiveInfinity), Usual(0d, 1d)] public ShortSideLength Size { get; init; } = ShortSideLength.Create(0.5f);
+    [Unit(RatioUnit.DecimalFraction), Range(0d, 1d), Usual(0d, 0.25d)] public float Strength { get; init; } = 0.12f;
     public Option<LensDirt> Dirt { get; init; }
     [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
 
     [Description("Stops above diffuse white where the bloom begins, or none for all light")]
     public Option<float> Threshold { get; init; }
     [Description("Stops lost with each doubling of halo radius")]
-    [Range(0d, double.PositiveInfinity)] public float Falloff { get; init; } = 0.25f;
+    [Range(0d, double.PositiveInfinity), Usual(0d, 8d)] public float Falloff { get; init; } = 0.25f;
     [Description("Weight of the sharp core relative to the innermost halo")]
     [Range(0d, double.PositiveInfinity)] public float Core { get; init; } = 1f;
     public Unicolour Tint { get; init; } = new(ColourSpace.RgbLinear, 1d);
@@ -72,11 +70,7 @@ public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float 
 }
 
 public sealed record VeilingGlare(
-    [property: Description("Angular field of view from widest to narrowest")][property: Range(0d, 1d)] float Size = 0.5f) : IEffect<VeilingGlare>, IDomains<VeilingGlare> {
-    public static Seq<DomainRule<VeilingGlare>> Domains { get; } = [
-        DomainRule.Of(static (VeilingGlare state) => state.Size, static _ => Scale.Percent with { Usual = Some((0d, 1d)) }),
-    ];
-
+    [property: Description("Angular field of view from widest to narrowest")][property: Unit(RatioUnit.DecimalFraction), Range(0d, 1d), Usual(0d, 1d)] float Size = 0.5f) : IEffect<VeilingGlare> {
     public static VeilingGlare Default { get; } = new();
 
     [Description("Angle a frame's greater side spans at size 0")] public Angle Widest { get; init; } = Angle.FromDegrees(180);
@@ -95,11 +89,7 @@ public sealed record VeilingGlare(
                 .Convolved(bright, size, WrapMode.Black));
 }
 
-public sealed record StarGlare : IEffect<StarGlare>, IDomains<StarGlare> {
-    public static Seq<DomainRule<StarGlare>> Domains { get; } = [
-        DomainRule.Of(static (StarGlare state) => state.Radius, static _ => Scale.Free.Above(0d) with { Usual = Some((0d, 0.02d)) }),
-    ];
-
+public sealed record StarGlare : IEffect<StarGlare> {
     public static StarGlare Default { get; } = new();
 
     public static StarGlare Sparkle { get; } = Default with {
@@ -116,7 +106,7 @@ public sealed record StarGlare : IEffect<StarGlare>, IDomains<StarGlare> {
     };
 
     public Iris Aperture { get; init; } = Iris.Create(6, double.Pi / 3d, 0d, 0d, 1d);
-    public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(2d));
+    [Range(0d, double.PositiveInfinity), Usual(0d, 0.02d)] public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(2d));
     [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
     [Description("Stops of light that clipped highlights regain before they spread")] public float Recovery { get; init; }
 
@@ -137,13 +127,8 @@ public sealed record StarGlare : IEffect<StarGlare>, IDomains<StarGlare> {
 }
 
 public sealed record Ghosts(
-    [property: Range(0d, double.PositiveInfinity)] float Threshold = 0.78f, [property: Range(0d, double.PositiveInfinity)] float Knee = 0.12f,
-    [property: Range(0, int.MaxValue)] int Copies = 3, float Modulation = 0.25f) : IEffect<Ghosts>, IDomains<Ghosts> {
-    public static Seq<DomainRule<Ghosts>> Domains { get; } = [
-        DomainRule.Of(static (Ghosts state) => state.Modulation, static _ => Scale.Free with { Usual = Some((0d, 1d)) }),
-        DomainRule.Of(static (Ghosts state) => state.Threshold, static _ => Scale.Free.Above(0d) with { Usual = Some((0d, 4d)) }),
-    ];
-
+    [property: Range(0d, double.PositiveInfinity), Usual(0d, 4d)] float Threshold = 0.78f, [property: Range(0d, double.PositiveInfinity)] float Knee = 0.12f,
+    [property: Range(0, int.MaxValue)] int Copies = 3, [property: Usual(0d, 1d)] float Modulation = 0.25f) : IEffect<Ghosts> {
     public static Ghosts Default { get; } = new();
 
     public ShortSideLength Softness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(16d));

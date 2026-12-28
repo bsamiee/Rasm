@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -23,13 +22,9 @@ public sealed partial class IsolineSource {
 
 public sealed record Isolines(
     [property: Description("Level interval in meters for elevation or linear light for luminance")][property: Range(0f,
-        float.MaxValue, MinimumIsExclusive = true)] float Interval = 0.1f,
+        float.MaxValue, MinimumIsExclusive = true), Usual(0.05d, 5d)] float Interval = 0.1f,
     [property: Range(1, int.MaxValue)] int IndexEvery = 5,
-    [property: Range(0f, 1f)] float BandFill = 0.5f) : IEffect<Isolines>, IDomains<Isolines> {
-    public static Seq<DomainRule<Isolines>> Domains { get; } = [
-        DomainRule.Of(static (Isolines state) => state.Interval, static _ => Scale.Free.Above(0d) with { Usual = Some((0.05d, 5d)) }),
-    ];
-
+    [property: Range(0f, 1f)] float BandFill = 0.5f) : IEffect<Isolines> {
     public static Isolines Default { get; } = new(Interval: 1f) {
         Range = new LevelRange(-10f, 10f),
         Ramp = Ramps.Sampled(static at => new Unicolour(ColourSpace.Rgb, 0.88d, 0.9d, 0.84d, 0.18d + 0.32d * (float)at), 0f, 1f),

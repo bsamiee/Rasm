@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
@@ -15,14 +14,10 @@ namespace Rasm.Imaging.Skies;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Lightning(
-    [property: Range(0, ProceduralField.Bolt.Levels)] int Depth = ProceduralField.Bolt.Levels, float Displacement = 0.36f,
+    [property: Range(0, ProceduralField.Bolt.Levels)] int Depth = ProceduralField.Bolt.Levels, [property: Usual(0d, 1d)] float Displacement = 0.36f,
     [property: Range(0, (1 << ProceduralField.Bolt.Levels) - 1)] int Branches = 16, float Reach = 0.46f, float Taper = 0.48f,
     [property: Description("Flashes each second")] float Speed = 5f,
-    int Seed = 0) : IEffect<Lightning>, IDomains<Lightning> {
-    public static Seq<DomainRule<Lightning>> Domains { get; } = [
-        DomainRule.Of(static (Lightning state) => state.Displacement, static _ => Scale.Free with { Usual = Some((0d, 1d)) }),
-    ];
-
+    int Seed = 0) : IEffect<Lightning> {
     public static Lightning Default { get; } = new();
 
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default;

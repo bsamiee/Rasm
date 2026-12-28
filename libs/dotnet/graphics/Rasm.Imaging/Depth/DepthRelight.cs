@@ -1,8 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -17,7 +15,7 @@ namespace Rasm.Imaging.Depth;
 [Description("Lamp in the world. Without a range, Place is the direction toward it")]
 public readonly record struct RelightLamp(Vector3 Place, float Range, Vector3 Radiance, float AngularRadius, float ShadowDistance, float Rim);
 
-public closed record RelightSource : IDomains<RelightSource> {
+public closed record RelightSource {
     public sealed record Headlight : RelightSource {
         public Angle Azimuth { get; init; } = Angle.FromDegrees(38);
         public Angle Elevation { get; init; } = Angle.FromDegrees(28);
@@ -35,18 +33,13 @@ public closed record RelightSource : IDomains<RelightSource> {
 
     public sealed record Sun : RelightSource;
 
-    public static Seq<DomainRule<RelightSource>> Domains { get; } = [
-        DomainRule.Of(static (RelightSource source) => source.AngularRadius, static _ => Scale.Angle.Within(0d, double.Pi / 2d)),
-        DomainRule.Of(static (RelightSource source) => source.ShadowDistance, static _ => Scale.Length.Above(0d)),
-    ];
-
     public Unicolour Color { get; init; } = Css.White;
 
     [Range(0f, float.MaxValue)] public float Intensity { get; init; } = 1f;
 
-    public Angle AngularRadius { get; init; } = Angle.FromDegrees(3);
+    [Range(0d, double.Pi / 2d)] public Angle AngularRadius { get; init; } = Angle.FromDegrees(3);
 
-    public UnitsNet.Length ShadowDistance { get; init; } = UnitsNet.Length.Zero;
+    [Range(0d, double.PositiveInfinity)] public UnitsNet.Length ShadowDistance { get; init; } = UnitsNet.Length.Zero;
 
     [Range(0f, 1f)] public float Rim { get; init; }
 
@@ -77,12 +70,7 @@ public closed record RelightSource : IDomains<RelightSource> {
         };
 }
 
-public sealed record DepthRelight : IEffect<DepthRelight>, IDomains<DepthRelight> {
-    public static Seq<DomainRule<DepthRelight>> Domains { get; } = [
-        DomainRule.Of(static (DepthRelight state) => state.Discontinuity, static _ => Scale.Length.Above(0d)),
-        DomainRule.Of(static (DepthRelight state) => state.ShadowBias, static _ => Scale.Length.Above(0d)),
-    ];
-
+public sealed record DepthRelight : IEffect<DepthRelight> {
     public static DepthRelight Default { get; } = new();
 
     public RelightSource Light { get; init; } = new RelightSource.Headlight { Intensity = 1.8f, ShadowDistance = UnitsNet.Length.FromMeters(3) };
@@ -91,8 +79,8 @@ public sealed record DepthRelight : IEffect<DepthRelight>, IDomains<DepthRelight
     [Range(0f, 1f)] public float Roughness { get; init; } = 0.5f;
     [Range(0f, float.MaxValue, MinimumIsExclusive = true)] public float PriorIllumination { get; init; } = 1f;
 
-    public UnitsNet.Length Discontinuity { get; init; } = UnitsNet.Length.FromMeters(1);
-    public UnitsNet.Length ShadowBias { get; init; } = UnitsNet.Length.FromMillimeters(5);
+    [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Discontinuity { get; init; } = UnitsNet.Length.FromMeters(1);
+    [Range(0d, double.PositiveInfinity)] public UnitsNet.Length ShadowBias { get; init; } = UnitsNet.Length.FromMillimeters(5);
 
     public EffectNeeds Needs
         => new() {

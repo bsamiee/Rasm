@@ -3,7 +3,6 @@ using System.Text.Json.Serialization;
 using Darkroom.Looks;
 using NodaTime;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -15,6 +14,7 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.Render;
+using UnitsNet.Units;
 
 namespace Darkroom.Queue.Planning;
 
@@ -43,9 +43,7 @@ internal sealed record AnimationSeries(AnimationSequence Sequence, [property: Ra
             : this;
 }
 
-internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : IDomains<QueuedRender> {
-    public static Seq<DomainRule<QueuedRender>> Domains { get; } = [DomainRule.Of(static (QueuedRender entry) => entry.Overscan, static _ => Scale.Percent)];
-
+internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     public Option<string> Name { get; init; }
     public Option<Guid> Look { get; init; }
     public bool Active { get; init; } = true;
@@ -53,7 +51,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
     [JsonIgnore]
     public Option<PrintResolution> Print => Size is RenderSize.Fixed { Print: var print } ? print : None;
     public RenderRegion Region { get; init; } = new RenderRegion.Full();
-    public double Overscan { get; init; }
+    [Unit(RatioUnit.DecimalFraction)] public double Overscan { get; init; }
     public Option<Clay> Clay { get; init; }
     public Option<RenderQuality> Quality { get; init; }
     public Option<Guid> Environment { get; init; }

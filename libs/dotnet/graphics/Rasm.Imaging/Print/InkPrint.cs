@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
@@ -18,7 +17,6 @@ namespace Rasm.Imaging.Print;
 public sealed record InkPrint(
     [property: Description("Plates in print order with their inks, screens and press units, and the paper")] PrintProcess Process) : IEffect<InkPrint>, IDomains<InkPrint> {
     public static Seq<DomainRule<InkPrint>> Domains { get; } = [
-        DomainRule.Of(static (InkPrint state) => state.Generations, static _ => Scale.Count.Above(0d) with { Usual = Some((1d, 8d)) }),
         DomainRule.Of(static (InkPrint state) => state.Relief, static _ => EffectFiles.Picture),
         DomainRule.Of(static (InkPrint state) => state.ScreenPicture, static _ => EffectFiles.Picture),
         DomainRule.Of(static (InkPrint state) => state.Bends, static _ => EffectFiles.Picture),
@@ -85,7 +83,7 @@ public sealed record InkPrint(
     public Option<Photocopier> Copier { get; init; }
 
     [Description("Copies made one from another")]
-    public int Generations { get; init; } = 1;
+    [Range(0d, double.PositiveInfinity), Usual(1d, 8d)] public int Generations { get; init; } = 1;
 
     [Description("Scanner that reads the printed sheet")]
     public Option<Scanned_sheet> Scan { get; init; }

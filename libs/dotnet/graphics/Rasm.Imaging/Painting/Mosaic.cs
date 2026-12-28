@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -14,7 +13,7 @@ namespace Rasm.Imaging.Painting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record Mosaic : IEffect<Mosaic>, IDomains<Mosaic> {
+public closed record Mosaic : IEffect<Mosaic> {
     public sealed record Square : Mosaic;
 
     public sealed record Cellular(
@@ -26,12 +25,8 @@ public closed record Mosaic : IEffect<Mosaic>, IDomains<Mosaic> {
         public EffectClock Clock { get; init; } = EffectClock.Default with { Pace = 0f, Hold = Hold.MinValue };
     }
 
-    public static Seq<DomainRule<Mosaic>> Domains { get; } = [
-        DomainRule.Of(static (Mosaic state) => state.Size, static _ => Scale.Free with { Usual = Some((0.002d, 0.08d)) }),
-    ];
-
     [Description("Side of each square cell, or spacing of cellular sites")]
-    public ShortSideLength Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(24d));
+    [Usual(0.002d, 0.08d)] public ShortSideLength Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(24d));
 
     [Description("Width of the joint between adjacent tiles")]
     public Option<ShortSideLength> Grout { get; init; }

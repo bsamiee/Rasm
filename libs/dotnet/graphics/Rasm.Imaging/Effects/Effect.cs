@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.IO.Hashing;
 using System.Linq.Expressions;
 using System.Numerics;
@@ -15,6 +16,7 @@ using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
+using UnitsNet.Units;
 
 namespace Rasm.Imaging.Effects;
 
@@ -204,7 +206,7 @@ public sealed record EffectKind<T>(string Key, EffectStage Stage, EffectFamily F
     private Effect<T> Opened(Guid id, T state) => new(id, this, state) { Exposure = Exposure.IfNone(0f) };
 }
 
-public abstract record Effect(Guid Id) : IDomains<Effect> {
+public abstract record Effect(Guid Id) {
     private sealed record StateSettings : EffectReader<Seq<Property<Effect>>> {
         public override Seq<Property<Effect>> Read<T>(Effect<T> effect)
             => Property.Derived(effect.State).Map(static property => property.Under<Effect>(
@@ -216,14 +218,9 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
         public override Property<Effect> Read<T>(Effect<T> effect) => Setting(Property.Of<T, T>([]));
     }
 
-    public static Seq<DomainRule<Effect>> Domains { get; } = [
-        DomainRule.Of(static (Effect effect) => effect.Mix, static _ => Scale.Percent),
-        DomainRule.Of(static (Effect effect) => effect.Exposure, static _ => Scale.Free.Within(-10d, 10d)),
-    ];
-
     public bool On { get; init; } = true;
-    public float Mix { get; init; } = 1f;
-    [Description("Stops of light a drawn layer gains before it joins the picture")] public float Exposure { get; init; }
+    [Unit(RatioUnit.DecimalFraction)] public float Mix { get; init; } = 1f;
+    [Description("Stops of light a drawn layer gains before it joins the picture")] [Range(-10d, 10d)] public float Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public Coverage Where { get; init; } = Coverage.Whole;
     [Description("Spatial variation of the contribution within the placement")]
