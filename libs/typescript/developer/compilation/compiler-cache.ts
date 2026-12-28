@@ -7,7 +7,7 @@ import { UserDirectories } from 'effect/persistence';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PLACES = Number.max(1, Math.floor(NxWorkspace.availableCpus() / 2));
+const CONCURRENCY = Number.max(1, Math.floor(NxWorkspace.availableCpus() / 2));
 const LOCK_STRIPES = 64;
 const RECENT_FIRST = Order.flip(Option.makeOrder(Order.Date));
 
@@ -21,20 +21,20 @@ const stripeOf = (key: string) => `${Math.abs(Hash.string(key)) % LOCK_STRIPES}`
 const isRecord = (name: string) => extname(name) === '.json' && !basename(name, '.json').includes('.');
 const encodeHeld = Schema.encodeEffect(Held);
 
-const ContentStore = Object.assign(
-    Effect.fnUntraced(function* (root: string, sharedPlaces?: string) {
+const CompilerCache = Object.assign(
+    Effect.fnUntraced(function* (root: string, sharedPermits?: string) {
         const fs = yield* FileSystem.FileSystem;
-        const store = yield* UserDirectories.make().cache('nx-cpp');
-        const places = sharedPlaces ?? join(store, 'places');
+        const store = yield* UserDirectories.make().cache('compilation');
+        const permits = sharedPermits ?? join(store, 'permits');
         const locks = join(store, 'locks');
         const blobLocks = join(store, 'blob-locks');
         const blobs = join(store, 'blobs');
-        yield* Effect.forEach([places, locks, blobLocks, blobs], (dir) => fs.makeDirectory(dir, { recursive: true }), { discard: true });
+        yield* Effect.forEach([permits, locks, blobLocks, blobs], (dir) => fs.makeDirectory(dir, { recursive: true }), { discard: true });
         const scratch = yield* fs.makeTempDirectoryScoped({ directory: store });
 
-        const free = Effect.sync(() => Array.makeBy(PLACES, (index) => new FileLock(join(places, `${index}`))).find((lock) => lock.tryLock()));
-        const taken = Effect.scoped(Effect.andThen(NxRuntime.lock(join(places, 'line')), Effect.repeat(free, { until: Predicate.isNotUndefined, schedule: Schedule.spaced('50 millis') })));
-        const seat = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+        const free = Effect.sync(() => Array.makeBy(CONCURRENCY, (index) => new FileLock(join(permits, `${index}`))).find((lock) => lock.tryLock()));
+        const taken = Effect.scoped(Effect.andThen(NxRuntime.lock(join(permits, 'line')), Effect.repeat(free, { until: Predicate.isNotUndefined, schedule: Schedule.spaced('50 millis') })));
+        const permit = <A, E, R>(work: Effect.Effect<A, E, R>) =>
             Effect.scoped(
                 Effect.andThen(
                     Effect.acquireRelease(taken, (lock) => Effect.sync(() => lock?.unlock()), { interruptible: true }),
@@ -146,7 +146,7 @@ const ContentStore = Object.assign(
         });
 
         return {
-            seat,
+            permit,
             sidecar,
             remember: Effect.fnUntraced(function* <E, R>(key: string, make: (output: string) => Effect.Effect<{ readonly started: number; readonly files: Option.Option<readonly string[]>; readonly text: string; readonly failed: boolean }, E, R>) {
                 const folder = join(store, key.slice(0, 2), key);
@@ -179,9 +179,9 @@ const ContentStore = Object.assign(
             }),
         };
     }),
-    { places: PLACES },
+    { concurrency: CONCURRENCY },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ContentStore };
+export { CompilerCache };

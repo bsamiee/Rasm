@@ -58,7 +58,7 @@ Generated paths, which Git ignores:
 |  [12]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
 |  [13]   | `$XDG_CACHE_HOME/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links     |
 |  [14]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
-|  [15]   | `$XDG_CACHE_HOME/nx-cpp/`                                | Shaders and clangd findings, by content          |
+|  [15]   | `$XDG_CACHE_HOME/compilation/`                           | Shaders and clangd findings, by content          |
 
 Layout rules:
 - Preset `unreal` appends the engine root to its preset name in the build tree and output paths

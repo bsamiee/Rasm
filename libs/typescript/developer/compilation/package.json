@@ -1,0 +1,37 @@
+{
+    "name": "@rasm/compilation",
+    "version": "0.1.0",
+    "description": "Content-addressed store of compiler outputs shared by every checkout, include graph of C-family sources, and a Metal compiler over both",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": [
+        "./metal/compile.ts"
+    ],
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./compiler-cache": "./compiler-cache.ts",
+        "./includes": "./includes.ts",
+        "./metal/compile": "./metal/compile.ts",
+        "./metal/compiler": "./metal/compiler.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@rasm/files": "workspace:*",
+        "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*"
+    },
+    "devDependencies": {
+        "@nx/devkit": "catalog:",
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "@nx/devkit": "catalog:peers",
+        "effect": "catalog:peers"
+    }
+}

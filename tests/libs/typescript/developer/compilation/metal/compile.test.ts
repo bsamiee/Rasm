@@ -9,7 +9,7 @@ import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const COMPILER = fileURLToPath(import.meta.resolve('@rasm/nx-metal/compile.node'));
+const COMPILER = fileURLToPath(import.meta.resolve('@rasm/compilation/metal/compile'));
 const test = Workspace.it;
 
 // --- [TESTS] ---------------------------------------------------------------------------

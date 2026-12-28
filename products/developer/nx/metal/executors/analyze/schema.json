@@ -4,6 +4,7 @@
     "type": "object",
     "properties": {
         "config": { "type": "string", "minLength": 1, "description": "Metal compiler and static analyzer configuration file relative to the workspace root" },
+        "textures": { "type": "string", "minLength": 1, "description": "Workspace-relative folder of the module map and header precompiled once for every shader" },
         "groups": {
             "type": "array",
             "description": "Shader translation unit groups analyzed with their include paths",

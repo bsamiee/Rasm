@@ -2,15 +2,15 @@ import { extname, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { hashFile, hashObject } from '@nx/devkit/internal';
+import { CompilerCache } from '@rasm/compilation/compiler-cache';
+import { Includes } from '@rasm/compilation/includes';
+import { MetalCompiler } from '@rasm/compilation/metal/compiler';
 import { CMakeTree } from '@rasm/nx-cpp/cmake-tree';
-import { ContentStore } from '@rasm/nx-cpp/content-store';
-import { Includes } from '@rasm/nx-cpp/includes';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Array, Effect, Option, Order, Record, Schema, Stream, String, Struct } from 'effect';
-import { MetalCompiler } from '#/compiler';
+import { Array, Effect, Option, Order, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Air } from '#/executors/analyze/air';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -61,7 +61,7 @@ const gathered = (shaders: readonly { readonly unit: string; readonly findings: 
         .map(({ text, unit, stopped }) => `${text}stops ${stopped > 1 ? `${stopped} files` : unit}\n`);
 
 const analysis = Effect.fnUntraced(function* (root: string) {
-    const { xcrun, seat, sidecar, compile, analyze } = yield* MetalCompiler(root);
+    const { xcrun, permit, sidecar, compile, analyze } = yield* MetalCompiler(root);
     const inspected = Effect.fnUntraced(function* (unit: string, instructions: number, at: string) {
         const air = yield* xcrun(['metal-opt', '-S', at, '-o', '-']);
         const counted = air.hasExitCode(0) ? yield* xcrun(['metal-opt', ...Air.counting], { stdin: Stream.encodeText(Stream.make(Air.native(air.stdout))) }) : air;
@@ -91,11 +91,11 @@ const analysis = Effect.fnUntraced(function* (root: string) {
         ];
         return { text: yield* encodeFindings(failed ? diagnosed(root, unit, { text: counted.stderr, failed }) : refused), failed };
     });
-    return Effect.fnUntraced(function* <S extends { readonly unit: string; readonly words: readonly string[]; readonly instructions: number }>(shader: S) {
-        const { unit, words, instructions } = shader;
-        const compiled = yield* compile(unit, words);
+    return Effect.fnUntraced(function* <S extends { readonly unit: string; readonly words: readonly string[]; readonly instructions: number; readonly textures: string | undefined }>(shader: S) {
+        const { unit, words, instructions, textures } = shader;
+        const compiled = yield* compile(unit, words, textures);
         const read = Effect.gen(function* () {
-            const [counted, analyzed] = yield* Effect.all([sidecar(compiled.at, hashObject([INSPECTION, instructions]), () => seat(inspected(unit, instructions, compiled.at))), analyze(unit, words)], { concurrency: 'unbounded' });
+            const [counted, analyzed] = yield* Effect.all([sidecar(compiled.at, hashObject([INSPECTION, instructions]), () => permit(inspected(unit, instructions, compiled.at))), analyze(unit, words)], { concurrency: 'unbounded' });
             return [...(yield* decodeFindings(counted.text)), ...diagnosed(root, unit, analyzed)];
         });
         const findings = compiled.failed ? [] : yield* read;
@@ -108,13 +108,14 @@ const analysis = Effect.fnUntraced(function* (root: string) {
 const analyzeExecutor = executor.batch(
     Schema.Struct({
         config: Schema.NonEmptyString.annotate({ description: 'Metal compiler and static analyzer configuration file relative to the workspace root' }),
+        textures: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Workspace-relative folder of the module map and header precompiled once for every shader' }),
         groups: Schema.Array(Group).annotate({ description: 'Shader translation unit groups analyzed with their include paths' }),
         cmake: Schema.optionalKey(Schema.Struct({ tree: Schema.String, preset: Schema.NonEmptyString, units: Schema.Array(Schema.String) })).annotate({ description: 'CMake tree and preset supplying commands for selected shaders' }),
         instructions: executor.withDefault(Schema.Finite, 21_300_000, 'Estimated per-thread AIR instruction budget. The count follows the longest path one thread can take. Groups can execute several divergent arms'),
     }).annotate({ description: 'Compiles shaders, inspects LLVM AIR, and runs Metal static analysis. Paths select shaders below them and shaders that include a file there. An explicitly named header is also analyzed in each selected reader context' }),
     (batch, { root, projectGraph, requested, parallel }) =>
         Effect.gen(function* () {
-            const each = { concurrency: Math.min(parallel, ContentStore.places) };
+            const each = { concurrency: Math.min(parallel, CompilerCache.concurrency) };
 
             // --- [SELECTION]
 
@@ -145,14 +146,15 @@ const analyzeExecutor = executor.batch(
             });
             const sources = yield* Effect.forEach(
                 batch,
-                Effect.fnUntraced(function* ({ id, options: { cmake, config, groups, instructions, __unparsed__ } }) {
+                Effect.fnUntraced(function* ({ id, options: { cmake, config, groups, instructions, textures, __unparsed__ } }) {
                     const commands = cmake === undefined ? [] : yield* native(cmake);
                     const compiled = new Set(commands.map(Struct.get('unit')));
+                    const folder = UndefinedOr.map(textures, (path) => resolve(root, path));
                     const fallback = groups.flatMap(({ units, includes, pkgConfig, options }) => {
                         const words = ['--config', resolve(root, config), ...deployment, ...includes.map((at) => `-I${resolve(root, at)}`), ...pkgConfig.flatMap((name) => packages.get(name) ?? []), ...options];
                         return units.filter((unit) => !compiled.has(unit)).map((unit) => ({ unit, words }));
                     });
-                    return { id, paths: __unparsed__.map((path) => relative(root, resolve(root, path))), shaders: [...commands, ...fallback].map((shader) => ({ ...shader, instructions })) };
+                    return { id, paths: __unparsed__.map((path) => relative(root, resolve(root, path))), shaders: [...commands, ...fallback].map((shader) => ({ ...shader, instructions, textures: folder })) };
                 }),
                 each,
             );
