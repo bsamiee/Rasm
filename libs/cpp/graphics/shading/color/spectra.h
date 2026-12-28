@@ -736,7 +736,8 @@ struct Tristimulus {
 };
 
 template <typename Samples, typename Emitter, typename Response>
-static inline auto observed(const Samples samples, const Emitter emitter, const Response response, constant shading_spectrum_observer& observer = shading_spectrum_observer_cie_1931) -> Tristimulus {
+static inline auto observed(const Samples& range, const Emitter& emitter, const Response& response, constant shading_spectrum_observer& observer = shading_spectrum_observer_cie_1931) -> Tristimulus {
+    const auto samples = range;
     return fold(Steps<shading_spectral_most_wavelengths>(samples.bundles()), Tristimulus{}, [&](const uint bundle, const Tristimulus sum) {
         const Spectral_sample sample = samples(bundle);
         const metal::float4x3 matching = observer(sample.at);
@@ -746,7 +747,7 @@ static inline auto observed(const Samples samples, const Emitter emitter, const 
 }
 
 template <typename Samples, typename Emitter>
-static inline auto observed(const Samples samples, const Emitter emitter) -> Tristimulus {
+static inline auto observed(const Samples& samples, const Emitter& emitter) -> Tristimulus {
     return observed(samples, emitter, [](const Wavelengths) { return float4(1.0F); });
 }
 
@@ -859,7 +860,7 @@ static inline auto weighed(const float4 light) -> metal::float2x4 { return {ligh
 static inline auto weighed(const metal::float2x4 light) -> metal::float2x4 { return light; }
 
 template <uint Most = shading_spectral_most_wavelengths, typename Tap>
-static inline auto dispersed(const uint count, const Tap tap, const shading_color_gamut gamut = shading_color_gamut_rec709, const shading_spectrum_samples range = shading_spectrum_samples_visible)
+static inline auto dispersed(const uint count, const Tap& tap, const shading_color_gamut gamut = shading_color_gamut_rec709, const shading_spectrum_samples range = shading_spectrum_samples_visible)
     -> float4 {
     struct Spread {
         float4 seen;

@@ -214,7 +214,7 @@ static inline auto lit_over(const float4 base, const float3 light) -> float4 { r
 // --- [MODES]
 
 template <typename Laws>
-[[gnu::always_inline]] static inline auto blend(const shading_blend_mode mode, const Laws laws, const float3 backdrop, const float3 source) -> float3 {
+static inline auto blend(const shading_blend_mode mode, const Laws& laws, const float3 backdrop, const float3 source) -> float3 {
     switch (mode) {
     case shading_blend_mode_normal:
     case shading_blend_mode_dissolve:
@@ -336,7 +336,7 @@ static inline auto composite(const shading_blend_settings blending, const shadin
                                 | (0b11'11UL << (4U * shading_blend_operator_xor))
                                 | (0b01'01UL << (4U * shading_blend_operator_plus));
         const Light_layer over = layer.weighted(share);
-        const auto factor = [&](const uint slot, const float covered, const float4 bare) __attribute__((always_inline)) {
+        const auto factor = [&](const uint slot, const float covered, const float4 bare) {
             const uint code = uint(codes >> (4U * uint(mode) + slot)) & 3U;
             return metal::select(float4(float(code & 1U)), metal::select(float4(covered), bare, bool4(code & 1U)), bool4(code > 1U));
         };
@@ -348,7 +348,7 @@ static inline auto composite(const shading_blend_settings blending, const shadin
 }
 
 template <typename Threshold>
-static inline auto composite(const shading_blend_settings blending, const shading_blend_operator mode, const float4 backdrop, const Light_layer layer, const float share, const Threshold threshold)
+static inline auto composite(const shading_blend_settings blending, const shading_blend_operator mode, const float4 backdrop, const Light_layer layer, const float share, const Threshold& threshold)
     -> float4 {
     const bool dissolves = blending.mode == shading_blend_mode_dissolve;
     return composite(blending, mode, backdrop, dissolves ? layer.weighted(share).dissolved(threshold()) : layer, dissolves ? 1.0F : share);

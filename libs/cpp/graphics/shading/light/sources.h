@@ -820,7 +820,7 @@ struct Lamps {
     }
 
     template <typename Transmission>
-    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole, const bool viewed, const Transmission carried) const -> float3 {
+    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole, const bool viewed, const Transmission& carried) const -> float3 {
         return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) {
             const Light source{held[lamp]};
             const Light_sample light = !viewed || source.distant() ? source.found(point, direction) : Light_sample::absent(direction);
@@ -848,18 +848,22 @@ struct Lamps {
 
     // --- [SPECTRA]
 
-    static auto source_after(constant shading_light* const lamps, const uint place) -> shading_lamp_source { return reinterpret_cast<constant shading_lamp_source*>(lamps)[place - 1U]; }
+    [[gnu::always_inline]] static auto source_after(constant shading_light* const lamps, const uint place) -> shading_lamp_source {
+        return reinterpret_cast<constant shading_lamp_source*>(lamps)[place - 1U];
+    }
 
-    static auto source_after(const shading_light* const lamps, const uint place) -> shading_lamp_source { return reinterpret_cast<const shading_lamp_source*>(lamps)[place - 1U]; }
+    [[gnu::always_inline]] static auto source_after(const shading_light* const lamps, const uint place) -> shading_lamp_source {
+        return reinterpret_cast<const shading_lamp_source*>(lamps)[place - 1U];
+    }
 
-    auto lamp_seen(const uint lamp) const -> Seen_lamp {
+    [[gnu::always_inline]] auto lamp_seen(const uint lamp) const -> Seen_lamp {
         const shading_light light = held[lamp];
         return {float3(light.radiance), light.emitter > 0U ? source_after(held + count, light.emitter) : shading_lamp_source{}};
     }
 
 private:
     template <typename Integral>
-    auto summed(const float4 metamerism, const shading_fluorescence body, const Integral integral) const -> Received {
+    auto summed(const float4 metamerism, const shading_fluorescence body, const Integral& integral) const -> Received {
         return fold(Steps<Most>(count), Received{}, [&](const uint lamp, const Received sum) {
             const Lit lit = integral(Light{held[lamp]});
             const auto shining = [&] {
@@ -942,7 +946,7 @@ Occluded_surroundings(Around, Front) -> Occluded_surroundings<Around, Front>;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Around, typename Beneath>
-[[gnu::always_inline]] static inline auto backed(const Around around, const float3 outward, const Beneath beneath) {
+[[gnu::always_inline]] static inline auto backed(const Around& around, const float3 outward, const Beneath& beneath) {
     return Occluded_surroundings{around, [=](const Mirror_lobe lobe) -> Foreground {
                                      const Mirror_lobe shown = lobe.leaving();
                                      return metal::dot(shown.axis, outward) < 0.0F ? Foreground{lobe, float3(0.0F), beneath(shown)} : Foreground{lobe};
