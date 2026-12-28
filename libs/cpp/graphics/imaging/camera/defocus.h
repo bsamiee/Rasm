@@ -15,13 +15,13 @@ enum { defocus_reach_limit = 64 };
 typedef enum defocus_role : uint32_t {
     defocus_role_scene MEANING("Linear light, premultiplied"),
     defocus_role_depth MEANING("Meters along the view to what each place shows, in red. 1e9 and more is as far as light comes from, 0 is unknown and stays sharp"),
-    defocus_role_radius MEANING("Radius of the blur in pixels, in red, below 0 in front of the focus, painted or measured, in place of a depth"),
-    defocus_role_strength MEANING("Factor on the blur at each place, in red, beside a depth"),
+    defocus_role_radius MEANING("Radius of the blur in pixels, in red, below 0 in front of the focus. Made from the depth and the fields, or measured elsewhere and supplied"),
     defocus_role_aperture MEANING("Picture hung in the opening, by which light passes"),
     defocus_role_opening MEANING("Light each point of the opening passes, 1 on average"),
     defocus_role_behind MEANING("Picture this operation made of what the scene hides. The alpha of the scene is then the share of a pixel it holds"),
     defocus_role_grain MEANING("Light added after the blur, so that grain taken off the scene before it stays whole"),
-    defocus_role_picture MEANING("The finished picture")
+    defocus_role_picture MEANING("The finished picture"),
+    defocus_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
 } defocus_role;
 
 typedef struct Defocus {
@@ -30,10 +30,11 @@ typedef struct Defocus {
     packed_float2 zone PARAMETER(parameter_unit_meter, 0.0F, 1.0e+9F, "Distances before and behind the focus that stay sharp, past which the blur grows as it does from the focus") USUAL(0.0F, 1.0F);
     packed_float2 strength PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Factors on the blur in front of the focus and behind it") USUAL(0.0F, 2.0F);
     packed_float4 channel_scale PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Factors on the blur of red, green, blue and alpha");
-    float radius PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Blur of the whole picture as a share of its height, below 0 as in front of the focus, read where neither depth nor radii are given");
+    float radius PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Blur as a share of the height of the picture, below 0 as in front of the focus, read where neither depth nor radii are given");
     float limit PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Widest blur as a share of the height of the picture") USUAL(0.005F, 0.1F);
     float highlights PARAMETER(parameter_unit_one, 0.0F, 12.0F, "Stops by which clipped white was brighter than the picture holds") USUAL(0.0F, 4.0F);
     float detail PARAMETER(parameter_unit_one, 4.0F, 64.0F, "Texels from the middle of a blur to its rim that every size of blur is resolved with") USUAL(6.0F, 16.0F);
+    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time of this picture, which the fields read");
     metal_wrap_mode_code border;
 } Defocus;
 
@@ -78,7 +79,7 @@ typedef struct Defocus_gather {
     uint32_t reserved;
 } Defocus_gather;
 
-static_assert(sizeof(Defocus) == 264U && alignof(Defocus) == 4U);
+static_assert(sizeof(Defocus) == 268U && alignof(Defocus) == 4U);
 static_assert(sizeof(Defocus_level) == 32U && alignof(Defocus_level) == 4U);
 static_assert(sizeof(Defocus_view) == 64U && alignof(Defocus_view) == 4U);
 static_assert(__builtin_offsetof(Defocus, glass) == 176U && __builtin_offsetof(Defocus, zone) == 212U && __builtin_offsetof(Defocus, radius) == 244U);
@@ -206,8 +207,14 @@ extern "C" {
 
 // --- [PLANS]
 
-[[gnu::nothrow]] MEANING("Passes that blur a scene as its lens would. They start from a depth, from radii, or from one radius for the whole picture") size_t
-    imaging_defocus_plan(const Defocus* defocus, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+typedef struct Defocus_shot {
+    const void* _Nullable fields MEANING(
+        "Chain of the fields that its lens, zone, strength and radius follow at each pixel, as field_graph_lower writes it for the record below. Their points lie in pixels");
+    Defocus defocus;
+} Defocus_shot;
+
+[[gnu::nothrow]] MEANING("Passes that blur a scene as its lens would. They start from a depth, from radii, from fields, or from one radius for the whole picture") size_t
+    imaging_defocus_plan(const Defocus_shot* shot, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

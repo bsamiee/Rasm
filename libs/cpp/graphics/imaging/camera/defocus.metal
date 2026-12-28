@@ -1,9 +1,12 @@
 #include <metal_stdlib>
 
 #include "defocus.h"
-#include "graphics/shading/instantiation.h"
+#include "graphics/shading/fields/evaluation.h"
+#include "graphics/shading/fields/pictures.h"
+#include "graphics/shading/fields/site.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/surfaces/location.h"
 
 namespace {
 
@@ -271,14 +274,18 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
 
 [[kernel]] void imaging_defocus_radius(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> depth [[texture(1)]],
-    metal::texture2d<float, metal::access::read> strength [[texture(2)]],
-    constant Defocus& record [[buffer(0)]]) {
+    constant Defocus& record [[buffer(0)]],
+    const device uchar* fields [[buffer(1)]],
+    const device Texture_picture* pictures [[buffer(2)]]) {
     const uint2 position = grid_position();
+    const float2 at = shading::sample_position(position);
     const float2 extent = float2(texture_extent(output));
-    const Lens lens = record.lens;
-    const float share = lens_blur(lens, float2(record.zone), float2(record.strength), inverse_distance(depth.read(position).r), shading::sample_position(position) / extent);
-    const float factor = metal::is_null_texture(strength) ? 1.0F : strength.read(position).r;
-    output.write(float4(metal::clamp(finite_radius(factor * share), -record.limit, record.limit) * extent.y), position);
+    const Defocus plain = record;
+    const Field_site site(Surface_location{float3(at, 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)}, plain.time, plain.lens.exposure.seconds);
+    const Defocus here = fields_followed(fields, shared_fields(), site, Field_textures{pictures, extent}, plain);
+    const auto measured = [&] { return lens_blur(here.lens, float2(here.zone), float2(here.strength), inverse_distance(depth.read(position).r), at / extent); };
+    const float share = metal::is_null_texture(depth) ? here.radius : measured();
+    output.write(float4(metal::clamp(finite_radius(share), -plain.limit, plain.limit) * extent.y), position);
 }
 
 [[kernel]] void imaging_defocus_reduce(metal::texture2d<float, metal::access::write> output [[texture(0)]],
