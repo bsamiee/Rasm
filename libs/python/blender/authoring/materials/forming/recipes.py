@@ -12,11 +12,10 @@ from rasm.materials.forming.ceramics import Creases, Firing, Flame, Forming, Gla
 from rasm.materials.forming.concrete import Formwork, Lifts, Ties, WoodGrain
 from rasm.materials.forming.finishes import Abrasion, Blows, Machined, Scratches
 from rasm.materials.forming.layouts import Bond, Breaks, EdgeSection, Joint, Mortar, Pointing, Tolerance, Units
-from rasm.materials.forming.metals import Alloy, Metal
+from rasm.materials.forming.metals import Alloy, Corroding, Corrosion, Metal, Tarnish
 from rasm.materials.forming.processes import Process, Stock
 from rasm.materials.forming.shading import blend_surfaces, surface_properties, surroundings
 from rasm.materials.forming.stone import Attitude, Banded, Beds, Crystals, Mineral, Shells, Veined
-from rasm.materials.weathering.corrosion import Corroding, Corrosion, Tarnish
 from rasm.materials.weathering.deposits import Dust, Erosion, Growth, Leaks, Preference
 from rasm.materials.weathering.storms import Salt, Water
 from rasm.nodes.groups.functions import GroupFunction
@@ -82,6 +81,17 @@ _HANDMADE: Final[tuple[Process, ...]] = (
     Forming(),
     Firing(),
 )
+_FORM: Final = Units(
+    length=2.4,
+    height=1.2,
+    bed_joint=0.0012,
+    head_joint=0.0012,
+    depth=0.0,
+    cut=(0.0, 0.0, 0.0),
+    bond=Bond.STACK,
+    tolerance=Tolerance(shift=0.0, tilt=0.0002, thickness=0.0003, wander=0.0002),
+    edge=EdgeSection(width=0.0, depth=0.0, corner=0.0),
+)
 RECIPES: Final[Mapping[str, tuple[Process, ...]]] = MappingProxyType({
     "handmade_brick": (*_HANDMADE, Breaks(), Pointing()),
     "weathered_brick": (
@@ -121,17 +131,7 @@ RECIPES: Final[Mapping[str, tuple[Process, ...]]] = MappingProxyType({
     "board_formed_concrete": (
         *paste(_CLOUDS),
         Lifts(),
-        Units(
-            length=3.6,
-            height=0.2,
-            bed_joint=0.0025,
-            head_joint=0.0025,
-            depth=0.0,
-            cut=(0.0, 0.0, 0.0),
-            bond=Bond.RUNNING,
-            tolerance=Tolerance(shift=0.0, tilt=0.002, thickness=0.0011, wander=0.0002),
-            edge=EdgeSection(width=0.0, depth=0.0, corner=0.0),
-        ),
+        replace(_FORM, length=3.6, height=0.2, bed_joint=0.0025, head_joint=0.0025, bond=Bond.RUNNING, tolerance=Tolerance(shift=0.0, tilt=0.002, thickness=0.0011, wander=0.0002)),
         WoodGrain(),
         replace(_SAWN, feed=0.0045, ridge=-0.00012),
         Formwork(),
@@ -140,17 +140,7 @@ RECIPES: Final[Mapping[str, tuple[Process, ...]]] = MappingProxyType({
     "panel_formed_concrete": (
         *paste(Clouds(share=0.45, size=0.35, stretch=1.3)),
         Lifts(line=0.0002),
-        Units(
-            length=2.4,
-            height=1.2,
-            bed_joint=0.0012,
-            head_joint=0.0012,
-            depth=0.0,
-            cut=(0.0, 0.0, 0.0),
-            bond=Bond.STACK,
-            tolerance=Tolerance(shift=0.0, tilt=0.0002, thickness=0.0003, wander=0.0002),
-            edge=EdgeSection(width=0.0, depth=0.0, corner=0.0),
-        ),
+        _FORM,
         Formwork(fin=0.0006, batch=0.02, leak=-0.08, leakage=0.008),
         Ties(),
         Spots(opacity=0.0, size=0.009, share=0.008, relief=-0.9, gathering=1.2, cluster=0.3),

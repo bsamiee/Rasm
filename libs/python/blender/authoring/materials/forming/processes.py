@@ -255,15 +255,14 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         if pitch is None:
             seen, meshed, hidden = rise, rise, number(0.0)
         else:
-            kept = resolved(self.footprint, pitch)
+            kept, slope = resolved(self.footprint, pitch), number(deviation * tau / pitch)
             seen, meshed = rise * kept, rise * kept * resolved(self.step * 2.0, pitch)
-            hidden = (1.0 - kept * kept) * (deviation * tau / pitch) ** 2.0
+            hidden = (1.0 - kept * kept) * slope * slope
         return msgspec.structs.replace(self, height=self.height + seen, coat_height=self.coat_height + seen, carried=self.carried + meshed, slope_variance=self.slope_variance + hidden)
 
     def coated(self, layer: Layer, /) -> Self:
         """Adds a film or skin that keeps the relief beneath it, the deepest of three earlier layers joining the body."""
-        deepest, *upper = self.layers
-        lower, middle = upper
+        deepest, lower, middle = self.layers
         return msgspec.structs.replace(self, body=deepest.over(self.body), layers=(lower, middle, layer))
 
     def laid(self, layer: Layer, pitch: Input[float] | None = None, /, *, deviation: Input[float] = 0.0) -> Self:
@@ -279,22 +278,19 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         """Removes depth from the outside in, through as many layers as it reaches, so whatever lies beneath shows and the face it opens is new."""
 
         def peeled(held: tuple[Expr, tuple[Layer, ...]], layer: Layer, /) -> tuple[Expr, tuple[Layer, ...]]:
-            left, kept = held
-            return positive(left - layer.thickness), (msgspec.structs.replace(layer, thickness=positive(layer.thickness - left)), *kept)
+            left, above = held
+            return positive(left - layer.thickness), (msgspec.structs.replace(layer, thickness=positive(layer.thickness - left)), *above)
 
         loss = positive(depth)
-        opened, kept = reduce(peeled, reversed(self.layers), (loss, ()))
-        lower, middle, upper = kept
-        cut = self.raised(loss * -1.0, pitch, deviation=deviation)
-        fresh = profile(opened, (0.0, 0.00002))
-        kept_share = 1.0 - fresh
+        opened, (lower, middle, upper) = reduce(peeled, reversed(self.layers), (loss, ()))
+        cut, kept = self.raised(loss * -1.0, pitch, deviation=deviation), 1.0 - profile(opened, (0.0, 0.00002))
         return msgspec.structs.replace(
             cut,
             height=math("MINIMUM", self.height, cut.coat_height),
             layers=(lower, middle, upper),
-            age=self.age * kept_share,
-            deposit=self.deposit * kept_share,
-            thin_film_thickness=self.thin_film_thickness * kept_share,
+            age=self.age * kept,
+            deposit=self.deposit * kept,
+            thin_film_thickness=self.thin_film_thickness * kept,
         )
 
     def pressed(self, lift: Expr, pitch: Input[float], /, *, deviation: Input[float] = 0.0) -> Self:
@@ -360,7 +356,8 @@ class Process(msgspec.Struct, frozen=True, kw_only=True):
     """One process, its fields the controls of its node.
 
     Called with a surface it places the process's node group, and returns the surface it leaves.
-    Any control takes a value or an expression, and in the shader editor any link.
+    Any control takes a value or an expression, and in the shader editor any link. A saved material
+    finds the next release of a process by the names of its module and class.
     """
 
     seed: Annotated[Input[float], msgspec.Meta(description="Draw of everything the process leaves to chance")] = 0.0

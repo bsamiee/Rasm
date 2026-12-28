@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from contextlib import ExitStack
 from functools import partial
-from itertools import chain
 from typing import Final
 
 import bpy
@@ -132,15 +131,14 @@ def _wires(tree: bpy.types.NodeTree, /) -> tuple[_Wire, ...]:
 def _released(wires: tuple[_Wire, ...], inlet: bpy.types.NodeSocket, outlet: bpy.types.NodeSocket, follows: Callable[[bpy.types.NodeSocket], bool], /) -> tuple[_Wire, ...]:
     """Links without a node, those of its readers that follow the chain starting at the node before it."""
     source = next((wire.source for wire in wires if wire.target == inlet), None)
+    held = tuple(wire for wire in wires if wire.source != source or wire.target != inlet)
 
-    def passed(wire: _Wire, /) -> tuple[_Wire, ...]:
-        if wire.target == inlet and wire.source == source:
-            return ()
-        if wire.source == outlet and follows(wire.target):
-            return () if source is None else (msgspec.structs.replace(wire, source=source),)
-        return (wire,)
+    def led(wire: _Wire, /) -> bool:
+        return wire.source == outlet and follows(wire.target)
 
-    return tuple(chain.from_iterable(map(passed, wires)))
+    if source is None:
+        return tuple(wire for wire in held if not led(wire))
+    return tuple(msgspec.structs.replace(wire, source=source) if led(wire) else wire for wire in held)
 
 
 def _inserted(

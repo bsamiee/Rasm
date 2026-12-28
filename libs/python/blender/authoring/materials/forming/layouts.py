@@ -177,7 +177,7 @@ class Breaks(Process, frozen=True, kw_only=True):
         """Strikes each size of chip in turn, each biting into what the last one left."""
         torn = ruggedness(held.stock, self.size * 0.3, self.raggedness, seed=seed + 40.0)
 
-        def struck(state: SurfaceState, chip: tuple[Expr, Expr, Input[float]], /) -> SurfaceState:
+        def struck(state: SurfaceState, chip: tuple[Expr, Input[float], Input[float]], /) -> SurfaceState:
             inside, radius, size = chip
             bowl = math("DIVIDE", inside, radius, clamp=True)
             depth = bowl * (2.0 - bowl) * radius * self.slope * (1.0 + torn * self.jag)
