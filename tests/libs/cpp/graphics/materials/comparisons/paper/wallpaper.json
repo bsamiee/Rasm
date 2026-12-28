@@ -11,26 +11,70 @@
                 "thickness": 0.00013,
                 "with": [
                     { "stage": "material_units", "base": "wallpaper", "cut": [0, 0, 0], "joint": [0, 0], "size": [0.5, 20], "origin": [-0.125, -0.31] },
-                    { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.191, 0.162, 0.139], "grade": { "formation": 0.098, "floc": 0.0085 }, "mottle": 0.128 } },
-                    { "stage": "material_tearing", "base": "torn_along_grain", "share": 0.0007, "depth": 0.34, "sizes": { "least": 0.002, "most": 0.062, "exponent": 0.9, "reach": 0.31, "contrast": 0.28, "bare": 0.6 }, "fingering": 1.55, "bevel": 0.0018, "lift": 0.00012 }
-                ]
+                    { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.197, 0.173, 0.148], "grade": { "formation": 0.098, "floc": 0.0085 }, "mottle": 0.156 } },
+                    {
+                        "stage": "material_tearing",
+                        "base": "torn_along_grain",
+                        "share": 0.00043,
+                        "depth": 0.46,
+                        "sizes": { "least": 0.0024, "most": 0.016, "exponent": 0.75, "reach": 0.117, "contrast": 0.29, "bare": 0.6 },
+                        "fingering": 8.7,
+                        "bevel": 0.00093,
+                        "lift": 0.00071,
+                        "roll": { "spacing": 2.11, "radius": 4.5, "length": 354, "direction": 1.5708, "bias": 0.98, "sizes": { "least": 0.012, "most": 0.068, "exponent": 0.14, "reach": 0.52, "contrast": 0.68, "bare": 0.48 } },
+                        "grain": 1.5708,
+                        "stray": 0.00089,
+                        "curl": 0.0022,
+                        "flap": { "hinge": [0.094, 0.16], "size": [0.012, 0.087], "direction": 1.39, "angle": -0.022 },
+                        "face": { "base": "paper", "core": [0.225, 0.186, 0.122], "baring": 0.52, "whitening": 0.035, "grime": [0.14, 0.094, 0.041], "gathered": 0.69 }
+                    }
+                ],
+                "contact": { "lift": 0.00081, "drawing": 0.008, "following": 0.76 }
             },
             {
                 "stage": "material_stain",
                 "base": "rained",
                 "strength": {
-                    "field": { "stage": "field_noise", "wavelength": [0.023, 0.39, 0], "seed": 46, "octaves": { "detail": 5, "roughness": 0.68, "lacunarity": 2 } },
+                    "field": { "stage": "field_noise", "wavelength": [0.059, 0.365, 0], "seed": 46, "octaves": { "detail": 5, "roughness": 0.68, "lacunarity": 2 } },
                     "knots": [
-                        [-1.5, 0.002],
-                        [1.5, 0.199]
+                        [-1.5, 0.012],
+                        [1.5, 0.259]
                     ],
                     "blend": "smooth"
                 },
-                "spacing": 0.056,
-                "raggedness": 0.26,
-                "color": [0.145, 0.096, 0.069],
-                "sizes": { "least": 0.0003, "most": 0.027, "exponent": 1.38, "reach": 0.275, "contrast": 0.31, "bare": 0.024 },
-                "tide": 0.07
+                "spacing": 0.087,
+                "raggedness": 0.42,
+                "color": [0.23, 0.149, 0.091],
+                "sizes": { "least": 0.0003, "most": 0.028, "exponent": 1.23, "reach": 0.275, "contrast": 0.44, "bare": 0.024 },
+                "tide": 0.063,
+                "front": 0.14,
+                "washing": {
+                    "field": { "stage": "field_noise", "wavelength": [0.186, 0.754, 0], "seed": 44, "octaves": { "detail": 4, "roughness": 0.84, "lacunarity": 2 } },
+                    "knots": [
+                        [-1.5, 0.008],
+                        [1.5, 0.21]
+                    ],
+                    "blend": "smooth"
+                }
+            },
+            {
+                "stage": "material_stain",
+                "base": "rained",
+                "strength": {
+                    "field": { "stage": "field_noise", "wavelength": [0.021, 0.228, 0], "seed": 85, "octaves": { "detail": 5, "roughness": 0.68, "lacunarity": 2 } },
+                    "knots": [
+                        [-1.5, 0.015],
+                        [1.5, 0.362]
+                    ],
+                    "blend": "smooth"
+                },
+                "spacing": 0.031,
+                "raggedness": 0.51,
+                "color": [0.117, 0.068, 0.028],
+                "sizes": { "least": 0.00057, "most": 0.013, "reach": 0.247, "exponent": 1.36, "contrast": 0.42, "bare": 0.12 },
+                "tide": 0.121,
+                "front": 0,
+                "seed": 82
             }
         ]
     },
