@@ -3,9 +3,9 @@
 #include "finish.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/flow.h"
 #include "graphics/materials/structure/fractures.h"
-#include "graphics/materials/structure/grain.h"
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/primitives.h"
 
@@ -185,7 +185,7 @@ static inline auto ground_section(const material_ground& ground, const Surface_l
     const material_constituent rock = ground.clarity > 0.0F ? translucent() : skin;
     const auto finished = [&](const material_constituent body, const Dual<2> relief, const Stone_cut cut) { return above.over(body, 1.0F, relief, 1.0F, specks.cut.over(cut, specks.exposed)); };
     const auto granular = [&] {
-        const Crystal lump = crystal(ground.grain, undeformed(ground.foliation, at), branch(ground.seed, crystals));
+        const Grain_sample lump = ground.grain(undeformed(ground.foliation, at), branch(ground.seed, crystals));
         return finished(grained(ground.grain, lump, rock), face.rise + lump.relief(), tool.grain(ground.grain, lump, at));
     };
     return ground.grain.size > 0.0F ? granular() : finished(rock, face.rise, tool.plain());
@@ -286,7 +286,7 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
                 const Overlay bordered = at.above.over(laid.residue, laid.margin, 0.0F, 1.0F, tool.plain());
                 const auto sparry = [&] {
                     const auto axes = set.network.attitude();
-                    const Crystal lump = crystal(vein.grain, Strata_point::framed(metal::float3x3(axes[1], axes[0], axes[2]), at.stock), branch(set.network.seed, spar));
+                    const Grain_sample lump = vein.grain(Strata_point::framed(metal::float3x3(axes[1], axes[0], axes[2]), at.stock), branch(set.network.seed, spar));
                     return bordered.over(grained(vein.grain, lump, laid.body), laid.share, lump.relief(), laid.opacity, tool.grain(vein.grain, lump, at.stock));
                 };
                 const Overlay above = vein.grain.size > 0.0F && laid.share.value > 0.0F ? sparry() : bordered.over(laid.body, laid.share, 0.0F, laid.opacity, tool.plain());
