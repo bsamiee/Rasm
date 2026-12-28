@@ -7,7 +7,7 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct GroundWeather: ComputeEffect {
-    @Init(label: "_") public var ground: effect_ground
+    @Init(label: "_") public var ground: effect_ground = .street
     @Init(label: "after") public var storm: Storm
     @Init(label: "in") public var scene: EffectScene = EffectScene()
     public var light: effect_ground_light = effect_ground_light(

@@ -9,10 +9,10 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct GroundCover: Sendable {
-    @Init(label: "_") public var plants: [effect_ground_plant]
-    @Init(label: "over") public var cover: effect_ground_cover
+    @Init(label: "_") public var plants: [effect_ground_plant] = [.meadow]
+    @Init(label: "over") public var cover: effect_ground_cover = .meadow
     @Init(label: "in") public var storm: Storm
-    public var snow: effect_ground_snow
+    public var snow: effect_ground_snow = .fresh
     public var light: effect_ground_light
     public var terrain: (any MTLTexture)? = nil
     public var density: (any MTLTexture)? = nil

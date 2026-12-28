@@ -26,7 +26,7 @@ internal import ShadingLayout
         public var metersOfPane: SIMD4<Float>
     }
 
-    @Init(label: "_") public var drops: effect_drops
+    @Init(label: "_") public var drops: effect_drops = .rain
     @Init(label: "in") public var storm: Storm
     public var strokes: [Stroke] = []
     public var whole: Whole? = nil

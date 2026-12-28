@@ -7,7 +7,7 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct Precipitation: ComputeEffect {
-    @Init(label: "_") public var look: effect_precipitation
+    @Init(label: "_") public var look: effect_precipitation = .rain
     @Init(label: "of") public var storm: Storm
     @Init(label: "in") public var scene: EffectScene = EffectScene()
     public var amount: Varying = 1
