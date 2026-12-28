@@ -8,7 +8,8 @@
     "imaging_lens_focus": {
         "normal": { "title": "Normal lens", "source": "Estimated", "focal_length": 0.05, "f_number": 2.8, "sensor_height": 0.024, "distance": 3 },
         "double_gauss": { "title": "Double Gauss at f/5", "source": "The size of the prescription of that name", "focal_length": 0.0995, "f_number": 5, "sensor_height": 0.0496, "distance": 1.0e9 },
-        "triplet": { "title": "Triplet at f/5", "source": "The size of the prescription of that name", "focal_length": 0.05, "f_number": 5, "sensor_height": 0.024, "distance": 1.0e9 }
+        "triplet": { "title": "Triplet at f/5", "source": "The size of the prescription of that name", "focal_length": 0.05, "f_number": 5, "sensor_height": 0.024, "distance": 1.0e9 },
+        "anamorphic": { "title": "Anamorphic at f/4", "source": "The size of the prescription of that name along the height, on film 18.6 mm high", "focal_length": 0.05, "f_number": 4, "sensor_height": 0.0186, "distance": 1.0e9 }
     },
     "imaging_lens_pupil": {
         "seven_blades": { "title": "Seven blades", "source": "Estimated", "iris": "seven_blades", "barrel": 0.35 },
@@ -46,6 +47,25 @@
             "title": "Triplet",
             "source": "Three elements of Cooke, 50 mm, https://docs.optiland.org/gallery/basic_lenses/Cooke_Triplet.html. Coatings and sensor estimated",
             "faces": [
+                { "curvature": 45.42648, "thickness": 0.00325896, "index": 1.62041, "dispersion": 0.01657825, "extent": 0.0095, "coating": "amber" },
+                { "curvature": -2.294839, "thickness": 0.00600755, "index": 1.0, "extent": 0.0095, "coating": "magnesium_fluoride" },
+                { "curvature": -45.01812, "thickness": 0.00099997, "index": 1.62004, "dispersion": 0.02749519, "extent": 0.005, "coating": "bare" },
+                { "curvature": 49.2807, "index": 1.0, "extent": 0.005, "coating": "bare" },
+                { "thickness": 0.00475041, "index": 1.0, "extent": 0.005, "coating": "bare", "blades": 1 },
+                { "curvature": 12.54963, "thickness": 0.00295208, "index": 1.62041, "dispersion": 0.01657825, "extent": 0.0075, "coating": "blue" },
+                { "curvature": -54.36162, "thickness": 0.04220778, "index": 1.0, "extent": 0.0075, "coating": "magnesium_fluoride" },
+                { "index": 1.58, "coating": "bare" }
+            ]
+        },
+        "anamorphic": {
+            "title": "Anamorphic",
+            "source": "Computed for a lens of our own: two cylinders of -100 and 200 mm, each with two equal faces, before the triplet. They take in 2.03 times the width and leave the height as it is. Coatings estimated",
+            "synonyms": ["cinemascope", "squeezed lens"],
+            "faces": [
+                { "cylinder": -9.674923, "thickness": 0.004, "index": 1.5168, "dispersion": 0.01558359, "extent": 0.03, "coating": "magnesium_fluoride" },
+                { "cylinder": 9.674923, "thickness": 0.0976831, "index": 1.0, "extent": 0.03, "coating": "blue" },
+                { "cylinder": 4.837461, "thickness": 0.01, "index": 1.5168, "dispersion": 0.01558359, "extent": 0.036, "coating": "blue" },
+                { "cylinder": -4.837461, "thickness": 0.02, "index": 1.0, "extent": 0.036, "coating": "magnesium_fluoride" },
                 { "curvature": 45.42648, "thickness": 0.00325896, "index": 1.62041, "dispersion": 0.01657825, "extent": 0.0095, "coating": "amber" },
                 { "curvature": -2.294839, "thickness": 0.00600755, "index": 1.0, "extent": 0.0095, "coating": "magnesium_fluoride" },
                 { "curvature": -45.01812, "thickness": 0.00099997, "index": 1.62004, "dispersion": 0.02749519, "extent": 0.005, "coating": "bare" },

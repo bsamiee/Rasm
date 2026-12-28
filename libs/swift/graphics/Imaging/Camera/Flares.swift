@@ -80,6 +80,7 @@ extension ImageFlare {
     public static let roundGhosts = unsafe Self(.roundGhosts)
     public static let doubleGauss = unsafe Self(.doubleGauss)
     public static let triplet = unsafe Self(.triplet)
+    public static let anamorphicLens = unsafe Self(.anamorphicLens)
     public static let beams = unsafe Self(.beams)
     public static let images = unsafe Self(.images)
 }

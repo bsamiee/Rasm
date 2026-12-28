@@ -6,6 +6,11 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constant bool cylindrical_stated [[function_constant(imaging_flare_constant_cylindrical)]];
+constant bool cylindrical = is_function_constant_defined(cylindrical_stated) && cylindrical_stated;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace {
@@ -37,6 +42,11 @@ inline auto dotted(const metal::float2x4 left, const metal::float2x4 right) -> f
 
 inline auto scaled(const float4 factor, const metal::float2x4 vector) -> metal::float2x4 { return metal::float2x4(factor * vector[0], factor * vector[1]); }
 
+template <typename Axis>
+inline auto by_axis(const Axis axis) -> metal::float2x4 {
+    return metal::float2x4(axis(0), axis(1));
+}
+
 inline auto clear_of(const metal::texture2d<float, metal::access::read> depth, const uint2 pixel, const float distance) -> bool {
     const float surface = depth.read(pixel).r;
     return !(is_surface(surface) && surface < distance);
@@ -49,6 +59,7 @@ struct Reflection_path {
     Wavelengths at;
     uint near;
     uint far;
+    int alone MEANING("Axis whose curvature counts both ways, as each axis of a face bends rays near the middle by itself. Below 0 for faces as they are") = -1;
 
     auto behind(const uint face) const -> float4 { return face == 0U ? float4(1.0F) : refractive_index(lens.faces[face - 1U].index, lens.faces[face - 1U].dispersion)(at); }
 
@@ -63,18 +74,28 @@ struct Reflection_path {
         return {index, before, mirrored ? -before : returning ? -front : back, distance, mirrored};
     }
 
+    MEANING("Curvature of a face along each axis") auto bends(const uint face) const -> float2 {
+        const float2 own(lens.faces[face].curvature + lens.faces[face].cylinder, lens.faces[face].curvature);
+        return alone < 0 ? own : float2(own[alone]);
+    }
+
     auto bent(const Reflection_step step, const metal::float4x4 ray) const -> metal::float4x4 {
-        const float curvature = lens.faces[step.index].curvature;
+        const float2 curvature = bends(step.index);
+        const float deepest = metal::abs(curvature.x) > metal::abs(curvature.y) ? curvature.x : curvature.y;
+        const auto curved = [&](const metal::float2x4 lanes) { return metal::float2x4(curvature.x * lanes[0], curvature.y * lanes[1]); };
         const metal::float2x4 place(ray[0], ray[1]);
         const metal::float2x4 slope(ray[2], ray[3]);
-        const float4 facing = 1.0F - curvature * dotted(place, slope);
-        const float4 squared = curvature * dotted(place, place);
+        const float4 facing = 1.0F - dotted(curved(place), slope);
+        const float4 squared = dotted(curved(place), place);
         const float4 leaning = 1.0F + dotted(slope, slope);
-        const float4 depth = squared / (facing + metal::sqrt(facing * facing - curvature * squared * leaning));
+        const float4 depth = squared / (facing + metal::sqrt(facing * facing - squared * (dotted(curved(slope), slope) + deepest)));
         const metal::float2x4 point = place + scaled(depth, slope);
-        const metal::float2x4 normal = -curvature * point;
+        const metal::float2x4 lean = -1.0F * curved(point);
+        const float4 rise = 1.0F - deepest * depth;
+        const float4 length = metal::rsqrt(dotted(lean, lean) + rise * rise);
+        const metal::float2x4 normal = scaled(length, lean);
+        const float4 upright = length * rise;
         const float4 forward = metal::copysign(metal::rsqrt(leaning), step.before);
-        const float4 upright = 1.0F - curvature * depth;
         const float4 along = forward * (dotted(slope, normal) + upright);
         const float4 ratio = step.mirrored ? float4(1.0F) : metal::abs(step.before / step.after);
         const float4 inside = metal::copysign(metal::sqrt(1.0F - ratio * ratio * (1.0F - along * along)), along);
@@ -87,86 +108,140 @@ struct Reflection_path {
 
 inline auto reflection_light() -> Spectral_sample { return with<&shading_spectrum_samples::count>(shading_spectrum_samples(shading_spectrum_samples_visible), 4U)(0U); }
 
-inline auto traced_row(constant imaging_lens_prescription& lens, const uint index) -> Row {
-    constexpr float small = 0x1p-7F;
+inline auto traced_row(constant imaging_lens_prescription& lens, const uint index, const int axis) -> Row {
+    const float small = cylindrical ? 0x1p-12F : 0x1p-7F;
+    const uint last = cylindrical ? 1U : 0U;
+    const Steps<2U> axes(last + 1U);
     const Wavelengths at = reflection_light().at;
     const uint far = uint(metal::rint(metal::sqrt(float(2U * index + 2U))));
     const uint near = index - far * (far - 1U) / 2U;
     const uint count = metal::min(lens.count, uint(imaging_lens_face_limit));
-    const Reflection_path path{lens, at, near, far};
-    const Reflection_path through{lens, at, count, count};
     const Steps<3U * uint(imaging_lens_face_limit)> steps(far < count ? count + 2U * (far - near) : 0U);
     const float extent = lens.faces[0].extent;
+    const metal::float4x4 paraxial(float4(small * extent), float4(0.0F), float4(0.0F), float4(small));
+
+    struct Passing {
+        metal::float4x4 ray;
+        float4 opening;
+    };
 
     struct Crossed {
         metal::float4x4 ray;
         metal::float2x4 stop;
         metal::float2x4 rim;
+        metal::float2x4 returning;
         float4 light;
         float2 clipped;
     };
 
-    const metal::float4x4 paraxial(float4(small * extent), float4(0.0F), float4(0.0F), float4(small));
-    const auto opened = [&](const uint step, const Crossed held) __attribute__((always_inline)) {
-        const bool stop = lens.faces[step].blades != 0U;
-        return Crossed{through.bent(through(step), held.ray), held.stop, held.rim, stop ? held.ray[0] / (small * extent) : held.light, held.clipped};
-    };
-    const float4 opening = fold(Steps<uint(imaging_lens_face_limit)>(count), Crossed{paraxial, metal::float2x4(0.0F), metal::float2x4(0.0F), 0.0F, 0.0F}, opened).light;
+    // --- [NEAR_THE_AXIS]
+
+    metal::array<Passing, 2> passing;
+    each(axes, [&](const uint own) {
+        const Reflection_path through{lens, at, count, count, int(own)};
+        passing[own] = fold(Steps<uint(imaging_lens_face_limit)>(count), Passing{paraxial, 0.0F}, [&](const uint step, const Passing held) {
+            return Passing{through.bent(through(step), held.ray), lens.faces[step].blades != 0U ? held.ray[0] / (small * extent) : held.opening};
+        });
+    });
+    const float4 opening = passing[last].opening;
+    const float widened = axis == 0 && cylindrical ? 0.25F * metal::dot(passing[0].ray[2] / passing[1].ray[2], float4(1.0F)) : 1.0F;
     const auto most = [](const float4 values) {
         const float2 pair = metal::max(metal::abs(values.xy), metal::abs(values.zw));
         return metal::max(pair.x, pair.y);
     };
-    const auto crossed = [&](const uint number, const Crossed held) __attribute__((always_inline)) {
-        const Reflection_step step = path(number);
-        const imaging_lens_face face = lens.faces[step.index];
-        const metal::float2x4 here(held.ray[0] / small, held.ray[1] / small);
-        const auto tighter = [&](const metal::float2x4 clip, const float4 edge) {
-            const metal::float2x4 share = scaled(safe_div(float4(1.0F), edge), here);
-            const bool4 closer = metal::abs(share[0]) > metal::abs(clip[0]);
-            return metal::float2x4(metal::select(clip[0], share[0], closer), metal::select(clip[1], share[1], closer));
-        };
-        const bool stop = face.blades != 0U;
-        const float ambient = 0.25F * metal::dot(path.behind(step.index), float4(1.0F));
-        const float4 reflectance = stop ? float4(0.0F) : film_light(1.0F, at, face.coating, Phasor(path.behind(step.index + 1U)), ambient).reflected;
-        return Crossed{
-            path.bent(step, held.ray),
-            stop ? tighter(held.stop, opening) : held.stop,
-            stop ? held.rim : tighter(held.rim, float4(face.extent)),
-            held.light * (step.mirrored ? reflectance : 1.0F - reflectance),
-            metal::max(held.clipped, float2(most(here[0]), most(here[1])) * safe_div(1.0F, face.extent))
-        };
+    metal::array<Crossed, 2> crossed;
+    each(axes, [&](const uint own) {
+        const Reflection_path path{lens, at, near, far, int(own)};
+        const Crossed start{paraxial, metal::float2x4(0.0F), metal::float2x4(0.0F), metal::float2x4(0.0F), far < count ? extent * extent : 0.0F, 0.0F};
+        crossed[own] = fold(steps, start, [&](const uint number, const thread Crossed& held) __attribute__((always_inline)) {
+            return by_reference([&] {
+                const Reflection_step step = path(number);
+                const imaging_lens_face face = lens.faces[step.index];
+                const metal::float2x4 here(held.ray[0] / small, held.ray[1] / small);
+                const auto tighter = [&](const metal::float2x4 clip, const float4 edge) {
+                    const metal::float2x4 share = scaled(safe_div(float4(1.0F), edge), here);
+                    const bool4 closer = metal::abs(share[0]) > metal::abs(clip[0]);
+                    return metal::float2x4(metal::select(clip[0], share[0], closer), metal::select(clip[1], share[1], closer));
+                };
+                const bool stop = face.blades != 0U;
+                const bool back = stop && cylindrical && step.before.x < 0.0F;
+                const float ambient = 0.25F * metal::dot(path.behind(step.index), float4(1.0F));
+                const float4 reflectance = stop ? float4(0.0F) : film_light(1.0F, at, face.coating, Phasor(path.behind(step.index + 1U)), ambient).reflected;
+                return Crossed{
+                    path.bent(step, held.ray),
+                    stop && !back ? tighter(held.stop, opening) : held.stop,
+                    stop ? held.rim : tighter(held.rim, float4(face.extent)),
+                    back ? tighter(held.returning, opening) : held.returning,
+                    held.light * (step.mirrored ? reflectance : 1.0F - reflectance),
+                    metal::max(held.clipped, float2(most(here[0]), most(here[1])) * safe_div(1.0F, face.extent))
+                };
+            });
+        });
+    });
+    const thread Crossed& ended = crossed[cylindrical ? uint(axis) : 0U];
+    const auto pupil_of = [&](const uint own) { return cylindrical ? crossed[own].rim : metal::float2x4(float4(1.0F), float4(0.0F)); };
+    const metal::array<metal::float2x4, 2> pupils{{pupil_of(0U), pupil_of(1U)}};
+    const auto centered = [&](const uint own, const metal::float2x4 clip) {
+        const float4 height = clip[0] / pupils[own][0];
+        return metal::float2x4(height, clip[1] - height * pupils[own][1]);
     };
-    const Crossed ended = fold(steps, Crossed{paraxial, metal::float2x4(0.0F), metal::float2x4(0.0F), far < count ? extent * extent : 0.0F, 0.0F}, crossed);
+
+    // --- [BENDS]
+
+    constexpr float farthest = 0.2F;
+    const auto walked = [&](const uint own, const float held) {
+        const metal::float2x4 stop = centered(own, crossed[own].stop);
+        const metal::float2x4 returning = centered(own, crossed[own].returning);
+        return metal::max3(held, most(safe_div(stop[1], stop[0])), most(safe_div(returning[1], returning[0])));
+    };
+    const float edge = cylindrical ? 0.7F : 0.7F / metal::max(ended.clipped.x, 1.0F);
+    const float lean = metal::min(cylindrical ? 5.0F / fold(axes, 1.0F, walked) : 0.5F / metal::max(ended.clipped.y, FLT_MIN), farthest);
+    const Reflection_path path{lens, at, near, far};
     const float4 height = ended.ray[0] / small;
     const float4 slope = ended.ray[1] / small;
-    const float edge = 0.7F / metal::max(ended.clipped.x, 1.0F);
-    const float lean = metal::min(0.5F / metal::max(ended.clipped.y, FLT_MIN), 0.2F);
     const auto astray = [&](const float2 place, const float2 angle) {
-        const metal::float4x4 start(float4(place.x * extent), float4(place.y * extent), float4(angle.x), float4(angle.y));
-        const metal::float4x4 landed = fold(steps, start, [&](const uint number, const metal::float4x4 ray) { return path.bent(path(number), ray); });
-        return metal::float2x4(landed[0] - place.x * height - angle.x * slope, landed[1] - place.y * height - angle.y * slope);
+        const metal::float2x4 start = by_axis([&](const int own) { return (place[own] - angle[own] * pupils[own][1]) / pupils[own][0]; });
+        const metal::float4x4 sent(extent * start[0], extent * start[1], float4(angle.x), float4(angle.y));
+        const metal::float4x4 landed = fold(steps, sent, [&](const uint number, const metal::float4x4 ray) { return path.bent(path(number), ray); });
+        return landed[axis] - start[axis] * height - angle[axis] * slope;
     };
-    const auto finite = [](const float4 value) { return metal::select(float4(0.0F), value, metal::isfinite(value)); };
-    const float4 straight = astray(float2(edge, 0.0F), float2(0.0F))[0];
-    const metal::float2x4 across = astray(float2(edge, 0.0F), float2(0.0F, lean));
-    const float4 middle = astray(float2(0.0F), float2(0.0F, lean))[1];
-    const float4 toward = astray(float2(edge, 0.0F), float2(lean, 0.0F))[0];
-    const float4 away = astray(float2(-edge, 0.0F), float2(lean, 0.0F))[0];
-    const float4 coma = (across[1] - middle) / (lean * edge * edge);
-    const float4 growth = (across[0] - straight) / (edge * lean * lean);
+
+    enum Probe : uint { level, inner, toward, away, beside, aslant, probes };
+
+    const metal::array<float4, probes> starts{
+        {float4(1.0F, 0.0F, 0.0F, 0.0F),
+            float4(0.0F, 0.0F, 1.0F, 0.0F),
+            float4(1.0F, 0.0F, 1.0F, 0.0F),
+            float4(-1.0F, 0.0F, 1.0F, 0.0F),
+            float4(0.0F, 1.0F, 1.0F, 0.0F),
+            float4(1.0F, 0.0F, 0.0F, 1.0F)}
+    };
+    metal::array<float4, probes> missed;
+    each(Steps<probes>(), [&](const uint probe) {
+        const float4 own = axis == 0 ? starts[probe] : starts[probe].yxwz;
+        missed[probe] = astray(edge * own.xy, lean * own.zw);
+    });
+    const float4 straight = missed[level];
+    const float4 middle = missed[inner];
+    const auto finite = [&](const float4 value) { return widened * metal::select(float4(0.0F), value, metal::isfinite(value)); };
+    const float4 coma = (missed[beside] - middle) / (lean * edge * edge);
+    const float4 growth = (missed[aslant] - straight) / (edge * lean * lean);
+    const metal::float2x4 landing = centered(uint(axis), metal::float2x4(height, slope));
+    const metal::float2x4 stop = centered(uint(axis), ended.stop);
+    const metal::float2x4 second = cylindrical ? centered(uint(axis), ended.returning) : ended.rim;
     return {
-        {{height,
-            slope,
-            ended.stop[0],
-            ended.stop[1],
-            ended.rim[0],
-            ended.rim[1],
-            ended.light,
+        {{widened * landing[0],
+            widened * landing[1],
+            stop[0],
+            stop[1],
+            second[0],
+            second[1],
+            ended.light / metal::abs(pupils[0][0] * pupils[1][0]),
             finite(straight / (edge * edge * edge)),
             finite(coma),
-            finite((0.5F * (toward + away) - middle) / (lean * edge * edge) - coma),
+            finite((0.5F * (missed[toward] + missed[away]) - middle) / (lean * edge * edge) - coma),
             finite(growth),
-            finite((0.5F * (toward - away) - straight) / (edge * lean * lean) - growth),
+            finite((0.5F * (missed[toward] - missed[away]) - straight) / (edge * lean * lean) - growth),
             finite(middle / (lean * lean * lean))}}
     };
 }
@@ -174,33 +249,67 @@ inline auto traced_row(constant imaging_lens_prescription& lens, const uint inde
 // --- [GHOSTS]
 
 struct Ghost {
-    Row row;
+    metal::array<Row, 2> rows;
     metal::float2x4 angle;
-    float4 size;
-    float4 shift;
+    metal::float2x4 size;
+    metal::float2x4 shift;
 
     [[gnu::always_inline]] static auto of(const shading_texture_table table, const uint index, const metal::float2x4 angle, const float least) -> Ghost {
-        const Row row{collected<uint(Row::count)>([&](const uint lane) { return table.read(uint2(lane, index)); })};
+        const auto read = [&](const uint first) __attribute__((always_inline)) { return Row{collected<uint(Row::count)>([&](const uint lane) { return table.read(uint2(first + lane, index)); })}; };
+        const Row wide = read(0U);
+        const Row tall = cylindrical ? read(uint(Row::count)) : wide;
         const float4 squared = dotted(angle, angle);
-        const float4 size = row.lanes[Row::height] + row.lanes[Row::growth] * squared;
-        return {row, angle, metal::copysign(metal::max(metal::abs(size), least), size), row.lanes[Row::slope] + row.lanes[Row::distortion] * squared};
+        const auto grown = [&](const thread Row& row) {
+            const float4 size = row.lanes[Row::height] + row.lanes[Row::growth] * squared;
+            return metal::copysign(metal::max(metal::abs(size), least), size);
+        };
+        const auto moved = [&](const thread Row& row) { return row.lanes[Row::slope] + row.lanes[Row::distortion] * squared; };
+        return {{{wide, tall}}, angle, metal::float2x4(grown(wide), grown(tall)), metal::float2x4(moved(wide), moved(tall))};
     }
 
-    auto lane(const uint index) const -> float4 { return row.lanes[index]; }
+    auto lane(const uint index) const -> metal::float2x4 { return metal::float2x4(rows[0].lanes[index], rows[1].lanes[index]); }
+
+    auto light() const -> float4 { return rows[0].lanes[Row::light]; }
+
+    auto middle() const -> metal::float2x4 { return metal::float2x4(shift[0] * angle[0], shift[1] * angle[1]); }
+
+    auto scales(const metal::float2x4 pupil) const -> metal::float2x4 { return size + scaled(dotted(pupil, pupil), lane(Row::spherical)) + scaled(dotted(pupil, angle), lane(Row::coma_growth)); }
 
     auto landed(const metal::float2x4 pupil) const -> metal::float2x4 {
-        const float4 squared = dotted(pupil, pupil);
-        const float4 along = dotted(pupil, angle);
-        return scaled(size + lane(Row::spherical) * squared + lane(Row::coma_growth) * along, pupil) + scaled(shift + lane(Row::coma) * squared + lane(Row::astigmatism) * along, angle);
+        const metal::float2x4 scale = scales(pupil);
+        const metal::float2x4 drawn = shift + scaled(dotted(pupil, pupil), lane(Row::coma)) + scaled(dotted(pupil, angle), lane(Row::astigmatism));
+        return by_axis([&](const int axis) { return scale[axis] * pupil[axis] + drawn[axis] * angle[axis]; });
     }
 
-    auto spreading(const metal::float2x4 pupil) const -> metal::float4x4 {
-        const metal::float2x4 grows = scaled(2.0F * lane(Row::spherical), pupil) + scaled(lane(Row::coma_growth), angle);
-        const metal::float2x4 draws = scaled(2.0F * lane(Row::coma), pupil) + scaled(lane(Row::astigmatism), angle);
-        const float4 scale = size + lane(Row::spherical) * dotted(pupil, pupil) + lane(Row::coma_growth) * dotted(pupil, angle);
-        return {
-            scale + pupil[0] * grows[0] + angle[0] * draws[0], pupil[0] * grows[1] + angle[0] * draws[1], pupil[1] * grows[0] + angle[1] * draws[0], scale + pupil[1] * grows[1] + angle[1] * draws[1]
+    MEANING("How far a landing place moves along each axis with each axis of the pupil, those of the first axis before those of the second") auto spreading(const metal::float2x4 pupil) const
+        -> metal::float4x4 {
+        const metal::float2x4 scale = scales(pupil);
+        const auto moved = [&](const int landing, const int entering) {
+            const float4 grows = 2.0F * rows[landing].lanes[Row::spherical] * pupil[entering] + rows[landing].lanes[Row::coma_growth] * angle[entering];
+            const float4 draws = 2.0F * rows[landing].lanes[Row::coma] * pupil[entering] + rows[landing].lanes[Row::astigmatism] * angle[entering];
+            return (landing == entering ? scale[landing] : float4(0.0F)) + pupil[landing] * grows + angle[landing] * draws;
         };
+        return {moved(0, 0), moved(0, 1), moved(1, 0), moved(1, 1)};
+    }
+
+    MEANING("Way back in the pupil from a place that missed, each axis by itself where a sum runs over the other") static auto returned(
+        const metal::float4x4 slope, const metal::float2x4 missed, const float crossing) -> metal::float2x4 {
+        const float4 step = safe_div(float4(1.0F), slope[0] * slope[3] - crossing * slope[1] * slope[2]);
+        return scaled(step, metal::float2x4(slope[3] * missed[0] - crossing * slope[1] * missed[1], slope[0] * missed[1] - crossing * slope[2] * missed[0]));
+    }
+};
+
+struct Lit_place {
+    float4 light;
+    metal::float2x4 grain MEANING("Part of the pupil along each axis whose light falls there");
+};
+
+struct Pupil_clip {
+    metal::float2x4 height;
+    metal::float2x4 slope;
+
+    auto operator()(const metal::float2x4 pupil, const metal::float2x4 angle) const -> metal::float2x4 {
+        return by_axis([&](const int axis) { return height[axis] * pupil[axis] + slope[axis] * angle[axis]; });
     }
 };
 
@@ -232,14 +341,20 @@ struct Lens_reflections {
         const float opening = entrance * iris.circumradius / metal::min(iris.squeeze, 1.0F);
         return fold(Steps<word_bits>(metal::subsat(table.get_height(), first)), 0U, [&](const uint bit, const uint held) {
             const Ghost ghost = Ghost::of(table, first + bit, angle, pixel);
-            const auto size_of = [&](const uint lane) { return metal::abs(ghost.lane(lane)); };
-            const auto passed = [&](const uint lane, const float edge) { return safe_div(edge + leaning * size_of(lane + 1U), size_of(lane), float4(1.0F)); };
-            const float4 radius = metal::min(metal::min(passed(Row::stop, opening), passed(Row::rim, 1.0F)), 1.0F);
-            const float4 bend = radius * size_of(Row::spherical) + leaning * (size_of(Row::coma) + size_of(Row::coma_growth));
-            const float4 reach = radius * (metal::abs(ghost.size) + leaning * leaning * size_of(Row::astigmatism) + radius * bend) + metal::abs(ghost.shift) * spread + 2.0F * pixel;
-            const metal::float2x4 beside(
-                metal::max(metal::abs(point.x - ghost.shift * angle[0]) - pixel * half_size.x, 0.0F), metal::max(metal::abs(point.y - ghost.shift * angle[1]) - pixel * half_size.y, 0.0F));
-            return metal::insert_bits(held, uint(metal::any(ghost.lane(Row::light) > 0.0F && dotted(beside, beside) < reach * reach)), bit, 1U);
+            const auto size_of = [&](const uint lane, const int way) { return metal::abs(ghost.rows[way].lanes[lane]); };
+            const metal::float2x4 radius = by_axis([&](const int way) {
+                const auto passed = [&](const uint lane, const float edge) { return safe_div(edge + leaning * size_of(lane + 1U, way), size_of(lane, way), float4(1.0F)); };
+                return metal::min(metal::min(passed(Row::stop, opening), passed(Row::rim, cylindrical ? opening : 1.0F)), 1.0F);
+            });
+            const float4 widest = cylindrical ? metal::min(metal::sqrt(dotted(radius, radius)), 1.0F) : radius[0];
+            const metal::float2x4 landing = ghost.middle();
+            const metal::float2x4 beside = by_axis([&](const int way) { return metal::max(metal::abs(point[way] - landing[way]) - pixel * half_size[way], 0.0F); });
+            const metal::float2x4 reach = by_axis([&](const int way) {
+                const float4 bend = widest * size_of(Row::spherical, way) + leaning * (size_of(Row::coma, way) + size_of(Row::coma_growth, way));
+                return radius[way] * metal::abs(ghost.size[way]) + widest * (leaning * leaning * size_of(Row::astigmatism, way) + widest * bend) + metal::abs(ghost.shift[way]) * spread + 2.0F * pixel;
+            });
+            const bool4 met = cylindrical ? beside[0] < reach[0] && beside[1] < reach[1] : dotted(beside, beside) < reach[0] * reach[0];
+            return metal::insert_bits(held, uint(metal::any(ghost.light() > 0.0F && met)), bit, 1U);
         });
     }
 
@@ -252,39 +367,106 @@ struct Lens_reflections {
         const auto outline = iris_outline(iris);
         const Seen_bundle colors = seen_bundle(reflection_light());
         const auto seen = [&](const uint index) {
+            constexpr uint taps = 8U;
+            constexpr float sharp = 4.0F;
             const Ghost ghost = Ghost::of(table, index, angle, pixel);
-            const auto bounded = [](const metal::float2x4 pupil) { return scaled(1.25F * metal::rsqrt(metal::max(dotted(pupil, pupil), 1.5625F)), pupil); };
-            const metal::float2x4 pupil = fold(Steps<4U>(), bounded(scaled(1.0F / ghost.size, point - scaled(ghost.shift, angle))), [&](const uint, const metal::float2x4 held) {
-                const metal::float2x4 missed = ghost.landed(held) - point;
-                const metal::float4x4 slope = ghost.spreading(held);
-                const float4 step = safe_div(float4(1.0F), slope[0] * slope[3] - slope[1] * slope[2]);
-                return bounded(held - scaled(step, metal::float2x4(slope[3] * missed[0] - slope[1] * missed[1], slope[0] * missed[1] - slope[2] * missed[0])));
-            });
-            const metal::float2x4 missed = ghost.landed(pupil) - point;
-            const metal::float4x4 slope = ghost.spreading(pupil);
-            const float4 narrow = pixel * (metal::abs(ghost.size) + pixel);
-            const float4 blur = ghost.shift * spread;
-            const float4 area = metal::max(metal::max(metal::abs(slope[0] * slope[3] - slope[1] * slope[2]), narrow), blur * blur);
-            const float4 grain = pixel * metal::rsqrt(area);
-            const auto softness = [&](const metal::float2x4 clip) { return metal::abs(clip[0]) * grain + 2.0F * spread * metal::abs(clip[1] - clip[0] * ghost.shift / ghost.size); };
-            const auto inside = [&](const float edge, const float4 distance, const metal::float2x4 clip)
-                                    __attribute__((always_inline)) { return metal::saturate(0.5F + safe_div(edge - distance, softness(clip), metal::copysign(float4(1.0F), edge - distance))); };
-            const auto placed = [&](const metal::float2x4 clip) { return scaled(clip[0], pupil) + scaled(clip[1], angle); };
-            const auto disc = [&](const metal::float2x4 clip) __attribute__((always_inline)) {
-                const metal::float2x4 spot = placed(clip);
-                return inside(1.0F, metal::sqrt(dotted(spot, spot)), clip);
+            const metal::float2x4 middle = ghost.middle();
+            const auto clip_at = [&](const uint lane, const float edge) { return Pupil_clip{(1.0F / edge) * ghost.lane(lane), (1.0F / edge) * ghost.lane(lane + 1U)}; };
+            const Pupil_clip whole{metal::float2x4(float4(1.0F), float4(1.0F)), metal::float2x4(0.0F)};
+            const Pupil_clip stop = clip_at(Row::stop, entrance);
+            const Pupil_clip second = clip_at(Row::rim, cylindrical ? entrance : 1.0F);
+
+            // --- [OPENING]
+
+            const auto admitted = [&](const metal::float2x4 pupil, const metal::float2x4 grain, const metal::float2x4 turning) {
+                const auto softness = [&](const thread Pupil_clip& clip) {
+                    const metal::float2x4 blur =
+                        by_axis([&](const int way) { return metal::abs(clip.height[way]) * grain[way] + 2.0F * spread * metal::abs(clip.slope[way] - clip.height[way] * turning[way]); });
+                    return metal::max(blur[0], blur[1]);
+                };
+                const auto inside = [&](const float edge, const float4 distance, const thread Pupil_clip& clip) {
+                    return metal::saturate(0.5F + safe_div(edge - distance, softness(clip), metal::copysign(float4(1.0F), edge - distance)));
+                };
+                const auto disc = [&](const thread Pupil_clip& clip) {
+                    const metal::float2x4 spot = clip(pupil, angle);
+                    return inside(1.0F, metal::sqrt(dotted(spot, spot)), clip);
+                };
+                const auto opened = [&](const uint crossing, const float4 held) {
+                    const Pupil_clip clip = crossing == 0U ? stop : second;
+                    const metal::float2x4 spot = clip(pupil, angle);
+                    const float4 rim = lanes_of<4, float>([&](const int lane) { return outline(float2(spot[0][lane], spot[1][lane])).x; });
+                    return held * (inside(1.0F, rim, clip) - metal::select(float4(0.0F), inside(obstruction, rim, clip), obstruction > 0.0F && clip.height[0] != 0.0F));
+                };
+                const auto passed = [&](const float4 entered) {
+                    const metal::float2x4 spot = stop(pupil, angle);
+                    const float4 grown = softness(stop);
+                    const float4 through = lanes_of<4, float>([&](const int lane) { return glass(float2(iris.squeeze * spot[0][lane], spot[1][lane]), grown[lane]).a; });
+                    return through * (cylindrical ? float4(1.0F) : disc(second)) * fold(Steps<2U>(cylindrical ? 2U : 1U), entered, opened);
+                };
+                const float4 entered = disc(whole);
+                return metal::any(entered > 0.0F) ? passed(entered) : float4(0.0F);
             };
-            const auto passed = [&](const float4 entered) {
-                const metal::float2x4 stop(ghost.lane(Row::stop) / entrance, ghost.lane(Row::stop_slope) / entrance);
-                const metal::float2x4 spot = placed(stop);
-                const float4 rim = lanes_of<4, float>([&](const int lane) { return outline(float2(spot[0][lane], spot[1][lane])).x; });
-                const float4 open = inside(1.0F, rim, stop) - metal::select(float4(0.0F), inside(obstruction, rim, stop), obstruction > 0.0F && stop[0] != 0.0F);
-                const float4 grown = softness(stop);
-                const float4 through = lanes_of<4, float>([&](const int lane) { return glass(float2(iris.squeeze * spot[0][lane], spot[1][lane]), grown[lane]).a; });
-                return colors(ghost.lane(Row::light) * entered * disc({ghost.lane(Row::rim), ghost.lane(Row::rim_slope)}) * open * through * arriving / area);
+
+            // --- [PLACES]
+
+            const float corner = iris.circumradius / metal::min(iris.squeeze, 1.0F);
+            const auto ends = [&](const int way) {
+                const auto narrowed = [&](const metal::float2x4 held, const thread Pupil_clip& clip) {
+                    const float4 reach = safe_div(float4(corner), metal::abs(clip.height[way]), float4(2.0F));
+                    const float4 from = -safe_div(clip.slope[way] * angle[way], clip.height[way]);
+                    return metal::float2x4(metal::max(held[0], from - reach), metal::min(held[1], from + reach));
+                };
+                return narrowed(narrowed(metal::float2x4(float4(-1.0F), float4(1.0F)), second), stop);
             };
-            const float4 entered = metal::select(float4(0.0F), disc({float4(1.0F), float4(0.0F)}), dotted(missed, missed) <= 4.0F * narrow);
-            return metal::any(entered > 0.0F) ? passed(entered) : float3(0.0F);
+            const metal::float2x4 across = ends(0);
+            const metal::float2x4 down = ends(1);
+            const metal::float2x4 center(0.5F * (across[0] + across[1]), 0.5F * (down[0] + down[1]));
+            const metal::float2x4 span(0.5F * metal::max(across[1] - across[0], 0.0F), 0.5F * metal::max(down[1] - down[0], 0.0F));
+            const metal::float2x4 image = by_axis([&](const int way) { return metal::abs(ghost.shift[way]) * spread + pixel; });
+            const auto stays = [&](const int way) { return cylindrical && metal::dot(metal::abs(ghost.size[way]) * span[way] / image[way], float4(0.25F)) < sharp; };
+            const bool2 summed(stays(0), stays(1));
+            const bool solved = !metal::any(summed);
+            const uint2 count = metal::select(uint2(1U), uint2(taps), summed);
+            const metal::float2x4 turning = by_axis([&](const int way) { return summed[way] ? float4(0.0F) : ghost.shift[way] / ghost.size[way]; });
+            const auto bounded = [&](const metal::float2x4 pupil) {
+                return cylindrical ? by_axis([&](const int way) { return metal::clamp(pupil[way], center[way] - 1.25F * span[way], center[way] + 1.25F * span[way]); })
+                                   : scaled(1.25F * metal::rsqrt(metal::max(dotted(pupil, pupil), 1.5625F)), pupil);
+            };
+
+            // --- [LIGHT]
+
+            const auto even = [&](const metal::float2x4 missed, const metal::float4x4 slope) {
+                const float4 narrow = pixel * (metal::abs(ghost.size[0]) + pixel);
+                const float4 blur = ghost.shift[0] * spread;
+                const float4 area = metal::max(metal::max(metal::abs(slope[0] * slope[3] - slope[1] * slope[2]), narrow), blur * blur);
+                const float4 grain = pixel * metal::rsqrt(area);
+                return Lit_place{metal::select(float4(0.0F), 1.0F / area, dotted(missed, missed) <= 4.0F * narrow), metal::float2x4(grain, grain)};
+            };
+            const auto uneven = [&](const metal::float2x4 missed, const metal::float4x4 slope) {
+                const metal::float2x4 length = by_axis([&](const int way) { return metal::max(metal::abs(slope[3 * way]), image[way]); });
+                const metal::float2x4 lit = by_axis([&](const int way) {
+                    const float4 aside = missed[way] / image[way];
+                    const float4 lamp_light = 1.5F * span[way] / float(taps) * metal::max(1.0F - aside * aside, 0.0F) / image[way];
+                    return summed[way] ? lamp_light : metal::select(float4(0.0F), solved ? float4(1.0F) : 1.0F / length[way], metal::abs(aside) <= 1.0F);
+                });
+                const float4 least_area = 2.0F * metal::max(image[0] * metal::abs(ghost.size[1]), image[1] * metal::abs(ghost.size[0]));
+                const float4 area = solved ? metal::max(metal::abs(slope[0] * slope[3] - slope[1] * slope[2]), least_area) : float4(1.0F);
+                return Lit_place{lit[0] * lit[1] / area, by_axis([&](const int way) { return summed[way] ? 2.0F * span[way] / float(taps) : pixel / length[way]; })};
+            };
+            const auto sampled = [&](const uint tap, const float4 sum) {
+                const float2 share = 2.0F * (float2(uint2(tap % count.x, tap / count.x)) + 0.5F) / float2(count) - 1.0F;
+                const metal::float2x4 first = bounded(by_axis([&](const int way) { return summed[way] ? center[way] + share[way] * span[way] : (point[way] - middle[way]) / ghost.size[way]; }));
+                const metal::float2x4 pupil = fold(Steps<4U>(metal::all(summed) ? 0U : 4U), first, [&](const uint, const metal::float2x4 held) {
+                    const metal::float2x4 back = Ghost::returned(ghost.spreading(held), ghost.landed(held) - point, float(solved));
+                    return bounded(by_axis([&](const int way) { return summed[way] ? held[way] : held[way] - back[way]; }));
+                });
+                const metal::float2x4 missed = ghost.landed(pupil) - point;
+                const metal::float4x4 slope = ghost.spreading(pupil);
+                const Lit_place lit = cylindrical ? uneven(missed, slope) : even(missed, slope);
+                return metal::any(lit.light > 0.0F) ? sum + lit.light * admitted(pupil, lit.grain, turning) : sum;
+            };
+            const float4 landing = fold(Steps<taps * taps>(count.x * count.y), float4(0.0F), sampled);
+            return metal::any(landing > 0.0F) ? colors(ghost.light() * landing * arriving) : float3(0.0F);
         };
 
         struct Gathered {
@@ -307,8 +489,8 @@ struct Lens_reflections {
 
 [[kernel]] void imaging_lens_reflections(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant imaging_lens_prescription& glass [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Row row = traced_row(glass, position.y);
-    each(Steps<uint(Row::count)>(), [&](const uint lane) { output.write(row.lanes[lane], uint2(lane, position.y)); });
+    const Row row = by_reference([&] { return traced_row(glass, position.y, int(position.x)); });
+    each(Steps<uint(Row::count)>(), [&](const uint lane) { output.write(row.lanes[lane], uint2(position.x * uint(Row::count) + lane, position.y)); });
 }
 
 [[kernel]] void imaging_lamp_measure(metal::texture2d<float, metal::access::write> output [[texture(0)]],

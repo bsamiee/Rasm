@@ -25,6 +25,7 @@ namespace {
 
 using data::outcomes::borrowed;
 using scheduling::as_role;
+using scheduling::constant;
 using scheduling::each_row;
 using scheduling::entry_within_limits;
 using scheduling::every;
@@ -71,6 +72,10 @@ auto focal_length(const imaging_lens_prescription& glass) -> float {
         }).slope);
 }
 
+auto is_cylindrical(const imaging_lens_prescription& glass) -> bool {
+    return std::ranges::any_of(std::span{glass.faces}.first(glass.count), [](const imaging_lens_face& face) static { return face.cylinder != 0.0F; });
+}
+
 auto sized_by(imaging_flare_element element, float size) -> imaging_flare_element {
     element.size *= size;
     element.width *= size;
@@ -110,9 +115,13 @@ auto accepted(const imaging_flare_scene& scene, const scheduling_request& reques
 
 auto reflections_of(Plan& plan, const imaging_lens_prescription& glass) -> Resource {
     const auto rows = glass.count * (glass.count - 1U) / 2U;
-    const auto table = plane(scheduling_format_rgba32_float, imaging_reflection_columns, rows);
+    const bool cylindrical = is_cylindrical(glass);
+    const auto axes = cylindrical ? 2U : 1U;
+    const auto table = plane(scheduling_format_rgba32_float, axes * imaging_reflection_columns, rows);
     return plan.prepared(imaging_flare_role_reflections, table, [&](Plan& made) {
-        return made.run({.function = "imaging_lens_reflections", .grid = {1U, rows, 1U}}, as_role(imaging_flare_role_reflections, table), {.records = {Record{glass}}});
+        return made.run({.function = "imaging_lens_reflections", .grid = {axes, rows, 1U}},
+            as_role(imaging_flare_role_reflections, table),
+            {.records = {Record{glass}}, .constants = {constant(imaging_flare_constant_cylindrical, cylindrical)}});
     });
 }
 
@@ -178,7 +187,10 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         const auto flared = [&](Resource before, std::uint32_t lamp, const scheduling_resource& output) {
             return plan.run({.function = "imaging_flare_draw", .weight = work_of(scene)},
                 output,
-                {.resources = {before, measured, reflections, opening}, .records = {Record{flare}, rows, Record{lamp}, elements, part}, .reach = {Reach{}}});
+                {.resources = {before, measured, reflections, opening},
+                    .records = {Record{flare}, rows, Record{lamp}, elements, part},
+                    .constants = {constant(imaging_flare_constant_cylindrical, is_cylindrical(scene.glass))},
+                    .reach = {Reach{}}});
         };
         const auto barred = [&](Resource before, std::uint32_t lamp, const scheduling_resource& output) {
             auto shafts = scene.shafts;

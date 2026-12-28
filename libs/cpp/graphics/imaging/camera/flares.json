@@ -118,6 +118,15 @@
         },
         "double_gauss": { "title": "Double Gauss, traced", "source": "Reflections traced through the prescription of that name", "base": "classic", "flare": { "base": "normal", "lens": { "focus": "double_gauss", "widest": 5 } }, "elements": [], "glass": "double_gauss" },
         "triplet": { "title": "Triplet, traced", "source": "Reflections traced through the prescription of that name", "base": "classic", "flare": { "base": "normal", "lens": { "focus": "triplet", "widest": 5 } }, "elements": [], "glass": "triplet" },
+        "anamorphic_lens": {
+            "title": "Anamorphic, traced",
+            "source": "Reflections traced through the prescription of that name. Each pair of its cylinders draws one line along the width, on the row of the lamp",
+            "synonyms": ["blue streak", "horizontal flare"],
+            "base": "classic",
+            "flare": { "base": "normal", "lens": { "focus": "anamorphic", "widest": 4 } },
+            "elements": [],
+            "glass": "anamorphic"
+        },
         "beams": { "title": "Beams of light", "source": "Estimated, shafts alone", "base": "classic", "flare": "normal", "elements": [], "shafts": "beams" },
         "images": { "title": "Images in the glass", "source": "Estimated, images of the picture alone", "base": "classic", "flare": "normal", "elements": [], "ghosts": "three_images", "threshold": 0.78, "knee": 0.12 }
     }

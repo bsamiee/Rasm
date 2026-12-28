@@ -91,6 +91,8 @@ typedef struct imaging_lens {
 
 typedef struct imaging_lens_face {
     float curvature PARAMETER(parameter_unit_per_meter, -1000.0F, 1000.0F, "Reciprocal radius, above 0 where the face bulges toward the scene, 0 for a flat one");
+    float cylinder PARAMETER(
+        parameter_unit_per_meter, -1000.0F, 1000.0F, "Curvature along the width of the picture alone, over that of the whole face, as the cylinders of an anamorphic lens have it");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance to the next face, or to the sensor");
     float index PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Refractive index behind the face at the helium d line, 1 for air");
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 0.1F, "Reciprocal Abbe number behind the face");
@@ -108,9 +110,9 @@ static_assert(sizeof(imaging_lens_focus) == 28U && alignof(imaging_lens_focus) =
 static_assert(sizeof(imaging_lens_pupil) == 64U && alignof(imaging_lens_pupil) == 4U);
 static_assert(sizeof(imaging_lens_glass) == 48U && alignof(imaging_lens_glass) == 4U);
 static_assert(sizeof(imaging_lens) == 396U && alignof(imaging_lens) == 4U);
-static_assert(sizeof(imaging_lens_face) == 40U && alignof(imaging_lens_face) == 4U && sizeof(imaging_lens_prescription) == 964U);
+static_assert(sizeof(imaging_lens_face) == 44U && alignof(imaging_lens_face) == 4U && sizeof(imaging_lens_prescription) == 1060U);
 static_assert(__builtin_offsetof(imaging_lens, focus) == 72U && __builtin_offsetof(imaging_lens, pupil) == 100U && __builtin_offsetof(imaging_lens, glass) == 164U
-              && __builtin_offsetof(imaging_lens, exposure) == 212U && __builtin_offsetof(imaging_lens, closing) == 248U && __builtin_offsetof(imaging_lens_face, blades) == 36U);
+              && __builtin_offsetof(imaging_lens, exposure) == 212U && __builtin_offsetof(imaging_lens, closing) == 248U && __builtin_offsetof(imaging_lens_face, blades) == 40U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
