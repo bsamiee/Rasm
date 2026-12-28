@@ -291,7 +291,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             [
                 "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "Keyboard", "OverlayLayout", "Pointer", "Processes", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
                 "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
-            ], metal: ["Color", "Desktop", "Effects", "OverlayLayout", "Rendering", "AsyncAlgorithms"])
+            ], metal: ["Color", "Desktop", "Effects", "Interface", "OverlayLayout", "Rendering", "WindowServer", "AsyncAlgorithms"])
     ),
     (
         library(

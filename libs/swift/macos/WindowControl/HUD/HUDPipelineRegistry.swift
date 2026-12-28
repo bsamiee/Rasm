@@ -107,12 +107,7 @@ internal import Rendering
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WindowSettings.Overlays {
-    var shaders: [HUDShaderPass] {
-        let menu: [HUDShaderPass] = radial.isHidden ? [] : [.radialMenu]
-        let preview: [HUDShaderPass] = zones.visibility == .hidden ? [] : [.zoneQuad, .zoneField]
-        let border: [HUDShaderPass] = focusBorder.fitsLayer ? [] : [.focusBorder]
-        return menu + preview + border
-    }
+    var shaders: [HUDShaderPass] { focusBorder.fitsLayer ? [] : [.focusBorder] }
 }
 
 extension RenderingError {
