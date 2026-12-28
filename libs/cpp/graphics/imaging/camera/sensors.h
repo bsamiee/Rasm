@@ -43,8 +43,9 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_sensor_quantity
 } imaging_sensor_quantity;
 
 typedef struct imaging_sensor {
-    packed_float4 response MEANING("What red, green and blue sensels record of linear Rec.709 red, green and blue and of infrared, white being 1 for the most sensitive")[3];
-    packed_float3 infrared MEANING("Infrared light taken for a unit of red, green and blue where no picture states it");
+    packed_float4 response PARAMETER(
+        parameter_unit_one, -1.0F, 1.0F, "What red, green and blue sensels record of linear Rec.709 red, green and blue and of infrared, white being 1 for the most sensitive")[3];
+    packed_float3 assumed_infrared PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Infrared light taken for a unit of red, green and blue where no picture states it");
     imaging_sensor_filter filter;
     imaging_sensor_quantity quantity;
     float pitch PARAMETER(parameter_unit_micrometer, 0.3F, 100.0F, "Distance between sensels") USUAL(0.8F, 12.0F);
@@ -56,7 +57,7 @@ typedef struct imaging_sensor {
     float bits PARAMETER(parameter_unit_one, 1.0F, 24.0F, "Bits of a reading") USUAL(8.0F, 16.0F);
     float excess PARAMETER(parameter_unit_one, 1.0F, 10.0F, "Factor on the variance of photons where each is multiplied before it is read, 2 for a multiplying register") USUAL(1.0F, 3.0F);
     float dark PARAMETER(parameter_unit_per_second, 0.0F, 1.0e+6F, "Electrons a sensel frees with no light at 293 K") USUAL(0.01F, 10.0F);
-    float doubling PARAMETER(parameter_unit_kelvin, 1.0F, 100.0F, "Warmth that doubles them") USUAL(5.0F, 10.0F);
+    float doubling PARAMETER(parameter_unit_kelvin_difference, 1.0F, 100.0F, "Warmth that doubles them") USUAL(5.0F, 10.0F);
     float warm PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of sensels that leak far more, which show as colored points in a long exposure") USUAL(0.0F, 0.001F);
     float leak PARAMETER(parameter_unit_per_second, 0.0F, 1.0e+6F, "Mean of the electrons those free at 293 K") USUAL(1.0F, 1000.0F);
     float unequal PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which sensels differ in what they make of light") USUAL(0.0F, 0.02F);
@@ -79,7 +80,7 @@ typedef struct imaging_sensor_development {
         parameter_unit_one, 0.0F, 1.0F, "Share of what a sensel records beyond its neighbors that its two other colors take. 1 is sharp and leaves noise gray, 0 is soft and leaves it colored");
     float highlights PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light kept past the level at which the first color clips, which tints a clipped lamp");
     packed_float3 screen TINT("Color that shows a single response, white for a camera and green for the phosphor of an intensifier");
-    packed_float2 span PARAMETER(parameter_unit_kelvin, 0.0F, 1.0e+4F, "Temperatures shown as black and as white") USUAL(253.0F, 423.0F);
+    packed_float2 span LANES("black", "white") PARAMETER(parameter_unit_kelvin, 0.0F, 1.0e+4F, "Temperatures shown as black and as white") USUAL(253.0F, 423.0F);
 } imaging_sensor_development;
 
 typedef struct imaging_sensor_capture {
@@ -87,19 +88,21 @@ typedef struct imaging_sensor_capture {
     imaging_sensor_flicker flicker;
     imaging_sensor_development development;
     imaging_exposure exposure;
-    float height PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Height of the picture on the sensor") USUAL(0.005F, 0.056F);
+    float height PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Height of the whole picture on the sensor") USUAL(0.005F, 0.056F);
     float bias PARAMETER(parameter_unit_stop, -16.0F, 16.0F, "Light given over the metered") USUAL(-3.0F, 3.0F);
     float temperature PARAMETER(parameter_unit_kelvin, 77.0F, 400.0F, "Warmth of the sensor") USUAL(253.0F, 323.0F);
-    uint32_t rows MEANING("Rows of the raw picture, 0 for those of the sensor or of the picture, whichever are fewer. Fewer than the sensor holds are read together");
+    uint32_t rows PARAMETER(
+        parameter_unit_one, 0, 16384, "Rows of the whole raw picture, 0 for those of the sensor or of the picture, whichever are fewer. Fewer than the sensor holds are read together");
     metal_seed_parameters seed MEANING("The sensor by its seed, whose flaws stay, and the frame by its draw");
-    metal_grid_origin origin MEANING("First sensel of the picture on the sensor, for a part of a larger one");
-    metal_working_gamut working MEANING("Primaries of the picture");
+    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. Parts meet without a seam where it falls on a whole sensel");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture, 0 where the picture is all of it");
+    metal_working_gamut working SUPPLIED("Primaries of the picture");
 } imaging_sensor_capture;
 
 static_assert(sizeof(imaging_sensor) == 140U && alignof(imaging_sensor) == 4U);
 static_assert(sizeof(imaging_sensor_flicker) == 24U && alignof(imaging_sensor_flicker) == 4U && sizeof(imaging_sensor_development) == 28U && alignof(imaging_sensor_development) == 4U);
-static_assert(sizeof(imaging_sensor_capture) == 332U && alignof(imaging_sensor_capture) == 4U);
-static_assert(__builtin_offsetof(imaging_sensor, infrared) == 48U && __builtin_offsetof(imaging_sensor, pitch) == 68U);
+static_assert(sizeof(imaging_sensor_capture) == 340U && alignof(imaging_sensor_capture) == 4U);
+static_assert(__builtin_offsetof(imaging_sensor, assumed_infrared) == 48U && __builtin_offsetof(imaging_sensor, pitch) == 68U);
 static_assert(__builtin_offsetof(imaging_sensor_capture, flicker) == 140U && __builtin_offsetof(imaging_sensor_capture, exposure) == 192U && __builtin_offsetof(imaging_sensor_capture, seed) == 240U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -124,7 +127,7 @@ constexpr constant float heat_reference = 300.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct imaging_sensor_scale {
+struct Sensor_scale {
     float joined;
     float unit;
     float well;
@@ -157,14 +160,14 @@ static inline auto sensor_color(const imaging_sensor_filter filter, const uint2 
 }
 
 static inline auto sensor_whites(const thread imaging_sensor& sensor) -> float3 {
-    const float4 white(1.0F, 1.0F, 1.0F, metal::dot(float3(sensor.infrared), float3(1.0F)));
+    const float4 white(1.0F, 1.0F, 1.0F, metal::dot(float3(sensor.assumed_infrared), float3(1.0F)));
     const auto seen = [&](const int color) { return metal::dot(float4(sensor.response[color]), white); };
     return sensor.quantity == imaging_sensor_quantity_heat ? float3(1.0F) : float3(seen(0), seen(1), seen(2));
 }
 
 // --- [ELECTRONS]
 
-static inline auto sensor_scale(const thread imaging_sensor_capture& capture) -> imaging_sensor_scale {
+static inline auto sensor_scale(const thread imaging_sensor_capture& capture) -> Sensor_scale {
     const float side = 1.0e+6F * capture.height / float(capture.rows);
     const float joined = side / capture.sensor.pitch;
     const float well = capture.sensor.well * joined * joined;
