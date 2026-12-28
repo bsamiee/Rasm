@@ -2,7 +2,6 @@
 
 from collections.abc import Iterable, Iterator, Mapping
 from functools import lru_cache, reduce
-from itertools import starmap
 from math import floor, log10
 import re
 from typing import Final, TYPE_CHECKING
@@ -13,10 +12,11 @@ from idprop.types import IDPropertyUIManager
 import msgspec
 import numpy
 
+from rasm.bindings.listing import Choice
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.iterables import grouped
 from rasm.records.names import label
-from rasm.textures.materials.listing import Choice, Control, Listing, Part, Preset, SlotKind, Stage, Value
+from rasm.textures.materials.listing import Control, Listing, Part, Preset, SlotKind, Stage, Value
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -134,7 +134,7 @@ def answer_choices(listing: Listing, /) -> Mapping[str, Control]:
     interface = listing.interface
     members = (member for name in ("field_response", "field_control") if name in interface.records for member in interface.records[name].members.values())
     return {
-        member.name: Control(path=member.name, offset=member.offset, scalar="uint32", lanes=1, code="1", color=False, cases=tuple(starmap(Choice, interface.cases[member.type].items())))
+        member.name: Control(path=member.name, offset=member.offset, scalar="uint32", cases=tuple(Choice(name=name, value=value) for name, value in interface.cases[member.type].items()))
         for member in members
         if member.type.startswith("field_") and member.type in interface.cases
     }
@@ -202,7 +202,7 @@ def equal(held: object, wanted: object, /) -> bool:
 def _described(shown: IDPropertyUIManager, control: Control, usual: Value, unit: float, /) -> None:
     shown.clear()
     if control.cases:
-        shown.update(items=[(case.name, label(case.name), "") for case in control.cases], default=usual, description=control.meaning)
+        shown.update(items=[(case.name, case.title or label(case.name), case.meaning) for case in control.cases], default=usual, description=control.meaning)
     elif isinstance(usual, str):
         shown.update(default=usual, description=control.meaning)
     else:

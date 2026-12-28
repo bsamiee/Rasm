@@ -268,7 +268,7 @@ class ControlSocket(Answering, FieldSocket):
         def found(node: "StageNode", /) -> tuple[Control, float] | None:
             held = node.outline.map(lambda listed: listed.controls).default_value({})
             whole = held.get(self.identifier)
-            return (whole, node.unit) if whole is not None else (msgspec.structs.replace(held[path], lanes=1, color=False), node.unit) if path in held else None
+            return (whole, node.unit) if whole is not None else (msgspec.structs.replace(held[path], lanes=1, kind="number"), node.unit) if path in held else None
 
         return _stage_of(self).map(found).default_value(None)
 
