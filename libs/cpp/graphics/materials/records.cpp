@@ -717,6 +717,11 @@ struct Record_decoder {
         const auto* const text = value.get_if<std::string>();
         const auto* const row = is_combined(parameter) ? nullptr : value.get_if<glz::generic::array_t>();
         const auto* const object = value.get_if<glz::generic::object_t>();
+        const auto driven = [](const glz::generic& field) static {
+            glz::generic::object_t made{};
+            made["field"] = field;
+            return made;
+        };
         const auto fixed = [&](std::uint32_t lane, const glz::generic& item, const std::string& at) {
             return lane_of(parameter, item, at).transform([&](double number) {
                 std::erase_if(held.followers, [&](const Follower& follower) { return overlaps(follower, lane, 1U); });
@@ -728,21 +733,14 @@ struct Record_decoder {
             const auto place_in = static_cast<std::uint32_t>(index.value_or(0U));
             const auto inside = [&] {
                 split(held);
-                glz::generic::object_t named{};
-                named["field"] = item;
                 return item.is_object()                                 ? follow(held, parameter, item.get_object(), at, place_in, 1U)
-                       : item.is_string() && parameter.case_count == 0U ? follow(held, parameter, named, at, place_in, 1U)
+                       : item.is_string() && parameter.case_count == 0U ? follow(held, parameter, driven(item), at, place_in, 1U)
                        : item.is_null() && standing != nullptr          ? fixed(place_in, glz::generic(standing->lanes[place_in]), at)
                                                                         : fixed(place_in, item, at);
             };
             return index && *index < parameter.lanes ? inside() : refused(material_refusal_absent, at, std::format("is no lane of {}", parameter.lanes));
         };
         const auto name = [&] { return accepted().transform([&] { held = {.name = *text}; }); };
-        const auto pass = [&] {
-            glz::generic::object_t named{};
-            named["field"] = value;
-            return follow(held, parameter, named, place, 0U, parameter.lanes);
-        };
         const bool names = parameter.kind == material_parameter_kind_entry || parameter.kind == material_parameter_kind_surface || parameter.kind == material_parameter_kind_word;
         const bool lanes_changed = object != nullptr && !object->empty() && object->begin()->first.starts_with('[');
         const bool complete = row != nullptr && (row->size() == parameter.lanes || (parameter.kind == material_parameter_kind_color && row->size() + 1U == parameter.lanes));
@@ -752,7 +750,7 @@ struct Record_decoder {
                : names && object != nullptr                                                      ? refused(material_refusal_unfit, place, "names something and follows no field")
                : lanes_changed                                 ? each(*object, [&](const auto& item) { return lane(index_of(item.first), item.second, joined(place, item.first)); })
                : object != nullptr                             ? follow(held, parameter, *object, place, 0U, parameter.lanes)
-               : text != nullptr && parameter.case_count == 0U ? pass()
+               : text != nullptr && parameter.case_count == 0U ? follow(held, parameter, driven(value), place, 0U, parameter.lanes)
                : complete && parameter.lanes > 1U              ? each(std::views::indices(row->size()), [&](std::size_t index) { return lane(index, (*row)[index], indexed(place, index)); })
                : row != nullptr                                ? refused(material_refusal_unfit, place, std::format("is {} and needs {} numbers", shown(value), parameter.lanes))
                                                                : each(std::views::indices(parameter.lanes), [&](std::uint32_t index) { return fixed(index, value, place); });
@@ -1333,10 +1331,6 @@ auto name_in(const material_node& node) -> std::string {
 
 // --- [DECODER]
 
-auto Decoder::record(Record& held, const glz::generic& value, const std::string& place, const Record* _Nullable standing) const -> std::expected<void, Refusal> {
-    return Record_decoder{*this}.record(held, value, place, standing);
-}
-
 auto Decoder::step(Step& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal> {
     const auto* const object = value.get_if<glz::generic::object_t>();
     const auto stage = member(value, "stage");
@@ -1412,7 +1406,7 @@ auto Decoder::step(Step& held, const glz::generic& value, const std::string& pla
             glz::generic::object_t kept{};
             std::ranges::for_each(*object | std::views::filter([this](const auto& row) { return !std::ranges::contains(std::span{step_words}.first(fields_only ? 2U : 4U), row.first); }),
                 [&](const auto& row) { kept[row.first] = row.second; });
-            return kept.empty() ? accepted() : record(held.record, glz::generic(std::move(kept)), place, nullptr);
+            return kept.empty() ? accepted() : Record_decoder{*this}.record(held.record, glz::generic(std::move(kept)), place, nullptr);
         };
         return branch(held.on, "on").and_then([&] { return branch(held.with, "with"); }).and_then(rest);
     };
