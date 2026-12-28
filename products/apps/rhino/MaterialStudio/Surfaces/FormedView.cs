@@ -16,7 +16,7 @@ internal static class FormedView {
     [SupportedOSPlatform("macos")]
     internal abstract class Renderer : IDefined<RenderEngine> {
         internal static DesignForming Forming { get; } = new MetalDesignForming(TimeProvider.System);
-        public static RenderEngine Definition { get; } = MetalRenderEngine.Of(new("Formed", "Formed"), TimeProvider.System, new Guid("c8a8be32-a65b-4821-b8c2-31ae79cf5df7"));
+        public static RenderEngine Definition { get; } = MetalRenderEngine.Of(new("Formed", "Formed"), TimeProvider.System, new Guid(0xc8a8be32, 0xa65b, 0x4821, 0xb8, 0xc2, 0x31, 0xae, 0x79, 0xcf, 0x5d, 0xf7));
 
         internal static DisplayModeDefinition Mode { get; }
 
@@ -25,9 +25,9 @@ internal static class FormedView {
         };
     }
 
-    internal static Row<StudioState> Show { get; } = Row.Run<StudioState>("Show Formed in the View", static state => OperatingSystem.IsMacOS()
-        ? Session.Product.Map(product => DisplayModes.Of(state.Document, ViewportTarget.Active).Write(DisplayModes.Id(product, Renderer.Mode)))
-        : Fault.Of(RhinoReason.Unsupported, nameof(FormedView))) with {
+    internal static Row<StudioState> Show { get; } = Row.Run<StudioState>("Show Formed in the View", static state => Session.Product.Bind(product => OperatingSystem.IsMacOS()
+        ? Fin.Succ(DisplayModes.Of(state.Document, ViewportTarget.Active).Write(DisplayModes.Id(product, Renderer.Mode)))
+        : Fault.Of(RhinoReason.Unsupported, nameof(FormedView)))) with {
         Shown = static _ => OperatingSystem.IsMacOS(),
         Help = "Draws the active view as its materials are formed, under the sun, sky and lamps of the model. "
             + "Rhino sets the sky, reflections and background separately.",

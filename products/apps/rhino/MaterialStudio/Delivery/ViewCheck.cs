@@ -55,8 +55,8 @@ internal sealed record ViewedMaterial(MaterialResolution Found, MaterialResoluti
 internal static class ViewCheck {
     private const double Unseen = 0.001;
 
-    private static readonly Guid s_darkroom = new("b5bac151-510d-4dc3-9f2d-14526e39d793");
-    private static readonly Guid s_finishing = new("4ec27339-5b71-4c7e-91f0-86a34cf050d3");
+    private static readonly Guid s_darkroom = new Guid(0xb5bac151, 0x510d, 0x4dc3, 0x9f, 0x2d, 0x14, 0x52, 0x6e, 0x39, 0xd7, 0x93);
+    private static readonly Guid s_finishing = new Guid(0x4ec27339, 0x5b71, 0x4c7e, 0x91, 0xf0, 0x86, 0xa3, 0x4c, 0xf0, 0x50, 0xd3);
 
     internal static Group<StudioState> Rows { get; } = new(
         Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Most) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(1d)) }) with {
@@ -82,7 +82,10 @@ internal static class ViewCheck {
                 ],
             },
         },
-        Row.Run<StudioState>("Render", static state => Rendered(state)) with {
+        Row.Run<StudioState>("Render", static state => from rendered in new RenderJob().Run(state.Document, static _ => unitIO)
+                                                       from darkroom in InstalledPlugIns.Find(s_darkroom)
+                                                       from shown in when(darkroom.IsSome, new HostPanel(s_finishing).Show(state.Document)).As()
+                                                       select shown) with {
             Help = "Renders with the renderer this model uses. Darkroom opens on the picture when it is installed.",
         }) { Name = "Render", Shown = static state => !state.Materials.IsEmpty };
 
@@ -121,9 +124,5 @@ internal static class ViewCheck {
 
     // --- [RENDER]
 
-    private static IO<Unit> Rendered(StudioState state)
-        => from rendered in new RenderJob().Run(state.Document, static _ => unitIO)
-           from darkroom in InstalledPlugIns.Find(s_darkroom)
-           from shown in when(darkroom.IsSome, new HostPanel(s_finishing).Show(state.Document)).As()
-           select shown;
+
 }
