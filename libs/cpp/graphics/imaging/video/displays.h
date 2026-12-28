@@ -187,8 +187,8 @@ typedef struct imaging_display {
 // --- [VIEWING]
 
 typedef struct SUBJECT(form) Display_view {
-    float distance PARAMETER(parameter_unit_meter, 1e-3F, 1e4F, "Distance from the eye to the face") USUAL(0.2F, 5.0F);
-    float zoom PARAMETER(parameter_unit_one, 1e-3F, 1e4F, "Picture height as a share of the view height") USUAL(0.8F, 12.0F);
+    float distance PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance from the eye to the face") USUAL(0.2F, 5.0F);
+    float zoom PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Picture height as a share of the view height") USUAL(0.8F, 12.0F);
     packed_float2 center PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Point of the face in the middle of the view, from its center") LANES("right", "down") USUAL(-1.0F, 1.0F);
     packed_float2 tilt PARAMETER(parameter_unit_radian, -1.5707964F, 1.5707964F, "Turn of the display before the eye") LANES("upright axis", "level axis") USUAL(-1.0F, 1.0F);
     float photosite PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Width in pixels of the window each sample gathers light through, less than 1 letting fine cells beat and 2 a low-pass filter");
