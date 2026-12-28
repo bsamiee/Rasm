@@ -17,7 +17,7 @@ internal static class ColorMatching {
         => field switch {
             Matching.Lattice lattice => Fault.Unless(extent.Height == lattice.Fit.Side && extent.Width == lattice.Fit.Side * lattice.Fit.Side && !lattice.References.IsEmpty, ImagingReason.Range, lattice).Map(_ => Work.Operation(lattice, extent, Fitted)),
             Matching.Apply apply =>
-                from fits in apply.Parts.Traverse(static Fin<Matching.Lattice> (row) => row.Changes.Field is Matching.Lattice fit ? fit : Fault.Of(ImagingReason.Unsupported, row.Changes.Field)).As()
+                from fits in apply.Parts.Traverse(static Fin<Matching.Lattice> (row) => row.Changes.Generator is Matching.Lattice fit ? fit : Fault.Of(ImagingReason.Unsupported, row.Changes.Generator)).As()
                 from fit in fits.Head.ToFin(Fault.Of(ImagingReason.Miscounted, nameof(Matching.Apply.Parts)))
                 select Work.Operation((Work: apply, Fit: fit, Changes: apply.Parts.Map(static row => (Picture)new Picture.Retained(row.Changes)).Strict()), extent, Applied),
         };
