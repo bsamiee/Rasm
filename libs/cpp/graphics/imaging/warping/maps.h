@@ -10,7 +10,6 @@
 #include "meshes.h"
 #include "strokes.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/chain.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"

@@ -3,14 +3,13 @@
 #include "compounds.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"

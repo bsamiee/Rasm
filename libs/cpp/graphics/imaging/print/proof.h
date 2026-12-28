@@ -5,7 +5,7 @@
 
 #include "copying.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"

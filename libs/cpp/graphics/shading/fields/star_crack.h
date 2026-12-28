@@ -9,7 +9,7 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
-#include "guides.h"
+#include "repeats.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

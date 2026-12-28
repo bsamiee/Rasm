@@ -9,7 +9,7 @@
 #include "graphics/scheduling/pace.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"

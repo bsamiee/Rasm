@@ -3,7 +3,6 @@
 #include "field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "rows.h"
 #include "symmetry.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"

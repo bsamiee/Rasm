@@ -23,7 +23,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "graphics/shading/fields/chain.h"
+#include "graphics/shading/fields/field.h"
 #include "plan.h"
 
 #pragma clang assume_nonnull begin

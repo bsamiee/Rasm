@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/fields/rows.h" // IWYU pragma: export
+#include "graphics/shading/fields/field.h" // IWYU pragma: export
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "chain.h"
 #include "control.h"
 #include "field.h"
 #include "graphics/shading/fields/paths.h"

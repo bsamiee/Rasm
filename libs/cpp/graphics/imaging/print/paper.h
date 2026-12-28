@@ -1,8 +1,8 @@
 #pragma once
 
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/paper.h"
-#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"

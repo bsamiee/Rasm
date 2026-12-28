@@ -90,8 +90,8 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_paper_coating {
 
 #include "graphics/materials/coatings/paint.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"

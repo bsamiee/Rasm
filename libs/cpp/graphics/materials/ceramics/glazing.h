@@ -4,7 +4,7 @@
 #include "graphics/materials/coatings/paint.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 #include "motif.h"
 #ifdef __METAL_VERSION__

@@ -3,9 +3,7 @@
 #include "field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "rows.h"
 #ifdef __METAL_VERSION__
-#include "chain.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"

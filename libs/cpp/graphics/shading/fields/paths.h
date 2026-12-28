@@ -1,13 +1,12 @@
 #pragma once
 
+#include "field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/vectors.h"
-#include "rows.h"
 
 #ifdef __METAL_VERSION__
-#include "field.h"
 #include "graphics/shading/numerics/bezier.h"
 #else
 #include <stddef.h>

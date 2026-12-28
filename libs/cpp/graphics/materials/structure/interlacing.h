@@ -1,14 +1,13 @@
 #pragma once
 
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "section.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"

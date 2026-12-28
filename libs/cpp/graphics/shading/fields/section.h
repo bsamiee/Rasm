@@ -4,7 +4,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "repeats.h"
-#include "rows.h"
 #ifdef __METAL_VERSION__
 #include "filtered.h"
 #include "graphics/shading/numerics/dual.h"

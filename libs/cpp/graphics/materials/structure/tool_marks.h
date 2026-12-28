@@ -1,9 +1,9 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "strands.h"
@@ -153,7 +153,6 @@ ROWS(material_tool_marks);
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"

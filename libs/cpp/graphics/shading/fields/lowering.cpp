@@ -18,7 +18,6 @@
 #include <utility>
 #include <vector>
 
-#include "chain.h"
 #include "control.h"
 #include "evaluation.h"
 #include "field.h"

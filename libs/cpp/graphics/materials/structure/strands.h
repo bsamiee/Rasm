@@ -6,8 +6,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/stage.h"
 #include "graphics/materials/texel.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -565,7 +565,7 @@ template <uint Visits, typename Sample, typename Finish>
     const bool looped = circled || repeat > 0.0F;
     const bool2 repeats = guide.repeats();
     const bool tiled = metal::any(repeats);
-    const metal::float2x2 sides = guide.sides();
+    const metal::float2x2 sides = tile_sides(guide.tile);
     const metal::float2x2 places = inverted(sides);
     const auto copy_of = [&](const float2 point) { return metal::select(float2(0.0F), metal::floor(places * point), repeats); };
     constexpr float finest = 0x1p-6F;
@@ -803,7 +803,7 @@ template <uint Visits, typename Sample, typename Finish>
 
 template <uint Visits, typename Sample, typename Finish>
 [[gnu::always_inline]] inline auto material_strands::gathered(const Strand_guide guide, const Finish finish) const -> Sample {
-    const metal::float2x2 sides = guide.sides();
+    const metal::float2x2 sides = tile_sides(guide.tile);
     const float2 widths = metal::select(float2(INFINITY), float2(metal::length(sides[0]), metal::length(sides[1])), guide.repeats());
     const auto cut = with<&material_strands::length>(*this, metal::min(length, metal::min(widths.x, widths.y) * metal::exp2(-length_spread)));
     const auto held = [&]() __attribute__((always_inline)) { return pitch > 0.0F ? paced<Sample>(guide, finish) : cut.template strewn<Visits, Sample>(guide, finish); };

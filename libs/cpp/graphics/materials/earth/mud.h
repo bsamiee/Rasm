@@ -6,7 +6,7 @@
 #include "graphics/materials/structure/shrinkage.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #endif
 

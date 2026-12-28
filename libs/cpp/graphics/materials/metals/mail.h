@@ -1,15 +1,14 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/interlacing.h"
 #include "graphics/materials/structure/tool_marks.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"

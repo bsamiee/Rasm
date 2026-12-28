@@ -6,7 +6,6 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/chain.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
@@ -89,8 +88,8 @@ typedef struct imaging_selection {
 
 [[gnu::nothrow]] MEANING("Type of imaging_key, for the graph of the fields a selection joins") const field_type* imaging_key_type(void);
 
-[[gnu::nothrow]] MEANING("Pass that prepares a selection as a matte, once for everything that follows it") size_t
-    imaging_selection_plan(const imaging_selection* selection, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that prepares a selection as a matte, once for everything that follows it") size_t imaging_selection_plan(
+    const imaging_selection* selection, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

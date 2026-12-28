@@ -7,7 +7,7 @@
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/shrinkage.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 

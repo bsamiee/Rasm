@@ -6,7 +6,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 
 #ifdef __METAL_VERSION__

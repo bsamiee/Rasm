@@ -5,7 +5,7 @@
 #include "graphics/materials/structure/tufts.h"
 #include "graphics/materials/textiles/fibers.h"
 #include "graphics/materials/textiles/hairs.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "marking.h"
