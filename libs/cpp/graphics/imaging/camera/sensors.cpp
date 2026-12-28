@@ -30,7 +30,7 @@ constexpr auto widest = 16384.0;
 
 auto rows_of(const imaging_sensor_capture& capture, std::uint32_t height) -> double {
     const auto held = std::max(std::round(1.0e+6 * double{capture.height} / double{capture.sensor.pitch}), 1.0);
-    return capture.rows > 0U ? capture.rows : std::min(held, double{height});
+    return capture.rows > 0U ? static_cast<double>(capture.rows) : std::min(held, static_cast<double>(height));
 }
 
 auto carried(const imaging_sensor_capture& capture) -> std::expected<void, scheduling_refusal> {
@@ -45,7 +45,7 @@ auto carried(const imaging_sensor_capture& capture) -> std::expected<void, sched
 
 auto planned(const imaging_sensor_capture& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto whole = stated.whole.y > 0U ? stated.whole : metal_grid_origin{request.width, request.height};
-    const auto sensels = [&](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::round(rows_of(stated, whole.y) * double{pixels} / double{whole.y})); };
+    const auto sensels = [&](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::round(rows_of(stated, whole.y) * pixels / whole.y)); };
     return carried(stated).and_then([&] { return within("rows", sensels(whole.x), 1.0, widest); }).transform([&] {
         Plan plan{request, imaging_sensor_role_picture};
         const auto supplied = [&](imaging_sensor_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
