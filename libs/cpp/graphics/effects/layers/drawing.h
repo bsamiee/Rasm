@@ -70,7 +70,7 @@ typedef struct effect_layer_placed {
 
 typedef enum __attribute__((enum_extensibility(open))) effect_layer_sheet_role : uint32_t {
     effect_layer_sheet_role_pictures MEANING("First picture of the caller. The others follow in order"),
-    effect_layer_sheet_role_target = effect_layer_most_pictures MEANING("What the groups are drawn into")
+    effect_layer_sheet_role_target MEANING("What the groups are drawn into") = effect_layer_most_pictures
 } effect_layer_sheet_role;
 
 typedef struct effect_layer_sheet {
