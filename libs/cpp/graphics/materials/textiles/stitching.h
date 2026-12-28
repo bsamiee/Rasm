@@ -775,19 +775,16 @@ template <typename State, typename Step>
         });
     };
     const auto far = [&](const float pixel) {
-        const float3 shown = fold(Steps<field_rows_limit>(segments()), float3(0.0F), [&](const uint index, const float3 sum) {
-            const float3 from = scale * stitch.point(index);
-            const float3 way = scale * stitch.point(index + 1U) - from;
-            const float length = metal::length(way.xy);
-            const float2 moment = float2(way.x * way.x - way.y * way.y, 2.0F * way.x * way.y) * safe_div(1.0F, length);
-            return from.z + 0.5F * way.z > 0.0F ? sum + float3(length, moment) : sum;
-        });
-        const float leaning = metal::any(shown.yz != 0.0F) ? 0.5F * metal::precise::atan2(shown.z, shown.y) : 0.0F;
+        const float side = spread() * width + thread_breadth;
+        const float half_width = cords.first[0].formed().mean;
+        const float2 box(lines.stitch, 2.0F * side + half_width);
+        const Course_view shown = course_mean(box, [&](const float2 place) { return stitch.met(place, scale, half_width, lines.stitch, 0.0F, Course_view{}); });
+        const float share = metal::min(shown.cover * box.y / (2.0F * side), 1.0F);
         const auto averaged = [&](const Cloth_sample sum, const Stitch_line& line) {
             const float band = 2.0F * (spread() * line.width + thread_breadth);
-            const Dual<2> cover = rows.covered(line, band, pixel) * (metal::saturate(shown.x * 2.0F * thread_breadth / (lines.stitch * band)) * metal::saturate(1.0F - sum.cover));
-            const Cord_path path{.along = line.along, .heading = rotation(line.heading) * bearing(leaning), .number = line.number, .key = line.draw.y, .round = line.round};
-            return cover.value > 0.0F ? sum + work.averaged(work.named(line.number), path, lines.stitch, pixel) * cover : sum;
+            const Dual<2> cover = rows.covered(line, band, pixel) * (share * metal::saturate(1.0F - sum.cover));
+            const Cord_path path{.along = line.along, .heading = line.heading, .lift = shown.height, .number = line.number, .key = line.draw.y, .round = line.round};
+            return cover.value > 0.0F ? sum + work.averaged(work.named(line.number), path, shown.way, lines.stitch, pixel) * cover : sum;
         };
         return rows.visited(ground.site.point.xy, breadth() + thread_breadth + pixel, Cloth_sample{}, averaged) * plane_field(ground.site, lines.covering(ground.site));
     };

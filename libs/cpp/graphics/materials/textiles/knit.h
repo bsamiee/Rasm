@@ -471,7 +471,7 @@ struct Knit_lattice {
                     .key = thread_key(course, 0U),
                     .round = around
                 };
-                return yarn_section(yarn, path, footprint, float(pieces) * gauge.x * gauge.y / metal::length(run)).covered(1.0F - (0.3F + 0.5F * opening) * mean.w);
+                return yarn_section(yarn, path, footprint, float(pieces) * gauge.x * gauge.y / metal::length(run)).covered(1.0F - (0.3F + 0.3F * opening) * mean.w);
             };
             const auto floating_dye = [&](const thread Knit_course& course) {
                 const float wale = metal::floor(middle.x);
