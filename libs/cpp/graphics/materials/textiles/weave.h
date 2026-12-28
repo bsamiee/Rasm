@@ -18,6 +18,7 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -511,13 +512,9 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const float kept = 1.0F - yarns.compression;
             const Dual<2> flatness = exp(metal::log(kept) * (1.0F - 0.4F * kept * (1.0F - pressure)));
 
-            const Dual<2> t = span.share;
-            const Dual<2> rest = 1.0F - t;
-            const metal::array<Dual<2>, 4> basis{
-                {squared(rest) * rest / 6.0F, (squared(t) * (3.0F * t - 6.0F) + 4.0F) / 6.0F, (squared(rest) * (3.0F * rest - 6.0F) + 4.0F) / 6.0F, squared(t) * t / 6.0F}
-            };
             const auto eased = [&](const uint yarn) {
-                return fold(Steps<4U>(), Dual<2>(), [&](const uint tap, const Dual<2> sum) { return sum + basis[tap] * level(side, yarn, span.first + tap - 1U); });
+                const float3 at = lanes_of<4, float>([&](const int tap) { return level(side, yarn, span.first + uint(tap) - 1U); }) * Cubic_bspline{}(span.share.value);
+                return span.share.mapped(at.x, at.y, at.z);
             };
             const Dual<2> free = eased(own);
             const auto room = [&](const uint yarn) -> Dual_vector<2, 2> {
