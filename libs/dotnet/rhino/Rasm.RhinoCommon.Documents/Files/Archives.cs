@@ -39,7 +39,7 @@ public sealed record ArchiveHeader(FilePath Path) {
     public IO<Option<EarthAnchor>> EarthAnchor
         => Archives.OffThread(Path.Existing
             .Bind(static path => use(IO.lift(() => Optional(File3dm.ReadEarthAnchorPoint(path)).ToFin(Fault.Of(RhinoReason.Unreadable, path)))))
-            .Bind(static anchor => IO.lift(anchor.Placed.Traverse(Units.EarthAnchor.Of).As()))
+            .Bind(static anchor => IO.lift(Units.EarthAnchor.Of(anchor)))
             .Bracket());
 
     public IO<T> PageViews<T>(Func<Seq<ViewInfo>, IO<T>> read)
