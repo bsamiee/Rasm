@@ -51,8 +51,9 @@ typedef struct ROLE(finish, 3.0F) SUBJECT(joints) material_lifts {
 } material_lifts;
 
 typedef struct ROLE(field, 1.0F) SUBJECT(joints) LANES("below", "above") material_lift_joints {
-    material_lifts lifts MEANING("Lifts whose joints it measures from, as the step that placed them states them: the way up to the next joint, along which water and paste ran down, and the way down to the "
-                                 "one beneath, along which damp climbs");
+    material_lifts lifts
+        MEANING("Lifts whose joints it measures from, as the step that placed them states them: the way up to the next joint, along which water and paste ran down, and the way down to the "
+                "one beneath, along which damp climbs");
     uint32_t surface SURFACE("Surface placed in them, whose tile they come round with");
 #ifdef __METAL_VERSION__
     template <typename Read>
