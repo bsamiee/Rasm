@@ -47,10 +47,8 @@ public sealed record MapDisplacement(
 
     private bool Unmoved => Amount == Vector2.Zero;
 
-    private bool Timed => Reading == MapReading.Motion || Reading == MapReading.Delay;
-
     public EffectNeeds Needs
-        => (Timed, Source.IsSome) switch {
+        => (Reading == MapReading.Motion || Reading == MapReading.Delay, Source.IsSome) switch {
             (true, _) => Clip.Fold(new EffectNeeds { Time = true, Shot = Reading == MapReading.Delay && Clip.IsNone }, static (needs, clip) => needs + new EffectNeeds { Clips = [clip.Path] })
                 + (Reading == MapReading.Delay ? Field.Needs : EffectNeeds.None),
             (false, true) => new() { Images = Source.ToSeq() },
