@@ -45,11 +45,30 @@ def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.P
     assert (settled(png.stored(Depth.UINT8)), settled(exr.stored(Depth.HALF))) == (Depth.UINT8, Depth.HALF)
     assert any(isinstance(c, Deflate) for c in png.compressions)
     assert any(isinstance(c, formats.Dwa) for c in exr.compressions)
-    for codec, lossy in ((Codec.HTJ2K256, False), (Codec.ZSTD, False), (Codec.PIZ, False), (Codec.PXR24, True)):
+    for codec, lossy in ((Codec.HTJ2K256, False), (Codec.PIZ, False), (Codec.PXR24, True)):
         assert Plain(codec=codec).lossy is lossy
 
     refused(png.stored(Depth.FLOAT), Reason.OUTSIDE)
     refused(Format.of(tmp_path / "shot.not_a_real_format"), Reason.OUTSIDE)
+
+
+def test_an_exr_records_every_codec_its_format_lists(tmp_path: pathlib.Path) -> None:
+    """OpenImageIO writes ZIP for a codec its OpenEXR lacks, so the list names only codecs a written file reads back."""
+    exr = settled(Format.of(tmp_path / "shot.exr"))
+    listed = tuple(form.codec.value for form in exr.compressions if isinstance(form, Plain))
+
+    def recorded(codec: str) -> str:
+        spec = OpenImageIO.ImageSpec(4, 4, 3, OpenImageIO.HALF)
+        spec.attribute("compression", codec)
+        path = tmp_path / f"{codec}.exr"
+        with closing(OpenImageIO.ImageOutput.create(str(path))) as output:
+            output.open(str(path), spec)
+            output.write_image(numpy.zeros((4, 4, 3), dtype=numpy.float32))
+        with closing(OpenImageIO.ImageInput.open(str(path))) as image:
+            return image.spec().get_string_attribute("compression")
+
+    assert "piz" in listed
+    assert tuple(map(recorded, listed)) == listed
 
 
 def test_jpeg_generations_degrades_repeatedly_and_zero_count_is_identity() -> None:
