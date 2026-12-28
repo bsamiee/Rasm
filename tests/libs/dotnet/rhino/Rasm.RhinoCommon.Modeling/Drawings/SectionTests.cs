@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Drawings;
 using Rasm.RhinoCommon.Modeling.Placement;
@@ -25,7 +26,7 @@ public sealed class SectionTests {
         Seq<Plane> planes = Seq(21d, 8d, 17d).Map(static height => new Plane(new Point3d(0, 0, height), Vector3d.ZAxis));
         using SectionShapes result = await RhinoHost.RunAsync(new Section(new FrameArray.Through(planes)).Run(ModelGrid.Model, [subject]));
         Seq<(double Area, Point3d Center)> profiles = await RhinoHost.RunAsync(
-            Modeling.Analysis.MassProperties.Area.Measure(ModelGrid.Model, result.Geometry, static profile => (profile.Area, profile.Centroid)));
+            MassMeasure.Area.Measure(ModelGrid.Model, result.Geometry, static profile => (profile.Area, profile.Centroid)));
         Assert.Equal(Seq(1, 0, 1), result.Cuts.Map(static cut => cut.Profiles.Count));
         Assert.All(result.Cuts.Bind(static cut => cut.Profiles), static profile => Assert.Equal((1, 0), (profile.Curves.Count, profile.Points.Count)));
         Assert.All(profiles.Zip(Seq(21d, 17d)), static row => {

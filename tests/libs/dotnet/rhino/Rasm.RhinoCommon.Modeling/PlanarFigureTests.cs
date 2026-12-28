@@ -1,4 +1,5 @@
 using CsCheck;
+using Rasm.RhinoCommon.Modeling.Analysis;
 using Rhino;
 using Xunit;
 
@@ -115,7 +116,7 @@ public sealed class PlanarFigureTests {
             PlanarFigure sites = new(Plane.WorldXY) { Points = reversed ? [east, west] : [west, east] };
             using Shapes<Curve> diagram = await RhinoHost.RunAsync(new PlanarBoundary.Cells(new Interval(0, 10), new Interval(0, 6)).Run(ModelGrid.Model, sites));
             Seq<(double Area, Point3d Center)> cells = await RhinoHost.RunAsync(
-                Modeling.Analysis.MassProperties.Area.Measure(ModelGrid.Model, diagram.Geometry, static cell => (cell.Area, cell.Centroid)));
+                MassMeasure.Area.Measure(ModelGrid.Model, diagram.Geometry, static cell => (cell.Area, cell.Centroid)));
             Assert.Equal(sites.Points.Count, cells.Count);
             double middle = (left + right) / 2d;
             Assert.All(cells, (cell, index) => {
@@ -134,7 +135,7 @@ public sealed class PlanarFigureTests {
         PlanarFigure scan = new(Plane.WorldXY) { Points = [Point3d.Origin, new(8, 0, 0), new(0, 6, 0), new(2, 2, 0)] };
         using Shapes<Curve> hull = await RhinoHost.RunAsync(new PlanarBoundary.Concave(ConcaveCriterion.EdgeLengthRatio, ratio).Run(ModelGrid.Model, scan));
         Assert.Equal(area, Assert.Single(await RhinoHost.RunAsync(
-            Modeling.Analysis.MassProperties.Area.Measure(ModelGrid.Model, hull.Geometry, static region => region.Area))), ModelGrid.Model.Absolute);
+            MassMeasure.Area.Measure(ModelGrid.Model, hull.Geometry, static region => region.Area))), ModelGrid.Model.Absolute);
     }
 
     [Theory]
@@ -171,7 +172,7 @@ public sealed class RailOutlinesTests {
                 Assert.True(stone.ClosestPoint(shared, out double at));
                 RhinoHost.PointsClose(shared, stone.PointAt(at), ModelGrid.Model.Absolute);
             });
-            Assert.Collection(await RhinoHost.RunAsync(Modeling.Analysis.MassProperties.Area.Measure(ModelGrid.Model, stones.Geometry, static stone => stone.Area)),
+            Assert.Collection(await RhinoHost.RunAsync(MassMeasure.Area.Measure(ModelGrid.Model, stones.Geometry, static stone => stone.Area)),
                 first => Assert.Equal(sector * (joint - 0.25d), first, ModelGrid.Model.Absolute),
                 second => Assert.Equal(sector * (2.5d - joint), second, ModelGrid.Model.Absolute));
         }, iter: 12);
@@ -195,7 +196,7 @@ public sealed class RailOutlinesTests {
         using Shapes<Curve> pieces = await RhinoHost.RunAsync(outlines.Run(ModelGrid.Model, (inner, outer)));
         Assert.Equal(Seq(Seq(3, 2), Seq(0, 1)), pieces.Sources);
         Seq<(double Area, Point3d Center)> measured = await RhinoHost.RunAsync(
-            Modeling.Analysis.MassProperties.Area.Measure(ModelGrid.Model, pieces.Geometry, static piece => (piece.Area, piece.Centroid)));
+            MassMeasure.Area.Measure(ModelGrid.Model, pieces.Geometry, static piece => (piece.Area, piece.Centroid)));
         Assert.Equal(2, measured.Count);
         Assert.All(measured, static (piece, index) => {
             Assert.Equal(index is 0 ? 9d : 6d, piece.Area, ModelGrid.Model.Absolute);
@@ -214,7 +215,7 @@ public sealed class RailOutlinesTests {
         Seq<Line> cuts = Seq(1d, 3d, 5d).Map(angle => new Line(insideRail.PointAt(angle), outsideRail.PointAt(angle)));
         RailOutlines outlines = new(cuts) { Spans = Some(Seq((0, 1), (2, 0))) };
         using Shapes<Curve> pieces = await RhinoHost.RunAsync(outlines.Run(ModelGrid.Model, (inner, outer)));
-        Seq<double> areas = await RhinoHost.RunAsync(Modeling.Analysis.MassProperties.Area.Measure(ModelGrid.Model, pieces.Geometry, static piece => piece.Area));
+        Seq<double> areas = await RhinoHost.RunAsync(MassMeasure.Area.Measure(ModelGrid.Model, pieces.Geometry, static piece => piece.Area));
         Circle between = new(Plane.WorldXY, 5.5d);
         Assert.Equal(Seq(Seq(0, 1), Seq(2, 0)), pieces.Sources);
         Assert.All(pieces.Values.Zip(areas), (piece, index) => {

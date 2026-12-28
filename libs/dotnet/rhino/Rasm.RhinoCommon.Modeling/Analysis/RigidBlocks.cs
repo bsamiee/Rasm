@@ -31,7 +31,7 @@ public sealed record RigidBlocks([property: Range(0d, double.MaxValue)] double D
                 ? Upright(ring.Intrados.PointAtStart, Vector3d.CrossProduct(plane.ZAxis, Vector3d.ZAxis))
                 : Fault.Of(RhinoReason.Mismatched, (ring.Intrados.ObjectType, ring.Extrados.ObjectType)))
             from outlines in Scopes.Acquired(new RailOutlines(new Spacing.Count(blocks + 1)).Run(conditions, ring))
-            from masses in MassProperties.Area.Measure(conditions, outlines.Geometry, static mass => (mass.Area, mass.Centroid))
+            from masses in MassMeasure.Area.Measure(conditions, outlines.Geometry, static mass => (mass.Area, mass.Centroid))
             from section in IO.lift(Sectioned(conditions, frame, outlines.Cuts.Map(cut => new Joint(cut.Line.From.ToComplex(frame), cut.Line.To.ToComplex(frame))), masses))
             select section).Bracket());
 
@@ -40,7 +40,7 @@ public sealed record RigidBlocks([property: Range(0d, double.MaxValue)] double D
         => Calls.OnGeometry(blocks.Map(static GeometryBase (block) => block), (
             from counted in IO.lift(Counted(blocks.Count, 2))
             from closed in IO.lift(() => Calls.Each(blocks, static (block, index) => Fault.Unless(block.IsSolid, RhinoReason.Mismatched, block.ObjectType, index)))
-            from masses in MassProperties.Volume.Measure(conditions, blocks.Map(static GeometryBase (block) => block), static mass => (Measure: double.Abs(mass.Volume), mass.Centroid))
+            from masses in MassMeasure.Volume.Measure(conditions, blocks.Map(static GeometryBase (block) => block), static mass => (Measure: double.Abs(mass.Volume), mass.Centroid))
             from frame in IO.lift(through.Match(
                 Some: plane => Fault.Unless(plane.IsValid && plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis, conditions.Tolerances.Angle), RhinoReason.Mismatched, plane)
                     .Bind(_ => Upright(plane.Origin, Vector3d.CrossProduct(Vector3d.ZAxis, plane.ZAxis))),

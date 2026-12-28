@@ -23,8 +23,8 @@ public sealed record MassReport<T>(Seq<Seq<T>> Parts, Option<T> Total) : IDispos
     public void Dispose() => (Parts.Flatten() + Total.ToSeq()).Iter(static part => part.Dispose());
 }
 
-public sealed record MassProperties<T> where T : class, IDisposable {
-    private readonly Func<MassProperties<T>, Tolerances, GeometryBase, int, IO<T>> _compute;
+public sealed record MassMeasure<T> where T : class, IDisposable {
+    private readonly Func<MassMeasure<T>, Tolerances, GeometryBase, int, IO<T>> _compute;
     private readonly Func<IEnumerable<T>, IEnumerable<double>, T> _weighted;
     private readonly Option<Func<T, Transform, bool>> _moved;
 
@@ -34,7 +34,7 @@ public sealed record MassProperties<T> where T : class, IDisposable {
 
     public bool ProductMoments { get; init; }
 
-    internal MassProperties(Func<MassProperties<T>, Tolerances, GeometryBase, int, IO<T>> compute, Func<IEnumerable<T>, IEnumerable<double>, T> weighted,
+    internal MassMeasure(Func<MassMeasure<T>, Tolerances, GeometryBase, int, IO<T>> compute, Func<IEnumerable<T>, IEnumerable<double>, T> weighted,
         Option<Func<T, Transform, bool>> moved) => (_compute, _weighted, _moved) = (compute, weighted, moved);
 
     public IO<MassReport<T>> Run(Conditions conditions, Seq<MassSubject> subjects)
@@ -76,8 +76,8 @@ public sealed record MassProperties<T> where T : class, IDisposable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class MassProperties {
-    public static MassProperties<LengthMassProperties> Length { get; } = new(
+public static class MassMeasure {
+    public static MassMeasure<LengthMassProperties> Length { get; } = new(
         static (mass, _, geometry, index) => geometry switch {
             Curve curve => Calls.Of(() => LengthMassProperties.Compute(curve, length: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
             _ => IO.fail<LengthMassProperties>(Fault.Of(RhinoReason.Mismatched, geometry.ObjectType, index)),
@@ -85,7 +85,7 @@ public static class MassProperties {
         LengthMassProperties.WeightedSum,
         None);
 
-    public static MassProperties<AreaMassProperties> Area { get; } = new(
+    public static MassMeasure<AreaMassProperties> Area { get; } = new(
         static (mass, tolerances, geometry, index) => geometry switch {
             Brep brep => Calls.Of(() => AreaMassProperties.Compute(brep, area: true,
                 mass.FirstMoments, mass.SecondMoments, mass.ProductMoments, tolerances.Relative, tolerances.Absolute)),
@@ -98,7 +98,7 @@ public static class MassProperties {
         AreaMassProperties.WeightedSum,
         None);
 
-    public static MassProperties<VolumeMassProperties> Volume { get; } = new(
+    public static MassMeasure<VolumeMassProperties> Volume { get; } = new(
         static (mass, tolerances, geometry, index) => geometry switch {
             Brep brep => Calls.Of(() => VolumeMassProperties.Compute(brep, volume: true,
                 mass.FirstMoments, mass.SecondMoments, mass.ProductMoments, tolerances.Relative, tolerances.Absolute)),
