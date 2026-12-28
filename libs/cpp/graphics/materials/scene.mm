@@ -1775,53 +1775,29 @@ auto trace(const Drawing& drawing,
 
 // --- [DENOISING]
 
-enum Traced_plane : std::uint8_t {
-    traced_light,
-    traced_normal,
-    traced_diffuse,
-    traced_specular,
-    traced_depth,
-    traced_motion,
-    traced_roughness,
-    traced_reflections,
-    traced_changes,
-    traced_planes,
-    traced_reflected = traced_planes,
-    filtered_light,
-    filtered_planes
+struct Traced_plane {
+    history_role role;
+    MTLPixelFormat format;
 };
 
-constexpr std::array guide_formats{
-    MTLPixelFormatRGBA32Float,
-    MTLPixelFormatRGBA16Float,
-    MTLPixelFormatRGBA16Float,
-    MTLPixelFormatRGBA16Float,
-    MTLPixelFormatR32Float,
-    MTLPixelFormatRGBA16Float,
-    MTLPixelFormatR16Float,
-    MTLPixelFormatR16Float,
-    MTLPixelFormatR16Float,
-    MTLPixelFormatRGBA16Float,
-    MTLPixelFormatRGBA16Float
+constexpr std::array traced_planes{
+    Traced_plane{history_role_light, MTLPixelFormatRGBA32Float},
+    Traced_plane{history_role_normal, MTLPixelFormatRGBA16Float},
+    Traced_plane{history_role_diffuse_albedo, MTLPixelFormatRGBA16Float},
+    Traced_plane{history_role_specular_albedo, MTLPixelFormatRGBA16Float},
+    Traced_plane{history_role_depth, MTLPixelFormatR32Float},
+    Traced_plane{history_role_motion, MTLPixelFormatRGBA16Float},
+    Traced_plane{history_role_roughness, MTLPixelFormatR16Float},
+    Traced_plane{history_role_reflections, MTLPixelFormatR16Float},
+    Traced_plane{history_role_changes, MTLPixelFormatR16Float},
+    Traced_plane{history_role_reflected, MTLPixelFormatRGBA16Float},
+    Traced_plane{history_role_picture, MTLPixelFormatRGBA16Float}
 };
-
-static_assert(guide_formats.size() == filtered_planes);
+constexpr auto scaled_planes = traced_planes.size() - 2U;
 
 struct Given {
     std::uint32_t role;
     id<MTLTexture> image;
-};
-
-constexpr std::array filtered_roles{
-    std::pair{history_role_light, traced_light},
-    std::pair{history_role_reflected, traced_reflected},
-    std::pair{history_role_depth, traced_depth},
-    std::pair{history_role_motion, traced_motion},
-    std::pair{history_role_normal, traced_normal},
-    std::pair{history_role_diffuse_albedo, traced_diffuse},
-    std::pair{history_role_specular_albedo, traced_specular},
-    std::pair{history_role_roughness, traced_roughness},
-    std::pair{history_role_reflections, traced_reflections}
 };
 
 struct Moving_frame {
@@ -1854,13 +1830,12 @@ auto make_denoiser(const Library& library, MTLSize traced, MTLSize shown, MTLPix
         return settled(status, error, "a denoised picture").transform([&] { return std::shared_ptr<reconstruction_scaler>{made, reconstruction_scaler_destroy}; });
     };
     const bool scales = reconstruction_support_read(device).temporal_enlargement.metal4 != 0U;
-    const auto guide = [&](MTLPixelFormat plane) {
-        return Transient{.content = Shape{.format = plane, .extent = traced, .usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget}};
+    const auto guide = [&](const Traced_plane& plane) {
+        const auto stored = plane.role == history_role_motion && !filters ? MTLPixelFormatRG16Float : plane.format;
+        return Transient{.content = Shape{.format = stored, .extent = traced, .usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget}};
     };
     return (held || !scales ? std::expected<std::shared_ptr<reconstruction_scaler>, Failure>{std::move(held)} : opened()).and_then([&](std::shared_ptr<reconstruction_scaler> scaler) {
-        auto formats = guide_formats;
-        formats[traced_motion] = filters ? formats[traced_motion] : MTLPixelFormatRG16Float;
-        const auto planes = formats | std::views::take(filters ? filtered_planes : traced_planes) | std::views::transform(guide) | std::ranges::to<std::vector>();
+        const auto planes = traced_planes | std::views::take(filters ? traced_planes.size() : scaled_planes) | std::views::transform(guide) | std::ranges::to<std::vector>();
         return Transients::open(library.queue->memory(), planes).transform([&](Transients guides) {
             return material_scene::Denoiser{.scaler = std::move(scaler), .guides = std::move(guides), .traced = traced, .enlarged = shown, .format = format, .filters = filters};
         });
@@ -1868,20 +1843,15 @@ auto make_denoiser(const Library& library, MTLSize traced, MTLSize shown, MTLPix
 }
 
 template <auto Plan>
-auto run_plan(const Drawing& drawing, Schedule& schedule, const auto& record, MTLSize size, std::span<const Given> given, Given finished, Stream& stream) -> std::expected<void, Failure> {
-    std::vector<Bound> resources(finished.role + 1U);
-    std::ranges::for_each(given, [&](const Given& plane) { resources[plane.role].resource = plane.image; });
-    resources[finished.role].resource = finished.image;
-    const Operation operation{
-        .planner = planner_of<Plan>,
-        .record = &record,
-        .request =
-            {.width = static_cast<std::uint32_t>(size.width),
-                .height = static_cast<std::uint32_t>(size.height),
-                .held = std::ranges::fold_left(given, std::uint64_t{}, [](std::uint64_t held, const Given& plane) static { return held | std::uint64_t{1U} << plane.role; })},
-        .resources = resources,
-        .stream = &stream
-    };
+auto run_plan(const Drawing& drawing, Schedule& schedule, const auto& record, MTLSize size, std::span<const Given> reads, const Given& picture, Stream& stream) -> std::expected<void, Failure> {
+    std::vector<Bound> resources(picture.role + 1U);
+    scheduling_request request{.width = static_cast<std::uint32_t>(size.width), .height = static_cast<std::uint32_t>(size.height)};
+    resources[picture.role].resource = picture.image;
+    std::ranges::for_each(reads, [&](const Given& read) {
+        resources[read.role].resource = read.image;
+        request.held |= std::uint64_t{1U} << read.role;
+    });
+    const Operation operation{.planner = planner_of<Plan>, .record = &record, .request = request, .resources = resources, .stream = &stream};
     return drawing.shapes.library->queue->steps(std::span{&operation, 1UZ}).and_then([&](const auto& recording) {
         drawing.planned.push_back(recording.retained);
         return schedule.run(recording.steps);
@@ -1890,7 +1860,9 @@ auto run_plan(const Drawing& drawing, Schedule& schedule, const auto& record, MT
 
 auto denoise(const Drawing& drawing, Schedule& schedule, const Moving_frame& frame, MTLSize shown, material_scene::Denoiser& denoiser, id<MTLTexture> output) -> std::expected<void, Failure> {
     const auto& library = *drawing.shapes.library;
-    const auto guide = [&](std::size_t at) { return denoiser.guides.texture(at); };
+    const auto guide = [&](history_role role) {
+        return denoiser.guides.texture(static_cast<std::size_t>(std::ranges::distance(traced_planes.begin(), std::ranges::find(traced_planes, role, &Traced_plane::role))));
+    };
     const bool whole = output.width == shown.width && output.height == shown.height;
     const bool leads = denoiser.scaler == nullptr || frame.rested || !same(denoiser.enlarged, shown);
     const bool delivers = !whole || (leads && !library.accepts(output, MTLTextureUsageShaderWrite));
@@ -1901,43 +1873,42 @@ auto denoise(const Drawing& drawing, Schedule& schedule, const Moving_frame& fra
 
     const auto lit = [&] {
         std::vector<id<MTLTexture> _Nullable> planes{nil, nil};
-        planes.append_range(std::views::iota(std::size_t{traced_normal}, std::size_t{traced_planes}) | std::views::transform(guide));
+        planes.append_range(traced_planes | std::views::take(scaled_planes) | std::views::drop(1) | std::views::transform(&Traced_plane::role) | std::views::transform(guide));
         return shade(drawing, schedule, inside, drawing.shaded_openings, planes).and_then([&] {
-            return trace(drawing, schedule, inside, frame.samples, {guide(traced_light), denoiser.filters ? guide(traced_reflected) : nil}).transform([](std::uint32_t) static {});
+            return trace(drawing, schedule, inside, frame.samples, {guide(history_role_light), denoiser.filters ? guide(history_role_reflected) : nil}).transform([](std::uint32_t) static {});
         });
     };
     const auto filtered = [&] {
         auto history = frame_history_live;
         history.view = {.current = inside.view, .previous = inside.previous, .objects = 0U};
-        const auto given = filtered_roles | std::views::transform([&](const auto& row) { return Given{.role = row.first, .image = guide(row.second)}; }) | std::ranges::to<std::vector>();
-        return denoiser.filters
-                   ? run_plan<&reconstruction_history_plan>(drawing, schedule, history, denoiser.traced, given, {.role = history_role_picture, .image = guide(filtered_light)}, denoiser.frames)
-                   : std::expected<void, Failure>{};
+        const auto read = [&](const Traced_plane& plane) { return Given{.role = plane.role, .image = guide(plane.role)}; };
+        const auto reads = traced_planes | std::views::take(traced_planes.size() - 1U) | std::views::transform(read) | std::ranges::to<std::vector>();
+        return run_plan<&reconstruction_history_plan>(drawing, schedule, history, denoiser.traced, reads, read(traced_planes.back()), denoiser.frames);
     };
 
     // --- [ENLARGING]
 
     const auto enlarged = [&](id<MTLTexture> into) {
         const reconstruction_guides guides{
-            .diffuse_albedo = guide(traced_diffuse),
-            .specular_albedo = guide(traced_specular),
-            .normal = guide(traced_normal),
-            .roughness = guide(traced_roughness),
-            .reflections = guide(traced_reflections)
+            .diffuse_albedo = guide(history_role_diffuse_albedo),
+            .specular_albedo = guide(history_role_specular_albedo),
+            .normal = guide(history_role_normal),
+            .roughness = guide(history_role_roughness),
+            .reflections = guide(history_role_reflections)
         };
         const reconstruction_frame scaled{
-            .color = guide(denoiser.filters ? filtered_light : traced_light),
+            .color = guide(denoiser.filters ? history_role_picture : history_role_light),
             .output = into,
-            .motion = guide(traced_motion),
-            .depth = guide(traced_depth),
-            .reactive = guide(traced_changes),
+            .motion = guide(history_role_motion),
+            .depth = guide(history_role_depth),
+            .reactive = guide(history_role_changes),
             .guides = denoiser.filters ? nullptr : &guides,
             .view = inside.view,
             .reset = frame.follows ? 0U : 1U
         };
         auto outcome = std::expected<void, Failure>{};
         std::vector<Access> touched{{.resource = into, .written = true}};
-        touched.append_range(std::views::indices(denoiser.guides.resources.size()) | std::views::transform([&](std::size_t at) { return Access{.resource = guide(at)}; }));
+        touched.append_range(denoiser.guides.resources | std::views::transform([](id<MTLResource> plane) static { return Access{.resource = plane}; }));
         const Framework scaling{.touched = std::move(touched), .encode = [&](id<MTL4CommandBuffer> commands) {
                                     void* used = nullptr;
                                     void* error = nullptr;
@@ -1964,7 +1935,7 @@ auto denoise(const Drawing& drawing, Schedule& schedule, const Moving_frame& fra
         const reconstruction_refinement refinement{
             .jitter = inside.view.jitter, .frame = frame.rested.value_or(0U), .samples = static_cast<float>(frame.samples), .settled = static_cast<float>(frame.settled)
         };
-        const std::array given{Given{.role = refinement_role_moving, .image = moving}, Given{.role = refinement_role_light, .image = guide(traced_light)}};
+        const std::array given{Given{.role = refinement_role_moving, .image = moving}, Given{.role = refinement_role_light, .image = guide(history_role_light)}};
         return run_plan<&reconstruction_refinement_plan>(
             drawing, schedule, refinement, shown, std::span{given}.first(frame.rested ? 2U : 1U), {.role = refinement_role_picture, .image = into}, denoiser.frames);
     };
@@ -1986,11 +1957,12 @@ auto denoise(const Drawing& drawing, Schedule& schedule, const Moving_frame& fra
     };
     const auto moving = [&] {
         const auto scaled = [&](id<MTLTexture> made) { return enlarged(made).transform([=] { return made; }); };
-        return denoiser.scaler != nullptr ? kept(denoiser.moving, denoiser.enlarged).and_then(scaled) : std::expected<id<MTLTexture>, Failure>{guide(filtered_light)};
+        return denoiser.scaler != nullptr ? kept(denoiser.moving, denoiser.enlarged).and_then(scaled) : std::expected<id<MTLTexture>, Failure>{guide(history_role_picture)};
     };
     const auto shown_in = [&](id<MTLTexture> into) { return leads ? moving().and_then([&](id<MTLTexture> made) { return led(made, into); }) : enlarged(into); };
-    return lit().and_then(filtered).and_then(
-        [&] { return !delivers ? shown_in(output) : kept(denoiser.finished, shown).and_then([&](id<MTLTexture> tile) { return shown_in(tile).and_then([&] { return placed(tile); }); }); });
+    return lit().and_then([&] { return denoiser.filters ? filtered() : std::expected<void, Failure>{}; }).and_then([&] {
+        return !delivers ? shown_in(output) : kept(denoiser.finished, shown).and_then([&](id<MTLTexture> tile) { return shown_in(tile).and_then([&] { return placed(tile); }); });
+    });
 }
 
 // --- [REQUIREMENTS]
