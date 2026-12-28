@@ -19,7 +19,7 @@
     "material_veined": {
         "carrara": {
             "slabs": { "kerf": 0.024 },
-            "flow": { "folds": [{ "name": "major", "amplitude": 0.009, "wavelength": 0.16, "hinge": 0.24, "persistence": 0.16, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.09, "width": 0.03, "spread": 0.4, "strain": 1.7, "scatter": 0.8 }, "attitude": { "strike": 0.7, "lean": 0.3 }, "seed": 1 },
+            "motions": [{ "folds": [{ "name": "major", "amplitude": 0.009, "wavelength": 0.16, "hinge": 0.24, "persistence": 0.16, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.09, "width": 0.03, "spread": 0.4, "strain": 1.7, "scatter": 0.8 }, "attitude": { "strike": 0.7, "lean": 0.3 }, "seed": 1 }],
             "ground": "carrara",
             "flecks": [{ "name": "graphite", "base": "graphite" }],
             "veins": [
@@ -61,8 +61,7 @@
                             "alteration_spread": 0.9,
                             "batter": 1.0
                         }
-                    },
-                    "carried": 1
+                    }
                 },
                 {
                     "name": "threads",
@@ -104,8 +103,7 @@
                             "bead": 0.012,
                             "beading": 0.4
                         }
-                    },
-                    "carried": 1
+                    }
                 },
                 {
                     "name": "late_threads",
@@ -143,7 +141,8 @@
                             "alteration_spread": 0.4,
                             "batter": 1.0
                         }
-                    }
+                    },
+                    "after": 1
                 },
                 {
                     "name": "healed",
@@ -169,14 +168,15 @@
                             "seed": 51
                         },
                         "filling": { "body": { "color": [0.8, 0.8, 0.78], "free_path": [0.00046, 0.00038, 0.00033], "scattering": 1.0, "roughness": 0.14, "ior": 1.6 }, "batter": 0.5 }
-                    }
+                    },
+                    "after": 1
                 }
             ],
             "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
         },
         "statuario": {
             "slabs": { "kerf": 0.024 },
-            "flow": { "folds": [{ "name": "major", "amplitude": 0.03, "wavelength": 1.1, "hinge": 1.65, "persistence": 1.1, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.7, "width": 0.15, "spread": 0.4, "strain": 1.2, "scatter": 0.8 }, "attitude": { "strike": -1.1, "lean": 0.3 }, "seed": 1 },
+            "motions": [{ "folds": [{ "name": "major", "amplitude": 0.03, "wavelength": 1.1, "hinge": 1.65, "persistence": 1.1, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.7, "width": 0.15, "spread": 0.4, "strain": 1.2, "scatter": 0.8 }, "attitude": { "strike": -1.1, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.006, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 0.4708 },
                 "grading": { "contrast": 0.4, "coherence": 0.3 },
@@ -233,8 +233,7 @@
                             "bead": 0.04,
                             "beading": 0.4
                         }
-                    },
-                    "carried": 1
+                    }
                 },
                 {
                     "name": "hooks",
@@ -261,8 +260,7 @@
                             "seed": 18
                         },
                         "filling": { "body": { "base": "clouded_calcite", "color": [0.42, 0.48, 0.5] }, "margin": { "base": "clouded_calcite", "color": [0.16, 0.2, 0.21], "roughness": 0.14 }, "opacity": 0.6, "band": 0.001, "banding": 0.4, "batter": 1.0, "bead": 0.03, "beading": 0.5 }
-                    },
-                    "carried": 1
+                    }
                 },
                 {
                     "name": "river",
@@ -311,7 +309,8 @@
                             "beading": 0.5
                         }
                     },
-                    "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 }
+                    "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 },
+                    "after": 1
                 },
                 {
                     "name": "healed",
@@ -337,14 +336,15 @@
                             "seed": 53
                         },
                         "filling": { "body": { "color": [0.8, 0.8, 0.78], "free_path": [0.00046, 0.00038, 0.00033], "scattering": 1.0, "roughness": 0.14, "ior": 1.6 }, "batter": 0.5 }
-                    }
+                    },
+                    "after": 1
                 }
             ],
             "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
         },
         "calacatta_gold": {
             "slabs": { "kerf": 0.024 },
-            "flow": { "folds": [{ "name": "major", "amplitude": 0.05, "wavelength": 1.1, "hinge": 1.65, "persistence": 1.1, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.8, "width": 0.24, "spread": 0.4, "strain": 1.8, "scatter": 0.8 }, "attitude": { "strike": 0.52, "lean": 0.3 }, "seed": 1 },
+            "motions": [{ "folds": [{ "name": "major", "amplitude": 0.05, "wavelength": 1.1, "hinge": 1.65, "persistence": 1.1, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.8, "width": 0.24, "spread": 0.4, "strain": 1.8, "scatter": 0.8 }, "attitude": { "strike": 0.52, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.004, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 2.0908 },
                 "grading": { "contrast": 0.7, "coherence": 0.3 },
@@ -364,7 +364,7 @@
             },
             "flecks": [{ "name": "flecks", "body": { "base": "dense", "color": [0.2, 0.14, 0.08] }, "share": 0.002, "size": 0.008, "least": 0.3, "levels": 2, "elongation": 0.35, "shell": 1.0, "raggedness": 0.7, "hurst": 0.7, "ductility": 0.7, "grading": 0.4, "opacity": 0.6, "seed": 3 }],
             "veins": [
-                { "name": "sheets", "fractures": "calacatta_gold", "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 }, "carried": 1 },
+                { "name": "sheets", "fractures": "calacatta_gold", "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 } },
                 {
                     "name": "gray_sheets",
                     "fractures": {
@@ -408,8 +408,7 @@
                             "bead": 0.02,
                             "beading": 0.8
                         }
-                    },
-                    "carried": 1
+                    }
                 },
                 {
                     "name": "healed",
@@ -435,14 +434,15 @@
                             "seed": 55
                         },
                         "filling": { "body": { "color": [0.8, 0.8, 0.78], "free_path": [0.00046, 0.00038, 0.00033], "scattering": 1.0, "roughness": 0.14, "ior": 1.6 }, "batter": 0.5 }
-                    }
+                    },
+                    "after": 1
                 }
             ],
             "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
         },
         "calacatta_viola": {
             "slabs": { "kerf": 0.024 },
-            "flow": { "folds": [{ "name": "major", "amplitude": 0.05, "wavelength": 1.0, "hinge": 1.5, "persistence": 1.0, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 1.3, "width": 0.3, "spread": 0.4, "strain": 1.0, "scatter": 0.8 }, "attitude": { "strike": -1.05, "lean": 0.3 }, "seed": 1 },
+            "motions": [{ "folds": [{ "name": "major", "amplitude": 0.05, "wavelength": 1.0, "hinge": 1.5, "persistence": 1.0, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 1.3, "width": 0.3, "spread": 0.4, "strain": 1.0, "scatter": 0.8 }, "attitude": { "strike": -1.05, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.006, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 0.5208 },
                 "grading": { "contrast": 0.4, "coherence": 0.3 },
@@ -503,8 +503,7 @@
                             "bead": 0.01,
                             "beading": 0.5
                         }
-                    },
-                    "carried": 1
+                    }
                 },
                 {
                     "name": "sheets",
@@ -554,15 +553,14 @@
                             "beading": 0.45
                         }
                     },
-                    "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 },
-                    "carried": 1
+                    "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 }
                 }
             ],
             "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
         },
         "arabescato": {
             "slabs": { "kerf": 0.024 },
-            "flow": { "folds": [{ "name": "major", "amplitude": 0.03, "wavelength": 0.9, "hinge": 1.35, "persistence": 0.9, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.9, "width": 0.3, "spread": 0.4, "strain": 0.8, "scatter": 0.8 }, "attitude": { "strike": 1.05, "lean": 0.3 }, "seed": 1 },
+            "motions": [{ "folds": [{ "name": "major", "amplitude": 0.03, "wavelength": 0.9, "hinge": 1.35, "persistence": 0.9, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.9, "width": 0.3, "spread": 0.4, "strain": 0.8, "scatter": 0.8 }, "attitude": { "strike": 1.05, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.006, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 2.6208 },
                 "grading": { "contrast": 0.3, "coherence": 0.3 },
@@ -616,8 +614,7 @@
                             "core": { "base": "clouded_calcite", "color": [0.3, 0.305, 0.29] },
                             "core_share": 0.45
                         }
-                    },
-                    "carried": 1
+                    }
                 },
                 {
                     "name": "seams",
@@ -662,15 +659,14 @@
                             "beading": 0.4
                         }
                     },
-                    "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 },
-                    "carried": 1
+                    "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 }
                 }
             ],
             "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
         },
         "bardiglio": {
             "slabs": { "kerf": 0.024 },
-            "flow": { "folds": [{ "name": "major", "amplitude": 0.06, "wavelength": 0.8, "hinge": 1.2, "persistence": 0.8, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.5, "width": 0.16, "spread": 0.4, "strain": 2.4, "scatter": 0.8 }, "attitude": { "strike": 0.2, "lean": 0.3 }, "seed": 1 },
+            "motions": [{ "folds": [{ "name": "major", "amplitude": 0.06, "wavelength": 0.8, "hinge": 1.2, "persistence": 0.8, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.5, "width": 0.16, "spread": 0.4, "strain": 2.4, "scatter": 0.8 }, "attitude": { "strike": 0.2, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.008, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 1.7708 },
                 "grading": { "contrast": 1.1, "coherence": 0.3 },
@@ -729,8 +725,7 @@
                             "beading": 0.4
                         }
                     },
-                    "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 },
-                    "carried": 1
+                    "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 }
                 },
                 {
                     "name": "dark_sheets",
@@ -774,8 +769,7 @@
                             "bead": 0.04,
                             "beading": 0.6
                         }
-                    },
-                    "carried": 1
+                    }
                 },
                 {
                     "name": "rising_hairlines",
@@ -804,7 +798,8 @@
                             "seed": 15
                         },
                         "filling": { "body": { "base": "clouded_calcite", "color": [0.5, 0.51, 0.53] }, "margin": { "base": "clouded_calcite", "color": [0.3, 0.3, 0.32], "roughness": 0.14 }, "opacity": 0.75, "batter": 0.6, "bead": 0.012, "beading": 0.6 }
-                    }
+                    },
+                    "after": 1
                 },
                 {
                     "name": "steep_hairlines",
@@ -833,7 +828,8 @@
                             "seed": 25
                         },
                         "filling": { "body": { "base": "clouded_calcite", "color": [0.55, 0.56, 0.58] }, "margin": { "base": "clouded_calcite", "color": [0.3, 0.3, 0.32], "roughness": 0.14 }, "opacity": 0.75, "batter": 0.6, "bead": 0.012, "beading": 0.6 }
-                    }
+                    },
+                    "after": 1
                 }
             ],
             "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
@@ -959,7 +955,7 @@
         },
         "greco_scritto": {
             "slabs": { "kerf": 0.024 },
-            "flow": { "folds": [{ "name": "major", "amplitude": 0.045, "wavelength": 0.17, "hinge": 0.22, "persistence": 0.1, "roughness": 0.45, "octaves": 3 }], "shear": { "spacing": 0.12, "width": 0.04, "spread": 0.5, "strain": 1.2, "scatter": 0.9 }, "attitude": { "strike": 1.5, "lean": 0.3 }, "seed": 1 },
+            "motions": [{ "folds": [{ "name": "major", "amplitude": 0.045, "wavelength": 0.17, "hinge": 0.22, "persistence": 0.1, "roughness": 0.45, "octaves": 3 }], "shear": { "spacing": 0.12, "width": 0.04, "spread": 0.5, "strain": 1.2, "scatter": 0.9 }, "attitude": { "strike": 1.5, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.01, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 3.0708 },
                 "grading": { "contrast": 0.6, "coherence": 0.3 },
@@ -1016,8 +1012,7 @@
                             "bead": 0.05,
                             "beading": 0.7
                         }
-                    },
-                    "carried": 1
+                    }
                 }
             ],
             "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
@@ -1182,7 +1177,7 @@
         },
         "volakas": {
             "slabs": { "kerf": 0.024 },
-            "flow": { "folds": [{ "name": "major", "amplitude": 0.04, "wavelength": 0.9, "hinge": 1.35, "persistence": 0.9, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.7, "width": 0.2, "spread": 0.4, "strain": 1.8, "scatter": 0.8 }, "attitude": { "strike": 0.75, "lean": 0.3 }, "seed": 1 },
+            "motions": [{ "folds": [{ "name": "major", "amplitude": 0.04, "wavelength": 0.9, "hinge": 1.35, "persistence": 0.9, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.7, "width": 0.2, "spread": 0.4, "strain": 1.8, "scatter": 0.8 }, "attitude": { "strike": 0.75, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.006, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 2.3208 },
                 "grading": { "contrast": 0.7, "coherence": 0.3 },
@@ -1238,15 +1233,14 @@
                             "batter": 0.9,
                             "feathering": 0.9
                         }
-                    },
-                    "carried": 1
+                    }
                 }
             ],
             "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
         },
         "onice": {
             "slabs": { "kerf": 0.024 },
-            "flow": { "folds": [{ "name": "major", "amplitude": 0.05, "wavelength": 0.9, "hinge": 1.35, "persistence": 0.9, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.9, "width": 0.3, "spread": 0.4, "strain": 0.8, "scatter": 0.8 }, "attitude": { "strike": -0.95, "lean": 0.3 }, "seed": 1 },
+            "motions": [{ "folds": [{ "name": "major", "amplitude": 0.05, "wavelength": 0.9, "hinge": 1.35, "persistence": 0.9, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.9, "width": 0.3, "spread": 0.4, "strain": 0.8, "scatter": 0.8 }, "attitude": { "strike": -0.95, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.02, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 0.6208 },
                 "grading": { "contrast": 0.5, "coherence": 0.3 },
@@ -1302,8 +1296,7 @@
                             "bead": 0.008,
                             "beading": 0.8
                         }
-                    },
-                    "carried": 1
+                    }
                 },
                 {
                     "name": "gold_seams",
@@ -1352,8 +1345,7 @@
                             "beading": 0.9
                         }
                     },
-                    "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.14, "polish": 0.14 },
-                    "carried": 1
+                    "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.14, "polish": 0.14 }
                 },
                 {
                     "name": "banded_sheets",
@@ -1400,7 +1392,8 @@
                             "bead": 0.1,
                             "beading": 0.4
                         }
-                    }
+                    },
+                    "after": 1
                 }
             ],
             "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
@@ -1787,7 +1780,7 @@
         },
         "portoro": {
             "slabs": { "kerf": 0.024 },
-            "flow": { "folds": [{ "name": "major", "amplitude": 0.02, "wavelength": 0.8, "hinge": 1.2, "persistence": 0.8, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.9, "width": 0.25, "spread": 0.4, "strain": 0.5, "scatter": 0.8 }, "attitude": { "lean": 0.3 }, "seed": 1 },
+            "motions": [{ "folds": [{ "name": "major", "amplitude": 0.02, "wavelength": 0.8, "hinge": 1.2, "persistence": 0.8, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.9, "width": 0.25, "spread": 0.4, "strain": 0.5, "scatter": 0.8 }, "attitude": { "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.01, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 1.5708 },
                 "grading": { "contrast": 0.6, "coherence": 0.3 },
@@ -1844,8 +1837,7 @@
                             "beading": 0.2
                         }
                     },
-                    "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 },
-                    "carried": 1
+                    "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 }
                 },
                 {
                     "name": "gray_hairlines",
@@ -1874,7 +1866,8 @@
                             "seed": 19
                         },
                         "filling": { "body": { "base": "clouded_calcite", "color": [0.07, 0.07, 0.07] }, "margin": { "base": "dense", "color": [0.03, 0.03, 0.03], "roughness": 0.14 }, "opacity": 0.7, "batter": 0.8 }
-                    }
+                    },
+                    "after": 1
                 },
                 {
                     "name": "white",
@@ -1904,7 +1897,8 @@
                         },
                         "motion": { "slip": 1.0 },
                         "filling": { "body": { "base": "calcite", "color": [0.5, 0.5, 0.48] }, "margin": { "base": "dense", "color": [0.15, 0.15, 0.15], "roughness": 0.14 }, "opacity": 0.95, "batter": 0.4, "feathering": 0.3, "bead": 0.02, "beading": 0.5 }
-                    }
+                    },
+                    "after": 1
                 }
             ],
             "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
