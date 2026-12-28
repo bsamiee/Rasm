@@ -445,7 +445,7 @@
             "fields": { "opened": { "stage": "field_ramp", "start": [0.0985, 0.0, 0.0], "end": [0.1015, 0.0003, 0.0] } },
             "stages": [
                 { "stage": "material_compound", "base": "polyurethane" },
-                { "stage": "material_foaming", "base": "molded_seat" },
+                { "stage": "material_foaming", "base": "molded_seat", "severed": 1 },
                 { "stage": "material_abrasion", "passes": [{ "tool": { "share": 1.0, "removal": 0.03 }, "roughness": 0.8 }], "load": { "field": "opened" }, "seed": 23 }
             ]
         },

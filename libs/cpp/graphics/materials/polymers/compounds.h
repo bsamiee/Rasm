@@ -108,38 +108,48 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
         constexpr float floors = 0.5F;
         constexpr float level = 0.99F;
         const float3 outward = held.site.normal();
-        const Dual<2> below = max(metal::dot(outward, held.stock.normal()) < level ? held.site.along(outward) - held.stock.along(outward) : held.surroundings.worn, 0.0F);
-        const Dual<2> open = 1.0F - (skin > 0.0F ? exp(below * (-1.0F / skin)) : Dual<2>(1.0F)) * closing;
+        const float3 normal = held.stock.normal();
+        const float alignment = metal::dot(outward, normal);
+        const Dual<2> below = max(alignment < level ? held.site.along(outward) - held.stock.along(outward) : held.surroundings.worn, 0.0F);
+        const Dual<2> released = skin > 0.0F ? -expm1(below * (-1.0F / skin)) : Dual<2>();
+        const Dual<2> open = 1.0F - (1.0F - released) * closing;
 
         const metal::float3x3 rising = lay_axes(turn, stretch);
-        const Dual<2> packed_in = skin * flattened > 0.0F ? expm1(below * (-1.0F / skin)) * (-skin * flattened) : Dual<2>();
-        const Surface_location risen = rising * (packed_in.value > 0.0F ? held.stock.moved(-outward, packed_in) : held.stock);
+        const float compression = skin > 0.0F ? flattened * (1.0F - released.value) : 0.0F;
+        const float3 axis = rising * (normal + outward * (alignment * compression)) * -cut_spacing;
+        const Surface_location risen = rising * held.stock.moved(-outward, released * (skin * flattened));
         const Place<3, 2, true> solid{risen.coordinates(), metal::float2x2(1.0F), int3(0), branch(seed, 0U), 0U};
         const auto even = solid.repeating(risen.tile(), float3(size / cut_spacing));
         const auto bent = irregularity > 0.0F ? even.moved(even.at + gradient_noise(branch(seed, 1U)).vector(0.5F * irregularity)(even)) : even;
         const Cell_walls stated{wall, wall_spread, corner};
         const Cell_walls walls = open.value < 1.0F ? stated.covering(1.0F - open.value * (1.0F - stated.share(sizes)), sizes) : stated;
-        const auto cell = walled(Cells<Euclidean_norm, 1U>{{}, randomness, sizes}, walls, bent, nested, ratio);
-
-        const float seen = frequency_clamp(held.stock.footprint() / size);
-        const float inward = 0.5F * metal::max(1.0F - walls.width, FLT_EPSILON);
-        const auto sounded = [&]() -> Dual<2> {
-            constexpr float usual MEANING("Mean way to the far wall from a place of the cut, over the distance between solid cells") = 0.42F;
-            constexpr float rim = 0.08F;
-            const float thinner = 1.0F + (skin > 0.0F ? flattened * metal::exp(-below.value / skin) : 0.0F);
-            const float3 way = rising * (-held.stock.normal()) * (thinner * cut_spacing / size);
-            const auto found = Cells<Euclidean_norm, 1U>{{}, randomness, sizes}.nearest()(bent);
-            const auto through = found.section(-found.first.from, way);
-            const float steep = metal::dot(through.leaving, way);
-            const float3 rate = safe_div(-through.leaving, float3(steep));
-            const Dual<2> far_wall(through.interval.y, rate.x * bent.at[0].slope + rate.y * bent.at[1].slope + rate.z * bent.at[2].slope);
-            const Dual<2> floor = metal::isfinite(through.interval.y) ? max(far_wall - 0.5F * walls.width * size, 0.0F) : Dual<2>(usual * size);
-            return min(floor * (1.0F / (size * metal::abs(depth))), 1.0F) * saturate(cell.face / rim);
+        const float seen = frequency_clamp(risen.footprint() / size);
+        const auto coverage = [&](const float extra) {
+            const float share = with<&Cell_walls::width>(walls, metal::min(1.0F, walls.width + extra)).share(sizes);
+            return ratio > 0.0F && nested > 0U ? metal::powr(share, float(nested + 1U)) : share;
         };
-        const Dual<2> bowl = severed > 0U && seen > 0.0F ? sounded() : powr(1.0F - squared(1.0F - saturate(cell.face / inward)), easing) * (1.0F - spread * cell.draw.value);
-        const Dual<2> mean = (1.0F - cell.covered) * ((1.0F - 0.5F * spread) / (1.0F + easing));
-        const float steep = (depth * depth / (inward * inward)) * (1.0F - spread + spread * spread / 3.0F) * (2.0F * easing / (2.0F * easing - 1.0F));
-        const Dual<2> hollow = (bowl * seen + mean * (1.0F - seen)) * open * (size * depth) + held.stock.hidden(steep * open.value * open.value * (1.0F - cell.covered.value), seen);
+        const bool severed_cell = severed > 0U && depth > 0.0F;
+        const auto cell =
+            seen > 0.0F ? walled(Cells<Euclidean_norm, 1U>{{}, randomness, sizes}, walls, bent, nested, ratio, severed_cell ? axis : float3(0.0F)) : Walled_cell<2>{0.0F, coverage(0.0F), 0.5F};
+        const auto cut = [&] {
+            constexpr float rim = 0.08F;
+            constexpr float slope_share MEANING("Fraction of the squared rim slope left by rounded corners and sloping floors, estimated on cuts through the cells") = 0.67F;
+            const float rate = metal::length(axis);
+            const float floor = metal::min(depth, metal::max(safe_div(1.0F, rate) - 0.5F * walls.width, 0.0F));
+            const float mean = (1.0F - coverage(rim)) * floor * (1.0F - 0.5F * (walls.width + floor) * rate);
+            const float square = floor * floor * (1.0F - (0.5F * walls.width + (2.0F / 3.0F) * floor) * rate);
+            const float power = slope_share * (coverage(2.0F * rim) - coverage(0.0F)) * square / (rim * rim);
+            const Dual<2> relief = min(cell.depth, depth) * saturate(cell.face / rim);
+            return (relief * seen + mean * (1.0F - seen)) * size + risen.hidden(power, seen);
+        };
+        const auto molded = [&] {
+            const float inward = 0.5F * metal::max(1.0F - walls.width, FLT_EPSILON);
+            const Dual<2> bowl = powr(1.0F - squared(1.0F - saturate(cell.face / inward)), easing) * (1.0F - spread * cell.draw.value);
+            const Dual<2> mean = (1.0F - cell.covered) * ((1.0F - 0.5F * spread) / (1.0F + easing));
+            const float steep = (depth * depth / (inward * inward)) * (1.0F - spread + spread * spread / 3.0F) * (2.0F * easing / (2.0F * easing - 1.0F));
+            return (bowl * seen + mean * (1.0F - seen)) * (size * depth) + risen.hidden(steep * (1.0F - cell.covered.value), seen);
+        };
+        const Dual<2> hollow = (severed_cell ? cut() : molded()) * open;
 
         const Surface_location face = (metal::transpose(shading::basis(outward, float3(1.0F, 0.0F, 0.0F))) * held.site).shifted(float3(cell.draw.value, metal::fract(cell.draw.value * 0x1p12F), 0.0F));
         const Dual<2> sunk = fold(Steps<field_rows_limit>(openings.count), hollow, [&](const uint index, const Dual<2> before) __attribute__((always_inline)) {

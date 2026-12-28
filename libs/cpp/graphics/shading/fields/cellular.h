@@ -836,6 +836,7 @@ struct Walled_cell {
     Dual<N> face MEANING("Distance to the face of the nearest wall over the spacing, below 0 inside it. Past half the width of the wall it can step");
     Dual<N> covered MEANING("Share of the pixel in walls");
     Dual<N> draw MEANING("Number of the cell, from 0 to 1");
+    Dual<N> depth MEANING("Distance to the far wall along the cut axis, in units of its step") = 0.0F;
 };
 
 struct Voronoi_section {
@@ -1025,7 +1026,8 @@ static inline auto integrate_cells(const Cellular<Euclidean_norm, Place<3, 2, tr
 
 MEANING("Cells with walls that have a body, which close where they cover all. Each further set stands in the walls of the one before, its cells smaller by the ratio. Solid ones show what the cut "
         "through them opens, whose spacing is then the unit") template <uint Ranked, typename At>
-[[gnu::always_inline]] static inline auto walled(const Cells<Euclidean_norm, Ranked> cells, const Cell_walls walls, const At at, const uint sets = 0U, const float ratio = 0.5F)
+[[gnu::always_inline]] static inline auto walled(
+    const Cells<Euclidean_norm, Ranked> cells, const Cell_walls walls, const At at, const uint sets = 0U, const float ratio = 0.5F, const metal::vec<float, At::lanes> axis = 0.0F)
     -> Walled_cell<At::variables> {
     constexpr uint most = 3U;
     constexpr int N = At::variables;
@@ -1047,12 +1049,18 @@ MEANING("Cells with walls that have a body, which close where they cover all. Ea
         const Dual<N> shown = place.resolved(found.border_spectrum(middle, 0.5F * mean * mean), [&]() __attribute__((always_inline)) { return face; }) * size;
         const Dual<N> covered = place.resolved(found.border_spectrum(share, share * (1.0F - share)), beneath) * (1.0F - closed) + closed;
         const Dual<N> draw = place.resolved({0.5F, 1.0F / 12.0F, level_samples.x, level_samples.y}, [&]() __attribute__((always_inline)) { return Dual<N>(unit_draws(pcg(found.first.words)).y); });
+        const auto depth = [&] {
+            const auto cut = found.section(-found.first.from, axis);
+            const auto slope = cut.leaving * safe_div(-1.0F, metal::dot(cut.leaving, axis));
+            return metal::isfinite(cut.interval.y) ? max(found.lifted(Dual<At::lanes>(cut.interval.y, slope)) - 0.5F * walls.width, 0.0F) * size : Dual<N>();
+        };
+        const bool open = index == 0U || shown.value > held.face.value;
+        const Dual<N> floor = open && shown.value > 0.0F && metal::any(axis != 0.0F) ? depth() : held.depth;
         const auto nested = [&]() __attribute__((always_inline)) {
             const Dual<N> seen = place.resolved(found.border_spectrum(0.0F, 0.0F), []() __attribute__((always_inline)) { return Dual<N>(1.0F); });
-            const bool open = shown.value > held.face.value;
-            return Walled_cell<N>{mix(held.face, max(held.face, shown), seen), held.covered * covered, open ? mix(held.draw, draw, seen) : held.draw};
+            return Walled_cell<N>{mix(held.face, max(held.face, shown), seen), held.covered * covered, open ? mix(held.draw, draw, seen) : held.draw, mix(held.depth, floor, seen)};
         };
-        return index > 0U ? nested() : Walled_cell<N>{shown, covered, draw};
+        return index > 0U ? nested() : Walled_cell<N>{shown, covered, draw, floor};
     };
     return fold(Steps<most + 1U>(1U + (ratio > 0.0F ? metal::min(sets, most) : 0U)), Walled_cell<N>{0.0F, 1.0F, 0.0F}, [&](const uint index, const Walled_cell<N> held) __attribute__((always_inline)) {
         return held.covered.value > 0.0F ? standing(index, held) : held;
