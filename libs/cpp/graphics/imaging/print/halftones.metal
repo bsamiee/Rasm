@@ -118,7 +118,9 @@ inline auto share_under(const metal::texture2d<float, metal::access::read> sorte
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant imaging_print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 cell = graphics::shading::sample_position(position) * float(screen.lattice.columns) / float2(texture_extent(output));
-    output.write(float4(marks_order(screen, cell, Mark_growth{screen.mark, picture}, [](const int2 mark) { return Screen_name{mark}; })), position);
+    const imaging_print_screen held = screen;
+    const auto order = marks_order<1U>(held, cell, picture, [](const int2 mark) { return Screen_name{mark}; }, [&](const float2) { return held.mark; }, 0.0F);
+    output.write(float4(order[0]), position);
 }
 
 [[kernel]] void imaging_grain_spread(

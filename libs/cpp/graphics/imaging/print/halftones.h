@@ -114,7 +114,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_mark_outline : 
 } imaging_mark_outline;
 
 typedef struct SUBJECT(pattern) imaging_screen_mark {
-    imaging_mark_outline outline MEANING("Shape every mark of the screen has, unless a picture gives it");
+    imaging_mark_outline outline MEANING("Shape selected in steps at the center of each mark, unless a picture supplies its silhouette");
     packed_float2 size PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Width and height of a full mark in pitches") USUAL(0.2F, 4.0F);
     packed_float2 growth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How width and height follow the tone, 0 for a fixed measure and 1 for even growth") USUAL(0.0F, 1.0F);
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of a mark from the rows") USUAL(-3.1415927F, 3.1415927F);
@@ -400,7 +400,7 @@ inline auto imaging_screen_mark::distance(const float2 extent, const float2 at) 
     case imaging_mark_outline_box:
         return rounded_box(extent, radius)(at.x, at.y).distance;
     case imaging_mark_outline_star:
-        return star_polygon(extent, sides, inset, roundness)(at.x, at.y).distance;
+        return star_polygon(extent, metal::max(3.0F, sides), inset, roundness)(at.x, at.y).distance;
     case imaging_mark_outline_cross:
         return cross_bars(extent, (1.0F - inset) * narrow, (1.0F - inset) * radius)(at.x, at.y).distance;
     case imaging_mark_outline_heart:
@@ -435,35 +435,45 @@ struct Mark_growth {
     }
 };
 
-template <typename Name>
-[[gnu::always_inline]] static inline auto marks_order(const imaging_print_screen screen, const float2 cell, const Mark_growth growth, const Name name) -> float {
+template <uint Samples, typename Name, typename Shape>
+[[gnu::always_inline]] static inline auto marks_order(
+    const imaging_print_screen& screen, const float2 cell, const metal::texture2d<float, metal::access::read> picture, const Name& name, const Shape shape, const float step) {
     constexpr uint reach = 2U;
     constexpr uint span = 2U * reach + 1U;
     const imaging_screen_lattice lattice = screen.lattice;
-    const imaging_screen_mark shape = screen.mark;
     const imaging_screen_sequence sequence = screen.sequence;
     const int columns = int(metal::max(lattice.columns, 1U));
     const uint doublings = lattice.columns > 1U ? 32U - metal::clz(lattice.columns - 1U) : 0U;
     const float grown = metal::mix(1.0F / float(columns * columns), 1.0F, 1.0F - sequence.dispersion);
     const float2 home = metal::floor(cell);
-    const auto sized = [&](const float2 offset) __attribute__((always_inline)) {
-        const float2 placed(offset.x + lattice.stagger * offset.y, lattice.aspect * offset.y);
-        const auto turned = [&](const float turn) { return growth(rotation(-turn) * placed); };
-        const float first = turned(shape.turn);
-        const float crossed = shape.crossing > 0.0F ? metal::min(first, turned(shape.turn + 0.5F * M_PI_F) + 1.0F - shape.crossing) : first;
-        return shape.lined_from > 0.0F && crossed > shape.lined_from ? shape.lined_from + 2.0F * metal::abs((rotation(-shape.turn) * placed).y) : crossed;
-    };
-    const float2 nearest = fold(Steps<span * span>(), float2(INFINITY), [&](const uint index, const float2 held) {
+    const auto empty = collected<Samples>([](const uint) { return float2(INFINITY); });
+    const auto nearest = fold(Steps<span * span>(), empty, [&](const uint index, const auto held) __attribute__((always_inline)) {
         const float2 at = home + float2(uint2(index % span, index / span)) - float(reach);
         const Screen_name named = name(int2(at));
         const int2 own = (named.mark % columns + columns) % columns;
         const float4 drawn = unit_draws(int4(own, 0, 0), sequence.seed);
         const float place = metal::mix(bayer_threshold(uint2(own), doublings), drawn.z, sequence.disorder);
-        const float mark = sized(named.sense * (cell - at - 0.5F) - sequence.jitter * (2.0F * drawn.xy - 1.0F));
-        const float hole = shape.joining > 0.0F ? sized(named.sense * (cell - at)) : 0.0F;
-        return metal::min(held, float2(sequence.dispersion * (place + float(mark > 1.0F)) + grown * mark, hole));
+        const float2 middle = at + 0.5F + named.sense * sequence.jitter * (2.0F * drawn.xy - 1.0F);
+        const Mark_growth growth{shape(middle), picture};
+        const imaging_screen_mark mark = growth.mark;
+        const auto sized = [&](const float2 offset) __attribute__((always_inline)) {
+            const float2 placed = rotation(-mark.turn) * float2(offset.x + lattice.stagger * offset.y, lattice.aspect * offset.y);
+            const float first = growth(placed);
+            const float crossed = mark.crossing > 0.0F ? metal::min(first, growth(float2(placed.y, -placed.x)) + 1.0F - mark.crossing) : first;
+            return mark.lined_from > 0.0F && crossed > mark.lined_from ? mark.lined_from + 2.0F * metal::abs(placed.y) : crossed;
+        };
+        const auto sample = [&](const uint lane) __attribute__((always_inline)) {
+            const float2 here = cell + step * float2(float(lane == 1U), float(lane == 2U));
+            const float level = sized(named.sense * (here - middle));
+            const float hole = mark.joining > 0.0F ? sized(named.sense * (here - at)) : 0.0F;
+            return metal::min(held[lane], float2(sequence.dispersion * (place + float(level > 1.0F)) + grown * level, hole));
+        };
+        return metal::all(float2(mark.size) > 0.0F) ? collected<Samples>(sample) : held;
     });
-    return nearest.x - shape.joining * grown * nearest.y;
+    return collected<Samples>([&](const uint lane) {
+        const float2 pair = nearest[lane];
+        return metal::isfinite(pair.x) ? pair.x - screen.mark.joining * grown * pair.y : FLT_MAX;
+    });
 }
 
 template <typename Table>
@@ -477,13 +487,13 @@ static inline auto order_share(const Table thresholds, const uint plate, const f
     return metal::saturate((through > below ? 0.5F * float(below + through) : below > 0U && below < side ? between() : float(below)) / float(side));
 }
 
-template <typename Table>
+template <typename Table, typename Shape>
 [[gnu::always_inline]] static inline auto named_order(
-    const Table thresholds, const uint plate, const imaging_print_screen screen, const float2 cell, const Mark_growth growth, const Screen_names names) -> float3 {
+    const Table thresholds, const uint plate, const imaging_print_screen& screen, const metal::texture2d<float, metal::access::read> picture, const Screen_names& names, const Shape shape) -> float3 {
     constexpr float step = 1.0F / 64.0F;
-    const auto share = [&](const float2 offset) { return order_share(thresholds, plate, marks_order(screen, cell + offset, growth, names)); };
-    const float held = share(float2(0.0F));
-    return float3(held, (share(float2(step, 0.0F)) - held) / step, (share(float2(0.0F, step)) - held) / step);
+    const auto orders = marks_order<3U>(screen, names.place.cell, picture, names, shape, step);
+    const float3 share = lanes_of<3, float>([&](const int lane) { return order_share(thresholds, plate, orders[uint(lane)]); });
+    return float3(share.x, (share.yz - share.x) / step);
 }
 
 template <typename Table>

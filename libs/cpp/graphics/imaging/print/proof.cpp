@@ -26,6 +26,8 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/evaluation.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/folding.h"
@@ -70,6 +72,7 @@ struct Shop {
     std::vector<imaging_print_plate> plates;
     std::vector<imaging_print_screen> screens;
     scheduling::Field_chain fields;
+    scheduling_constant marks;
     std::uint32_t groups;
 };
 
@@ -161,6 +164,32 @@ auto shown_whole(const Shop& shop, const Sheet_view& view) -> bool {
 
 // --- [JOB]
 
+auto mark_plates(std::span<const std::byte> chain) -> scheduling_constant {
+    struct Walk {
+        std::size_t offset = sizeof(field_chain_header);
+        std::uint32_t plates{};
+    };
+
+    const auto read = [chain]<typename Item>(std::size_t offset, Item item) {
+        std::ranges::copy(chain.subspan(offset, sizeof(Item)), std::as_writable_bytes(std::span{&item, 1UZ}).begin());
+        return item;
+    };
+    const auto step = [&](Walk held, std::uint32_t) {
+        const auto row = read(held.offset, field_step{});
+        const auto added = [&](std::uint32_t plates, std::size_t index) {
+            const auto follow = read(held.offset + sizeof(field_step) + (row.own + index) * sizeof(field_follower), field_follower{});
+            const auto plate = follow.offset / sizeof(imaging_print_plate);
+            const auto member = follow.offset % sizeof(imaging_print_plate) - offsetof(imaging_print_plate, screen.mark);
+            const bool varies =
+                member == offsetof(imaging_screen_mark, outline) || member == offsetof(imaging_screen_mark, turn) || member - offsetof(imaging_screen_mark, size) < sizeof(packed_float2);
+            return varies && plate < imaging_plate_limit_count ? plates | (1U << plate) : plates;
+        };
+        return Walk{held.offset + row.stride, std::ranges::fold_left(std::views::indices(std::size_t{row.followers}), held.plates, added)};
+    };
+    const auto seen = std::ranges::fold_left(std::views::indices(read(0UZ, field_chain_header{}).steps), Walk{}, step);
+    return constant(imaging_plate_constant_marks, seen.plates);
+}
+
 auto shop_of(imaging_print_proof proof, const scheduling_request& request) -> Shop {
     constexpr float wearing_sheets = 1000.0F;
     const auto after = [&](shading_random_seed seed) {
@@ -190,7 +219,9 @@ auto shop_of(imaging_print_proof proof, const scheduling_request& request) -> Sh
     process.texel_size = process.texel_size > 0.0F ? process.texel_size : process.size.x / static_cast<float>(request.width);
     process.stock.flecks = includes(request.held, imaging_print_role_stock) ? imaging_paper_marks{} : process.stock.flecks;
     proof.sheet.paper.seed = process.paper;
-    return {.proof = proof, .plates = std::move(plates), .screens = std::move(screens), .fields = scheduling::chain_of(proof.fields), .groups = (process.count + 3U) / 4U};
+    auto fields = scheduling::chain_of(proof.fields);
+    const auto marks = mark_plates(fields.bytes);
+    return {.proof = proof, .plates = std::move(plates), .screens = std::move(screens), .fields = std::move(fields), .marks = marks, .groups = (process.count + 3U) / 4U};
 }
 
 auto job_of(const Shop& shop, imaging_print_process process, auto kept) -> Record {
@@ -601,13 +632,14 @@ auto exposed(Plan& plan, const Shop& shop, const Exposing& from, const Sheet_vie
     const auto screened = [&] {
         std::vector<Reach> reads{near_plate(shop, view), Reach{}, near_plate(shop, view, 1.0F), Reach{}};
         reads.resize(reads.size() + from.rows.size(), everywhere);
+        const bool distant = shop.marks.value != 0U && (shop.fields.pictures > 0U || from.bends != Resource::none);
         return plan.run({.function = "imaging_plate_screens", .grid = {0U, 0U, shop.groups}},
             finished ? as_role(imaging_print_role_edges, content) : content,
             {.resources = with_rows({from.tones, from.thresholds, from.bends, place}, from.rows),
                 .records = {seen(shop, view), Record{shop.fields.bytes}},
-                .constants = {named, shop.fields.form},
+                .constants = {named, shop.fields.form, shop.marks},
                 .handles = shop.fields.handles(plan, imaging_print_role_followed, 1U),
-                .reach = std::move(reads)});
+                .reach = distant ? std::vector<Reach>{} : std::move(reads)});
     };
     const auto marked = [&] {
         const auto edges = finished ? plan.result(imaging_print_role_edges, content) : plan.scratch(content);
@@ -668,7 +700,7 @@ auto expose_bits(Plan& plan, const Shop& shop, imaging_plate_setter setter, cons
         as_role(imaging_print_role_bits, stacked(scheduling_format_r8_unorm, columns, rows, shop.proof.process.count)),
         {.resources = with_rows({from.tones, from.thresholds, Resource::none, from.bends, labels}, from.rows),
             .records = {plated(shop, shop.proof.process), Record{shop.fields.bytes}, Record{setter}},
-            .constants = {shop.fields.form},
+            .constants = {shop.fields.form, shop.marks},
             .handles = shop.fields.handles(plan, imaging_print_role_followed, 1U)});
 }
 

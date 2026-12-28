@@ -9,6 +9,8 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+extension imaging_mark_outline: @retroactive FieldNumber {}
+
 @DefaultedCodable @MemberwiseInit(.public) public struct ImagePrint: Ranged, RecordGroup, Sendable {
     @DefaultedCodable @MemberwiseInit(.public) public struct Plate: FieldFollower, Sendable {
         public var name: String

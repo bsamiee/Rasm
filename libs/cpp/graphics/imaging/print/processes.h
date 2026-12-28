@@ -111,7 +111,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_plate_exposure 
     imaging_plate_exposure_track MEANING("What the feed roller carried on by one turn")
 } imaging_plate_exposure;
 
-enum { imaging_plate_constant_exposure = 0 };
+enum { imaging_plate_constant_exposure = 0, imaging_plate_constant_marks = 2 };
 
 typedef struct SUBJECT(tone) imaging_plate_curve {
     float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tone the plate begins to print at");
@@ -503,10 +503,10 @@ template <typename Fields>
     const bool swings = follows && screen.wave.amplitude > 0.0F && !metal::is_null_texture(swells[field]);
     const Solved_rows rows = follows ? solved_rows(stripes[field], waves[field], uv, pixel, screen.lattice.stagger) : Solved_rows{};
     const Ruled_place swell = swings ? solved_rows(swells[field], swell_waves[field], uv, pixel, 0.0F).place : Ruled_place{};
-    return {bend.shift, bend.rates, rows, {stripes[field], waves[field], rows.place, float2(0.0F), uv, pixel, screen.lattice.stagger}, swell, turn};
+    return {bend.shift * screen.bend, bend.rates * screen.bend, rows, {stripes[field], waves[field], rows.place, float2(0.0F), uv, pixel, screen.lattice.stagger}, swell, turn};
 }
 
-template <typename Table, typename Tone>
+template <typename Table, typename Tone, typename Shape>
 static inline auto exposed_edge(const device imaging_print_plate& plate,
     const thread imaging_print_screen& screen,
     const Table thresholds,
@@ -517,7 +517,9 @@ static inline auto exposed_edge(const device imaging_print_plate& plate,
     const float texel,
     const uint field,
     const Screen_bend& bend,
-    const float compensation) -> float {
+    const float compensation,
+    const bool varied,
+    const Shape& shape) -> float {
     const auto cut = [&](const float2 at) {
         const imaging_screen_mesh mesh = screen.mesh;
         const auto stepped = [&] {
@@ -544,12 +546,11 @@ static inline auto exposed_edge(const device imaging_print_plate& plate,
     const Plate_tone held = screen.tool > 0.5F * texel ? rounded(screen.tool) : Plate_tone{laid(point), float2(0.0F)};
     const bool uneven = screen.uneven() || (screen.grain.dot == 0.0F && !metal::is_null_texture(mark));
     const auto order = [&](const Screen_place place, const Screen_names& names) {
-        return uneven && names.followed() && names.parted() ? named_order(thresholds, index, screen, place.cell, {screen.mark, mark}, names) : tile_order(thresholds, index, screen, place);
+        const auto chosen = [&](const float2 middle) { return varied ? shape(names, middle, held) : screen.mark; };
+        return (varied && !(screen.grain.dot > 0.0F)) || (uneven && names.followed() && names.parted()) ? named_order(thresholds, index, screen, mark, names, chosen)
+                                                                                                        : tile_order(thresholds, index, screen, place);
     };
-    const auto screened = [&] {
-        return screened_edge(
-            screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows, bend.numbers, bend.swell, bend.turn}, compensation * plate.press.spread);
-    };
+    const auto screened = [&] { return screened_edge(screen, order, point, held, texel, field, bend, compensation * plate.press.spread); };
     const auto spattered = [&] {
         constexpr float solid = 0.995F;
         const imaging_screen_drops drops = screen.drops;
@@ -606,7 +607,9 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
             texel,
             branch(chance, index),
             Screen_bend{float2(0.0F), metal::float2x2(0.0F)},
-            process.separation.gain_compensation);
+            process.separation.gain_compensation,
+            false,
+            [&](const Screen_names&, const float2, const Plate_tone) { return screen.mark; });
         const float share = screened_coverage(screen, edge, edge * texel - spread, spread, texel, texel);
         const float around = metal::mix(spread_tone(screen, plate.press.area(tone), spread), share, screen.contrast(process.stock.spread));
         const auto over = [&]() __attribute__((always_inline)) {
