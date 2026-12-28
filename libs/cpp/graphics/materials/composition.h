@@ -233,12 +233,12 @@ struct Property_change {
     auto counted() const -> bool { return rule.operation == field_operation_sum || rule.operation == field_operation_difference; }
 
     template <typename T>
-    auto given(const T& other) const -> T {
+    auto given(const T other) const -> T {
         return supplied ? restored(*supplied, other) : other;
     }
 
     template <material_property Key, typename T>
-    auto placed(const T& other, const Dual<2>& lift) const -> T {
+    auto placed(const T other, const Dual<2>& lift) const -> T {
         if constexpr (Key == material_property_coat_height) {
             return other + (counted() ? Dual<2>() : lift);
         } else {
@@ -247,7 +247,7 @@ struct Property_change {
     }
 
     template <typename T>
-    [[gnu::noinline]] auto met(const T& own, const T& other) const -> T {
+    [[gnu::noinline]] auto met(const T own, const T other) const -> T {
         const auto combined = [&] { return Sample_meeting{sample_of(own), sample_of(other), Field_sample(share)}.combined(site, rule.operation); };
         return replaces() ? mixed_by(own, other, share) : restored(combined(), own);
     }
@@ -319,8 +319,8 @@ struct Property_change {
                 result.recess_extent = replaces() && share.value > 0.5F ? given(second.recess_extent) : held.recess_extent;
             };
             const auto stated = [&]() __attribute__((always_inline)) {
-                const auto area = [&](const auto& a, const auto& b) { return met(a, given(b)); };
-                const auto front = [&](const auto& a, const auto& b) { return share.value > 0.5F ? given(b) : a; };
+                const auto area = [&](const auto a, const auto b) { return met(a, given(b)); };
+                const auto front = [&](const auto a, const auto b) { return share.value > 0.5F ? given(b) : a; };
                 const auto own = front;
                 const auto solid = area;
                 const auto open = area;
