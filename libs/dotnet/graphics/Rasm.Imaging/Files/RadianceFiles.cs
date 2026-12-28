@@ -26,9 +26,7 @@ internal static class RadianceFiles {
     private const int LongestLiteral = 128;
     private static readonly SearchValues<char> s_breaks = SearchValues.Create("\0\r\n");
 
-    private static ReadOnlySpan<byte> Signature => "#?"u8;
-
-    internal static bool Detected(ReadOnlySpan<byte> header) => header.StartsWith(Signature);
+    internal static bool Detected(ReadOnlySpan<byte> header) => header.StartsWith("#?"u8);
 
     private sealed record Header(Seq<(string Key, string Value)> Variables, (char Name, bool Ascends, int Count) Lines, (char Name, bool Ascends, int Count) Samples) {
         public Option<string> Find(string key) => Variables.Find(row => string.Equals(row.Key, key, StringComparison.Ordinal)).Map(static row => row.Value);
