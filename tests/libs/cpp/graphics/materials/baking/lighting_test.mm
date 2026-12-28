@@ -258,11 +258,11 @@ TEST_CASE("A grain bed beside a solid lets no light through at any share", "[gpu
         return light(checked(bench.gpu.texture(MTLSizeMake(2, 1, 1), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{values}), {.slices = 1U})));
     };
     REQUIRE(across(0.001F) > 0.5F);
-    CHECK_THAT(across(0), WithinAbs(0, std::numeric_limits<float>::epsilon()));
+    CHECK_THAT(across(0), WithinAbs(0, 1e-7));
     const auto program = checked(bench.library.program(checked(bench.library.chain("material_units/random_rubble+material_rock/sandstone+material_pointing/rubble_lime"))));
     const auto bed = checked(bench.gpu.texture(MTLSizeMake(tile.width, tile.height, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, {}, {.slices = 1U}));
     checked(test::material::bake(*program, tile, bed));
-    CHECK_THAT(light(bed), WithinAbs(0, std::numeric_limits<float>::epsilon()));
+    CHECK_THAT(light(bed), WithinAbs(0, 1e-7));
 }
 
 TEST_CASE("Light entering dark stone crosses the relief before it comes out again", "[gpu][materials][lighting]") {
