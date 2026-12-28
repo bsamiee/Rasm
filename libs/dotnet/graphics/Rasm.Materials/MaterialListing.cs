@@ -149,7 +149,7 @@ internal closed record MaterialParameter {
         [Description("Read once for a whole piece")]
         public bool PerPiece { get; init; }
 
-        internal bool Whole => Scalar is not parameter_scalar.float32;
+        internal bool Whole => Scalar is not (parameter_scalar.float32 or parameter_scalar.float16);
 
         internal Arr<double> Read(ReadOnlySpan<byte> at, int count) {
             double[] lanes = new double[count];
@@ -159,6 +159,7 @@ internal closed record MaterialParameter {
                 parameter_scalar.int32 => Converted<int, double>(MemoryMarshal.Cast<byte, int>(at)[..count], lanes),
                 parameter_scalar.uint16 => Converted<ushort, double>(MemoryMarshal.Cast<byte, ushort>(at)[..count], lanes),
                 parameter_scalar.uint8 => Converted<byte, double>(at[..count], lanes),
+                parameter_scalar.float16 => Converted<Half, double>(MemoryMarshal.Cast<byte, Half>(at)[..count], lanes),
             });
             return toArray(lanes);
         }
@@ -170,6 +171,7 @@ internal closed record MaterialParameter {
                 parameter_scalar.int32 => Converted(lanes, MemoryMarshal.Cast<byte, int>(at)),
                 parameter_scalar.uint16 => Converted(lanes, MemoryMarshal.Cast<byte, ushort>(at)),
                 parameter_scalar.uint8 => Converted(lanes, at),
+                parameter_scalar.float16 => Converted(lanes, MemoryMarshal.Cast<byte, Half>(at)),
             };
 
         private static Unit Converted<TFrom, TTo>(ReadOnlySpan<TFrom> from, Span<TTo> to) where TFrom : unmanaged, INumberBase<TFrom> where TTo : unmanaged, INumberBase<TTo> {
