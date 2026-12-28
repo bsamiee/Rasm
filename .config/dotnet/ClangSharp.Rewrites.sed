@@ -1,3 +1,4 @@
+/^ *\[DllImport\(/,/;$/s/^( *)public static extern /\1internal static extern /
 /partial struct _[A-Za-z0-9_]+_e__FixedBuffer$/ {
 N
 N
