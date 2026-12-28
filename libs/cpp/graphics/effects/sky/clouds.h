@@ -214,7 +214,7 @@ static_assert(
 static_assert(sizeof(effect_cloud_volume) == 28U && sizeof(effect_cloud_noise) == 428U && sizeof(effect_cloud_edge) == 52U && sizeof(effect_cloud_matter) == 80U && sizeof(effect_cloud_life) == 20U);
 static_assert(
     sizeof(effect_cloud_paint) == 120U && alignof(effect_cloud_paint) == 8U && __builtin_offsetof(effect_cloud_paint, inks) == 72U && __builtin_offsetof(effect_cloud_paint, blended) == 104U);
-static_assert(sizeof(effect_cloud_deck) == 760U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == 452U && __builtin_offsetof(effect_cloud_deck, paint) == 608U);
+static_assert(sizeof(effect_cloud_deck) == 760U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == 456U && __builtin_offsetof(effect_cloud_deck, paint) == 608U);
 
 #ifndef __METAL_VERSION__
 

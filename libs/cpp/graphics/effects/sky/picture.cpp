@@ -65,7 +65,7 @@ constexpr auto light_table = plane(scheduling_format_rgba32_float, 384U, 160U);
 struct Stage {
     const char* function;
     Reads reads;
-    std::optional<std::size_t> before{};
+    std::vector<std::size_t> before{};
 };
 
 struct Star_reads {
@@ -351,7 +351,7 @@ auto fogged(Plan& plan, effect_sky_fog fog, float time) -> Stage {
     return {
         .function = "effect_fog",
         .reads = {.resources = {Resource::none, plan.supplied(effect_sky_role_depth)}, .records = {Record{fog}, Record{chain.bytes}}, .constants = {chain.form}, .handles = std::move(handles)},
-        .before = 0U
+        .before = {0U}
     };
 }
 
@@ -419,7 +419,7 @@ auto planned(const effect_sky_scene& scene, const Cloud_sky& above, const schedu
     const auto painted = fogs(scene);
     const bool layered = clouds != Resource::none || (standing != Resource::none && sky != Resource::none);
     const bool joins = layered || (painted.empty() && (standing != Resource::none || starred || given));
-    const Stage joined{.function = "effect_sky_joined", .reads = {.resources = {standing, depth, Resource::none, air[0], air[1], clouds}}, .before = 2U};
+    const Stage joined{.function = "effect_sky_joined", .reads = {.resources = {standing, depth, Resource::none, air[0], air[1], clouds}}, .before = {2U}};
     auto stages = joins ? std::vector{joined} : painted.empty() ? std::vector{open} : std::vector<Stage>{};
     std::ranges::transform(painted, std::back_inserter(stages), [&](const effect_sky_fog& fog) { return fogged(plan, fog, scene.time); });
     const auto before = std::ranges::fold_left(std::span{stages}.first(stages.size() - 1U), joins || sky != Resource::none ? sky : standing, [&](Resource held, const Stage& stage) {

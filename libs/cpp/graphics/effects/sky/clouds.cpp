@@ -533,7 +533,7 @@ auto drawn(Plan& plan, const Cloud_sky& sky, const Cloud_roles& roles, const Clo
         };
         plan.update(layer, std::array{current, moments}, reads, scheduling_access_written);
         plan.update({.function = "effect_cloud_kept", .grid = {1U, 1U, 1U}}, kept, {.records = {frames}}, scheduling_access_written);
-        std::ranges::for_each(started ? std::optional{scheduling::Reads{.resources = joined, .records = {Record{settings}, frames}}} : std::nullopt,
+        std::ranges::for_each(std::views::repeat(scheduling::Reads{.resources = joined, .records = {Record{settings}, frames}}, started ? 1 : 0),
             [&](const scheduling::Reads& held) { plan.update(pass("effect_cloud_history", 9.0F), picture, held, scheduling_access_written); });
         return picture;
     };
