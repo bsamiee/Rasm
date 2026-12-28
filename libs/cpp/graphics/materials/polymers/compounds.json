@@ -1,0 +1,31 @@
+{
+    "material_flake": { "aluminium": { "color": [0.91, 0.92, 0.92], "share": 0.32, "size": 3e-5, "roughness": 0.34 }, "pearl": { "color": [0.72, 0.74, 0.78], "share": 0.14, "size": 6e-5, "roughness": 0.28 } },
+    "material_compound": {
+        "abs_white": { "source": "Highlight MERL red-specular-plastic. Color and scattering assumed", "color": [0.55, 0.56, 0.55], "scattered": 0.4, "radius": [0.0008, 0.0006, 0.0005], "ior": 1.53, "roughness": 0.081, "haze": 0.556, "haze_spread": 0.134, "hardness": 0.2 },
+        "abs_black": { "source": "Highlight MERL gray-plastic. Color assumed", "color": [0.016, 0.016, 0.016], "ior": 1.53, "roughness": 0.134, "haze": 0.805, "haze_spread": 0.174, "hardness": 0.2 },
+        "abs_silver": { "base": "abs_black", "source": "Flake reflectance of aluminium in shading/surfaces/substances.h. Share and size assumed", "color": [0.17, 0.175, 0.18], "flake": "aluminium" },
+        "polypropylene": { "color": [0.03, 0.03, 0.032], "ior": 1.49, "roughness": 0.173, "haze": 0.893, "haze_spread": 0.199, "hardness": 0.15 },
+        "polypropylene_green": { "base": "polypropylene", "source": "Color of a garden chair, assumed", "color": [0.018, 0.09, 0.045] },
+        "polylactide": { "color": [0.1, 0.24, 0.42], "scattered": 0.5, "radius": [0.0004, 0.0006, 0.0009], "ior": 1.46, "roughness": 0.081, "haze": 0.625, "haze_spread": 0.174, "hardness": 0.2 },
+        "polylactide_white": { "base": "polylactide", "source": "Mean free path from the reduced scattering of printed PLA, 13 to 15 per cm, PLOS ONE 0253181. Color assumed", "color": [0.74, 0.74, 0.71], "scattered": 0.7, "radius": [0.00071, 0.0007, 0.00068] },
+        "photopolymer_gray": { "source": "Assumed", "color": [0.27, 0.275, 0.28], "scattered": 0.5, "radius": [0.0005, 0.00045, 0.0004], "ior": 1.51, "roughness": 0.24, "haze": 0.3, "haze_spread": 0.3, "hardness": 0.25 },
+        "nylon": { "source": "MERL nylon", "color": [0.201, 0.213, 0.195], "scattered": 0.4, "radius": [0.0008, 0.0007, 0.0006], "ior": 1.53, "roughness": 0.104, "haze": 0.994, "haze_spread": 0.229, "hardness": 0.2 },
+        "nylon_powder": { "source": "Index of nylon. Color and scattering of undyed PA12 assumed", "color": [0.78, 0.785, 0.76], "scattered": 0.7, "radius": [0.0009, 0.0008, 0.0007], "ior": 1.53, "roughness": 0.52, "diffuse_roughness": 0.4, "hardness": 0.2 },
+        "vinyl": { "source": "MERL pvc", "color": [0.032, 0.035, 0.04], "ior": 1.54, "roughness": 0.134, "haze": 0.915, "haze_spread": 0.148, "hardness": 0.2 },
+        "acrylic": { "source": "refractiveindex.info PMMA Szczurowski", "color": [0.8, 0.8, 0.8], "tint": [1.0, 1.0, 1.0], "clearness": 1.0, "dispersion": 0.01724, "ior": 1.4906, "roughness": 0.02, "hardness": 0.3 },
+        "polycarbonate": { "source": "refractiveindex.info polycarbonate Zhang", "color": [0.8, 0.8, 0.8], "tint": [0.9112, 0.9189, 0.9067], "clearness": 1.0, "depth": 0.01, "dispersion": 0.03584, "ior": 1.5902, "roughness": 0.02, "hardness": 0.25 },
+        "polystyrene_clear": { "source": "refractiveindex.info polystyrene Zhang", "color": [0.8, 0.8, 0.8], "tint": [0.8864, 0.8746, 0.8337], "clearness": 1.0, "depth": 0.01, "dispersion": 0.03195, "ior": 1.5892, "roughness": 0.02, "hardness": 0.25 },
+        "polystyrene_amber": { "base": "polystyrene_clear", "source": "Index and Abbe number of polystyrene. Tint assumed", "tint": [0.72, 0.34, 0.06], "depth": 0.003 },
+        "polystyrene": { "color": [0.71, 0.732, 0.731], "scattered": 0.8, "radius": [0.002, 0.002, 0.002], "ior": 1.5892, "roughness": 0.48, "hardness": 0.05 },
+        "silicone": { "color": [0.72, 0.71, 0.68], "scattered": 0.9, "radius": [0.004, 0.0032, 0.0026], "tint": [0.88, 0.87, 0.82], "clearness": 0.25, "cloudiness": [0.5, 0.5, 0.5], "depth": 0.004, "ior": 1.41, "roughness": 0.42, "hardness": 0.05 },
+        "polyethylene": { "color": [0.541, 0.516, 0.53], "scattered": 0.6, "radius": [0.0015, 0.0013, 0.0012], "ior": 1.51, "roughness": 0.33, "hardness": 0.12 },
+        "polyethylene_black": { "color": [0.016, 0.016, 0.016], "ior": 1.51, "roughness": 0.173, "haze": 0.893, "haze_spread": 0.199, "hardness": 0.12 },
+        "polyethylene_blue": { "base": "polyethylene_black", "source": "Color of a crate, assumed", "color": [0.012, 0.055, 0.22] },
+        "natural_rubber": { "source": "Color ECOSTRESS 0833uuurbr, highlight MERL neoprene-rubber", "color": [0.0633, 0.0622, 0.0596], "ior": 1.52, "roughness": 0.366, "haze": 0.808, "haze_spread": 0.551, "hardness": 0.05 },
+        "styrene_butadiene": { "base": "natural_rubber", "source": "Highlight MERL neoprene-rubber. Color of a carbon black compound assumed", "color": [0.012, 0.013, 0.014] },
+        "epdm_red": { "source": "Highlight MERL blue-rubber", "color": [0.135, 0.044, 0.028], "ior": 1.47, "roughness": 0.433, "haze": 0.919, "haze_spread": 0.397, "hardness": 0.05 },
+        "polyurethane": { "source": "Highlight MERL polyurethane-foam", "color": [0.72, 0.62, 0.36], "scattered": 0.6, "radius": [0.002, 0.0016, 0.001], "ior": 1.5, "roughness": 0.778, "haze": 0.976, "haze_spread": 1.0, "hardness": 0.05 },
+        "polyurethane_charcoal": { "base": "polyurethane", "source": "Color of packing foam, assumed", "color": [0.045, 0.046, 0.05], "scattered": 0.0 },
+        "cellulose": { "source": "refractiveindex.info cellulose Sultanova", "color": [0.55, 0.34, 0.03], "scattered": 0.6, "radius": [0.002, 0.0015, 0.0007], "ior": 1.4701, "roughness": 0.8, "hardness": 0.05 }
+    }
+}

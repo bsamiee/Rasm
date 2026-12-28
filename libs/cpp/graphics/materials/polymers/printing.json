@@ -1,0 +1,14 @@
+{
+    "material_strands": { "nozzle_hairs": { "length": 0.02, "length_spread": 1.5, "width": 5e-5, "width_spread": 1.0, "depth": 4e-5, "depth_spread": 0.6, "curvature_spread": 80.0, "orientation_spread": 0.6, "density": 0.006, "density_spread": 2.0, "taper": 0.6, "seed": 45 } },
+    "material_marks": {
+        "sintered_grains": { "source": "Largest grains near 90 um and a median near 56 um assumed. Standing fitted to Sa 9.9 to 14.1 um, Polymers 18(12) 1415", "share": 0.9, "size": 9e-5, "least": 0.45, "abundance": 1.0, "depth": -0.3, "spread": 0.7, "easing": 0.8, "ridge": 3e-6, "halvings": 1, "seed": 5 },
+        "support_stubs": { "share": 0.006, "size": 0.0005, "least": 0.7, "depth": -0.35, "spread": 0.7, "easing": 0.6, "seed": 6 }
+    },
+    "material_printing": {
+        "side": { "layer": 0.0002, "incline": 1.5708, "bulge": 0.35, "wobble": 1.2e-5, "reach": 0.012, "loop": 0.18, "seam": 0.0001, "scatter": 0.0006, "ringing": { "height": 1.2e-5, "wavelength": 0.0022, "decay": 0.006 }, "seed": 1 },
+        "slope": { "base": "side", "source": "Stair step from the layer and the angle", "incline": 0.42, "width": 0.00045, "crown": 0.1, "seam": 0.0 },
+        "top": { "layer": 0.0002, "turn": 0.7854, "width": 0.00042, "crown": 0.12, "wobble": 6e-6, "reach": 0.02, "strings": "nozzle_hairs", "seed": 2 },
+        "cured": { "layer": 5e-5, "incline": 1.1, "bulge": 0.05, "cell": 5e-5, "facing": 0.5, "wobble": 1e-6, "reach": 0.02, "stubs": "support_stubs", "paling": 2.0, "seed": 3 },
+        "sintered": { "layer": 0.0001, "incline": 1.35, "bulge": 0.2, "wobble": 8e-6, "reach": 0.004, "grains": "sintered_grains", "sparkle": 0.25, "seed": 4 }
+    }
+}
