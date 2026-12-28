@@ -1378,11 +1378,12 @@ inline auto material_aggregate::mineral(const uint element, const float halvings
         return max(saturate(2.0F * stone.clouding * draw.z + metal::sqrt(stone.clouding * (1.0F - stone.clouding)) * field[1]), vein);
     };
     const Dual<2> share = stone.pitch > 0.0F ? figured() : Dual<2>();
-    const material_constituent drawn = mixed<Mixing::intimate>(stone.lying(host, own.z), stone.figure, share.value);
-    const auto plain = with<&metal_surface_properties::roughness>(drawn.filling(dielectric_surface(), found.breadth < INFINITY ? 0.5F * found.breadth : 0.0F), drawn.roughness);
-    const auto made = recolored(plain, plain.base.rgb * lognormal(stone.variety, normal_quantile(draw.w)));
+    const material_constituent drawn = mixed<Mixing::intimate>(stone.lying(host, own.z), stone.figure, share.value).toned(float3(lognormal(stone.variety, normal_quantile(draw.w))));
     const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness>(
-        made, metal::saturate(made.roughness * lognormal(stone.roughness_variety, standard.x)), float(stone.nacre > 0.0F), stone.nacre * metal::mix(plates.x, plates.y, draw.y));
+        drawn.filling(dielectric_surface(), found.breadth < INFINITY ? 0.5F * found.breadth : 0.0F),
+        metal::saturate(drawn.roughness * lognormal(stone.roughness_variety, standard.x)),
+        float(stone.nacre > 0.0F),
+        stone.nacre * metal::mix(plates.x, plates.y, draw.y));
     const float firm = stone.body.hardness;
     const Dual<2> hardness = min(mix(firm, stone.figure.hardness > 0.0F ? stone.figure.hardness : firm, share) * lognormal(stone.hardness_variety, standard.y), 1.0F);
     return {face, stone.rise, firm > 0.0F ? hardness : Dual<2>()};

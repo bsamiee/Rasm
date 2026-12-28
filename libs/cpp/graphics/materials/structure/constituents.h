@@ -53,7 +53,7 @@ typedef struct material_constituent {
     auto attenuating(const float3 absorbed, const float3 scattered, const float forward) const -> material_constituent;
     auto toned(const float3 tint) const -> material_constituent;
 
-    auto matter() const -> shading::Scattering_body { return {1.0F / float3(free_path), shading::scattering_albedo(float3(color), asymmetry), asymmetry}; }
+    auto matter() const -> shading::Scattering_body { return {1.0F / metal::max(float3(free_path), FLT_EPSILON), shading::scattering_albedo(float3(color), asymmetry), asymmetry}; }
 
     auto matching(const shading::Sheet light, const float thickness, const float3 path) const -> material_constituent;
     auto extinction() const -> float3;
@@ -182,7 +182,7 @@ struct Embedded_body {
 
 static inline auto dyeing(const float3 color, const float3 tint) -> float3 {
     const float3 held = metal::min(color, palest_reflectance);
-    return metal::powr(tint, (held + 1.0F) / (held - 1.0F));
+    return metal::powr(metal::max(tint, slightest_light), (held + 1.0F) / (held - 1.0F));
 }
 
 static inline auto tinted(const float3 color, const float3 tint) -> float3 {
@@ -441,6 +441,14 @@ template <typename Below>
 
 [[gnu::always_inline]] static inline auto recolored(const metal_surface_properties surface, const Band_spectrum reflected, const float smoothing = 0.0F) -> metal_surface_properties {
     return with<&metal_surface_properties::metamerism>(recolored(surface, reflected.color(), smoothing), reflected.metamerism());
+}
+
+[[gnu::always_inline]] static inline auto sheeted(const metal_surface_properties body) -> metal_surface_properties {
+    const float forward = body.subsurface_radius.a;
+    const shading::Scattering_body flesh{1.0F / metal::max(body.subsurface_radius.rgb, FLT_EPSILON), shading::scattering_albedo(body.subsurface.rgb, forward), forward};
+    const shading::Sheet covered{body.base.rgb * (body.base.a * (1.0F - body.subsurface.a)), float3(0.0F)};
+    const auto light = flesh.sheet(body.thickness > 0.0F ? body.thickness : INFINITY) * float3(body.subsurface.a) + covered;
+    return shading::lit_through(with<&metal_surface_properties::thin_wall>(body, 1.0F), light);
 }
 
 [[gnu::always_inline]] static inline auto beneath(const metal_surface_properties host, const float3 color) -> metal_surface_properties {

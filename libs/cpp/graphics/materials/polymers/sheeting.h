@@ -186,8 +186,7 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const float gaps = (wound.layers.value - 1.0F) * (1.0F - laps.cling);
         const auto dusted = [&](const metal_surface_properties faced) { return speck > 0.0F ? phase_mixed(faced, dielectric_surface(float3(dirt), 1.0F), speck) : faced; };
         const auto freed = [&] {
-            return dusted(with<&metal_surface_properties::thin_wall, &metal_surface_properties::ior>(
-                body.filling(dielectric_surface(float3(1.0F), roughness), mass), 1.0F, stacked_index(body.index(), 1.0F + gaps + float(behind))));
+            return dusted(with<&metal_surface_properties::ior>(sheeted(body.filling(dielectric_surface(float3(1.0F), roughness), mass)), stacked_index(body.index(), 1.0F + gaps + float(behind))));
         };
         const float gloss = metal::mix(roughness, 1.0F, matting * held.pores.value);
         const auto stuck = [&] {
