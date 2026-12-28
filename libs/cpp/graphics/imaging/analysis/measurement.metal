@@ -19,6 +19,8 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constant bool stated_whole [[function_constant(quantities_constant_whole)]];
+constant bool quantities_whole = is_function_constant_defined(stated_whole) && stated_whole;
 constexpr constant uint tile_side = measured_tile_side;
 constexpr constant uint group_side = measured_group_side;
 constexpr constant uint thread_side = tile_side / group_side;
@@ -399,7 +401,7 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     const uint2 position = grid_position();
     const Measured_picture pixels{picture, other, selection, ranks, settings, texture_extent(picture)};
     const Measured_pixel pixel = pixels.at((2U * position + 1U) * pixels.extent / (2U * texture_extent(output)));
-    output.write(float4(pixel.value.rgb, pixel.weight), position);
+    output.write(quantities_whole ? pixel.value : float4(pixel.value.rgb, pixel.weight), position);
 }
 
 [[kernel]] void imaging_followed(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -479,43 +481,6 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     const uint word = uint(held.key);
     const float3 value = turn.shift == 0U ? pixels.at(uint2(word % pixels.extent.x, word / pixels.extent.x)).value.rgb : float3(float_of(word));
     table.write(held.total > 0U ? float4(value, float(held.total)) : float4(0.0F), uint2(shares[index].column, 0U));
-}
-
-// --- [SCORES]
-
-[[kernel]] void imaging_score_keys(device uint2* const pairs [[buffer(0)]],
-    metal::texture2d<float, metal::access::read> picture [[texture(0)]],
-    metal::texture2d<float, metal::access::read> other [[texture(1)]],
-    constant Imaging_measured& settings [[buffer(1)]],
-    constant Scored_lane& record [[buffer(2)]]) {
-    const uint2 position = grid_position();
-    const uint index = position.y * picture.get_width() + position.x;
-    const Measured_picture pixels{picture, other, {}, {}, settings, texture_extent(picture)};
-    const float value = pixels.lanes(pixels.straight(picture.read(position)), position)[record.lane];
-    pairs[index] = uint2(ordered_float(metal::isnan(value) ? -INFINITY : value), index);
-}
-
-[[kernel]] void imaging_score_runs(device uint* const starts [[buffer(0)]], const device uint2* const pairs [[buffer(1)]], const uint index [[thread_position_in_grid]]) {
-    starts[index] = uint(index == 0U || pairs[index].x != pairs[metal::max(index, 1U) - 1U].x);
-}
-
-[[kernel]] void imaging_score_ranks(device float* const scores [[buffer(0)]],
-    const device uint2* const pairs [[buffer(1)]],
-    const device uint* const runs [[buffer(2)]],
-    const device uint* const firsts [[buffer(3)]],
-    constant Scored_lane& record [[buffer(4)]],
-    const uint index [[thread_position_in_grid]]) {
-    const uint next = runs[index + 1U];
-    const uint first = firsts[next - 1U];
-    const uint last = next < runs[record.count] ? firsts[next] - 1U : record.count - 1U;
-    const uint twice = first + last + 1U;
-    const int tail = twice < record.count ? -int(twice) : int(2U * record.count - twice);
-    scores[4U * pairs[index].y + record.lane] = normal_quantile_from_tail(float(tail) / (2.0F * float(record.count)));
-}
-
-[[kernel]] void imaging_score_picture(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device float4* const scores [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    output.write(scores[position.y * output.get_width() + position.x], position);
 }
 
 // --- [PALETTES]

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <numbers>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -243,17 +244,28 @@ TEST_CASE("Each share finds the exact pixel of its rank, among equals in the ord
     }
 }
 
-TEST_CASE("Normal scores are the quantiles of the middle of each rank, shared by equals", "[gpu][analysis]") {
-    constexpr std::array values{3.0F, 1.0F, 2.0F, 2.0F, 5.0F};
-    constexpr std::array scores{0.5244005F, -1.2815516F, -0.2533471F, -0.2533471F, 1.2815516F};
-    const Imaging_measured pixels{.measures = colors, .alpha = metal_pixel_alpha_opaque, .light = even_light, .region = whole(values.size(), 1U)};
+TEST_CASE("Normal scores follow the rank a pixel holds in each lane of a reading, and their values lead back to it", "[gpu][analysis]") {
+    constexpr std::uint32_t side = 64U;
+    constexpr std::uint32_t steps = 1024U;
+    const auto share_of = [](std::uint32_t at) static { return (static_cast<float>(at * 1103U % (side * side)) + 0.5F) / static_cast<float>(side * side); };
+    const auto below = [](double score) static { return 0.5 * std::erfc(-score / std::numbers::sqrt2); };
+    const Imaging_measured pixels{.measures = colors, .alpha = metal_pixel_alpha_opaque, .light = {.rgb = {.x = 1.0F, .y = 0.0F, .z = 0.0F}}, .region = whole(side, side)};
     @autoreleasepool {
-        const Operation_stage stage{values.size(), 1U};
-        const auto actual = stage.picture(imaging_measurement_plan,
-            asked(pixels, {}),
-            imaging_measurement_role_scores,
-            {{.role = imaging_measurement_role_picture, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{values[x], -values[x], 7.0F, 1.0F}; })}});
-        CHECK_THAT(actual, RangeEquals(scores | std::views::transform([](float score) static { return std::array{score, -score, 0.0F, -score}; }), texels_within(2e-6)));
+        const Operation_stage stage{side, side};
+        const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{share_of(y * side + x), -share_of(y * side + x), 7.0F, 1.0F}; });
+        const auto scores = stage.picture(imaging_measurement_plan, asked(pixels, {}), imaging_measurement_role_scores, {{.role = imaging_measurement_role_picture, .object = picture}});
+        std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) {
+            CAPTURE(at);
+            const auto [red, green, blue, light] = scores[at];
+            CHECK_THAT((std::array{below(double{red}), 1.0 - below(double{green}), double{blue}, below(double{light})}),
+                RangeEquals(std::array{double{share_of(at)}, double{share_of(at)}, 0.0, double{share_of(at)}}, test::Tolerance{2e-3}));
+        });
+        const auto values = stage.picture(
+            imaging_measurement_plan, asked(pixels, {}), imaging_measurement_role_score_values, {{.role = imaging_measurement_role_picture, .object = picture}}, {.width = steps, .height = 1U});
+        std::ranges::for_each(std::views::indices(steps), [&](std::uint32_t at) {
+            CAPTURE(at);
+            CHECK_THAT(double{values[at][0]}, Catch::Matchers::WithinAbs(below(8.0 * at / (steps - 1.0) - 4.0), 2e-3));
+        });
     }
 }
 
