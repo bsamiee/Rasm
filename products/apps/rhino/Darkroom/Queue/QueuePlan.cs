@@ -4,7 +4,6 @@ using Darkroom.Output.Formats;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
@@ -46,7 +45,7 @@ internal closed record QueueTarget {
 internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> entries, Seq<FileOutput> outputs,
     Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)> formats, Seq<RenderFinding> refusals) {
     internal sealed record Retention(Guid Work, DocumentStamp Stamp, Func<KeptGeneration, IO<Unit>> Record) {
-        private static readonly StoreCodec<CameraView> s_camera = DictionaryCodec.Info<CameraView>();
+        private static readonly StoreCodec<CameraView> s_camera = RhinoJson.Info<CameraView>();
 
         public Fin<Guid> Attempt(Guid entry, EncodedBytes grade, CameraView camera)
             => s_camera.Encode(camera).Map(encoded => ContentKeys.Of(nameof(Retention), hash => {

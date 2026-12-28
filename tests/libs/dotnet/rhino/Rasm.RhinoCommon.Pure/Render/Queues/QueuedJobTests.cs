@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
 using NodaTime;
-using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Queues;
 using Rasm.Storage;
@@ -18,7 +18,7 @@ public sealed class QueueReadingTests(Fixtures fixtures) {
     private static readonly WorkerId s_laptop = new("laptop", 1, Instant.FromUnixTimeSeconds(1));
     private static readonly NodaTime.Duration s_minute = NodaTime.Duration.FromMinutes(1);
 
-    private static readonly RenderProgram<int, int> s_study = new("Study", 2, DictionaryCodec.Info<int>(), DictionaryCodec.Info<int>(), static (_, _) => IO.fail<JobPlan>(Errors.Cancelled)) { Oldest = 1 };
+    private static readonly RenderProgram<int, int> s_study = new("Study", 2, RhinoJson.Info<int>(), RhinoJson.Info<int>(), static (_, _) => IO.fail<JobPlan>(Errors.Cancelled)) { Oldest = 1 };
 
     private readonly FakeTimeProvider _clock = new();
 

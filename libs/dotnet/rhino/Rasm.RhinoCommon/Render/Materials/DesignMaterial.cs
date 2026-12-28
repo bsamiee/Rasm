@@ -15,7 +15,6 @@ using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -305,7 +304,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
             .Map(design => new MaterialFinish(design) { Reading = (None, sources.Filter(static _ => Forming.IsFail), None) });
 
         Fin<MaterialDesign> Reopen((IDesignForming Forming, string Shaders) held)
-            => DictionaryCodec.Decoded(nameof(IDesignForming.Shaders), () => JsonSerializer.Deserialize<string[]>(held.Shaders)).Bind(paths => Session.Run(held.Forming.Open(text, toSeq(paths), origin)));
+            => RhinoJson.Decoded<string[]>(nameof(IDesignForming.Shaders), held.Shaders).Bind(paths => Session.Run(held.Forming.Open(text, toSeq(paths), origin)));
 
         Fin<MaterialDesign> Read(MaterialDesign design)
             => string.Equals(design.To(), text, StringComparison.Ordinal) && design.Origin == origin ? design

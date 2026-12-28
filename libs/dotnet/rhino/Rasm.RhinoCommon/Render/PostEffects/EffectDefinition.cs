@@ -9,7 +9,6 @@ using Foundation;
 using Metal;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Views;
@@ -46,13 +45,13 @@ public record EffectDefinition<TState>(TState Default) where TState : notnull {
     public Option<string> Help { get; init; }
     [field: MaybeNull]
     public JsonTypeInfo<TState> Codec {
-        get => field ?? DictionaryCodec.Info<TState>();
+        get => field ?? RhinoJson.Info<TState>();
         init;
     }
 
     public string Encoded(TState state) => JsonSerializer.Serialize(state, Codec);
 
-    public Fin<TState> Decoded(string text) => DictionaryCodec.Decoded(typeof(TState).Name, () => JsonSerializer.Deserialize(text, Codec));
+    public Fin<TState> Decoded(string text) => RhinoJson.Decoded(typeof(TState).Name, () => JsonSerializer.Deserialize(text, Codec));
 
     public IO<TState> Restored(Option<string> text)
         => text.Map(stored => IO.lift(() => Decoded(stored))).IfNone(() => Saved.Map(static saved => saved.Read).IfNone(() => IO.pure(Default)));

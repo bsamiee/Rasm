@@ -2,7 +2,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using NodaTime;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
@@ -18,7 +17,7 @@ namespace Rasm.RhinoCommon.Render.Queues;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Instant> Now) {
-    private static readonly JsonSerializerOptions s_options = new(DictionaryCodec.Options) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
+    private static readonly JsonSerializerOptions s_options = new(RhinoJson.Options) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
     private static readonly FileExtension s_model = FileExtension.Create(".3dm");
     private static readonly NamePart s_models = NamePart.Create("models");
     private static readonly NamePart s_tiles = NamePart.Create("tiles");
@@ -35,8 +34,8 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
     // --- [CODECS]
 
     internal static Fin<QueuedJob> Decoded(WorkId id, JsonElement data, Option<JsonElement> checkpoint)
-        => from job in DictionaryCodec.Decoded(nameof(QueuedJob), () => data.Deserialize<QueuedJob>(s_options))
-           from progress in checkpoint.Traverse(static saved => DictionaryCodec.Decoded(nameof(JobProgress), () => saved.Deserialize<JobProgress>(s_options))).As()
+        => from job in RhinoJson.Decoded(nameof(QueuedJob), () => data.Deserialize<QueuedJob>(s_options))
+           from progress in checkpoint.Traverse(static saved => RhinoJson.Decoded(nameof(JobProgress), () => saved.Deserialize<JobProgress>(s_options))).As()
            select job with { Id = id.To(), Progress = progress };
 
     internal static JsonElement Encoded<T>(T value) => JsonSerializer.SerializeToElement(value, s_options);

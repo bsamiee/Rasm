@@ -2,7 +2,7 @@ using Darkroom.Looks;
 using Darkroom.Output.Delivery;
 using NodaTime;
 using Rasm.Processes;
-using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Queues;
@@ -89,7 +89,7 @@ internal static partial class ViewRendering {
     private static readonly Atom<Option<PushAttachment>> s_picture = Atom(Option<PushAttachment>.None);
     private static readonly Ref<Option<ForkIO<Unit>>> s_power = Ref(Option<ForkIO<Unit>>.None);
 
-    internal static RenderProgram<ViewWork, ViewFrames> Program { get; } = new(nameof(Darkroom), 1, DictionaryCodec.Info<ViewWork>(), DictionaryCodec.Info<ViewFrames>(), Opened);
+    internal static RenderProgram<ViewWork, ViewFrames> Program { get; } = new(nameof(Darkroom), 1, RhinoJson.Info<ViewWork>(), RhinoJson.Info<ViewFrames>(), Opened);
 
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_changes).Signal() + RenderWorker.Changed;
 

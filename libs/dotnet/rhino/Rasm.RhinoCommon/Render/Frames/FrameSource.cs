@@ -1,7 +1,6 @@
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Text;
 using CommunityToolkit.HighPerformance;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
@@ -13,7 +12,6 @@ using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -24,7 +22,6 @@ using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Files;
-using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -113,8 +110,7 @@ public sealed record FrameMetadata(FileMetadata File, Option<CameraView> Camera,
            from guides in Field<Seq<RenderGuide>>(file, nameof(RenderGuide))
            select new FrameMetadata(file, view, region, guides);
 
-    private static Fin<Option<T>> Field<T>(FileMetadata file, string key)
-        => file.Fields.Find(key).Traverse(static text => new StoreCodec<T>.Json(DictionaryCodec.Info<T>()).Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text)))).As();
+    private static Fin<Option<T>> Field<T>(FileMetadata file, string key) => file.Fields.Find(key).Traverse(text => RhinoJson.Decoded<T>(key, text)).As();
 }
 
 public sealed class FrameSource : IRenderedFrame {

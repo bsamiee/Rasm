@@ -13,7 +13,6 @@ using Rasm.Materials;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -111,7 +110,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
     internal static Fin<string> Store() => Session.SettingsFolder.Map(static root => Path.Join(root.To(), nameof(DesignMaterial)));
 
     internal static Fin<MaterialBake> Read(string text)
-        => from bake in DictionaryCodec.Decoded(nameof(MaterialBake), () => JsonSerializer.Deserialize<MaterialBake>(text))
+        => from bake in RhinoJson.Decoded(nameof(MaterialBake), () => JsonSerializer.Deserialize<MaterialBake>(text))
            from folder in Store()
            select bake with { Folder = folder };
 

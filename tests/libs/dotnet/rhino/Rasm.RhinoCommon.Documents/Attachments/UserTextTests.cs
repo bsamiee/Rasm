@@ -61,13 +61,13 @@ public sealed class UserTextTests {
 
     [Fact]
     public async Task ValuesAndDocumentsOfAnObjectAreUserTextAPersonCanReadBesideOtherScopes() {
-        DocumentSet<int> rooms = new("Rooms", DictionaryCodec.Info<int>());
+        DocumentSet<int> rooms = new("Rooms", RhinoJson.Info<int>());
         (string? hardware, string? doors, string? west) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from attributes in use(static () => new ObjectAttributes())
             from seeded in Calls.Accepted(() => attributes.SetUserString("Hardware.Count", "17"))
             let id = doc.Objects.AddPoint(Point3d.Origin, attributes)
             from written in new UserTextAddress(Assert.IsType<PointObject>(doc.Objects.FindId(id))).Use(s_now,
-                store => store.Run(KeyValue.Set("Doors", "Count", 23, DictionaryCodec.Info<int>())) >> store.Run(rooms.Put("West", 37)))
+                store => store.Run(KeyValue.Set("Doors", "Count", 23, RhinoJson.Info<int>())) >> store.Run(rooms.Put("West", 37)))
             let held = doc.Objects.FindId(id).Attributes
             select (held.GetUserString("Hardware.Count"), held.GetUserString("Doors.Count"), held.GetUserString("Rooms.West"))));
 

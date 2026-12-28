@@ -1,6 +1,6 @@
 using System.Drawing;
 using System.Globalization;
-using System.Text;
+using System.Text.Json;
 using Darkroom.Grading;
 using Rasm.Editing.Properties;
 using Rasm.Imaging;
@@ -12,13 +12,11 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Files;
-using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
@@ -31,7 +29,6 @@ namespace Darkroom.Output.Formats;
 internal closed record OutputTarget {
     public Guid Recipe { get; init; }
 
-    private static readonly StoreCodec<CameraView> s_camera = DictionaryCodec.Info<CameraView>();
     private static readonly Seq<RenderChannel> s_standard = toSeq(MatteKind.Items)
         .Map<RenderChannel>(static matte => new RenderChannel.Standard(matte.Channel))
         .Add(new RenderChannel.Standard(RenderWindow.StandardChannels.DistanceFromCamera));
@@ -315,11 +312,10 @@ internal closed record OutputTarget {
            from product in IO.lift(static () => Session.Product)
            from resolution in stated.Match(Some: IO.pure, None: () => Resolution(doc))
            from created in IO.lift(static () => DarkroomPlugIn.Clock.GetLocalNow())
-           from encoded in IO.lift(camera.Traverse(static view => s_camera.Encode(view)
-               .Map(static stored => Encoding.UTF8.GetString(stored.Bytes.Span))).As())
            let fields = toMap(Seq((nameof(PlugIn.Version), plugIn.Version), (nameof(PlugIn.Id), product.ToString("D", CultureInfo.InvariantCulture)),
-               (nameof(Rhino.Render.RenderSettings.ImageUnitSystem), resolution.Unit.ToString())))
-           select new FileMetadata(plugIn.Name, created, resolution.PerInch, encoded.Fold(fields, static (held, view) => held.Add(nameof(CameraView), view)));
+               (nameof(Rhino.Render.RenderSettings.ImageUnitSystem), resolution.Unit.ToString()))
+               + camera.Map(static view => (nameof(CameraView), JsonSerializer.Serialize(view, RhinoJson.Options))).ToSeq())
+           select new FileMetadata(plugIn.Name, created, resolution.PerInch, fields);
 
     // --- [RENDERING]
 

@@ -5,6 +5,7 @@ using Darkroom.Output;
 using NodaTime;
 using Rasm.Editing;
 using Rasm.Imaging.Effects;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -163,8 +164,8 @@ internal sealed record ViewSet(Seq<QueuedRender> Entries, OutputCapture Output) 
 
 internal sealed record ViewWork(Guid Run, QueuedRender Entry, EncodedBytes Grade, OutputCapture Output) {
     private static readonly StoreCodec<EffectChain> s_effects = EffectCatalog.Standard.Info;
-    private static readonly StoreCodec<ViewWork> s_codec = DictionaryCodec.Info<ViewWork>();
-    private static readonly StoreCodec<DocumentStamp> s_stamp = DictionaryCodec.Info<DocumentStamp>();
+    private static readonly StoreCodec<ViewWork> s_codec = RhinoJson.Info<ViewWork>();
+    private static readonly StoreCodec<DocumentStamp> s_stamp = RhinoJson.Info<DocumentStamp>();
 
     public Option<FilePath> Document { get; init; }
     public Option<LocalDate> Date { get; init; }
