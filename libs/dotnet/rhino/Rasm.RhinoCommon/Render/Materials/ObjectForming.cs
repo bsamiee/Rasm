@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Runtime.Versioning;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Maps;
@@ -18,7 +17,6 @@ namespace Rasm.RhinoCommon.Render.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("Forms procedural materials on the objects that wear them, from what is measured around each. An object gets a material of its own, and the design stays one for all of them. Whatever the measurement asks for, only what a finish reads is measured")]
-[SupportedOSPlatform("macos")]
 public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     private sealed record Sheet(MeasuredObject Measured) : MaterialPlacement(TextureMappingType.MeshMappingPrimitive) {
         public override IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes)
@@ -47,8 +45,13 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     [Description("Texels along the longer side of the maps of one object at most. A larger object is formed in wider texels")]
     public int Side { get; init; } = 1 << 12;
 
-    private SurfaceMeasurement Measuring
-        => Measurement with { Measures = Measurement.Measures with { Properties = LaidObject.Reads } };
+    private IO<Seq<MeasuredObject>> Measured(RhinoDoc doc, Seq<ReachedSurface> surfaces, Seq<MeasuredObject> earlier = default)
+        => from finishes in surfaces.MapM(row => row.Material(doc).Bind(static material => IO.lift(MaterialFinish.Of(material)))).OnMainThread
+           from measured in Measuring(finishes.Somes()).Measure(doc, surfaces, earlier)
+           select measured;
+
+    private SurfaceMeasurement Measuring(params Seq<MaterialFinish> finishes)
+        => Measurement with { Measures = Measurement.Measures with { Properties = finishes.Bind(static finish => LaidObject.Reads(finish.Design)).Distinct().Strict() } };
 
     // --- [ASSIGNMENT]
 
@@ -57,7 +60,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
 
     [Description("The same for surfaces a caller holds. An edit given with its name is one undo step with the maps it leads to, as a stroke painted on a wall. Where forming fails, neither stays")]
     public IO<Seq<FormedMaterial>> Assign(RhinoDoc doc, Seq<ReachedSurface> surfaces, Option<(string Name, IO<Unit> Change)> edit = default)
-        => (from measured in Scopes.Acquired(Measuring.Measure(doc, surfaces.Filter(static row => row.Placed.Within.IsEmpty).Strict()))
+        => (from measured in Scopes.Acquired(Measured(doc, surfaces.Filter(static row => row.Placed.Within.IsEmpty).Strict()))
             from gamma in MaterialBake.Decoding(Some(doc))
             let first = measured.ChooseM(wall => Found(doc, wall)).Bind(worn => worn.MapM(wall =>
                 Readied(doc, wall).Bind(row => row.Baked(row.Stages[0], gamma).Map(bake => (Row: row, Bake: bake)))))
@@ -70,7 +73,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     public IO<Unit> Refine(RhinoDoc doc, MaterialTarget target)
         => (from reached in target.Reached(doc)
             from formed in Formed(doc, reached)
-            from measured in Scopes.Acquired(Measuring.Measure(doc, formed))
+            from measured in Scopes.Acquired(Measured(doc, formed))
             from gamma in MaterialBake.Decoding(Some(doc))
             from settled in measured.IterM(wall => Settled(doc, wall, gamma, Atom(HashSet<(Guid Owner, UInt128 Sheet)>())))
             select settled).Bracket();
@@ -117,7 +120,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
             select worn).Bracket().OnMainThread;
 
     private IO<Ready> Readied(RhinoDoc doc, Worn worn)
-        => from laid in LaidObject.Of(doc, worn.Finish, worn.Measured, Measuring.Measures)
+        => from laid in LaidObject.Of(doc, worn.Finish, worn.Measured, Measurement.Measures.Reach)
            from maps in laid.Maps()
            let texel = Texel.IfNone(() => worn.Finish.Width / worn.Finish.Texels)
            from stages in IO.lift(Seq(texel * 4, texel).Traverse(width => laid.Extent(Side, Some(width))).As())
@@ -160,7 +163,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     private IO<Unit> Renewed(RhinoDoc doc, Ref<Seq<MeasuredObject>> held, Atom<HashSet<(Guid Owner, UInt128 Sheet)>> offered)
         => from surfaces in Wearers(doc)
            from measured in (from earlier in held.ValueIO
-                             from made in Scopes.Acquired(Measuring.Measure(doc, surfaces, earlier), fresh => SurfaceMeasurement.Dropped(fresh, earlier))
+                             from made in Scopes.Acquired(Measured(doc, surfaces, earlier), fresh => SurfaceMeasurement.Dropped(fresh, earlier))
                              from prior in held.Exchange(_ => made)
                              from dropped in SurfaceMeasurement.Dropped(prior, made)
                              select made).BracketFail()
@@ -196,8 +199,8 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
 
     [Description("Properties of a finish on one object, in the lengths of the object, in a picture no wider or higher than side. The mesh of the answer has their texture coordinates, and is the caller's to dispose. Any property can be asked for, also those Rhino has no slot for")]
     public IO<(MaterialMaps Maps, MeasuredObject Surface)> Maps(RhinoDoc doc, ReachedSurface surface, MaterialFinish finish, int side, Seq<material_property> properties)
-        => (from measured in Scopes.Acquired(Measuring.Measure(doc, [surface]))
-            from laid in LaidObject.Of(doc, finish, measured[0], Measuring.Measures)
+        => (from measured in Scopes.Acquired(Measuring(finish).Measure(doc, [surface]))
+            from laid in LaidObject.Of(doc, finish, measured[0], Measurement.Measures.Reach)
             from source in laid.Maps()
             from extent in IO.lift(laid.Extent(side))
             from maps in MaterialBake.InBackground(source.Read(extent, properties))

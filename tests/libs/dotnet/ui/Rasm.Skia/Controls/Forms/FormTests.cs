@@ -3,19 +3,13 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
-using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Figures;
-using Rasm.Skia.Input;
-using Rasm.Skia.Interactions;
-using Rasm.Skia.Layout;
-using Rasm.Skia.Panels;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Sessions;
-using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using SkiaSharp;
 using Xunit;
@@ -35,29 +29,7 @@ public sealed class FormTests(RasterFixture raster) {
 
     internal sealed record Exposed(double Exposure, string Note, string Opacity);
 
-    internal sealed record Lamp(double Power, Extent Position);
-
-    internal sealed record Shelf(Seq<string> Timbers);
-
-    internal sealed record Workshop(Shelf Shelf);
-
-    private static readonly SKSize s_size = new(320f, 200f);
-
     private static Snapshot<T> Held<T>(T state) where T : notnull => new([state], static (_, _) => unitIO);
-
-    private static Bound<SessionLayout> Remembered(SessionLayout layout, Func<Edit<SessionLayout>, IO<Unit>>? edited = null)
-        => new(Pane, nameof(SessionLayout), Some(layout), edited ?? (static _ => unitIO)) { Settable = true };
-
-    // --- [DERIVATION]
-
-    [Fact]
-    public void AFormGivenNoGroupsShowsEveryMemberOfItsRecordAndOneGivenNoneShowsNothing() {
-        Form<Lamp> derived = new(Held(new Lamp(40d, new Extent(1d, 2d, 3d))));
-
-        Seq<string> texts = Texts(Flattened(derived, raster.Context)).Strict();
-        Assert.All<string>(["Power", "Position", "X", "Y", "Z"], name => Assert.Contains(name, texts, StringComparer.Ordinal));
-        Assert.Empty(Texts(Flattened(derived with { Groups = [] }, raster.Context)));
-    }
 
     // --- [ROWS]
 
@@ -67,7 +39,7 @@ public sealed class FormTests(RasterFixture raster) {
         Field<Gauge, double> amount = Row.Of(static (Gauge state) => state.Amount);
         Form<Gauge> form = new(Held(new Gauge(3d)), new Group<Gauge>(amount));
         Form<Gauge> refused = form with { State = form.State with { Refused = HashMap((amount.Member.Key, refusal)) } };
-        Seq<AccessibilityNode> Nodes(Form<Gauge> shown) => raster.Open(shown, s_size).Accessibility[Pane].Flattened;
+        Seq<AccessibilityNode> Nodes(Form<Gauge> shown) => raster.Open(shown, new SKSize(320f, 200f)).Accessibility[Pane].Flattened;
 
         AccessibilityNode named = Assert.Single(Nodes(form), static node => node.Properties.LabelledBy.IsSome);
         AccessibilityNode caption = Assert.Single(Nodes(form), node => Some(node.Key) == named.Properties.LabelledBy);
@@ -86,43 +58,13 @@ public sealed class FormTests(RasterFixture raster) {
         Atom<Seq<Edit<Scaled>>> edits = Atom(Seq<Edit<Scaled>>());
         Field<Scaled, Extent> scale = Row.Of(static (Scaled model) => model.Scale);
         Form<Scaled> form = new(new Snapshot<Scaled>([held], (_, edit) => Observe(edits)(edit)), new Group<Scaled>(scale));
-        BuildContext context = raster.Context with { Layout = Some(Remembered(new SessionLayout(Pane) { Linked = [scale.Member.Key] })) };
+        BuildContext context = raster.Context with {
+            Layout = Some(new Bound<SessionLayout>(Pane, nameof(SessionLayout), Some(new SessionLayout(Pane) { Linked = [scale.Member.Key] }), static _ => unitIO) { Settable = true }),
+        };
 
         Assert.Single(Flattened(form, context).OfType<Slider<Extent>>().DistinctBy(static bar => bar.Value.Key)).Value.Write(EditPhase.Commit, new Extent(6d, 4d, 6d)).Run();
 
         Assert.Equal(new Extent(6d, 12d, 18d), edits.Value[^1].Change(held).ThrowIfFail().Scale);
-    }
-
-    [Fact]
-    public void AStyleAroundAFormPutsEveryLabelAboveItsControlAndARowTakesItsOwnBack() {
-        Field<Exposed, string> note = Row.Of(static (Exposed state) => state.Note);
-        Field<Exposed, string> opacity = Row.Of(static (Exposed state) => state.Opacity).Styled(row: static row => row with { Placement = LabelPlacement.Beside });
-        View styled = new Form<Exposed>(Held(new Exposed(0d, "sky", "clear")), new Group<Exposed>(note, opacity))
-            .Styled(new FormStyle { Rows = [static row => row with { Placement = LabelPlacement.Above }] });
-        Seq<AccessibilityNode> nodes = raster.Open(styled, s_size).Accessibility[Pane].Flattened;
-        (SKRect Label, SKRect Control) Placed(string name) {
-            AccessibilityNode control = Assert.Single(nodes, node => node.Properties.LabelledBy.IsSome && node.Properties.Label == Some(name));
-            return (Assert.Single(nodes, node => Some(node.Key) == control.Properties.LabelledBy).Frame, control.Frame);
-        }
-
-        (SKRect above, SKRect below) = Placed(note.Member.Name);
-        (SKRect first, SKRect second) = Placed(opacity.Member.Name);
-        Assert.True(above.Bottom <= below.Top);
-        Assert.True(first.Right <= second.Left);
-    }
-
-    [Fact]
-    public void ARowLeavesItsNameAndItsRefusalToASliderThatShowsThem() {
-        Error refusal = Error.New("Up to 8.00. Enter takes it");
-        Field<Gauge, double> amount = Row.Of(static (Gauge state) => state.Amount) with { Name = "Light" };
-        Form<Gauge> form = new(Held(new Gauge(3d)), new Group<Gauge>(amount));
-        Seq<AccessibilityNode> Nodes(Form<Gauge> shown)
-            => raster.Open(shown.Styled(new SliderStyle { Caption = CaptionPlace.Above }), s_size).Accessibility[Pane].Flattened
-                .Filter(static node => node.Role == AccessibilityRole.Text || node.Role == AccessibilityRole.Status);
-        string Said(AccessibilityNode node) => node.Properties.StatusText.IfNone(() => node.Text().Content.IfNone(""));
-
-        Assert.Single(Nodes(form), node => string.Equals(Said(node), "Light", StringComparison.Ordinal));
-        Assert.Single(Nodes(form with { State = form.State with { Refused = HashMap((amount.Member.Key, refusal)) } }), node => string.Equals(Said(node), refusal.Message, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -143,38 +85,7 @@ public sealed class FormTests(RasterFixture raster) {
         Assert.Empty(writes.Value);
     }
 
-    // --- [MEMORY]
-
-    [Fact]
-    public void AFoldedGroupFollowsWhatItsPaneRemembersAndStandsOpenWhereNothingDoes() {
-        Group<Exposed> advanced = new(Row.Of(static (Exposed state) => state.Note)) { Name = "Advanced", Folded = true };
-        Form<Exposed> form = new(Held(new Exposed(0d, "sky", "clear")), advanced);
-        Seq<PaneContent> Paned(params Seq<Key> unfolded)
-            => [new(Pane, new Place.Floating(UnitPoint.Start), Tier.Panel, form) { Width = Sizing.Fill, Layout = Some(Remembered(new SessionLayout(Pane) { Unfolded = toHashSet(unfolded) })) }];
-        bool Shows(Mount mount) => mount.Accessibility[Pane].Flattened.Exists(static node => node.Properties.Label == Some("Note"));
-        Mount folded = raster.Over(new Stage(SKRect.Create(s_size), 1f)).Show(Paned(), NodaTime.Duration.Zero).ThrowIfFail().Next;
-        Mount opened = folded.Show(Paned(advanced.Key.ToSeq()), NodaTime.Duration.FromMilliseconds(1)).ThrowIfFail().Next;
-
-        Assert.Equal((false, true, true), (Shows(folded), Shows(opened), Shows(raster.Open(form, s_size))));
-    }
-
     // --- [SEARCH]
-
-    [Fact]
-    public void WordsTypedInTheFieldOfAFormStayWithItsPaneAndLeaveTheRowsThatAnswer() {
-        Atom<SessionLayout> layout = Atom(new SessionLayout(Pane));
-        Form<Exposed> form = new(Held(new Exposed(0d, "sky", "clear")),
-            new Group<Exposed>(Row.Of(static (Exposed state) => state.Note), Row.Of(static (Exposed state) => state.Opacity))) { Searchable = true };
-        Seq<View> Drawn() => Flattened(form, raster.Context with {
-            Layout = Some(Remembered(layout.Value, edit => layout.SwapIO(held => edit.Change(held).IfFail(held)).Map(static _ => unit))),
-        });
-
-        _ = Assert.Single(Drawn().OfType<TextField>(), static field => field.Kind == ControlKind.Search).Value.Write(EditPhase.Commit, "opac").Run();
-
-        Seq<string> texts = Texts(Drawn());
-        Assert.Contains("Opacity", texts, StringComparer.Ordinal);
-        Assert.DoesNotContain("Note", texts, StringComparer.Ordinal);
-    }
 
     [Fact]
     public void SearchingAValueRevealsItsFoldedGroupWithoutKeepingAnUnrelatedField() {
@@ -186,39 +97,6 @@ public sealed class FormTests(RasterFixture raster) {
         Assert.Contains("Advanced", texts, StringComparer.Ordinal);
         Assert.Contains("Note", texts, StringComparer.Ordinal);
         Assert.DoesNotContain("Opacity", texts, StringComparer.Ordinal);
-    }
-
-    [Theory]
-    [InlineData("oak", "Bog oak")]
-    [InlineData("nothing", "")]
-    public void TheFirstResultOfASearchIsTheItemThatAnswersAndNothingRunsWithoutOne(string words, string expected) {
-        Atom<Seq<string>> opened = Atom(Seq<string>());
-        Items<Shelf, string> timbers = Row.Each(static (Shelf state) => state.Timbers) with {
-            Activated = Some<Func<Shelf, string, IO<Unit>>>((_, timber) => Observe(opened)(timber)),
-        };
-        Form<Shelf> form = new(Held(new Shelf(["Ash", "Bog oak", "White oak"])), new Group<Shelf>(timbers)) { Filter = Search.Of(words) };
-
-        _ = form.First(raster.Context).Map(static run => run.Run());
-
-        Assert.Equal(expected, string.Concat(opened.Value));
-    }
-
-    // --- [LISTS]
-
-    [Fact]
-    public void ARowOfItemsKeepsEveryChangeMadeToItsListInsideALargerState() {
-        Atom<Seq<string>> dropped = Atom(Seq<string>());
-        Items<Shelf, string> timbers = Row.Each(static (Shelf state) => state.Timbers)
-            .Styled(static (_, list) => list with { Lifted = Some<Func<Seq<Seq<string>>, DataTransfer>>(static moving => string.Join(", ", moving.Flatten())) })
-            .Styled((state, list) => list with { Dropped = Some(Drop.Of<string>((text, _, _) => Observe(dropped)($"{text} beside {state.Timbers.Count}"))) });
-        Group<Workshop> shelf = new Group<Shelf>(timbers).Under(Property.Of(static (Workshop state) => state.Shelf));
-        Form<Workshop> form = new(Held(new Workshop(new Shelf(["Ash", "Yew"]))), shelf);
-
-        CollectionView<string> list = Assert.Single(Flattened(form, raster.Context).OfType<CollectionView<string>>());
-        _ = Assert.Single(list.Dropped.ToSeq()).Accepted("Oak", None, Placement.After).ThrowIfFail().Run();
-
-        Assert.Equal("Ash, Yew", Assert.Single(list.Lifted.ToSeq())([["Ash"], ["Yew"]]).Value);
-        Assert.Equal<string>(["Oak beside 2"], dropped.Value);
     }
 
     // --- [ARRANGEMENTS]

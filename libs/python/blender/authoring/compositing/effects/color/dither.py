@@ -34,7 +34,7 @@ from rasm.nodes.settings.images import image_texture
 from rasm.rasters.files.buffers import blue_noise_tpdf, Coding, Depth, IntegerDepth
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile, read_file
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.render.capture.results import Finish
@@ -147,15 +147,15 @@ def write_diffused_copy(scene: bpy.types.Scene, file: Written, addon: Addon) -> 
             )
 
         def displayed(source: ImageFile) -> Outcome[ImageFile]:
-            window = file.display.filter(lambda held: (held.height, held.width) != source.pixels.shape[:2])
-            return window.map(partial(cropped, source)).default_value(Ok(source))
+            window = file.display
+            return Ok(source) if window is None or (window.height, window.width) == source.pixels.shape[:2] else cropped(source, window)
 
         return read_file(path, config).bind(displayed).bind(diffused)
 
     def copied(found: tuple[Dither, ...]) -> Outcome[None]:
         match tuple(held.copy_depth.stored for held in found if held.method is DitherMethod.DIFFUSED):
             case (depth, *_) if scene.render.use_compositing:
-                suffix = Format.writer("png").map(lambda row: row.suffixes[0]).to_result_with(partial(Fault.of, Reason.ABSENT, "OpenImageIO writers", member="png"))
+                suffix = present("OpenImageIO writers", "png", Format.writer("png").map(lambda row: row.suffixes[0]))
                 return suffix.bind(partial(written, depth))
             case _:
                 return Ok(None)

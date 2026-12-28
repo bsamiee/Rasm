@@ -47,9 +47,9 @@ internal static class ViewportHandles {
             => Spatial(effect)
                 + Frame.Camera.Sheet.Each(State<T, T>(effect.Id).Derived
                     + (effect is Effect<FlareScene> { State.Lamps: var lamps } ? lamps : []).Map((_, at) => Focus(effect.Id,
-                        held => held is Effect<FlareScene> { State.Lamps: var placed } ? placed.At(at).Bind(static lamp => lamp is FlareSource.Point point ? Some(point) : None) : None,
-                        Fin<Effect> (held, point) => held is Effect<FlareScene> flare
-                            ? flare with { State = flare.State with { Lamps = flare.State.Lamps.Map((lamp, index) => index == at ? point : lamp).Strict() } }
+                        held => held is Effect<FlareScene> { State.Lamps: var placed } ? placed.At(at).Bind(static lamp => lamp.Place is LampPlace.Seen seen ? Some(seen) : None) : None,
+                        Fin<Effect> (held, seen) => held is Effect<FlareScene> flare
+                            ? flare with { State = flare.State with { Lamps = flare.State.Lamps.Map((lamp, index) => index == at ? lamp with { Place = seen } : lamp).Strict() } }
                             : Fault.Of(FinishingReason.Missing, held.Id)).Derived.Filter(static bound => bound is Bound<Vector2> { Value.IsSome: true })).Flatten())
                 + Monoid.combine(effect.Where.Layers.Map((layer, at) => Placed(effect.Id, layer.Source, at)));
 
@@ -83,7 +83,7 @@ internal static class ViewportHandles {
                     shape => Some(shape.Region.Bounds(Frame.Extent)),
                     (shape, area) => shape.Region.Filling(area, Frame.Extent).Map(region => shape with { Region = region })).Of(static area => area)),
                 CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Soil or CoverageSource.Image or CoverageSource.Light or CoverageSource.Color
-                    or CoverageSource.Peaks or CoverageSource.Distance or CoverageSource.Elevation
+                    or CoverageSource.Peaks or CoverageSource.Dust or CoverageSource.Distance or CoverageSource.Elevation
                     or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
             };
 
@@ -106,11 +106,11 @@ internal static class ViewportHandles {
                 && (session.Hidden || ((session.Tool != PanelInterface.Files || !ProofRows.HasProof(state, session)) && !state.ShowsSheet)))))
             .Map(session => {
                 bool bare = session.Hidden || view.CornerHeld;
+                bool lighting = !bare && session.Tool == PanelInterface.Render && !state.RenderingPreview
+                    && SceneLighting.InModel(workspace.Document) && SceneLighting.Focused(state).IsSome;
                 return view.ViewportComparison.Filter(_ => !bare).Match(
-                    Some: styles => ComparisonStrip.Shown(workspace, styles).IfNone(Widget.Empty),
+                    Some: styles => ComparisonStrip.Shown(workspace, styles).IfNone(Widget.Empty) + (lighting ? SceneLighting.Handles(workspace) : Widget.Empty),
                     None: () => {
-                        bool lighting = !bare && session.Tool == PanelInterface.Render && !state.RenderingPreview
-                            && SceneLighting.InModel(workspace.Document) && SceneLighting.Focused(state).IsSome;
                         Widget picture = state.Picture.Frame.Filter(_ => view.CornerHeld || (view.CameraPlayback.IsNone && !lighting
                                 && (session.Tool != PanelInterface.Views || !view.ShowViewport)
                                 && (session.Tool != PanelInterface.Picture || !state.ShowingModel || view.Tool.IsSome || view.Proof.IsSome)))
@@ -229,7 +229,7 @@ internal static class ViewportHandles {
                 from print in state.Picture.Prints.Find(entry.Id)
                 from stack in entry.Stack(state.Looks, state.Stack).ToOption()
                 let camera = print.Camera
-                let behind = state.Picture.LiveCamera.Exists(live => camera.Sheet.Plane.DistanceTo(live.Pose.Frame.Origin) < 0d)
+                let behind = state.Picture.Viewer.Exists(viewer => camera.Sheet.Plane.DistanceTo(viewer.Camera.Pose.Frame.Origin) < 0d)
                 select new WidgetPart(new CameraPicture(camera, entry.Id, (print, stack), size =>
                     PictureCache.Of(state.Document).Kept(state.Document, print.Source, KeptSize.Picture, frame => RenderPicture.Shown(state, frame, new PictureKind.Graded(stack))(size))) {
                     Projection = new PictureProjection.Standing(),
@@ -315,7 +315,7 @@ internal static class ViewportHandles {
             Option<Effect> film = workspace.Value.Stack.Effects.Find(effect => key.Within(PanelInterface.KeyOf(effect.Id)));
             bool track = BaseAdjustments.IsMain(key);
             Option<UnitRect> strip = from effect in film
-                                     where key.Within(new Key.Named(nameof(StripContent.Strengths)))
+                                     where key.Within(new Key.Named(nameof(StripSource.Strengths)))
                                      from layout in workspace.Session.Bind(StripLayout.Of)
                                      from crop in Filmstrip.StrengthCrop(workspace.Value, layout, effect)
                                      select crop;
@@ -342,7 +342,7 @@ internal static class ViewportHandles {
             WidgetPart locate = new(new Primitive.Label(Wording.Write(LocalText.Culture, "Check.Locate"), new ScalarPoint(44d, 20d, 0d))) {
                 Frame = frame, Role = WidgetRole.Tile,
                 Input = new PartInput.Press(new StateEdit((_, _) => new CameraFit.Extents(box)
-                    .Apply(doc, new ViewportTarget.Active(), new Redraw.AllViews()).Map(static _ => unit))),
+                    .Apply(doc, ViewportTarget.Active, new Redraw.AllViews()).Map(static _ => unit))),
             };
             return new Widget([
                 new WidgetPart(new Primitive.Object(id)) { Role = WidgetRole.Modified, Style = color, Tooltip = label },
@@ -361,7 +361,7 @@ internal static class ViewportHandles {
             Option<KeyPlanSnapshot> plan = KeyPlanSnapshot.Held(workspace);
             return CameraGuides.RailHandles(state, entry, guides: plan.ForAll(static snapshot => snapshot.Tracks.IsEmpty)) + plan.Map(snapshot =>
                 CameraGuides.Traces(snapshot.Tracks) + CameraGuides.CueStations(workspace, entry, snapshot.Cues)
-                + snapshot.Displayed(workspace.View).Find(camera => camera.Entry == workspace.View.Entry)
+                + snapshot.Displayed(workspace.View).Find(camera => camera.Key == PanelInterface.KeyOf(entry.Id))
                     .Filter(camera => !workspace.Picture.LiveCamera.Exists(live => camera.Camera.SameProjection(live)))
                     .Map(static camera => CameraGuides.Frustum(camera.Camera)).IfNone(Widget.Empty)).IfNone(Widget.Empty);
         }).IfNone(Widget.Empty);

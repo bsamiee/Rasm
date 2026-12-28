@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -98,9 +99,9 @@ public sealed record Selection(
     public IO<Unit> Select(RhinoDoc doc, SelectionChange change)
         => (from resolved in IO.lift(() => Resolve(doc))
             from prior in Read(doc)
-            from applied in IO.lift(() => Applied(doc, change, resolved))
-                | @catch(error => IO.lift(() => prior.Resolve(doc).Bind(held => prior.Applied(doc, SelectionChange.Replaced, held)))
-                    .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Unit>(error))
+            from applied in IO.lift(() => Applied(doc, change, resolved)).Ensuring(outcome => outcome.IsFail
+                ? IO.lift(() => prior.Resolve(doc).Bind(held => prior.Applied(doc, SelectionChange.Replaced, held)))
+                : unitIO)
             select applied).OnMainThread;
 
     private Fin<Unit> Applied(

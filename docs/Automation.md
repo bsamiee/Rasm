@@ -1,10 +1,10 @@
 # [AUTOMATION]
 
-Rasad and Atelier read and drive macOS applications through Accessibility actions, application scripting, and process-targeted input.
+Agents use Rasad and Atelier to inspect and drive macOS applications. Use Interface Inspector's Swift source to trace the same Accessibility operations when developing libraries, products and automation tools.
 
 ## [01]-[PARTS]
 
-Rasad and Atelier share an automation server. Each product supplies an entry point and instructions, passing its application scripts, object renders, log folders and interface descriptions to `AutomationToolkit.layer`.
+[Rasad](../products/macos/rasad/server/main.ts) and [Atelier](../products/apps/adobe/atelier/server/main.ts) each run a server built from [AutomationToolkit](../libs/typescript/ai/automation-tools/toolkit.ts). Each entry point supplies instructions and selects the scripts, object renders, log folders and interface descriptions its tools support.
 
 - `AutomationToolkit.serve` starts a product from its launch agent, and `program` starts one from a terminal or an MCP client over stdio
 - `AutomationTools.Limits` holds what an answer returns where a call names no number, and each server flag changes one limit
@@ -29,7 +29,7 @@ Each Adobe application states itself once for both programs that use it:
 
 ## [02]-[RUNTIME]
 
-Each product runs as a Node process and a Swift process:
+Rasad and Atelier each run a Node process and a Swift process.
 
 ```mermaid
 flowchart LR
@@ -71,7 +71,7 @@ Swift pushes changes to installed applications, running instances, application e
 
 ### [03.1]-[ACCESSIBILITY]
 
-[AccessibilityControl](../libs/swift/macos/AccessibilityControl) owns Accessibility elements, typed reads and writes, actions, notifications and hierarchy capture. [WindowServer](../libs/swift/macos/WindowServer) associates those elements with windows and owns display and Space operations. Automation keeps session references, input routing and action evidence. [Interface Inspector](../products/macos/inspector) uses the public Swift API directly. Rasad and Atelier share the automation path and run independently of the inspector.
+[AccessibilityControl](../libs/swift/macos/AccessibilityControl) owns Accessibility elements, typed reads and writes, actions, notifications and hierarchy capture. [WindowServer](../libs/swift/macos/WindowServer) associates those elements with windows and owns display and Space operations. Automation keeps session references, input routing and action evidence. [Interface Inspector](../products/macos/inspector) uses the public Swift API directly. Both servers query applications directly and run independently of Inspector.
 
 Use one client for related reads. `withClient` awaits `finish()` on exit, so return the values you need outside the scope.
 
@@ -100,27 +100,66 @@ func windowTitle(in application: NSRunningApplication) async throws(Accessibilit
 
 ### [03.2]-[INSPECTION]
 
-The [inspect tool](../libs/typescript/ai/automation-tools/handlers/inspect.ts) sends point and hierarchy requests through [query](../libs/typescript/macos/automation/interface/query.ts). Choose a root with `in` or pick a point with `at`. This `inspection` starts at the target application and follows two levels of children for roles and titles.
+For Adobe document changes, use Atelier's document tools or `execute_script`. For interface work, start with the semantic tree that `act` and `view` use. Native reads through [`inspect`][handler] expose macOS Accessibility (AX) data before Automation classifies controls and Atelier adds plug-in content.
+
+1. Call `applications` with `{"action":"list"}`. Use `drivenBy` to select the server, then pass `{"action":"open","application":"<instance ID>"}`
+2. Reuse the server's `handle`. Identify the window and control in the returned tree or call `inspect` with `find` and `kind`
+3. Continue a collection with `next.in` and `next.from` as `in` and `from`. Treat `remembered` entries as earlier observations
+4. For a missing or ambiguous control, inspect the smallest native branch that can explain the difference
+
+Use `find`, `kind`, `unopened`, `from` and `wait` on semantic reads. For native reads, choose one of `query`, `inspection` or `parameterized` per call. A point or session reference alone selects `inspection`.
+
+| [INDEX] | [GOAL]                     | [INSPECT_ARGUMENTS]                                     | [RESULT]                    |
+| :-----: | :------------------------- | :------------------------------------------------------ | :-------------------------- |
+|  [01]   | Identify focus             | `{"in":{"_tag":"focused"},"inspection":{"maxDepth":0}}` | `inspection.root`           |
+|  [02]   | Identify a visible control | `at: [x, y]` with the `image` ID from `view` as `space` | Hit node and actions        |
+|  [03]   | Find native elements       | `query` with `candidates`, `matching` and `attributes`  | `query.matches`             |
+|  [04]   | Discover capabilities      | `in` with a live reference and `inspection.details`     | `inspection.nodes`          |
+|  [05]   | Locate text                | `in` with a text reference and `parameterized`          | `parameterized.observation` |
+
+Point inspections default to the hit element, including geometry and action descriptions. Use `in` to restrict the hit to a window. Other inspections default to the root and one level of children. Omit both `in` and `at` in a native request to start at the application.
+
+For the first four UTF-16 code units of a text element, pass `parameterized: {"_tag":"boundsForRange","start":0,"end":4}`. The end is exclusive. For `rangeForPosition`, the outer `at` selects the element and the inner `at` selects the text position. Both use the same space.
+
+### [03.3]-[CONTROL_DISCOVERY]
+
+Suppose `inspect` with `{"find":"Snap to Grid","kind":"toggle"}` misses a checkbox in a fixture. Use `view` to locate the checkbox, then `inspect` at that point. In this example the hit node reports `AXRole` of `AXCheckBox` and `AXIdentifier` of `snapToGrid`. Reuse the observed role and identifier after the window moves. Pass the current `handle` alongside these arguments.
 
 ```json
 {
-    "inspection": {
-        "attributes": ["AXRole", "AXTitle"],
-        "relationships": ["AXChildren"],
-        "maxDepth": 2,
-        "maxNodes": 40
+    "query": {
+        "candidates": { "_tag": "descendants", "depth": 4 },
+        "matching": { "role": "AXCheckBox", "identifier": "snapToGrid" },
+        "attributes": ["AXEnabled", "AXValue"],
+        "limit": 2
     }
 }
 ```
 
-- Pass a returned `{ session, slot }` as `in` for another inspection, `of` for `view` or `at` for an action
-- References belong to one application session. Inspect again after a restart or when the session evicts a slot
-- Read `limits`, the `unbound` count and each attribute's `observation` before treating a missing child as absent
-- A point inspection starts at depth zero with identity, help, geometry, enabled and focused state, and action descriptions. Other roots default to one level of children and identity fields
-- Select `actions`, `actionDescriptions` or `parameterizedAttributes` in `inspection.details`. Use `allAttributes` there to discover the provider's attributes and omit `inspection.attributes`. A failed list or description carries its own error
-- Use `maxArrayCount` to bound each collection. The returned `offset` and `count` describe its page start and reported total. An unresolved reference, an omitted item and a malformed value have different meanings
-- To continue the root's children at index 20, pass `"arrayOffsets": { "AXChildren": 20 }` inside `inspection`
-- Set `inspection.xml` to `metadata` or `unprotected` to receive a separate XML resource. The choice applies only to that resource
+Requesting two matches reveals duplicate identifiers. Narrow the search with `in: {"_tag":"window","id":42}` using the current window number. Read `query.visited` and `query.limits` before inferring absence or uniqueness. A depth limit can hide a second match.
+
+Use the live reference once the match is unambiguous.
+
+1. Pass `query.matches[0].reference` as `in` with `inspection: {"maxDepth":0,"attributes":[],"details":["actions"]}` to read available actions
+2. For an enabled checkbox offering `AXPress`, send one `act` step with the reference as `at` only when the observed value needs to change
+3. Read `AXValue` again with the reference as `in` and `inspection: {"maxDepth":0,"attributes":["AXValue"]}` to confirm the resulting state
+
+Once `inspect` returns the labeled toggle and its value, use its semantic `ref` for routine work. For asynchronous changes, use `wait` on a semantic read or read the affected native field directly.
+
+### [03.4]-[PARTIAL_RESULTS]
+
+Read only the fields and relationships the task needs.
+
+- Use `inspection.root` or a match's `{ session, slot }` as `in` for `inspect`, `of` for `view` or `at` in `act`
+- Resolve references again after a session restart or slot eviction. Keep live references and image IDs out of SDK defaults and fixtures
+- Set `maxDepth`, `maxNodes` and `maxArrayCount` to bound a hierarchy. Use `relationships` to follow specific edges such as `AXChildren`
+- Read `inspection.limits`, `unbound` and node errors before concluding a child is absent. An unbound element has no session reference
+- For a paged edge, read `count`, `countError` and `nextOffset`. Make its parent the root and pass the next index in `arrayOffsets` under the edge name
+- Request `actions`, `actionDescriptions` or `parameterizedAttributes` in `inspection.details`. Each list or description can fail independently
+- For attribute discovery, include `allAttributes` in `details` and omit `attributes`. Set `attributes: []` to request no attribute values
+- Preserve `refused` and its code, `unanswered`, `malformed`, `missing`, `null` and `protected` observations. None establishes a false value
+- Set `xml` to `metadata` inside `inspection` for a separate XML resource without user text. Structured fields follow the requested projection
+- `unprotected` XML can include labels and values. Keep examples and regression cases limited to synthetic content
 
 ## [04]-[HANDLES]
 
@@ -145,8 +184,8 @@ Target and attachment decide what an agent hears.
 - Attachments last for the handle's life, by bundle, through target changes, quits, crashes, and relaunches by any route
 - Target instances and instances a running call holds use active observation, which registers the session's supported Accessibility notifications
 - `act` and `inspect` use active observation on any instance they reach
-- Active observation sets `AXManualAccessibility` in every application, as older Electron builds its page tree without accepting it, and passive observation clears it
-- Web areas of Chromium that state no language are in its basic mode, which leaves out placeholders, headings, tables and marks. The session sets `AXEnhancedUserInterface` once, and the next read waits out `SessionPolicy.webContentDelay`
+- Active observation requests `AXManualAccessibility`. The session tracks which switches to restore on passive observation or close
+- When manual accessibility is unavailable and a Chromium web area reports a node ID without a language, the session tries `AXEnhancedUserInterface`. A successful write starts `SessionPolicy.webContentDelay`
 - Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation, and for destroyed elements to see a dialog close
 - Passive sessions read a window when the window server reports it, which is how they see a new dialog. Changes inside a window cause no read
 - After each read a session rests for `SessionPolicy.observationRest` times as long as the read took (4 by default), so an app that never stops changing spends at most a fifth of its time answering. Steps and quits end the rest at once
@@ -187,7 +226,7 @@ Input can stop before delivery when it would interfere with another action.
 | :-----: | :------------------- | :--------------------------------------------- | :------------------------------ |
 |  [01]   | `startsWindowDrag`   | Press on a draggable background or window edge | Set the frame or name a control |
 |  [02]   | `hardwareButtonHeld` | Press while the user holds a pointer button    | Retry after release             |
-|  [03]   | `foregroundRequired` | Access to a background application’s menu bar  | `act` observing `foreground`    |
+|  [03]   | `foregroundRequired` | Access to a background application's menu bar  | `act` observing `foreground`    |
 
 Steps on a background application keep it there through the permitted front list of LaunchServices, which holds every other application while the step runs:
 - An application the list leaves out cannot come forward by click, Dock or ⌘Tab, so no hold outlasts `SessionPolicy.foregroundHoldLimit` (30 seconds by default)
@@ -217,16 +256,83 @@ Events pass from a running instance to each interested handle:
 3. `notices.ts` filters events per handle into notices without `sequence` or `at`, while `inspect` and `act` return each event's `change`
 4. `registry.ts` in `libs/typescript/ai/mcp` queues notices on the handle, and `run-tool-call.ts` drains them to the next shared-handle call that answers
 
+### [07.1]-[DIAGNOSTICS]
+
+For an `early` reply, look for the matching `finished` notice before repeating a call. For an uncertain action, read the affected state first. A second press can undo the first.
+
+Use [`diagnostics`](../libs/typescript/ai/automation-tools/handlers/diagnostics.ts) with the instance ID as `application` for a hang, crash or missing application response. Omit `application` to investigate the automation server. Limit the time span with `since` in milliseconds, filter log text with `find` and cap entries of each kind with `limit`. Atelier includes available UXP logs for the selected Adobe application. Check `unreadable` and the `unified` result for failed reads before interpreting an empty log.
+
 ## [08]-[CHANGES]
 
-Changes go to the behavior's owner, and behavior both products share stays in `libs/`:
-- Accessibility bindings, notifications and hierarchy capture -> `libs/swift/macos/AccessibilityControl`
+### [08.1]-[SDK_AND_PRODUCT_DEVELOPMENT]
+
+Target Inspector through Rasad when working on Inspector's own UI. To develop another product, query that product directly. Import `AccessibilityControl` for typed element access or `Automation` for session queries, input and captures. Keep Inspector's SwiftUI views and selection state in the app.
+
+Trace the same operation through Inspector and Automation.
+
+| [INDEX] | [OPERATION]                              | [INSPECTOR]                        | [AUTOMATION]                        |
+| :-----: | :--------------------------------------- | :--------------------------------- | :---------------------------------- |
+|  [01]   | Attributes, actions and typed parameters | [ElementInspection.swift][element] | [InterfaceQuery.swift][query]       |
+|  [02]   | Paged relationships and XML              | [HierarchyCapture.swift][capture]  | [Inspection.swift][projection]      |
+|  [03]   | Focus changes and element lifetime       | [Inspection.swift][focus]          | [SessionLifecycle.swift][lifecycle] |
+
+[element]: ../products/macos/inspector/Elements/ElementInspection.swift
+[query]: ../libs/swift/macos/Automation/Interface/InterfaceQuery.swift
+[capture]: ../products/macos/inspector/Hierarchy/HierarchyCapture.swift
+[projection]: ../libs/swift/macos/Automation/Interface/Inspection.swift
+[focus]: ../products/macos/inspector/Inspection.swift
+[lifecycle]: ../libs/swift/macos/Automation/Session/SessionLifecycle.swift
+
+For the checkbox example, `session` is the target's existing `ApplicationSession`. The Swift query returns the same projected fields as the agent request.
+
+```swift
+let result = try await session.query(
+    .init(
+        candidates: .descendants(depth: 4),
+        matching: .init(role: .checkBox, identifier: "snapToGrid"),
+        attributes: [.enabled, .value],
+        limit: 2
+    )
+)
+```
+
+Compare the SDK result with the agent's observation for the same instance, window and state. Fix the first place that loses information.
+
+- For a missing role, label, value or action, fix the reusable control in `libs/` or the product view that supplies it
+- For a value lost during a typed read, fix the binding or conversion in [AccessibilityControl](../libs/swift/macos/AccessibilityControl)
+- For a missing semantic toggle, trace `.checkBox` to `.toggle` in [Control.swift][control] and its inclusion in [InterfaceTree.swift][tree]
+- For a field present in Swift but absent from the tool result, compare the [query schema][schema], [handler][handler] and [tool result][tool]
+- For a plug-in path reporting `Unsupported` for `nativeElement`, use Atelier's semantic path or linked document tools
+
+[control]: ../libs/swift/macos/Automation/Interface/Control.swift
+[tree]: ../libs/swift/macos/Automation/Interface/InterfaceTree.swift
+[schema]: ../libs/typescript/macos/automation/interface/query.ts
+[handler]: ../libs/typescript/ai/automation-tools/handlers/inspect.ts
+[tool]: ../libs/typescript/ai/automation-tools/tools.ts
+
+### [08.2]-[TOOL_EXTENSIONS]
+
+An application can advertise more parameterized attributes than `inspect` accepts. For example, Inspector uses [`styleRangeForIndex`](../libs/swift/macos/AccessibilityControl/Attributes/ParameterizedAttribute.swift) to find the range sharing a text style at a UTF-16 index. The tool exposes `rangeForIndex` for the character range at that index. Use the [tool schema][schema] to determine which reads agents can request.
+
+To expose a new parameterized read through both products, follow `rangeForIndex` through the existing `query` RPC.
+
+1. Reuse the typed attribute from `AccessibilityControl`. Keep Inspector's field parsing and display code in the app
+2. Add the request to [Swift `InterfaceQuery.Parameterized`][query]. Preserve content protection, range bounds and per-field failures in the read
+3. Extend [TypeScript `InterfaceQuery.Parameterized`][schema]. [`inspect`][tool] uses that schema directly
+4. Change the [handler][handler] only for tool-specific work such as translating image coordinates to screen points
+
+Use the [Swift query cases](../tests/libs/swift/macos/Automation/Interface/InterfaceQueryTests.swift) or [tool fixtures](../tests/libs/typescript/ai/automation-tools/handlers/inspect.test.ts) for regressions where the behavior changed. Repeat the agent's original operation on an owned fixture. For the checkbox, the agent should find the labeled toggle after a window move, change its state once and read the new value.
+
+### [08.3]-[OWNERSHIP]
+
+Keep shared behavior in `libs/` and product choices in their entry points.
+
 - Window association, displays and Spaces -> `libs/swift/macos/WindowServer`
 - Session references, input routing and captures -> `libs/swift/macos/Automation`
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
 - Which events become notices -> `notices.ts` in `libs/typescript/ai/automation-tools`
 - When notices reach an agent -> `libs/typescript/ai/mcp/run-tool-call.ts`
-- New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `rpcs.ts`, and the tool, in one commit
+- New RPC -> declare both ends in `AutomationServer.swift` and `rpcs.ts` and update the client and tool in the same change
 - Failure reasons pair a case in `AutomationError.swift` with a `SEVERITY` row of the same name in `errors.ts` and a next call in `tools.ts`
 - Adobe behavior every application shares -> `products/apps/adobe/atelier/server`
 - Behavior of one Adobe application -> `<Application>` or `<Application>Product` in `libs/typescript/adobe/applications`

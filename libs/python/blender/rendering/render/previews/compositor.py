@@ -16,6 +16,7 @@ from numpy.typing import NDArray
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
+from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
@@ -129,9 +130,7 @@ def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, rele
             def redirected(copy: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
                 return accumulated(chain((write(copy.nodes[name], {"mute": True}) for name in outputs), (set_group_tree(copy.nodes[name], child) for name, child in changed))).map(lambda _: copy)
 
-            refused = partial(Fault.of, BlenderReason.REFUSED, tree, member="copy")
-            copied_tree = catch(tree.copy, exception=RuntimeError)().map_error(refused).bind(lambda copy: option.of_optional(copy).to_result_with(refused))
-            return remove_on_exit(release, bpy.data.node_groups.remove, copied_tree).bind(redirected)
+            return remove_on_exit(release, bpy.data.node_groups.remove, copy_id(tree)).bind(redirected)
 
         return accumulated(map(isolated, children.values())).bind(staged)
 

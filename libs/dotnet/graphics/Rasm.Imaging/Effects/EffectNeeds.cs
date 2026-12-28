@@ -16,8 +16,16 @@ namespace Rasm.Imaging.Effects;
 public sealed record EffectReach(
     [property: Description("Pixels read on every side of one")] int Pixels,
     [property: Description("Pixels a window starts on a multiple of")] int Grid = 1) {
-    public static EffectReach operator +(EffectReach first, EffectReach second)
-        => new(first.Pixels + second.Pixels, (int)Euclid.LeastCommonMultiple(first.Grid, second.Grid));
+    [Description("Reach of a step that reads what another one drew")]
+    public static EffectReach operator +(EffectReach first, EffectReach second) => new(first.Pixels + second.Pixels, Shared(first, second));
+
+    [Description("Reach of two steps that read one picture beside each other")]
+    public static EffectReach operator |(EffectReach first, EffectReach second) => new(int.Max(first.Pixels, second.Pixels), Shared(first, second));
+
+    [Description("Reach of a step done on a picture so many times smaller each way, whose detail is put back after")]
+    public static EffectReach operator *(EffectReach reach, int times) => times is 1 ? reach : new(times * (reach.Pixels + 2), times * reach.Grid);
+
+    private static int Shared(EffectReach first, EffectReach second) => (int)Euclid.LeastCommonMultiple(first.Grid, second.Grid);
 }
 
 public sealed record EffectNeeds {

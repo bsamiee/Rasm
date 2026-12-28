@@ -48,7 +48,8 @@ internal static class Videos {
             from size in IO.lift(destination.Dimensions)
             from sites in held.signal.Blocks.Sites.Traverse(scope.Texture).As()
             from stream in held.signal.Blocks.Stream.Traverse(scope.Texture).As()
-            from torn in scope.Record(nameof(Planners.imaging_glitch_plan), pins => Torn(held.chain, Handle(sites), Handle(stream), pins), size, [(imaging_glitch_role.torn, destination)], [
+            from torn in scope.Record(nameof(Planners.imaging_glitch_plan), pins => Torn(held.chain, Handle(sites), Handle(stream), pins), size,
+                [(held.signal.Moves ? imaging_glitch_role.moves : imaging_glitch_role.torn, destination)], [
                 (imaging_glitch_role.picture, held.signal.Codes), (imaging_glitch_role.motion, held.signal.Motion.Map(static way => way.Vectors)),
                 .. held.chain.Pictures.Map(static (picture, number) => (imaging_glitch_role.followed + (uint)number, new PlannedSource(picture))),
             ], reached: [sites, stream])

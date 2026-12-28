@@ -70,16 +70,14 @@ def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterato
             paths.render_output_directory = str(source.parent)
             assert bpy.ops.wm.save_userpref() == {"FINISHED"}
             assert settled(call_operator(addon.name(bpy.types.Operator, row.send.key), {"scope": scope.name})) == {"FINISHED"}
-            preparing = state.preparing
-            assert preparing is not None
-            _, process = preparing
+            ((_, process),) = state.preparing.values()
             code = process.wait(timeout=60)
-            settled(dispatcher.ticked())
-            (observed,) = state.observed.to_list()
-            assert code == 0, observed
-            assert not observed.refused, observed
-            (sent,) = observed.sent.to_list()
-            run = run_type(queue=sent.file, settings=settings)
+            settled(state.step())
+            held, *_ = settled(state.listed(str(source))).values()
+            assert code == 0, held
+            assert not held.refused, held
+            assert held.sent is not None
+            run = run_type(queue=held.sent.file, settings=settings)
             return settled(run.file.jobs.read()), run, state.host
 
         yield prepared

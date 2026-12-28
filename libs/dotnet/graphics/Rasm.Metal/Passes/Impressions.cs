@@ -86,8 +86,9 @@ internal static unsafe class Impressions {
 
     private static Seq<Slot> Ground(PrintedSheet sheet) {
         Option<SheetSurface> beneath = sheet.Ground.Map(ground => ground.Under(sheet.View));
-        return [Slot.Of(print_role.beneath, beneath.Map(static surface => surface.Reflectance).ToSeq()), Slot.Of(print_role.beneath_relief, beneath.Map(static surface => surface.Relief).ToSeq()),
-            Slot.Of(print_role.back, sheet.Back.Map(back => back.Behind(sheet.View)).ToSeq())];
+        return [Slot.Of(print_role.beneath, beneath.Map(static surface => surface.Reflectance).ToSeq()), Slot.Of(print_role.beneath_relief, beneath.Bind(static surface => surface.Relief).ToSeq()),
+            Slot.Of(print_role.back, sheet.Back.Map(back => back.Behind(sheet.View)).ToSeq()), Slot.Of(print_role.stock, sheet.Formed.Map(static formed => formed.Face).ToSeq()),
+            Slot.Of(print_role.stock_light, sheet.Formed.Map(static formed => formed.Within).ToSeq())];
     }
 
     // --- [ROWS]
@@ -133,25 +134,20 @@ internal static unsafe class Impressions {
                 working: Gamut.StandardRgb, scan_texel_size: capture.Size.X / extent.Width, scan_size: capture.Size, scan_key_count: 0u,
                 scan_seed: Seeded(glass.Scan.Seed, capture.Page, nameof(ScannedPicture.Scan)), pins: pins, columns: columns, rows: rows)), extent, None, Imaging_scan_role.picture),
             SheetCapture.Photographed { Camera: var camera } => camera.Projected(extent).Map(lens => Drawn(Job.Of(Stepped(nameof(Planners.imaging_page_photograph_plan),
-                laid + Seq(Slot.Of(Imaging_scan_role.specular, sheet.Specular.ToSeq()), Slot.Of(Imaging_scan_role.transmission, sheet.Transmission.ToSeq()))), _ => new Photographed_page {
-                    photograph = camera.Parameters(size: capture.Size, projection: lens.Parameters(), working: Gamut.StandardRgb),
-                    columns = columns, rows = rows,
-                }), extent, None, Imaging_scan_role.picture)),
+                laid + Seq(Slot.Of(Imaging_scan_role.specular, sheet.Specular.ToSeq()), Slot.Of(Imaging_scan_role.transmission, sheet.Transmission.ToSeq()))),
+                _ => camera.Parameters(size: capture.Size, columns: columns, rows: rows, projection: lens.Parameters(), working: Gamut.StandardRgb)), extent, None, Imaging_scan_role.picture)),
         };
 
         Step Stepped(string planner, Seq<Slot> read) => new(planner, extent, (capture.Capture, capture.Size, capture.Page), read);
     }
 
     private static Work Formed(Printing.Form form, PixelExtent extent) {
-        Picture picture = form.Guides[^1].Picture;
-        Seq<(Structure_source Kind, Picture Picture)> guides = form.Strokes.IsEmpty
-            ? form.Guides
-            : (Kind: Structure_source.vectors, Picture: WarpMaps.Brushwork(form.Strokes, picture)).Cons(form.Guides);
-        return Work.Draw((guides, form.Smoothing), extent, (scope, state, destination) =>
-            (from source in scope.Image(picture)
-             from structure in Filtering.Structure(new Target(scope, source, destination, extent), state.Smoothing, state.guides)
-             from copied in scope.Copy(structure, destination, extent)
-             select copied).Bracket());
+        Option<Picture> strokes = form.Strokes.IsEmpty ? None : Some(WarpMaps.Brushwork(form.Strokes, form.Picture));
+        return Work.Draw((form, strokes), extent, (scope, _, destination) => scope.Record(nameof(Planners.imaging_structure_plan),
+            _ => new imaging_structure { deviation = form.Smoothing, faint = MediaTypes.imaging_structure_faint }, (imaging_structure_role.form, destination), [
+                (imaging_structure_role.strokes, strokes), (imaging_structure_role.positions, form.Positions), (imaging_structure_role.normals, form.Normals),
+                (imaging_structure_role.outlines, form.Outlines), (imaging_structure_role.picture, form.Picture),
+            ]));
     }
 
     // --- [PLACES]
@@ -166,21 +162,24 @@ internal static unsafe class Impressions {
         return slot.Planes switch {
             Planes.Single => IO.pure(slot.Pictures.Map(picture => (slot.Role, new PlannedSource(picture))).Strict()),
             Planes.Stacked => from images in slot.Pictures.MapM(scope.Image)
-                              from image in images is [var only] ? IO.pure(only) : Together(images)
-                              from stack in Layers(image)
+                              from stack in images is [var only] ? Layers(only) : Together(images)
                               select Seq((slot.Role, new PlannedSource(Some(stack)))),
             Planes.Separate => from image in scope.Image(slot.Pictures[0])
                                from planes in scope.Slices(image)
                                select planes.Map((plane, index) => (slot.Role + (uint)index, new PlannedSource(plane))).Strict(),
         };
 
-        IO<MPSImage> Together(Seq<MPSImage> images)
+        IO<IMTLTexture> Together(Seq<MPSImage> images)
             => from extent in IO.lift(images[0].Dimensions)
                from matched in IO.lift(Fault.Unless(images.ForAll(image => (image.Width, image.Height) == (images[0].Width, images[0].Height)), ImagingReason.Mismatch, extent))
-               from stack in scope.Scratch(extent, 4 * images.Count)
-               from planes in scope.Slices(stack)
+               from stack in scope.Rented(() => new MTLTextureDescriptor {
+                   TextureType = MTLTextureType.k2DArray, PixelFormat = MTLPixelFormat.RGBA32Float, Width = (nuint)extent.Width, Height = (nuint)extent.Height,
+                   ArrayLength = (nuint)images.Count, StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
+               })
+               from wrapped in scope.Wrap(stack)
+               from planes in scope.Slices(wrapped)
                from copied in images.Zip(planes).IterM(pair => scope.Copy(pair.First, pair.Second, extent))
-               select (MPSImage)stack;
+               select scope.Following(stack, images.Map(static image => image.Texture));
     }
 
     private static IO<IMTLTexture> Layers(MPSImage image)
@@ -203,8 +202,7 @@ internal static unsafe class Impressions {
                 process_registration: Seeded(print.Process.Registration, 0u, nameof(PrintProcess.Registration)), process_screen: Seeded(print.Process.Screen, 0u, nameof(PrintProcess.Screen)),
                 process_press: Seeded(print.Process.Press, 0u, nameof(PrintProcess.Press)), pins: pins, working: Gamut.StandardRgb, impression: sheet.Impression,
                 columns: (uint)sheet.Pixels.Width, rows: (uint)sheet.Pixels.Height, exposed_rows: exposed.Map(static held => (uint)held.Rows).IfNone(0u),
-                head_diffusion_first_column: 0, head_diffusion_first_row: 0, sheet_paper_fold_count: 0u, sheet_paper_curl_count: 0u, sheet_paper_rip_count: 0u, sheet_paper_point_count: 0u,
-                sheet_paper_fastener_count: 0u, sheet_paper_wave_count: 0u, sheet_paper_mark_count: 0u, sheet_paper_seed: Seeded(print.Sheet.Paper.Seed, 0u, nameof(WholeSheet.Paper)),
+                head_diffusion_first_column: 0, head_diffusion_first_row: 0, sheet_paper_seed: Seeded(print.Sheet.Paper.Seed, 0u, nameof(WholeSheet.Paper)),
                 interval: seconds, motion: field) with { setter = setters is [] ? null : pins.Of<Plate_setter>(setters) };
         });
     }

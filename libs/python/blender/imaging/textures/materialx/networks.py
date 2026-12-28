@@ -104,7 +104,8 @@ def _text(value: float | str | tuple[float, ...], /) -> str:
 
 def _accepts(definition: NodeDef, inputs: Mapping[str, Operand], /) -> bool:
     ports = {port.getName(): port.getType() for port in definition.getActiveInputs()}
-    return all((kind := ports.get(name)) is not None and _fits(kind, _shape(value)) for name, value in inputs.items())
+    shapes = ((ports.get(name, ""), _shape(value)) for name, value in inputs.items())
+    return all(kind == shape or (kind in _TEXT if shape == 0 else component_count(kind) == shape) for kind, shape in shapes)
 
 
 def _shape(value: Operand, /) -> str | int:
@@ -118,10 +119,6 @@ def _shape(value: Operand, /) -> str | int:
             return len(value)
         case _:
             return 1
-
-
-def _fits(kind: str, shape: str | int, /) -> bool:
-    return kind == shape if isinstance(shape, str) else kind in _TEXT if shape == 0 else component_count(kind) == shape
 
 
 # --- [EVALUATION]

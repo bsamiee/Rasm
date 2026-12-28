@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Foundation;
 using Metal;
@@ -33,6 +34,12 @@ internal sealed record PlannedOperation(nint Planner, Func<PinnedMemory, nint> R
     internal Option<GraphicsStream> Stream { get; init; }
     internal Option<GraphicsShaders> Shaders { get; init; }
 
+    [Description("A plan with the roles its caller would fill, to ask how far it reads around a pixel")]
+    internal static unsafe PlannedOperation Asked<T, TRole>(string planner, T record, PixelExtent size, TRole wanted, params Seq<TRole> filled) where T : unmanaged where TRole : unmanaged
+        => new(BundledNativeLibrary.Export(planner), pins => (nint)pins.Of<T>(new[] { record }), size, filled.Map(static role => new PlannedResource(Unsafe.BitCast<TRole, uint>(role), None, Filled: true)).Strict()) {
+            Wanted = 1UL << (int)Unsafe.BitCast<TRole, uint>(wanted),
+        };
+
     [Description("The same with no version stated, for a call that runs before the commands that fill what it reads")]
     internal PlannedOperation Undated => this with { Resources = Resources.Map(static resource => resource with { Version = 0UL }).Strict() };
 
@@ -63,7 +70,7 @@ internal sealed record PlannedOperation(nint Planner, Func<PinnedMemory, nint> R
     private static unsafe PlannedWindow Stated(scheduling_plan* plan)
         => new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step);
 
-    private static unsafe Fault<MetalReason> Refused(scheduling_refusal refusal)
+    internal static unsafe Fault<MetalReason> Refused(scheduling_refusal refusal)
         => Optional(Marshal.PtrToStringUTF8((nint)refusal.control)).Match(
             Some: control => Fault.Of(MetalReason.Invalid, new RefusedPlace(control) {
                 Row = SchedulingOutcome.Counted(refusal.row), Limits = Some((refusal.value, refusal.least, refusal.most)),

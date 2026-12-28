@@ -156,6 +156,9 @@ internal abstract record Making(Seq<Argument> Arguments) {
 internal abstract record Making<T>(Seq<Argument> Arguments) : Making(Arguments) {
     internal abstract Fin<T> Run(Seq<(bool Stated, object? Value)> values);
 
+    [Description("A value with no argument set, from which a member reads its own initializer")]
+    internal abstract Fin<T> Bare();
+
     internal Fin<T> Made(Seq<Option<object>> values) => Run(values.Map(static value => (value.IsSome, value.ValueUnsafe())));
 
     internal Option<Func<TValue, Fin<T>>> Factory<TValue>()
@@ -169,6 +172,8 @@ internal abstract record Making<T>(Seq<Argument> Arguments) : Making(Arguments) 
 
 internal sealed record MakingConstant<T>(T Value) : Making<T>([]) {
     internal override Fin<T> Run(Seq<(bool Stated, object? Value)> values) => Value;
+
+    internal override Fin<T> Bare() => Value;
 }
 
 internal sealed record Making<T, TArgs>(Seq<Argument> Arguments, Lazy<Func<TArgs>> Start, Lazy<Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>> Finish)
@@ -182,17 +187,30 @@ internal sealed record Making<T, TArgs>(Seq<Argument> Arguments, Lazy<Func<TArgs
             try {
                 return _assignments.Value.Zip(values).FoldM(unit, (_, row) => row.First(ref args, row.Second.Stated, row.Second.Value)).As() switch {
                     Fin<LanguageExt.Unit>.Fail { Error: var error } => error,
-                    _ when args.AreRequiredArgumentsSet => Finish.Value switch {
-                        Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>.Left(var invoke) => invoke(ref args),
-                        Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>.Right(var construct) => construct(ref args),
-                        _ => Fault.Of(EditingReason.Unfit, typeof(T)),
-                    },
+                    _ when args.AreRequiredArgumentsSet => Finished(ref args),
                     _ => Fault.Of(EditingReason.Missing, typeof(T)),
                 };
             } finally {
                 args.Return();
             }
         }).Run();
+
+    internal override Fin<T> Bare()
+        => Try.lift(() => {
+            TArgs args = Start.Value();
+            try {
+                return Finished(ref args);
+            } finally {
+                args.Return();
+            }
+        }).Run();
+
+    private Fin<T> Finished(ref TArgs args)
+        => Finish.Value switch {
+            Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>.Left(var invoke) => invoke(ref args),
+            Either<Constructor<TArgs, Fin<T>>, Constructor<TArgs, T>>.Right(var construct) => construct(ref args),
+            _ => Fault.Of(EditingReason.Unfit, typeof(T)),
+        };
 }
 
 internal sealed record MemberOpening<TOwner>(Key Key, string Name, ITypeShape Shape, Option<IPropertyShape> Property, Seq<Argument> Related,
@@ -207,7 +225,11 @@ internal sealed record MemberOpening<TOwner>(Key Key, string Name, ITypeShape Sh
             None: static () => static _ => None);
         return new StateMember<TOwner, T>(Key, Name, Shape,
             [.. Property.Map(static held => held.AttributeProvider).ToSeq(), .. Related.Map(static argument => argument.Shape.AttributeProvider)],
-            () => property.Bind(_ => Seed()).Bind(get) || Related.Choose(static argument => argument.Shape is { HasDefaultValue: true, DefaultValue: T stated } ? Some(stated) : None).Head) {
+            () => property.Bind(_ => Seed()).Bind(get)
+                || Related.Choose(static argument => argument.Shape is { HasDefaultValue: true, DefaultValue: T stated } ? Some(stated) : None).Head
+                || property.Bind(held => Makers.Find(make => make.Arguments.Exists(argument =>
+                        argument.Reads(held) && argument.Shape is { Kind: ParameterKind.MemberInitializer, IsRequired: false })))
+                    .Bind(make => Try.lift(() => make.Bare().ToOption().Bind(get)).Run().ToOption().Bind(identity))) {
             Get = get,
             Set = property.Bind(held => Makers.Choose(make => make.Rebuilder<T>(held, Held)).Head
                 || (typeof(TOwner).IsValueType && held is { HasSetter: true, IsSetterPublic: true }

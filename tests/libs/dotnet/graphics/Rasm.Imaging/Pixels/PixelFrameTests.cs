@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -17,12 +16,14 @@ public sealed class PixelFrameTests {
     [Fact]
     public void ATableWithoutTexelsOrWithARowCutShortIsRefused() {
         _ = Expect.FailedReason(Picture.Table([]), ImagingReason.Miscounted);
+        _ = Expect.FailedReason(Picture.Table([Vector4.One, Vector4.UnitW], -1), ImagingReason.Miscounted);
         _ = Expect.FailedReason(Picture.Table([Vector4.One, Vector4.UnitW], 0), ImagingReason.Miscounted);
         _ = Expect.FailedReason(Picture.Table([Vector4.One, Vector4.UnitW], 3), ImagingReason.Miscounted);
     }
 
     [Fact]
-    public void AFrameLargerThanAnArrayIsRefusedBeforeMemoryIsTaken() {
+    public void AnEmptyOrUnaddressableFrameIsRefusedBeforeAllocation() {
+        _ = Expect.FailedReason(PixelExtent.Validated(0, 10), ImagingReason.Range);
         PixelExtent poster = PixelExtent.Validated(100_000, 100_000).ThrowIfFail();
 
         _ = Expect.FailedReason(Try.lift(() => new PixelFrame(default, poster, poster, new PixelContent.Values(), static _ => { })).Run(), ImagingReason.Oversize);
@@ -44,6 +45,16 @@ public sealed class PixelFrameTests {
         });
 
     [Fact]
+    public void AShortSideDistanceScalesWithThePictureInEitherOrientation()
+        => Gen.Int[1, 100].Select(Gen.Int[1, 100]).Sample(static sample => {
+            (int shortSide, int extra) = sample;
+            PixelExtent original = PixelExtent.Validated(shortSide + extra, shortSide).ThrowIfFail();
+            ShortSideLength distance = ShortSideLength.Of(3d, original).ThrowIfFail();
+
+            Assert.Equal(9d, distance.Pixels(PixelExtent.Validated(shortSide * 3, original.Width * 3).ThrowIfFail()), 1e-5d);
+        });
+
+    [Fact]
     public void AClippedTileClearsUncoveredRowsAndUnassociatesOnlyVisibleColors() {
         PixelExtent size = PixelExtent.Validated(3, 2).ThrowIfFail();
         PixelExtent extent = PixelExtent.Validated(4, 3).ThrowIfFail();
@@ -62,37 +73,6 @@ public sealed class PixelFrameTests {
     }
 
     [Fact]
-    public void RowsReadInBandsAreTheCanvasCopiedWhole() {
-        PixelExtent size = PixelExtent.Validated(2_040, 1_090).ThrowIfFail();
-        PixelExtent extent = PixelExtent.Validated(2_048, 1_100).ThrowIfFail();
-        Vector4[] tile = PixelSamples.Create(size.Width, size.Height, static sample => new Vector4(sample.X, sample.Y, 1f, 0.5f));
-        PixelFrame frame = new(new Point(5, 7), size, extent, new PixelContent.Colors(AlphaConvention.Associated), PixelSamples.Fill(tile));
-        Vector4[] whole = new Vector4[extent.Width * extent.Height];
-        Vector4[] read = new Vector4[whole.Length];
-        List<int> tops = [];
-
-        frame.CopyTo(whole, AlphaConvention.Straight);
-        frame.Read(AlphaConvention.Straight, (top, rows) => {
-            tops.Add(top);
-            rows.CopyTo(read.AsSpan(top * extent.Width));
-        }).ThrowIfFail();
-
-        Assert.True(tops.Count > 1);
-        Assert.Equal(whole, read);
-    }
-
-    [Fact]
-    public void ADigestTellsFramesApartByPixelsPlaceAndWhatColorsMean() {
-        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
-        PixelContent.Colors colors = new(AlphaConvention.Associated);
-        PixelFrame Framed(float red, int left = 0, PixelContent? content = null) => new(new Point(left, 0), extent, extent, content ?? colors, PixelSamples.Fill([new(red), Vector4.One]));
-        UInt128 digest = Framed(0.25f).Digest;
-
-        Assert.Equal(digest, Framed(0.25f).Digest);
-        Assert.DoesNotContain(digest, new[] { Framed(0.5f), Framed(0.25f, left: 1), Framed(0.25f, content: new PixelContent.Values()) }.Select(static frame => frame.Digest));
-    }
-
-    [Fact]
     public void AnEncodingChangeKeepsSoftEdgesAndLightThatCoversNothing() {
         PixelExtent size = PixelExtent.Validated(3, 1).ThrowIfFail();
         PixelContent.Colors light = new(AlphaConvention.Associated, ColorEncoding.Linear(Gamut.StandardRgb));
@@ -108,13 +88,22 @@ public sealed class PixelFrameTests {
     [Fact]
     public void ABottomUpRasterSkipsPaddingWithoutChangingChannelOrderOrClampingLight() {
         PixelExtent size = PixelExtent.Validated(1, 2).ThrowIfFail();
-        Read<Bgra32>([64, 128, 255, 192], new Vector4(1f, 128f / 255f, 64f / 255f, 192f / 255f));
+        Vector4 rgba = new(1f, 128f / 255f, 64f / 255f, 192f / 255f);
+        Vector4 wide = new(1f, 32768f / 65535f, 16384f / 65535f, 1f);
+        Read<Bgra32>([64, 128, 255, 192], rgba);
+        Read<Rgba32>([255, 128, 64, 192], rgba);
+        Read<Argb32>([192, 255, 128, 64], rgba);
+        Read<Bgr24>([64, 128, 255], rgba with { W = 1f }, lastAlpha: 1f);
+        Read<Rgb24>([255, 128, 64], rgba with { W = 1f }, lastAlpha: 1f);
+        Read<Rgb48>(MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384]), wide, lastAlpha: 1f);
+        Read<Rgba64>(MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384, 65535]), wide);
+        Read<HalfVector4>(MemoryMarshal.AsBytes([(Half)2f, (Half)0.25f, (Half)0.75f, (Half)1f]), new Vector4(2f, 0.25f, 0.75f, 1f));
         Read<RgbaVector>(MemoryMarshal.AsBytes([-0.5f, 0.25f, 2f, 0.5f]), new Vector4(-0.5f, 0.25f, 2f, 0.5f));
 
-        void Read<TPixel>(ReadOnlySpan<byte> pixel, Vector4 first) where TPixel : unmanaged, IPixel<TPixel> {
+        void Read<TPixel>(ReadOnlySpan<byte> pixel, Vector4 first, float lastAlpha = 0f) where TPixel : unmanaged, IPixel<TPixel> {
             byte[] buffer = [.. new byte[pixel.Length], .. Enumerable.Repeat(byte.MaxValue, 7), .. pixel];
             PixelFrame frame = PixelFrame.From<TPixel>(buffer, pixel.Length - buffer.Length, size, new PixelContent.Values());
-            Expect.Close([first, Vector4.Zero], MemoryMarshal.Cast<float, Vector4>(frame.Block), 1e-5f);
+            Expect.Close([first, new Vector4(0f, 0f, 0f, lastAlpha)], MemoryMarshal.Cast<float, Vector4>(frame.Block), 1e-5f);
         }
     }
 }

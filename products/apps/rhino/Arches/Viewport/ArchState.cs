@@ -45,7 +45,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
     public double Heading => Arch.Span.Heading;
     public double Tilt => Arch.Span.Tilt.IfNone(0d);
     public double Ring => Arch.Ring.Map(static ring => ring.Crown).IfNone(0d);
-    public double Depth => Arch.Ring.Map(static ring => ring.Depth).IfNone(0d);
+    public double Depth => Arch.Depth;
     public int Bays => Arch.Row.Bays;
     public double Pier => Arch.Pier;
     public ArchType Type => Arch.Shape.Type;
@@ -68,9 +68,10 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
 
     public Option<Scale> Reach => (Named ? Type.Own : Type.Reach).Map(static range => range.ToScale());
 
-    public ArchRing Stone => Arch.Ring.IfNone(() => Walled(RingProportions.Of(Type).Sized(Span, Metres)));
-
-    public ArchRing Walled(ArchRing ring) => ring with { Depth = Arch.Wall.Map(static wall => wall.Depth).IfNone(ring.Depth) };
+    public ArchRing Stone => Arch.Ring.IfNone(() => {
+        ArchRing ring = RingProportions.Of(Type).Sized(Span, Metres);
+        return ring with { Depth = Arch.Wall.Map(static wall => wall.Depth).IfNone(ring.Depth) };
+    });
 
     public Option<Arch> Other(Detent mark) => mark.Of.Bind(key => Beside.Find(row => row.Id == key)).Map(static row => row.Bay);
 
@@ -152,8 +153,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
     public static Seq<(Key Id, Arch Bay)> Nearest(Arch arch, Seq<(Guid Owner, Arch Arch)> all) {
         Point3d at = arch.Span.Frame.Origin;
         return toSeq(all.Bind(row => row.Arch.Stood.Map((bay, index) => (
-            Id: new Key.Ordinal((uint)index).Under(new Key.Named(row.Owner.ToString("N"))), Bay: bay,
-            Distance: new Line(bay.Span.Start, bay.Span.End).ClosestPoint(at, limitToFiniteSegment: true).DistanceToSquared(at))))
+            Id: new Key.Ordinal((uint)index).Under(new Key.Named(row.Owner.ToString("N"))), Bay: bay, Distance: bay.Span.DistanceTo(at))))
             .OrderBy(static row => row.Distance).Select(static row => (row.Id, row.Bay))).Strict();
     }
 

@@ -1,0 +1,20 @@
+{
+    "Find": "Find",
+    "Find.At": "{index, number, integer} of {count, number, integer}",
+    "Find.Count": "{count, plural, =0 {Not found} one {{count, number, integer} place} other {{count, number, integer} places}}",
+    "Find.Previous": "Previous place",
+    "Find.Next": "Next place",
+    "Line": "Line {line, number, integer}",
+    "Line.Added": "Line {line, number, integer}, added",
+    "Line.Removed": "Line {line, number, integer}, removed",
+    "Line.MovedTo": "Line {line, number, integer}, moved to line {other, number, integer}",
+    "Line.MovedFrom": "Line {line, number, integer}, moved from line {other, number, integer}",
+    "Moved.To": "Moved to line {line, number, integer}",
+    "Moved.From": "Moved from line {line, number, integer}",
+    "Lines": "Lines {first, number, integer} to {last, number, integer}",
+    "Lines.Hidden": "{count, plural, one {Show {count, number, integer} more line} other {Show {count, number, integer} more lines}}",
+    "Section": "Section \u2068{heading}\u2069",
+    "Changes": "{count, plural, =0 {No changes} one {{count, number, integer} change} other {{count, number, integer} changes}}",
+    "Changes.Previous": "Previous change",
+    "Changes.Next": "Next change"
+}

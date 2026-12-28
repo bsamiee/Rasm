@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Eto.Forms;
 using Microsoft.VisualStudio.Threading;
+using Rasm.ClangSharp;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
@@ -31,7 +32,7 @@ public sealed class HostSession {
 
     internal IDisposable HangNotifications { get; }
 
-    internal Fin<NativeSession> Native { get; }
+    internal Fin<NativeResource> Native { get; }
 
     public Option<Either<Skin, PlugIn>> Host { get; }
 
@@ -45,7 +46,7 @@ public sealed class HostSession {
 
     internal HostSession(
         SessionRegistration slot, Option<Either<Skin, PlugIn>> host, Assembly assembly, ActivitySource activities, ILogger logger,
-        EnvIO scope, JoinableTaskCollection pending, IDisposable hangNotifications, Fin<Guid> product, Fin<NativeSession> native) {
+        EnvIO scope, JoinableTaskCollection pending, IDisposable hangNotifications, Fin<Guid> product, Fin<NativeResource> native) {
         Registration = slot;
         Host = host;
         Assembly = assembly;
@@ -228,7 +229,7 @@ public static class Session {
 
     public static Fin<PersistentSettings> Settings => Current.Bind(static bound => bound.Settings);
 
-    internal static Fin<NativeSession> Native => Current.Bind(static bound => bound.Native);
+    internal static Fin<NativeResource> Native => Current.Bind(static bound => bound.Native);
 
     // --- [LIFECYCLE]
 
@@ -277,7 +278,7 @@ public static class Session {
                 from activities in use(() => new ActivitySource(name, identity.Version?.ToString()))
                 from scope in use(static () => EnvIO.New(token: CancellationToken.None))
                 from hangNotifications in use(() => new MainThreadWaits(threading).Register())
-                from native in Scopes.Acquired(IO.lift<Fin<NativeSession>>(() => product.Bind(NativeSession.Open)),
+                from native in Scopes.Acquired(IO.lift<Fin<NativeResource>>(() => product.Bind(NativeSession.Open)),
                     static opened => IO.lift(() => opened.Iter(static held => held.Dispose())).OnMainThread)
                 let created = new HostSession(slot, host, assembly, activities, log, scope, threading.CreateCollection(), hangNotifications, product, native)
                 from published in IO.lift(() => Published(slot, created))

@@ -1,7 +1,7 @@
 """Tone response of a scene's effects, charted over the Viewer image."""
 
 from collections.abc import Callable, Mapping
-from functools import cached_property, partial
+from functools import cached_property
 import math
 from typing import Annotated, ClassVar, Final
 
@@ -34,7 +34,7 @@ from rasm.image_data.color import working_space
 from rasm.rasters.color.processors import GRAY, staged
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import applied
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 from rasm.render.previews.feeds import PictureFeed
@@ -232,9 +232,7 @@ def compositing_log_window(config: PyOpenColorIO.Config, *, fallback: tuple[floa
 def default_encoding(config: PyOpenColorIO.Config, scene: bpy.types.Scene) -> Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]:
     """Resolves the display's lookless matrix-only encoding view and processor for `scene`."""
     display = scene.display_settings.display_device
-    return DisplayView.for_encoding(config, display, working=working_space()).bind(
-        lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, config.getName() or config, member=f"display encoding {display}"))
-    )
+    return DisplayView.for_encoding(config, display, working=working_space()).bind(lambda found: present(config.getName() or config, f"display encoding {display}", found))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

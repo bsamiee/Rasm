@@ -23,18 +23,18 @@ public sealed class MassPropertiesTests {
         using PolylineCurve shell = new(new Rectangle3d(Plane.WorldXY, 12, 6).ToPolyline());
         using PolylineCurve hole = new(new Rectangle3d(Plane.WorldXY, new Interval(1, 4), new Interval(2, 4)).ToPolyline());
         using Brep panel = Assert.Single(Brep.CreatePlanarBreps([shell, hole], ModelGrid.Model.Absolute));
-        using Brep other = new BoundingBox(20, 0, 0, 24, 2, 3).ToBrep();
+        using Brep other = Assert.IsType<Brep>(new BoundingBox(20, 0, 0, 24, 2, 3).ToBrep());
         panel.Append(other);
-        (double area, Point3d center) = Assert.Single(await RhinoHost.RunAsync(
-            Modeling.Analysis.MassProperties.Area.Measure(ModelGrid.Model, [panel.Faces[0]], static face => (face.Area, face.Centroid))));
-        Assert.Equal(66d, area, ModelGrid.Model.Absolute);
-        RhinoHost.PointsClose(new Point3d((72d * 6 - 6d * 2.5) / 66d, 3, 0), center, ModelGrid.Model.Absolute);
+        using MassReport<AreaMassProperties> report = await RhinoHost.RunAsync(Modeling.Analysis.MassProperties.Area.Run(ModelGrid.Model, [new MassSubject(panel.Faces[0])]));
+        AreaMassProperties face = Assert.Single(report.Total.ToSeq());
+        Assert.Equal(66d, face.Area, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d((72d * 6 - 6d * 2.5) / 66d, 3, 0), face.Centroid, ModelGrid.Model.Absolute);
     }
 
     [Fact]
     public Task TheCentroidWeightsEveryInstanceByItsDensityAndScaledVolume()
         => Gen.Int[1, 9].Select(Gen.Int[2, 6], Gen.Int[2, 10], ModelGrid.Offset).SampleAsync(static async (density, scale, weight, offset) => {
-            using Brep box = new BoundingBox(-1, -2, -3, 1, 2, 3).ToBrep();
+            using Brep box = Assert.IsType<Brep>(new BoundingBox(-1, -2, -3, 1, 2, 3).ToBrep());
             Transform shift = Transform.Translation(offset);
             using MassReport<VolumeMassProperties> report = await RhinoHost.RunAsync(Modeling.Analysis.MassProperties.Volume.Run(ModelGrid.Model, [
                 new MassSubject(box) { Density = density, Placements = [shift, shift * Transform.Translation(6, 0, 0) * Transform.Scale(Plane.WorldXY, 1, 1, scale)] },
@@ -49,19 +49,29 @@ public sealed class MassPropertiesTests {
 
     [Fact]
     public async Task AWeightlessAssemblyKeepsThePartVolumesAndHasNoCenterOfMass() {
-        using Brep box = new BoundingBox(0, 0, 0, 2, 3, 4).ToBrep();
+        using Brep box = Assert.IsType<Brep>(new BoundingBox(0, 0, 0, 2, 3, 4).ToBrep());
         using MassReport<VolumeMassProperties> report = await RhinoHost.RunAsync(Modeling.Analysis.MassProperties.Volume.Run(ModelGrid.Model, [new MassSubject(box) { Density = 0d }]));
         Assert.Equal(24d, Assert.Single(Assert.Single(report.Parts)).Volume, 52d * ModelGrid.Model.Absolute);
         Assert.True(report.Total.IsNone);
     }
 
+    [Theory]
+    [InlineData(-double.Epsilon)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public async Task InvalidDensityIdentifiesTheRejectedPart(double density) {
+        using Brep box = Assert.IsType<Brep>(new BoundingBox(0, 0, 0, 1, 1, 1).ToBrep());
+        Assert.Equal(Some(1), (await Expect.FailReasonAsync(
+            Modeling.Analysis.MassProperties.Volume.Run(ModelGrid.Model, [new MassSubject(box), new MassSubject(box) { Density = density }]), RhinoReason.OutOfRange)).Index);
+    }
+
     [Fact]
-    public async Task APartWithoutAUsableDensityOrAVolumeIsNamedByItsPosition() {
-        using Brep box = new BoundingBox(0, 0, 0, 2, 3, 5).ToBrep();
+    public async Task ASolidRemainsAvailableWhenALaterPartCannotSupplyVolume() {
+        using Brep box = Assert.IsType<Brep>(new BoundingBox(0, 0, 0, 2, 3, 5).ToBrep());
         using ArcCurve rim = new(new Circle(3d));
-        await Assert.AllAsync<(MassSubject Part, RhinoReason Reason)>([
-            (new(box) { Density = -double.Epsilon }, RhinoReason.OutOfRange), (new(box) { Density = double.NaN }, RhinoReason.OutOfRange), (new(rim), RhinoReason.Mismatched),
-        ], async row => Assert.Equal(Some(1), (await Expect.FailReasonAsync(
-            Modeling.Analysis.MassProperties.Volume.Run(ModelGrid.Model, [new MassSubject(box), row.Part]), row.Reason)).Index));
+        Assert.Equal(Some(1), (await Expect.FailReasonAsync(
+            Modeling.Analysis.MassProperties.Volume.Run(ModelGrid.Model, [new MassSubject(box), new MassSubject(rim)]), RhinoReason.Mismatched)).Index);
+        Assert.Equal(30d, box.GetVolume(), ModelGrid.Model.Absolute);
     }
 }

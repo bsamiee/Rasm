@@ -10,7 +10,6 @@ import-namespaces = ["rasm"]
 requires-python   = ">=3.13"
 
 dependencies = [
-    "cachetools>=8.0.5",
     "expression",
     "msgspec",
     "numpy",

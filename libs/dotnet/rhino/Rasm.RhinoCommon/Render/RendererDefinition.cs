@@ -81,7 +81,7 @@ public sealed class RenderBody {
     public Result Render(RhinoDoc doc, RunMode mode, bool fastPreview) => Rendered(doc, mode, new RenderStart.Full(), fastPreview);
 
     public Result RenderWindow(RhinoDoc doc, RunMode modes, bool fastPreview, RhinoView view, Rectangle rect, bool inWindow, bool blowup)
-        => Rendered(doc, modes, new RenderStart.Region(new ViewportTarget.Serial(view.RuntimeSerialNumber), new RenderRegion.Pixels(rect), (blowup, inWindow) switch {
+        => Rendered(doc, modes, new RenderStart.Region(ViewportTarget.Of(view), new RenderRegion.Pixels(rect), (blowup, inWindow) switch {
             (true, _) => RegionOutput.Enlarged,
             (false, true) => RegionOutput.Viewport,
             (false, false) => RegionOutput.Window,

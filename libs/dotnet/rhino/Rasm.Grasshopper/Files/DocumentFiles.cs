@@ -22,7 +22,9 @@ namespace Rasm.Grasshopper.Files;
 public sealed record DefinitionFragment(ReadOnlyMemory<byte> Content) {
     public Option<FilePath> Origin { get; init; }
 
-    internal Document Decoded() => new(GrasshopperIO.IO.ReadNodeFromByteArray(Content.ToArray(), Origin.Map(static path => path.To()).ValueUnsafe()));
+    internal Node Root => GrasshopperIO.IO.ReadNodeFromByteArray(Content.ToArray(), Origin.Map(static path => path.To()).ValueUnsafe());
+
+    internal Document Decoded() => new(Root);
 }
 
 public sealed record Grasshopper1Content(string Xml);
@@ -129,34 +131,45 @@ public static class DocumentFiles {
     // --- [DOCUMENTS]
 
     private static IO<Document> Fresh(DefinitionSource source, Opening opening, Option<(string Path, Option<SessionEntry> Recovery)> stored) {
+        Option<bool> fleeting = opening.Missing switch {
+            MissingPlugins.Placeholders or MissingPlugins.Ask => None,
+            MissingPlugins.Install => Some(false),
+            MissingPlugins.InstallFleeting => Some(true),
+        };
+        static IO<Unit> Complete(Seq<Fin<RestoreReport>> packages) => IO.lift(packages.Traverse(identity).As()).Map(unit);
         IO<Document> open = (
             from parent in IO.lift(() => Fault.Unless(opening.Parent.ForAll(ancestor =>
                 opening.Bag.Exists(bag => bag.All.Any(stack => stack.Head == ancestor))), RhinoReason.Missing, opening.Parent)).OnMainThread
-            from listed in stored.Traverse(file => Supplied(opening, IO.lift(() => PluginRequirements.FromFile(file.Path)))).As()
-            from document in Scopes.Acquired(Read(source, opening, stored), Close)
+            from content in Content(source)
+            from listed in fleeting.Traverse(temporary => IO.lift(() => Listed(stored, content)).Bind(plugins => plugins.Restore(temporary, opening.Log)).Bind(Complete)).As()
+            from document in Scopes.Acquired(Read(source, opening, stored, content), Close)
             let recovery = stored.Bind(static file => file.Recovery)
             from named in recovery.Traverse(entry => Renamed(document, entry)).As()
             from migrated in source is Grasshopper1Content { Xml: var xml } ? Migrated(document, xml).OnMainThread : unitIO
-            from found in Supplied(opening, document.Requirements())
-            from restored in when(opening.Missing is MissingPlugins.Install or MissingPlugins.InstallFleeting,
-                IO.lift(() => ignore(document.Methods.RestorePlaceholders(Grasshopper2.Undo.ActionList.Empty))).OnMainThread).As()
+            from found in fleeting.Traverse(temporary => document.RestorePlugins(temporary, opening.Log, Grasshopper2.Undo.ActionList.Empty)
+                .Bind(static restored => Complete(restored.Packages))).As()
             from placed in Placed(opening, document, recovery)
             select document).BracketFail();
         return opening.Bag.IsSome ? open : Scopes.Acquired(open, Close);
     }
 
-    private static IO<Unit> Supplied(Opening opening, IO<PluginRequirements> required) {
-        IO<Unit> Restored(bool fleeting)
-            => required.Bind(plugins => plugins.Restore(fleeting, opening.Log)).Bind(static reports => IO.lift(reports.Traverse(identity).As())).Map(unit);
-
-        return opening.Missing switch {
-            MissingPlugins.Placeholders or MissingPlugins.Ask => unitIO,
-            MissingPlugins.Install => Restored(fleeting: false),
-            MissingPlugins.InstallFleeting => Restored(fleeting: true),
+    private static IO<Option<DefinitionFragment>> Content(DefinitionSource source)
+        => source switch {
+            Stream stream => (
+                from buffer in use(static () => new MemoryStream())
+                from copied in IO.liftAsync(environment => stream.CopyToAsync(buffer, environment.Token).ToUnit())
+                select Some(new DefinitionFragment(buffer.ToArray()))).Bracket(),
+            DefinitionFragment fragment => IO.pure(Some(fragment)),
+            FilePath or SessionEntry or ClipboardKind or Grasshopper1Content or IO<Document> => IO.pure(Option<DefinitionFragment>.None),
         };
-    }
 
-    private static IO<Document> Read(DefinitionSource source, Opening opening, Option<(string Path, Option<SessionEntry> Recovery)> stored) {
+    private static PluginRequirements Listed(Option<(string Path, Option<SessionEntry> Recovery)> stored, Option<DefinitionFragment> content)
+        => (content.Map(static fragment => Try.lift(() => DefinitionSummary.Required(fragment.Root)).Run())
+                || stored.Map(static file => FilePath.From(file.Path).Bind(static path => DefinitionSummary.Summarised(path, FileContents.Plugins | FileContents.Objects))
+                    .Map(static summary => summary.Requirements)))
+            .Bind(static read => read.ToOption()).IfNone(static () => PluginRequirements.Empty);
+
+    private static IO<Document> Read(DefinitionSource source, Opening opening, Option<(string Path, Option<SessionEntry> Recovery)> stored, Option<DefinitionFragment> content) {
         DocumentIO Reader(bool trackFiles)
             => new(document: null, trackFiles, opening.ReportErrors, retainRoot: false, opening.Missing is MissingPlugins.Ask);
 
@@ -174,17 +187,11 @@ public static class DocumentFiles {
                 DocumentIO io = Reader(trackFiles: false);
                 return Fault.Unless(io.Paste(kind), RhinoReason.Missing, kind).Bind(_ => Conversions.Required(io.Document, subject: kind));
             })).OnMainThread,
-            Stream stream => (
-                from buffer in use(static () => new MemoryStream())
-                from copied in IO.liftAsync(environment => stream.CopyToAsync(buffer, environment.Token).ToUnit())
-                select new DefinitionFragment(buffer.ToArray())).Bracket().Bind(Decoded),
-            DefinitionFragment fragment => Decoded(fragment),
+            Stream or DefinitionFragment => IO.lift(() => content.ToFin(Fault.Of(RhinoReason.Missing, typeof(DefinitionFragment))).Bind(static fragment => Try.lift(fragment.Decoded).Run()
+                .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(DefinitionFragment), inner: error)))).OnMainThread,
             Grasshopper1Content => IO.lift(Document.NewInactiveDocument).OnMainThread,
             IO<Document> made => made.OnMainThread,
         };
-
-        static IO<Document> Decoded(DefinitionFragment fragment)
-            => IO.lift(() => Try.lift(fragment.Decoded).Run().MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(DefinitionFragment), inner: error))).OnMainThread;
     }
 
     private static IO<Unit> Renamed(Document document, SessionEntry entry)
@@ -267,8 +274,12 @@ public static class DocumentFiles {
     }
 
     private static IO<int> Published(Document document, FilePath path, Saving saving)
-        => (from allowed in IO.lift(() => Fault.Unless(!Settings.SandBox || !File.Exists(path.To())
-                    || (!RhinoApp.IsRunningUnattended && SandBoxAllowsSave(owner: null, path.To())), RhinoReason.Declined, path)).OnMainThread
+        => (from allowed in IO.lift(Fin<bool> () => (Settings.SandBox && File.Exists(path.To()), RhinoApp.IsRunningUnattended) switch {
+            (false, _) => true,
+            (true, true) => false,
+            (true, false) => Private($"{nameof(DocumentIO)}.{nameof(SandBoxAllowsSave)}", () => SandBoxAllowsSave(owner: null, path.To())),
+        }).OnMainThread
+            from permitted in IO.lift(Fault.Unless(allowed, RhinoReason.Declined, path))
             from staged in Scopes.Acquired(IO.lift(() => {
                 _ = Directory.CreateDirectory(path.Folder.To());
                 return path.Folder[NamePart.Create($".{Guid.NewGuid():N}"), path.Extension.IfNone(static () => FileExtension.Create(DocumentIO.G2ZipExtension))];
@@ -278,8 +289,8 @@ public static class DocumentFiles {
                 archive.Compression = saving.Compression.IfNone(archive.Compression);
                 add(archive);
                 archive.Write(staged.To());
-                Trust(owner: null, staged.To());
-            }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, path, inner: error))))).As()
+            }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, path, inner: error))))
+                >> IO.lift(() => Private($"TrustedFiles.{nameof(Trust)}", fun(() => Trust(owner: null, staged.To()))).IfFail(static error => Session.Failed(error)))).As()
             from kept in BackedUp(document, path, saving)
             from published in FilePublication.Publish(staged, path)
             from tracked in when(saving.TrackFiles, IO.lift(() => RecentFiles.AddFile(path.To(), RecentFiles.State.Modified))).As()
@@ -299,11 +310,18 @@ public static class DocumentFiles {
     private static IO<Unit> BackedUp(Document document, FilePath path, Saving saving)
         => (from method in IO.lift(() => Conversions.Known(saving.Backup is BackupMethod.Default ? document.File.BackupMethod : saving.Backup))
             from copied in unless(method is BackupMethod.None or BackupMethod.Default || Settings.SandBox || !File.Exists(path.To()),
-                IO.lift(() => Try.lift(() => File.Copy(path.To(), ResolvePath(new DocumentIO(document), path.To(),
+                from backup in IO.lift(() => Private($"{nameof(DocumentIO)}.{nameof(ResolvePath)}", () => ResolvePath(new DocumentIO(document), path.To(),
                     method is BackupMethod.UserFolder && !Directory.Exists(document.File.BackupUserFolder) ? BackupMethod.SameFolder : method,
-                    saving.Stamp.IfNone(document.File.BackupTimestampWithFallback)))).Run()
-                    .MapFail(error => Fault.Of(RhinoReason.Unwritable, (path, method), inner: error)))).As()
+                    saving.Stamp.IfNone(document.File.BackupTimestampWithFallback))))
+                from written in IO.lift(() => Try.lift(() => File.Copy(path.To(), backup)).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, (path, method), inner: error)))
+                select written).As()
             select unit).OnMainThread;
+
+    // --- [HOST_INTERNALS]
+
+    private static Fin<T> Private<T>(string member, Func<T> call)
+        => Try.lift(call).Run().MapFail(error => error.HasException<MissingMemberException>() || error.HasException<TypeLoadException>()
+            ? Fault.Of(RhinoReason.Unsupported, $"{member} of Grasshopper {typeof(DocumentIO).Assembly.GetName().Version}", inner: error) : error);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     private static extern bool SandBoxAllowsSave(DocumentIO? owner, string file);

@@ -150,9 +150,7 @@ internal sealed class WidgetInstances<TState>(
     public Fin<TState> Read(Solving solving, Pear<TState> state) => Placed(solving, state.Item, Optional(state.Meta));
 
     internal override Fin<object?> ReadArgument(Solving solving, object? value)
-        => value is Seq<Iteration<TState>> rows
-            ? rows.Traverse(row => Placed(row.At, row.Input, None).Map(state => row with { Input = state })).As().Map(static object? (placed) => placed)
-            : Conversions.Cast<TState>(value, seat.Id).Bind(state => Placed(solving, state, None)).Map(static object? (placed) => placed);
+        => Conversions.Cast<TState>(value, seat.Id).Bind(state => Placed(solving, state, None)).Map(static object? (placed) => placed);
 
     private Fin<TState> Placed(Solving solving, TState state, Option<MetaData> metadata)
         => from origin in seat.Origin.Traverse(port => WidgetBinding.Of(solving, port)).As().Map(static held => held.Flatten())

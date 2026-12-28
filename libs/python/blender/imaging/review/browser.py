@@ -58,14 +58,14 @@ from rasm.rasters.files.documents import Document, PixelLayer
 from rasm.rasters.files.formats import Format
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.files import atomic_write, make_folder
 from rasm.records.iterables import grouped
 from rasm.records.progress import continued
 from rasm.render.capture.results import RENDERS
 from rasm.render.previews.feeds import PictureFeed
 from rasm.review.comparison import Captioned, ImageComparison
-from rasm.review.frames import Frame, Frames, FrameSource, Picture, PictureFile, Place, Plane
+from rasm.review.frames import Frame, Frames, FrameSource, PackedPicture, Picture, PictureFile, Place, Plane
 from rasm.review.history import HISTORY
 from rasm.review.stored_renders import StoredRender
 
@@ -240,7 +240,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     render, member = picked, "picked render"
                 case Baseline.VIEW_LAYER | Baseline.REFERENCE:
                     render, member = picked.or_else(previous), "render to compare with"
-            return render.to_result_with(partial(Fault.of, Reason.ABSENT, "Render history", member=member))
+            return present("Render history", member, render)
 
         return self.browsing.read(addon, context).bind(found)
 
@@ -264,7 +264,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case Baseline.VIEW_LAYER, _:
                     return Error(Fault.of(Reason.ABSENT, context.space_data, member="a render or image file"))
                 case Baseline.REFERENCE, _:
-                    stated = Ok(browser.reference).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "Comparison", member="reference file"))
+                    stated = present("Comparison", "reference file", browser.reference or None)
                     return stated.bind(lambda path: PictureFile.of(Path(bpy.path.abspath(path)))).bind(viewed)
                 case _:
                     return self.chosen(addon, context).bind(lambda render: viewed(render.key))
@@ -362,8 +362,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self._on_screen(addon, context).bind(paired).map(reported)
 
     def _on_screen(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[tuple[FrameSource, Frame]]:
-        missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="a render or image file")
-        found = self.frames.source(addon, context).bind(lambda held: held.to_result_with(missing))
+        found = self.frames.source(addon, context).bind(lambda held: present(context.space_data, "a render or image file", held))
         return found.bind(lambda held: self.frames.read(addon, held[1]).map(lambda frame: (held[1], frame)))
 
     # --- [VERSIONS]
@@ -372,7 +371,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Names every picture to compare: the renders the scene's camera made of its frame, in the history or a slot alone, then the files."""
         files = self.browsing.read(addon, context).bind(lambda browser: _files(browser.files))
         found = combined(context_member(context, bpy.types.Scene).map(HISTORY[addon].versions), files).map(lambda renders, held: (*renders, *held))
-        return found.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "Comparison", member="render of this frame or file to compare"))
+        return found.bind(lambda named: present("Comparison", "render of this frame or file to compare", named or None))
 
     def compare_versions(self, call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
         """Measure every render of this frame and every listed file against the before frame."""
@@ -422,7 +421,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             paths.append(atomic_write(folder / "differences.csv", _table(names, versions)))
             return Finished.of(paths, reports=(("INFO", f"Wrote {sum(path.is_ok() for path in paths)} files to {folder}"),))
 
-        ready = Ok(self.ranked(addon)).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "Comparison", member="compared version"))
+        ready = present("Comparison", "compared version", self.ranked(addon) or None)
         return (yield from continued(combined(scene, ready).outcome, written))
 
     @staticmethod
@@ -449,10 +448,12 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             match version.after.source.picture:
                 case PictureFile(path=path):
                     return load_image(path, ImageSettings(use_view_as_render=version.light)).bind(partial(show_image, context))
+                case PackedPicture(image=image):
+                    return image.resolve().bind(partial(show_image, context))
                 case int() as number:
                     return _open_slot(addon, context, number)
                 case key:
-                    render = history.stored.get(key).to_result_with(partial(Fault.of, Reason.ABSENT, "Render history", member="that render"))
+                    render = present("Render history", "that render", history.stored.get(key))
                     return render.bind(partial(history.show, context))
 
         def tinted(version: Version) -> Outcome[bpy.types.Image]:
@@ -499,9 +500,9 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Write stored render note. A render with a note is never removed to make room."""
         return self.chosen(call.addon, call.context).bind(lambda render: HISTORY[call.addon].stored.annotate(render.key, call.properties.note)).map(lambda _: Finished())
 
-    def noted(self, _properties: Noting, _event: bpy.types.Event, addon: Addon) -> Mapping[str, Value]:
+    def noted(self, call: Call[Noting], _event: bpy.types.Event) -> Mapping[str, Value]:
         """Seeds the note popup with the chosen render's note."""
-        return self.chosen(addon, bpy.context).map(lambda render: {"note": render.note}).default_value({})
+        return self.chosen(call.addon, call.context).map(lambda render: {"note": render.note}).default_value({})
 
     def remove_render(self, call: Call) -> Outcome[OperatorResult]:
         """Delete stored render and files."""
@@ -527,8 +528,8 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def opening(self) -> Operator[Opening]:
         """Command showing the chosen render or a compared version."""
 
-        def describe(_context: bpy.types.Context, properties: Opening) -> str:
-            return "Show this version in the image editor, and tint what changed" if properties.rank else "Show the stored render in the image editor"
+        def describe(call: Call[Opening]) -> str:
+            return "Show this version in the image editor, and tint what changed" if call.properties.rank else "Show the stored render in the image editor"
 
         return Operator.of(Opening, options=frozenset(), describe=describe)(self.open_render)
 
@@ -618,10 +619,10 @@ def _open_slot(addon: Addon, context: bpy.types.Context, number: int, /) -> Outc
 
     def chosen(image: bpy.types.Image) -> Outcome[bpy.types.Image]:
         index = next((index for index, slot in enumerate(image.render_slots) if RENDERS[addon].number(slot) == number), None)
-        found = option.of_optional(index).to_result_with(partial(Fault.of, Reason.ABSENT, image, member="a render slot holding that render"))
+        found = present(image, "a render slot holding that render", index)
         return found.bind(lambda held: write(image.render_slots, {"active_index": held})).bind(lambda _: show_image(context, image))
 
-    rendered = context_member(context, bpy.types.Scene).bind(lambda scene: option.of_optional(scene.render_image).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="render")))
+    rendered = context_member(context, bpy.types.Scene).bind(lambda scene: present(scene, "render", scene.render_image))
     return rendered.bind(chosen)
 
 
@@ -664,8 +665,8 @@ def _compared[T](
         return combined(encoded(old, space), encoded(new, space)).bind(lambda reference, test: measure(reference, test, config, space))
 
     display = view.display_colorspace(config).or_else_with(lambda: view.colorspace(config).filter(lambda space: not space.isData()))
-    missing = partial(Fault.of, Reason.ABSENT, config.getName() or config, member=f"{view.display}/{view.view}")
-    return combined(first.sized(size).bind(earlier.formed), second.sized(size).bind(later.formed), display.to_result_with(missing)).bind(matched)
+    named = present(config.getName() or config, f"{view.display}/{view.view}", display)
+    return combined(first.sized(size).bind(earlier.formed), second.sized(size).bind(later.formed), named).bind(matched)
 
 
 def _layered(

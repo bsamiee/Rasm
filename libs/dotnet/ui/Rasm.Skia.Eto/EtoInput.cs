@@ -3,6 +3,7 @@ using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 
 namespace Rasm.Skia.Eto;
@@ -95,7 +96,7 @@ internal sealed class EtoTextInput : IDisposable {
         _ending = None;
         _current().Filter(session => session.Pane == ended.Pane && session.Field == ended.Field
             && session.Revision == ended.Revision && session.IsComposing)
-            .Iter(session => ignore(_send(session.Pane, new InputEvent.Perform(InputAction.Cancel, new EventTarget.Focused()))));
+            .Iter(session => ignore(_send(session.Pane, new InputEvent.Perform(InputAction.Cancel))));
     }
 
     private void Bounded(object? sender, TextInsertionBoundsEventArgs args)

@@ -74,7 +74,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         return sample => new(signal(Vector3.Transform(light(sample.AsVector3()), linear)), sample.W);
     }
 
-    private float RelativeWhite(ColorEncoding target) => (float)(Transfer.Range.WhiteLuminance / target.Transfer.Range.WhiteLuminance);
+    internal float RelativeWhite(ColorEncoding target) => (float)(Transfer.Range.WhiteLuminance / target.Transfer.Range.WhiteLuminance);
 
     private Matrix4x4 LinearTo(ColorEncoding target, float scale) => Gamut.MatrixTo(target.Gamut) * Matrix4x4.CreateScale(scale);
 

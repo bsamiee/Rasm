@@ -2,17 +2,16 @@
 
 from collections.abc import Callable, Iterable
 from contextlib import ExitStack
-from functools import partial
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 import msgspec
 
 from rasm.datablocks.rna.structs import owning_id
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.editing import remove_item
 from rasm.nodes.trees.links import link_rows, LinkRow, set_links, SocketAddress
-from rasm.records.faults import combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import combined, completed, Fault, Outcome, present, Reason
 from rasm.records.iterables import grouped, reachable
 from rasm.records.transactions import commit
 
@@ -133,11 +132,8 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
 
     def _ends(self, node: bpy.types.Node, /) -> Outcome[tuple[bpy.types.NodeTree, bpy.types.NodeSocket, bpy.types.NodeSocket]]:
         """Tree of a node and the sockets a value enters and leaves it by."""
-        tree = owning_id(node, bpy.types.NodeTree).to_result_with(partial(Fault.of, Reason.ABSENT, node, member=bpy.types.NodeTree))
-        inlet, outlet = (
-            option.of_optional(self.socket(node, output=output)).to_result_with(partial(Fault.of, Reason.ABSENT, node, member=f"an {side} that carries the value"))
-            for output, side in ((False, "input"), (True, "output"))
-        )
+        tree = present(node, bpy.types.NodeTree, owning_id(node, bpy.types.NodeTree))
+        inlet, outlet = (present(node, f"an {side} that carries the value", self.socket(node, output=output)) for output, side in ((False, "input"), (True, "output")))
         return combined(tree, inlet, outlet).outcome
 
     def _arranged(

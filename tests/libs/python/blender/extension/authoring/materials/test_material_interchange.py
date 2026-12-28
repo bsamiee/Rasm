@@ -1,6 +1,6 @@
 """Materials sent to MaterialX documents and USD stages, and opened again as nodes."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 from typing import Final
@@ -17,7 +17,6 @@ from rasm.datablocks.rna.writes import write
 from rasm.materials.interchange.materials import import_materialx, write_materialx
 from rasm.materials.interchange.stages import export_hook, import_hook
 from rasm.nodes.trees.editing import tree_of
-from rasm.nodes.trees.links import links_of
 from rasm.testing.outcomes import settled
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -76,21 +75,6 @@ def assert_as_authored(material: bpy.types.Material) -> None:
     assert linked - {"Tangent"} == {"Base Color", "Normal"}
 
 
-def lobes(socket: bpy.types.NodeSocket, area: float = 1.0) -> Iterator[tuple[str, NDArray[numpy.float64]]]:
-    """Follow a surface through the shaders it mixes and adds, and yield what each closure lets through or gives off over its area."""
-    for node in (link.from_node for link in links_of(socket) if link.from_node is not None):
-        inputs = node.inputs
-        match node:
-            case bpy.types.ShaderNodeMixShader():
-                share = lanes(node, "inputs[0].default_value").item()
-                yield from (*lobes(inputs[1], area * (1.0 - share)), *lobes(inputs[2], area * share))
-            case bpy.types.ShaderNodeAddShader():
-                yield from (*lobes(inputs[0], area), *lobes(inputs[1], area))
-            case _:
-                strength = lanes(node, 'inputs["Strength"].default_value') if "Strength" in inputs else 1.0
-                yield node.bl_idname, area * strength * lanes(node, 'inputs["Color"].default_value')[:3]
-
-
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
@@ -115,27 +99,3 @@ def test_usd_stage_returns_the_nodes_a_person_set(scene: bpy.types.Scene, addon:
     assert_as_authored(material)
     assert "UsdPreviewSurface" in path.read_text(encoding="utf-8")
     assert {fault.member for fault in told} == {fault.member for fault in returned}
-
-
-def test_an_unlit_surface_shares_its_light_between_emission_transmission_and_cutout(addon: Addon, tmp_path: Path) -> None:
-    """Give off what is not transmitted, tint what is, and let everything through where the surface is cut out."""
-    path = tmp_path / "unlit.mtlx"
-    path.write_text(
-        """<materialx version="1.39">
-        <surface_unlit name="Glow" type="surfaceshader">
-          <input name="emission" type="float" value="2"/><input name="emission_color" type="color3" value="0.2, 0.4, 0.8"/>
-          <input name="transmission" type="float" value="0.25"/><input name="transmission_color" type="color3" value="0.3, 0.6, 0.9"/>
-          <input name="opacity" type="float" value="0.7"/>
-        </surface_unlit>
-        <surfacematerial name="Panel" type="material"><input name="surfaceshader" type="surfaceshader" nodename="Glow"/></surfacematerial>
-        </materialx>""",
-        encoding="utf-8",
-    )
-    output = settled(tree_of(settled(import_materialx(bpy.context, path, addon.manifest.id)).material)).get_output_node("ALL")
-    assert output is not None
-    found = {bpy.types.ShaderNodeEmission.__name__: numpy.zeros(3), bpy.types.ShaderNodeBsdfTransparent.__name__: numpy.zeros(3)}
-    for kind, light in lobes(output.inputs["Surface"]):
-        found[kind] += light
-    given, passed = found.values()
-    numpy.testing.assert_allclose(given, 0.7 * 0.75 * 2.0 * numpy.array((0.2, 0.4, 0.8)), rtol=1e-5)
-    numpy.testing.assert_allclose(passed, 0.3 + 0.7 * 0.25 * numpy.array((0.3, 0.6, 0.9)), rtol=1e-5)

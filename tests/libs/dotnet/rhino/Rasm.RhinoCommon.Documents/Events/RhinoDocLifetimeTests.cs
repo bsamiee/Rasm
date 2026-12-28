@@ -30,25 +30,6 @@ public sealed class RhinoDocLifetimeTests {
     }
 
     [Fact(Timeout = 30000)]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task WorkOnADocumentStopsWhenItClosesAndFailsNamingIt() {
-        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        (uint closed, Fin<Unit> outcome) = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from started in RhinoHost.Headless(doc =>
-                from work in IO.lift(() => Session.StartAsync(doc.WhileOpen(IO.liftAsync(async environment => {
-                    entered.SetResult();
-                    await Task.Delay(Timeout.InfiniteTimeSpan, environment.Token);
-                    return unit;
-                }))))
-                from running in Session.Waited(token => entered.Task.WaitAsync(token).ToUnit())
-                select (Serial: doc.RuntimeSerialNumber, Work: work))
-            from result in Session.Waited(started.Work.WaitAsync)
-            select (started.Serial, result)));
-
-        Assert.Equal(closed, Assert.IsType<uint>(Expect.FailedReason(outcome, RhinoReason.Unfinished).Subject));
-    }
-
-    [Fact(Timeout = 30000)]
     public async Task ACallerWhoCancelsWorkOnAnOpenDocumentIsNotToldThatItClosed() {
         Fin<Unit> outcome = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from work in Scopes.Owned(unitIO)

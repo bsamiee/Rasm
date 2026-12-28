@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
-using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
@@ -23,13 +22,9 @@ public sealed record FilmPoint(float Across, float Along) {
 
 public sealed partial record FilmMarks {
     [Description("Points a mark of the shape Path runs through")] public Seq<FilmPoint> Points { get; init; }
-
-    public override string ToString() => Presets.Titled(this);
 }
 
 public sealed partial record FilmGauge {
-    public override string ToString() => Presets.Titled(this);
-
     [Description("Whether one frame follows another")]
     internal bool Runs => Rate != Frequency.Zero;
 
@@ -47,25 +42,8 @@ public sealed partial record FilmGauge {
     }
 }
 
-public sealed partial record FilmDamage {
-    public override string ToString() => Presets.Titled(this);
-}
-
-public sealed partial record FilmGate {
-    public override string ToString() => Presets.Titled(this);
-}
-
-public sealed partial record LightLeak {
-    public override string ToString() => Presets.Titled(this);
-}
-
 [Description("What a strip of film and the gate it runs through went through")]
-public sealed record FilmWear : IDomains<FilmWear> {
-    public static Seq<DomainRule<FilmWear>> Domains { get; } = [
-        DomainRule.Of(static (FilmWear state) => state.Damage, static state => FilmDamage.Presets.Offered(state.Damage)),
-        DomainRule.Of(static (FilmWear state) => state.Gate, static state => FilmGate.Presets.Offered(state.Gate.ToSeq())),
-    ];
-
+public sealed record FilmWear {
     public static FilmWear Default { get; } = new() { Gate = FilmGate.Projector, Marks = [FilmMarks.Dust, FilmMarks.Lint, FilmMarks.Scratches, FilmMarks.Abrasion] };
     public static FilmWear Vintage { get; } = Default with { Damage = FilmDamage.Aged };
     public static FilmWear GateHair { get; } = Default with { Marks = [FilmMarks.Dust, FilmMarks.GateHair] };
@@ -104,8 +82,6 @@ public sealed record FilmRun(
 
     [Description("Share of the scattered marks that stay at each place of the frame, in red")] public Option<Picture> Guide { get; init; }
 
-    [Description("Heat of film that burns, as ImageFilter.Heated gives it. Omit to work it out from the picture, which is then all of the frame")] public Option<Picture> Heat { get; init; }
-
     internal static Fin<FilmRun> Of(EffectContext context, NodaTime.Duration time, HashSeed seed, Seq<string> drawings, Option<Picture> guide)
         => from files in drawings.Traverse(path => context.Image(path)).As()
            select new FilmRun(context.Canvas, time) {
@@ -119,12 +95,7 @@ public sealed record FilmRun(
 }
 
 [Description("A finished picture as worn film shows it: the light that leaked in, then the age and marks of the strip, then the gate")]
-public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm>, IDomains<WornFilm> {
-    public static Seq<DomainRule<WornFilm>> Domains { get; } = [
-        DomainRule.Of(static (WornFilm state) => state.Gauge, static state => FilmGauge.Presets.Offered(state.Gauge)),
-        DomainRule.Of(static (WornFilm state) => state.Stock, static state => FilmStock.Presets.Offered(state.Stock)),
-    ];
-
+public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm> {
     public static WornFilm Default { get; } = new(FilmWear.Default);
     public static WornFilm GateHair { get; } = new(FilmWear.GateHair);
     public static WornFilm Vintage { get; } = new(FilmWear.Vintage);

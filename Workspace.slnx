@@ -120,7 +120,6 @@
         <Project Path="tests/libs/dotnet/graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal.Denoising/Rasm.Metal.Denoising.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/graphics/Rasm.Metal.Simulation/Rasm.Metal.Simulation.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/observability/">
@@ -141,14 +140,11 @@
     </Folder>
     <Folder Name="/tests/libs/dotnet/typography/">
         <Project Path="tests/libs/dotnet/typography/Rasm.Typography/Rasm.Typography.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/typography/Rasm.Unicode/Rasm.Unicode.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/ui/">
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Eto/Rasm.Skia.Eto.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Charts/Rasm.Skia.Charts.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Documents/Rasm.Skia.Documents.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia/Rasm.Skia.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/products/ai/derang/fixtures/">

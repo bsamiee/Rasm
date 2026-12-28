@@ -4,14 +4,13 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Read Markdown, source code and the differences between two texts, with folding, search and selection, drawn with Skia</Description>
+        <Description>Show a file, what changed between two, Markdown or a web page, with search, folding and selection, drawn with Skia</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
         <PackageReference Include="AngleSharp" />
-        <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="DiffPlex" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Markdig" />

@@ -19,7 +19,7 @@ public sealed class RenderFrameTests(Fixtures fixtures) {
     public async Task ADeferredReadCannotReachAnOwnedWindowAfterItsScopeCloses() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         IO<Size> read = await RhinoHost.RunAsync(RhinoHost.Native(
-            from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
+            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
             from frame in RenderFrame.Create(doc, camera)
             let pending = frame.Size
             from size in pending

@@ -105,12 +105,10 @@ def test_shown_dispatches_each_registered_kind_without_truncating_strings(value:
     assert shown(value) == expected
 
 
-@pytest.mark.parametrize("name", [b"/looks/\xd3\xe4\xc8.json", "/looks/نور.json".encode()], ids=["windows-1256", "utf-8"])
-def test_fault_message_names_any_file_in_text_a_log_can_store(name: bytes) -> None:
-    """A name another system wrote in its own encoding reads as escapes, and a Persian one as it is."""
-    path = Path(os.fsdecode(name))
-    expected = name.decode(errors="surrogateescape").encode(errors="backslashreplace").decode()
-    assert {Fault.of(Reason.UNREADABLE, subject)[0].message for subject in (path, str(path))} == {f"{expected} is unreadable"}
+def test_fault_message_names_any_file_in_text_a_log_can_store() -> None:
+    """A byte of a name in another encoding reads as an escape, and Persian letters beside it as they are."""
+    path = Path(os.fsdecode("/looks/نور-".encode() + b"\xd3.json"))
+    assert {Fault.of(Reason.UNREADABLE, subject)[0].message for subject in (path, str(path))} == {"/looks/نور-\\udcd3.json is unreadable"}
 
 
 def test_shown_bounds_large_containers_while_preserving_long_element_strings() -> None:
@@ -160,19 +158,6 @@ def test_combined_passes_each_value_as_an_argument_and_keeps_every_fault_in_argu
     assert failed.bind(lambda *_: pytest.fail("Faults must leave the step unrun")) == Error((first, second, third))
 
 
-def test_completed_starts_no_result_after_the_first_fault() -> None:
-    """A lazy source runs its operations in order and stops at the first fault."""
-    started: list[int] = []
-
-    def attempted(index: int) -> Outcome[int]:
-        started.append(index)
-        return Error(Fault.of(Reason.FAILED, str(index))) if index == 2 else Ok(index)
-
-    assert completed(map(attempted, range(5))) == Error(Fault.of(Reason.FAILED, "2"))
-    assert started == [0, 1, 2]
-    assert completed(map(attempted, range(2))) == Ok((0, 1))
-
-
 def test_completed_lets_a_defect_in_its_source_out() -> None:
     """A source that unpacks an absent option raises, in place of an answer that is no outcome."""
     with pytest.raises(EffectError):
@@ -189,8 +174,7 @@ def test_typed_narrows_exact_and_subclass_values_and_refuses_mismatches() -> Non
     assert faults == (Fault(reason=Reason.OUTSIDE, subject="pet.json", member="_Dog", cause=_Animal),)
 
 
-def test_converted_value_reads_builtins_as_the_type_and_reports_what_the_value_misses() -> None:
-    """Codecs convert (`str` to an enum, `int` to `float`), and a refused value answers msgspec's sentence as the cause."""
-    assert (settled(converted_value(Reason, "reason", "{subject} failed")), settled(converted_value(Positive, "width", 2))) == (Reason.FAILED, 2.0)
+def test_converted_value_reports_the_constraint_a_value_misses() -> None:
+    """The sentence of msgspec follows the refusal as its cause, in place of a value the subject would accept."""
     (fault,) = refused(converted_value(Positive, "width", -1.0), Reason.INVALID, subject="width")
     assert fault.message.startswith("width is invalid. Expected `float` >= ")

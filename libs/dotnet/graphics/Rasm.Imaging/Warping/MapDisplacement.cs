@@ -105,7 +105,7 @@ public sealed record MapDisplacement(
             Picture Fitted(PixelFrame frame, PixelExtent extent) {
                 Picture pixels = Reading == MapReading.Offsets ? Picture.Of(frame) : Picture.Of(frame, light);
                 return TileSize.Filter(static length => length > 0f).Match(
-                    Some: length => new Picture.Generated(extent, new ProceduralField.Tiled(pixels, Matrix3x2.CreateScale((float)(frame.Extent.Height / length.Pixels(extent))), None)),
+                    Some: length => new Picture.Pattern(extent, Patterns.Field.Tiled(pixels, new Vector2((float)length * frame.Extent.Width / frame.Extent.Height, length))) { Stated = pixels.Content },
                     None: () => Reading == MapReading.Offsets || frame.Extent == extent ? pixels : Sized(pixels, extent));
             }
 

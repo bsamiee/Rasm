@@ -307,7 +307,7 @@ def _draw_comparison(state: tuple[ComparisonSettings, Captioned], canvas: Canvas
 # --- [ORIGINAL]
 
 
-def _begin_original(context: bpy.types.Context, travel: Travel) -> Outcome[tuple[ExitStack, bool]]:
+def _begin_original(call: Call, travel: Travel) -> Outcome[tuple[ExitStack, bool]]:
     """Shows the view layer of a render, or an image without look, exposure, gamma, white balance or curves, until the scope closes, and tells a held key from a button."""
 
     def shown(space: bpy.types.SpaceImageEditor, scene: bpy.types.Scene) -> Outcome[tuple[ExitStack, bool]]:
@@ -319,10 +319,10 @@ def _begin_original(context: bpy.types.Context, travel: Travel) -> Outcome[tuple
             plain = write(space, {"render_stage": "LAYERS"}, scope=rollback) if staged else write(scene, NEUTRAL_VIEW, scope=rollback)
             return commit(plain.map(lambda _: (held, travel.type == "BACK_SLASH")), rollback, held)
 
-    return combined(context_member(context, bpy.types.SpaceImageEditor), context_member(context, bpy.types.Scene)).bind(shown)
+    return combined(context_member(call.context, bpy.types.SpaceImageEditor), context_member(call.context, bpy.types.Scene)).bind(shown)
 
 
-def _handle_original(_context: bpy.types.Context, state: tuple[ExitStack, bool], event: bpy.types.Event) -> Outcome[tuple[tuple[ExitStack, bool], "rna_enums.OperatorReturnItems"]]:
+def _handle_original(_call: Call, state: tuple[ExitStack, bool], event: bpy.types.Event) -> Outcome[tuple[tuple[ExitStack, bool], "rna_enums.OperatorReturnItems"]]:
     """Ends a keyboard hold on release and a button preview on the next click."""
     match state[1], event.type, event.value:
         case (True, "BACK_SLASH", "RELEASE") | (False, "LEFTMOUSE" | "RET", "PRESS"):
@@ -333,7 +333,7 @@ def _handle_original(_context: bpy.types.Context, state: tuple[ExitStack, bool],
             return Ok((state, "PASS_THROUGH"))
 
 
-def _release_original(state: tuple[ExitStack, bool]) -> Outcome[None]:
+def _release_original(_call: Call, state: tuple[ExitStack, bool]) -> Outcome[None]:
     state[0].close()
     return Ok(None)
 

@@ -143,8 +143,7 @@ internal closed record PointerCapture {
         HitMap map = mount.Laid.Map;
         Mount focused = mount with { Keys = mount.Keys.Refocused(Routing.Element(map, owner.Path, over)) };
         return owner.Interaction switch {
-            Interaction.Browse browse => owner.Path.Head.Map(pane =>
-                focused.Requested(new HostRequest.Browse(pane, new Key.Path(owner.Path), browse.Rules, browse.Current, owner.Bounds)).Handled),
+            Interaction.Browse browse => focused.Browsing(owner, browse),
             Interaction.Press or Interaction.Choose or Interaction.Drag or Interaction.Navigate
                 or Interaction.Trace or Interaction.Select or Interaction.Enter or Interaction.Chord
                 => from tree in owner.Path.Head.Bind(map.Presented)

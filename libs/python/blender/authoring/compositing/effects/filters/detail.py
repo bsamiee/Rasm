@@ -139,13 +139,14 @@ class Sharpen(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Adds the difference from a blur, held back by the step in luminance under the exposure still to come."""
+        """Adds the difference from a blur, held back by the step in luminance under the exposure still to come, and never takes more light than there is."""
         source, frame = inputs.color, inputs.space
 
         def sharpened(level: Expr) -> Expr:
             step = vector_math("LENGTH", slope(level, frame, self.radius)) * self.radius
             held = math("SUBTRACT", 1.0, inputs.input(LATER) * step * 0.5, clamp=True)
-            return vector_math("MULTIPLY_ADD", source - blurred(source, frame.pixel_size(self.radius)), held * self.sharpness, source)
+            sharp = vector_math("MULTIPLY_ADD", source - blurred(source, frame.pixel_size(self.radius)), held * self.sharpness, source)
+            return vector_math("MAXIMUM", sharp, vector_math("MINIMUM", source, 0.0))
 
         return luminance(inputs.config, source).map(sharpened)
 

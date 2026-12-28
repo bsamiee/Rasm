@@ -81,7 +81,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
     internal CalloutSiting Siting => new() {
         KeepClearLines = Leaders,
         Outlines = (State.Beside.Map(static row => row.Bay) + State.Arch.Stood).Bind(static bay =>
-            bay.Ring.Map(ring => Seq(bay.Contour, bay.Contour.Map(bay.AtDepth(ring.Depth)))).IfNone([bay.Contour])),
+            bay.Ring.Map(_ => Seq(bay.Contour, bay.Contour.Map(bay.Back))).IfNone([bay.Contour])),
         Avoid = [State.Arch.Span.Start, State.Arch.Top, State.Arch.Span.End],
     };
 
@@ -240,7 +240,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         Transform elevation = Transform.PlaneToPlane(new Rhino.Geometry.Plane(axis.Span.Frame.Origin, axis.Span.Frame.XAxis, axis.Up), Rhino.Geometry.Plane.WorldXY);
         Point2d Project(Point3d point) => new(elevation * point);
         Seq<Seq<Point2d>> backs = bays.Choose(bay => bay.Ring.Bind(ring => {
-            Func<Point3d, Point3d> back = bay.AtDepth(ring.Depth);
+            Func<Point3d, Point3d> back = bay.Back;
             Point3d origin = bay.Facing.Origin;
             Vector3d shift = elevation * (back(origin) - origin);
             return ring.Square && double.Hypot(shift.X, shift.Y) <= bay.Length * ArchProfile.Tolerance
@@ -581,7 +581,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         Vector3d across = State.Arch.Span.Turning.Map(static plane => plane.XAxis).IfNone(Vector3d.XAxis);
         Point2d Project(Point3d point) => upright ? new Point2d((point - Point3d.Origin) * across, point.Z) : new Point2d(point.X, point.Y);
         Seq<Point2d> Outline(Arch arch) {
-            Vector3d through = arch.Inward * arch.Ring.Map(static ring => ring.Depth).IfNone(0d);
+            Vector3d through = arch.Inward * arch.Depth;
             (Line front, Line back) = upright ? (new Line(arch.Span.Frame.Origin, arch.Top), new Line(arch.Span.Frame.Origin + through, arch.Top + through)) : arch.Footprint();
             return Seq(front.From, front.To, back.To, back.From).Map(Project).Strict();
         }

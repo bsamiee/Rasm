@@ -1,7 +1,6 @@
 """Ink lines at the contours of depth, identity, surface angle and tone in a rendered picture."""
 
 from enum import auto, Enum
-from functools import partial
 from math import pi, sqrt
 from typing import Annotated, Final, override
 
@@ -22,7 +21,7 @@ from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.values import clamp, combine_color, Expr, Input, math, mix, positive, separate_matrix, vector_math
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
 from rasm.nodes.settings.curves import ColorRamp
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Outcome, present
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.view_layers.passes import CryptomatteKind, PassRequest
 
@@ -206,7 +205,7 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
             return inked(outer, placed, inked(inner, centered_stroke(math("SUBTRACT", inner_terms, outer_core, clamp=True), reach(inner)), canvas))
 
         names = () if self.source is IdSource.NONE else IDENTITIES
-        found = (self.source.pass_name(entity).to_result_with(partial(Fault.of, Reason.ABSENT, entity.label, member=self.source.name)) for entity in names)
+        found = (present(entity.label, self.source.name, self.source.pass_name(entity)) for entity in names)
         return accumulated(found).map(lambda passes: drawn(tuple(inputs.layer(name)["Red"] for name in passes)))
 
     @property

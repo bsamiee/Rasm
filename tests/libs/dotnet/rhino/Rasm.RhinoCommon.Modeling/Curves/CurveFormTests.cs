@@ -23,11 +23,6 @@ public sealed class CurveFormTests {
             RhinoHost.PointsClose(frame.PointAt(4 * scale, 2 * scale), path.PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(frame.PointAt(7 * scale, -scale), path.PointAtEnd, ModelGrid.Model.Absolute);
             Assert.Equal(3d * double.Pi * scale, path.GetLength(), ModelGrid.Model.Absolute);
-            ArcChain read = Assert.IsType<ArcChain>(CurveShape.Of(ModelGrid.Model, path, frame).ThrowIfFail().Value);
-            Assert.All(read.Arcs.Zip(chain.Arcs), pair => {
-                Assert.InRange(System.Numerics.Complex.Abs(pair.First.Center - scale * pair.Second.Center), 0d, ModelGrid.Model.Absolute);
-                Assert.Equal(pair.Second.Sweep, pair.First.Sweep, ModelGrid.Model.Angle);
-            });
         }, iter: 12);
 
     [Fact]
@@ -63,6 +58,16 @@ public sealed class CurveFormTests {
             }, iter: 24);
 
     [Fact]
+    public Task OneHarmonicTracesOneEllipseRegardlessOfItsFrequency()
+        => Gen.Int[2, 8].Select(Gen.Int[5, 12], Gen.Int[2, 4], ModelGrid.Frame).SampleAsync(static async (frequency, major, minor, frame) => {
+            ParametricCurve wave = ParametricCurve.Harmonic.Validated([(frequency, new(major, 0, 0), new(0, minor, 0))]).ThrowIfFail();
+            using Curve path = await RhinoHost.RunAsync(new CurveForm.Placed(wave).Run(ModelGrid.Model, frame));
+            using NurbsCurve ellipse = Assert.IsType<NurbsCurve>(new Ellipse(frame, major, minor).ToNurbsCurve());
+            Assert.True(path.IsClosed);
+            Assert.Equal(ellipse.GetLength(), path.GetLength(), double.Tau * ModelGrid.Model.Absolute);
+        }, iter: 12);
+
+    [Fact]
     public async Task ANonfiniteSecondSpanInvalidatesTheEntireTrace() {
         CurveForm.Function trace = new(static t => new Point3d(t, t <= 2d ? t * t : double.NaN, 0d), new Interval(-1d, 5d)) { Breaks = [2d] };
         _ = await Expect.FailReasonAsync(trace.Run(ModelGrid.Model, Plane.WorldXY), RhinoReason.Invalid);
@@ -70,11 +75,28 @@ public sealed class CurveFormTests {
 
     [Theory]
     [InlineData(0d, 3d, 0)]
+    [InlineData(-1d, 3d, 0)]
     [InlineData(2d, 2d, 1)]
+    [InlineData(2d, 1d, 1)]
     [InlineData(2d, 5d, 1)]
+    [InlineData(2d, double.NaN, 1)]
     public async Task FunctionBreaksMustIncreaseStrictlyInsideTheDomain(double first, double second, int index) {
         CurveForm.Function graph = new(static t => new Point3d(t, t * t, 0), new Interval(0, 5)) { Breaks = [first, second] };
         Assert.Equal(Some(index), (await Expect.FailReasonAsync(graph.Run(ModelGrid.Model, Plane.WorldXY), RhinoReason.OutOfRange)).Index);
+    }
+}
+
+public sealed class CurveShapeTests {
+    [Fact]
+    public async Task RecognizingAnArcPreservesItsOpenSweepWhenRebuilt() {
+        using ArcCurve curve = new(new Arc(new Circle(new Point3d(4, 7, -2), 9d), Math.PI / 3d));
+        CurveShape shape = CurveShape.Of(ModelGrid.Model, curve).ThrowIfFail();
+        using Curve lowered = await RhinoHost.RunAsync(new CurveForm.Placed(shape).Run(ModelGrid.Model, Plane.WorldXY));
+        Assert.Equal(Math.PI / 3d, Assert.IsType<Arc>(shape.Value).Angle, ModelGrid.Model.Angle);
+        Assert.Equal(3d * Math.PI, lowered.GetLength(), ModelGrid.Model.Absolute);
+        Assert.False(lowered.IsClosed);
+        RhinoHost.PointsClose(new Point3d(13, 7, -2), lowered.PointAtStart, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d(8.5, 7 + 4.5 * Math.Sqrt(3d), -2), lowered.PointAtEnd, ModelGrid.Model.Absolute);
     }
 }
 

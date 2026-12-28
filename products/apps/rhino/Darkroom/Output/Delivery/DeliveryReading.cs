@@ -181,7 +181,9 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
                 from writing in source.Write(new Commit<DeliveryReading>(nameof(Writing), current => current with { Writing = Some(file.Destination) }))
                 from receipt in run.Write(file.Destination, content)
                 from reported in source.Write(new Commit<DeliveryReading>(nameof(Plan), current => current with {
-                    Writing = None, Active = Some((run.Journal.Written.Count, plan.Files.Count)), Plan = Some(plan.At(run.Journal)),
+                    Writing = None,
+                    Active = Some((run.Journal.Written.Count, plan.Files.Count)),
+                    Plan = Some(plan.At(run.Journal)),
                 }))
                 select Seq<Error>());
 
@@ -199,8 +201,8 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
         DeliverySession live = s_sessions.GetOrCreateValue(doc);
         int written = plan.Size.WrittenCount;
         return from recent in when(!active && written > 0, live.Preview.SwapIO(state => state with {
-                   Folders = state.Folders.Map(folders => plan.Folder.Cons(folders.Filter(folder => folder != plan.Folder)).Strict()),
-               }).Map(unit)).As()
+            Folders = state.Folders.Map(folders => plan.Folder.Cons(folders.Filter(folder => folder != plan.Folder)).Strict()),
+        }).Map(unit)).As()
                from changed in live.Source.Write(new Commit<DeliveryReading>(nameof(DeliveryPlan), current =>
                    new DeliveryReading(Conversions.Present(active, (written, plan.Files.Count)), failure) {
                        Plan = Some(plan), Revision = active ? current.Revision : current.Revision + 1,

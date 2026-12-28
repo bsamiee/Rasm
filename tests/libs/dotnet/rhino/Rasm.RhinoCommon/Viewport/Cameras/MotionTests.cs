@@ -80,7 +80,7 @@ public sealed class MotionTests(Fixtures fixtures) {
 
     private static IO<(RhinoViewport Viewport, CameraPose Pose, CameraMove Move)> Staged(RhinoDoc doc, Vector3d stride, double seconds)
         => from view in RhinoHost.View(doc, nameof(MotionTests), DefinedViewportProjection.Perspective, new System.Drawing.Size(320, 240))
-           let target = new ViewportTarget.Serial(view.RuntimeSerialNumber)
+           let target = ViewportTarget.Of(view)
            from camera in new CameraSource.Port(target).Read(doc)
            select (view.ActiveViewport, camera.Pose, new CameraMove(target, start => Shifted(start, camera.Pose, stride, seconds)) {
                Clock = TimeProvider.System, Drawing = Some<Redraw>(new Redraw.Silent()),

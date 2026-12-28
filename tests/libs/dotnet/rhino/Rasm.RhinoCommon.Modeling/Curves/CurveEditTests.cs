@@ -33,21 +33,42 @@ public sealed class CurveEditTests {
     public async Task ClosedRectangleChamfersAllFourCornersIncludingItsOriginalSeam() {
         using PolylineCurve rectangle = new([Point3d.Origin, new(8, 0, 0), new(8, 5, 0), new(0, 5, 0), Point3d.Origin]);
         using Curve chamfered = await RhinoHost.RunAsync(new CurveEdit.ChamferCorners(1d, 2d).Run(ModelGrid.Model, rectangle));
+        Assert.True(chamfered.IsValidWithLog(out string log), log);
         Assert.True(chamfered.IsClosed);
         Assert.Equal(26d - 4d * (3d - Math.Sqrt(5d)), chamfered.GetLength(), ModelGrid.Model.Absolute);
         Assert.True(chamfered.ClosestPoint(Point3d.Origin, out double nearest));
         Assert.Equal(2d / Math.Sqrt(5d), chamfered.PointAt(nearest).DistanceTo(Point3d.Origin), ModelGrid.Model.Absolute);
+        Assert.Equal(26d, rectangle.GetLength(), ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
+    public async Task SeparatedChamfersKeepTheRemainingHalfUnitBetweenCorners() {
+        using PolylineCurve path = new([Point3d.Origin, new(4, 0, 0), new(4, 2.5, 0), new(8, 2.5, 0)]);
+        using Curve cut = await RhinoHost.RunAsync(new CurveEdit.ChamferCorners(1d, 1d).Run(ModelGrid.Model, path));
+        Assert.Equal(6.5d + 2d * double.Sqrt(2d), cut.GetLength(), ModelGrid.Model.Absolute);
+    }
+
+    [Theory]
+    [InlineData(1d)]
+    [InlineData(1.5)]
+    public async Task AdjacentChamfersTouchingOrOverlappingFailAsOutOfRange(double before) {
+        using PolylineCurve path = new([Point3d.Origin, new(4, 0, 0), new(4, 2, 0), new(8, 2, 0)]);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(new CurveEdit.ChamferCorners(before, 1d).Run(ModelGrid.Model, path), RhinoReason.OutOfRange);
+        (double firstEnd, double secondStart) = Assert.IsType<(double, double)>(fault.Subject);
+        Assert.Equal(5d, firstEnd, ModelGrid.Model.Absolute);
+        Assert.Equal(6d - before, secondStart, ModelGrid.Model.Absolute);
     }
 
     [Fact]
     public async Task InvoluteRejectsEvenASingleKinkAtAClosedSeam() {
-        using NurbsCurve loop = NurbsCurve.Create(periodic: false, 3, [Point3d.Origin, new Point3d(3d, 0d, 0d), new Point3d(0d, 3d, 0d), Point3d.Origin]);
+        using NurbsCurve loop = Assert.IsType<NurbsCurve>(NurbsCurve.Create(periodic: false, 3, [Point3d.Origin, new Point3d(3d, 0d, 0d), new Point3d(0d, 3d, 0d), Point3d.Origin]));
         _ = await Expect.FailReasonAsync(new CurveEdit.Involute(loop.Domain.Mid).Run(ModelGrid.Model, loop), RhinoReason.Invalid);
     }
 
     [Fact]
     public async Task EvoluteRejectsACubicWithAnInteriorInflection() {
-        using NurbsCurve cubic = NurbsCurve.Create(periodic: false, 3, [new Point3d(-3d, 0d, 0d), new Point3d(-1d, 1d, 0d), new Point3d(1d, 0d, 0d), new Point3d(3d, 3d, 0d)]);
+        using NurbsCurve cubic = Assert.IsType<NurbsCurve>(NurbsCurve.Create(
+            periodic: false, 3, [new Point3d(-3d, 0d, 0d), new Point3d(-1d, 1d, 0d), new Point3d(1d, 0d, 0d), new Point3d(3d, 3d, 0d)]));
         _ = await Expect.FailReasonAsync(CurveEdit.Evolute.Run(ModelGrid.Model, cubic), RhinoReason.Invalid);
     }
 

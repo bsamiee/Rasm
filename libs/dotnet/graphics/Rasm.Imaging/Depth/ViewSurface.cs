@@ -1,35 +1,113 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using UnitsNet;
+using Rasm.Imaging.Reconstruction;
 
 namespace Rasm.Imaging.Depth;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What a camera sees at each pixel, which everything drawn on its surfaces reads. Its lens keeps straight lines straight")]
-public sealed record ViewSurface(Camera Camera, [property: Description("Point each pixel sees in meters, its coverage in alpha")] Picture Positions) {
+[Description("What a camera sees at each pixel, from any renderer. Its lens keeps straight lines straight")]
+public sealed record ViewSurface(Camera Camera, [property: Description("Meters to the surface each pixel sees, along the view")] Picture Points) {
+    [Description("Points holds the place of each in the world in meters, its coverage in alpha, in place of its distance")]
+    public bool Located { get; init; }
+
     [Description("Unit directions in the world. Without them each flat face gives its own")]
     public Option<Picture> Normals { get; init; }
 
     [Description("A texture of two whole numbers of 32 bits: the object, then its material with the cut that opened it in the top 4 bits. Neighbors with other numbers belong to another surface")]
     public Option<Picture> Identities { get; init; }
+
+    [Description("Share of light each surface returns. Without it a picture of the surface gives it, by the light it was taken in")]
+    public Option<Picture> Albedo { get; init; }
+
+    [Description("Light on it in that picture as a share of the full light, 1 where nothing shades it. An old lamp drawn over a white scene gives it")]
+    public Option<Picture> Light { get; init; }
+
+    [Description("Color at each point that multiplies that of the material, as the corners of a scanned mesh carry")]
+    public Option<Picture> Tint { get; init; }
+
+    [Description("Number at each point in red, as heat or strain")]
+    public Option<Picture> Measure { get; init; }
+
+    [Description("Place in the world that points and the camera are measured from, which lies beside the view")]
+    public (double X, double Y, double Z) Origin { get; init; }
+
+    [Description("Height of the view at what it looks at, which bounds how far a pattern grows. Without one the lens tells it")]
+    public Option<UnitsNet.Length> Height { get; init; }
+
+    // --- [PICTURE]
+
+    [Description("Primaries of its pictures, in which stated colors are drawn")]
+    public Gamut Working { get; init; } = Gamut.StandardRgb;
+
+    [Description("Size of the whole picture, where this is a window of it")]
+    public Option<PixelExtent> Canvas { get; init; }
+
+    [Description("Width of the whole picture on paper. Without one a pixel is a point")]
+    public Option<UnitsNet.Length> PrintWidth { get; init; }
+
+    [Description("Camera of the frame before and the time since. With it sampled light is a mean over the frames, so that its grain stays on the surfaces as the camera moves")]
+    public Option<(Camera Camera, NodaTime.Duration Interval)> Before { get; init; }
+
+    [Description("Number of the frame, which draws other samples than the one before")]
+    public uint Frame { get; init; }
+
+    [Description("Tells apart what several drawings gather over the same frames")]
+    public uint Stream { get; init; }
+
+    internal Picture Positions => Located ? Points : new Picture.Positional(Points, new PositionalOperation.WorldPosition(Camera, Matrix4x4.Identity));
+
+    // --- [DRAWING]
+
+    [Description("Shade, light, color or ink over a linear picture of these surfaces. An occlusion or a shadow without a picture is the share of light it takes, in red with its coverage in green. "
+        + "A table holds the colors tones pick from in place of their ramp, as a painted sphere")]
+    public Picture Drawn(SurfaceWork work, Option<Picture> scene = default, Option<Picture> table = default)
+        => work switch {
+            DepthRelight relight => scene.Map(input => relight.Lit(input, this)).IfNone(() => Field(work)),
+            AmbientOcclusion or SunShadow when Before.IsSome => scene.Match(Some: input => input.Weighed(Gathered(work), start: 1f, red: -1f), None: () => Gathered(work)),
+            AmbientOcclusion or SunShadow => Field(work, scene),
+            SurfaceReading.Openness or SurfaceReading.Bounce => Gathered(work),
+            _ => (this with { Frame = 0u }).Field(work, scene, table),
+        };
+
+    public Picture Read(SurfaceReading reading) => Drawn(reading);
+
+    [Description("One field alone, its samples gathered over the frames where the camera moves. Where it holds the color of the surfaces, that color stays sharp")]
+    internal Picture Gathered(SurfaceWork work, Option<Picture> scene = default, Option<Picture> color = default)
+        => Before.Fold(Field(work, scene), (layer, before) => new Picture.Reconstructed(layer, Camera.Lens.Extent, new ViewReconstruction.Accumulated(
+            Located ? Read(new SurfaceReading.Distance()) : Points, new CameraMotion(Camera, before.Camera), before.Interval) { Normal = Normals, DiffuseAlbedo = color }));
+
+    private Picture Field(SurfaceWork work, Option<Picture> scene = default, Option<Picture> table = default)
+        => new Picture.Generated(Camera.Lens.Extent, new SurfacePicture(this with { Before = None }, work) { Scene = scene, Table = table });
+}
+
+[Description("What a view of surfaces can show. An effect among them draws the same over the picture of a chain")]
+public readonly union SurfaceWork(AmbientOcclusion, SunShadow, SurfaceReflection, SurfaceRelief, SurfaceTones, SurfaceTexture, DepthRelight, SurfacePrint, SurfaceReading);
+
+public sealed record SurfacePicture(ViewSurface View, SurfaceWork Work) : ProceduralField {
+    public Option<Picture> Scene { get; init; }
+    public Option<Picture> Table { get; init; }
+
+    [Description("Whether the picture holds numbers in place of colors")]
+    internal bool Counts => Work is SurfaceReading or SurfaceTexture { Relief.IsSome: true } || (Scene.IsNone && Work is AmbientOcclusion or SunShadow);
 }
 
 [Description("A number read from each pixel of a surface, in red with its coverage in green")]
 public closed record SurfaceReading {
     [Description("Radians between the surface and a direction, as the slope of a roof against up")]
-    public sealed record Slope(Vector3 Up) : SurfaceReading;
+    public sealed record Slope(Vector3 Up) : SurfaceReading {
+        [Description("Takes the view the surface mirrors in its place, whose even bands show how smooth it runs")]
+        public bool Mirrored { get; init; }
+    }
 
     [Description("Radians the surface turns about up from north, by the right hand. Missing where it lies flat")]
     public sealed record Heading(Vector3 Up, Vector3 North) : SurfaceReading;
-
-    [Description("Radians between the mirrored view and a direction, whose even bands show how smooth a surface runs")]
-    public sealed record Mirrored(Vector3 Toward) : SurfaceReading;
 
     [Description("Meters along up from a point")]
     public sealed record Height(Vector3 Up, Vector3 From) : SurfaceReading;
@@ -38,7 +116,7 @@ public closed record SurfaceReading {
     public sealed record Distance : SurfaceReading;
 
     [Description("Meters a surface lies behind the points of a scene. Missing where it is seen")]
-    public sealed record Hidden([property: Description("Point each pixel of the scene sees in meters")] Picture Scene, UnitsNet.Length Tolerance) : SurfaceReading;
+    public sealed record Hidden([property: Description("Distances or places of the scene, whichever the surface itself is given by")] Picture Scene, UnitsNet.Length Tolerance) : SurfaceReading;
 
     [Description("Bend of the strongest direction in one over meters, above 0 where the surface stands out")]
     public sealed record Bend([property: Description("Distance over which it bends, so a wide one passes over fine relief")] UnitsNet.Length Reach) : SurfaceReading;
@@ -54,26 +132,27 @@ public closed record SurfaceReading {
         [Description("Weight a lamp keeps on a slope that runs across it. 1 lights every slope alike")]
         [Range(0f, 1f)] public float Aspect { get; init; } = 1f;
     }
+
+    [Description("Unit direction light still arrives from on the whole, with its coverage in alpha")]
+    public sealed record Openness(AmbientOcclusion Search) : SurfaceReading;
+
+    [Description("Linear light that arrives from other surfaces in view, for the color of each surface to multiply, with its coverage in alpha")]
+    public sealed record Bounce([property: Description("Linear light the surfaces send")] Picture Light, AmbientOcclusion Search) : SurfaceReading;
+
+    [Description("Unit direction of the surface, fitted to the points around each pixel where it states none, as for a scan")]
+    public sealed record Fitted(
+        [property: Description("Distance the fit spans, with the gaps and the noise of a scan. It rounds a corner by as much")] UnitsNet.Length Reach,
+        [property: Range(1, 256)] int Samples = 32) : SurfaceReading;
 }
 
-[Description("What a tone of a surface follows")]
-public enum SurfaceTone {
-    [Description("Cosine between the surface and the right of the picture")] Right,
-    [Description("Cosine between the surface and the top of the picture")] Up,
-    [Description("Cosine between the surface and the light")] Light,
-    [Description("Cosine between the surface and the eye")] Facing,
-    [Description("Meters from the eye along the view")] Depth,
-    [Description("Number of a picture laid beside the surface")] Measure,
-}
+[Description("A plane in the world that faces along across × up")]
+public sealed record ScenePlane(
+    [property: Description("Place in the world its patterns start at, however far that lies from the view")] (double X, double Y, double Z) Origin, Vector3 Across, Vector3 Up) {
+    public static ScenePlane Level { get; } = new((0d, 0d, 0d), Vector3.UnitX, Vector3.UnitY);
 
-[Description("Side of a table of colors, with the values at its first and last color, whichever is the larger")]
-public sealed record ToneAxis(SurfaceTone Tone, LevelRange Range);
-
-[Description("A flat mirror in the scene, as a floor, a table or still water")]
-public sealed record MirrorPlane(Vector3 Origin, Vector3 Normal) {
-    [Description("Distance from the plane at which a surface still belongs to it")]
-    [Range(0.00001d, double.PositiveInfinity)] public UnitsNet.Length Tolerance { get; init; } = UnitsNet.Length.FromCentimeters(1d);
-
-    [Description("Farthest a surface turns from the plane and still belongs to it")]
-    [Range(0d, double.Pi / 2d), Usual(0d, double.Pi / 6d)] public Angle Turned { get; init; } = Angle.FromDegrees(15d);
+    [Description("The plane through a place that faces a direction, its right level where the plane stands")]
+    public static ScenePlane Facing((double X, double Y, double Z) origin, Vector3 normal) {
+        Vector3 across = Vector3.Cross(float.Abs(normal.Z) < 0.9f * normal.Length() ? Vector3.UnitZ : Vector3.UnitX, normal);
+        return new(origin, across, Vector3.Cross(normal, across));
+    }
 }

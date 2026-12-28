@@ -36,12 +36,14 @@ public sealed class DocumentSaveTests(Fixtures fixtures) {
     }
 #endif
 
-    [Fact]
-    public async Task AStatedTextureSettingWithoutTheNativeWriterIsRefusedBeforeAnythingIsWritten() {
+    [Theory]
+    [InlineData(HostSetting.Disabled)]
+    [InlineData(HostSetting.Enabled)]
+    public async Task AStatedTextureSettingWithoutTheNativeWriterIsRefusedBeforeAnythingIsWritten(HostSetting textures) {
         FilePath path = FilePath.From(await fixtures.PathAsync("unwritten.3dm")).ThrowIfFail();
         Fin<Seq<DocumentSave>> result = await RhinoHost.RunSafeAsync(RhinoHost.Headless(doc =>
             IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-                .Bind(_ => doc.Write([new DocumentFile(path, ModelFormat.Default with { Textures = HostSetting.Disabled }) { UpdateDocumentPath = true }]))));
+                .Bind(_ => doc.Write([new DocumentFile(path, ModelFormat.Default with { Textures = textures }) { UpdateDocumentPath = true }]))));
 
         _ = Expect.FailedReason(result, RhinoReason.Unavailable);
         Assert.False(File.Exists(path));

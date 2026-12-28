@@ -241,7 +241,7 @@ internal static class BaseAdjustments {
         Seq<GradientStop> colors = [new GradientStop(0d, low), new GradientStop(1d, high)];
         return hand with {
             Grip = tip,
-            Appearance = new HandlePaint.Ramp(colors),
+            Ramp = colors,
             Beside = [new WidgetPart(new Primitive.Path(start, end) { Fill = new Gradient(start, end, GradientType.Linear, colors) }) {
                 Group = tip,
                 Shown = Some((1d - tip.In(WidgetStyleState.Hover)) * (1d - tip.In(WidgetStyleState.Pressed))),

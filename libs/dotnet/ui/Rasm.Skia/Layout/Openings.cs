@@ -3,6 +3,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Panels;

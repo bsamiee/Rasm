@@ -1,7 +1,6 @@
 """What a lens does to a picture: blur away from focus, distortion and color fringes with ST map export, and darkening toward the corners."""
 
 from enum import auto
-from functools import partial
 from math import pi
 import sys
 from typing import Annotated, Final, override
@@ -41,7 +40,7 @@ from rasm.rasters.camera.lenses import Radial
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Raster, StMap
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.passes import PassRequest
@@ -168,7 +167,7 @@ class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
         fringed = combine_color(unfocused("Red", 0.5), lateral["Green"], unfocused("Blue", 1.0), lateral["Alpha"])
         return Ok(switch(math("GREATER_THAN", self.axial, 0.0), lateral, fringed))
 
-    def st_map(self, camera: Raster) -> Outcome[StMap]:
+    def st_map(self, camera: Raster) -> StMap:
         """Source position of every pixel of a camera frame, for a compositor that warps by ST map. It holds the distortion alone, as each color would need a map of its own."""
         distortion, borders = stated(self.distortion), (stated(self.sampling.extension_x).wrap, stated(self.sampling.extension_y).wrap)
         bounds, size = camera.bounds, (camera.shape[1], camera.shape[0])
@@ -179,7 +178,7 @@ class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
         def mapping(points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
             return numpy.stack(forward((points[..., 0], points[..., 1], points[..., 2]), ARRAYS), axis=-1)
 
-        return Ok(StMap.bake(*size, mapping, borders, source_size=size))
+        return StMap.bake(*size, mapping, borders, source_size=size)
 
 
 # --- [VIGNETTE]
@@ -230,7 +229,7 @@ def match_camera_iris(call: Call[EffectForm]) -> Outcome[OperatorResult]:
         camera = option.of_optional(scene.camera).bind(
             lambda held: option.of_optional(try_downcast(bpy.types.Camera, held.data)).bind(lambda data: option.of_optional(data.dof)).map(lambda dof: (held.name, dof))
         )
-        return combined(camera.to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="camera")), EffectForm.placed(call, defocus)).bind(copied)
+        return combined(present(scene, "camera", camera), EffectForm.placed(call, defocus)).bind(copied)
 
     return context_member(call.context, bpy.types.Scene).bind(matching)
 
@@ -239,11 +238,8 @@ def export_st_map(call: Call[EffectForm]) -> Outcome[Finished]:
     """Write the distortion, without its color fringes, as a float OpenEXR image for other compositors."""
 
     def written(lens: LensDistortion, camera: Raster) -> Outcome[Finished]:
-        def saved(found: StMap) -> Outcome[Finished]:
-            image = ImageFile(pixels=found.plane, colorspace=PyOpenColorIO.ROLE_DATA)
-            return image.written(call.paths[0], Storage(), {}, PyOpenColorIO.GetCurrentConfig()).map(lambda path: Finished.wrote((path,)))
-
-        return lens.st_map(camera).bind(saved)
+        image = ImageFile(pixels=lens.st_map(camera).plane, colorspace=PyOpenColorIO.ROLE_DATA)
+        return image.written(call.paths[0], Storage(), {}, PyOpenColorIO.GetCurrentConfig()).map(lambda path: Finished.wrote((path,)))
 
     def exported(scene: bpy.types.Scene) -> Outcome[Finished]:
         lens = EffectForm.placed(call, lens_distortion).bind(lambda placed: placed.read()).map(lambda held: held.record)
@@ -275,7 +271,7 @@ lens_distortion: Final = CompositorEffect(
             synonyms=("color fringe", "purple fringe", "dispersion", "ca", "rgb split"),
         ),
     ),
-    registers=(Operator(form=EffectForm, run=export_st_map, invoke=SaveFile[EffectForm](extensions=lambda _: (".exr",)), options=frozenset()),),
+    registers=(Operator(form=EffectForm, run=export_st_map, invoke=SaveFile[EffectForm](extensions=(".exr",)), options=frozenset()),),
 )
 vignette: Final = CompositorEffect(Vignette, category="Camera & Lens", synonyms=("dark corners", "edge falloff", "vignetting", "light falloff"))
 

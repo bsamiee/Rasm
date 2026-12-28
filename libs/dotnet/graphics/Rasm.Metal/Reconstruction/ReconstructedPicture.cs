@@ -19,20 +19,33 @@ namespace Rasm.Metal.Reconstruction;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("What the frames of one moving view left for the next, for steps that gather light or motion over time. Hold one for each view and dispose of it with the view")]
 public sealed class TemporalHistory : IDisposable {
     private readonly Lock _gate = new();
     private Option<ImmutableList<(object Key, IDisposable State)>> _steps = Some(ImmutableList<(object Key, IDisposable State)>.Empty);
+    private Option<(nint Handle, MPSCommandBuffer Commands)> _lent;
     private int _taken;
     private uint _frames;
+    private uint _first;
     private bool _whole;
 
-    internal Fin<TemporalFrame> Begin(int steps, bool reset) {
-        lock (_gate)
-            return _steps.ToFin(Error.New(new ObjectDisposedException(nameof(TemporalHistory)))).Map(_ => {
-                bool continues = _whole && !reset && steps == _taken;
+    [Description("Opens the next frame. It goes on from the last unless that one failed, or stands in a buffer of a host that nobody has committed while this one goes into another")]
+    internal Fin<TemporalFrame> Begin(int steps, bool reset, Option<IMTLCommandBuffer> lent) {
+        Option<(nint Handle, MPSCommandBuffer Commands)> last;
+        Fin<TemporalFrame> begun;
+        lock (_gate) {
+            last = _lent;
+            begun = _steps.ToFin(Error.New(new ObjectDisposedException(nameof(TemporalHistory)))).Map(_ => {
+                bool dropped = last.Exists(held => held.Commands.Status is MTLCommandBufferStatus.NotEnqueued && lent.Map(static next => (nint)next.Handle) != Some(held.Handle));
+                bool continues = _whole && !dropped && !reset && steps == _taken;
                 (_taken, _whole, _frames) = (steps, true, _frames + 1u);
-                return new TemporalFrame(this, continues);
+                _first = continues ? _first : _frames;
+                return new TemporalFrame(this, _frames, continues);
             });
+            _lent = begun.IsSucc ? lent.Map(static next => ((nint)next.Handle, new MPSCommandBuffer(next))) : None;
+        }
+
+        return last.Iter(static held => held.Commands.Dispose()).Return(begun);
     }
 
     internal Fin<(Lifetime<T> State, bool Kept)> Step<TKey, T>(int index, TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable {
@@ -48,34 +61,40 @@ public sealed class TemporalHistory : IDisposable {
                     }));
     }
 
-    [Description("Pixels to move the whole picture right and down in the next frame, at most half a pixel either way, so frames of a view at rest see between its pixels")]
-    public Vector2 Jitter(PixelExtent filled, PixelExtent output) {
-        lock (_gate)
-            return NativeMethods.reconstruction_jitter(_frames,
-                new() { width = (uint)filled.Width, height = (uint)filled.Height }, new() { width = (uint)output.Width, height = (uint)output.Height });
-    }
+    [Description("Pixels to move the whole picture right and down in the next frame, at most half a pixel either way. None repeats another, so a view at rest goes on filling its pixels")]
+    public Vector2 Jitter => NativeMethods.reconstruction_jitter(Volatile.Read(ref _frames));
 
-    internal Unit Ended(bool completed) {
-        lock (_gate)
-            _whole &= completed;
-        return unit;
+    [Description("States how a frame ended. A failure reaches the frames that went on from it, and none that started afresh since")]
+    internal Unit Ended(uint frame, bool completed) {
+        Option<(nint Handle, MPSCommandBuffer Commands)> held;
+        lock (_gate) {
+            _whole &= completed || frame < _first;
+            held = _lent.Filter(_ => frame == _frames);
+            _lent = held.IsSome ? None : _lent;
+        }
+
+        return held.Iter(static last => last.Commands.Dispose());
     }
 
     public void Dispose() {
-        Option<ImmutableList<(object Key, IDisposable State)>> held;
+        Option<ImmutableList<(object Key, IDisposable State)>> steps;
+        Option<(nint Handle, MPSCommandBuffer Commands)> held;
         lock (_gate)
-            (held, _steps) = (_steps, None);
-        held.Iter(static steps => toSeq(steps).Iter(static step => step.State.Dispose()));
+            (steps, held, _steps, _lent) = (_steps, _lent, None, None);
+        steps.Iter(static made => toSeq(made).Iter(static step => step.State.Dispose()));
+        held.Iter(static last => last.Commands.Dispose());
     }
 }
 
-internal sealed class TemporalFrame(TemporalHistory history, bool continues) {
+internal sealed class TemporalFrame(TemporalHistory history, uint number, bool continues) {
     private int _step;
+
+    internal bool Continues => continues;
 
     internal Fin<(Lifetime<T> State, bool Continues)> Step<TKey, T>(TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable
         => history.Step(_step++, key, create).Map(found => (found.State, found.Kept && continues));
 
-    internal Unit Ended(bool completed) => history.Ended(completed);
+    internal Unit Ended(bool completed) => history.Ended(number, completed);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -91,20 +110,18 @@ internal static unsafe class ReconstructedPicture {
                     UpscaleColorMode.Hdr => reconstruction_color_mode.hdr,
                 },
             }),
-            ViewReconstruction.Temporal frame => Scaled(scope, pass, destination, at => Moving(frame, frame.Guides.Map(static guides => guides.View), at), frame.Guides, exposure: frame.Exposure),
-            ViewReconstruction.Interpolated { Frame: var frame } between => Scaled(scope, pass, destination, at => Moving(frame, Some(between.View), at), between: Some(between), exposure: frame.Exposure),
+            ViewReconstruction.Temporal frame => Scaled(scope, pass, destination, at => Moving(frame, at), frame.Guides, exposure: frame.Exposure),
+            ViewReconstruction.Interpolated { Frame: var frame } between => Scaled(scope, pass, destination, at => Moving(frame, at), between: Some(between), exposure: frame.Exposure),
         };
 
     // --- [SCALING]
 
-    private static reconstruction_frame Moving(ViewReconstruction.Temporal frame, Option<(Matrix4x4 WorldToView, Matrix4x4 ViewToClip)> view, Func<Option<Picture>, nint> at) {
+    private static reconstruction_frame Moving(ViewReconstruction.Temporal frame, Func<Option<Picture>, nint> at) {
         Rectangle filled = frame.Filled.IfNone(default(Rectangle));
-        (Matrix4x4 worldToView, Matrix4x4 viewToClip) = view.IfNone((Matrix4x4.Identity, Matrix4x4.Identity));
         return new() {
             depth = (void*)at(frame.Depth), motion = (void*)at(frame.Motion), exposure = (void*)at(frame.Exposure), reactive = (void*)at(frame.Reactive),
-            world_to_view = worldToView, view_to_clip = viewToClip, jitter = frame.Jitter, motion_scale = frame.MotionScale, pre_exposure = frame.PreExposure,
+            view = frame.View, vectors = frame.Vectors.IfNone(default(motion_field)), pre_exposure = frame.PreExposure, motion_jittered = frame.MotionJittered.Flag,
             content = new() { x = (uint)filled.X, y = (uint)filled.Y, width = (uint)filled.Width, height = (uint)filled.Height },
-            depth_reversed = frame.DepthReversed.Flag, motion_jittered = frame.MotionJittered.Flag,
         };
     }
 
@@ -122,7 +139,7 @@ internal static unsafe class ReconstructedPicture {
                return held.State.Retained(scaler => {
                    reconstruction_guides surfaces = guides.Map(stated => new reconstruction_guides {
                        diffuse_albedo = (void*)At(stated.DiffuseAlbedo), specular_albedo = (void*)At(stated.SpecularAlbedo), normal = (void*)At(stated.Normal),
-                       roughness = (void*)At(stated.Roughness), hit_distance = (void*)At(stated.HitDistance), strength = (void*)At(stated.Strength), overlay = (void*)At(stated.Overlay),
+                       roughness = (void*)At(stated.Roughness), reflections = (void*)At(stated.Reflections), strength = (void*)At(stated.Strength), overlay = (void*)At(stated.Overlay),
                    }).IfNone(default(reconstruction_guides));
                    reconstruction_interval interval = between.Map(stated => new reconstruction_interval {
                        previous = (void*)At(stated.Previous), overlay = (void*)At(stated.Overlay.Map(static shown => shown.Picture)), distortion = (void*)At(stated.Distortion),
@@ -166,6 +183,7 @@ internal static unsafe class ReconstructedPicture {
 
     internal static object Layer(Picture.Reconstructed pass)
         => (pass.Method.GetType(), pass.Input switch {
+            Picture.Generated { Field: SurfacePicture drawn } => (drawn.Work.Value?.GetType(), drawn.View.Stream),
             Picture.Generated { Field: var field } => field.GetType(),
             Picture.Kernel { Run.Function: var function, Output: var output } => (function, output),
             Picture.Guide { Role: var role } => role,

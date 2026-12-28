@@ -1,4 +1,4 @@
-"""Members written by data path, what a scope puts back, snapshots, and edits several tools take back."""
+"""RNA `path_from_id` fallbacks, writes in any order and what a scope puts back, float32/UTF-8 bounds, `Snapshot` refinement/resizing/projection, and `RevertibleEdit` restoration."""
 
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -8,6 +8,7 @@ from typing import Annotated
 
 import bpy
 from expression import Some
+import numpy
 import pytest
 
 from rasm.addons.settings.attachments import Attachment
@@ -18,7 +19,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, path_from_id, PropertyCollection
-from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.values import is_stored, Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import RevertibleEdit
@@ -28,17 +29,18 @@ from rasm.testing.outcomes import refused, settled
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
-class _Row(bpy.types.PropertyGroup):
-    """Item of a collection an extension registers."""
+class _RowItem(bpy.types.PropertyGroup):
+    """Runtime collection row for snapshot resize tests."""
 
     label: Annotated[str, bpy.props.StringProperty(default="")]
     value: Annotated[int, bpy.props.IntProperty(default=0)]
 
 
-class _Settings(bpy.types.PropertyGroup):
-    """Settings an extension registers on a scene."""
+class _RuntimeSettings(bpy.types.PropertyGroup):
+    """Runtime scene settings verifying ghost-IDProp prevention and collection resizing."""
 
-    rows: Annotated[PropertyCollection[_Row], bpy.props.CollectionProperty(type=_Row)]
+    flag: Annotated[bool, bpy.props.BoolProperty(default=False)]
+    rows: Annotated[PropertyCollection[_RowItem], bpy.props.CollectionProperty(type=_RowItem)]
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -46,11 +48,56 @@ class _Settings(bpy.types.PropertyGroup):
 # --- [WRITES]
 
 
-def test_structs_blender_names_no_path_for_are_reached_from_their_holder(scene: bpy.types.Scene) -> None:
-    """Blender builds no path for a curve mapping or for stereo settings."""
-    curves, stereo = scene.view_settings.curve_mapping, scene.render.image_settings.stereo_3d_format
-    assert curves is not None
-    assert [path_from_id(struct) for struct in (scene, curves, stereo)] == [Some(""), Some("view_settings.curve_mapping"), Some("render.image_settings.stereo_3d_format")]
+def test_id_path_handles_rna_ancestors_fallback(scene: bpy.types.Scene) -> None:
+    """`path_from_id` resolves `Scene`, `CurveMapping`, and `Stereo3dFormat` (which lack native `path_from_id`) via `rna_ancestors()`."""
+    assert path_from_id(scene) == Some("")
+    assert scene.view_settings.curve_mapping is not None
+    assert path_from_id(scene.view_settings.curve_mapping) == Some("view_settings.curve_mapping")
+    assert path_from_id(scene.render.image_settings.stereo_3d_format) == Some("render.image_settings.stereo_3d_format")
+
+
+def test_descriptor_leading_order_gated_governors_and_no_ghost_idprops(registered: Registered, scene: bpy.types.Scene) -> None:
+    """`write` sets members that reset others first, `GATED` hides override-only members until active, and `Descriptor.saved` creates zero ghost IDProps."""
+    img = scene.render.image_settings
+    img.color_management = "FOLLOW_SCENE"
+    assert not any(desc.prop.identifier == "linear_colorspace_settings" for desc in Descriptor.saved(img))
+    assert any(desc.prop.identifier == "linear_colorspace_settings" for desc in Descriptor.saved(img, inactive=True))
+
+    settled(write(img, {"color_depth": "32", "file_format": "OPEN_EXR", "media_type": "IMAGE", "color_management": "OVERRIDE"}))
+    assert (img.file_format, img.color_depth, img.color_management) == ("OPEN_EXR", "32", "OVERRIDE")
+    assert any(desc.prop.identifier == "linear_colorspace_settings" for desc in Descriptor.saved(img))
+
+    attachment = Attachment(key="ghost_probe", form=_RuntimeSettings, owner=bpy.types.Scene)
+    active = registered((attachment,))
+    prop_name = active.identifier(attachment.key)
+    assert not any(desc.prop.identifier == prop_name for desc in Descriptor.saved(scene, owned=active.owns))
+    assert not is_stored(scene, prop_name)
+    assert not scene.is_property_set(prop_name, ghost=False)
+
+
+def test_descriptor_float32_equality_and_string_nul_and_utf8_byte_bounds(scene: bpy.types.Scene) -> None:
+    """Float comparison uses float32 bit patterns, out-of-range floats refuse `OUTSIDE`, and strings reject NUL and UTF-8 overflow."""
+    gamma = Descriptor.of(bpy.types.ColorManagedViewSettings, "gamma", bpy.types.FloatProperty)
+    val = float(numpy.float32(1.2345679))
+    assert gamma.equal(val, 1.2345679012345678)
+    assert not gamma.equal(val, 1.2345)
+    refused(write(scene, {"view_settings.gamma": -10.0}), Reason.OUTSIDE)
+
+    length_max = Descriptor.of(bpy.types.ID, "name", bpy.types.StringProperty).prop.length_max
+    assert length_max > 0
+    refused(write(scene, {"name": "bad\x00name"}), Reason.OUTSIDE)
+    too_long_utf8 = "\u00e9" * (length_max // 2 + 1)
+    refused(write(scene, {"name": too_long_utf8}), Reason.OUTSIDE)
+    exact_fit = "a" * (length_max - 1)
+    settled(write(scene, {"name": exact_fit}))
+    assert scene.name == exact_fit
+
+    assert settled(write(scene, {"frame_start": 5})) == {"frame_start": 1}
+    assert settled(write(scene, {"frame_start": 5})) == {}
+
+    snap_flags = Descriptor.of(bpy.types.ToolSettings, "snap_elements_base", bpy.types.EnumProperty)
+    scene.tool_settings.snap_elements_base = {"VERTEX", "EDGE"}
+    assert snap_flags.read(scene.tool_settings) == ("EDGE", "VERTEX")
 
 
 def test_members_that_hold_each_other_back_are_written_in_any_order(scene: bpy.types.Scene) -> None:
@@ -70,26 +117,15 @@ def test_members_that_hold_each_other_back_are_written_in_any_order(scene: bpy.t
             assert {path: owner.path_resolve(path) for path in values} == before
 
 
-def test_a_value_blender_would_cut_or_clamp_is_refused(scene: bpy.types.Scene) -> None:
-    """A name holds 255 bytes of UTF-8, and a gamma starts at 0. A number that was rounded to single precision as it was stored is no change."""
-    for name in ("é" * 128, "Shot\x001"):
-        refused(write(scene, {"name": name}), Reason.OUTSIDE)
-    refused(write(scene, {"view_settings.gamma": -1.0}), Reason.OUTSIDE)
-
-    longest = f"{'é' * 127}e"
-    settled(write(scene, {"name": longest, "view_settings.gamma": 1.2}))
-    assert scene.name == longest
-    assert settled(write(scene, {"name": longest, "view_settings.gamma": 1.2})) == {}
-
-
 def test_write_takes_a_custom_property_in_the_type_it_has() -> None:
-    """A rig's control keeps its type when a whole number arrives, as a driver on it would read another one, and the scope gives back values, bytes and pointers."""
+    """A rig's control keeps its type when a whole number arrives, as a driver on it would read another one. The same values again are no change, and the scope gives back values, bytes and pointers."""
     rig, goal = bpy.data.objects.new("Rig", None), bpy.data.objects.new("Goal", None)
     rig["ik.blend"], rig["reach"], rig["seal"], rig["target"] = 0.25, [1.0, 2.0], b"\x00\xff", goal
+    values = {'["ik.blend"]': 1, '["reach"]': (3.0, 4.0), '["seal"]': b"\x01", '["target"]': IdName(name="Rig")}
     with ExitStack() as scope:
-        changed = settled(write(rig, {'["ik.blend"]': 1, '["reach"]': (3.0, 4.0), '["seal"]': b"\x01", '["target"]': IdName(name="Rig")}, scope=scope))
-        assert changed == {'["ik.blend"]': 0.25, '["reach"]': (1.0, 2.0), '["seal"]': "AP8=", '["target"]': goal}
+        assert settled(write(rig, values, scope=scope)) == {'["ik.blend"]': 0.25, '["reach"]': (1.0, 2.0), '["seal"]': "AP8=", '["target"]': goal}
         assert (type(rig["ik.blend"]), rig["ik.blend"], rig["reach"].to_list(), rig["seal"], rig["target"]) == (float, 1.0, [3.0, 4.0], b"\x01", rig)
+        assert settled(write(rig, values)) == {}
     assert (rig["ik.blend"], rig["reach"].to_list(), rig["seal"], rig["target"]) == (0.25, [1.0, 2.0], b"\x00\xff", goal)
     refused(write(rig, {'["missing"]': 1.0}), Reason.ABSENT)
 
@@ -127,19 +163,72 @@ def test_scope_puts_back_units_a_scene_out_of_the_window_reset(scene: bpy.types.
 # --- [SNAPSHOTS]
 
 
-def test_a_snapshot_goes_to_another_data_block_of_its_type_but_for_what_is_locked() -> None:
-    """A light takes the size of its cone as it becomes a spot. Its values travel as text to another spot, and a point light or other text refuses them."""
-    settled(write(bpy.data.lights.new("Key", "POINT"), {"spot_size": 0.75, "type": "SPOT", "energy": 42.0}))
-    other, point = bpy.data.lights.new("Fill", "SPOT"), bpy.data.lights.new("Bulb", "POINT")
-    settled(write(other, {"energy": 5.0}))
-    saved = settled(Snapshot.parsed("clipboard", settled(Snapshot.capture(bpy.data.lights["Key"])).text))
+def test_snapshot_refines_light_subtype_resizes_collections_and_projects_locks(registered: Registered, scene: bpy.types.Scene) -> None:
+    """`Snapshot.apply` handles `Light.type` refinement, resizes `ColorRamp`, `CurveMapping`, and runtime `CollectionProperty`, and `projected` honors locks."""
+    light = bpy.data.lights.new("ProbeLight", type="POINT")
+    settled(write(light, {"type": "SPOT", "spot_size": 0.75, "energy": 42.0}))
+    spot = bpy.data.lights["ProbeLight"]
+    assert isinstance(spot, bpy.types.SpotLight)
+    assert (spot.spot_size, spot.energy) == pytest.approx((0.75, 42.0), rel=1e-5)
 
-    free, after = settled(saved.projected(other, settled(Snapshot.capture(other)), locked=frozenset({"energy"})))
-    settled(free.apply(other).outcome)
-    assert settled(Snapshot.capture(other)) == after
-    assert (after.values["energy"], after.values["spot_size"]) == (5.0, 0.75)
-    refused(saved.apply(point).outcome, Reason.OUTSIDE)
-    refused(Snapshot.parsed("clipboard", "{not-json"), Reason.UNREADABLE)
+    captured_spot = settled(Snapshot.capture(spot))
+    assert settled(Snapshot.parsed("spot", captured_spot.text)) == captured_spot
+
+    light_other = bpy.data.lights.new("OtherLight", type="POINT")
+    assert isinstance(light_other, bpy.types.PointLight)
+    light_other.energy = 10.0
+    current_other = settled(Snapshot.capture(light_other))
+    refused(captured_spot.projected(light_other, current_other), Reason.OUTSIDE)
+
+    other_spot = bpy.data.lights.new("OtherSpot", type="SPOT")
+    assert isinstance(other_spot, bpy.types.SpotLight)
+    other_spot.energy = 5.0
+    other_spot.spot_size = 1.2
+    cur_spot = settled(Snapshot.capture(other_spot))
+    sparse, _ = settled(captured_spot.projected(other_spot, cur_spot, locked=frozenset({"energy"})))
+    settled(sparse.apply(other_spot).outcome)
+    assert (other_spot.energy, other_spot.spot_size) == pytest.approx((5.0, 0.75), rel=1e-5)
+
+    mat = bpy.data.materials.new("RampMat")
+    assert mat.node_tree is not None
+    ramp_node = mat.node_tree.nodes.new("ShaderNodeValToRGB")
+    assert isinstance(ramp_node, bpy.types.ShaderNodeValToRGB)
+    ramp = ramp_node.color_ramp
+    assert ramp is not None
+    ramp.elements.new(0.5)
+    ramp.elements[1].color = (0.2, 0.4, 0.6, 1.0)
+    three_stop = settled(Snapshot.capture(ramp))
+    ramp.elements.remove(ramp.elements[1])
+    settled(three_stop.apply(ramp).outcome)
+    assert len(ramp.elements) == 3
+    assert tuple(ramp.elements[1].color) == pytest.approx((0.2, 0.4, 0.6, 1.0), abs=1e-5)
+
+    curve_map = scene.view_settings.curve_mapping
+    assert curve_map is not None
+    curve = curve_map.curves[0]
+    curve.points.new(0.4, 0.7)
+    three_pt = settled(Snapshot.capture(curve_map))
+    curve.points.remove(curve.points[1])
+    settled(three_pt.apply(curve_map).outcome)
+    assert len(curve.points) == 3
+    assert curve.points[1].location.to_tuple() == pytest.approx((0.4, 0.7), abs=1e-5)
+
+    attachment = Attachment(key="rows_probe", form=_RuntimeSettings, owner=bpy.types.Scene)
+    active = registered((attachment,))
+    settings = settled(attachment.read(active, scene))
+    r0, r1 = settings.rows.add(), settings.rows.add()
+    r0.label, r0.value = "alpha", 11
+    r1.label, r1.value = "beta", 22
+    two_rows = settled(Snapshot.capture(settings, owned=active.owns))
+    settings.rows.clear()
+    settled(two_rows.apply(settings).outcome)
+    assert [(row.label, row.value) for row in settings.rows] == [("alpha", 11), ("beta", 22)]
+
+    refused(Snapshot.parsed("corrupt", "{not-json"), Reason.UNREADABLE)
+    other_spot.energy = 1.0
+    settled(captured_spot.apply(other_spot).outcome)
+    assert other_spot.energy == pytest.approx(42.0, rel=1e-5)
+    refused(captured_spot.apply(scene).outcome, Reason.OUTSIDE)
 
 
 def test_a_snapshot_leaves_alone_how_many_renders_the_session_keeps(scene: bpy.types.Scene) -> None:
@@ -151,25 +240,21 @@ def test_a_snapshot_leaves_alone_how_many_renders_the_session_keeps(scene: bpy.t
     assert (scene.path_resolve("render_keep_previous"), scene.render.resolution_x) == (3, 640)
 
 
-def test_a_snapshot_brings_back_the_rows_of_an_extension_and_starts_none(registered: Registered, scene: bpy.types.Scene) -> None:
-    """Blender stores a group in the file at its first read, so a scene is read around the groups no one has used."""
-    attachment = Attachment(key="rows_probe", form=_Settings, owner=bpy.types.Scene)
-    active = registered((attachment,))
-    name = active.identifier(attachment.key)
-    assert name not in {descriptor.path for descriptor in Descriptor.saved(scene, owned=active.owns)}
-    assert not scene.is_property_set(name, ghost=False)
-
-    settings = settled(attachment.read(active, scene))
-    for label, value in (("alpha", 11), ("beta", 22)):
-        row = settings.rows.add()
-        row.label, row.value = label, value
-    held = settled(Snapshot.capture(settings, owned=active.owns))
-    settings.rows.clear()
-    settled(held.apply(settings).outcome)
-    assert [(row.label, row.value) for row in settings.rows] == [("alpha", 11), ("beta", 22)]
-
-
 # --- [EDITS]
+
+
+def test_recovery_three_way_revert_preserves_user_edits_after_reload(scene: bpy.types.Scene, blend_file: BlendFile) -> None:
+    """`RevertibleEdit` reverts untouched values and preserves what a person changed after the edit, in a file opened again."""
+    edit = RevertibleEdit.of("studio", "snap_recovery")
+    scene.frame_start, scene.frame_end = 10, 100
+    settled(edit.apply(scene, ((scene, Snapshot.of(bpy.types.Scene, {"frame_start": 20, "frame_end": 200})),)))
+    assert (scene.frame_start, scene.frame_end) == (20, 200)
+
+    scene.frame_end = 333
+    scene = blend_file.reload()
+    assert settled(edit.revert(scene)) is not None
+    assert (scene.frame_start, scene.frame_end) == (10, 333)
+    assert settled(edit.revert(scene)) is None
 
 
 @pytest.mark.parametrize("order", [("solo", "sets"), ("sets", "solo")], ids=["first-in", "last-in"])

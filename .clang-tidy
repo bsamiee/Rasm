@@ -470,7 +470,7 @@ CustomChecks:
     - Name: library-output
       Query: |-
           let user unless(isExpansionInSystemHeader())
-          let program hasAncestor(translationUnitDecl(anyOf(has(functionDecl(isMain())), has(linkageSpecDecl(has(functionDecl(hasName("LLVMFuzzerTestOneInput"))))))))
+          let program hasAncestor(translationUnitDecl(anyOf(has(functionDecl(isMain())), has(linkageSpecDecl(has(functionDecl(matchesName("::(LLVMFuzzerTestOneInput|[a-z0-9_]+_fuzzer)$"))))))))
           match callExpr(user, callee(functionDecl(hasAnyName("::std::print", "::std::println", "::puts", "::fputs", "::putchar", "::fputc", "::perror"))), unless(program)).bind("output")
           match declRefExpr(user, to(varDecl(hasAnyName("::std::cout", "::std::cerr", "::std::clog", "::std::wcout", "::std::wcerr", "::std::wclog"))), unless(program)).bind("output")
       Diagnostic: [{ BindName: output, Message: 'Output written in library code, return the value or the failure for its caller to report' }]
@@ -715,7 +715,7 @@ CustomChecks:
     # Programs and test drivers can raise exceptions. Rethrowing a newly constructed exception pointer also throws
     - Name: throw-expression
       Query: |-
-          let program hasAncestor(translationUnitDecl(anyOf(has(functionDecl(isMain())), has(linkageSpecDecl(has(functionDecl(hasName("LLVMFuzzerTestOneInput"))))), hasDescendant(cxxConstructExpr(hasDeclaration(cxxConstructorDecl(ofClass(hasName("::Catch::AssertionHandler")))))))))
+          let program hasAncestor(translationUnitDecl(anyOf(has(functionDecl(isMain())), has(linkageSpecDecl(has(functionDecl(matchesName("::(LLVMFuzzerTestOneInput|[a-z0-9_]+_fuzzer)$"))))), hasDescendant(cxxConstructExpr(hasDeclaration(cxxConstructorDecl(ofClass(hasName("::Catch::AssertionHandler")))))))))
           let raised callExpr(callee(functionDecl(hasName("::std::rethrow_exception"))), hasArgument(0, ignoringImplicit(callExpr(callee(functionDecl(hasName("::std::make_exception_ptr")))))))
           match expr(unless(isExpansionInSystemHeader()), anyOf(cxxThrowExpr(), raised), unless(program)).bind("throw")
       Diagnostic: [{ BindName: throw, Message: '`throw` expression or rethrow of a fresh exception, return the failure through `std::expected`' }]

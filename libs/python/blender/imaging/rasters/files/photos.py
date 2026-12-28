@@ -12,7 +12,7 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 from PIL import Image
-from PIL.ExifTags import Base, IFD, TAGS
+from PIL.ExifTags import Base, GPSTAGS, IFD, TAGS
 import pillow_heif
 import rawpy
 
@@ -100,7 +100,7 @@ def _heif(photo: pathlib.Path) -> tuple[NDArray[numpy.uint16], bytes, bytes]:
 
 
 def _attributes(exif: bytes) -> Iterator[tuple[str, OpenImageIO.TypeDesc, object]]:
-    """Reads the camera and exposure fields of an EXIF block or a TIFF-based raw file under the names OpenImageIO writes to a TIFF, none where a photograph holds neither."""
+    """Reads the camera, exposure and satellite fields of an EXIF block or a TIFF-based raw file under the names OpenImageIO writes to a TIFF, none where a photograph holds neither."""
     block = Image.Exif()
     try:
         block.load(exif)
@@ -109,7 +109,8 @@ def _attributes(exif: bytes) -> Iterator[tuple[str, OpenImageIO.TypeDesc, object
     names = {**TAGS, Base.ISOSpeedRatings: "RecommendedExposureIndex"}
     camera = ((names[tag], block.get(tag)) for tag in (Base.Make, Base.Model, Base.Software, Base.DateTime))
     taken = ((name if name in {"ExposureTime", "FNumber"} else f"Exif:{name}", value) for tag, value in block.get_ifd(IFD.Exif).items() if (name := names.get(tag)) is not None)
-    for name, value in (*camera, *taken):
+    located = ((f"GPS:{name.removeprefix('GPS')}", value) for tag, value in block.get_ifd(IFD.GPSInfo).items() if (name := GPSTAGS.get(tag)) is not None)
+    for name, value in (*camera, *taken, *located):
         match value:
             case str() if text := value.strip("\0 "):
                 yield name, OpenImageIO.TypeString, text
@@ -117,6 +118,8 @@ def _attributes(exif: bytes) -> Iterator[tuple[str, OpenImageIO.TypeDesc, object
                 yield name, OpenImageIO.TypeInt, value
             case Rational(numerator=over, denominator=under) | (int() as over, int() as under) if under:
                 yield name, OpenImageIO.TypeFloat, over / under
+            case (Rational() as degrees, Rational() as minutes, Rational() as seconds) if degrees.denominator and minutes.denominator and seconds.denominator:
+                yield name, OpenImageIO.TypeDesc("float[3]"), (float(degrees), float(minutes), float(seconds))
             case _:
                 pass
 

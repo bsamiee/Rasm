@@ -1,4 +1,7 @@
+using System.ComponentModel;
 using System.Text.Json.Serialization;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -11,6 +14,7 @@ using Rasm.Storage.Files;
 using Rhino;
 using Rhino.DocObjects;
 using UnitsNet;
+using UnitsNet.Units;
 
 namespace Rasm.RhinoCommon.Render;
 
@@ -47,8 +51,26 @@ public sealed record CameraCue(Guid Occurrence, Guid View) {
         => this with { Occurrence = ContentKeys.Of(nameof(CameraCue), key => ContentKeys.Id(key, View).Integer(index)).Id };
 }
 
+public sealed record ScheduledCue(CameraCue Cue, int Frame) {
+    [Description("First and last frame the cue can take between the cues beside it")]
+    public required (int First, int Last) Between { get; init; }
+}
+
+[Description("A path a motion follows, and the motion with another one in its place")]
+public sealed record MotionPath(CameraPath Path, bool Target, Func<CameraPath, AnimationKind> Replaced) {
+    [Description("The path as it is drawn, without the ground it is walked on")]
+    public CameraPath Drawn() => Under(Path);
+
+    [Description("The motion along another drawn path, still walked on its ground")]
+    public AnimationKind Redrawn(CameraPath drawn) => Replaced(Over(Path, drawn));
+
+    private static CameraPath Under(CameraPath path) => path is CameraPath.AboveGround walk ? Under(walk.Plan) : path;
+
+    private static CameraPath Over(CameraPath path, CameraPath drawn) => path is CameraPath.AboveGround walk ? walk with { Plan = Over(walk.Plan, drawn) } : drawn;
+}
+
 public closed record AnimationKind {
-    public sealed record Orbit(Point3d Pivot, Vector3d Axis, double Sweep) : AnimationKind;
+    public sealed record Orbit(Point3d Pivot, Vector3d Axis, [property: Unit(AngleUnit.Radian)] double Sweep) : AnimationKind;
 
     public sealed record Turntable(Seq<Point3d> Camera, Seq<Point3d> Target) : AnimationKind {
         public static Fin<Turntable> Around(Point3d eye, Point3d target, int frames, Option<Vector3d> axis = default)
@@ -72,12 +94,38 @@ public closed record AnimationKind {
 
         public CameraInterpolation Interpolation { get; init; }
 
-        public Fin<Seq<(CameraCue Cue, int Frame)>> Schedule(int frames)
-            => CameraTrack.Schedule(Cues.Map(static cue => cue.Station), frames)
-                .Map(schedule => Cues.Zip(schedule, static (cue, frame) => (cue, frame)).Strict());
+        public Fin<Seq<ScheduledCue>> Schedule(int frames)
+            => CameraTrack.Schedule(Cues.Map(static cue => cue.Station), frames).Map(placed => Cues.Map((cue, index) => new ScheduledCue(cue, placed[index]) {
+                Between = (index > 0 ? placed[index - 1] + 1 : 0, index < placed.Count - 1 ? placed[index + 1] - 1 : frames - 1),
+            }).Strict());
+
+        [Description("Holds cues at the frames given, each kept between the cues beside it. The rest keep their timing")]
+        public Fin<Keyframes> Placed(HashMap<Guid, int> at, int frames)
+            => Schedule(frames).Map(schedule => this with {
+                Cues = schedule.Map(held => at.Find(held.Cue.Occurrence).Filter(frame => frame != held.Frame).Map(frame => held.Cue with {
+                    Station = Some(AnimationSequence.Share(int.Clamp(frame, held.Between.First, held.Between.Last), frames)),
+                }).IfNone(held.Cue)).Strict(),
+            });
     }
 
     public sealed record Sun(GeoCoordinate Place, Angle North, SunWindow Window) : AnimationKind;
+
+    internal int LeastFrames
+        => this switch {
+            Keyframes keys => keys.Cues.Count,
+            Orbit or Turntable or CameraAndTarget or Flythrough => 2,
+            Sun => 1,
+        };
+
+    [Description("Paths the camera and what it looks at follow, the camera's first. None for a motion without drawn paths")]
+    public Seq<MotionPath> Paths()
+        => this switch {
+            Flythrough flight => [new(flight.Path, Target: false, path => flight with { Path = path, RecordedTargets = None })],
+            CameraAndTarget pair => [
+                new(pair.Camera, Target: false, path => pair with { Camera = path }), new(pair.Target, Target: true, path => pair with { Target = path }),
+            ],
+            Orbit or Turntable or Keyframes or Sun => [],
+        };
 
     internal static Fin<Option<AnimationKind>> Read(AnimationProperties held) {
         return held.CaptureType switch {
@@ -112,10 +160,18 @@ public sealed record AnimationOutput(FolderPath Folder, FileExtension Extension,
                 .Apply(static (path, extension, name) => new AnimationOutput(path, extension, name)).As()).As();
 }
 
-public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<string> ViewportName, Option<Guid> DisplayMode, Option<AnimationOutput> Output, AnimationQuality Quality) {
+public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<string> ViewportName, Option<Guid> DisplayMode, Option<AnimationOutput> Output, AnimationQuality Quality)
+    : IDomains<AnimationSequence> {
+    public static Seq<DomainRule<AnimationSequence>> Domains { get; } = [
+        DomainRule.Of(static (AnimationSequence state) => state.Frames, static state => Scale.Count.Above(state.Kind.LeastFrames)),
+    ];
+
     private static readonly NodaTime.Duration s_whole = NodaTime.Duration.FromSeconds(1);
 
     public int Count => Kind is AnimationKind.Sun sun ? sun.Window.Frames.Count : Frames;
+
+    [Description("The sequence with another motion, longer where that one needs more frames")]
+    public AnimationSequence With(AnimationKind kind) => this with { Kind = kind, Frames = int.Max(kind.LeastFrames, Frames) };
 
     public AnimationSequence Canonical()
         => Kind is AnimationKind.Keyframes keys
@@ -130,7 +186,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<st
             }).Strict(),
             Fail: _ => keys.Cues.Map(static (cue, index) => cue.Indexed(index)).Strict());
 
-    private static double Share(int frame, int frames) => (double)frame / int.Max(1, frames - 1);
+    internal static double Share(int frame, int frames) => (double)frame / int.Max(1, frames - 1);
 
     // --- [RESOLUTION]
 
@@ -142,7 +198,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, Option<st
 
         IO<CameraTrack> Moved()
             => from camera in opening.Match(Some: IO.pure, None: () => new CameraSource.Port(ViewportName.Match<ViewportTarget>(
-                   Some: static name => new ViewportTarget.Named(name), None: static () => new ViewportTarget.Active())).Read(doc))
+                   Some: static name => name, None: static () => ViewportTarget.Active)).Read(doc))
                from track in IO.lift(() => Moving(doc, camera.In(doc.ModelUnits)).Map(moving => moving.Map(view => view.In(camera.Unit)))).OnMainThread
                select track;
 

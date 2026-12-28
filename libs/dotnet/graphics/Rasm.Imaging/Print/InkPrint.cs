@@ -14,9 +14,7 @@ namespace Rasm.Imaging.Print;
 public sealed record InkPrint(
     [property: Description("Plates in print order with their inks, screens and press units, the paper, the print head and the lamp")] PrintProof Print) : IEffect<InkPrint>, IDomains<InkPrint> {
     public static Seq<DomainRule<InkPrint>> Domains { get; } = [
-        DomainRule.Of(static (InkPrint state) => state.Print, static state => PrintProof.Presets.Offered(state.Print)),
-        DomainRule.Of(static (InkPrint state) => state.Original, static state => Copiers.Offered(state.Original.ToSeq())),
-        DomainRule.Of(static (InkPrint state) => state.Toner, static state => Copiers.Offered(state.Toner.ToSeq())),
+        DomainRule.Of(static (InkPrint state) => state.Toner, static state => (Copiers.Map(static copier => copier.Value) + state.Toner.ToSeq()).Distinct()),
         DomainRule.Of(static (InkPrint state) => state.Relief, static _ => EffectFiles.Picture),
         DomainRule.Of(static (InkPrint state) => state.ScreenPicture, static _ => EffectFiles.Picture),
         DomainRule.Of(static (InkPrint state) => state.Bends, static _ => EffectFiles.Picture),
@@ -53,7 +51,7 @@ public sealed record InkPrint(
     // --- [SETTINGS]
 
     [Description("Width of the whole picture on paper, in place of the size it is printed at. Smaller widths enlarge every dot, fiber and crease")]
-    public Option<Length> Width { get; init; }
+    [Range(0.0001d, 100d), Usual(0.05d, 1.2d)] public Option<Length> Width { get; init; }
 
     [Description("Gives the sheet the shape of the picture, off to keep its own size")]
     public bool Fitted { get; init; } = true;

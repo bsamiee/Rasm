@@ -187,9 +187,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             case Native(native=native):
                 return Ok((native,) if isinstance(native, int) and layout is not None and not member.pointer else native)
             case numpy.ndarray() if member.pointer:
-                rows, kind = value.dtype.fields, interface.scalars.get(member.type, value.dtype)
-                laid = rows is None or (layout is not None and {name: row[1] for name, row in rows.items()} == {field.name: field.offset for field in layout.fields})
-                if not value.flags.c_contiguous or value.dtype != kind or not laid:
+                if not value.flags.c_contiguous or not _laid(value, member, layout, interface.scalars):
                     return Error(Fault.of(Reason.OUTSIDE, place, value.dtype, member=f"an array of {member.type} without gaps"))
                 element = msgspec.structs.replace(member, pointer=member.pointer - 1)
                 return Ok(value.ctypes.data_as(ctypes.c_void_p if member.type == "void" else ctypes.POINTER(self.types.native(element))))
@@ -203,6 +201,8 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 return Ok(value.encode())
             case str() if layout is not None and member.count <= 1 and self._described(member.type).settings:
                 return self._stored(member, None, {"base": value}, place)
+            case int() | float() if interface.scalars.get(member.type) == "float16":
+                return Ok(int(numpy.float16(value).view(numpy.uint16)))
             case float() if numpy.dtype(interface.scalars.get(member.type, "float32")).kind in "iu" and math.isfinite(value) and abs(value - round(value)) < 1e-6:
                 return Ok(round(value))
             case Mapping() if layout is not None and member.count <= 1:
@@ -409,6 +409,14 @@ def _keeping(record: ctypes.Structure, *held: object) -> ctypes.Structure:
 # --- [LISTS]
 
 
+def _laid(value: numpy.ndarray, member: Field, layout: Record | None, scalars: Mapping[str, str], /) -> bool:
+    """Whether the rows of an array are the entries a pointer reads, field by field or lane by lane."""
+    if value.dtype.fields is not None:
+        return layout is not None and value.itemsize == layout.size and {name: row[1] for name, row in value.dtype.fields.items()} == {field.name: field.offset for field in layout.fields}
+    lanes = {member.type} if layout is None else {field.type for field in layout.fields}
+    return all(value.dtype == scalars.get(lane, value.dtype) for lane in lanes) and (layout is None or value.ndim < 2 or value.itemsize * value.shape[-1] == layout.size)
+
+
 def _joined(entries: Iterable[tuple[object, tuple[_Answer, ...]]], /) -> tuple[tuple[object, ...], tuple[_Answer, ...]]:
     """Joins what the entries of a list hold, and what their numbers follow."""
     held = tuple(entries)
@@ -440,7 +448,7 @@ def _types(records: Mapping[str, Record], scalars: Mapping[str, str], /) -> _Typ
             kind, depth = ctypes.c_void_p if name == "void" else ctypes.c_char_p, depth - 1
         else:
             plain = {"char": ctypes.c_char, "size_t": ctypes.c_size_t, "bool": ctypes.c_bool}.get(name)
-            kind = plain or (structure(name) if name in records else numpy.ctypeslib.as_ctypes_type(scalars[name]))
+            kind = plain or (structure(name) if name in records else numpy.ctypeslib.as_ctypes_type({"float16": "uint16"}.get(scalars[name], scalars[name])))
         return reduce(lambda element, _: ctypes.POINTER(element), range(depth), kind)
 
     def function(signature: Signature, /) -> "type[ctypes._CFunctionType]":

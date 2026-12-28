@@ -17,7 +17,7 @@ from rasm.rasters.color.colorimetry import bradford_matrix, Rgb, WhitePoint
 from rasm.rasters.color.processors import basis, called, color_space, curve_transform, matrix, optimized_group, processor, Stops, WorkingSpace
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Name, NonNegative
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -104,13 +104,7 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def encoding(cls, config: PyOpenColorIO.Config, display: str) -> Outcome[str]:
         """Returns the colorspace name of a display's first lookless matrix-only scene view in native view order."""
         return cls.for_encoding(config, display).bind(
-            lambda choice: (
-                choice
-                .map(fst)
-                .bind(lambda view: view.colorspace(config))
-                .map(PyOpenColorIO.ColorSpace.getName)
-                .to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"display encoding {display}"))
-            )
+            lambda choice: present(config.getName() or config, f"display encoding {display}", choice.map(fst).bind(lambda view: view.colorspace(config)).map(PyOpenColorIO.ColorSpace.getName))
         )
 
     @classmethod
@@ -228,7 +222,7 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def tagged(source: PyOpenColorIO.ColorSpace) -> Outcome[ImageFile]:
             target = Some(source) if source.isData() else self.colorspace(config)
-            return combined(self._form(config, values, source), target.to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"{self.display}/{self.view}"))).map(
+            return combined(self._form(config, values, source), present(config.getName() or config, f"{self.display}/{self.view}", target)).map(
                 lambda pixels, colorspace: ImageFile(pixels=pixels, colorspace=colorspace.getName())
             )
 

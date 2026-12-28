@@ -32,26 +32,22 @@ CAPACITY: Final = Descriptor.of(bpy.types.RenderSettings, "filepath", bpy.types.
 # --- [FILES]
 
 
-def frame_views(render: bpy.types.RenderSettings, *, individual: bool | None = None) -> tuple[Option[bpy.types.SceneRenderView], ...]:
+def frame_views(render: bpy.types.RenderSettings, *, individual: bool | None = None) -> tuple[bpy.types.SceneRenderView | None, ...]:
     """Returns one entry per independently written view, or one entry for a shared file."""
     split = render.image_settings.views_format == "INDIVIDUAL" if individual is None else individual
-    return tuple(map(Some, render_views(render))) if render.use_multiview and split else (NOTHING,)
+    return render_views(render) if render.use_multiview and split else (None,)
 
 
-def frame_file(render: bpy.types.RenderSettings, frame: int, *, preview: bool = False, view: Option[bpy.types.SceneRenderView] = NOTHING) -> Outcome[Path]:
+def frame_file(render: bpy.types.RenderSettings, frame: int, *, preview: bool = False, view: bpy.types.SceneRenderView | None = None) -> Outcome[Path]:
     """Returns the native animation file path via `RenderSettings.frame_path`, with templates, frame, preview, and camera-view suffix resolved."""
-    return (
-        catch(render.frame_path, exception=RuntimeError)(frame=frame, preview=preview, view=view.map(lambda held: held.name).default_value(""))
-        .map(Path)
-        .map_error(partial(Fault.of, BlenderReason.REFUSED, render))
-    )
+    return catch(render.frame_path, exception=RuntimeError)(frame=frame, preview=preview, view="" if view is None else view.name).map(Path).map_error(partial(Fault.of, BlenderReason.REFUSED, render))
 
 
 def image_path(
     scene: bpy.types.Scene,
     base: str,
     extension: str,
-    view: Option[bpy.types.SceneRenderView],
+    view: bpy.types.SceneRenderView | None,
     *,
     use_extension: bool,
     animation_frame: int | None = None,
@@ -78,7 +74,7 @@ def image_path(
                 named = path_suffix(absolute, bpy.app.translations.pgettext_data("Untitled"))
             case _:
                 named = absolute
-        suffix = view.map(lambda held: held.file_suffix).default_value("") if scene.render.use_multiview else ""
+        suffix = view.file_suffix if view is not None and scene.render.use_multiview else ""
         actual = path_suffix(named, suffix)
         accepted = {".jpg": (".jpg", ".jpeg"), ".tif": (".tif", ".tiff")}.get(extension, (extension,))
         lower = actual.lower()
@@ -106,29 +102,27 @@ def file_output_path(
     node: bpy.types.CompositorNodeOutputFile,
     frame: int,
     *,
-    animation: Option[bool],
-    item: Option[bpy.types.NodeCompositorFileOutputItem] = NOTHING,
-    view: Option[bpy.types.SceneRenderView] = NOTHING,
+    animation: bool | None,
+    item: bpy.types.NodeCompositorFileOutputItem | None = None,
+    view: bpy.types.SceneRenderView | None = None,
 ) -> Outcome[Path]:
     """Resolves the producing node's native paths for the requested render mode and view."""
     directory = node.directory
     separator = "" if directory.endswith((os.sep, os.altsep or os.sep)) else os.sep
-    base = _path_bytes(f"{directory}{separator}{node.file_name}{item.map(lambda held: held.name).default_value('')}")
+    base = _path_bytes(f"{directory}{separator}{node.file_name}{'' if item is None else item.name}")
 
     def predicted(suffix: str, *, animated: bool) -> Outcome[Path]:
         text, number = (base, frame) if animated else (_path_frame(base, frame, 0), None)
         return image_path(scene, text, suffix, view, use_extension=node.use_file_extension, animation_frame=number, node=node).map(Path)
 
     def chosen(suffix: str) -> Outcome[Path]:
-        match animation:
-            case Some(mode):
-                return predicted(suffix, animated=mode)
-            case _:
-                return combined(predicted(suffix, animated=False), predicted(suffix, animated=True)).bind(
-                    lambda still, animated: Ok(still) if still == animated else Error(Fault.of(Reason.UNMET, node, (still, animated), member="render mode for distinct still and animation paths"))
-                )
+        if animation is not None:
+            return predicted(suffix, animated=animation)
+        return combined(predicted(suffix, animated=False), predicted(suffix, animated=True)).bind(
+            lambda still, animated: Ok(still) if still == animated else Error(Fault.of(Reason.UNMET, node, (still, animated), member="render mode for distinct still and animation paths"))
+        )
 
-    settings = file_format_owner(node, item.to_optional()).format
+    settings = file_format_owner(node, item).format
     suffix = option.of_optional(OutputFormat.stored(settings).extension) if node.use_file_extension else Some("")
     return suffix.to_result_with(lambda: Fault.of(Reason.OUTSIDE, settings, settings.file_format, member="still image extension")).bind(chosen)
 

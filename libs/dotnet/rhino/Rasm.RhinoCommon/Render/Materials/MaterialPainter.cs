@@ -252,18 +252,18 @@ public sealed class MaterialPainter : ISurfacePainter {
         => from lanes in _varying.ValueIO
            from targets in toSeq(lanes.Chunk(Lanes)).Strict().MapM(four => Leased(former.Textures, sample.Extent, MTLPixelFormat.RGBA16Float).Map(lease => (Lanes: toSeq(four).Strict(), Lease: lease)))
            from started in IO.lift(_clock.GetTimestamp)
-           from view in former.Sampler.Write(sample.Points, targets.Map(static target => new MaterialPlane(new MetalTexture(target.Lease), target.Lanes)).Strict())
+           from view in former.Sampler.Write(sample.Points with { Planes = targets.Map(static target => new MaterialPlane(new MetalTexture(target.Lease), target.Lanes)).Strict() })
            from rated in _secondsPerPoint.SwapIO(_ => Some(_clock.GetElapsedTime(started).TotalSeconds / ((double)sample.Extent.Width * sample.Extent.Height)))
            let varying = s_lit.Filter(lane => Varies(view.Measure, lane)).Take(MostMaps * Lanes).ToFrozenSet()
            from maps in IO.lift(() => targets.Filter(target => target.Lanes.Exists(varying.Contains)).Take(MostMaps)
                .Map(static target => (target.Lease.Detached(), Floats: target.Lanes.Map(static lane => (int)lane.Channel.Property + lane.Index).Strict())).Strict())
            from shown in look.Snapshot.Show(view.Mean, sample.Pixels.Location, sample.Spacing, maps)
            from kept in _varying.SwapIO(_ => s_lit.Filter(varying.Contains).Strict())
-           let translucent = view.Measure.Most.Values(material_property.transmission).W > 0f || view.Measure.Least.Values(material_property.geometry_opacity).X < 1f
+           let translucent = view.Measure.Range(material_property.transmission).Exists(static range => range.Most.W > 0f) || view.Measure.Range(material_property.geometry_opacity).Exists(static range => range.Least.X < 1f)
            from sorted in unless(translucent == subject.Translucent,
                Stated(prior => prior.Map(held => ReferenceEquals(held.Surfaces, subject.Surfaces) ? held with { Translucent = translucent } : held))).As()
            select varying.IsSubsetOf(lanes) ? sample.Spacing : 2 * sample.Spacing;
 
     private static bool Varies(MaterialMeasure measure, TextureLane lane)
-        => measure.Least.Values(lane.Channel.Property)[lane.Index] != measure.Most.Values(lane.Channel.Property)[lane.Index];
+        => measure.Range(lane.Channel.Property).Exists(range => range.Varies(lane.Index));
 }

@@ -145,6 +145,26 @@ public sealed record CircularArc {
 
     public Complex Normal(double t) => Complex.ImaginaryOne * Tangent(t);
 
+    [Description("Lines that lie along one another or run on from one another drawn as one, no further apart than the tolerance, and every arc as it is")]
+    public static Seq<CircularArc> Joined(Seq<CircularArc> lines, double tolerance) {
+        const double Turn = 1e-3d;
+        (Seq<CircularArc> straight, Seq<CircularArc> others) = lines.Partition(static line => line is { IsLine: true, Length: > 0d });
+        return (Neighbors(straight.Map(static line => line.Tangent(0d).Phase is >= -Turn and < double.Pi - Turn ? line : line.Reversed()), static line => line.Tangent(0d).Phase, Turn)
+            .Bind(alike => {
+                Complex way = alike.Fold(alike[0], static (longest, line) => line.Length > longest.Length ? line : longest).Tangent(0d);
+                return Neighbors(alike.Map(line => (Across: way.Cross((line.Start + line.End) / 2d), From: way.Dot(line.Start), To: way.Dot(line.End))), static line => line.Across, tolerance).Bind(row => {
+                    double across = row.Sum(static line => line.Across * (line.To - line.From)) / row.Sum(static line => line.To - line.From);
+                    return toSeq(row.OrderBy(static line => line.From)).Fold(Seq<(double From, double To)>(), (held, line) => held.Last.Filter(last => line.From <= last.To + tolerance).Match(
+                            Some: last => held.Init.Add((last.From, double.Max(last.To, line.To))), None: () => held.Add((line.From, line.To))))
+                        .Map(span => Between(new Complex(span.From, across) * way, new Complex(span.To, across) * way));
+                });
+            }) + others).Strict();
+
+        static Seq<Seq<T>> Neighbors<T>(Seq<T> rows, Func<T, double> place, double gap)
+            => toSeq(rows.OrderBy(place)).Fold(Seq<Seq<T>>(), (held, row) => held.Last.Filter(near => place(row) - place(near[^1]) <= gap).Match(
+                Some: near => held.Init.Add(near.Add(row)), None: () => held.Add([row])));
+    }
+
     private static Complex Turned(Complex radial, double angle) {
         (double sine, double cosine) = double.SinCos(angle / 2d);
         return radial * new Complex(-sine, cosine) * (2d * sine);

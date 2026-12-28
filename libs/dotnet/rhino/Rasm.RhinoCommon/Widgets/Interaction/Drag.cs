@@ -119,13 +119,13 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
                 None: () => drag.Path(pressed.Scope, inverse * start).Bind(guide =>
                     guide.Traverse(value => WorldGuide(value, placement)).As()))
             let direction = path.Bind(constraint => Direction(constraint, start))
-            from scrub in contact.Filter(_ => Scrub.IsSome).Traverse(held => Viewports.With(doc, new ViewportTarget.Id(held.Viewport),
+            from scrub in contact.Filter(_ => Scrub.IsSome).Traverse(held => Viewports.With(doc, held.Viewport,
                 active => IO.lift(() => Viewports.Screen(active.Viewport).Map(screen => (held.Client, Axis: drag.Axis(pressed.Scope, start, placement, inverse, screen), held.Dpi))
                     .ToFin(Fault.Of(RhinoReason.Unavailable, held.Viewport))))).As()
             from current in atomIO(Option<PointerReading>.None)
             select drag.Request(doc, pressed.Scope, start, moment, together, theme, path, feedback, current,
                 placement, inverse, direction, contact.Filter(_ => !AcrossViewports || Scrub.IsSome)
-                    .Map(static held => (ViewportTarget)new ViewportTarget.Id(held.Viewport)), scrub)).OnMainThread;
+                    .Map(static held => held.Viewport), scrub)).OnMainThread;
 
     internal Seq<PartMotion> Carriers(Seq<PartMotion> motions)
         => motions.Filter(held => !Motions.Exists(motion => ReferenceEquals(motion, held))).Strict();
@@ -168,7 +168,7 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
     private (PointRequest Request, Func<PointPick, IO<Unit>> Commit) Request(
         Rhino.RhinoDoc doc, ScalarScope scope, Point3d start, PickMoment moment, Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme,
         Option<GuideConstraint> path, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback, Atom<Option<PointerReading>> current,
-        Transform placement, Transform inverse, Option<Vector3d> direction, Option<ViewportTarget> captured,
+        Transform placement, Transform inverse, Option<Vector3d> direction, Option<Guid> captured,
         Option<(Point2d Client, Vector2d Axis, double Dpi)> scrub) {
         Option<Point3d> basis = Base.Map(place => place.Value(scope));
         Seq<Guid> previews = toSeq(Previews.Distinct()).Strict();
@@ -526,7 +526,7 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
                 None: () => (ruler.Map(static held => held.Graduations).IfNone([]), false, false));
             Seq<double> ticks = adaptive ? steps.Bind(tick => tick.Marks.Choose(mark => {
                 double station = mark.Value(scope);
-                return Conversions.Present(mapping.Map(map => map.Reverse(scope, station)).IfNone(station));
+                return Conversions.Present(mapping.Map(map => map.Reverse(station).Value(scope)).IfNone(station));
             })) : [];
             Seq<double> marks = scale.Detents.Bind(mark => scale.Signed && mark.At is not 0d ? Seq(mark.At, -mark.At) : Seq(mark.At))
                 + row.Resting.ToSeq() + ticks;

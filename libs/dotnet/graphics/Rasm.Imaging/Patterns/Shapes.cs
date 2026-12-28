@@ -7,6 +7,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -18,6 +19,20 @@ public sealed record FieldPlacement(UnitPoint Center, Angle Rotation) {
     public static FieldPlacement Default { get; } = new(UnitPoint.Center, Angle.Zero);
 
     public Matrix3x2 Frame(PixelExtent extent) => DistanceField.Frame(extent, extent.Point(Center.Vector), Rotation);
+
+    [Description("The same place for a field, right and down from the middle of the whole picture in shares of its short side")]
+    public field_placement Laid(PixelExtent extent)
+        => new() {
+            basis = field_basis.side, origin = new Vector3(DistanceField.Point(extent, Center) * new Vector2(1f, -1f), 0f), turn = new Vector3(-(float)Rotation.Radians, 0f, 0f),
+        };
+
+    [Description("Way between two places of it, in short sides right and up, running on past both")]
+    public Field Way(PixelExtent extent, Vector2 from, Vector2 to, field_ramp_shape shape = field_ramp_shape.linear) {
+        Matrix3x2 laid = Matrix3x2.CreateRotation((float)Rotation.Radians) * Matrix3x2.CreateTranslation(DistanceField.Point(extent, Center)) * Matrix3x2.CreateScale(1f, -1f);
+        return Field.Of(new field_ramp {
+            shape = shape, basis = field_basis.side, start = new Vector3(Vector2.Transform(from, laid), 0f), end = new Vector3(Vector2.Transform(to, laid), 0f),
+        });
+    }
 
     public Matrix3x2 Shares(PixelExtent extent)
         => Matrix3x2.CreateRotation((float)Rotation.Radians) * Matrix3x2.CreateScale(new Vector2(extent.ShortSide, -extent.ShortSide))
@@ -46,6 +61,13 @@ public closed record DistanceField {
 
     public sealed record Capsule(Vector2 Start, Vector2 End, float From, float To) : DistanceField;
 
+    [Description("A figure from a picture of distances to its outline in red, below 0 inside, as a scanned mark or a glyph drawn by VectorReading.Distance. One shape holds one such picture")]
+    public sealed record Traced(Picture Distances, [property: Description("Half the width and height it is laid at")] Vector2 Half) : DistanceField {
+        [Description("Length one stored number stands for, 0 where the picture counts its own pixels")] public float Unit { get; init; }
+        [Description("Number its outline lies at")] public float Level { get; init; }
+        [Description("Width of its lines, 0 for a filled figure")] public float Stroke { get; init; }
+    }
+
     // --- [OPERATORS]
 
     public sealed record Placed(DistanceField Field, Vector2 Center, Angle Rotation) : DistanceField;
@@ -60,6 +82,15 @@ public closed record DistanceField {
 
     [Description("Two fields by one operation, whose amount is the width they blend over, or the progress of a morph")]
     public sealed record Joined(DistanceField First, DistanceField Second, ShapeOperation Operation, float Amount) : DistanceField;
+
+    // --- [FIELDS]
+
+    [Description("This shape at a place of a whole picture: its distance in short sides, below 0 inside, what its figures carry, its width and the share of a pixel it covers")]
+    public Fin<RecordField<field_shape>> Drawn(FieldPlacement placement, PixelExtent extent)
+        => from program in DistanceProgram.Of(this, Matrix3x2.CreateScale(1f, -1f))
+           let drawn = Field.Of(new field_shape { place = placement.Laid(extent), depth = (uint)program.Depth })
+               .Listing(static (ref field_shape held) => ref held.figures, [.. program.Steps.Map(static step => new field_figure { shape = step })])
+           select program.Distances.Fold(drawn, static (shape, distances) => shape.Showing(static (ref field_shape held) => ref held.picture, Some(distances)));
 
     // --- [FRAMES]
 
@@ -113,6 +144,12 @@ public sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, Sh
         return Vector2.Distance(origin, DistanceField.Point(extent, Placement.Center)) + outer.Length() + padding;
     }
 
+    [Description("Pixels across its narrow way")]
+    internal double Across(PixelExtent extent) {
+        Vector2 half = Half(extent);
+        return 2d * extent.ShortSide * (Kind == ShapeKind.Polygon || Kind == ShapeKind.Heart ? half.X : float.Min(half.X, half.Y));
+    }
+
     public Fin<DistanceField> Field(PixelExtent extent)
         => Sized(Half(extent)).Map(DistanceField (shape) => new DistanceField.Placed(shape, DistanceField.Point(extent, Placement.Center), Placement.Rotation));
 
@@ -159,13 +196,32 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 
     internal float Band(PixelExtent extent) => Feather.Map(feather => DistanceField.Band(feather, extent)).IfNone(1f) / extent.ShortSide;
 
-    public Picture Drawn(DistanceField field, EffectContext context, int seed) {
-        Matrix3x2 frame = context.Frame(FieldPlacement.Default);
-        return Drawn(context.Field(new ProceduralField.Distance(field, frame)), frame, context, context.Seeded(seed));
-    }
+    [Description("A shape in the middle of a picture in this style, filled, outlined, feathered and torn")]
+    public Fin<Field> Painted(DistanceField shape, PixelExtent extent, HashSeed seed)
+        => from drawn in shape.Drawn(FieldPlacement.Default, extent)
+           let fill = Fill.Map(FieldAnswer.Light).IfNone(Vector4.Zero)
+           let distance = Inverted ? 0f - drawn : drawn
+           let torn = Roughness.Share is 0f ? distance : distance + (EdgeNoise.Share(seed, FieldPlacement.Default.Laid(extent)) - 0.5f) * (2f * Roughness.Share)
+           select Roughness.Share is 0f && Feather.Share is 0f && OutlineWidth.Share is 0f
+               ? (Inverted ? 1f - drawn[field_lane.w] : drawn[field_lane.w]) * fill
+               : torn.Through(Edge(fill, FieldAnswer.Light(Outline)));
 
-    public Picture Drawn(Picture distances, Matrix3x2 frame, EffectContext context, HashSeed seed)
-        => context.Field(new ProceduralField.ShapeLayer(this, distances, frame, Band(context.Canvas), seed, context.Encoding));
+    [Description("Colors by the distance from the shape: its fill inside, the outline over that between its two sides, and nothing past both")]
+    private FieldAnswer Edge(Vector4 fill, Vector4 ink) {
+        const int Steps = 8;
+        float band = float.Max(Feather.Share, 0x1p - 16f);
+        (float near, float far) = (OutlineOffset.Share, OutlineOffset.Share + OutlineWidth.Share);
+        Seq<float> bends = toSeq(new[] { 0f, near, far }.SelectMany(edge => new[] { edge - band / 2f, edge + band / 2f }).Order()).Strict();
+        return new((bends.Zip(bends.Tail).Bind(static span => toSeq(Range(0, Steps)).Map(step => float.Lerp(span.First, span.Second, (float)step / Steps))) + Seq(bends[^1]))
+            .Map(at => new field_knot { at = at, value = Color(at) }).Strict());
+
+        Vector4 Color(float at) {
+            float line = Covered(at - far) - Covered(at - near);
+            return line * ink + Covered(at) * (1f - line * ink.W) * fill;
+        }
+
+        float Covered(float distance) => float.Clamp(0.5f - distance / band, 0f, 1f);
+    }
 }
 
 public sealed record ShapeJoin {
@@ -223,7 +279,7 @@ public sealed record Shapes(ShapePrimitive First, ShapeStyle Style, int Seed = 0
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from first in First.Field(context.Canvas)
            from field in Join.Map(other => other.Joined(first, context.Canvas)).IfNone(first)
-           from layer in Copies.Map(copies => Copied(input, context, field, copies)).IfNone(Style.Drawn(field, context, Seed))
+           from layer in Copies.Map(copies => Copied(input, context, field, copies)).IfNone(() => Style.Painted(field, context.Canvas, context.Seeded(Seed)).Map(colors => context.Painted(colors)))
            select Some<EffectResult>(new EffectResult.Layer(layer));
 
     private Fin<Picture> Copied(Picture input, EffectContext context, DistanceField field, Scatter copies) {

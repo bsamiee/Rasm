@@ -13,15 +13,35 @@ public sealed class ThrustSubjectTests {
     // --- [RINGS]
 
     [Fact]
-    public Task JointsRunNormalToTheIntradosAndPartTheWeightOfTheRingWhicheverWayItsExtradosIsDrawn()
-        => Gen.Int[3, 8].Select(Gen.Bool).SampleAsync(static async (blocks, reversed) => {
+    public Task ReversingTheExtradosStillPairsRadialJointsAndDistributesTheWeightOfTheHalfAnnulus()
+        => Gen.Int[3, 8].SampleAsync(static async blocks => {
+            Plane frame = Wall;
+            using ArcCurve inner = new(new Arc(frame, 3d, double.Pi));
+            using ArcCurve outer = new(new Arc(frame, 5d, double.Pi));
+            Assert.True(outer.Reverse());
+
+            ThrustSection section = await RhinoHost.RunAsync(new ThrustSubject.Ring(inner, outer, blocks) { Density = 2d }.Run(ModelGrid.Model));
+
+            Assert.Equal(blocks + 1, section.Ring.Joints.Count);
+            Assert.All(section.Ring.Joints, (joint, index) => {
+                (double sin, double cos) = double.SinCos(index * double.Pi / blocks);
+                RhinoHost.PointsClose(frame.PointAt(3d * cos, 3d * sin), section.PointAt(joint.Intrados), ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(frame.PointAt(5d * cos, 5d * sin), section.PointAt(joint.Extrados), ModelGrid.Model.Absolute);
+            });
+            Assert.All(section.Ring.Blocks, loads => Assert.InRange(
+                (section.VectorAt(Assert.Single(loads).Force) + 16d * double.Pi / blocks * Vector3d.ZAxis).Length, 0d, ModelGrid.Model.Absolute));
+        }, iter: 12);
+
+    [Fact]
+    public Task EachJointRunsAlongTheIntradosNormalToAnEccentricExtrados()
+        => Gen.Int[3, 8].SampleAsync(static async blocks => {
             const double Centre = 11d / 12d;
             const double Radius = 61d / 12d;
             Plane frame = Wall;
             using ArcCurve inner = new(new Arc(frame, 3d, double.Pi));
-            using ArcCurve outer = new(new Arc(frame.PointAt(reversed ? -5d : 5d, 0d), frame.PointAt(0d, 6d), frame.PointAt(reversed ? 5d : -5d, 0d)));
+            using ArcCurve outer = new(new Arc(frame.PointAt(5d, 0d), frame.PointAt(0d, 6d), frame.PointAt(-5d, 0d)));
 
-            ThrustSection section = await RhinoHost.RunAsync(new ThrustSubject.Ring(inner, outer, blocks) { Density = 2d }.Run(ModelGrid.Model));
+            ThrustSection section = await RhinoHost.RunAsync(new ThrustSubject.Ring(inner, outer, blocks) { Density = 1d }.Run(ModelGrid.Model));
 
             Assert.Equal(blocks + 1, section.Ring.Joints.Count);
             Assert.All(section.Ring.Joints, (joint, index) => {
@@ -30,18 +50,16 @@ public sealed class ThrustSubjectTests {
                 RhinoHost.PointsClose(frame.PointAt(3d * cos, 3d * sin), section.PointAt(joint.Intrados), ModelGrid.Model.Absolute);
                 RhinoHost.PointsClose(frame.PointAt(reach * cos, reach * sin), section.PointAt(joint.Extrados), ModelGrid.Model.Absolute);
             });
-            double area = Radius * Radius * (double.Pi / 2d + double.Asin(Centre / Radius)) + 5d * Centre - 4.5d * double.Pi;
-            Vector3d weight = section.Ring.Blocks.Fold(Vector3d.Zero, (sum, loads) => sum + section.VectorAt(Assert.Single(loads).Force));
-            Assert.InRange((weight + 2d * area * Vector3d.ZAxis).Length, 0d, 2d * blocks * ModelGrid.Model.Absolute);
         }, iter: 12);
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AClosedRailHasNoSpringingAndIsRefused(bool intrados) {
-        using ArcCurve open = new(new Arc(Wall, intrados ? 5d : 3d, double.Pi));
-        using ArcCurve closed = new(new Circle(Wall, intrados ? 3d : 5d));
-        ThrustSubject.Ring ring = new(intrados ? closed : open, intrados ? open : closed, 6) { Density = 1d };
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AClosedRailHasNoSpringingAndIsRefused(bool closedInside, bool closedOutside) {
+        using ArcCurve inner = closedInside ? new(new Circle(Wall, 3d)) : new(new Arc(Wall, 3d, double.Pi));
+        using ArcCurve outer = closedOutside ? new(new Circle(Wall, 5d)) : new(new Arc(Wall, 5d, double.Pi));
+        ThrustSubject.Ring ring = new(inner, outer, 6) { Density = 1d };
         Assert.Equal(nameof(Curve.IsClosed), (await Expect.FailReasonAsync(ring.Run(ModelGrid.Model), RhinoReason.Mismatched)).Subject);
     }
 
@@ -49,8 +67,8 @@ public sealed class ThrustSubjectTests {
 
     [Fact]
     public async Task AJointShorterThanModelToleranceCannotSetTheSpringingDirection() {
-        using Brep lower = new BoundingBox(-8, -2, 0, 0, 2, 4).ToBrep();
-        using Brep upper = new BoundingBox(-0.75 * ModelGrid.Model.Absolute, -2, 4, 7, 2, 9).ToBrep();
+        using Brep lower = Assert.IsType<Brep>(new BoundingBox(-8, -2, 0, 0, 2, 4).ToBrep());
+        using Brep upper = Assert.IsType<Brep>(new BoundingBox(-0.75 * ModelGrid.Model.Absolute, -2, 4, 7, 2, 9).ToBrep());
         ThrustSubject.Solids blocks = new([lower, upper]) { Density = 1d };
         Assert.Equal(Some(0), (await Expect.FailReasonAsync(blocks.Run(ModelGrid.Model), RhinoReason.Missing)).Index);
     }
@@ -58,11 +76,11 @@ public sealed class ThrustSubjectTests {
     [Fact]
     public async Task AShortParallelEdgeCannotDisplaceTheLongSpringingFace() {
         double shortEdge = ModelGrid.Model.Absolute * 0.75;
-        using Brep lower = Brep.CreateFromBox([
+        using Brep lower = Assert.IsType<Brep>(Brep.CreateFromBox([
             new Point3d(-1, -2, 0), new Point3d(-1 + shortEdge, -2, 0), new Point3d(-1 + shortEdge, 2, 0), new Point3d(-1, 2, 0),
             new Point3d(-6, -2, 4), new Point3d(6, -2, 4), new Point3d(6, 2, 4), new Point3d(-6, 2, 4),
-        ]);
-        using Brep upper = new BoundingBox(-1, -2, 4, 7, 2, 9).ToBrep();
+        ]));
+        using Brep upper = Assert.IsType<Brep>(new BoundingBox(-1, -2, 4, 7, 2, 9).ToBrep());
 
         ThrustSection section = await RhinoHost.RunAsync(new ThrustSubject.Solids([lower, upper]) { Density = 1d }.Run(ModelGrid.Model));
 

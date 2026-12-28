@@ -37,8 +37,6 @@ public static class AppKitAppearance {
 
     // --- [READING]
 
-    private static NodaTime.Duration Repeat => NodaTime.Duration.FromSeconds(NSEvent.KeyRepeatInterval);
-
     private static TextStyle CodeStyle(NFloat size)
         => new() { Family = Optional(NSFont.UserFixedPitchFontOfSize(size)).Bind(static font => Optional(font.FamilyName)) };
 
@@ -75,16 +73,12 @@ public static class AppKitAppearance {
         StrongBox<Option<ColorScheme>> scheme = new();
         appearance.PerformAsCurrentDrawingAppearance(() => scheme.Value = (Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent))
             .Apply(static (ground, ink, accent) => new ColorScheme(ground, ink, accent)).As());
-        return scheme.Value.ToFin(Fault.Of(SkiaReason.Refused, appearance)).Map(colors => new HostAppearance(
-            colors,
-            metrics.TextStyle,
-            (float)metrics.FontSize,
-            metrics.ControlHeight,
-            Rounding.Standard.Share,
-            Repeat,
-            new QuantityFormat(culture),
-            fonts) {
+        return scheme.Value.ToFin(Fault.Of(SkiaReason.Refused, appearance)).Map(colors => new HostAppearance(colors, metrics.TextStyle, fonts) {
             CodeStyle = metrics.Code,
+            TextSize = (float)metrics.FontSize,
+            ControlHeight = metrics.ControlHeight,
+            Format = new QuantityFormat(culture),
+            Repeat = NodaTime.Duration.FromSeconds(NSEvent.KeyRepeatInterval),
             Headroom = headroom,
             Choices = choices,
             Modifiers = ModifierConvention.Apple,
@@ -132,7 +126,7 @@ public static class AppKitAppearance {
 
         void Updated() => ignore(MainThread.Run(() => {
             Invalidate();
-            return MainThread.Observed(changed.RunSafe(), nameof(AppKitAppearance), faulted);
+            return HostFaults.Observed(changed.RunSafe(), nameof(AppKitAppearance), faulted);
         }));
     }
 }

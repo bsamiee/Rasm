@@ -6,7 +6,7 @@ from functools import partial
 from typing import Annotated, Final, Literal
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 from mathutils import Euler, Vector
 import msgspec
 import numpy
@@ -20,7 +20,7 @@ from rasm.materials.baking.surfaces import BakeSettings, PlacedDesign
 from rasm.materials.designs.sources import Receiver
 from rasm.materials.designs.trees import DesignTree
 from rasm.materials.slots import assign_material
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.transactions import commit
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.library import MaterialLibrary
@@ -88,7 +88,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
         """Reads the design of the material an editor shows, or of the active object's material."""
         shown = getattr(context, "material", None)
         material = shown if isinstance(shown, bpy.types.Material) else context.active_object.active_material if context.active_object is not None else None
-        return option.of_optional(material).to_result_with(lambda: Fault.of(Reason.ABSENT, context, member="active material")).bind(cls.of)
+        return present(context, "active material", material).bind(cls.of)
 
     @property
     def material(self) -> bpy.types.Material:
@@ -110,7 +110,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
     @property
     def required(self) -> Outcome[DesignTree]:
         """The tree, or a fault naming the material that has none."""
-        return option.of_optional(self.design_tree).to_result_with(lambda: Fault.of(Reason.ABSENT, self.material, member="material design"))
+        return present(self.material, "material design", self.design_tree)
 
     # --- [WEARING]
 
@@ -193,7 +193,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
         material = self.material
 
         def formed(domain: SurfaceDomain, /) -> Outcome[PlacedDesign]:
-            over = msgspec.structs.replace(receiver, attributes=domain.attributes)
+            over = msgspec.structs.replace(receiver, painted=domain.painted)
             return MaterialDesign.of(material).bind(lambda held: held.required.bind(lambda tree: tree.design(library, over)).map(lambda design: PlacedDesign(design, held.lay(receiver.unit))))
 
         return formed
@@ -212,7 +212,12 @@ class MaterialDesign(bpy.types.PropertyGroup):
 
 def active_item(context: bpy.types.Context, /) -> Outcome[bpy.types.Object]:
     """The active object of a context, or a fault."""
-    return option.of_optional(context.active_object).to_result_with(lambda: Fault.of(Reason.ABSENT, context, member="active object"))
+    return present(context, "active object", context.active_object)
+
+
+def is_shared(material: bpy.types.Material, item: bpy.types.Object | None, /) -> bool:
+    """Whether other objects show a material too, on their own slots or on a mesh they share."""
+    return material.users - material.use_fake_user > 1 or (item is not None and item.data is not None and item.data.users > 1)
 
 
 def scene_unit(context: bpy.types.Context, /) -> float:

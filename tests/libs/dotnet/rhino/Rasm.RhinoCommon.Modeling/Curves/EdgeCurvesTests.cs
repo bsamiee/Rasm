@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Xunit;
 
@@ -6,10 +7,28 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Curves;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class EdgeCurvesTests {
+    [Theory]
+    [InlineData((EdgeAdjacency)(-1))]
+    [InlineData((EdgeAdjacency)int.MaxValue)]
+    public async Task AnUnknownValenceCannotBeReportedAsAnEmptyEdgeSelection(EdgeAdjacency valence) {
+        using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 1, 1);
+        _ = await Expect.FailReasonAsync(new EdgeCurves { Valence = Some(valence) }.Run(ModelGrid.Model, sheet), RhinoReason.Unsupported);
+    }
+
+    [Fact]
+    public async Task AClosedSubDHasNoNakedEdgesAndLeavesItsColdSurfaceMeshCacheUntouched() {
+        using Mesh cage = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 2, 2, 1);
+        using SubD source = Assert.IsType<SubD>(SubD.CreateFromMesh(cage));
+        source.ClearEvaluationCache();
+        using Shapes<Curve> curves = await RhinoHost.RunAsync(new EdgeCurves { Valence = Some(EdgeAdjacency.Naked) }.Run(ModelGrid.Model, source));
+        Assert.Empty(curves.Values);
+        Assert.False(source.SurfaceMeshCacheExists(bTextureCoordinatesExist: false, bCurvaturesExist: false, bColorsExist: false));
+    }
+
     [Fact]
     public async Task SubDEdgesFollowTheLimitSurfaceUnderTheirOriginalIdsBeforeRedraw() {
         using Mesh cage = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 2, 2, 1);
-        using SubD source = SubD.CreateFromMesh(cage);
+        using SubD source = Assert.IsType<SubD>(SubD.CreateFromMesh(cage));
         source.ClearEvaluationCache();
         using Shapes<Curve> curves = await RhinoHost.RunAsync(new EdgeCurves().Run(ModelGrid.Model, source));
         _ = source.UpdateSurfaceMeshCache(lazyUpdate: false);

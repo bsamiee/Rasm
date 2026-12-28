@@ -14,11 +14,12 @@ from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
+from rasm.datablocks.animation.curves import animate, Animation, clear_animation, copy_animation
 
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
 from rasm.compositing.operations.blending import Blend
-from rasm.datablocks.animation.curves import animate, Animation, clear_animation, copy_animation
+from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
@@ -33,7 +34,7 @@ from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.nodes.trees.links import endpoints, links_of, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.processors import called
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, unwrap
 from rasm.render.compositor_effects import Enabled
@@ -141,7 +142,7 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
     def structure(self) -> Outcome[T]:
         """Reads what shapes the group, every control at its default."""
         codec = self.codec
-        return self.group.bind(lambda tree: codec.read(tree).bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, tree, member=codec.name))))
+        return self.group.bind(lambda tree: codec.read(tree).bind(lambda found: present(tree, codec.name, found)))
 
     def values(self, structure: T | None = None, /) -> Outcome[Mapping[Identifier, Value | EditorSettings]]:
         """Reads every control by key, a curve or ramp as a record."""
@@ -219,12 +220,9 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
             if tree.is_editable and not self._shared(tree):
                 return Ok(tree)
             with ExitStack() as rollback:
-                copy = typed(bpy.types.CompositorNodeTree, tree, tree.copy()).bind(
-                    lambda made: self.ownership.adopt(self.namespace, made, source=self.scene, scope=rollback).bind(
-                        lambda held: write(self.owner, {"node_group": held}, scope=rollback).map(lambda _: held)
-                    )
-                )
-                return commit(copy, rollback, scope)
+                made = copy_id(tree).bind(lambda copy: typed(bpy.types.CompositorNodeTree, tree, copy))
+                owned = made.bind(lambda copy: self.ownership.adopt(self.namespace, copy, source=self.scene, scope=rollback))
+                return commit(owned.bind(lambda copy: write(self.owner, {"node_group": copy}, scope=rollback).map(lambda _: copy)), rollback, scope)
 
         return self.group.bind(separated)
 

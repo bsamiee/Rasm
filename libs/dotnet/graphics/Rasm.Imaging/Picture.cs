@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -56,6 +58,27 @@ public closed class Picture : KernelResource {
     public sealed class Generated(PixelExtent extent, ProceduralField procedure) : Picture {
         public PixelExtent Extent { get; } = extent;
         public ProceduralField Field { get; } = procedure;
+    }
+
+    [Description("A field over a picture of any size, its numbers as they stand and none held between 0 and 1")]
+    public sealed class Pattern(PixelExtent extent, Field field) : Picture {
+        public PixelExtent Extent { get; } = extent;
+        public Field Field { get; } = field;
+
+        [Description("Larger picture this one shows a part of, and that part")]
+        public Option<(PixelExtent Extent, UnitRect Part)> Whole { get; init; }
+
+        [Description("Sides of the whole that meet, so that a pattern closes there")]
+        public (bool Across, bool Down) Closed { get; init; }
+
+        [Description("Moment its moving fields are read at")]
+        public double Seconds { get; init; }
+
+        [Description("Time they are seen moving, over which they are averaged")]
+        public double Shutter { get; init; }
+
+        [Description("What its numbers are. Colors of a field are linear Rec.709 light times their alpha")]
+        public PixelContent Stated { get; init; } = s_light;
     }
 
     public sealed class Convolved(Picture input, Picture spread, WrapMode border) : InputPass(input) {
@@ -114,6 +137,7 @@ public closed class Picture : KernelResource {
 
     private static readonly PixelContent s_values = new PixelContent.Values();
     private static readonly PixelContent s_colors = new PixelContent.Colors(AlphaConvention.Associated);
+    private static readonly PixelContent s_light = new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.LinearSrgb));
 
     // --- [CONTENT]
 
@@ -145,7 +169,7 @@ public closed class Picture : KernelResource {
             Guide guide => guide.Role.IsColor ? s_colors : s_values,
             Image image => image.Source switch {
                 ImageSource.Frame { Data: var frame } when frame.Origin.IsEmpty && frame.Size == frame.Extent => Uploaded(frame.Content),
-                ImageSource.Frame { Data.Content: var content } => content.WithAlpha(AlphaConvention.Associated),
+                ImageSource.Frame { Data.Content: var content } => Worked(content.WithAlpha(AlphaConvention.Associated)),
                 ImageSource.Held held => held.Content,
                 ImageSource.Deferred deferred => Uploaded(deferred.Content),
             },
@@ -171,18 +195,24 @@ public closed class Picture : KernelResource {
                 _ => s_values,
             },
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
-                or ProceduralField.Normals or ProceduralField.NoiseMask
-                or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.Shading { Counts: true } ? s_values : s_colors,
+                or ProceduralField.NoiseMask or ProceduralField.DamagedSignal { Moves: true }
+                or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.SurfacePicture { Counts: true } ? s_values : s_colors,
+            Pattern pattern => pattern.Stated,
             Filtered { Filter: ImageFilter.ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),
-            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Heated or ImageFilter.Defects or ImageFilter.Repair { Evidence: true } } => s_values,
+            Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Burned { Wanted: imaging_film_burn_role.heat } or ImageFilter.Defects or ImageFilter.Repair { Measures: true } or ImageFilter.Painted { Surface: true } } => s_values,
             Masked => s_values,
-            Filtered { Filter: ImageFilter.Photographed film } => new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(film.Working))),
+            Filtered { Filter: ImageFilter.Photographed { Wanted: film_role.transmitted or film_role.projected or film_role.picture, Working: var working } } =>
+                new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(working))),
+            Filtered { Filter: ImageFilter.Photographed } => s_values,
             InputPass pass when pass is Filtered or Warped or Convolved or Reconstructed => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,
         };
 
-    private static PixelContent Uploaded(PixelContent content) => content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Straight
-        ? content.WithAlpha(AlphaConvention.Associated) : content;
+    private static PixelContent Uploaded(PixelContent content) => Worked(content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Straight
+        ? content.WithAlpha(AlphaConvention.Associated) : content);
+
+    [Description("Content without the headroom a file states, as any step of a picture can move its brightest light")]
+    private static PixelContent Worked(PixelContent content) => content is PixelContent.Colors { Headroom: > 1f } colors ? colors with { Headroom = 1f } : content;
 
     // --- [ADJUSTMENTS]
 
@@ -199,6 +229,13 @@ public closed class Picture : KernelResource {
         => new Positional(this, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
 
     public Picture Times(Picture light) => BlendingMode.Multiply.Composite(Opaque, light.Opaque, 1f, []).WithAlpha(this);
+
+    [Description("The picture times a start and so much of the red and the green of a picture of numbers")]
+    internal Picture Weighed(Picture numbers, float start, float red, float green = 0f)
+        => Times(new Point(numbers.Opaque, new ColorTransform.Affine(new(red, red, red, 0f, green, green, green, 0f, 0f, 0f, 0f, 0f, start, start, start, 1f))));
+
+    [Description("The picture with so much of the light of another added")]
+    public Picture Plus(Picture light, float amount = 1f) => BlendingMode.Normal.Layered(this, light, amount, [], addsLight: true);
 
     public Picture Exposed(float stops) => stops is 0f ? this : new Point(this, Exposure(stops));
 
@@ -230,6 +267,9 @@ public closed class Picture : KernelResource {
 public sealed record PictureSequence(PixelExtent Extent, [property: Description("Pictures a second")] double Rate, Func<int, Picture> Picture) {
     [Description("How many it holds. None where it has no last one")]
     public Option<int> Count { get; init; }
+
+    [Description("What its file states beside the pictures, the light levels of a movie among it")]
+    public FileMetadata Metadata { get; init; } = FileMetadata.Empty;
 
     [Description("Number of the picture that shows at a time, below 0 before the first")]
     public int At(NodaTime.Duration time) => At(time, Rate);

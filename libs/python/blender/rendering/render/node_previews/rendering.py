@@ -25,7 +25,8 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.areas import view_rect
 from rasm.addons.theme import Metrics
-from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
@@ -34,14 +35,14 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import display_view, working_space
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.graphs import Graph
-from rasm.nodes.trees.editing import active_output, group_tree, new_node, set_group_tree, tree_of
+from rasm.nodes.trees.editing import active_output, group_tree, new_node, set_group_tree
 from rasm.nodes.trees.links import endpoints, new_link, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile, read_file
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.files import remove_file
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.execution.render import private
@@ -122,7 +123,7 @@ def wanted_pictures(addon: Addon, preview: PreviewScene, shown: Mapping[Cell, Th
         @cache
         def upstream(editor: Editor) -> Outcome[Option[ContentHash]]:
             """Hashes the object as it enters the previewed modifier."""
-            return editor.item.resolve().bind(lambda item: content_fingerprint(item, before_modifier=Some(editor.modifier)))
+            return editor.item.resolve().bind(lambda item: content_fingerprint(item, before_modifier=editor.modifier))
 
         def read(rows: tuple[Row, ...]) -> Outcome[None]:
             """Hashes what new targets are drawn from, and those of a scene that changed where the settings follow it."""
@@ -249,17 +250,12 @@ def lighting_for(kind: RenderKind, requested: PreviewLighting) -> PreviewLightin
 
 def _node(tree: bpy.types.NodeTree, name: str) -> Outcome[bpy.types.Node]:
     """Reads one native node, retaining its missing-key cause."""
-    return option.of_optional(tree.nodes.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, tree.nodes, member=name))
+    return present(tree.nodes, name, tree.nodes.get(name))
 
 
 def _copied[T: bpy.types.ID](addon: Addon, block: T, copies: ExitStack) -> Outcome[T]:
     """Copies a block under the preview route ownership for the copies' scope."""
-    refused = partial(Fault.of, BlenderReason.REFUSED, block)
-
-    def built() -> Outcome[T]:
-        return catch(block.copy, exception=RuntimeError)().map_error(refused).bind(lambda copied: option.of_optional(copied).to_result_with(refused))
-
-    return Ownership(kind=type(block), key="preview_route", persistence=Persistence.RUNTIME, single=False).acquire(addon.manifest.id, built, scope=copies)
+    return Ownership(kind=type(block), key="preview_route", persistence=Persistence.RUNTIME, single=False).acquire(addon.manifest.id, lambda: copy_id(block), scope=copies)
 
 
 def rendered(addon: Addon, preview: PreviewScene, target: PreviewTarget, size: int, lighting: PreviewLighting, view: DisplayView) -> Outcome[Readback]:
@@ -300,9 +296,9 @@ def _swatched(addon: Addon, target: PreviewTarget) -> Outcome[bpy.types.Material
             *(Expr(kind=bpy.types.ShaderNodeOutputAOV, inputs=(("Value", field),), members={"aov_name": name}, key="aov") for name in aov.to_list()),
         )
 
-    desired = editor.held().bind(lambda root: editor.tree(root).to_result_with(partial(Fault.of, Reason.ABSENT, editor, member=target.node))).bind(partial(_node, name=target.node)).bind(graph)
+    desired = editor.held().bind(lambda root: present(editor, target.node, editor.tree(root))).bind(partial(_node, name=target.node)).bind(graph)
     return combined(SWATCH.acquire(addon.manifest.id, lambda: bpy_call("Swatch", bpy.data.materials.new, "Swatch")), desired).bind(
-        lambda material, graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, addon.manifest.id)).map(lambda _: material)
+        lambda material, graph: reconcile_tree(graph, material, addon.manifest.id).map(lambda _: material)
     )
 
 
@@ -340,8 +336,7 @@ def _exposed(addon: Addon, copies: ExitStack, target: PreviewTarget, root: bpy.t
 
         def entered(node: bpy.types.Node) -> Outcome[tuple[bpy.types.NodeTree, tuple[bpy.types.Node, ...]]]:
             return (
-                group_tree(node)
-                .to_result_with(partial(Fault.of, Reason.ABSENT, node, member=bpy.types.NodeTree))
+                present(node, bpy.types.NodeTree, group_tree(node))
                 .bind(lambda inner: _copied(addon, inner, copies))
                 .bind(lambda inner: set_group_tree(node, inner).map(lambda _: (inner, (node, *parents))))
             )
@@ -357,7 +352,7 @@ def _exposed(addon: Addon, copies: ExitStack, target: PreviewTarget, root: bpy.t
                 .bind(lambda link: socket_at(parent.outputs, endpoints(link)[3].identifier))
             )
 
-        return group_tree(parent).to_result_with(partial(Fault.of, Reason.ABSENT, parent, member=bpy.types.NodeTree)).bind(linked)
+        return present(parent, bpy.types.NodeTree, group_tree(parent)).bind(linked)
 
     def outward(state: tuple[bpy.types.NodeTree, tuple[bpy.types.Node, ...]]) -> Outcome[bpy.types.NodeSocket]:
         tree, parents = state

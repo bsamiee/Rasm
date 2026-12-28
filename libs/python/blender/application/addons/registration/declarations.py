@@ -1,7 +1,7 @@
 """Registration of an extension's declarations and their release in reverse order."""
 
 from collections import defaultdict
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 from enum import auto, Enum
 from functools import partial
@@ -30,7 +30,7 @@ from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Declaration = Registrable | Gathering | Dependent | Handler | Subscription | Timer | Interface | OwnedIds | type | AbstractContextManager[Outcome[None]]
+type Declaration = Registrable | Gathering | Dependent | Handler | Subscription | Timer | Interface | OwnedIds | type | AbstractContextManager[Outcome[None]] | Callable[[Addon], _Answer]
 type Declarations = tuple[Declaration, ...]
 type _Answer = Declarations | Outcome[Declarations] | AbstractContextManager[Declarations | Outcome[Declarations]]
 type _Entry = type | Interface | AbstractContextManager[Outcome[None]]
@@ -108,8 +108,9 @@ class _Stage(Enum):
 
 
 class Registration:
-    """`register` and `unregister` of one extension over its declarations.
+    """`register` and `unregister` of one extension over its declarations, native classes and context managers among them.
 
+    What needs the add-on it runs under, such as a handler that reads settings, comes from a function of the add-on returning declarations.
     Settings and resources register as they are reached, then preferences, operators, interface classes with shortcuts, and last the callbacks.
     Equal declarations register once. A refusal is logged and releases everything registered before it, `register` raising its faults and `opened` returning them.
     """
@@ -193,7 +194,7 @@ class Registration:
                     finally:
                         expanding.remove(id(item))
 
-        def resolved(item: Registrable | Gathering | Dependent | Handler | Subscription | Timer | OwnedIds) -> Outcome[None]:
+        def resolved(item: Registrable | Gathering | Dependent | Handler | Subscription | Timer | OwnedIds | Callable[[Addon], _Answer]) -> Outcome[None]:
             answer: _Answer = ()
             match item:
                 case Handler() | Subscription() | Timer():
@@ -204,6 +205,8 @@ class Registration:
                     answer = item.gathered(addon, tuple(declared))
                 case Registrable():
                     answer = item.declarations(addon)
+                case _ if _is_made(item):
+                    answer = item(addon)
                 case _:
                     pass
             declared.append(item)
@@ -235,6 +238,10 @@ class Registration:
 
 def _is_held(item: Declaration, /) -> TypeIs[AbstractContextManager[Outcome[None]]]:
     return isinstance(item, AbstractContextManager)
+
+
+def _is_made(item: object, /) -> TypeIs[Callable[[Addon], _Answer]]:
+    return callable(item)
 
 
 def _is_scope(answer: _Answer, /) -> TypeIs[AbstractContextManager[Declarations | Outcome[Declarations]]]:

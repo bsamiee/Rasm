@@ -24,11 +24,6 @@ namespace Darkroom.Grading;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<Seq<Group<Effect>>> {
-    private static readonly Seq<Key> s_glare = [
-        Effect.Setting(static (GlareScene state) => state.Glare.Threshold).Key, Effect.Setting(static (GlareScene state) => state.Highlights).Key,
-        Effect.Setting(static (GlareScene state) => state.Causes).Key,
-    ];
-
     private static readonly Seq<Group<Motion>> s_motion =
         Group.Derived<MotionCurve>().Map(static group => group.Under<Motion>(static held => Some(held.Curve), static (held, curve) => held with { Curve = curve }))
         + Group.Derived<EffectClock>().Map(static group => group.Under<Motion>(static held => Some(held.Clock), static (held, clock) => held with { Clock = clock }));
@@ -59,8 +54,10 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                             held with { Motions = held.Motions.Add(new Motion(setting.Setting, MotionCurve.Wander.Default)) })),
                 }),
             });
-        Seq<Key> chosen = Room.IsSome && effect is Effect<GlareScene> ? s_glare : [];
-        (Seq<Row<Effect>> first, Seq<Row<Effect>> rest) = chosen.IsEmpty ? ([], []) : derived.Bind(static group => group.Rows).Partition(row => row.Key.Exists(key => chosen.Exists(setting => setting == key)));
+        Seq<Key> chosen = Room.IsSome ? effect.Kind.Controls.Map(static control => control.Key).Strict() : [];
+        (Seq<Row<Effect>> first, Seq<Row<Effect>> rest) = chosen.IsEmpty ? ([], []) : (
+            derived.Bind(static group => group.Preorder()).Filter(Chosen),
+            derived.Rewritten((Field<Effect> field) => Chosen(field) ? None : Some(field)).Bind(static group => group.Rows));
         Seq<Group<Effect>> groups = chosen.IsEmpty ? derived : [new Group<Effect>(first)];
         Seq<Group<Effect>> advanced = rest.IsEmpty ? [] : [new Group<Effect>(rest) { Name = Wording.Write(LocalText.Culture, "Picture.Advanced"), Folded = true }];
         Seq<Group<Effect>> hue = Room.Filter(workspace => workspace.Picture.Frame.IsSome && effect.AroundHue().IsSome).ToSeq().Map(workspace => new Group<Effect>(
@@ -71,7 +68,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
             .. hue,
             .. groups,
             new([
-                Row.Of(EffectRows.Mix),
+                Row.Of(static (Effect held) => held.Mix.Value),
                 new Group<Effect>([
                     .. Room.Filter(static workspace => workspace.Picture.Frame.IsSome).ToSeq().Map(workspace => (Row<Effect>)Row.Run<Effect>(Wording.Write(LocalText.Culture,
                         "Picture.Placement", ("place", MaskTool.Title(workspace, effect.Where))),
@@ -103,6 +100,8 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
             }) { Name = Wording.Write(LocalText.Culture, "Picture.Motions"), Folded = true, Shown = static held => !held.Motions.IsEmpty },
             .. comparisons,
         ] : [.. groups, .. Room.Map(workspace => new Group<Effect>(EffectRows.Remove(workspace))).ToSeq(), .. advanced, .. comparisons];
+
+        bool Chosen(Row<Effect> row) => row.Key.Exists(key => chosen.Exists(setting => setting == key));
 
         Field<Effect> Decorated(Field<Effect> field)
             => Room.Map(workspace => {

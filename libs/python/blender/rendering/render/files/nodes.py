@@ -3,28 +3,24 @@
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
-from itertools import count
-from typing import ClassVar, NotRequired, override, TYPE_CHECKING, TypedDict
+from typing import ClassVar, override, TYPE_CHECKING
 
 import bpy
-from expression import Error, Ok, option, try_downcast
+from expression import Ok, option
 from expression.collections import seq
-from idprop.types import IDPropertyGroup
 import msgspec
 
-from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.ids.ownership import property_identifier
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import differing, write
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import Expr
-from rasm.nodes.interfaces.items import ordered_items
-from rasm.nodes.settings.contents import ItemSettings, SocketMap
+from rasm.nodes.interfaces.items import DeclaredItems, Item, ItemCollection, NodeItems
+from rasm.nodes.trees.declarations import recalled, remembered
 from rasm.nodes.trees.editing import new_group, new_node
-from rasm.nodes.trees.links import links_of, nested, set_links, SocketAddress, top_first
-from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
+from rasm.nodes.trees.links import links_of, nested
+from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Identifier
-from rasm.records.transactions import commit, remove_on_exit, unwrap
+from rasm.records.transactions import remove_on_exit
 from rasm.render.formats import OutputFormat
 from rasm.render.view_layers.selection import layer_of
 from rasm.render_jobs.outputs import Output
@@ -36,15 +32,6 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class ItemBinding(TypedDict):
-    """Native socket identifier and actual item name alongside the requested name."""
-
-    identifier: str
-    name: str
-    request: str
-    label: NotRequired[str]
-
-
 class FileLabels(msgspec.Struct, frozen=True, kw_only=True):
     """Render layer, output class, and channel labels carried by a producing File Output node."""
 
@@ -53,199 +40,85 @@ class FileLabels(msgspec.Struct, frozen=True, kw_only=True):
     channels: Mapping[str, str]
 
 
-class FileItem(msgspec.Struct, frozen=True, kw_only=True):
-    """`NodeCompositorFileOutputItem` members, `format` overriding the node's when `override_node_format` is set."""
+class FileItem(Item, frozen=True, kw_only=True):
+    """`NodeCompositorFileOutputItem` members, `format` overriding the node's when `override_node_format` is set. `label` is the pass it holds where its name states another."""
 
-    name: str
     socket_type: "rna_enums.NodeSocketDataTypeItems"
     vector_socket_dimensions: int | msgspec.UnsetType = msgspec.UNSET
     override_node_format: bool | msgspec.UnsetType = msgspec.UNSET
     save_as_render: bool | msgspec.UnsetType = msgspec.UNSET
     format: OutputFormat | msgspec.UnsetType = msgspec.UNSET
     label: str | None = None
+    key: Identifier | None = None
+
+    @property
+    @override
+    def address(self) -> str:
+        return self.name if self.key is None else self.key
+
+    @property
+    @override
+    def arguments(self) -> tuple[str, ...]:
+        return (self.socket_type,)
+
+    @override
+    def members(self, definition: bpy.types.Struct, /) -> Mapping[str, Value]:
+        stated = ((name, getattr(self, name)) for name in ("socket_type", "vector_socket_dimensions", "override_node_format", "save_as_render"))
+        return {**{name: value for name, value in stated if value is not msgspec.UNSET}, **({} if self.format is msgspec.UNSET else self.format.members("format"))}
 
 
-class FileItems(ItemSettings, frozen=True, kw_only=True):
-    """Ordered File Output items, addressed independently of the names Blender makes unique."""
+class _Notes(msgspec.Struct, frozen=True, kw_only=True):
+    """What a File Output node keeps beside its items: its labels, and the pass of each item by its key."""
+
+    labels: FileLabels | None = None
+    passes: Mapping[str, str] = msgspec.field(default_factory=dict)
+
+
+class FileItems(DeclaredItems, frozen=True, kw_only=True):
+    """Items of a File Output node by key, which reaches the socket of each whatever name Blender gave it."""
 
     items: Mapping[str, FileItem]
     labels: FileLabels | None = None
-    binding_key: ClassVar[Identifier] = "file_items"
-    labels_key: ClassVar[Identifier] = "file_labels"
+    slot: ClassVar[Identifier] = "file_notes"
+
+    @property
+    @override
+    def declared(self) -> tuple[tuple[ItemCollection, tuple[FileItem, ...]], ...]:
+        return ((ItemCollection.FILE, tuple(msgspec.structs.replace(item, key=key) for key, item in self.items.items())),)
+
+    @property
+    def _notes(self) -> _Notes:
+        labels = None if self.labels is None else msgspec.structs.replace(self.labels, channels=dict(self.labels.channels))
+        return _Notes(labels=labels, passes={key: item.label for key, item in self.items.items() if item.label is not None})
 
     @staticmethod
     def read(live: bpy.types.CompositorNodeOutputFile, namespace: str, /) -> Outcome[tuple[FileLabels | None, tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]]]:
-        """Reads a producing node's labels and native items in socket order."""
-        if live.mute:
-            return Ok((None, ()))
-        inputs = tuple(zip(live.file_output_items, _inputs(live)))
+        """Reads a producing node's labels and native items in socket order, each with the pass it holds."""
+        inputs = () if live.mute else tuple(zip(live.file_output_items, live.inputs))
         connected = tuple((item, socket) for item, socket in inputs if socket.enabled and any(link.is_valid and not link.is_muted for link in links_of(socket)))
         if not connected:
             return Ok((None, ()))
         outputs = inputs if live.format.file_format == "OPEN_EXR_MULTILAYER" else connected
+        notes = recalled(live, namespace, _Notes, slot=FileItems.slot) or _Notes()
 
-        def named(saved: Mapping[str, ItemBinding]) -> tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]:
-            by_id = {row["identifier"]: row["label"] for row in saved.values() if "label" in row}
-            return tuple((item, by_id.get(socket.identifier, item.name)) for item, socket in outputs)
+        def named(native: NodeItems) -> tuple[FileLabels | None, tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]]:
+            passes = {binding.identifier: notes.passes[binding.address] for binding in native.stored or () if binding.address in notes.passes}
+            return notes.labels, tuple((item, passes.get(socket.identifier, item.name)) for item, socket in outputs)
 
-        return combined(_read_labels(live, namespace), _bindings(live, namespace).map(named)).outcome
+        return NodeItems.of(live, ItemCollection.FILE.value, namespace, partial(ItemCollection.FILE.owned, live)).map(named)
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
-        def held(output: bpy.types.CompositorNodeOutputFile, labels: FileLabels | None, saved: Mapping[str, ItemBinding]) -> bool:
-            native = _socket_items(output)
-            return (
-                labels == self.labels
-                and len(native) == len(self.items)
-                and all(
-                    saved.get(key) == _binding(identifier, wanted, item) and not differing(item, _members(wanted))
-                    for (identifier, item), (key, wanted) in zip(native.items(), self.items.items(), strict=True)
-                )
-            )
-
-        return _file_node(live).bind(lambda output: combined(_read_labels(output, namespace), _bindings(output, namespace)).map(partial(held, output)))
+        return super().holds(live, namespace).map(lambda held: held and recalled(live, namespace, _Notes, slot=self.slot) == self._notes)
 
     @override
-    def sockets(self, live: bpy.types.Node, namespace: str, /) -> SocketMap:
-        match live:
-            case bpy.types.CompositorNodeOutputFile() as output:
-                native = _socket_items(output)
-                return SocketMap(inputs=_bindings(output, namespace).map(lambda held: {key: row["identifier"] for key, row in held.items() if row["identifier"] in native}).default_value({}))
-            case _:
-                return SocketMap()
-
-    @override
-    def apply(self, live: bpy.types.Node, namespace: str, _scope: ExitStack | None, _rollback: ExitStack, /) -> Outcome[None]:
-        return _file_node(live).bind(lambda output: _bindings(output, namespace).bind(partial(self._reconcile, output, namespace)))
-
-    def _reconcile(self, output: bpy.types.CompositorNodeOutputFile, namespace: str, saved: Mapping[str, ItemBinding]) -> Outcome[None]:
-        initial = tuple(_socket_items(output))
-        positions = {identifier: index for index, identifier in enumerate(initial)}
-        tree = output.id_data
-        matched = {key: positions[row["identifier"]] for key, row in saved.items() if row["identifier"] in positions}
-        if not isinstance(tree, bpy.types.NodeTree):
-            return Error(Fault.of(Reason.ABSENT, output, member="id_data"))
-
-        items = output.file_output_items
-
-        def relink() -> Outcome[None]:
-            wanted = tuple((source, target, muted) for out, inlet, muted in before for source in out.socket().to_option().to_list() for target in inlet.socket().to_option().to_list())
-            return set_links(tree, wanted).map(lambda _: None)
-
-        try:
-            with ExitStack() as rollback:
-                before = tuple(
-                    (SocketAddress.of(source), SocketAddress.of(target), link.is_muted)
-                    for link in top_first(tree)
-                    if (source := link.from_socket) is not None and (target := link.to_socket) is not None
-                )
-                rollback.callback(lambda: unwrap(relink()))
-                staged = accumulated(_prepared(output, rollback, matched.get(key), item) for key, item in self.items.items())
-                return commit(
-                    staged
-                    .map(lambda identifiers: self._commit(output, namespace, saved, initial, rollback, dict(zip(self.items, identifiers, strict=True))))
-                    .bind(lambda _: relink())
-                    .map(lambda _: seq.iter(lambda index: items.remove(items[index]))(range(len(items) - 1, len(self.items) - 1, -1))),
-                    rollback,
-                )
-        except (KeyError, ReferenceError, RuntimeError, TypeError, ValueError) as error:
-            return Error(Fault.of(BlenderReason.REFUSED, output, error))
-
-    def _commit(self, output: bpy.types.CompositorNodeOutputFile, namespace: str, saved: Mapping[str, ItemBinding], initial: tuple[str, ...], rollback: ExitStack, staged: Mapping[str, str]) -> None:
-        items = output.file_output_items
-        desired = tuple(staged.values())
-        obsolete = tuple(identifier for identifier in initial if identifier not in desired)
-        rollback.callback(lambda: ordered_items(_socket_items(output), initial, items.move))
-        ordered_items(_socket_items(output), (*desired, *obsolete), items.move)
-        current = _socket_items(output)
-        before = {identifier: item.name for identifier, item in current.items()}
-        requested = {
-            native_id: self.items[key].name for key, native_id in staged.items() if (prior := saved.get(key)) is None or prior["request"] != self.items[key].name or prior["name"] != before[native_id]
-        }
-        rollback.callback(lambda: _renamed(_socket_items(output), before))
-        _renamed(current, requested, obsolete)
-        bindings = {key: _binding(native_id, self.items[key], current[native_id]) for key, native_id in staged.items()}
-        metadata = {self.binding_key: bindings, self.labels_key: None if self.labels is None else msgspec.to_builtins(self.labels)}
-        for field, value in metadata.items():
-            key = property_identifier(namespace, field)
-            rollback.callback(_set_property, output, key, _builtins(output.get(key)))
-            _set_property(output, key, value)
+    def apply(self, live: bpy.types.Node, namespace: str, scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
+        return super().apply(live, namespace, scope, rollback).bind(lambda _: remembered(live, namespace, self._notes, rollback, slot=self.slot)).map(lambda _: None)
 
 
 type OutputPorts = Mapping[str, tuple[str, type[bpy.types.NodeSocket]]]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _file_node(live: bpy.types.Node, /) -> Outcome[bpy.types.CompositorNodeOutputFile]:
-    return option.of_optional(try_downcast(bpy.types.CompositorNodeOutputFile, live)).to_result_with(lambda: Fault.of(Reason.ABSENT, live, member="file_output_items"))
-
-
-def _bindings(output: bpy.types.CompositorNodeOutputFile, namespace: str, /) -> Outcome[dict[str, ItemBinding]]:
-    key = property_identifier(namespace, FileItems.binding_key)
-    return converted_value(dict[str, ItemBinding], output, _builtins(output.get(key, {})))
-
-
-def _read_labels(output: bpy.types.CompositorNodeOutputFile, namespace: str, /) -> Outcome[FileLabels | None]:
-    return converted_value(FileLabels | None, output, _builtins(output.get(property_identifier(namespace, FileItems.labels_key))))
-
-
-def _socket_items(output: bpy.types.CompositorNodeOutputFile, /) -> dict[str, bpy.types.NodeCompositorFileOutputItem]:
-    return {socket.identifier: item for item, socket in zip(output.file_output_items, _inputs(output))}
-
-
-def _inputs(node: bpy.types.Node, /) -> bpy.types.NodeInputs:
-    return node.inputs
-
-
-def _prepared(output: bpy.types.CompositorNodeOutputFile, rollback: ExitStack, position: int | None, wanted: FileItem) -> Outcome[str]:
-    items, paths = output.file_output_items, _members(wanted)
-    match position:
-        case None:
-            index = len(items)
-            item = items.new(wanted.socket_type, wanted.name)
-            identifier = _inputs(output)[index].identifier
-            rollback.callback(lambda: items.remove(_socket_items(output)[identifier]))
-            result = write(item, paths)
-        case index:
-            item = items[index]
-            result = write(item, paths, scope=rollback)
-    return result.map(lambda _: _inputs(output)[index].identifier)
-
-
-def _builtins(value: object, /) -> object:
-    return value.to_dict() if isinstance(value, IDPropertyGroup) else value
-
-
-def _set_property(node: bpy.types.Node, key: str, value: object, /) -> None:
-    match value:
-        case None if key in node:
-            del node[key]
-        case None:
-            pass
-        case _:
-            node[key] = value
-
-
-def _renamed(native: Mapping[str, bpy.types.NodeCompositorFileOutputItem], requests: Mapping[str, str], retiring: tuple[str, ...] = (), /) -> None:
-    moved = {identifier: native[identifier] for identifier in (*requests, *retiring)}
-    used = {*(item.name for item in native.values()), *requests.values()}
-    temporary = (name for number in count() if (name := f"_{number}_") not in used)
-    for item, name in zip(moved.values(), temporary):
-        item.name = name
-    for item_id, name in requests.items():
-        native[item_id].name = name
-
-
-def _binding(identifier: str, wanted: FileItem, item: bpy.types.NodeCompositorFileOutputItem, /) -> ItemBinding:
-    return (
-        {"request": wanted.name, "identifier": identifier, "name": item.name} if wanted.label is None else {"request": wanted.name, "identifier": identifier, "name": item.name, "label": wanted.label}
-    )
-
-
-def _members(item: FileItem, /) -> Mapping[str, Value]:
-    stated = ((name, getattr(item, name)) for name in ("socket_type", "vector_socket_dimensions", "override_node_format", "save_as_render"))
-    return {**{name: value for name, value in stated if value is not msgspec.UNSET}, **({} if item.format is msgspec.UNSET else item.format.members("format"))}
 
 
 def file_output_nodes(scene: bpy.types.Scene, /) -> tuple[bpy.types.CompositorNodeOutputFile, ...]:

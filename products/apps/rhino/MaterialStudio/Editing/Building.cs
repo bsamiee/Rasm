@@ -29,7 +29,7 @@ internal sealed record WallMeasure(material_property Property, string Name, Scal
 
     internal static Seq<WallMeasure> All { get; } = [
         new(material_property.visibility, "Open sky", Scale.Percent, "How much of the sky each place sees. Sheltered places are low."),
-        new(material_property.rain, "Driving rain", s_share, "Rain that reaches the wall, against rain on open ground."),
+        new(material_property.rain, "Driving rain", s_share, "Rain that reaches the wall, against what the same face takes in the open."),
         new(material_property.flow, "Water running down", Scale.Length, "Length of wall above whose rain passes here.") { Lane = 1 },
         new(material_property.splash, "Splash from the ground", s_share, "Rain thrown back up from the ground or a ledge."),
         new(material_property.contact_height, "Height above the ground", Scale.Length, "Height over the line where the wall meets what it stands on."),
@@ -93,7 +93,7 @@ internal sealed class Building {
     internal static IO<Unit> Show(RhinoDoc doc, Option<WallMeasure> held)
         => Of(doc)._held.SwapMaybeIO(prior => Conversions.Present(prior != held, held)).Map(unit);
 
-    internal static IO<Unit> Load { get; } = when(IO.lift(static () => FormedMaterial.Forming.IsSucc), DocumentEvents.Each(static doc => Forming.Follow(doc))).As();
+    internal static IO<Unit> Load { get; } = when(IO.lift(static () => DesignMaterial.Forming.IsSucc), DocumentEvents.Each(static doc => Forming.Follow(doc))).As();
 
     internal static IO<Unit> Follow(RhinoDoc doc)
         => from scope in IO.env
@@ -158,7 +158,7 @@ internal sealed class Building {
         => IO.lift(state.Stored.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialEntry)))).Bind(entry => new MaterialTarget.Uses(entry.Id).Reached(state.Document));
 
     private static IO<Seq<ReachedSurface>> Shared(StudioState state, Seq<PlacedObject> changed)
-        => changed.IsEmpty || FormedMaterial.Forming.IsFail ? IO.pure(Seq<ReachedSurface>())
+        => changed.IsEmpty || DesignMaterial.Forming.IsFail ? IO.pure(Seq<ReachedSurface>())
             : Wearing(state).Bind(rows => rows.Filter(row => row.Placed.Within.IsEmpty && changed.Exists(placed => placed.Path == row.Placed.Path)).Strict()
                 .FilterM(row => row.Material(state.Document).Map(static worn => worn is DesignMaterial))).Bracket();
 
@@ -189,7 +189,7 @@ internal sealed class Building {
         },
         Row.Run<StudioState>("Form on These Walls", static state => Forming.Assign(state.Document, Walls(state)).Bind(static made =>
             IO.lift(Fault.Unless(!made.IsEmpty, RhinoReason.Missing, nameof(DesignMaterial))))) with {
-            Shown = static state => FormedMaterial.Forming.IsSucc && state.Bench.Guided && !state.Selected.IsEmpty && !state.Selected.ForAll(static row => row.IsFormed),
+            Shown = static state => DesignMaterial.Forming.IsSucc && state.Bench.Guided && !state.Selected.IsEmpty && !state.Selected.ForAll(static row => row.IsFormed),
             Help = "Give the selected walls maps of their own, sheltered, rained on and worn as they stand here. They keep the shared design, and form again when the building changes.",
         },
         Row.Run<StudioState>("Show the Shared Maps", static state => ObjectForming.Release(state.Document, Walls(state)).Map(static _ => unit)) with {
@@ -203,7 +203,7 @@ internal sealed class Building {
         new Group<StudioState>(WallMeasure.All.Map(static measure => Row.Of<StudioState, bool>(measure.Name,
                 state => Some(state.Bench.Colored == Some(measure)), (state, held) => state with { Bench = state.Bench with { Colored = held ? Some(measure) : None } })
             .Drawn(static held => new Toggle(held) { Kind = ControlKind.Momentary, Content = [new View.Text("Show")] }) with {
-            Help = LaidObject.Reads.Exists(property => property == measure.Property) ? measure.Help : $"{measure.Help} A control that follows it still reads its usual value on a wall formed for itself.",
+            Help = measure.Help,
             Shown = state => state.Bench.Guided && state.Measured.Spreads.ContainsKey(measure),
         }).Map(static Row<StudioState> (row) => row)) { Name = "On these walls", Help = "Hold Show to see a measure on the walls in color." }) {
         Name = "This building",

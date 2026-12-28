@@ -4,7 +4,6 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Editing;
 
@@ -31,8 +30,7 @@ public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchange
                         ? IO.pure(held)
                         : row.Step.Run(held)).Flatten().Scoped(Some(scope)))
                     .Bind(next => Dropped(held, live, next).Map(_ => next))
-                    | @catch(error => Dropped(held, live) >> IO.fail<T>(
-                        Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } fault ? fault with { Index = row.Index } : leaf)).As()))))
+                    | @catch(error => Dropped(held, live) >> IO.fail<T>(error.Indexed(row.Index))))
             from result in OnTarget([live, current],
                     (from value in IO.pure(current).Bind(edit)
                      from written in !Unchanged(live, current) ? Commit(live, current) : IO.pure(live)
@@ -52,7 +50,7 @@ public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchange
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static unsafe class Step {
+public static class Step {
     private static class Accessors<T, TValue> where T : class {
         private static readonly ConcurrentDictionary<Seq<MemberInfo>, (Func<T, TValue> Read, Action<T, TValue> Write)> s_known = new();
 
@@ -220,10 +218,10 @@ public static unsafe class Step {
             (Extrusion, ComponentIndexType.ExtrusionPath) => Some<Func<int, bool>>(static index => index is >= -1 and <= 1),
             (SubD subd, ComponentIndexType.SubdVertex or ComponentIndexType.SubdEdge or ComponentIndexType.SubdFace) =>
                 Some<Func<int, bool>>(id => id is not 0 && subd.ComponentFromComponentIndex(new ComponentIndex(kind, id)) is not null),
-            (Hatch hatch, ComponentIndexType.HatchLoop) => Below(Native.Available
-                ? Native.Value<int>(hatch.ObjectType, count => DocumentNative.rhino_hatch_loop_count((ON_Geometry*)Interop.NativeGeometryConstPointer(hatch), count), hatch)
-                    .IfFail(_ => CountHatchLoops(hatch))
-                : CountHatchLoops(hatch)),
+            (Hatch hatch, ComponentIndexType.HatchLoop) => Below(hatch.Get2dCurves(outer: true).Concat(hatch.Get2dCurves(outer: false)).Count(static curve => {
+                using Curve? held = curve;
+                return held is not null;
+            })),
             (LinearDimension, ComponentIndexType.DimLinearPoint) => s_nonNegative,
             (RadialDimension, ComponentIndexType.DimRadialPoint) => s_nonNegative,
             (AngularDimension, ComponentIndexType.DimAngularPoint) => s_nonNegative,
@@ -234,11 +232,6 @@ public static unsafe class Step {
             _ => None,
         };
 
-    private static int CountHatchLoops(Hatch hatch)
-        => hatch.Get2dCurves(outer: true).Concat(hatch.Get2dCurves(outer: false)).Count(static curve => {
-            using Curve? held = curve;
-            return held is not null;
-        });
 
     private static Option<Func<int, bool>> Below(int count) => Some<Func<int, bool>>(index => index >= 0 && index < count);
 }

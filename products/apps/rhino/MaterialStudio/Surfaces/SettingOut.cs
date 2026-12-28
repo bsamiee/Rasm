@@ -43,6 +43,7 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
     public double Return { get; init; }
     public HashMap<(MaterialDesign Design, UnitsNet.Length Formed), Fin<LaidBond>> Bonds { get; init; }
     public Option<LaidCount> Counted { get; init; }
+    internal int Left { get; private init; }
     private Option<LaidBond> Latest { get; init; }
 
     internal double Reach => Faces.Last.Map(static face => face.Across.T1).IfNone(0d);
@@ -75,11 +76,11 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
     // --- [READING]
 
     internal static IO<Option<SettingOut>> Read(RhinoDoc doc, DocumentUnits units, Seq<SurfaceTarget> targets, Option<(MaterialFinish Finish, Fin<LaidBond> Bond)> worn = default)
-        => from flats in targets.Distinct().Strict().MapM(target => Calls.Of(() => doc.Objects.FindId(target.Object))
-               .Bind(owner => IO.lift(() => WallFace.Read(owner, target, units.Tolerances.Absolute))))
-           let run = Joined(flats.Flatten().Strict(), units)
-           from kept in run.Bind(held => worn.Map(row => (Held: held.With(row.Finish, row.Bond), row.Finish))).Traverse(row => row.Held.Kept(doc, row.Finish)).As()
-           select kept.Bind(identity) || run;
+        => (from read in targets.Distinct().Strict().MapM(target => Calls.Of(() => doc.Objects.FindId(target.Object)).Bind(owner => WallFace.Read(owner, target, units.Tolerances.Absolute)))
+            let parts = read.Flatten().Strict()
+            let run = Joined(parts.Choose(static part => part.Flat).Strict(), units).Map(held => held with { Left = parts.Count(static part => part.Flat.IsNone) })
+            from kept in run.Bind(held => worn.Map(row => (Held: held.With(row.Finish, row.Bond), row.Finish))).Traverse(row => row.Held.Kept(doc, row.Finish)).As()
+            select kept.Bind(identity) || run).Bracket().OnMainThread;
 
     private static Option<SettingOut> Joined(Seq<WallFace> flats, DocumentUnits units) {
         return LaidRun.Chains(flats, static (face, next) => face.Meets(next)) switch {
@@ -182,11 +183,13 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
 
     internal double PerUnit(MaterialFinish finish) => Quantities.From(1d, Units).Meters.ToDouble() / finish.Scale;
 
-    internal IO<LaidRun> Laid(MaterialFinish finish, LaidBond bond) {
+    internal LaidSurface Placed(MaterialFinish finish, LaidBond bond) {
         double meters = PerUnit(finish);
-        return LaidRun.Read(finish, Started(bond.Lead).Choose(wall => LaidFace.Of(wall.Face, Transform.Diagonal(meters, meters, -meters)
-            * Transform.Translation(-wall.Start.X, -wall.Start.Y, 0d) * Transform.PlaneToPlane(wall.Face.Frame, Plane.WorldXY), Transform.Identity)).Strict());
+        return new LaidSurface(Started(bond.Lead).Choose(wall => LaidFace.Of(wall.Face, Transform.Diagonal(meters, meters, -meters)
+            * Transform.Translation(-wall.Start.X, -wall.Start.Y, 0d) * Transform.PlaneToPlane(wall.Face.Frame, Plane.WorldXY), Transform.Identity)).Strict(), [], Left);
     }
+
+    internal IO<LaidRun> Laid(MaterialFinish finish, LaidBond bond) => LaidRun.Read(finish, Placed(finish, bond));
 
     internal IO<Seq<(string Name, double Along, double Narrowest, int Bought)>> Starts(MaterialFinish finish, LaidBond bond)
         => toSeq(Uprights(Some(bond)).DistinctBy(line => double.Round(Wrapped((this with { Along = line.At }).Start(0, bond.Lead).X, bond.Side) / double.Max(Tolerance, bond.Joint.Beside / 2d)))).Strict()

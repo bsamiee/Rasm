@@ -262,7 +262,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     private bool Moved(TextSession session, int to, ConsoleKey line, bool extends = false)
         => session.Rules.Lines > 1
-            ? Sent(new InputEvent.SelectText(session.Field, extends ? session.Selection.Anchor : to, to) { Revision = session.Revision, Affinity = CaretAffinity.Leading })
+            ? Sent(new InputEvent.Act(session.Field, session.Selection.WithRange(extends ? session.Selection.Anchor : to, to)))
             : Pressed(line, extends ? KeyModifiers.Shift : KeyModifiers.None);
 
     private bool Deleted(TextSession session, (int Start, int End) reach)
@@ -306,8 +306,28 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class AppKitInput {
+    private static KeyEquivalent Named(char struck)
+        => (NSFunctionKey)struck switch {
+            NSFunctionKey.UpArrow => ConsoleKey.UpArrow,
+            NSFunctionKey.DownArrow => ConsoleKey.DownArrow,
+            NSFunctionKey.LeftArrow => ConsoleKey.LeftArrow,
+            NSFunctionKey.RightArrow => ConsoleKey.RightArrow,
+            >= NSFunctionKey.F1 and <= NSFunctionKey.F24 and var key => ConsoleKey.F1 + (key - NSFunctionKey.F1),
+            NSFunctionKey.Insert => ConsoleKey.Insert,
+            NSFunctionKey.Delete => ConsoleKey.Delete,
+            NSFunctionKey.Home => ConsoleKey.Home,
+            NSFunctionKey.End => ConsoleKey.End,
+            NSFunctionKey.PageUp => ConsoleKey.PageUp,
+            NSFunctionKey.PageDown => ConsoleKey.PageDown,
+            NSFunctionKey.Menu => ConsoleKey.Applications,
+            _ => new KeyEquivalent(struck).Canonical,
+        };
+
     extension(NSEventModifierMask flags) {
-        public KeyModifiers KeyModifiers => MacKeys.Modifiers((ulong)flags);
+        public KeyModifiers KeyModifiers
+            => Seq((Mask: NSEventModifierMask.ShiftKeyMask, Flag: KeyModifiers.Shift), (Mask: NSEventModifierMask.ControlKeyMask, Flag: KeyModifiers.Control),
+                    (Mask: NSEventModifierMask.AlternateKeyMask, Flag: KeyModifiers.Option), (Mask: NSEventModifierMask.CommandKeyMask, Flag: KeyModifiers.Primary))
+                .Filter(row => flags.HasFlag(row.Mask)).Fold(KeyModifiers.None, static (held, row) => held | row.Flag);
     }
 
     extension(NSEvent theEvent) {
@@ -315,10 +335,22 @@ public static class AppKitInput {
         // --- [KEYS]
 
         public Option<(KeyEquivalent Key, KeyModifiers Modifiers)> Stroke
-            => MacKeys.Of((theEvent.ModifierFlags.HasFlag(NSEventModifierMask.CommandKeyMask)
+            => (theEvent.Keypad || toSeq((theEvent.ModifierFlags.HasFlag(NSEventModifierMask.CommandKeyMask)
                     ? theEvent.GetCharacters(NSEventModifierFlags.Command | (NSEventModifierFlags)(theEvent.ModifierFlags & NSEventModifierMask.ShiftKeyMask))
-                    : theEvent.CharactersIgnoringModifiers) ?? "", theEvent.KeyCode)
+                    : theEvent.CharactersIgnoringModifiers) ?? "").Head.Map(Named))
                 .Map(key => (key, theEvent.ModifierFlags.KeyModifiers));
+
+        internal Option<KeyEquivalent> Keypad
+            => theEvent.KeyCode switch {
+                0x41 => Some<KeyEquivalent>(ConsoleKey.Decimal),
+                0x43 => Some<KeyEquivalent>(ConsoleKey.Multiply),
+                0x45 => Some<KeyEquivalent>(ConsoleKey.Add),
+                0x4B => Some<KeyEquivalent>(ConsoleKey.Divide),
+                0x4E => Some<KeyEquivalent>(ConsoleKey.Subtract),
+                >= 0x52 and <= 0x59 and var code => Some<KeyEquivalent>(ConsoleKey.NumPad0 + (code - 0x52)),
+                0x5B or 0x5C => Some<KeyEquivalent>(ConsoleKey.NumPad8 + (theEvent.KeyCode - 0x5B)),
+                _ => None,
+            };
 
         internal Option<KeyModifiers> Tabbed
             => theEvent.Type is NSEventType.KeyDown

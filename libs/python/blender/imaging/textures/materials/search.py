@@ -1,6 +1,6 @@
 """Materials found by the words people use for them, by a picture or by colors, those of a library beside a person's own."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Generator, Iterable, Mapping
 import ctypes
 from enum import auto, StrEnum
 from functools import cached_property, partial
@@ -10,14 +10,21 @@ from typing import Self
 
 from expression import Error, Ok
 import msgspec
+import numpy
 
 from rasm.bindings.library import Handle
+from rasm.bindings.listing import installed
+from rasm.rasters.files.buffers import reduced
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
+from rasm.records.progress import continued
 from rasm.textures.materials.appearances import Appearance, Comparison, Difference
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Preset, SHIPPED, Stage
+from rasm.textures.materials.listing import Plane, Preset, Stage
+from rasm.textures.materials.maps import COVERAGE, MaterialMaps
+from rasm.textures.materials.programs import Tile
+from rasm.textures.materials.texture_sets import read_plane
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -26,13 +33,46 @@ class Look(msgspec.Struct, frozen=True, eq=False):
     """What a material shows once it is formed.
 
     - `appearance`: What a search compares, with its colors
-    - `picture`: Image of one repeat, or of a part of a material that never repeats
-    - `extent`: Meters it spans across and down
+    - `picture`: Its color over one repeat, or over a part of a material that never repeats, as an image file or as rows from the top in linear Rec.709
+    - `extent`: Meters it spans across and down, 0 where nobody knows
     """
 
     appearance: Appearance
-    picture: Path
+    picture: Path | Plane
     extent: tuple[float, float]
+
+    @classmethod
+    def of(cls, design: Design, /, *, texels: int = 256) -> Generator[float, None, Outcome[Self]]:
+        """Forms one repeat of a design and measures it, as the looks of a library are.
+
+        Returns:
+            What the design shows, or a fault on a machine that cannot form it.
+
+        Yields:
+            Share done.
+        """
+
+        def measured(maps: MaterialMaps, /) -> Outcome[Self]:
+            (rows, columns), pitch = maps.extent, maps.pitch or 0.0
+            lanes = (numpy.broadcast_to(plane, (rows, columns, plane.shape[-1])) for plane in (maps["base_color"], maps[COVERAGE]))
+            picture = numpy.concatenate(tuple(lanes), axis=-1)
+            return Appearance.of(design.library, picture, width=columns * pitch).map(lambda seen: cls(seen, picture, (columns * pitch, rows * pitch)))
+
+        raster = design.program().bind(lambda program: program.raster(Tile(texels)))
+        return (yield from continued(raster, lambda held: held.reading("base_color"))).bind(measured)
+
+    def square(self, width: float, pixels: int, /) -> Outcome[Plane]:
+        """Shows a square of the material so many meters wide in about so many pixels a side, fewer where its picture holds no more, repeated where that spans less. A picture nobody knows the size of is shown whole."""
+
+        def cut(picture: Plane, /) -> Outcome[Plane]:
+            rows, columns, _ = picture.shape
+            across, down = self.extent if all(self.extent) else (width, width * rows / columns)
+            size = min(max(1, round(across / width * pixels)), columns), min(max(1, round(down / width * pixels)), rows)
+            whole = reduced(numpy.ascontiguousarray(picture, numpy.float32), (0.0, 0.0, columns, rows), size)
+            sides = (numpy.arange(max(1, round(width * count / span))) for count, span in ((size[1], down), (size[0], across)))
+            return whole.map(lambda held: held[numpy.ix_(*(side % count for side, count in zip(sides, held.shape, strict=False)))])
+
+        return (read_plane(self.picture, color=True) if isinstance(self.picture, Path) else Ok(self.picture)).bind(cut)
 
 
 class SearchEntry(msgspec.Struct, frozen=True, eq=False):
@@ -130,12 +170,12 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
         Args:
             library: Library to search.
             entries: Materials of one's own.
-            looks: File of measured looks another build of the library wrote, with its pictures in a folder of the same name beside it. Left out, those installed with this package, which an install from a checkout goes without.
+            looks: File of the measured looks of the library with their pictures in a folder of the same name beside it, as `rasm-material-pictures` installs them. Left out, the library is searched by words alone.
 
         Returns:
             The search, or a fault for an entry or a file it cannot read.
         """
-        own, native, shown = tuple(entries), library.native, SHIPPED.with_name("looks.json") if looks is None else looks
+        own, native = tuple(entries), library.native
 
         def stated(entry: SearchEntry, /) -> Outcome[ctypes.Structure]:
             text = {} if entry.design is None else {"text": entry.design.text}
@@ -146,8 +186,7 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
             return native.create("material_search_create", "search", library.native.handle, listed, len(rows))
 
         handle = accumulated(map(stated, own)).bind(gathered)
-        seen = _looks(shown) if looks is not None or shown.is_file() else Ok({})
-        return combined(handle, seen).map(lambda held, seen: cls(library=library, entries=own, looks=seen, handle=held))
+        return combined(handle, Ok({}) if looks is None else _looks(installed(looks))).map(lambda held, seen: cls(library=library, entries=own, looks=seen, handle=held))
 
     def find(self, text: str = "", /, *, like: Appearance | None = None, comparison: Comparison | None = None, least: float = 0.0) -> Outcome[tuple[Match, ...]]:
         """Finds what answers the words of a text by name, look, control, source or meaning, a misspelled word too, and what looks like a picture.
@@ -165,7 +204,7 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
         if like is None:
             return found
         if not self.looks and all(entry.look is None for entry in self.entries):
-            return Error(Fault.of(Reason.ABSENT, "search", "Pass `looks`, the file a release build of the library writes", member="measured looks"))
+            return Error(Fault.of(Reason.ABSENT, "search", "The search was given no `looks`, the file `rasm-material-pictures` installs", member="measured looks"))
         return found.bind(lambda matches: self._alike(matches, like, Comparison() if comparison is None else comparison, least))
 
     def _found(self, text: str, least: float, /) -> Outcome[Handle]:
@@ -202,9 +241,17 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
 # --- [LOOKS]
 
 
+class _Listed(msgspec.Struct, frozen=True):
+    """A look as the file states it, its picture by the name it has in the folder beside the file."""
+
+    appearance: Appearance
+    picture: str
+    extent: tuple[float, float]
+
+
 class _Looks(msgspec.Struct, frozen=True):
-    stages: Mapping[str, Mapping[str, Look]]
-    chains: Mapping[str, Look]
+    stages: Mapping[str, Mapping[str, _Listed]]
+    chains: Mapping[str, _Listed]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -212,10 +259,13 @@ class _Looks(msgspec.Struct, frozen=True):
 
 def _looks(path: Path, /) -> Outcome[Mapping[tuple[str, str], Look]]:
     """Reads the looks of presets by stage and name, and those of chains by name alone."""
-    folder = path.with_suffix("")
-    decoder = msgspec.json.Decoder(_Looks, dec_hook=lambda kind, name: kind(folder, name))
-    presets = RecordFile(path=path, decoder=decoder).read()
-    return presets.map(lambda held: {(stage, name): look for stage, group in (*held.stages.items(), *((name, {"": look}) for name, look in held.chains.items())) for name, look in group.items()})
+    folder, file = path.with_suffix(""), RecordFile(path=path, decoder=msgspec.json.Decoder(_Looks))
+
+    def placed(held: _Looks, /) -> Mapping[tuple[str, str], Look]:
+        groups = (*held.stages.items(), *((name, {"": look}) for name, look in held.chains.items()))
+        return {(stage, name): Look(look.appearance, folder / look.picture, look.extent) for stage, group in groups for name, look in group.items()}
+
+    return file.read().map(placed)
 
 
 def _match(search: MaterialSearch, stages: Mapping[str, Stage], kinds: Mapping[int, AnswerKind], words: tuple[tuple[str, float], ...], held: ctypes.Structure, /) -> Match:

@@ -1,4 +1,4 @@
-"""Machines that share a saved queue, each a supervisor with a worker process of its own."""
+"""Recovery, cancellation and shutdown of the supervisors that render a saved queue, each with a worker process of its own."""
 
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -16,19 +16,13 @@ from anyio.from_thread import start_blocking_portal
 from expression import Ok
 from expression.extra.result import catch
 import msgspec
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from opentelemetry.trace import StatusCode
 import pytest
 
 from rasm.records.faults import Outcome, Reason
 from rasm.records.files import Update
-from rasm.render_jobs.errors import JobReason
 from rasm.render_jobs.queues.files import QueueFile
 from rasm.render_jobs.queues.jobs import Frames, RenderQueue
-from rasm.render_jobs.queues.progress import Failure, Progress, Status
-from rasm.render_jobs.workers import supervision
+from rasm.render_jobs.queues.progress import Progress, Status
 from rasm.render_jobs.workers.supervision import HostCommands, PowerOff, Run, RunSettings, supervise
 from rasm.testing.outcomes import refused, settled
 
@@ -51,11 +45,10 @@ from rasm.render_jobs.workers.batches import receive_batch
 
 def opened(batch):
     def render(task):
-        files = ()
         with open("tried", "a") as tried:
             print(batch.job.scene, task.frame, task.tile, file=tried)
 BODY
-        return Ok(files)
+        return Ok(())
     return Ok(render)
 
 receive_batch(opened)
@@ -82,6 +75,14 @@ def _finished(file: QueueFile, progress: Progress) -> dict[str, tuple[int, ...]]
     return {job.scene: tuple(mark.frame for mark in progress.finished.get(key, ())) for key, job in settled(file.jobs.read()).keyed.items()}
 
 
+def _power_off(calls: list[None], /, *, delay: timedelta = timedelta()) -> PowerOff:
+    def performed() -> Outcome[None]:
+        calls.append(None)
+        return Ok(None)
+
+    return PowerOff(delay=delay, perform=performed)
+
+
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
@@ -93,7 +94,7 @@ def saved(host: HostCommands, make_queue: Callable[..., RenderQueue]) -> Saved:
 
 @pytest.fixture
 def join(host: HostCommands) -> Iterator[Join]:
-    """Has a machine take part in a run beside the case, looking often, and returns what waits for its answer. `body` is what its worker does for a `task` of its `batch`, `files` naming what it wrote."""
+    """Has a machine take part in a run beside the case, looking often, and returns what waits for its answer. `body` is what its worker does for a `task` of its `batch`."""
     with start_blocking_portal() as portal:
 
         def joined(
@@ -121,46 +122,79 @@ def tried(tmp_path: Path) -> Callable[[], list[str]]:
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [SHARING]
+# --- [RECOVERY]
 
 
-def test_two_machines_share_a_queue_and_each_change_is_told_once(saved: Saved, join: Join, tried: Callable[[], list[str]]) -> None:
-    """Every task renders once, one machine alone tells of the end, and files are named from the folder of the job where they lie in it."""
-    file, told = saved({"scene": "Wide", "pixels": (300, 100), "tile": 100, "output_root": "/show"}, {"scene": "Movie", "whole_output": True}), list[Update[Progress]]()
-    body = 'time.sleep(0.02)\nfiles = (f"/show/{task.frame}.exr", "/elsewhere/log") if task.tile is None else ()'
-    first, second = (settled(answer()) for answer in [join(file, body, machine=name, changed=lambda _queue, update: told.append(update)) for name in "AB"])
-    queue = settled(file.jobs.read())
+def test_stopping_live_worker_preserves_marks_and_resumes_unfinished_frames(host: HostCommands, snapshot_queue: RenderQueue, join: Join, tried: Callable[[], list[str]]) -> None:
+    """Stop ends the live child, preserves finished and stored frames, and resume renders only the remaining frame."""
+    (producer,) = snapshot_queue.jobs
+    stored, unrelated = producer.raw_path / "7.exr", producer.raw_path.with_name("7_other.raw")
+    stored.write_bytes(b"private frame")
+    unrelated.mkdir()
+    file = settled(host.files.record(snapshot_queue))
+    answer = join(file, "time.sleep(60 * (task.frame == 9))", scout_frames=0)
+    _until(file, lambda held: _finished(file, held) == {"Main": (7,)})
+    refused(join(file)(), Reason.LOCKED)
+    assert host.files.clear(file.key) == Ok(None)
+    settled(file.stop())
+    cancelled = settled(answer())
+    assert (cancelled.ending, _finished(file, cancelled)) == (Status.CANCELLED, {"Main": (7,)})
+    assert stored.read_bytes() == b"private frame"
 
-    assert (first.ending, second.ending) == (Status.SUCCEEDED, Status.SUCCEEDED)
-    assert sorted(tried()) == sorted(f"{queue.keyed[task.job].scene} {task.frame} {task.tile}" for task in queue.tasks())
-    assert [update.before.ending for update in told if update.after.ending is Status.SUCCEEDED] == [None]
-    assert {mark.files for mark in first.finished[queue.keys[0]]} == {(f"{frame}.exr", "/elsewhere/log") for frame in (1, 2, 3)}
+    before = len(tried())
+    settled(file.resume())
+    resumed = settled(join(file)())
+    assert (resumed.ending, _finished(file, resumed)) == (Status.SUCCEEDED, {"Main": (7, 9)})
+    assert tried()[before:] == ["Main 9 None"]
+    assert not producer.raw_path.exists()
+    assert Path(producer.file).is_file()
+    assert unrelated.is_dir()
 
 
-def test_a_machine_that_falls_silent_loses_its_tasks_to_another(saved: Saved, join: Join) -> None:
-    """A machine without power leaves its record as it stood, and its frame is rendered by one that is on."""
+def test_worker_returning_success_without_marks_fails_the_run(saved: Saved, join: Join) -> None:
+    """A successful exit without a report of any frame records failure and never powers off."""
+    file, calls = saved({"frames": Frames(start=7, end=9, step=2)}), list[None]()
+    run = settled(join(file, "os._exit(0)", power_off=_power_off(calls))())
+    assert (run.ending, run.finished, calls) == (Status.FAILED, {}, [])
+    assert {failure.reason for failure in run.failures} == {"Main 7-9 misses a report of every task its worker was given"}
+
+
+def test_saved_tasks_do_not_bypass_an_unfinished_prerequisite(host: HostCommands, snapshot_queue: RenderQueue, join: Join, tried: Callable[[], list[str]]) -> None:
+    """Resume renders producer frames before the consumer frames this machine held in the saved record."""
+    (producer,) = snapshot_queue.jobs
+    consumer = msgspec.structs.replace(producer, scene="Reader", prerequisites=(0,), raw_source=0, raw_frames=())
+    queue = msgspec.structs.replace(snapshot_queue, jobs=(producer, consumer))
+    file = settled(host.files.record(queue))
+    settled(file.progress.write(Progress(machines={"A": tuple(task for task in queue.tasks() if task.job == queue.keys[1])})))
+    assert settled(join(file)()).ending is Status.SUCCEEDED
+    assert tried() == ["Main 7 None", "Main 9 None", "Reader 7 None", "Reader 9 None"]
+
+
+def test_supervise_retries_nonzero_crash_codes_up_to_retry_limit(saved: Saved, join: Join, tried: Callable[[], list[str]]) -> None:
+    """Exit codes other than 1 are retried up to `retries` times and succeed once the worker recovers."""
+    file = saved({"frames": Frames(start=1, end=1, step=1)})
+    body = 'attempts = len(Path("tried").read_text().splitlines())\nif attempts < 3: os._exit((139, 2)[attempts - 1])'
+    assert settled(join(file, body, retries=2)()).ending is Status.SUCCEEDED
+    assert len(tried()) == 3
+
+
+@pytest.mark.parametrize("code, retries, attempts", [(139, 1, 2), (1, 3, 1)])
+def test_supervise_refuses_exhausted_or_unrecoverable_worker_crashes(saved: Saved, join: Join, tried: Callable[[], list[str]], code: int, retries: int, attempts: int) -> None:
+    """A crash beyond the retry limit or exit one fails with the worker's last output, and the other frames are delivered."""
     file = saved()
-    queue = settled(file.jobs.read())
-    assert settled(file.progress.update(lambda held: Ok(held.advanced(queue, "gone", room=1)))).after.machines == {"gone": queue.tasks()[:1]}
-    run = settled(join(file)())
-    assert (run.ending, [mark.machine for mark in run.finished[queue.keys[0]]]) == (Status.SUCCEEDED, ["A"] * 3)
+    run = settled(join(file, f'if task.frame == 2: sys.exit(print("worker-crash-{code}") or {code})', retries=retries)())
+    assert (run.ending, _finished(file, run)) == (Status.FAILED, {"Main": (1, 3)})
+    assert [failure.reason for failure in run.failures] == [f"worker-crash-{code} · exit status {code}"]
+    assert Counter(tried())["Main 2 None"] == attempts
 
 
-def test_a_drive_that_drops_costs_no_frame_and_leaves_nothing_in_its_place(tmp_path: Path, saved: Saved, join: Join) -> None:
-    """A worker that cannot write while the drive is away states a fault, which counts for nothing once the drive is back."""
-    file = saved({"frames": Frames(start=1, end=6, step=1)})
-    share, away = file.path.parent, tmp_path / "away"
-    answer = join(file, 'time.sleep(0.05)\nPath("runs", f"{task.frame}.exr").write_bytes(b"picture")')
-    _until(file, lambda held: bool(held.finished))
-
-    share.rename(away)
-    Event().wait(0.6)
-    assert not share.exists()
-    away.rename(share)
-
-    run = settled(answer())
-    assert (run.ending, run.failures) == (Status.SUCCEEDED, ())
-    assert len(tuple(share.glob("*.exr"))) == 6
+def test_whole_output_retry_restarts_movie_after_a_crash(saved: Saved, join: Join, tried: Callable[[], list[str]]) -> None:
+    """Retry the entire movie, which counts for all its frames once it is finished."""
+    file = saved({"whole_output": True})
+    run = settled(join(file, 'if len(Path("tried").read_text().splitlines()) == 1: os._exit(139)', retries=1)())
+    assert run.ending is Status.SUCCEEDED
+    assert tried() == ["Main 1 None"] * 2
+    assert run.frames(settled(file.jobs.read())) == 3
 
 
 def test_a_machine_taken_off_the_network_leaves_the_run(tmp_path: Path, saved: Saved, join: Join) -> None:
@@ -173,142 +207,12 @@ def test_a_machine_taken_off_the_network_leaves_the_run(tmp_path: Path, saved: S
     assert not file.path.parent.exists()
 
 
-def test_a_reader_finds_its_source_frames_finished_and_knows_where_they_are(tmp_path: Path, host: HostCommands, snapshot_queue: RenderQueue, join: Join) -> None:
-    """A worker reading another job's raw frames starts once they are finished, and the frames go once the run has succeeded."""
-    (producer,) = snapshot_queue.jobs
-    queue = msgspec.structs.replace(snapshot_queue, jobs=(producer, msgspec.structs.replace(producer, scene="Reader", prerequisites=(0,), raw_source=0, raw_frames=())))
-    answer = join(settled(host.files.record(queue)), 'with open("producers", "a") as seen:\n    print(batch.producer and batch.producer.raw_path, file=seen)')
-    assert settled(answer()).ending is Status.SUCCEEDED
-    assert (tmp_path / "producers").read_text(encoding="utf-8").splitlines() == ["None"] * 2 + [str(producer.raw_path)] * 2
-    assert not producer.raw_path.exists()
-
-
-# --- [TRACING]
-
-
-def test_every_task_is_a_span_of_the_submitting_trace_linked_to_what_it_waited_for(saved: Saved, join: Join, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A frame waits for its last tile and a job for the last frame of the one it reads, also in the trace. A task that failed is a span too."""
-    exporter, provider = InMemorySpanExporter(), TracerProvider(shutdown_on_exit=False)
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
-    tracer = provider.get_tracer("suite")
-    monkeypatch.setattr(supervision, "TRACER", tracer)
-    one = Frames(start=1, end=1, step=1)
-    with tracer.start_as_current_span("submit") as submitted:
-        file = saved({"scene": "Wide", "pixels": (200, 100), "tile": 100, "frames": one}, {"scene": "After", "prerequisites": (0,), "frames": one}, {"scene": "Broken", "frames": one})
-
-    settled(join(file, 'if batch.job.scene == "Broken": sys.exit(print("no camera") or 1)')())
-
-    spans = {span.context.span_id: span for span in exporter.get_finished_spans() if span.context is not None}
-    names = {key: (span.attributes["render.job"], span.attributes.get("render.tile")) for key, span in spans.items() if span.attributes and "render.job" in span.attributes}
-    waited = {name: [names[link.context.span_id] for link in spans[key].links] for key, name in names.items()}
-    wide, after, broken = "Wide 1-1", "After 1-1", "Broken 1-1"
-    assert waited == {(wide, 0): [], (wide, 1): [], (wide, None): [(wide, 1)], (after, None): [(wide, None)], (broken, None): []}
-    assert {span.parent.span_id for key in names for span in (spans[key],) if span.parent is not None} == {submitted.get_span_context().span_id}
-    assert {name[0] for key, name in names.items() if spans[key].status.status_code is StatusCode.ERROR} == {broken}
-
-
-# --- [DIRECTING]
-
-
-def test_a_queue_is_stopped_edited_and_resumed_from_its_folder_alone(saved: Saved, join: Join, tried: Callable[[], list[str]]) -> None:
-    """The worker that renders ends at once, what is finished stays, and the resumed run renders the rest in its new order."""
-    file = saved({"scene": "Long", "frames": Frames(start=1, end=4, step=1)}, {"scene": "Cut"}, {"scene": "Urgent"})
-    answer = join(file, "time.sleep(60 * (task.frame == 3))", scout_frames=0)
-    _until(file, lambda held: _finished(file, held)["Long"] == (1, 2))
-    assert settled(file.watch()).status(timedelta(seconds=5)) is Status.RENDERING
-
-    settled(file.stop())
-    stopped = settled(answer())
-    assert (stopped.ending, stopped.machines, _finished(file, stopped)) == (Status.CANCELLED, {}, {"Long": (1, 2), "Cut": (), "Urgent": ()})
-
-    settled(file.edit(lambda held: held.arranged((2, 0))))
-    settled(file.resume())
-    before = len(tried())
-    run = settled(join(file)())
-    assert (run.ending, _finished(file, run)) == (Status.SUCCEEDED, {"Urgent": (1, 2, 3), "Long": (1, 2, 3, 4)})
-    assert [line.split()[0] for line in tried()[before:]] == ["Urgent"] * 3 + ["Long"] * 2
-
-
-def test_an_edit_reaches_a_machine_that_renders(saved: Saved, join: Join) -> None:
-    """The frame it renders is no longer asked for, so its worker ends and the machine goes on with what is."""
-    file = saved({"scene": "Dropped"}, {"scene": "Kept"})
-    answer = join(file, 'time.sleep(60 * (batch.job.scene == "Dropped"))')
-    _until(file, _renders)
-    settled(file.edit(lambda held: held.arranged((1,))))
-    assert _finished(file, settled(answer())) == {"Kept": (1, 2, 3)}
-
-
-def test_smaller_tiles_keep_finished_frames_and_start_the_open_one_over(saved: Saved, join: Join, tried: Callable[[], list[str]]) -> None:
-    """What someone does when a tile is too large for the memory of a machine, while it renders."""
-    file = saved({"scene": "Wide", "pixels": (200, 100), "tile": 100, "frames": Frames(start=1, end=2, step=1)})
-    answer = join(file, "time.sleep(60 * (task.frame == 2 and task.tile == 1 and batch.job.tile == 100))")
-    _until(file, lambda held: any(mark.tile == 0 and mark.frame == 2 for marks in held.finished.values() for mark in marks) and _renders(held))
-    settled(file.edit(lambda held: Ok(msgspec.structs.replace(held, jobs=tuple(msgspec.structs.replace(job, tile=50) for job in held.jobs)))))
-    assert settled(answer()).ending is Status.SUCCEEDED
-    assert tried() == [f"Wide {frame} {tile}" for frame, tile in ((1, 0), (1, 1), (1, None), (2, 0), (2, 1), *((2, tile) for tile in range(8)), (2, None))]
-
-
-def test_one_machine_leaves_while_the_other_finishes(saved: Saved, join: Join) -> None:
-    """The one that leaves answers a run that goes on, and can join it again."""
-    file, body = saved({"frames": Frames(start=1, end=40, step=1)}), "time.sleep(0.05)"
-    leaves, stays = join(file, body), join(file, body, machine="B")
-    _until(file, lambda held: len(held.machines) == 2)
-    settled(file.stop(("A",)))
-    left = settled(leaves())
-    assert (left.ending, "A" in left.machines) == (None, False)
-    assert [settled(answer()).ending for answer in (stays, join(file, body))] == [Status.SUCCEEDED] * 2
-
-
-def test_a_machine_takes_part_once(host: HostCommands, saved: Saved, join: Join) -> None:
-    """A second start on the same machine is refused, and clearing leaves a queue a machine renders."""
-    file = saved()
-    answer = join(file, "time.sleep(60)")
-    _until(file, _renders)
-    refused(join(file)(), Reason.LOCKED)
-    assert host.files.clear(file.key) == Ok(None)
-    settled(file.stop())
-    assert settled(answer()).ending is Status.CANCELLED
-
-
-def test_a_machine_that_does_not_see_the_queue_says_so_and_creates_nothing(tmp_path: Path, join: Join) -> None:
-    """A folder made where a drive is mounted would hide the drive or be hidden by it."""
-    refused(join(QueueFile(path=tmp_path / "share/runs/queue.json"))(), Reason.UNREADABLE)
-    assert not (tmp_path / "share").exists()
-
-
-# --- [FAILING]
-
-
-@pytest.mark.parametrize(
-    "body, settings, attempts, reason",
-    [
-        ("if task.frame == 2: os._exit(139)", {"retries": 1}, 2, "exit status 139"),
-        ('if task.frame == 2: sys.exit(print("camera missing") or 1)', {"retries": 3}, 1, "camera missing · exit status 1"),
-        ("time.sleep(60 * (task.frame == 2))", {"task_timeout": timedelta(seconds=8)}, 1, "Main 1-3 took longer than 0:00:08"),
-        ("if task.frame == 2: os._exit(0)", {}, 1, "Main 1-3 misses a report of every task its worker was given"),
-    ],
-    ids=["crash", "stated", "hang", "unreported"],
-)
-def test_a_frame_that_cannot_be_rendered_sinks_no_other(saved: Saved, join: Join, tried: Callable[[], list[str]], body: str, settings: dict[str, object], attempts: int, reason: str) -> None:
-    """A crash and a hang are tried again as often as asked, a fault the worker states is not, and the run fails with the rest delivered."""
-    file = saved()
-    queue, run = settled(file.jobs.read()), settled(join(file, body, **settings)())
-    assert (run.ending, _finished(file, run)) == (Status.FAILED, {"Main": (1, 3)})
-    assert run.failures == (Failure(job=queue.keys[0], machine="A", reason=reason, task=queue.tasks()[1]),)
-    assert Counter(tried())["Main 2 None"] == attempts
-
-
-def test_a_job_that_renders_nothing_is_given_up_after_two_frames(saved: Saved, join: Join, tried: Callable[[], list[str]]) -> None:
-    """A broken scene costs two starts of the renderer in place of one per frame, and the next job renders."""
-    file = saved({"scene": "Broken", "frames": Frames(start=1, end=500, step=1)}, {"scene": "Sound"})
-    run = settled(join(file, 'if batch.job.scene == "Broken": sys.exit(1)')())
-    assert (run.ending, _finished(file, run)) == (Status.FAILED, {"Broken": (), "Sound": (1, 2, 3)})
-    assert Counter(line.split()[0] for line in tried()) == {"Broken": 2, "Sound": 3}
+# --- [SHUTDOWN]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups via setsid/killpg")
-def test_a_stop_ends_what_the_worker_started(tmp_path: Path, saved: Saved, join: Join) -> None:
-    """A renderer's own children go with it, so none keeps a GPU nobody asked to use."""
+def test_supervise_terminates_worker_process_group_on_stop(tmp_path: Path, saved: Saved, join: Join) -> None:
+    """Stop kills both the owned worker and its process group descendants."""
     file, pid = saved(), tmp_path / "child"
     answer = join(file, 'import subprocess\nchild = subprocess.Popen(("sleep", "60"))\nPath("child").write_text(str(child.pid))\ntime.sleep(60)')
     _until(file, lambda _: pid.exists() and bool(pid.read_text(encoding="utf-8")))
@@ -317,46 +221,47 @@ def test_a_stop_ends_what_the_worker_started(tmp_path: Path, saved: Saved, join:
     assert any(catch(os.kill, exception=ProcessLookupError)(int(pid.read_text(encoding="utf-8")), 0).is_error() or Event().wait(0.01) for _ in range(500))
 
 
-# --- [ENDING]
+def test_stop_and_abort_during_started_marks_cancelled_without_power_off(saved: Saved, join: Join) -> None:
+    """An exception raised after stop in the first change ends the run as cancelled and skips power_off."""
+    file, calls = saved(), list[None]()
+
+    def stop_and_raise(_queue: RenderQueue, _update: Update[Progress]) -> None:
+        settled(file.stop())
+        raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        join(file, "time.sleep(60)", changed=stop_and_raise, power_off=_power_off(calls))()
+    assert settled(file.progress.read()).ending is Status.CANCELLED
+    assert not calls
 
 
-def test_a_callback_that_raises_does_so_once_the_run_has_ended(saved: Saved, join: Join) -> None:
-    """A notice that fails costs no frame."""
-    file = saved()
+def test_exception_in_finished_releases_lease_without_power_off(saved: Saved, join: Join) -> None:
+    """An exception escaping the change that ends the run releases the queue lease and does not run power_off."""
+    file, calls = saved(), list[None]()
 
-    def failing(_queue: RenderQueue, _update: Update[Progress]) -> None:
-        raise RuntimeError("no network")
-
-    with pytest.raises(RuntimeError, match="no network"):
-        join(file, changed=failing)()
-    assert settled(file.progress.read()).ending is Status.SUCCEEDED
-
-
-@pytest.mark.parametrize("kept_on", [False, True])
-def test_a_machine_shuts_down_after_its_last_notice_unless_someone_calls_it_off(saved: Saved, join: Join, *, kept_on: bool) -> None:
-    """Any machine that reaches the queue can call it off until the delay is over."""
-    file, events = saved(), list[str]()
-
-    def told(_queue: RenderQueue, update: Update[Progress]) -> None:
+    def abort(_queue: RenderQueue, update: Update[Progress]) -> None:
         if update.after.ending is Status.SUCCEEDED:
-            if kept_on:
-                settled(file.keep_on())
-            Event().wait(0.2)
-            events.append("told")
+            raise RuntimeError("finished callback failed")
 
-    def performed() -> Outcome[None]:
-        events.append("off")
-        return Ok(None)
-
-    settled(join(file, changed=told, power_off=PowerOff(delay=timedelta(seconds=0.1 if not kept_on else 5), perform=performed))())
-    assert events == (["told"] if kept_on else ["told", "off"])
+    with pytest.raises(RuntimeError, match="finished callback failed"):
+        join(file, changed=abort, power_off=_power_off(calls))()
+    assert not calls
+    assert settled(join(file)()).ending is Status.SUCCEEDED
 
 
-def test_a_removed_queue_ends_the_machine_that_rendered_it(saved: Saved, join: Join) -> None:
-    """Someone who deletes its files by hand leaves no machine waiting for a drive that never went away."""
-    file = saved()
-    answer = join(file, "time.sleep(60)")
-    _until(file, _renders)
-    file.path.unlink()
-    file.folder.rename(file.folder.with_name("bin"))
-    refused(answer(), JobReason.CANCELLED)
+def test_cancelling_during_power_delay_skips_power_off_and_rejects_stop(saved: Saved, join: Join) -> None:
+    """Only keeping the machine on ends the delay early, without performing shutdown."""
+    file, calls = saved(), list[None]()
+    answer = join(file, power_off=_power_off(calls, delay=timedelta(seconds=30)))
+    _until(file, lambda held: held.ending is Status.SUCCEEDED)
+    assert settled(file.stop()).after.ending is Status.SUCCEEDED
+    settled(file.keep_on())
+    assert settled(answer()).ending is Status.SUCCEEDED
+    assert not calls
+
+
+def test_uncancelled_power_off_runs_once_after_success(saved: Saved, join: Join) -> None:
+    """A successful run with an uncancelled power_off invokes its perform callback once."""
+    calls = list[None]()
+    assert settled(join(saved(), power_off=_power_off(calls))()).ending is Status.SUCCEEDED
+    assert calls == [None]

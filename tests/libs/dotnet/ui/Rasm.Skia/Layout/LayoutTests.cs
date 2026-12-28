@@ -7,7 +7,6 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Hosting;
-using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
@@ -34,6 +33,22 @@ public sealed class LayoutTests(RasterFixture ui) {
         HostAppearance host = ui.Host;
         SolvedTheme theme = culture is null ? ui.Solved : ui.Solved.Theme.Solved(host with { Format = new QuantityFormat(culture) }).ThrowIfFail();
         return ui.Stage(SKRect.Create(size), theme).Show([Panel(view)], NodaTime.Duration.Zero).ThrowIfFail().Next;
+    }
+
+    // --- [PANELS]
+
+    [Fact]
+    public void APanelDockedAboveOrBelowLaysAcrossAndOneBesideLaysDown() {
+        SKRect bounds = SKRect.Create(1200f, 900f);
+        SKRect tall = SKRect.Create(900f, 40f, 300f, 700f);
+        SKRect wide = SKRect.Create(40f, 640f, 900f, 260f);
+        Stage Docked(UnitPoint edge, SKRect frame) => new(bounds, 2f) { Panel = Some((edge, frame)) };
+
+        Assert.Equal(Some(PhysicalAxis.Horizontal), Docked(UnitPoint.Bottom, tall).PanelAxis);
+        Assert.Equal(Some(PhysicalAxis.Horizontal), Docked(UnitPoint.Top, tall).PanelAxis);
+        Assert.Equal(Some(PhysicalAxis.Vertical), Docked(UnitPoint.Trailing, wide).PanelAxis);
+        Assert.Equal(Some(PhysicalAxis.Vertical), Docked(UnitPoint.Leading, wide).PanelAxis);
+        Assert.Equal(Option<PhysicalAxis>.None, new Stage(bounds, 2f).PanelAxis);
     }
 
     [Fact]
@@ -157,6 +172,7 @@ public sealed class LayoutTests(RasterFixture ui) {
 
         Seq<AccessibilityNode> rows = Realized(Hundred(PhysicalAxis.Vertical, new SKSize(200f, 100f)).Receive(RasterFixture.Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next);
 
+        Assert.DoesNotContain(rows, static node => node.Path.Last == Some<Key>(new Key.Ordinal(0u)));
         Assert.Contains(rows, static node => node.Frame.Top <= 50f && node.Frame.Bottom >= 50f);
         Assert.Contains(rows, static node => node.Frame.Bottom <= 0f);
         Assert.Contains(rows, static node => node.Frame.Top >= 100f);
@@ -169,6 +185,15 @@ public sealed class LayoutTests(RasterFixture ui) {
 
         Assert.Contains(cells, static node => node.Frame.Left <= 50f && node.Frame.Right >= 50f);
         Assert.InRange(cells.Count, 0, 50);
+    }
+
+    [Fact]
+    public void AZeroPitchRetainsAllOverlappingRows() {
+        Seq<Key> items = [new Key.Ordinal(0), new Key.Ordinal(1), new Key.Ordinal(2)];
+        View.List list = new(PhysicalAxis.Vertical, items, static key => Cell(key, 100f, 0f)) { Extent = new StyleLength(0f) };
+        Mount panel = Mounted(list, new SKSize(200f, 100f));
+
+        Assert.Equal<Key>(items.Map(static key => key.Under(RasterFixture.Pane)), panel.Accessibility[RasterFixture.Pane].Flattened.Map(static node => node.Key));
     }
 
     [Fact]
@@ -191,7 +216,19 @@ public sealed class LayoutTests(RasterFixture ui) {
     // --- [TRACKS]
 
     [Fact]
-    public void WeightlessTracksShareTheirSpaceEquallyUnlessAnotherWeighsAnything() {
+    public void WeightedTracksShareTheirEdgesThroughoutMotion() {
+        TrackPartition first = TrackPartition.Weighted([Fraction.MaxValue, Fraction.Half, Fraction.Half]);
+        TrackPartition last = TrackPartition.Weighted([Fraction.Half, Fraction.Half, Fraction.MaxValue]);
+
+        Assert.Equal([(0f, 0.5f), (0.5f, 0.75f), (0.75f, 1f)], first.Spans);
+        Assert.Equal([(0f, 0.375f), (0.375f, 0.625f), (0.625f, 1f)], first.Toward(last, 0.5f).Map(static tracks => tracks.Spans).IfNone([]));
+        Assert.Equal(0.25f, first.Distance(last));
+        Assert.True(first.Toward(TrackPartition.Weighted([Fraction.MaxValue]), 0.5f).IsNone);
+    }
+
+    [Fact]
+    public void EmptyAndWeightlessTracksHaveDefinedExtents() {
+        Assert.Empty(TrackPartition.Weighted([]).Spans);
         Assert.Equal([(0f, 0.5f), (0.5f, 1f)], TrackPartition.Weighted([Fraction.MinValue, Fraction.MinValue]).Spans);
         Assert.Equal([(0f, 0f), (0f, 1f)], TrackPartition.Weighted([Fraction.MinValue, Fraction.MaxValue]).Spans);
     }
@@ -222,6 +259,7 @@ public sealed class LayoutTests(RasterFixture ui) {
             Sizing track = Sizing.Content with { Limits = Within(least, least - 1) };
 
             Assert.Equal(least, Assert.Single(Sizing.Shared([track], [least * 2f], least * 3f, ui.Solved)));
+            Assert.Equal(least, Assert.Single(Sizing.Shared([(least, least - 1f, 1f)], least * 3f)));
         });
 
     [Theory]
@@ -246,8 +284,10 @@ public sealed class LayoutTests(RasterFixture ui) {
                 Sizing.Fill,
                 new Sizing.Grow(Factor.Validated(2f).ThrowIfFail()),
             ];
+            float room = cap + 3f * units;
 
-            Expect.Close([cap, units, 2f * units], Sizing.Shared(sizes, [0f, 0f, 0f], cap + 3f * units, ui.Solved).ToArray(), 1e-4f);
+            Expect.Close([cap, units, 2f * units], Sizing.Shared(sizes, [0f, 0f, 0f], room, ui.Solved).ToArray(), 1e-4f);
+            Expect.Close([cap, units, 2f * units], Sizing.Shared([(0f, cap, 1f), (0f, float.PositiveInfinity, 1f), (0f, float.PositiveInfinity, 2f)], room).ToArray(), 1e-4f);
         }, threads: 1);
 
     [Fact]

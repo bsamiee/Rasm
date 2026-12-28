@@ -112,6 +112,7 @@ rasm-blender-nodes       = { workspace = true }
 rasm-blender-render      = { workspace = true }
 rasm-blender-review      = { workspace = true }
 rasm-lighting-design     = { workspace = true }
+rasm-material-pictures   = { workspace = true }
 rasm-rasters             = { workspace = true }
 rasm-records             = { workspace = "../../.." }
 rasm-render-jobs         = { workspace = true }

@@ -11,7 +11,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
-using Rasm.RhinoCommon.Viewport;
 using Rhino.DocObjects;
 
 namespace Arches.Placement;
@@ -34,7 +33,7 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
     public static ArchGround Resolved(Point3d point, ViewFrame view, Option<FaceHit> face)
         => new(point, view, face.Filter(Surface).Map(static hit => (hit.At, hit.Plane.IfNone(hit.Frame))));
 
-    public static ViewFrame Coordinates => new(new ViewportTarget.Active(), Plane.WorldXY) { Direction = -Vector3d.ZAxis };
+    public static ViewFrame Coordinates => new(Guid.Empty, Plane.WorldXY) { Direction = -Vector3d.ZAxis };
 
     private Vector3d Right => Vector3d.CrossProduct(View.Direction, Vector3d.ZAxis);
 
@@ -125,31 +124,22 @@ internal sealed record ArchDraft(ArchSpan Span, Point3d Anchor, Func<Arch, ArchS
     public bool Faces(ArchSpan span) => Eye.ForAll(eye => span.Normal * eye <= 0d);
 }
 
-internal sealed record PlacementRefusal(Error Cause, Option<Scale> Scale) {
-    public Option<Func<QuantityFormat, string>> Adjustment { get; init; }
-    public string Written(QuantityFormat format) {
-        string reason = Scale.Bind(scale => scale.Extent(format)).Map(extent => $"{Cause.Message} ({extent})").IfNone(Cause.Message);
-        return Adjustment.Map(say => $"{reason}. {say(format)}").IfNone(reason);
-    }
-}
+internal sealed record PlacementRefusal(bool Adjusted, Func<QuantityFormat, string> Written);
 
-internal abstract record PlacementEdit(Key Key) {
-    internal sealed record Value<T>(Property<ArchState, T> Member, T Target, Func<ArchShape, bool> Offered, bool Masonry)
-        : PlacementEdit(Member.Key) where T : notnull {
-        public override (ArchState State, Option<PlacementRefusal> Refusal) Applied(ArchState state)
-            => Offered(state.Arch.Shape) && (!Masonry || state.Arch.Ring.IsSome) ? Fitted(state) : (state, None);
+internal sealed record PlacementEdit(object Target, Func<ArchState, (ArchState State, Option<PlacementRefusal> Refusal)> Applied) {
+    public static PlacementEdit Of<T>(Property<ArchState, T> member, T target, Func<ArchState, bool> offered) where T : notnull {
+        return new(target, state => offered(state) ? Fitted(state) : (state, None));
 
-        private (ArchState State, Option<PlacementRefusal> Refusal) Fitted(ArchState state) {
-            Domain<T> domain = Member.Domain(state);
-            (T at, Option<Error> refusal) = domain.Nearest(Target);
-            Option<Scale> scale = domain is Domain<T>.Measured measured ? Some(measured.Scale) : None;
-            return Member.Written(state, at).Match(
-                Succ: fitted => (fitted, refusal.Map(error => new PlacementRefusal(error, scale) { Adjustment = Some<Func<QuantityFormat, string>>(format => Member.Said(fitted, format)) })),
-                Fail: error => (state, Some(new PlacementRefusal(error, scale))));
+        (ArchState State, Option<PlacementRefusal> Refusal) Fitted(ArchState state) {
+            Domain<T> domain = member.Domain(state);
+            (T at, Option<Error> refusal) = domain.Nearest(target);
+            string Said(Error cause, QuantityFormat format)
+                => domain.Measure.Bind(scale => scale.Extent(format)).Map(extent => $"{cause.Message} ({extent})").IfNone(cause.Message);
+            return member.Written(state, at).Match(
+                Succ: fitted => (fitted, refusal.Map(error => new PlacementRefusal(Adjusted: true, format => $"{Said(error, format)}. {member.Said(fitted, format)}"))),
+                Fail: error => (state, Some(new PlacementRefusal(Adjusted: false, format => Said(error, format)))));
         }
     }
-
-    public abstract (ArchState State, Option<PlacementRefusal> Refusal) Applied(ArchState state);
 }
 
 internal closed record PlacementSite(ArchGround Ground) {
@@ -187,8 +177,7 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
     public Option<PlacementSite> Site { get; init; }
 
     public ArchType Type => Shape.Type;
-    public int Rings => Edits.Find(ArchParameters.Rings.Key).Bind(static edit => edit is PlacementEdit.Value<int> pending ? Some(pending.Target) : None)
-        .IfNone(Ring.Share.Rings);
+    public int Rings => Edits.Find(ArchParameters.Rings.Key).Bind(static edit => edit.Target is int rings ? Some(rings) : None).IfNone(Ring.Share.Rings);
 
     public static PlacementSession First(ArchType type) => new(ArchShape.First(type), RingProportions.Of(type));
 
@@ -207,8 +196,7 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
             Stilt = StiltRatio * arch.Length,
             Ring = ring.Map(stones => PickedWall.Filter(_ => Opening).Map(held => stones with { Depth = held.Depth }).IfNone(stones)),
         }, ArchState.Nearest(arch, Beside), Metres);
-        return ArchPlacement.DimensionOrder.Choose(Edits.Find)
-            .Filter(edit => CuttingWall.IsNone || edit.Key != ArchParameters.Depth.Key)
+        return ArchPlacement.DimensionOrder.Filter(key => CuttingWall.IsNone || key != ArchParameters.Depth.Key).Choose(Edits.Find)
             .Fold((State: bare, Refusals: Seq<PlacementRefusal>()), static (held, edit) => {
                 (ArchState state, Option<PlacementRefusal> refusal) = edit.Applied(held.State);
                 return (state, held.Refusals + refusal.ToSeq());

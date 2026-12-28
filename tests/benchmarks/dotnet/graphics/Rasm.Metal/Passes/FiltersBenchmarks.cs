@@ -38,8 +38,8 @@ public class FiltersBenchmarks : FramePassBenchmarks {
             FilterRegime.BloomPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Glare(GlareScene.Bloom, Radian: 1d, Gamut.Acescg)),
             FilterRegime.LocalToneSurrounds => new Picture.Filtered(new Picture.Frame(), new ImageFilter.LocalTone([(Extent.Share(1d), 0.1f), (Extent.Share(2d), 0f)], Gamut.Acescg) { Lift = new Vector2(1.5f, -2f) }),
             FilterRegime.Defocused => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Defocused(LensPupil.SevenBlades with { AxialColor = 0.05f }, 16d) {
-                Share = Some<Picture>(new Picture.Generated(Extent, new ProceduralField.Focus(
-                    DistanceField.Shape.Box(new Vector2(0.25f, 0.125f), 0.25f), FieldPlacement.Default.Frame(Extent), Feather: 0.25f, Power: 2, Cap: 1f))),
+                Share = Some<Picture>(DistanceField.Shape.Box(new Vector2(0.25f, 0.125f), 0.25f).Drawn(FieldPlacement.Default, Extent).ThrowIfFail()
+                    .Through(FieldAnswer.Curved(static share => share * share, 0.25f)).Measured(Extent)),
             }),
         };
 

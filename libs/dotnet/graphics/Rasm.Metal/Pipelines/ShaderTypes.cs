@@ -23,14 +23,14 @@ namespace Rasm.Metal.Pipelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ShaderFunction {
-    CornerColors, Distance, EffectFlameDrawn, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried, Focus, ImagingAcesTable,
+    EffectBackgroundPoints, EffectBackgroundPointsVaried, EffectFlameDrawn, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried, ImagingAcesTable,
     ImagingColorMoves, ImagingColorProgram, ImagingColorProgramDrawn, ImagingCubicUpsample, ImagingDeband, ImagingDepth, ImagingDepthVeil, ImagingDifferenceShown,
     ImagingDigest, ImagingEdgeMatte, ImagingFilmDamage, ImagingFilmExposure, ImagingFilmGate, ImagingFlickerRemoved, ImagingFringesRemoved, ImagingGainMapped,
     ImagingGamutCheck, ImagingGamutFit, ImagingLightLeak, ImagingNegativeDesaturation, ImagingNormals, ImagingOpaque, ImagingOverlaid, ImagingPeakKey, ImagingPictureGrain,
     ImagingPremultiplied, ImagingPresentConvert, ImagingPresentConvertArray, ImagingPresentCopy, ImagingPresentCopyArray, ImagingPresentFragment, ImagingPresentPlacedVertex,
     ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentStep, ImagingPresentVertex, ImagingQuantized, ImagingReciprocal, ImagingReferencePicture,
     ImagingResidualRestored, ImagingSelectiveGrade, ImagingSharpen, ImagingToneCurveLogarithmic, ImagingToneCurveNeutral, ImagingToneCurveRational, ImagingToneCurveSegmented,
-    ImagingToneCurveSigmoid, ImagingTransfer, ImagingUnpremultiplied, ImagingWarp, ImagingWarpPlaces, ImagingWarpStrokes, Normals, PopulationRelax, RampTotals, Tiled,
+    ImagingToneCurveSigmoid, ImagingTransfer, ImagingUnpremultiplied, ImagingWarp, ImagingWarpPlaces, ImagingWarpStrokes, PopulationRelax,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -208,7 +208,7 @@ public static partial class ShaderTypes {
             Distribution.Tabulated { Shares: var rows } => new metal_distribution_parameters {
                 law = metal_distribution_code.tabulated, table = bind(Picture.Table([.. rows.Map(static row => new Vector4(row, 0f, 0f))]).ThrowIfFail()),
             },
-        } with { least = source.Least, most = source.Most.IfNone(float.PositiveInfinity) };
+        } with { least = source.Least, most = (float)source.End };
 
     private static partial metal_attitude_parameters Parameters(this Attitude source);
 
@@ -241,9 +241,8 @@ public static partial class ShaderTypes {
     [Description("A glitch with the fields its blocks follow, each read at the middle of a block in pixels")]
     internal static Fin<FieldChain<Picture>> Followed(this ProceduralField.DamagedSignal source, PixelExtent extent) {
         ReadOnlyMemory<byte> record = MemoryMarshal.AsBytes<imaging_glitch>([new() { glitch = source.Parameters() }]).ToArray();
-        FieldGraph<Picture> graph = Populations.Followed(
-            new FieldGraph<Picture> { Extent = new Vector2(extent.Width, extent.Height), Time = (float)source.Blocks.Time }, source.Blocks, (int)Marshal.OffsetOf<Glitch>(nameof(Glitch.blocks)));
-        return graph.Fields.IsEmpty ? new FieldChain<Picture>(record, default, []) : graph.Lowered(record);
+        return Populations.Followed(new FieldGraph { Extent = new Vector2(extent.Width, extent.Height), Time = (float)source.Blocks.Time }, source.Blocks,
+            FieldControl.Place(static (ref Glitch held) => ref held.blocks)).Lowered(record);
     }
 
     private static Glitch Parameters(this ProceduralField.DamagedSignal source)
@@ -257,9 +256,9 @@ public static partial class ShaderTypes {
             wrap = source.Wrap.Code,
         };
 
-    internal static Shape_layer Parameters(this ShapeStyle source, Matrix3x2 frame, HashSeed seed, float band)
+    internal static population_style Parameters(this ShapeStyle source, HashSeed seed, float band)
         => new() {
-            frame = frame, edge = source.EdgeNoise.At(0d, seed), band = band, outline_offset = source.OutlineOffset.Share, outline_width = source.OutlineWidth.Share,
+            edge = source.EdgeNoise.At(0d, seed), band = band, outline_offset = source.OutlineOffset.Share, outline_width = source.OutlineWidth.Share,
             roughness = source.Roughness.Share, inverted = source.Inverted.Flag,
         };
 

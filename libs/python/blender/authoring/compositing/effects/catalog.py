@@ -28,7 +28,7 @@ from rasm.datablocks.rna.values import storable_text
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 from rasm.nodes.trees.keys import GroupUser
 from rasm.nodes.trees.links import nested
-from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, completed, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier, Name
 from rasm.records.names import words
 from rasm.records.transactions import commit, remove_on_exit, unwrap
@@ -135,7 +135,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         key = kind if isinstance(kind, str) else item_key(kind)
         held = self.keyed.get(key)
         if isinstance(kind, str):
-            return option.of_optional(held).to_result_with(partial(Fault.of, Reason.ABSENT, tuple(self.keyed), member=key))
+            return present(tuple(self.keyed), key, held)
         return Ok(held) if held is not None and _offers(held, kind) else Error(Fault.of(Reason.ABSENT, tuple(self.keyed), member=key))
 
     def running(self, owner: GroupUser, namespace: str, /) -> CompositorEffect | None:
@@ -151,7 +151,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def offer(self, key: Identifier, /) -> Outcome[Offer]:
         """Returns the menu row of a key."""
-        return option.of_optional(self.offers.get(key)).to_result_with(partial(Fault.of, Reason.ABSENT, tuple(self.offers), member=key))
+        return present(tuple(self.offers), key, self.offers.get(key))
 
     def standalone(self, scene: bpy.types.Scene, /) -> Outcome[tuple[Offer, ...]]:
         """Returns the menu rows a picture alone can show, which need no render pass and no chosen file."""
@@ -263,7 +263,7 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
 
     def find(self, name: str, /) -> Outcome[PlacedEffect]:
         """Returns the effect of a name."""
-        return option.of_optional(next((held for held in self.entries() if held.owner.name == name), None)).to_result_with(partial(Fault.of, Reason.ABSENT, self.holder, member=name))
+        return present(self.holder, name, next((held for held in self.entries() if held.owner.name == name), None))
 
     @property
     def _slotted(self) -> tuple[PlacedEffect, ...]:
@@ -447,7 +447,7 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
                 )
                 for name in requested
             )
-            with _keeping_active(self.scene), ExitStack() as rollback:
+            with keeping_active(self.scene), ExitStack() as rollback:
                 return commit(
                     names.bind(lambda _: completed(self._brought(name, entry, rollback) for name, entry in requested.items())).bind(lambda _: self._arranged(desired, rollback)), rollback, scope
                 ).bind(lambda _: self.settle(scope=scope).map(lambda _: True))
@@ -491,7 +491,7 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
             groups = tuple(group for group, _ in pinned.ownership.blocks(self.namespace, source=self.scene))
             if not groups or any(effect.node_group in groups for effect in self.scene.compositor_effects):
                 return Ok(False)
-            with _keeping_active(self.scene):
+            with keeping_active(self.scene):
                 return add_effect(self.scene, groups[0], name=pinned.named, index=None if pinned.last else 0, enables=pinned.enables).map(lambda _: True)
 
         return super().repair().bind(lambda isolated: completed(map(restored, self.catalog.pinned)).map(lambda found: isolated or any(found)))
@@ -514,7 +514,7 @@ def duplicate_effect(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEf
 
 
 @contextmanager
-def _keeping_active(scene: bpy.types.Scene, /) -> Generator[None]:
+def keeping_active(scene: bpy.types.Scene, /) -> Generator[None]:
     """Gives the active effect back its place after effects were added or removed, unless it is gone."""
     effects = scene.compositor_effects
     before = next((effect.name for effect in effects if effect.is_active), None)

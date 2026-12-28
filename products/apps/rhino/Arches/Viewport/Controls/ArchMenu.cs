@@ -16,7 +16,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -97,7 +96,7 @@ internal static class ArchMenu {
             (Widget strip, Seq<ArchState> targets) = open
                 ? Strip(state, layout, theme, top, screen, occupied, new Vector2d(double.Abs(position.X) + half.X + gap, double.Abs(position.Y) + half.Y + gap))
                 : (Widget.Empty, state.Targets);
-            return (new Widget(mark, dots) + strip.Styled(new WidgetStyle { Leave = ArchMotion.Leaving }).While(shown), [occupied], targets);
+            return (new Widget(mark, dots) + strip.Styled(new WidgetStyle { Leave = ArchPreview.Leaving }).While(shown), [occupied], targets);
         }
     }
 
@@ -197,7 +196,7 @@ internal static class ArchMenu {
         Option<Offer> active = state.Hovered.Bind(Entry) || state.Focus.Bind(held => Entry(held.Target));
         StripTile Previewed(Offer entry) => entry.Proposal.Map(next => entry.Tile with {
             Preview = progress => Monoid.combine(targets.Zip(next).Map(pair =>
-                ArchMotion.Proposed(pair.First.Arch, pair.Second.Arch, progress, active.Exists(held => held.Tile.Key == entry.Tile.Key)))),
+                ArchPreview.Proposed(pair.First.Arch, pair.Second.Arch, progress, active.Exists(held => held.Tile.Key == entry.Tile.Key)))),
         }).IfNone(entry.Tile);
         StripRow Row(Seq<Offer> items, Option<WidgetStyle> divider = default)
             => new(control, gap, items.Map(Previewed)) { Divider = divider };
@@ -308,8 +307,8 @@ internal static class ArchMenu {
         Option<string> split = Requires("Every selected arch needs a stone ring");
         StripTile Move(string name, string help, bool copy) => Action(new Key.Named(name), name, help, None,
             new StateEdit((on, at, viewport) => close.Ran(on, at) >> MainLoop.Post((viewport || current.Menu.Bind(static held => held.Viewport)).Traverse(port =>
-                ArchEditing.Transformed(state.Document, state.Targets.Map(static target => target.Owner).Strict(), current.Arch.Span.Frame, new ViewportTarget.Id(port), name, copy,
-                    (transform, shown) => ArchMotion.Transforming(state, transform, shown).In(port))).Map(static _ => unit).As())),
+                ArchEditing.Transformed(state.Document, state.Targets.Map(static target => target.Owner).Strict(), current.Arch.Span.Frame, port, name, copy,
+                    (transform, shown) => ArchPreview.Transforming(state, transform, shown).In(port))).Map(static _ => unit).As())),
             _ => GuideDrawing.Plan(current.Arch));
         Seq<StripTile> document = !placed ? [] : [
             Move("Transform", "Move, lift, turn or scale the selected arches at the springing line", copy: false),

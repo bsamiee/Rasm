@@ -5,6 +5,7 @@ using Rasm.Editing;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
@@ -432,7 +433,7 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
     [Description("No event where the item is already as the change leaves it, so neither focus nor the anchor of a range moves")]
     public Option<InputEvent> Select(Key key, SelectionChange change)
         => Find(key).Filter(item => CanSelect(item.FullPath, change) && change != (item.Selected ? SelectionChange.Include : SelectionChange.Exclude))
-            .Map<InputEvent>(item => new InputEvent.Assign(item.FullPath, change));
+            .Bind(item => item.Act(change));
 
     [Description("An item joins the others where its list holds many, and takes their place where it holds one")]
     public Option<InputEvent> Select(Key key, bool selected)

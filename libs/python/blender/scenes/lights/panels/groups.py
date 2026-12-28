@@ -7,7 +7,7 @@ from itertools import chain
 from typing import Annotated, ClassVar
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, Some
 from mathutils import Matrix
 import msgspec
 
@@ -35,7 +35,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import RevertibleEdit
 from rasm.lights.emitters import effective_worlds, emitting, light_group, Lobe, objects_in
 from rasm.lights.panels.lists import active_item, select_only
-from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, completed, converted_value, Outcome, present
 from rasm.records.fields import Name
 from rasm.records.iterables import grouped
 from rasm.records.transactions import commit
@@ -199,7 +199,7 @@ def light_split(call: Call[Split]) -> Outcome[OperatorResult]:
 
         with ExitStack() as rollback:
             return commit(
-                combined(option.of_optional(next(iter(holders), None)).to_result_with(lambda: Fault.of(Reason.ABSENT, master, member="users_collection")), Snapshot.capture(master.light_linking))
+                combined(present(master, "users_collection", next(iter(holders), None)), Snapshot.capture(master.light_linking))
                 .bind(lambda home, links: accumulated(child(home, links, lobe) for lobe in chosen_lobes))
                 .bind(lambda _: visibility.apply(master, ((master, hidden),), scope=rollback, report=addon.log.faults))
                 .bind(lambda _: remove_ids(stale)),

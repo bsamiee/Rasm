@@ -11,12 +11,12 @@ namespace Rasm.Metal.Textures;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class TextureStorage {
+internal static class TextureStorage {
     extension(IMTLTexture texture) {
-        public bool Supports(IMTLDevice device, MTLTextureUsage required, MTLTextureType type = MTLTextureType.k2D)
+        internal bool Supports(IMTLDevice device, MTLTextureUsage required, MTLTextureType type = MTLTextureType.k2D)
             => texture.Supports(device.Handle, required, type);
 
-        public bool Supports(NativeHandle device, MTLTextureUsage required, MTLTextureType type = MTLTextureType.k2D)
+        internal bool Supports(NativeHandle device, MTLTextureUsage required, MTLTextureType type = MTLTextureType.k2D)
             => texture.Device.Handle == device && texture.TextureType == type && (!texture.FramebufferOnly || required is MTLTextureUsage.RenderTarget)
             && texture.StorageMode is MTLStorageMode.Shared or MTLStorageMode.Managed or MTLStorageMode.Private
             && (texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(required));

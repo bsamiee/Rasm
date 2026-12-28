@@ -52,6 +52,86 @@ public sealed record StateSource<T>(IO<Seq<Entry<T>>> Targets, Source<Unit> Chan
 
     public StateSource<T> Displayed(Func<T, IO<T>> present)
         => this with { Targets = Targets.Bind(targets => targets.MapM(target => present(target.Value).Map(value => target with { Value = value }))) };
+
+    [Description("Holds every write back until Accept, and shows the state as it will then be")]
+    public StateSource<T> Deferred() {
+        Atom<Seq<Commit<T>>> pending = Atom(Seq<Commit<T>>());
+        Broadcast<Unit> drafted = new();
+        SerialGate gate = new(typeof(T));
+
+        Commit<T> Admitted(Commit<T> commit, Seq<Entry<T>> shown)
+            => Positional ? commit : commit with { Selection = commit.Selection || Some(toHashSet(shown.Map(static target => target.Key))), Exact = false };
+
+        IO<Seq<Entry<T>>> preview =
+            from targets in Targets
+            from held in pending.ValueIO
+            from shown in IO.lift(held.FoldM(targets, static (values, commit) => StateSource.Changed(values, commit)).As())
+            select shown;
+        IO<Unit> accept = pending.ValueIO.Bind(held => held.FoldM(unit, (_, commit) =>
+            (Write(commit) >> pending.SwapIO(static rest => rest.Tail).Map(static _ => unit)).Uninterrupted));
+        return new(
+            gate.Run(preview),
+            Source.merge(Changed, drafted.Source),
+            commit => gate.Run(
+                from shown in preview
+                from admitted in IO.lift(StateSource.Changed(shown, commit))
+                from queued in pending.SwapIO(held => held.Add(Admitted(commit, shown))).Bind(_ => drafted.Publish(unit)).Uninterrupted
+                select unit)) {
+            Atomic = Atomic,
+            Locked = Locked,
+            Accept = gate.Run(accept >> Accept),
+            Discard = gate.Run((pending.SwapIO(static _ => Seq<Commit<T>>()).Bind(_ => drafted.Publish(unit)) >> Discard).Uninterrupted),
+        };
+    }
+
+    [Description("Writes at once, and restores on Discard what each target held before")]
+    public StateSource<T> Revertible() {
+        Atom<HashMap<Key, (T Before, T After)>> journal = Atom(HashMap<Key, (T Before, T After)>());
+        SerialGate gate = new(typeof(T));
+        IO<Unit> Remember(HashMap<Key, (T Before, T After)> next) => journal.SwapIO(_ => next).Map(static _ => unit);
+
+        static HashMap<Key, (T Before, T After)> Recorded(HashMap<Key, (T Before, T After)> held, HashMap<Key, (T Before, T After)> changes)
+            => changes.AsIterable().Fold(held, static (all, row) => {
+                (T original, T applied) = row.Value;
+                T first = all.Find(row.Key).Filter(prior => EqDefault<T>.Equals(prior.After, original)).Map(static prior => prior.Before).IfNone(original);
+                return EqDefault<T>.Equals(first, applied) ? all.Remove(row.Key) : all.AddOrUpdate(row.Key, (first, applied));
+            });
+
+        static Seq<Entry<T>> Originals(Seq<Entry<T>> after, HashMap<Key, (T Before, T After)> held)
+            => after.Map(target => held.Find(target.Key).Map(sides => target with { Value = sides.Before }).IfNone(target)).Strict();
+
+        static Fin<bool> Pending(Seq<Entry<T>> now, HashMap<Key, (T Before, T After)> held) {
+            HashMap<Key, T> present = toHashMap(now.Map(static target => (target.Key, target.Value)));
+            return toSeq(held.AsIterable()).TraverseM(entry => present.Find(entry.Key)
+                    .ToFin(Fault.Of(EditingReason.Missing, entry.Key))
+                    .Bind(value => StateSource.Replaced(entry.Key, value, entry.Value.After, entry.Value.Before, reverting: true)
+                        .Map(next => !EqDefault<T>.Equals(value, next)))).As()
+                .Map(static changes => changes.Exists(static changed => changed));
+        }
+
+        return new(
+            gate.Run(Targets.Map(static targets => targets.Strict())),
+            Changed,
+            commit => gate.Run(
+                from before in Targets
+                from held in journal.ValueIO
+                from after in IO.lift(StateSource.Changed(before, commit))
+                let changes = StateSource.Differences(before, after)
+                let recorded = Recorded(held, changes)
+                from reversible in IO.lift(Positional ? StateSource.Replaced(after, Originals(after, recorded)).Map(static _ => unit) : unit)
+                let edit = StateSource.Replacing(this, commit.Name, changes)
+                from saved in ((edit.Atomic ? edit.Write : edit.Write.Ensuring(outcome => outcome.IsFail
+                    ? edit.Revert.Ensuring(restored => restored.IsFail ? Remember(recorded) : unitIO)
+                    : unitIO)) >> Remember(recorded)).Uninterrupted
+                select unit)) {
+            Atomic = Atomic,
+            Locked = Locked,
+            Accept = gate.Run((Accept >> Remember([])).Uninterrupted),
+            Discard = gate.Run(journal.ValueIO.Bind(held => held.IsEmpty ? Discard
+                : Targets.Bind(now => IO.lift(Pending(now, held))).Bind(pending =>
+                    (when(pending, StateSource.Replacing(this, nameof(Revertible), held).Revert).As() >> Remember([]) >> Discard).Uninterrupted))),
+        };
+    }
 }
 
 public sealed record StateReading<T>(IO<T> Read, Source<Unit> Changed) where T : notnull;
@@ -190,84 +270,6 @@ public static class StateSource {
             changed,
             commit => (commit.IsUniform ? IO.pure(commit) : targets.Bind(held => IO.lift(
                 Changed(held, commit).Bind(next => Replaced(held, next)).Map(change => new Commit<T>(commit.Name, change))))).Bind(write)) { Positional = true };
-    }
-
-    public static StateSource<T> Deferred<T>(StateSource<T> source) where T : notnull {
-        Atom<Seq<Commit<T>>> pending = Atom(Seq<Commit<T>>());
-        Broadcast<Unit> drafted = new();
-        SerialGate gate = new(typeof(T));
-
-        Commit<T> Admitted(Commit<T> commit, Seq<Entry<T>> shown)
-            => source.Positional ? commit : commit with { Selection = commit.Selection || Some(toHashSet(shown.Map(static target => target.Key))), Exact = false };
-
-        IO<Seq<Entry<T>>> preview =
-            from targets in source.Targets
-            from held in pending.ValueIO
-            from shown in IO.lift(held.FoldM(targets, static (values, commit) => Changed(values, commit)).As())
-            select shown;
-        IO<Unit> accept = pending.ValueIO.Bind(held => held.FoldM(unit, (_, commit) =>
-            (source.Write(commit) >> pending.SwapIO(static rest => rest.Tail).Map(static _ => unit)).Uninterrupted));
-        return new(
-            gate.Run(preview),
-            Source.merge(source.Changed, drafted.Source),
-            commit => gate.Run(
-                from shown in preview
-                from admitted in IO.lift(Changed(shown, commit))
-                from queued in pending.SwapIO(held => held.Add(Admitted(commit, shown))).Bind(_ => drafted.Publish(unit)).Uninterrupted
-                select unit)) {
-            Atomic = source.Atomic,
-            Locked = source.Locked,
-            Accept = gate.Run(accept >> source.Accept),
-            Discard = gate.Run((pending.SwapIO(static _ => Seq<Commit<T>>()).Bind(_ => drafted.Publish(unit)) >> source.Discard).Uninterrupted),
-        };
-    }
-
-    public static StateSource<T> Revertible<T>(StateSource<T> source) where T : notnull {
-        Atom<HashMap<Key, (T Before, T After)>> journal = Atom(HashMap<Key, (T Before, T After)>());
-        SerialGate gate = new(typeof(T));
-        IO<Unit> Remember(HashMap<Key, (T Before, T After)> next) => journal.SwapIO(_ => next).Map(static _ => unit);
-
-        static HashMap<Key, (T Before, T After)> Recorded(HashMap<Key, (T Before, T After)> held, HashMap<Key, (T Before, T After)> changes)
-            => changes.AsIterable().Fold(held, static (all, row) => {
-                (T original, T applied) = row.Value;
-                T first = all.Find(row.Key).Filter(prior => EqDefault<T>.Equals(prior.After, original)).Map(static prior => prior.Before).IfNone(original);
-                return EqDefault<T>.Equals(first, applied) ? all.Remove(row.Key) : all.AddOrUpdate(row.Key, (first, applied));
-            });
-
-        static Seq<Entry<T>> Originals(Seq<Entry<T>> after, HashMap<Key, (T Before, T After)> held)
-            => after.Map(target => held.Find(target.Key).Map(sides => target with { Value = sides.Before }).IfNone(target)).Strict();
-
-        static Fin<bool> Pending(Seq<Entry<T>> now, HashMap<Key, (T Before, T After)> held) {
-            HashMap<Key, T> present = toHashMap(now.Map(static target => (target.Key, target.Value)));
-            return toSeq(held.AsIterable()).TraverseM(entry => present.Find(entry.Key)
-                    .ToFin(Fault.Of(EditingReason.Missing, entry.Key))
-                    .Bind(value => Replaced(entry.Key, value, entry.Value.After, entry.Value.Before, reverting: true)
-                        .Map(next => !EqDefault<T>.Equals(value, next)))).As()
-                .Map(static changes => changes.Exists(static changed => changed));
-        }
-
-        return new(
-            gate.Run(source.Targets.Map(static targets => targets.Strict())),
-            source.Changed,
-            commit => gate.Run(
-                from before in source.Targets
-                from held in journal.ValueIO
-                from after in IO.lift(Changed(before, commit))
-                let changes = Differences(before, after)
-                let recorded = Recorded(held, changes)
-                from reversible in IO.lift(source.Positional ? Replaced(after, Originals(after, recorded)).Map(static _ => unit) : unit)
-                let edit = Replacing(source, commit.Name, changes)
-                from saved in ((edit.Atomic ? edit.Write : edit.Write.Ensuring(outcome => outcome.IsFail
-                    ? edit.Revert.Ensuring(restored => restored.IsFail ? Remember(recorded) : unitIO)
-                    : unitIO)) >> Remember(recorded)).Uninterrupted
-                select unit)) {
-            Atomic = source.Atomic,
-            Locked = source.Locked,
-            Accept = gate.Run((source.Accept >> Remember([])).Uninterrupted),
-            Discard = gate.Run(journal.ValueIO.Bind(held => held.IsEmpty ? source.Discard
-                : source.Targets.Bind(now => IO.lift(Pending(now, held))).Bind(pending =>
-                    (when(pending, Replacing(source, nameof(Revertible), held).Revert).As() >> Remember([]) >> source.Discard).Uninterrupted))),
-        };
     }
 
     public static StateSource<T> Merged<T>(Seq<StateSource<T>> sources) where T : notnull

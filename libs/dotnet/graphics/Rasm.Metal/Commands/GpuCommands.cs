@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using Foundation;
 using Metal;
+using ObjCRuntime;
 using Rasm.Imaging.Analysis;
 
 namespace Rasm.Metal.Commands;
@@ -9,39 +11,54 @@ namespace Rasm.Metal.Commands;
 
 [Description("GPU work that can end: a Metal 3 command buffer, one commit of a Metal 4 queue, or work of another queue, device or process that ends with a shared event reaching a value")]
 public readonly union GpuCommands(IMTLCommandBuffer, MTL4CommitOptions, (IMTLSharedEvent Event, ulong Value)) {
-    [Description("Disposes of the owner once these commands end, whether they succeed or fail, or once nobody holds them any more where they never reached the GPU. Call it before a Metal 4 commit is submitted")]
+    [Description("Disposes of the owner once these commands end, whether they succeed or fail, or once they are gone without having reached the GPU. A Metal 3 buffer that is dropped lets go as it is disposed of. Call it before a Metal 4 commit is submitted")]
     public Unit Keep(IDisposable owner) {
         return this switch {
             CommandStream stream => stream.Resources.Keep(owner),
-            IMTLCommandBuffer { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } command => Ended(end => command.AddCompletedHandler(_ => end.Reached())),
+            IMTLCommandBuffer { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } command => WorkEnd.Follow(command, _ => owner.Dispose()),
             IMTLCommandBuffer command => ignore(CommandStream.SubmitAsync(command).ContinueWith(_ => owner.Dispose(), TaskScheduler.Default)),
-            MTL4CommitOptions commit => Ended(end => commit.AddFeedbackHandler(_ => end.Reached())),
-            ValueTuple<IMTLSharedEvent, ulong>(var signaled, var value) => Ended(end => signaled.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => end.Reached())),
+            MTL4CommitOptions commit => Ended(end => commit.AddFeedbackHandler(_ => end.Reached(None))),
+            ValueTuple<IMTLSharedEvent, ulong>(var signaled, var value) => Ended(end => signaled.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => end.Reached(None))),
         };
 
         Unit Ended(Action<WorkEnd> follow) {
-            follow(new WorkEnd(owner.Dispose));
+            follow(new WorkEnd(_ => owner.Dispose()));
             return unit;
         }
     }
 }
 
-[Description("An action that runs once, when the handler of some work reaches its end, or when Metal lets go of that handler because the work was dropped before the GPU had it")]
-internal sealed class WorkEnd(Action ended) {
-    private GCHandle<Action> _ended = new(ended);
+[Description("An action that runs once, when some work ends or is gone without having reached the GPU. It is given the command buffer that ended, and none where there is no such buffer any more")]
+internal sealed partial class WorkEnd(Action<Option<IMTLCommandBuffer>> ended) {
+    [Description("Memory a watch over a buffer names. Nobody reads it, and data without memory would be one object for the whole process")]
+    private static readonly byte[] s_watched = GC.AllocateUninitializedArray<byte>(Environment.SystemPageSize, pinned: true);
+
+    private GCHandle<Action<Option<IMTLCommandBuffer>>> _ended = new(ended);
     private int _reached;
 
-    ~WorkEnd() => _ = ThreadPool.UnsafeQueueUserWorkItem(static end => end.Reached(), this, preferLocal: false);
+    ~WorkEnd() => _ = ThreadPool.UnsafeQueueUserWorkItem(static end => end.Reached(None), this, preferLocal: false);
 
-    internal void Reached() {
+    [Description("Follows a buffer that is not committed yet to its end. One nobody commits takes this watch along as Metal frees it")]
+    internal static Unit Follow(IMTLCommandBuffer commands, Action<Option<IMTLCommandBuffer>> ended) {
+        WorkEnd end = new(ended);
+        commands.AddCompletedHandler(done => end.Reached(Some(done)));
+        using NSData watch = new(Marshal.UnsafeAddrOfPinnedArrayElement(s_watched, 0), (nuint)s_watched.Length, (_, _) => end.Reached(None));
+        objc_setAssociatedObject((nint)commands.Handle, (nint)watch.Handle, (nint)watch.Handle, 1);
+        return unit;
+    }
+
+    internal void Reached(Option<IMTLCommandBuffer> commands) {
         if (Interlocked.Exchange(ref _reached, 1) is not 0)
             return;
 
         GC.SuppressFinalize(this);
-        Action action = _ended.Target;
+        Action<Option<IMTLCommandBuffer>> action = _ended.Target;
         _ended.Dispose();
-        ignore(Try.lift(action).Run());
+        ignore(Try.lift(() => action(commands)).Run());
     }
+
+    [LibraryImport(Constants.ObjectiveCLibrary)]
+    private static partial void objc_setAssociatedObject(nint owner, nint key, nint value, nuint policy);
 }
 
 [Description("Work a renderer has committed. What it reads and writes stays until the GPU ends, whether or not anyone waits")]

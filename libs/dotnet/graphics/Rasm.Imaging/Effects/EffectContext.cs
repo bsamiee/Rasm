@@ -4,6 +4,7 @@ using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
@@ -33,6 +34,15 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Size of the whole picture, which lengths stated as a share of it measure against")]
     public PixelExtent Canvas => Window.Map(static held => held.Extent).IfNone(Extent);
+
+    [Description("All of the picture at the size OverviewOf gives, beside a window of a large one, with what is known of it at that size. An effect that reads far from a pixel reads it there, so its window can stay small")]
+    public Option<(Picture Input, EffectContext Context)> Overview { get; init; }
+
+    [Description("That picture as the effect drawn finds it")]
+    internal Func<Fin<Option<(Picture Input, EffectContext Context)>>> Surveyed { get; init; } = static () => Fin.Succ(Option<(Picture Input, EffectContext Context)>.None);
+
+    [Description("First pixel of what is drawn in the whole picture")]
+    internal Point Origin => Window.Map(static held => held.Origin).IfNone(Point.Empty);
 
     public Option<OutputDepth> Depth { get; init; }
     public double Exposure { get; init; }
@@ -122,8 +132,14 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal Fin<Camera> View => Camera.ToFin(Fault.Of(ImagingReason.Missing, nameof(Camera)));
 
     internal Fin<ViewSurface> Surface
-        => (View, Required(PlaneRole.Depth)).Apply((camera, depth) =>
-            new ViewSurface(camera, new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity))) { Normals = Guide(PlaneRole.Normal) }).As();
+        => (View, Required(PlaneRole.Depth)).Apply((camera, depth) => new ViewSurface(camera, depth) {
+            Normals = Guide(PlaneRole.Normal), Albedo = Guide(PlaneRole.Albedo), Working = Working, Canvas = Canvas, PrintWidth = PrintWidth, Stream = Stream,
+            Before = PreviousCamera.Map(previous => (previous, NodaTime.Duration.FromSeconds(1d / Shot.Map(static shot => shot.Rate).IfNone(24d)))),
+            Frame = PreviousCamera.Map(_ => uint.CreateTruncating(Number)).IfNone(0u),
+        }).As();
+
+    [Description("Those surfaces with the samples a clock draws, which a hold keeps for as long as it lasts")]
+    internal Fin<ViewSurface> Sampled(EffectClock clock) => Surface.Map(surface => clock.Hold.IsSome ? surface with { Frame = clock.At(this).Period } : surface);
 
     public Fin<PixelFrame> Image(string path) => Images.Find(path).ToFin(Fault.Of(ImagingReason.Missing, path));
 
@@ -144,6 +160,14 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Frame of the shot at a time, as the effect that asks finds it, with what is known of that frame")]
     public Fin<(Picture Input, EffectContext Context)> At(NodaTime.Duration time) => Ahead(Numbered(time), None).Map(static held => (held.Input, held.Context));
 
+    [Description("Light of the frames before and after this one, each with the vectors that lead to it from the light of this one. Fewer where the shot begins or ends, none for a still")]
+    internal Seq<(Picture Frame, Picture Motion)> Beside(Picture light)
+        => Seq(-1, 1).Choose(step => Ahead(Number + step, None).ToOption()).Map(static held => held.Context.Decoded(held.Input))
+            .Map(frame => (Frame: frame, Motion: Field(new Reprojection.Flow(light, frame, FlowSettings.Default)))).Strict();
+
+    [Description("Direction toward the sun of the scene")]
+    internal Option<Vector3> Sun => Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3()));
+
     public Fin<Vector4> Light(Guid light) => Lights.Bind(held => held.Lights.Find(light)).ToFin(Fault.Of(ImagingReason.Missing, light));
 
     [Description("This context once the picture has moved. Planes of the scene lie where the picture shows them, for the effects that read them next")]
@@ -163,6 +187,26 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             .Rows(toSeq(Luts.OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(RuntimeHelpers.GetHashCode(file.Value)))
             .Rows(toSeq(Clips.OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(file.Value.Key(0)));
     }
+
+    // --- [WHOLE_PICTURE]
+
+    [Description("Size of the overview of a picture: halved, once at least, until no side is longer than 2,048 pixels")]
+    public static Fin<PixelExtent> OverviewOf(PixelExtent whole) {
+        const int Longest = 1 << 11;
+        int halvings = int.Max(1, 32 - BitOperations.LeadingZeroCount((uint)(int.Max(whole.Width, whole.Height) - 1) / Longest));
+        return PixelExtent.Validated(int.Max(whole.Width >> halvings, 1), int.Max(whole.Height >> halvings, 1));
+    }
+
+    [Description("Times a whole picture was halved to one of this size")]
+    internal static int Halvings(PixelExtent whole, PixelExtent size) => (int)double.Round(double.Log2((double)int.Max(whole.Width, whole.Height) / int.Max(size.Width, size.Height)));
+
+    [Description("All of the picture as the effect drawn finds it, with what is known of it and the times it was halved: the one in hand, or in a window its overview")]
+    public Fin<(Picture Input, EffectContext Context, int Halvings)> Entire(Picture input)
+        => Window.IsNone
+            ? Fin.Succ((Input: input, Context: this, Halvings: 0))
+            : from surveyed in Surveyed()
+              from whole in surveyed.ToFin(Fault.Of(ImagingReason.Missing, nameof(Overview)))
+              select (whole.Input, whole.Context, Halvings(Canvas, whole.Context.Extent));
 
     // --- [VARIATION]
 
@@ -200,6 +244,30 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
                from places in Scattered(input, given.Places, time, Seeded(given.Places.Seed).Use(2u), reach: 1f)
                select (Places: places with { Gain = places.Gain with { Value = places.Gain.Value * given.Members } }, given.Shape)).As()
            select new PointPopulation(elements, clusters);
+
+    // --- [FIELDS]
+
+    [Description("Whole picture, and the part of it that is drawn")]
+    private (PixelExtent Extent, UnitRect Part) Whole
+        => Window.Map(held => (held.Extent, new UnitRect(
+            UnitPoint.Clamped(new Vector2(held.Origin.X, held.Origin.Y) / held.Extent.Point(Vector2.One)),
+            UnitPoint.Clamped((new Vector2(held.Origin.X, held.Origin.Y) + Extent.Point(Vector2.One)) / held.Extent.Point(Vector2.One))))).IfNone((Extent, UnitRect.Unit));
+
+    [Description("Numbers of a field over this picture, as many as its pixels or fewer")]
+    internal Picture Drawn(Field numbers, double seconds = 0d, Option<PixelExtent> extent = default)
+        => new Picture.Pattern(extent.IfNone(Extent), numbers) { Whole = Some(Whole), Seconds = seconds, Stated = new PixelContent.Values() };
+
+    [Description("Colors of a field over this picture")]
+    internal Picture Painted(Field colors, double seconds = 0d)
+        => new Picture.Pattern(Extent, colors) { Whole = Some(Whole), Seconds = seconds }.Converted(ColorEncoding.LinearSrgb, Encoding);
+
+    [Description("A step done on this picture made so many times smaller each way, under the fine detail the picture had. The step is handed what makes any picture as small")]
+    internal Fin<Picture> Smaller(Picture input, int times, Func<Func<Picture, Picture>, Picture> step)
+        => times is 1 ? step(static picture => picture)
+            : PixelExtent.Validated((Extent.Width + times - 1) / times, (Extent.Height + times - 1) / times).Map(Picture (size) => {
+                Func<Picture, Picture> scaled = picture => new Picture.Filtered(picture, new ImageFilter.Scale(size, Sampling.Linear));
+                return new Picture.Filtered(input, new ImageFilter.Residual(scaled(input), step(scaled)));
+            });
 
     // --- [LAYERS]
 

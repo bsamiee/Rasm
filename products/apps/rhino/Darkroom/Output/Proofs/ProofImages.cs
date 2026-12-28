@@ -5,6 +5,7 @@ using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Pictures;
 using Darkroom.Queue;
+using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -22,7 +23,6 @@ using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Media;
 using Rasm.Storage.Files;
 using Rhino;
-using Rhino.Render;
 using SkiaSharp;
 
 namespace Darkroom.Output.Proofs;
@@ -30,12 +30,8 @@ namespace Darkroom.Output.Proofs;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ProofImages {
-    private static readonly ColorEncoding s_linear = ColorEncoding.Srgb with { Transfer = new Transfer.Linear() };
     private static readonly DisplayMapping.Coordinates s_coordinates = new(Some((Vector3.Zero, Vector3.One))) { UseAlpha = true };
-    private static readonly LevelRange s_unit = new(0f, 1f);
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
-    private static readonly FileExtension s_tif = FileExtension.Create(".tif");
-    private static readonly FileExtension s_tiff = FileExtension.Create(".tiff");
 
     internal static ItemPicture.Live Print(RhinoDoc doc, PlannedFile.Print print, EffectChain stack, LayerKey layer,
         Option<DifferenceGain> difference = default, float exposure = 0f, Option<(UnitPoint At, double Scale)> detail = default)
@@ -79,61 +75,62 @@ internal static class ProofImages {
             select pixels, size, s_coordinates)), file.DisplayName, s_coordinates);
 
     internal static Option<DisplayMapping> Mapping(OutputTarget target, LayerKey key) => key switch {
-        LayerKey.InverseDepth => Some<DisplayMapping>(new DisplayMapping.Distance(Reciprocal: true)),
+        LayerKey.InverseDepth => DisplayMapping.For(PlaneRole.InverseDepth),
         LayerKey.Position => Some<DisplayMapping>(new DisplayMapping.Coordinates { UseAlpha = true }),
-        LayerKey.Channel { Source: RenderChannel.Standard { Channel: var channel } } => channel switch {
-            RenderWindow.StandardChannels.DistanceFromCamera => Some<DisplayMapping>(new DisplayMapping.Distance()),
-            RenderWindow.StandardChannels.NormalXYZ => Some<DisplayMapping>(new DisplayMapping.Normal()),
-            RenderWindow.StandardChannels.ObjectIds or RenderWindow.StandardChannels.MaterialIds => Some<DisplayMapping>(new DisplayMapping.Identifiers()),
-            _ => Some<DisplayMapping>(new DisplayMapping.Color(None)),
-        },
         LayerKey.Matte => Some<DisplayMapping>(new DisplayMapping.Color(None)),
-        LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage when target.BitDepth.Levels.IsNone
-            || (target is OutputTarget.Heic { Depth: var depth } && depth == OutputDepth.UInt10) || target is OutputTarget.GainMap
-            => Some<DisplayMapping>(new DisplayMapping.Color(Some(ViewTransform.PbrNeutral)) { Unstated = Some(s_linear) }),
+        LayerKey.Channel { Source: RenderChannel.Standard source } => toSeq(RenderGuide.Items).Find(guide => guide.Channel == source).Bind(static guide => DisplayMapping.For(guide.Plane))
+            || Some<DisplayMapping>(new DisplayMapping.Color(None)),
+        LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage when target.BitDepth.Levels.IsNone || target.HighRange
+            => Some<DisplayMapping>(new DisplayMapping.Color(Some(ViewTransform.PbrNeutral)) { Unstated = Some(ColorEncoding.LinearSrgb) }),
         LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage or LayerKey.Channel => None,
     };
 
-    internal static IO<Seq<OutputProof.Sheet>> Read(FilePath path, bool coordinates, CultureInfo culture)
-        => path.Extension switch {
-            var format when format == Some(OutputTarget.Exr.Suffix) => Rasm.Imaging.Files.ImageFile.Exr.Open(path.To(), static file => IO.pure(file.Planes.Strict())).Bind(planes => {
-                bool multipart = planes.Head.Exists(first => planes.Exists(other => first.Part != other.Part));
-                return IO.lift(Fault.Unless(!planes.IsEmpty, ImagingReason.NoSamples, path))
-                    .Map(_ => planes.Map(plane => ExrSheet(path, plane, multipart, coordinates, culture)).Strict());
-            }),
-            var format when format == Some(s_tif) || format == Some(s_tiff) => Rasm.Imaging.Files.ImageFile.Document.Sources(path.To()).Map(layers => layers.IsEmpty
-                ? Flat(path, culture)
-                : new OutputProof.Sheet(new OutputProof.SheetSource.Picture(), Wording.Write(culture, "Files.Layer.Composite"),
-                    Rasm.Imaging.Files.ImageFile.Read(path.To())).Cons(layers.Map((source, index) => {
-                        string label = string.Join(" / ", source.Path);
-                        return Seq(new OutputProof.Sheet(new OutputProof.SheetSource.Document(index, source.Path), label, source.Pixels)) + source.Mask.Map(mask =>
-                            new OutputProof.Sheet(new OutputProof.SheetSource.Document(index, source.Path, Mask: true),
-                                Wording.Write(culture, "Files.Layer.Mask", ("layer", label)), mask,
-                                Some<DisplayMapping>(new DisplayMapping.Scalar(ChannelSource.InputAlpha, Some(s_unit))))).ToSeq();
-                    }).Flatten()).Strict()),
-            _ => IO.pure(Flat(path, culture)),
-        };
+    internal static Option<DisplayMapping> Mapping(Option<DisplayMapping> whole, Option<string> channel)
+        => channel.Map<DisplayMapping>(name => DisplayMapping.ForChannel(name, whole)) || whole;
 
-    private static OutputProof.Sheet ExrSheet(FilePath path, ExrPlane plane, bool multipart, bool coordinates, CultureInfo culture) {
-        Option<string> name = plane.Name;
-        string label = string.Join(" / ", (Conversions.Present(multipart,
-            Wording.Write(culture, "Files.Proof.Part", ("part", plane.Part + 1))).ToSeq()
-            + plane.PartName.Filter(part => plane.Layer.Exists(layer => !string.Equals(part, layer, StringComparison.Ordinal))).ToSeq())
-            .Add(name.IfNone(() => plane.Channels is [var only] ? only : Wording.Write(culture, "Files.Layer.Picture"))));
-        DisplayMapping mapping = coordinates && plane.Components is { Count: 4 } components
-            && components.ToHashSet(StringComparer.Ordinal).SetEquals(["R", "G", "B", "A"]) ? s_coordinates : DisplayMapping.For(plane);
-        IO<PixelFrame> ReadChannel(Option<string> channel) => Rasm.Imaging.Files.ImageFile.Exr.Open(path.To(), file => file.Read(plane, channel));
-        return new OutputProof.Sheet(new OutputProof.SheetSource.Exr(plane.Part, plane.Layer, plane.Channels), label,
-            ReadChannel(plane.DefaultSample), mapping) {
-            Plane = Some(plane),
-            Components = (plane.Channels.Count < 2 ? Seq<string>() : plane.Channels)
-                .Map(channel => (channel, ReadChannel(Some(channel)))).Strict(),
-        };
+    // --- [SHEETS]
+
+    internal static IO<Seq<OutputProof.Sheet>> Read(OutputProof.Reading file, FileStamp stamp, bool coordinates, CultureInfo culture) {
+        string path = file.Path.To();
+        return ImageFormat.Of(path) == Some(ImageFormat.Exr)
+            ? Rasm.Imaging.Files.ImageFile.Exr.Open(path, static source => IO.pure(source.Planes.Strict())).Bind(planes =>
+                IO.lift(Fault.Unless(!planes.IsEmpty, ImagingReason.NoSamples, file.Path)).Map(_ => planes.Map(plane => Channels(plane, planes.Exists(other => other.Part != plane.Part))).Strict()))
+            : Rasm.Imaging.Files.ImageFile.Document.Sources(path).Map(layers => Sheet(new Key.Named(nameof(Picture)),
+                    Word(layers.IsEmpty ? "Files.Layer.AllInFile" : "Files.Layer.Composite"), _ => Rasm.Imaging.Files.ImageFile.Read(path))
+                .Cons(layers.Map((layer, index) => Layer(layer, new Key.Ordinal((uint)index))).Flatten()).Strict());
+
+        string Word(string key) => Wording.Write(culture, key);
+
+        Seq<OutputProof.Sheet> Layer(DocumentLayerSource layer, Key key) {
+            string label = string.Join(" / ", layer.Path);
+            return Seq(Sheet(key, label, _ => layer.Pixels)) + layer.Mask.Map(mask => Sheet(new Key.Named(nameof(layer.Mask)).Under(key),
+                Wording.Write(culture, "Files.Layer.Mask", ("layer", label)), _ => mask, new DisplayMapping.Scalar(ChannelSource.InputAlpha, Some(new LevelRange(0f, 1f))))).ToSeq();
+        }
+
+        OutputProof.Sheet Channels(ExrPlane plane, bool multipart) {
+            string label = string.Join(" / ", (Conversions.Present(multipart, Wording.Write(culture, "Files.Proof.Part", ("part", plane.Part + 1))).ToSeq()
+                + plane.PartName.Filter(part => plane.Layer.Exists(layer => !string.Equals(part, layer, StringComparison.Ordinal))).ToSeq())
+                .Add(plane.Name.IfNone(() => plane.Channels is [var only] ? only : Word("Files.Layer.Picture"))));
+            bool mapped = coordinates && plane.Components is { Count: 4 } components && components.ToHashSet(StringComparer.Ordinal).SetEquals(["R", "G", "B", "A"]);
+            return Sheet(new Key.Path([new Key.Ordinal((uint)plane.Part), .. plane.Channels.Map<Key>(static channel => new Key.Named(channel))]), label,
+                channel => Rasm.Imaging.Files.ImageFile.Exr.Open(path, source => source.Read(plane, channel || plane.DefaultSample)), mapped ? s_coordinates : DisplayMapping.For(plane), plane);
+        }
+
+        OutputProof.Sheet Sheet(Key key, string label, Func<Option<string>, IO<PixelFrame>> read, Option<DisplayMapping> mapping = default, Option<ExrPlane> plane = default) {
+            Option<PixelExtent> extent = plane.Bind(static held => held.DisplayExtent);
+            Option<string> lead = extent.Map(size => Wording.Write(culture, "Frame.Pixels", ("w", size.Width), ("h", size.Height)));
+            bool deep = plane.Exists(static held => held.Deep);
+            return new(key, label, detail => {
+                Option<string> channel = detail.Bind(static held => held.Channel);
+                return new ItemPicture.Live((file.Request, key, detail), size => Mapped(stamp.Held(file.Path, read(channel)), size,
+                    Mapping(mapping, channel), detail.Map(static held => held.Exposure).IfNone(0f)));
+            }) {
+                Mapping = mapping, Extent = extent, Deep = deep, Lead = lead,
+                Channels = plane.Map(static held => held.Channels).Filter(static channels => channels.Count > 1).IfNone([]),
+                Note = Some(string.Join(" · ", lead.ToSeq().Add(deep ? Word("Files.Proof.Deep") : MappingNote(mapping, culture)))),
+            };
+        }
     }
-
-    internal static string SheetNote(OutputProof.Sheet sheet, CultureInfo culture, Option<DisplayMapping> mapping = default)
-        => string.Join(" · ", sheet.Extent.Map(size => Wording.Write(culture, "Frame.Pixels", ("w", size.Width), ("h", size.Height))).ToSeq()
-            .Add(sheet.Deep ? Wording.Write(culture, "Files.Proof.Deep") : MappingNote(mapping || sheet.Mapping, culture)));
 
     internal static string MappingNote(Option<DisplayMapping> mapping, CultureInfo culture)
         => Wording.Write(culture, mapping.Map(static display => display switch {
@@ -149,10 +146,7 @@ internal static class ProofImages {
             DisplayMapping.Color => "Files.Proof.Display",
         }).IfNone("Files.Proof.Display"));
 
-    private static Seq<OutputProof.Sheet> Flat(FilePath path, CultureInfo culture) => Seq(new OutputProof.Sheet(new OutputProof.SheetSource.Picture(),
-        Wording.Write(culture, "Files.Layer.AllInFile"), Rasm.Imaging.Files.ImageFile.Read(path.To())));
-
-    internal static IO<Rasm.Skia.Media.ImageSource> Mapped(IO<PixelFrame> frame, SKSizeI size, Option<DisplayMapping> mapping = default, float exposure = 0f)
+    private static IO<Rasm.Skia.Media.ImageSource> Mapped(IO<PixelFrame> frame, SKSizeI size, Option<DisplayMapping> mapping = default, float exposure = 0f)
         => (from opened in frame
             from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
             let display = mapping.IfNone(() => DisplayMapping.For(opened))

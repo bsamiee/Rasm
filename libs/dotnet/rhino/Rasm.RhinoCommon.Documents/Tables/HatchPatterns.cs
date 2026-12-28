@@ -109,8 +109,7 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
              select lined).Bracket())]);
 
     public static IO<int> FromDefaults(RhinoDoc doc, string name)
-        => IO.lift(() => Optional(doc.HatchPatterns.FindName(name)).Filter(static live => !live.IsDeleted))
-            .Bind(found => found.Match(
+        => Table.TryFind(doc, name).Bind(found => found.Match(
                 Some: static live => IO.pure(live.Index),
                 None: () =>
                     (from defaults in Scopes.Acquired(Calls.Many(HatchPattern.GetDefaultHatchPatterns))

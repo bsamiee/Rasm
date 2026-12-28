@@ -50,16 +50,16 @@ public sealed record ZoneGrid {
     // --- [PUBLISHED]
 
     public static readonly ZoneGrid Iso5457 = new(
-        ZoneDivision.Centered, UnitsNet.Length.FromMillimeters(50), RevisionScheme.Iso7200.Symbols, ListSortDirection.Descending, ListSortDirection.Ascending,
+        ZoneDivision.Centered, UnitsNet.Length.FromMillimeters(50), RevisionScheme.Iso7200.Letters, ListSortDirection.Descending, ListSortDirection.Ascending,
         UnitsNet.Length.FromMillimeters(3.5m), new(Value: false, (UnitsNet.Length.FromMillimeters(210), true))) { Source = Publication.Iso5457.At("4.4") };
     public static readonly ZoneGrid JisZ8311 = new(
-        ZoneDivision.Even, UnitsNet.Length.FromMillimeters(75), RevisionScheme.Iso7200.Symbols, ListSortDirection.Descending, ListSortDirection.Ascending,
+        ZoneDivision.Even, UnitsNet.Length.FromMillimeters(75), RevisionScheme.Iso7200.Letters, ListSortDirection.Descending, ListSortDirection.Ascending,
         UnitsNet.Length.FromMillimeters(3.5m), true) { Source = Publication.JisZ8311.At("10") };
     public static readonly ZoneGrid AsmeY14 = new(
-        ZoneDivision.Even, UnitsNet.Length.FromInches(5.5m), RevisionScheme.Iso7200.Symbols, ListSortDirection.Ascending, ListSortDirection.Descending,
+        ZoneDivision.Even, UnitsNet.Length.FromInches(5.5m), RevisionScheme.Iso7200.Letters, ListSortDirection.Ascending, ListSortDirection.Descending,
         UnitsNet.Length.FromInches(0.24m), true) { Source = Publication.AsmeY14Part1.At("5.5 and Table 4-1") };
     public static readonly ZoneGrid Ncs = new(
-        ZoneDivision.Modular, UnitsNet.Length.FromInches(1.5m), RevisionScheme.Iso7200.Symbols, ListSortDirection.Ascending, ListSortDirection.Ascending,
+        ZoneDivision.Modular, UnitsNet.Length.FromInches(1.5m), RevisionScheme.Iso7200.Letters, ListSortDirection.Ascending, ListSortDirection.Ascending,
         UnitsNet.Length.FromInches(QuantityValue.FromTerms(7, 32)), true) { Source = Publication.Ncs.At("UDS 2.3, Drawing Area Coordinate System") };
 
     [MethodShape]
@@ -91,11 +91,7 @@ public sealed record ZoneGrid {
         return new(Letters[letter], cycle + 1);
     }
 
-    internal static int Ordered(ListSortDirection order, int count, int index)
-        => order switch {
-            ListSortDirection.Ascending => index,
-            ListSortDirection.Descending => count - 1 - index,
-        };
+    internal static int Ordered(ListSortDirection order, int count, int index) => order is ListSortDirection.Ascending ? index : count - 1 - index;
 }
 
 public sealed record SheetFrame {
@@ -116,22 +112,14 @@ public sealed record SheetFrame {
 
     public static readonly SheetFrame Iso5457 = new(
         UnitsNet.Length.FromMillimeters(20), UnitsNet.Length.FromMillimeters(10), LineWidth.Width070, LineWidth.Width035, ZoneGrid.Iso5457,
-        (UnitsNet.Length.FromMillimeters(10), LineWidth.Width070), (UnitsNet.Length.FromMillimeters(10), UnitsNet.Length.FromMillimeters(5))) {
-        Source = Publication.Iso5457.At("4.2 to 4.5"),
-    };
+        (UnitsNet.Length.FromMillimeters(10), LineWidth.Width070), (UnitsNet.Length.FromMillimeters(10), UnitsNet.Length.FromMillimeters(5))) { Source = Publication.Iso5457.At("4.2 to 4.5") };
     public static readonly SheetFrame JisZ8311 = new(
         UnitsNet.Length.FromMillimeters(20), new(UnitsNet.Length.FromMillimeters(10), (UnitsNet.Length.FromMillimeters(420), UnitsNet.Length.FromMillimeters(20))),
-        LineWidth.Width050, LineWidth.Width050, ZoneGrid.JisZ8311, (UnitsNet.Length.FromMillimeters(5), LineWidth.Width050)) {
-        Source = Publication.JisZ8311.At("6, 7 and 10"),
-    };
+        LineWidth.Width050, LineWidth.Width050, ZoneGrid.JisZ8311, (UnitsNet.Length.FromMillimeters(5), LineWidth.Width050)) { Source = Publication.JisZ8311.At("6, 7 and 10") };
     public static readonly SheetFrame AsmeY14 = new(
-        UnitsNet.Length.FromInches(0.5m), UnitsNet.Length.FromInches(0.5m), LineGroup.Asme.Wide, LineGroup.Asme.Narrow, ZoneGrid.AsmeY14) {
-        Source = Publication.AsmeY14Part1.At("Table 4-1 and 5.6"),
-    };
+        UnitsNet.Length.FromInches(0.5m), UnitsNet.Length.FromInches(0.5m), LineGroup.Asme.Wide, LineGroup.Asme.Narrow, ZoneGrid.AsmeY14) { Source = Publication.AsmeY14Part1.At("Table 4-1 and 5.6") };
     public static readonly SheetFrame Ncs = new(
-        UnitsNet.Length.FromInches(1.5m), UnitsNet.Length.FromInches(0.75m), LineGroup.Ncs.ExtraWide, LineGroup.Ncs.Narrow, ZoneGrid.Ncs) {
-        Source = Publication.Ncs.At("UDS 2.3, Sheet Layout"),
-    };
+        UnitsNet.Length.FromInches(1.5m), UnitsNet.Length.FromInches(0.75m), LineGroup.Ncs.ExtraWide, LineGroup.Ncs.Narrow, ZoneGrid.Ncs) { Source = Publication.Ncs.At("UDS 2.3, Sheet Layout") };
 
     [MethodShape]
     public static Fin<SheetFrame> Validated(
@@ -150,14 +138,14 @@ public enum LabelAnchor {
     Right,
 }
 
-[Description("Strokes, labels and filled outlines for a host to draw, in lengths on paper. A fill is a tint or lines. A key names what the marks show, with a sample of each drawn from the origin up to the size of a legend's swatch")]
+[Description("What a host draws, in lengths on paper. A fill is a tint or a hatch. A key names what the marks show, each with a sample on a legend's swatch")]
 public sealed record DrawingMarks(
     Seq<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> Strokes = default,
     Seq<(string Text, (UnitsNet.Length X, UnitsNet.Length Y) At, UnitsNet.Length Height, LabelAnchor Anchor)> Labels = default,
     Seq<(HatchFill Fill, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Outline)> Fills = default,
     Seq<(string Name, DrawingMarks Sample)> Key = default) {
     [Description("The same marks with each hatch as strokes, for a canvas that draws lines, text and tints alone")]
-    public DrawingMarks Ruled => this with {
+    public DrawingMarks Ruled() => this with {
         Strokes = Strokes + Fills.Bind(static area => area.Fill is HatchFill.Lined { Pen: var pen } lined
             ? lined.Lines(area.Outline).Map(line => (
                 Style: new StrokeStyle(LineType.Continuous, pen.IfNone(LineWidth.Width025)) { Rounded = line[0] == line[^1] }, Points: line)) : []),

@@ -58,13 +58,15 @@ internal sealed class ScaleTicks(Axis axis, Scale scale) {
     internal static Option<(double Step, int Divisions)> Nice(double least, Seq<(double Step, int Divisions)> ladder = default) {
         double most = ladder.Last.Map(static row => row.Step).IfNone(1d);
         return least <= 1d ? Decade(least)
-            : ladder.Find(row => row.Step >= least) || Decade(least / most).Map(held => (Step: held.Step * most, held.Divisions));
+            : ladder.Find(row => Reaches(row.Step, least)) || Decade(least / most).Map(held => (Step: held.Step * most, held.Divisions));
 
         static Option<(double Step, int Divisions)> Decade(double least)
             => Some(Math.Floor(Math.Log10(least))).Filter(double.IsFinite).Map(static held => (int)held)
                 .Bind(power => s_decade.Map(row => (
                         Step: row.Mantissa * Math.Pow(10d, int.Max(0, power + row.Shift)) / Math.Pow(10d, int.Max(0, -power - row.Shift)), row.Divisions))
-                    .Find(held => double.IsFinite(held.Step) && (held.Step >= least || (float)held.Step == (float)least)));
+                    .Find(held => double.IsFinite(held.Step) && Reaches(held.Step, least)));
+
+        static bool Reaches(double step, double least) => step >= least || (float)step == (float)least;
     }
 
     private Option<(double Step, int Divisions)> Interval(float least) {

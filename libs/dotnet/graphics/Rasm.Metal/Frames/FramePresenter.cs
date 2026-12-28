@@ -19,14 +19,16 @@ namespace Rasm.Metal.Frames;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Attachments of a render pass. A picture goes into the first color, and the others keep what they hold")]
+[Description("Attachments of a render pass, of Metal 3 unless it says otherwise. A picture goes into the first color, and the others keep what they hold")]
 public sealed record PassAttachments(
     Seq<MTLPixelFormat> Colors, MTLPixelFormat Depth = MTLPixelFormat.Invalid, MTLPixelFormat Stencil = MTLPixelFormat.Invalid, nuint Samples = 1) {
     private const int MostColors = 8;
 
+    public bool Metal4 { get; init; }
+
     public static PassAttachments Of(MTLRenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture);
 
-    public static PassAttachments Of(MTL4RenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture);
+    public static PassAttachments Of(MTL4RenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture) with { Metal4 = true };
 
     private static PassAttachments Of(MTLRenderPassColorAttachmentDescriptorArray colors, IMTLTexture? depth, IMTLTexture? stencil) {
         Seq<Option<IMTLTexture>> drawn = toSeq(Range(0, MostColors)).Map(slot => Optional(colors[slot].Texture)).Strict();
@@ -85,16 +87,22 @@ public sealed class FramePresenter {
 
     private sealed record Drawing(
         nuint Vertices, Seq<Record> Records, Seq<(MTLRenderStages Stage, IMTLTexture Texture)> Textures,
-        Lifetime<IMTLRenderPipelineState> Pipeline, Lifetime<IMTLDepthStencilState> Depth);
+        Lifetime<IMTLRenderPipelineState> Pipeline, Lifetime<IMTLDepthStencilState> Depth) {
+        internal Unit Released() => Seq<IDisposable>(Pipeline, Depth).Iter(static owner => owner.Dispose());
+    }
 
     private readonly PipelineCache _pipelines;
     private readonly TexturePool _textures;
 
     internal FramePresenter(PipelineCache pipelines, TexturePool textures) => (_pipelines, _textures) = (pipelines, textures);
 
+    [Description("Compiles what drawing this picture into such a pass takes, away from the calling thread. The first draw does it by itself, and waits for it")]
+    public IO<Unit> Prepare(PassAttachments pass, PresentedPicture picture)
+        => IO.liftAsync(environment => Task.Run(() => Prepared(_textures.Device, pass, picture), environment.Token)).Bind(static made => IO.lift(made.Map(static drawing => drawing.Released())));
+
     [Description("Draws a picture into an open pass, and changes the pipeline, depth and cull state of the pass")]
     public Fin<Unit> Draw(IMTLRenderCommandEncoder encoder, PassAttachments pass, PresentedPicture picture)
-        => Prepared(encoder.Device, pass, picture, metal4: false).Map(drawing => {
+        => Prepared(encoder.Device, pass with { Metal4 = false }, picture).Map(drawing => {
             using Lifetime<IMTLRenderPipelineState> pipeline = drawing.Pipeline;
             using Lifetime<IMTLDepthStencilState> depth = drawing.Depth;
             encoder.SetRenderPipelineState(pipeline.Value);
@@ -115,13 +123,13 @@ public sealed class FramePresenter {
     [Description("Draws a picture into an open pass of Metal 4, and keeps what the pass reads until these commands end, as Metal 4 does not")]
     public Fin<Unit> Draw(IMTL4RenderCommandEncoder encoder, GpuCommands commands, PassAttachments pass, PresentedPicture picture)
         => from buffer in Optional(encoder.CommandBuffer).ToFin(Fault.Of(MetalReason.Missing, nameof(IMTL4CommandEncoder.CommandBuffer)))
-           from drawing in Prepared(buffer.Device, pass, picture, metal4: true)
-           from held in Encoded(encoder, buffer, drawing).MapFail(error => Seq<IDisposable>(drawing.Pipeline, drawing.Depth).Iter(static owner => owner.Dispose()).Return(error))
+           from drawing in Prepared(buffer.Device, pass with { Metal4 = true }, picture)
+           from held in Encoded(encoder, buffer, drawing).MapFail(error => drawing.Released().Return(error))
            select held.Iter(owner => commands.Keep(owner));
 
     // --- [PLACES]
 
-    private Fin<Drawing> Prepared(IMTLDevice device, PassAttachments pass, PresentedPicture picture, bool metal4)
+    private Fin<Drawing> Prepared(IMTLDevice device, PassAttachments pass, PresentedPicture picture)
         => from color in Converted(picture.Color, picture.Texture.PixelFormat, pass.Colors.Head.IfNone(MTLPixelFormat.Invalid))
            let view = picture.Place.Match(Left: static _ => Option<PictureView>.None, Right: static held => Some(held))
            let sections = view.Map(static held => held.Sections).IfNone(ReadOnlyMemory<Vector4>.Empty)
@@ -147,7 +155,7 @@ public sealed class FramePresenter {
            from depth in _pipelines.DepthTest(tested.Map(static held => held.DepthCompare).IfNone(MTLCompareFunction.Always), tested.Exists(static held => held.WritesDepth))
            from pipeline in _pipelines.Presenting(new PresentKey(pass, placed.Vertex,
                KernelRecord.Kernel(sections.IsEmpty ? ShaderFunction.ImagingPresentFragment : ShaderFunction.ImagingPresentSectionedFragment).Entry,
-               color.Map(static mapping => mapping.destination.alpha), picture.Blends, metal4))
+               color.Map(static mapping => mapping.destination.alpha), picture.Blends))
                .MapFail(error => fun(depth.Dispose)().Return(error))
            select new Drawing(placed.Vertices, [
                placed.Record, Record.Of(MTLRenderStages.Fragment, 0, uniforms),

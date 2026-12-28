@@ -1,6 +1,7 @@
 using System.Numerics;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
@@ -25,10 +26,14 @@ internal static class Grounds {
         return new() {
             time = weather.Time, surroundings = Atmospheres.Around(weather.Surroundings.Map(static around => around.Environment)), storm = stated.Storm.Parameters(), ground = stated.Ground.Parameters(working: Gamut.StandardRgb),
             view = Atmospheres.Upright(weather.Camera), level = (float)stated.Level.Meters, steps = (uint)stated.Steps,
-            light = new effect_ground_light {
-                direction = stated.Sun.Map(static sun => Vector3.Normalize(Atmospheres.Upright(sun.Direction))).IfNone(Vector3.UnitY),
-                sun = stated.Sun.Map(static sun => sun.Radiance * (float)double.Pow(double.Sin((double)sun.Radius.Radians), 2d)).IfNone(Vector3.Zero), sky = stated.Sky,
-            },
+            light = Lit(stated.Sun, stated.Sky),
         };
     }
+
+    [Description("Light on what stands or lies on the ground, in a world with y up")]
+    internal static effect_ground_light Lit(Option<EffectLamp.Distant> sun, Vector3 sky)
+        => new() {
+            direction = sun.Map(static held => Vector3.Normalize(Atmospheres.Upright(held.Direction))).IfNone(Vector3.UnitY),
+            sun = sun.Map(static held => held.Radiance * (float)double.Pow(double.Sin((double)held.Radius.Radians), 2d)).IfNone(Vector3.Zero), sky = sky,
+        };
 }

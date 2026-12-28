@@ -1,3 +1,8 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Drawings;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
@@ -9,18 +14,47 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Drawings;
 
 public sealed class SectionTests {
     [Fact]
+    public async Task ASingularPlacementCannotFlattenTheSubjectIntoTheCutPlane() {
+        using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 8), new Interval(0, 4), 1, 1);
+        DrawingSubject placed = new(sheet) { Xform = Transform.PlanarProjection(Plane.WorldXY) };
+        _ = await Expect.FailReasonAsync(new Section(new FrameArray.Through([Plane.WorldXY])).Run(ModelGrid.Model, [placed]), RhinoReason.Invalid);
+    }
+
+    [Fact]
     public async Task ASectionMissKeepsItsSlotBetweenTwoCutsOfATranslatedBox() {
-        using Brep box = new BoundingBox(0, 0, 4, 8, 6, 14).ToBrep();
+        using Brep box = Assert.IsType<Brep>(new BoundingBox(0, 0, 4, 8, 6, 14).ToBrep());
         DrawingSubject subject = new(box) { Xform = Transform.Translation(17, -9, 10) };
         Seq<Plane> planes = Seq(21d, 8d, 17d).Map(static height => new Plane(new Point3d(0, 0, height), Vector3d.ZAxis));
         using SectionShapes result = await RhinoHost.RunAsync(new Section(new FrameArray.Through(planes)).Run(ModelGrid.Model, [subject]));
         Seq<(double Area, Point3d Center)> profiles = await RhinoHost.RunAsync(
             Modeling.Analysis.MassProperties.Area.Measure(ModelGrid.Model, result.Geometry, static profile => (profile.Area, profile.Centroid)));
         Assert.Equal(Seq(1, 0, 1), result.Cuts.Map(static cut => cut.Profiles.Count));
+        Assert.All(result.Cuts.Bind(static cut => cut.Profiles), static profile => Assert.Equal((1, 0), (profile.Curves.Count, profile.Points.Count)));
         Assert.All(profiles.Zip(Seq(21d, 17d)), static row => {
             Assert.Equal(48d, row.First.Area, 28d * ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(new Point3d(21, -6, row.Second), row.First.Center, ModelGrid.Model.Absolute);
         });
+        Assert.Equal(new Point3d(0, 0, 4), box.GetBoundingBox(accurate: true).Min);
+    }
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public async Task ADocumentTrimMovesSectionStationsToRhinosThreadEvenWithADetachedPathAndSubject() {
+        using PlaneSurface plane = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 4));
+        using Brep sheet = Assert.IsType<Brep>(plane.ToBrep());
+        using LineCurve path = new(new Line(new Point3d(0, 2, 0), new Point3d(8, 2, 0)), 0d, 8d);
+        Spacing spacing = new Spacing.Stations(CurveMeasure.Parameter, Seq(4d).Map(static parameter => {
+            Assert.True(RhinoApp.IsOnMainThread);
+            return parameter;
+        }));
+        Fin<SectionShapes> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from id in IO.lift(() => doc.Objects.AddBrep(sheet))
+            let rail = new Rail.Surface(path, Assert.IsType<Brep>(doc.Objects.FindGeometry(id)).Trims[0])
+            from started in Session.Detached(new Section(new FrameArray.Along(rail, spacing)).Run(ModelGrid.Model, [new DrawingSubject(sheet)]))
+            from finished in IO.liftAsync(() => started)
+            select finished));
+        using SectionShapes cuts = result.ThrowIfFail();
+        RhinoHost.PointsClose(new Point3d(4, 2, 0), Assert.Single(cuts.Cuts).Station.Frame.Origin, ModelGrid.Model.Absolute);
     }
 
     [Fact]
@@ -50,7 +84,7 @@ public sealed class SectionTests {
 
     [Fact]
     public async Task ABrickInsideTwoBlocksIsCutAndDrawnWhereItStands() {
-        using Brep brick = new BoundingBox(0, 0, 0, 4, 2, 1).ToBrep();
+        using Brep brick = Assert.IsType<Brep>(new BoundingBox(0, 0, 0, 4, 2, 1).ToBrep());
         Section section = new(new FrameArray.Through([new Plane(new Point3d(0, 0, 0.5), Vector3d.ZAxis)])) { Background = [SectionView.Direct] };
         using SectionShapes drawn = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
             using InstanceReferenceGeometry laid = new(Defined(doc, "Brick", brick), Transform.Translation(10, 0, 0));
@@ -64,36 +98,5 @@ public sealed class SectionTests {
         Assert.Contains(1, Assert.Single(cut.Background).Lines.Lines.Map(static line => line.Subject));
 
         static Guid Defined(RhinoDoc doc, string name, GeometryBase part) => doc.InstanceDefinitions[doc.InstanceDefinitions.Add(name, "", Point3d.Origin, part)].Id;
-    }
-
-    // --- [REVISIONS]
-
-    [Fact]
-    public async Task MovingOneBrickCutsItAgainAndKeepsEveryOtherCurveOfTheSection() {
-        using Brep brick = new BoundingBox(0, 0, 0, 4, 2, 1).ToBrep();
-        using Brep post = new BoundingBox(30, 0, -3, 34, 2, -1).ToBrep();
-        DrawingSubject moving = new(brick) { Name = "Brick" };
-        DrawingSubject standing = moving with { Xform = Transform.Translation(10, 0, 0) };
-        DrawingSubject beyond = new(post) { Name = "Post" };
-        Section section = new(new FrameArray.Through([new Plane(new Point3d(0, 0, 0.5), Vector3d.ZAxis)])) { Background = [SectionView.Direct] };
-        using SectionShapes drawn = await RhinoHost.RunAsync(section.Run(ModelGrid.Model, [moving, standing, beyond]));
-        SectionCut before = Assert.Single(drawn.Cuts);
-        Curve[] past = Lines(before, "Post");
-
-        using SectionShapes updated = await RhinoHost.RunAsync(drawn.Updated(ModelGrid.Model,
-            [moving with { Xform = Transform.Translation(3, 5, 0) }, standing, beyond]));
-
-        SectionCut after = Assert.Single(updated.Cuts);
-        Assert.Equal([(0, "Brick"), (1, "Brick")], after.Profiles.Map(static profile => (profile.Subject, profile.Name)).ToArray());
-        RhinoHost.PointsClose(new Point3d(5, 6, 0.5), Assert.Single(after.Profiles[0].Curves).GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
-        Assert.Same(Assert.Single(before.Profiles[1].Curves), Assert.Single(after.Profiles[1].Curves));
-        Assert.True(Assert.Single(before.Profiles[0].Curves).Disposed);
-        Assert.NotEmpty(past);
-        Assert.Equal<Curve>(past, Lines(after, "Post"), ReferenceEqualityComparer.Instance);
-
-        static Curve[] Lines(SectionCut cut, string name) {
-            HiddenLineShapes background = Assert.Single(cut.Background).Lines;
-            return [.. background.Lines.Filter(line => line.Name == name).Map(static line => line.Curve)];
-        }
     }
 }

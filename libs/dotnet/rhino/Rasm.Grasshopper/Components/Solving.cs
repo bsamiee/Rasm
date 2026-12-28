@@ -25,7 +25,7 @@ internal interface IPinned {
     public object Read(Solving at);
 }
 
-public sealed record Iteration<TInput>(TInput Input, Solving At) where TInput : notnull;
+public sealed record Iteration<TInput>(TInput Input) where TInput : notnull;
 
 public readonly union PortData<T>(Pear<T>, Twig<T>, Tree<T>) where T : notnull;
 
@@ -50,20 +50,17 @@ public sealed record Indexing(Seq<int> Values, IndexModifier Modifier) {
 internal sealed class IterationWrites {
     private readonly Atom<(Option<Seq<Action>> Writes, Seq<Action> Notices)> _pending = Atom((Some(Seq<Action>()), Seq<Action>()));
 
-    internal Unit Add(Action write) => ignore(_pending.Swap(held => (held.Writes.Map(writes => writes.Add(write)), held.Notices)));
+    internal Seq<Action> Results => _pending.Value switch { (var writes, var notices) => notices + writes.IfNone([]) };
 
-    internal Unit Notify(Action send, bool reject = false)
-        => ignore(_pending.Swap(held => (reject ? None : held.Writes, held.Notices.Add(send))));
+    internal Unit Add(Action write) => ignore(_pending.Swap(held => held with { Writes = held.Writes.Map(writes => writes.Add(write)) }));
 
-    internal Seq<Action> Results(bool accepted) {
-        (Option<Seq<Action>> writes, Seq<Action> notices) = _pending.Value;
-        return accepted ? notices + writes.IfNone([]) : notices;
-    }
+    internal Unit Notify(Action send) => ignore(_pending.Swap(held => held with { Notices = held.Notices.Add(send) }));
+
+    internal Unit Reject() => ignore(_pending.Swap(static held => held with { Writes = None }));
 }
 
 internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<RhinoDoc> document, Component owner, PortSet ports) {
     private readonly Lazy<ParameterLayout> _layout = new(() => new(owner, ports));
-    private Seq<Action>[] _pending = [];
     private volatile Fin<Unit> _status = unit;
     private HashMap<Widgets.WidgetInstances, Seq<object>> _widgets;
     private Seq<IterationPreview> _previews;
@@ -76,6 +73,7 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
     internal Option<Widgets.PoseFrame> Frame { get; init; }
     internal Option<AnimationFrame> Animation { get; init; }
     internal Option<KeptGeneration> Kept { get; private set; }
+    internal ImmutableArray<IterationWrites> Writes { get; private set; } = [];
     internal bool Ready => _status.IsSucc;
     internal ParameterLayout Layout => _layout.Value;
 
@@ -123,16 +121,14 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
         => Admitted(() => Session.Run(IO.lift(phase).Flatten().Scoped(Some(Environment))));
 
     internal Unit Prepare(int count, Option<KeptGeneration> kept) {
-        (_pending, Kept) = (new Seq<Action>[count], kept);
+        (Writes, Kept) = ([.. Enumerable.Range(0, count).Select(static _ => new IterationWrites())], kept);
         return unit;
     }
 
-    internal Unit Stage(int index, Seq<Action> actions) => ignore(_pending[index] = actions);
-
     internal Unit Commit() {
-        Seq<Action>[] batches = _pending;
-        _pending = [];
-        return ignore(Admitted(() => Try.lift(() => toSeq(batches).Bind(static batch => batch).Iter(write => {
+        ImmutableArray<IterationWrites> batches = Writes;
+        Writes = [];
+        return ignore(Admitted(() => Try.lift(() => toSeq(batches).Bind(static batch => batch.Results).Iter(write => {
             solution.Token.ThrowIfCancellationRequested();
             write();
         })).Run()));
@@ -149,7 +145,6 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
 public sealed class Solving : IProgress<double> {
     private readonly ComponentHost _host;
     private readonly ComponentRun _run;
-    private readonly IterationWrites _writes;
 
     public IDataAccess Access { get; }
 
@@ -157,8 +152,13 @@ public sealed class Solving : IProgress<double> {
 
     public Seq<Solving> Iterations { get; internal init; } = [];
 
-    internal Solving(ComponentHost host, ComponentRun run, IDataAccess access, EnvIO environment, IterationWrites writes)
-        => (_host, _run, Access, Environment, _writes) = (host, run, access, environment, writes);
+    internal Solving(ComponentHost host, ComponentRun run, IDataAccess access, EnvIO environment) => (_host, _run, Access, Environment) = (host, run, access, environment);
+
+    internal Seq<Solving> Rows => Iterations.IsEmpty ? [this] : Iterations;
+
+    internal Solving Over(Seq<Solving> rows) => Iterations.IsEmpty ? this : new(_host, _run, rows[0].Access, Environment) { Iterations = rows };
+
+    private IterationWrites Writes => _run.Writes[Index];
 
     public int Index => Access.Index;
 
@@ -222,9 +222,7 @@ public sealed class Solving : IProgress<double> {
 
     public bool Changed(LambdaExpression member)
         => Ports.Select(member, Side.Input)
-            .Exists(port => port.Placement is Placement.Repeated
-                ? Layout.Repeated(port.Key).Exists(Access.HasInputChanged)
-                : Layout.Located(port, Side.Input).Exists(Access.HasInputChanged));
+            .Exists(port => Layout.Inlets(port).Exists(Access.HasInputChanged));
 
     internal Fin<Conditions> Conditions => Tolerance.Map(tolerances => new Conditions(tolerances) { Progress = Some(Progress) });
 
@@ -267,7 +265,7 @@ public sealed class Solving : IProgress<double> {
 
     // --- [EFFECTS]
 
-    internal Unit Write(Action write) => _writes.Add(write);
+    internal Unit Write(Action write) => Writes.Add(write);
 
     internal Unit Written(int index, ITree tree)
         => Write(Count switch {
@@ -284,21 +282,23 @@ public sealed class Solving : IProgress<double> {
         => Write(() => _run.Stage(new IterationPreview(Index, preview, meta.IfNone(MetaData.Empty),
             output.Bind(port => Layout.Located(Ports.Bound(Side.Output, port), Side.Output).ToOption()).Map(index => Layout.Outputs[index].InstanceId), Playback)));
 
-    internal Unit Solved(Func<Fin<IterationResult>> solve)
-        => Finished(() => _run.Kept.Match(Some: kept => kept.Result(this, solve), None: solve).Bind(result => result.Write(this)));
+    internal Unit Solved(Func<Seq<int>, Fin<IterationResult>> solve)
+        => _run.Kept.Match(
+            Some: kept => kept.Answer(Rows, solve),
+            None: () => solve(toSeq(Enumerable.Range(0, Rows.Count)).Strict()).Match(
+                Succ: result => Rows.Map(static (at, place) => (At: at, Place: place)).Iter(row => ignore(row.At.Finished(() => result.Row(row.Place).Bind(held => held.Write(row.At))))),
+                Fail: error => Rejected(Rows, error)));
 
-    internal Unit Finished(Func<Fin<Unit>> solve)
-        => Try.lift(solve).Run().Match(
-            Succ: _ => _run.Stage(Index, _writes.Results(accepted: true)),
-            Fail: error => Rejected(error));
+    internal Unit Finished(Func<Fin<Unit>> solve) => Try.lift(solve).Run().IfFail(error => Rejected(Rows, error));
 
-    internal Unit Rejected(Error error, MessageLevel absent = MessageLevel.Error)
-        => SolveNotice.Cancels(error) ? SolveNotice.Reported(Access, error, absent)
-            : _run.Stage(Index, _writes.Results(accepted: false).Add(() => SolveNotice.Reported(Access, error, absent)));
+    internal static Unit Rejected(Seq<Solving> rows, Error error, MessageLevel absent = MessageLevel.Error)
+        => SolveNotice.Cancels(error)
+            ? SolveNotice.Reported(rows[0].Access, error, absent)
+            : rows.Iter(static row => ignore(row.Writes.Reject())).Return(rows[0].Writes.Notify(() => SolveNotice.Reported(rows[0].Access, error, absent)));
 
     public IO<Unit> Notify(params Seq<SolveNotice> notices)
-        => IO.lift(() => _writes.Notify(() => notices.Iter(notice => notice.Sent(Access)),
-            notices.Exists(static notice => notice.Level is MessageLevel.Error)));
+        => when(notices.Exists(static notice => notice.Level is MessageLevel.Error), IO.lift(() => Rows.Iter(static row => ignore(row.Writes.Reject())))).As()
+            >> IO.lift(() => Writes.Notify(() => notices.Iter(notice => notice.Sent(Access))));
 
     public IO<Unit> Label(string text) => IO.lift(() => Write(() => _run.Labelled(Index, text)));
 

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using BitFaster.Caching;
 using CommunityToolkit.HighPerformance;
 using Foundation;
 using Metal;
@@ -65,14 +66,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     }
 
     [Description("Holds what a host's commands read until they end or are dropped. This stream retains them, so it is closed as soon as they are written, and they never wait for themselves")]
-    private Unit Followed(IMTLCommandBuffer commands) {
-        WorkEnd end = new(() => _ = PublishAsync(Errors.Closed, default));
-        commands.AddCompletedHandler(command => {
-            Completed(command);
-            end.Reached();
-        });
-        return unit;
-    }
+    private Unit Followed(IMTLCommandBuffer commands) => WorkEnd.Follow(commands, done => done.Match(Some: Completed, None: () => _ = PublishAsync(Errors.Closed, default)));
 
     internal static Fin<IMTLCommandBuffer> Opened(IMTLCommandQueue queue) {
         using MTLCommandBufferDescriptor descriptor = new() { ErrorOptions = MTLCommandBufferErrorOption.EncoderExecutionStatus };
@@ -81,15 +75,15 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     // --- [TRANSFERS]
 
-    internal Fin<Unit> Output(Option<IO<Unit>> publishing, Option<IMTLTexture> source, Option<FrameTextures> frame,
+    internal Fin<Unit> Output(Option<IO<Unit>> publishing, Option<IMTLTexture> source, Option<FrameOrder> order,
         Action<(double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd), Fin<Unit>> completed)
-        => publishing.Match(Some: static work => Some(work), None: () => source.Bind(texture => frame.Map(textures => (Source: texture, Target: textures.Write.Texture, textures.Region))).Traverse(written => Fault.Unless(
+        => publishing.Match(Some: static work => Some(work), None: () => source.Bind(texture => order.Bind(static held => held.Textures).Map(textures => (Source: texture, Target: textures.Write.Texture, textures.Region))).Traverse(written => Fault.Unless(
             (written.Target.Width, written.Target.Height) == (written.Source.Width, written.Source.Height) && written.Target.ArrayLength >= written.Source.ArrayLength,
             MetalReason.Mismatch, ((written.Source.Width, written.Source.Height, written.Source.ArrayLength), (written.Target.Width, written.Target.Height, written.Target.ArrayLength)))
             .Bind(_ => Transfer(written.Source, written.Target, written.Region, None))).As())
             .Map(output => {
                 _onComplete = completed;
-                _copyOutput = output.IfNone(() => IO.pure(unit)).Bind(_ => IO.lift(() => frame.Iter(textures => textures.Signals.Iter(signal =>
+                _copyOutput = output.IfNone(() => IO.pure(unit)).Bind(_ => IO.lift(() => order.Iter(held => held.Signals.Iter(signal =>
                     Settled().RootCommandBuffer.EncodeSignal(signal.Event, signal.Value)))));
                 return unit;
             });
@@ -210,6 +204,12 @@ internal sealed class CommandStream : MPSCommandBuffer {
     internal static unsafe Fin<PixelFrame> Numbered(IMTLBuffer shared, PixelExtent extent, PixelContent content)
         => PixelFrame.Integers(new ReadOnlySpan<uint>((void*)shared.Contents, extent.Width * extent.Height).ToArray().AsMemory().AsMemory2D(extent.Height, extent.Width), extent)
             .Map(frame => frame.As(content));
+
+    // --- [PIPELINES]
+
+    internal IO<Lifetime<ComputeProgram>> Kernel(KernelRecord record) => Pipelines.Kernel(record, compiles: Purpose is not CommandPurpose.Lent);
+
+    internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelRecord record, MTLPixelFormat target) => Pipelines.Drawing(record, target, compiles: Purpose is not CommandPurpose.Lent);
 
     // --- [ENCODERS]
 

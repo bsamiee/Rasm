@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Geometry.Curves;
@@ -6,6 +7,7 @@ using Rasm.Geometry.Meshes;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Relief;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
@@ -76,6 +78,10 @@ public sealed record MaterialSupply(SurfaceTexture Texture,
     public material_supply_basis Basis { get; init; }
 
     public MaterialSupply(SurfaceTexture texture, material_property property) : this(texture, MaterialPlane.Every(property)) { }
+
+    [Description("What was measured on an object, in a texture that holds its values")]
+    public MaterialSupply(SurfaceTexture texture, MeasuredPlane plane) : this(texture, plane.Property)
+        => (Radius, Basis) = (Some(UnitsNet.Length.FromMeters(plane.Radius)), material_supply_basis.@object);
 
     internal unsafe material_supply Parameters(MaterialLibrary library, PinnedMemory pins) {
         material_supply supply = new() {
@@ -152,6 +158,25 @@ public closed record GivenOutline {
 
         [Description("Most an edge may leave its curve by. Omit for the finest a drawing holds")]
         public Option<UnitsNet.Length> Flatness { get; init; }
+
+        [Description("Words of its pieces that nothing in the design looks for. A piece so named shows what the design lays where no name fits")]
+        public Seq<string> Unmatched { get; private init; }
+
+        [Description("""
+            Pieces named as a drawing or its layers name them: what each is made of, then what a finish looks for, as satinwood and shaded. One word stands for both, and case and spaces do not count.
+            What lies inside follows the even-odd rule. Each is cut from a place of its own in the stock, as far from the others as the whole is wide, and another seed cuts them elsewhere
+            """)]
+        public static Drawing Of(MaterialDesign design, Seq<(VectorPath Outline, Seq<string> Words)> pieces, uint seed = 0u) {
+            Seq<string> names = design.Names;
+            FrozenDictionary<string, Option<string>> known = pieces.Bind(static piece => piece.Words).Distinct().ToFrozenDictionary(identity,
+                word => names.Find(name => string.Compare(name, word, CultureInfo.InvariantCulture, CompareOptions.IgnoreCase | CompareOptions.IgnoreSymbols) is 0));
+            Vector3 spread = new VectorPath(pieces.Bind(static piece => piece.Outline.Subpaths).Strict()).Bounds.Map(static box => new Vector3((float)box.Size.X, (float)box.Size.Y, 0f)).IfNone(Vector3.Zero);
+            return new Drawing(pieces.Map(piece => new DrawnUnit(piece.Outline) { Lot = piece.Words.Head.Map(Entry), Kind = piece.Words.Last.Map(Entry) }).Strict()) {
+                Rule = VectorFillRule.EvenOdd, Stock = new Region_stock { spread = spread, seed = seed }, Unmatched = toSeq(known).Filter(static word => word.Value.IsNone).Map(static word => word.Key).Strict(),
+            };
+
+            LayoutEntry Entry(string word) => LayoutEntry.Of(known[word].IfNone(word));
+        }
 
         internal unsafe material_drawing* Parameters(PinnedMemory pins) {
             VectorOutlines outlines = new();

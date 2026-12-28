@@ -3,11 +3,11 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.Marshalling;
 using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.Win32.SafeHandles;
+using Rasm.ClangSharp;
+using Rhino;
 using Rhino.Display;
 using Rhino.Runtime;
 
@@ -30,35 +30,27 @@ public delegate T SentEntry<TValue, out T>(TValue* value) where TValue : unmanag
 internal sealed record HostArchive(
     [property: JsonPropertyName("archive3dm")] int Version, [property: JsonPropertyName("opennurbs")] int OpenNurbs, [property: JsonPropertyName("data")] byte[] Data);
 
-internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid(ownsHandle: true) {
-    public static Fin<NativeSession> Open(Guid product)
+internal static unsafe class NativeSession {
+    public static Fin<NativeResource> Open(Guid product)
         => OperatingSystem.IsMacOS()
-            ? use(static () => new NativeSession()).Bind(held => IO.lift(() => Adopted(held, product))).BracketFail().RunSafe()
-                .MapFail(static error => error.ToException() is TypeInitializationException { InnerException: { } cause } ? Error.New(cause) : error)
+            ? Try.lift(() => {
+                rhino_session* opened = null;
+                rhino_status status = DocumentNative.rhino_session_open(product, &opened);
+                NativeResource held = new((nint)opened, static address => DocumentNative.rhino_session_close((rhino_session*)address));
+                return status.ToFin(product, held).MapFail(error => Calls.Disposed(Seq(held)).Return(error));
+            }).Run().MapFail(static error => error.ToException() is TypeInitializationException { InnerException: { } cause } ? Error.New(cause) : error)
             : Fault.Of(RhinoReason.Unsupported, product);
 
-    private static Fin<NativeSession> Adopted(NativeSession held, Guid product) {
-        rhino_session* opened = null;
-        rhino_status status = DocumentNative.rhino_session_open(product, &opened);
-        held.SetHandle((nint)opened);
-        return status.ToFin(product, held);
-    }
-
-    protected override bool ReleaseHandle() {
-        DocumentNative.rhino_session_close((rhino_session*)handle);
-        return true;
-    }
-
-    public Fin<T> Invoke<T>(object subject, SessionEntry<T> entry) where T : unmanaged {
-        T value = default;
-        SafeHandleMarshaller<NativeSession>.ManagedToUnmanagedIn held = new();
-        try {
-            held.FromManaged(this);
-            return entry((rhino_session*)held.ToUnmanaged(), &value).ToFin(subject, value);
-        } catch (ObjectDisposedException) when (IsClosed) {
-            return Fault.Of(RhinoReason.Missing, subject);
-        } finally {
-            held.Free();
+    extension(NativeResource session) {
+        public Fin<T> Invoke<T>(object subject, SessionEntry<T> entry) where T : unmanaged {
+            try {
+                return session.Retained(address => {
+                    T value = default;
+                    return entry((rhino_session*)address, &value).ToFin(subject, value);
+                });
+            } catch (ObjectDisposedException) when (session.IsClosed) {
+                return Fault.Of(RhinoReason.Missing, subject);
+            }
         }
     }
 }
@@ -151,6 +143,8 @@ public static unsafe class Native {
 
     // --- [VALUES]
 
+    internal static rhino_object Address(RhinoDoc doc, Guid id) => new() { document = doc.RuntimeSerialNumber, id = id };
+
     public static rhino_color Argb(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
 
     public static Color Argb(rhino_color color) => Color.FromArgb(unchecked((int)color.argb));
@@ -229,7 +223,7 @@ public static unsafe class Native {
 
     public static Fin<T> Value<T>(object subject, NativeEntry<T> entry, params ReadOnlySpan<object?> held) where T : unmanaged {
         T value = default;
-        Fin<NativeSession> session = Session.Native;
+        Fin<NativeResource> session = Session.Native;
         try {
             return session.IsFail ? (Error)session : entry(&value).ToFin(subject, value);
         } finally {
@@ -355,8 +349,7 @@ public static unsafe class RowReceiver {
         => new(subject, (rows, count, take) => Each(count, index => take(index).Bind(made => read(((TRow*)rows)[index], made))));
 
     private static Fin<Seq<T>> Each<T>(int count, Func<int, Fin<T>> read)
-        => toSeq(Enumerable.Range(0, count)).TraverseM(index => read(index).MapFail(error => Error.Many(error.FoldM(leaf =>
-            Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } fault ? fault.At(index) : leaf)).As()))).As().Map(static values => values.Strict());
+        => toSeq(Enumerable.Range(0, count)).TraverseM(index => read(index).MapFail(error => error.Indexed(index))).As().Map(static values => values.Strict());
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     internal static rhino_status Received(void* context, void* rows, nuint count, ON_Geometry** geometry)

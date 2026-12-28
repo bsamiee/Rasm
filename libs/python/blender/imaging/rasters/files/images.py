@@ -24,7 +24,7 @@ import PyOpenColorIO
 from rasm.rasters.color.processors import interop_space, named_space
 from rasm.rasters.files.buffers import applied, by_rows, channel_indices, channel_selection, checked, Depth, pixels, premultiplied, rgba, srgb_curve
 from rasm.rasters.files.formats import Codec, Deflate, Format, Plain, Storage
-from rasm.records.faults import combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import combined, completed, Fault, Outcome, present, Reason
 from rasm.records.files import atomic_write, make_folder
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -300,7 +300,7 @@ def read_file(
     name = str(path)
 
     def by_name(space: str) -> Outcome[PyOpenColorIO.ColorSpace]:
-        return named_space(config, space).to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName(), member=space))
+        return present(config.getName(), space, named_space(config, space))
 
     requested = None if colorspace is None else by_name(colorspace)
 

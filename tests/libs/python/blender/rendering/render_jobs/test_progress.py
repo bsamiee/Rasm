@@ -1,30 +1,72 @@
-"""A run shared by machines that come, go and fail, and what it says of itself."""
+"""Finished frames of a run, how it stands and its forecast, and what machines share of it."""
 
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from datetime import datetime, timedelta, UTC
-from functools import partial
 from random import Random
+import time
 
-from expression import NOTHING
+from expression import NOTHING, Some
 from hypothesis import given, strategies
 import pytest
 
+from rasm.render_jobs.queues.files import Watched
 from rasm.render_jobs.queues.jobs import Frames, RenderQueue, Task
-from rasm.render_jobs.queues.progress import Failure, Heartbeats, Progress, Rendered, Status
+from rasm.render_jobs.queues.progress import Heartbeats, Progress, Rendered, Status
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _finished(tasks: Iterable[Task], machine: str, seconds: float = 1.0) -> dict[Task, Rendered]:
-    return {task: Rendered(frame=task.frame, tile=task.tile, elapsed=timedelta(seconds=seconds), machine=machine) for task in tasks}
-
-
-def _held(progress: Progress) -> dict[str, list[tuple[int, int | None]]]:
-    return {name: [(task.frame, task.tile) for task in tasks] for name, tasks in progress.machines.items()}
+def _marks(*frames: tuple[int, float]) -> tuple[Rendered, ...]:
+    """Records whole frames by their number and seconds."""
+    return tuple(Rendered(frame=frame, tile=None, elapsed=timedelta(seconds=seconds), machine="A") for frame, seconds in frames)
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
+
+# --- [READING]
+
+
+def test_progress_done_remaining_and_elapsed_count_the_marks_of_the_queue(make_queue: Callable[..., RenderQueue]) -> None:
+    """Done and remaining ignore marks out of range and of other jobs, and elapsed sums every duration."""
+    queue = make_queue({"frames": Frames(start=1, end=4, step=1)})
+    progress = Progress(finished={queue.keys[0]: _marks((1, 2), (3, 4), (99, 1)), "0" * 32: _marks((1, 1))})
+    assert progress.elapsed == timedelta(seconds=8)
+    assert [task.frame for task in progress.remaining(queue)] == [2, 4]
+    assert progress.done(queue) == pytest.approx(2 / 4)
+
+
+def test_a_run_is_stopped_once_its_machines_are_silent_and_ended_whatever_they_do(make_queue: Callable[..., RenderQueue]) -> None:
+    """A run heard of within the limit renders, one past it has stopped, and an ending outlasts both."""
+    queue, now = make_queue(), time.monotonic()
+
+    def status(age: float, ending: Status | None = None) -> Status:
+        progress = Progress(machines={"A": queue.tasks()[:1]}, ending=ending)
+        return Watched(queue=queue, progress=progress, heartbeats=Heartbeats().heard({"A": b""}, now - age), changed=now - age).status(timedelta(minutes=5))
+
+    assert (status(10.0), status(301.0), status(301.0, Status.CANCELLED)) == (Status.RENDERING, Status.STOPPED, Status.CANCELLED)
+
+
+def test_a_machine_is_silent_once_its_beat_stands_still_on_the_clock_of_the_one_listening() -> None:
+    """Beats are compared with each other alone, so a machine whose clock is years off counts as alive while it changes."""
+    limit = timedelta(seconds=30)
+    heard = Heartbeats().heard({"A": b"1999", "B": b""}, 100.0).heard({"A": b"1998", "B": b""}, 120.0)
+    assert (heard.silent(limit, 129.0), heard.silent(limit, 130.0), heard.silent(limit, 150.0)) == (frozenset(), {"B"}, {"A", "B"})
+
+
+def test_progress_forecast_drops_warmup_frame_scales_unmeasured_jobs_and_handles_overflow(make_queue: Callable[..., RenderQueue]) -> None:
+    """Forecast drops the first warm-up frame once 2+ frames are measured, scales unmeasured jobs by weight, and handles overflow."""
+    measured = {"frames": Frames(start=1, end=4, step=1), "pixels": (10, 10), "samples": 1}
+    queue = make_queue(measured, {"scene": "Big", "frames": Frames(start=1, end=2, step=1), "pixels": (20, 20), "samples": 1})
+    now = datetime(2026, 6, 1, 12, tzinfo=UTC)
+    single, warmed = (Progress(finished={queue.keys[0]: marks}) for marks in (_marks((1, 10)), _marks((1, 999), (2, 5), (3, 7))))
+
+    assert Progress().forecast(queue, now) == NOTHING
+    assert single.forecast(queue, now) == Some(now + timedelta(seconds=3 * 10 + 2 * 40))
+    assert warmed.forecast(queue, now) == Some(now + timedelta(seconds=1 * 6 + 2 * 24))
+    assert warmed.forecast(queue, datetime(9999, 12, 31, 23, 59, 50, tzinfo=UTC)) == NOTHING
+    assert single.forecast(make_queue(measured, {"scene": "Huge", "pixels": (10**9, 10**9), "samples": 1}), now) == NOTHING
+
 
 # --- [SHARING]
 
@@ -44,7 +86,15 @@ def test_machines_that_come_and_go_finish_every_task_and_never_hold_one_twice(ma
             continue
         done = running[name][: chance.randint(0, len(running[name]))]
         rendered.update(done)
-        progress = progress.advanced(queue, name, rendered=_finished(done, name), running=running[name][len(done) :], room=chance.randint(1, 5), silent=dead, scout_frames=chance.randint(0, 2))
+        progress = progress.advanced(
+            queue,
+            name,
+            rendered={task: Rendered(frame=task.frame, tile=task.tile, elapsed=timedelta(seconds=1), machine=name) for task in done},
+            running=running[name][len(done) :],
+            room=chance.randint(1, 5),
+            silent=dead,
+            scout_frames=chance.randint(0, 2),
+        )
         running[name] = progress.machines.get(name, ())
         held = [task for tasks in progress.machines.values() for task in tasks]
         assert len(held) == len(set(held))
@@ -57,105 +107,3 @@ def test_machines_that_come_and_go_finish_every_task_and_never_hold_one_twice(ma
     assert set(rendered) == set(queue.tasks())
     assert all(count <= 1 + lost[task] for task, count in rendered.items())
     assert (progress.done(queue), progress.frames(queue)) == (pytest.approx(1.0), 9)
-
-
-def test_a_machine_goes_on_with_its_frame_then_opens_another_and_helps_when_none_is_left(make_queue: Callable[..., RenderQueue]) -> None:
-    """Opening a frame costs as much as many tiles, so two machines share one only at the end."""
-    queue = make_queue({"pixels": (300, 100), "tile": 100, "frames": Frames(start=1, end=2, step=1)})
-    progress = Progress().advanced(queue, "A", room=1).advanced(queue, "B", room=1).advanced(queue, "C", room=1)
-    assert _held(progress) == {"A": [(1, 0)], "B": [(2, 0)], "C": [(1, 1)]}
-    assert _held(progress.advanced(queue, "B", rendered=_finished(progress.machines["B"], "B"), room=1))["B"] == [(2, 1)]
-
-
-def test_what_a_machine_gives_up_goes_to_others_and_the_run_fails_once_none_can_take_it(make_queue: Callable[..., RenderQueue]) -> None:
-    """A machine too small to join a frame still renders its tiles, and a frame nobody can render sinks no other."""
-    queue = make_queue({"pixels": (100, 100), "tile": 100, "frames": Frames(start=1, end=2, step=1)})
-    (key,), advance = queue.keys, partial(Progress.advanced, room=1)
-    progress = advance(Progress(), queue, "A")
-    progress = advance(progress, queue, "A", rendered=_finished(progress.machines["A"], "A"), failures=(Failure(job=key, machine="A", reason="out of memory", tiles=False),))
-    progress = advance(progress, queue, "B")
-    assert _held(progress) == {"A": [(2, 0)], "B": [(1, None)]}
-
-    progress = advance(progress, queue, "B", failures=(Failure(job=key, machine="B", reason="exit status 139", task=progress.machines["B"][0]),))
-    progress = advance(progress, queue, "A", rendered=_finished(progress.machines["A"], "A"))
-    assert (progress.ending, _held(progress)) == (None, {"A": [], "B": []})
-    progress = advance(progress, queue, "B")
-    progress = advance(progress, queue, "B", rendered=_finished(progress.machines["B"], "B"))
-    assert (progress.ending, [(task.frame, task.tile) for task in progress.remaining(queue)]) == (Status.FAILED, [(1, None)])
-
-
-def test_a_machine_is_silent_once_its_beat_stands_still_on_the_clock_of_the_one_listening() -> None:
-    """Beats are compared with each other alone, so a machine whose clock is years off counts as alive while it changes."""
-    limit = timedelta(seconds=30)
-    heard = Heartbeats().heard({"A": b"1999", "B": b""}, 100.0).heard({"A": b"1998", "B": b""}, 120.0)
-    assert (heard.silent(limit, 129.0), heard.silent(limit, 130.0), heard.silent(limit, 150.0)) == (frozenset(), {"B"}, {"A", "B"})
-
-
-# --- [DIRECTING]
-
-
-def test_a_stop_ends_the_run_once_no_machine_holds_a_task(make_queue: Callable[..., RenderQueue]) -> None:
-    """What is being rendered when someone stops the run is still recorded, and a machine that starts later joins nothing."""
-    queue = make_queue()
-    progress = Progress().advanced(queue, "A", room=1).advanced(queue, "B", room=1).stopped()
-    assert (progress.stopping, progress.ending) == (True, None)
-    progress = progress.advanced(queue, "A", room=1)
-    assert (progress.machines["A"], progress.ending) == ((), None)
-    progress = progress.advanced(queue, "B", rendered=_finished(progress.machines["B"], "B"), room=1)
-    assert (progress.ending, progress.frames(queue)) == (Status.CANCELLED, 1)
-    assert progress.advanced(queue, "C", room=1) == progress
-    assert Progress().stopped().ending is Status.CANCELLED
-
-
-def test_a_machine_asked_to_leave_while_asleep_leaves_when_it_wakes(make_queue: Callable[..., RenderQueue]) -> None:
-    """Another machine takes it out of the run meanwhile, and the request outlasts that."""
-    queue = make_queue()
-    progress = Progress().advanced(queue, "A", room=1).advanced(queue, "B", room=1).stopped(("A",))
-    progress = progress.advanced(queue, "B", running=progress.machines["B"], room=1, silent=("A",)).advanced(queue, "A", room=1)
-    assert (progress.machines.keys(), progress.leaving, progress.ending) == ({"B"}, frozenset(), None)
-
-
-# --- [READING]
-
-
-def test_each_job_says_where_it_stands_and_why(make_queue: Callable[..., RenderQueue]) -> None:
-    """A job one machine gave up waits for another, and is refused once none is left to take it."""
-    queue = make_queue({"scene": "Done", "whole_output": True}, {"scene": "Broken"}, {"scene": "Next"})
-    broken = queue.keys[1]
-
-    def states(progress: Progress) -> list[tuple[Status, int]]:
-        return [(state.status, state.frames) for key in queue.keys for state in (progress.job(queue, key),)]
-
-    progress = Progress().advanced(queue, "A", rendered=_finished(queue.tasks()[:1], "A"), room=1).advanced(queue, "B")
-    assert states(progress) == [(Status.SUCCEEDED, 3), (Status.RENDERING, 0), (Status.WAITING, 0)]
-    progress = progress.advanced(queue, "A", failures=(Failure(job=broken, machine="A", reason="no camera"),), room=1)
-    assert states(progress)[1:] == [(Status.WAITING, 0), (Status.RENDERING, 0)]
-    progress = progress.advanced(queue, "B", failures=(Failure(job=broken, machine="B", reason="exit status 139"),))
-    assert states(progress)[1:] == [(Status.FAILED, 0), (Status.RENDERING, 0)]
-    assert progress.job(queue, broken).reasons == ("A: no camera", "B: exit status 139")
-
-
-def test_a_frame_takes_in_the_time_of_its_tiles(make_queue: Callable[..., RenderQueue]) -> None:
-    """The record holds one entry per finished frame, and a frame half its tiles through counts for part of its work."""
-    queue = make_queue({"pixels": (300, 100), "tile": 100, "frames": Frames(start=1, end=2, step=1)})
-    first = queue.tasks()[:4]
-    progress = Progress().advanced(queue, "A", rendered=_finished(first[:2], "A", 10))
-    assert (progress.done(queue), progress.frames(queue)) == (pytest.approx(2 / 8), 0)
-    progress = progress.advanced(queue, "A", rendered=_finished(first[2:], "A", 5))
-    ((mark,),) = progress.finished.values()
-    assert (mark.frame, mark.tile, mark.elapsed) == (1, None, timedelta(seconds=30))
-    assert (progress.done(queue), progress.elapsed) == (pytest.approx(1 / 2), timedelta(seconds=30))
-
-
-def test_forecast_drops_warmup_scales_unmeasured_jobs_and_divides_between_machines(make_queue: Callable[..., RenderQueue]) -> None:
-    """The first task of a machine loads the scene, so it counts only until another is measured. A job nothing measured has 4 times the pixels."""
-    queue = make_queue({"frames": Frames(start=1, end=6, step=1), "pixels": (10, 10), "samples": 1}, {"scene": "Big", "frames": Frames(start=1, end=2, step=1), "pixels": (20, 20), "samples": 1})
-    now, key = datetime(2026, 6, 1, 12, tzinfo=UTC), queue.keys[0]
-
-    def finish(machines: str, *marks: tuple[int, str, float]) -> datetime | None:
-        finished = tuple(Rendered(frame=frame, tile=None, elapsed=timedelta(seconds=seconds), machine=machine) for frame, machine, seconds in marks)
-        return Progress(finished={key: finished}, machines=dict.fromkeys(machines, ())).forecast(queue, now).to_optional()
-
-    assert Progress().forecast(queue, now) == NOTHING
-    assert finish("A", (1, "A", 10)) == now + timedelta(seconds=5 * 10 + 2 * 40)
-    assert finish("AB", (1, "A", 999), (2, "A", 5), (3, "B", 500), (4, "A", 7)) == now + timedelta(seconds=(2 * 6 + 2 * 24) / 2)

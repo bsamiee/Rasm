@@ -7,19 +7,27 @@ namespace Rasm.Imaging.Tests.Painting;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MosaicTests {
-    [Fact]
-    public void AGlyphIsAWholeGraphemeInACellOfWholePixels() {
-        Tiling.Glyphs glyphs = Tiling.Glyphs.Validated("A👩‍🔬e\u0301", 16.01d).ThrowIfFail();
+    [Theory]
+    [InlineData(0.25d, 1)]
+    [InlineData(16.01d, 17)]
+    [InlineData(11_585d, 11_585)]
+    public void GlyphsPreserveEachGraphemeAndDeriveTheirAtlas(double cell, int side) {
+        Tiling.Glyphs glyphs = Tiling.Glyphs.Validated("A👩‍🔬e\u0301", cell).ThrowIfFail();
 
         Assert.Equal(["A", "👩‍🔬", "e\u0301"], glyphs.Elements);
-        Assert.Equal((34, 34), (glyphs.Extent.Width, glyphs.Extent.Height));
+        Assert.Equal((side * 2, side * 2), (glyphs.Extent.Width, glyphs.Extent.Height));
     }
 
     [Theory]
     [InlineData("", 16d)]
+    [InlineData("A\u2028", 16d)]
     [InlineData("👩‍🔬A👩‍🔬", 16d)]
     [InlineData("A\nB", 16d)]
     [InlineData("AB", 0d)]
-    public void GlyphsRefuseAnEmptyRepeatedOrUnprintableCharacterAndACellOfNoSize(string characters, double cell)
+    [InlineData("AB", -1d)]
+    [InlineData("AB", double.NaN)]
+    [InlineData("AB", double.PositiveInfinity)]
+    [InlineData("AB", 2_147_483_648d)]
+    public void GlyphsRejectInvalidGraphemesAndCells(string characters, double cell)
         => Expect.FailedReason(Tiling.Glyphs.Validated(characters, cell), ImagingReason.Range);
 }

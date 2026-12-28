@@ -10,5 +10,6 @@ dependencies = [
     "rasm-blender-blend-files",       # USD collections in and out
     "rasm-blender-datablocks",
     "rasm-blender-materials",
+    "rasm-material-pictures",         # Pictures of the library's materials, and what a photograph is compared with
     "rasm-records",                   # Fault model
 ]

@@ -7,6 +7,7 @@ import bpy
 from expression import Ok
 import msgspec
 
+from rasm.compositing.color.transforms import straight
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.filters import block_mean, blurred
@@ -54,9 +55,9 @@ class PixelSort(CompositorRecord, frozen=True, kw_only=True):
         """Shifts each pixel along the direction by how strongly its chunk is chosen.
 
         Returns:
-            The streaked picture, the same at every size, as the random draws belong to chunks measured over the frame.
+            The streaked picture, its coverage drawn out with its color. It is the same at every size, as the random draws belong to chunks measured over the frame.
         """
-        source, frame, tone = inputs.color, inputs.space, grayscale(inputs.color)
+        source, frame, tone = inputs.color, inputs.space, grayscale(straight(inputs.color))
         heading = menu_switch(
             self.direction, {StreakDirection.LEFT: (-1.0, 0.0, 0.0), StreakDirection.RIGHT: (1.0, 0.0, 0.0), StreakDirection.UP: (0.0, 1.0, 0.0), StreakDirection.DOWN: (0.0, -1.0, 0.0)}
         )
@@ -92,7 +93,7 @@ class PixelSort(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-pixel_sort: Final = CompositorEffect(PixelSort, category="Creative", mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("sorting", "glitch", "streaks", "smear", "drip", "melt"))
+pixel_sort: Final = CompositorEffect(PixelSort, category="Creative", mix=Mix.RESULT, scale=EffectScale.FINE, synonyms=("sorting", "glitch", "streaks", "smear", "drip", "melt"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

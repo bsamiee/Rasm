@@ -18,12 +18,11 @@ internal closed record FrameRatio {
     internal sealed record Paper(SheetSize Size, SheetOrientation Orientation, double Dpi = 300d) : FrameRatio {
         internal (UnitsNet.Length Width, UnitsNet.Length Height) Sides => Orientation.Extent(Size);
 
-        public Size Pixels => new(Dots(Sides.Width), Dots(Sides.Height));
+        private PrintResolution Resolution => new(Dpi, Size.IsMetric ? UnitSystem.Centimeters : UnitSystem.Inches);
 
-        public RenderSize.Fixed RenderSize
-            => new(Pixels) { Print = Some(new PrintResolution(Dpi, Size.IsMetric ? UnitSystem.Centimeters : UnitSystem.Inches)) };
+        public Size Pixels => Resolution.Pixels(Sides);
 
-        private int Dots(UnitsNet.Length side) => int.CreateChecked(double.Round(side.Inches.ToDouble() * Dpi, MidpointRounding.AwayFromZero));
+        public RenderSize.Fixed RenderSize => new(Pixels) { Print = Some(Resolution) };
     }
 
     public static Seq<FrameRatio> Formats { get; } = Seq((3, 2), (16, 9), (2, 1), (1, 1), (4, 5), (9, 16))

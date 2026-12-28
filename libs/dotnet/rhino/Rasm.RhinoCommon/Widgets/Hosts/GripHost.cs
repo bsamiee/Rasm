@@ -141,7 +141,7 @@ internal sealed class GripHost : CustomObjectGrips {
                host.Document.Views.Redraw(deferred: true);
            })).As()).OnMainThread >> accepted
            let visibleIn = fun((Guid viewport) => attached.Map(owner => owner.Filter(static held => held.Visible)
-               .Bind(held => Viewports.With(host.Held, viewport, row => Some(held.IsActiveInViewport(row.Viewport)))).IfNone(noneValue: false)).OnMainThread)
+               .Bind(held => Viewports.Read(host.Held, viewport, row => Some(held.IsActiveInViewport(row.Viewport)))).IfNone(noneValue: false)).OnMainThread)
            let presentation = fun((WidgetPresentation shown, object request) => new WidgetPresentation(viewport => visibleIn(viewport).Bind(live =>
                live ? shown.PresentationIn(viewport) : IO.pure(Option<bool>.None)),
                mounted.ValueIO.Bind(held => held.Match(

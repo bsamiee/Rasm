@@ -25,7 +25,7 @@ from rasm.nodes.settings.curves import EDITORS
 from rasm.nodes.trees.declarations import DeclaredTree, recalled, Side, writable_members
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.links import endpoints, interface_of, interface_sockets, links_of, rerouted, socket_index, SocketAddress, top_first
-from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
 
@@ -68,7 +68,7 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def used_by(cls, user: GroupUser | bpy.types.Node, namespace: str, /) -> Outcome[Self]:
         """Reads the definition a group node, modifier, effect or compositor strip uses."""
         found, member = (group_tree(user), "node_tree") if isinstance(user, bpy.types.Node) else (option.of_optional(user.node_group), "node_group")
-        return found.to_result_with(partial(Fault.of, Reason.ABSENT, user, member=member)).map(lambda tree: cls.of(tree, namespace))
+        return present(user, member, found).map(lambda tree: cls.of(tree, namespace))
 
     # --- [NODES]
 
@@ -83,11 +83,11 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def node(self, key: Identifier, /) -> Outcome[bpy.types.Node]:
         """Owned node at key, `absent` fault naming key when no node holds it."""
-        return option.of_optional(self.nodes.get(key)).to_result_with(lambda: Fault.of(Reason.ABSENT, self.tree.nodes, member=key))
+        return present(self.tree.nodes, key, self.nodes.get(key))
 
     def socket(self, key: Identifier, address: str | int, /, *, output: bool) -> Outcome[bpy.types.NodeSocket]:
         """Live socket of the node at key, addressed by item key, item name, identifier, or enabled position."""
-        return self.node(key).bind(lambda live: option.of_optional(self._index((key, output)).get(address)).to_result_with(lambda: Fault.of(Reason.ABSENT, live, member=address)))
+        return self.node(key).bind(lambda live: present(live, address, self._index((key, output)).get(address)))
 
     @cached_property
     def aliases(self) -> Callable[[Identifier], SocketMap]:
@@ -178,7 +178,7 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         resolved = self.resolved
         sides: tuple[Side, ...] = ("INPUT", "OUTPUT", "PANEL", "TOGGLE")
         held = (item for side in sides if isinstance(item := resolved.get((side, key)), kind))
-        return option.of_optional(next(held, None)).to_result_with(partial(Fault.of, Reason.ABSENT, interface_of(self.tree), member=key))
+        return present(interface_of(self.tree), key, next(held, None))
 
     def native(self, key: Identifier, /, *, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> str:
         """Identifier of the socket a declared key or a panel's checkbox names, an identifier naming itself."""
@@ -304,7 +304,7 @@ def _value_path(user: GroupUser | bpy.types.Node, /) -> str:
 
 def runtime_properties(owner: GroupUser, path: str, /) -> Outcome[BpyStruct]:
     """Reads the generated properties of a node group user at a data path beneath them."""
-    return struct_at(owner, f"properties.{path}", bpy.types.bpy_struct).to_result_with(partial(Fault.of, Reason.ABSENT, owner, member=path))
+    return present(owner, path, struct_at(owner, f"properties.{path}", bpy.types.bpy_struct))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

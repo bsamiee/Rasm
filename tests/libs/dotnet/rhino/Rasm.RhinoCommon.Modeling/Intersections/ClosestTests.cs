@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Xunit;
@@ -10,15 +11,30 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
 
 public sealed class ClosestTests {
     [Fact]
-    public void AReturnExactlyAtTheDistanceLimitIsFoundAndNoneIsWithinALesserOne() {
-        using PointCloud cloud = new();
-        cloud.Add(new Point3d(0, 0, 40), Vector3d.YAxis);
-        cloud.Add(Point3d.Origin, Vector3d.XAxis);
-        Point3d query = new(0, 0, 2);
-        ClosestPoint found = Assert.Single(Closest.Foot(cloud, query, Some(2d)).ThrowIfFail().ToSeq());
-        Assert.Equal((Point3d.Origin, Some(new ComponentIndex(ComponentIndexType.PointCloudPoint, 1)), Some(Vector3d.XAxis)), (found.Point, found.Component, found.Normal));
-        Assert.True(Closest.Foot(cloud, query, Some(double.BitDecrement(2d))).ThrowIfFail().IsNone);
-    }
+    public void TheClosestStationClampsToTheSegmentAndUsesItsOwnParameterDomain()
+        => ModelGrid.Point.Select(ModelGrid.Size, ModelGrid.Fraction, ModelGrid.Size).Sample(static (origin, width, fraction, height) => {
+            using LineCurve line = new(new Line(origin, origin + width * Vector3d.XAxis), -5d, 3d);
+            double station = 2d * fraction - 0.5d;
+            double nearest = double.Clamp(station, 0d, 1d);
+            Point3d query = origin + station * width * Vector3d.XAxis + height * Vector3d.ZAxis;
+            ClosestPoint closest = Assert.Single(Closest.Foot(line, query, None).ThrowIfFail().ToSeq());
+            RhinoHost.PointsClose(origin + nearest * width * Vector3d.XAxis, closest.Point, ModelGrid.Model.Absolute);
+            Assert.Equal(8d * nearest - 5d, Assert.Single(closest.Parameters), ModelGrid.Model.Absolute);
+            Assert.Equal(1, Vector3d.XAxis.IsParallelTo(Assert.Single(closest.Tangent.ToSeq()), ModelGrid.Model.Angle));
+        });
+
+    [Fact]
+    public void PointCloudSearchIncludesAPointExactlyAtTheDistanceLimit()
+        => ModelGrid.NearTolerance(ModelGrid.Model.Absolute).Select(ModelGrid.Point).Sample(static (distance, origin) => {
+            using PointCloud cloud = new();
+            cloud.Add(origin + new Vector3d(0, 0, 40), Vector3d.YAxis);
+            cloud.Add(origin, Vector3d.XAxis);
+            Point3d query = origin + distance * Vector3d.ZAxis;
+            double limit = double.Abs(query.Z - origin.Z);
+            ClosestPoint found = Assert.Single(Closest.Foot(cloud, query, Some(limit)).ThrowIfFail().ToSeq());
+            Assert.Equal((origin, Some(new ComponentIndex(ComponentIndexType.PointCloudPoint, 1)), Some(Vector3d.XAxis)), (found.Point, found.Component, found.Normal));
+            Assert.True(Closest.Foot(cloud, query, Some(double.BitDecrement(limit))).ThrowIfFail().IsNone);
+        });
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
@@ -35,6 +51,7 @@ public sealed class ClosestTests {
 
     [Theory]
     [InlineData(0d)]
+    [InlineData(-1d)]
     [InlineData(double.NaN)]
     public async Task AnInvalidDistanceLimitCannotSilentlyBecomeAnUnboundedSearch(double limit) {
         using LineCurve line = new(Point3d.Origin, new Point3d(8, 0, 0));

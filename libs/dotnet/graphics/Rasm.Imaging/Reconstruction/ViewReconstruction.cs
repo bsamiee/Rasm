@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Imaging.Reconstruction;
@@ -17,10 +18,9 @@ public enum UpscaleColorMode {
 
 [Description("What a noisy picture shows without its noise, which cleans it while it is enlarged")]
 public sealed record TemporalDenoiseGuides(
-    Picture DiffuseAlbedo, Picture SpecularAlbedo, [property: Description("Unit normal in world space")] Picture Normal, Picture Roughness,
-    [property: Description("Matrices the frame was drawn with")] (Matrix4x4 WorldToView, Matrix4x4 ViewToClip) View) {
-    [Description("Meters from the surface to what its reflection shows")]
-    public Option<Picture> HitDistance { get; init; }
+    Picture DiffuseAlbedo, Picture SpecularAlbedo, [property: Description("Unit normal in world space")] Picture Normal, Picture Roughness) {
+    [Description("Meters along the ray from the surface to the image mirrored there")]
+    public Option<Picture> Reflections { get; init; }
 
     [Description("1 where the picture is to stay as it is")]
     public Option<Picture> Strength { get; init; }
@@ -97,22 +97,19 @@ public closed record ViewReconstruction {
 
     [Description("The picture enlarged with the detail of the frames before it")]
     public sealed record Temporal(
-        [property: Description("Depth as the projection gives it")] Picture Depth,
-        [property: Description("Pixels, right and down, from each point to its place in the frame before")] Picture Motion) : ViewReconstruction {
+        [property: Description("Depth as the view stores it")] Picture Depth,
+        [property: Description("Way of each pixel to its place in the frame before")] Picture Motion,
+        [property: Description("How depth is stored, and how many pixels the whole picture is moved right and down in this frame. "
+            + "Guides and a picture between two frames read the camera too, whose lens has to be one a matrix states. A renderer with two matrices makes its view by `shading_camera_view_of`")]
+        shading_camera_view View) : ViewReconstruction {
         [Description("Removes noise on the way")]
         public Option<TemporalDenoiseGuides> Guides { get; init; }
 
-        [Description("Pixels the whole picture is moved right and down in this frame")]
-        public Vector2 Jitter { get; init; }
-
-        [Description("Pixels, right and down, for a unit of motion")]
-        public Vector2 MotionScale { get; init; } = Vector2.One;
+        [Description("How motion is stored, unset for pixels right and down. Vectors stand on this frame, lead to the one before and run along the sides of the picture")]
+        public Option<motion_field> Vectors { get; init; }
 
         [Description("Whether motion also holds the change of jitter")]
         public bool MotionJittered { get; init; }
-
-        [Description("Whether depth falls with distance")]
-        public bool DepthReversed { get; init; } = true;
 
         [Description("Part of the pictures the renderer filled, all of them when unset")]
         public Option<Rectangle> Filled { get; init; }
@@ -128,9 +125,7 @@ public closed record ViewReconstruction {
     }
 
     [Description("The picture between this one and the one before it, both at the size of the result")]
-    public sealed record Interpolated(
-        Temporal Frame, [property: Description("Matrices the frame was drawn with")] (Matrix4x4 WorldToView, Matrix4x4 ViewToClip) View,
-        [property: Description("Time between the two pictures")] NodaTime.Duration Interval) : ViewReconstruction {
+    public sealed record Interpolated(Temporal Frame, [property: Description("Time between the two pictures")] NodaTime.Duration Interval) : ViewReconstruction {
         [Description("The picture before this one, kept from the last frame when unset")]
         public Option<Picture> Previous { get; init; }
 

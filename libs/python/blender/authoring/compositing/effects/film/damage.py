@@ -82,13 +82,13 @@ class Hairs(msgspec.Struct, frozen=True, kw_only=True):
         columns = {name: numpy.column_stack((cells, numpy.full(len(cells), layer))) for name, layer in layers.items()}
         bend = Noise(scale=1.0, detail=0.0)
 
-        def bordered(fields: tuple[NDArray[numpy.float32], ...]) -> Outcome[NDArray[numpy.float64]]:
+        def bordered(fields: tuple[NDArray[numpy.float64], ...]) -> Outcome[NDArray[numpy.float64]]:
             curl_x, curl_y, trim = fields
             curled = cells + self.curl * (2.0 * numpy.column_stack((curl_x, curl_y)) - 1.0)
             at = {"position": numpy.column_stack((curled, numpy.full(len(cells), clock * self.rate))), "w": numpy.full(len(cells), float(stream(Hairs, seed)))}
             kept, chance = smoothstep(numpy.clip((trim - 0.45) / 0.1, 0.0, 1.0)), self.count * self.length**2 / (extent[0] * extent[1])
 
-            def covered(found: tuple[NDArray[numpy.float32], ...]) -> NDArray[numpy.float64]:
+            def covered(found: tuple[NDArray[numpy.float64], ...]) -> NDArray[numpy.float64]:
                 border, color = found
                 coverage = (border * self.length < self.width / 2.0) * (color[:, 0] < chance) * kept
                 return numpy.column_stack((coverage, coverage * (color[:, 1] < self.white))).astype(numpy.float64)
@@ -99,9 +99,11 @@ class Hairs(msgspec.Struct, frozen=True, kw_only=True):
                 at,
                 Voronoi(voronoi_dimensions="4D", feature="DISTANCE_TO_EDGE", scale=1.0).node(*position),
                 Voronoi(voronoi_dimensions="4D", scale=1.0).node(*position, socket="Color", socket_type=bpy.types.NodeSocketColor),
-            ).map(covered)
+            ).map(lambda found: covered(tuple(field.astype(numpy.float64) for field in found)))
 
-        return evaluate_fields(namespace, columns, *(bend.node(named_attribute(name, bpy.types.NodeSocketVector)) for name in columns)).bind(bordered)
+        return evaluate_fields(namespace, columns, *(bend.node(named_attribute(name, bpy.types.NodeSocketVector)) for name in columns)).bind(
+            lambda fields: bordered(tuple(field.astype(numpy.float64) for field in fields))
+        )
 
 
 class Weave(msgspec.Struct, frozen=True, kw_only=True):

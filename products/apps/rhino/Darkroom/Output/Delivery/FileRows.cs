@@ -94,9 +94,15 @@ internal static class FileRows {
             => PanelLayout.Setting(Wording.Write(LocalText.Culture, caption), current, busy ? [] : choices, label, value =>
                 Change(workspace, caption, capture => write(capture, value)));
 
+        Option<string> start = plan.Filter(_ => files.Stem is Stem.DocumentName).Bind(static current => current.Files.Head).Map(static file => file.Name.Stem.To())
+            || Conversions.Present(Path.GetFileNameWithoutExtension(workspace.Document.Name));
         View output = PanelLayout.Section(Wording.Write(LocalText.Culture, "Files.Output"), [
             PanelLayout.Line(Wording.Write(LocalText.Culture, "Files.Look"), PanelLayout.Button(LookName(workspace), FinishingPanel.Page(workspace, PanelInterface.Picture))),
             .. files.Targets.Map((target, index) => Format(workspace, target, index, busy, form.State.Format)),
+            .. PanelLayout.Settings(files, [Property.Of(static (OutputCapture held) => held.Stem).Mapped(static stem => stem is Stem.DocumentName ? "" : stem.ToValue(), Stem.Validated,
+                    Some<Func<OutputCapture, Domain<string>>>(_ => new Domain<string>.Text(new TextRules { Placeholder = start })))],
+                new Key.Named(nameof(OutputCapture)), Wording.Catalog.Scoped("Files.Setting"), form.State.Format,
+                Conversions.Present<Func<string, Func<OutputCapture, Fin<OutputCapture>>, IO<Unit>>>(!busy, (label, change) => Change(workspace, label, change))),
             Clause("Files.Name", files.Naming, s_naming.Map(static preset => preset.Fields),
                 static fields => s_naming.Find(preset => preset.Fields == fields).Map(preset => Wording.Write(LocalText.Culture, preset.Label))
                     .IfNone(() => Wording.FormatList(fields.Map(static field => field.Key), LocalText.Culture)),
@@ -119,7 +125,7 @@ internal static class FileRows {
         string count = progress.Finished ? Wording.Write(LocalText.Culture, "Files.Written")
             : busy || !progress.Written.IsEmpty ? progress.CountReading : LocalText.Culture.Figure(selected);
         View rows = PanelLayout.Section(Wording.Write(LocalText.Culture, "Files.Prints"), [
-            .. plan.Filter(_ => !prints.IsEmpty).Map(current => PrintRows.Listed(workspace, current, prints, form)).ToSeq(),
+            .. plan.Filter(_ => !prints.IsEmpty).Map(current => ProofRows.Listed(workspace, current, form)).ToSeq(),
             .. delivery.Failure.Filter(_ => delivery.Refused.IsEmpty).Map(error => PanelLayout.Line(error.Message,
                 IsFolderFailure(error) ? PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.ChangeFolder"), Browse(workspace)) : new View.Layers())).ToSeq(),
         ], Some<View>(new View.Text(count) { Role = TypeRole.Note }));
@@ -153,11 +159,11 @@ internal static class FileRows {
                 kind => Update("Files.Format", held => held.Retyped(kind))),
             PanelLayout.Line(Word("Files.Color"), new View.Text(Word(target switch {
                 OutputTarget.Dng => "Files.Color.Raw",
-                OutputTarget.Heic heic when heic.Depth == OutputDepth.UInt10 => "Files.Color.Hdr",
                 OutputTarget.GainMap => "Files.Color.GainMap",
+                OutputTarget.Heic or OutputTarget.Avif when target.HighRange => "Files.Color.Hdr",
                 OutputTarget.Layered layered when layered.Depth.Levels.IsNone => "Files.Color.LinearLayers",
                 OutputTarget.Layered => "Files.Color.IntegerLayers",
-                OutputTarget.Png or OutputTarget.Tiff or OutputTarget.Exr or OutputTarget.Jpeg or OutputTarget.Heic or OutputTarget.Bmp or OutputTarget.Targa
+                OutputTarget.Png or OutputTarget.Tiff or OutputTarget.Exr or OutputTarget.Jpeg or OutputTarget.Heic or OutputTarget.Avif or OutputTarget.Bmp or OutputTarget.Targa
                     => target.BitDepth.Levels.IsNone ? "Files.Color.Linear" : "Files.Color.Display",
             })) { Role = TypeRole.Note }),
             .. PanelLayout.Settings(target, target.Settings, PanelInterface.KeyOf(target.Recipe), Wording.Catalog.Scoped("Files.Setting"), format,

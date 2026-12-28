@@ -32,7 +32,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.sampling.noise import rng
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
@@ -346,9 +346,7 @@ def pass_file_add(call: Call[bpy.types.PropertyGroup]) -> Outcome[OperatorResult
         return ROUTING.read(call.addon, call.context).bind(lambda routing: write(routing.files.add(), {"name": name, "output": source.output.name})).map(lambda _: Finished())
 
     return (
-        unlisted(call.addon, call.context)
-        .bind(lambda found: Block.of_seq(found).filter(lambda source: source.name == name).try_head().to_result_with(lambda: Fault.of(Reason.ABSENT, call.context.view_layer, member=name)))
-        .bind(added)
+        unlisted(call.addon, call.context).bind(lambda found: present(call.context.view_layer, name, Block.of_seq(found).filter(lambda source: source.name == name).try_head())).bind(added)
         if name
         else Ok(Cancelled(reason="Every layer pass has a file row"))
     )

@@ -1,7 +1,7 @@
 """Compositor color spaces, alpha, color balance, and channel operations."""
 
 from collections.abc import Callable, Mapping
-from functools import cache, partial
+from functools import cache
 from math import log
 from types import MappingProxyType
 from typing import Final, Literal
@@ -14,13 +14,14 @@ import PyOpenColorIO
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.color import display_view_properties, EmulationMode
 from rasm.nodes.expressions.conditions import compare, where
+from rasm.nodes.expressions.simplification import substituted
 from rasm.nodes.expressions.values import combine_color, combine_matrix, combine_transform, combine_xyz, Component, Expr, Input, invert_matrix, math, mix, set_alpha, transform_direction, vector_math
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
 from rasm.rasters.color.processors import lin_to_log, luma
 from rasm.rasters.color.viewing import DisplayView
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 
@@ -47,7 +48,7 @@ def space_endpoint(config: PyOpenColorIO.Config, name: str, /) -> Outcome[tuple[
     return (
         Ok((name, bpy.data.colorspace.working_space_interop_id))
         if name == PyOpenColorIO.ROLE_SCENE_LINEAR
-        else option.of_optional(config.getColorSpace(name)).map(lambda space: (space.getName(), space.getInteropID())).to_result_with(partial(Fault.of, Reason.ABSENT, config.getName(), member=name))
+        else present(config.getName(), name, option.of_optional(config.getColorSpace(name)).map(lambda space: (space.getName(), space.getInteropID())))
     )
 
 
@@ -92,10 +93,16 @@ def pointwise_color(key: Identifier, entering: Expr, operation: Callable[[Expr],
     return operation(straight(entering)).map(lambda adjusted: associated_color(key, adjusted, entering["Alpha"]))
 
 
-def associated_color(key: Identifier, adjusted: Expr, alpha: Expr, /, *, black: Input = 0.0) -> Expr:
-    """Associates RGB with alpha. Light at zero alpha keeps its transformed RGB less what black comes to, so an empty pixel stays empty."""
+def associated_color(key: Identifier, adjusted: Expr, alpha: Expr, uncovered: Expr | None = None, /) -> Expr:
+    """Associates straight RGB with alpha. A pixel at zero alpha takes the light given for it, or keeps its RGB as it is."""
     associated = Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", set_alpha(adjusted, alpha)),), socket="Image", socket_type=bpy.types.NodeSocketColor)
-    return where(compare("EQUAL", alpha, 0.0, data_type=bpy.types.NodeSocketFloat, epsilon=0.0), set_alpha(adjusted - black, alpha), associated).keyed(key)
+    light = adjusted if uncovered is None else uncovered
+    return where(compare("EQUAL", alpha, 0.0, data_type=bpy.types.NodeSocketFloat, epsilon=0.0), set_alpha(light, alpha), associated).keyed(key)
+
+
+def reassociated(key: Identifier, adjusted: Expr, source: Expr, /) -> Expr:
+    """Associates what an effect made of a straight color with the alpha of that color. Light at zero alpha loses what the effect makes of black, so an empty pixel stays empty."""
+    return associated_color(key, adjusted, source["Alpha"], adjusted - substituted(adjusted, source, (0.0, 0.0, 0.0, 0.0), "black"))
 
 
 def straight(image: Input) -> Expr:

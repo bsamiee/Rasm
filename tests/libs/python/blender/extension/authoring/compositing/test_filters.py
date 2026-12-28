@@ -22,7 +22,7 @@ from rasm.compositing.effects.catalog import EffectCatalog, Phase, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations import filters, shapes
-from rasm.compositing.operations.coordinates import Border, extended, folded, FrameSpace, pin_rows, pinned
+from rasm.compositing.operations.coordinates import Border, extended, folded, FrameSpace, pin_rows, pinned, Placement
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, vector_math
 from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.nodes.geometry.fields import named_attribute
@@ -146,8 +146,7 @@ def test_a_mirrored_or_turned_picture_keeps_its_pixels_and_a_flat_one_is_clear(e
     for rotation, scale, expected in ((0.0, 0.0, numpy.zeros_like(plate)), (0.0, -1.0, plate[:, ::-1]), (pi, 1.0, plate[::-1, ::-1])):
 
         def placed(inputs: GraphInputs, rotation: float = rotation, scale: float = scale) -> Expr:
-            space = inputs.space
-            return space.placed(inputs.color, space.placement((0.0, 0.0, 0.0), rotation, (scale, 1.0, 1.0), (0.0, 0.0, 0.0), (0.5, 0.5, 0.0)))
+            return Placement(rotation=rotation, scale=(scale, 1.0)).placed(inputs.color, inputs.space)
 
         assert_pixels_close(eval_graph(placed, plate), expected, atol=2e-2, label=f"turned {rotation} at {scale}")
 

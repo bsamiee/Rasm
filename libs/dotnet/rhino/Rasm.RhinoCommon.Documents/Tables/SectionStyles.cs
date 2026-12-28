@@ -13,10 +13,6 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record SectionStyleUsage(int InstanceDefinitions, int Objects, int Layers) {
-    public bool InUse => InstanceDefinitions > 0 || Objects > 0 || Layers > 0;
-}
-
 public sealed class SectionStyles : Table<SectionStyle> {
     private SectionStyles() { }
 
@@ -45,27 +41,15 @@ public sealed class SectionStyles : Table<SectionStyle> {
         return (row.HatchIndex == released.HatchIndex || doc.SectionStyles.Modify(released, row.Index, quiet: true)) && doc.SectionStyles.Delete(row.Index, quiet: true);
     }
 
-    public static IO<SectionStyleUsage> Usage(RhinoDoc doc, ComponentRef<SectionStyle> address)
-        => Table.Find(doc, address).Map(row => doc.SectionStyles.InUse(row.Index, out int idefs, out int objects, out int layers)
-            ? new SectionStyleUsage(idefs, objects, layers)
-            : new SectionStyleUsage(0, 0, 0)).OnMainThread;
+    public static IO<(bool InUse, int InstanceDefinitions, int Objects, int Layers)> Usage(RhinoDoc doc, ComponentRef<SectionStyle> address)
+        => Table.Find(doc, address).Map(row => (doc.SectionStyles.InUse(row.Index, out int definitions, out int objects, out int layers), definitions, objects, layers)).OnMainThread;
 
     public static IO<Option<Linetype>> CustomBoundaryLinetype(SectionStyle style) => Scopes.Acquired(IO.lift(() => Optional(style.GetBoundaryLinetype())));
 
     public static IO<(Seq<SectionStyle> Styles, Seq<HatchPattern> Patterns)> ReadFromFile(string path)
         => IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(path), RhinoReason.Unqualified, path))
             .Bind(_ => Scopes.Acquired(
-                Calls.Accepted(() => {
-                    bool ok = SectionStyle.ReadFromFile(path, out SectionStyle[]? styles, out HatchPattern[]? patterns);
-                    Seq<SectionStyle> foundStyles = Conversions.Rows(styles);
-                    Seq<HatchPattern> foundPatterns = Conversions.Rows(patterns);
-                    if (!ok) {
-                        Calls.Disposed(foundStyles);
-                        Calls.Disposed(foundPatterns);
-                    }
-
-                    return (ok, (Styles: foundStyles, Patterns: foundPatterns));
-                }),
+                Calls.Accepted(() => (SectionStyle.ReadFromFile(path, out SectionStyle[] styles, out HatchPattern[] patterns), (Styles: toSeq(styles), Patterns: toSeq(patterns)))),
                 static bundle => IO.lift(() => {
                     Calls.Disposed(bundle.Styles);
                     Calls.Disposed(bundle.Patterns);

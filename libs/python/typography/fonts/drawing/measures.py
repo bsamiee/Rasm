@@ -11,12 +11,12 @@ lazy from expression.extra.result import catch, traverse
 lazy from fontTools.misc.transform import Transform
 lazy from pathops import PathOpsError
 
+from rasm.records.faults import combined, Outcome, present
 lazy from rasm.fonts.opentype import OpenTypeFont
 lazy from rasm.fonts.scripts.languages import Script
 lazy from rasm.fonts.sources.glyphs import Anchor, Component, Glyph, Role, Side, Source
 lazy from rasm.fonts.sources.names import Form, GlyphName
 lazy from rasm.fonts.sources.outlines import Box, Outline
-lazy from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ def bounded(source: Source, code: int, /) -> Outcome[tuple[Glyph, Box]]:
     """Returns the drawn glyph of a code point with its extent, `ABSENT` naming the glyph the source lacks or draws blank."""
     name = source.key(code)
     box = source.bounds(name)
-    return option.of_optional(None if box is None else (source.drawn(name), box)).to_result_with(lambda: Fault.of(Reason.ABSENT, source.face.postscript, member=f"outline of {name}"))
+    return present(source.face.postscript, f"outline of {name}", None if box is None else (source.drawn(name), box))
 
 
 def requested(source: Source, codes: Collection[int], /) -> tuple[tuple[Glyph, int], ...]:
@@ -82,10 +82,7 @@ def placement(source: Source, stem: int, /) -> Outcome[tuple[Glyph, Box, Transfo
     original = source.original
     return combined(
         bounded(source, stem),
-        option
-        .of_optional(original.encoded.get(stem))
-        .bind(lambda name: option.of_optional(original.outline(name).bounds))
-        .to_result_with(lambda: Fault.of(Reason.ABSENT, "original", member=f"outline of {source.key(stem)}")),
+        present("original", f"outline of {source.key(stem)}", option.of_optional(original.encoded.get(stem)).bind(lambda name: option.of_optional(original.outline(name).bounds))),
     ).map(lambda held, extent: (*held, Transform(scale := held[1].height / extent.height, 0, 0, scale, 0, held[1].ymin - scale * extent.ymin)))
 
 

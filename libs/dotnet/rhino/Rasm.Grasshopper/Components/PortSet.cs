@@ -18,9 +18,11 @@ namespace Rasm.Grasshopper.Components;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record PortSet {
-    private sealed record Argument(Name Name, string Caption, Type State, Seq<Name> Origins) {
+    private sealed record Argument(Name Name, string Caption, Type State, Seq<Name> Origins, bool PerIteration) {
         internal string Id { get; } = new Key.Slot(Name.ToString()).Identifier;
     }
+
+    private sealed record Binding<TArguments>(bool PerIteration, Func<Solving, Fin<object?>> Read, Func<Seq<object?>, object?> Joined, Setter<TArguments, object?> Set);
 
     internal Func<Solving, LanguageExt.Unit> Solve { get; }
 
@@ -32,6 +34,7 @@ public sealed record PortSet {
     public bool HasPreview { get; init; }
     internal bool Refines { get; private init; }
     internal bool ReadsSolve { get; private init; }
+    internal Seq<Port> Common { get; private init; }
     public Seq<Guid> Pins { get; private init; }
     public Seq<Port> Parameters { get; private init; }
     public bool Variable { get; private init; }
@@ -130,42 +133,54 @@ public sealed record PortSet {
                 }).Strict();
             Seq<Inlet> inlets = slots.Map(static row => row.Input).Strict();
             Seq<Argument> signature = slots.Zip(toSeq(parameters), static (row, parameter) => row.Input.Iteration.IfNone(parameter.ParameterType.Type) switch {
-                var state => new Argument(row.Slot.Named(state), row.Slot.Category(state), state, row.Input.Ports.Map(static port => port.Origin).Strict()),
+                var state => new Argument(row.Slot.Named(state), row.Slot.Category(state), state, row.Input.Ports.Map(static port => port.Origin).Strict(), row.Input.Iteration.IsSome),
             }).Strict();
             Outlet outlet = Outlet.Of(function, functionShape, inlets.Choose(static inlet => inlet.Iteration).Head, expansion.Exists(static side => side is Side.Output));
             Func<TArgumentState> start = functionShape.GetArgumentStateConstructor();
             MethodInvoker<TFunction, TArgumentState, TResult> invoke = functionShape.GetFunctionInvoker();
-            Seq<(Func<Solving, Fin<object?>> Read, Setter<TArgumentState, object?> Set)> bindings = toSeq(parameters).Map((parameter, index) => (
-                Passed(signature[index].Id, inlets[index].Read),
-                Conversions.Cast<Setter<TArgumentState, object?>>(parameter.Accept(this), parameter.Name).ThrowIfFail())).Strict();
+            bool whole = inlets.Exists(static inlet => inlet.Iteration.IsSome);
+            (Seq<Binding<TArgumentState>> each, Seq<Binding<TArgumentState>> common) = toSeq(parameters).Map((parameter, index) => new Binding<TArgumentState>(
+                !whole || inlets[index].Iteration.IsSome, Passed(signature[index].Id, inlets[index].Read), inlets[index].Joined,
+                Conversions.Cast<Setter<TArgumentState, object?>>(parameter.Accept(this), parameter.Name).ThrowIfFail())).Strict().Partition(static binding => binding.PerIteration);
             return new PortSet(inlets.Bind(static inlet => inlet.Ports).Strict(), outlet.Ports, SolveAt) {
                 Arguments = signature,
                 Issues = (inlets.Bind(static inlet => inlet.Errors) + outlet.Errors).Strict(),
                 Pins = inlets.Bind(static inlet => inlet.Pins).Strict(),
-                IsWhole = inlets.Exists(static inlet => inlet.Iteration.IsSome),
+                IsWhole = whole,
                 Timed = inlets.Exists(static inlet => inlet.Timed),
                 HasPreview = outlet.HasPreview,
                 Refines = outlet.Refines,
-                ReadsSolve = inlets.Exists(static inlet => inlet.Iteration.IsSome) || toSeq(parameters).Exists(parameter =>
+                ReadsSolve = toSeq(parameters).Exists(parameter =>
                     parameter.ParameterType.Type == typeof(Solving) || (outlet.Refines && parameter.ParameterType.Type == typeof(CancellationToken))),
             };
 
-            LanguageExt.Unit SolveAt(Solving at)
-                => Try.lift(() => bindings.Traverse(row => row.Read(at).Map(value => (row.Set, Value: value))).As()).Run().Match(
-                    Succ: values => at.Solved(() => {
-                        TArgumentState arguments = start();
-                        try {
-                            foreach ((Setter<TArgumentState, object?> set, object? value) in values)
-                                set(ref arguments, value);
-                            TFunction target = (TFunction)(object)function;
-                            IO<TResult> invocation = LanguageExt.IO.liftVAsync(() => invoke(ref target, ref arguments));
-                            return (functionShape.IsAsync ? Session.Run(invocation.Scoped(Some(at.Environment))) : invocation.RunSafe(at.Environment))
-                                .Bind(value => outlet.Solved(at.Environment, value));
-                        } finally {
-                            arguments.Return();
-                        }
-                    }),
-                    Fail: error => at.Rejected(error, MessageLevel.Warning));
+            LanguageExt.Unit SolveAt(Solving at) {
+                Seq<(Solving At, Seq<object?> Values)> rows = at.Rows.Choose(row => Values(each, row, [row]).Map(values => (row, values))).Strict();
+                return rows.IsEmpty ? unit : Called(at.Over(rows.Map(static row => row.At).Strict()), rows.Map(static row => row.Values).Strict());
+            }
+
+            LanguageExt.Unit Called(Solving at, Seq<Seq<object?>> rows)
+                => Values(common, at, at.Rows).Iter(shared => at.Solved(changed => Try.lift(() => Invoked(at.Environment, shared, changed.Map(row => rows[row]).Strict())).Run()));
+
+            Fin<IterationResult> Invoked(EnvIO environment, Seq<object?> shared, Seq<Seq<object?>> rows) {
+                TArgumentState arguments = start();
+                try {
+                    foreach ((int index, Binding<TArgumentState> binding) in common.Index())
+                        binding.Set(ref arguments, shared[index]);
+                    foreach ((int index, Binding<TArgumentState> binding) in each.Index())
+                        binding.Set(ref arguments, binding.Joined(rows.Map(row => row[index]).Strict()));
+                    TFunction target = (TFunction)(object)function;
+                    IO<TResult> invocation = LanguageExt.IO.liftVAsync(() => invoke(ref target, ref arguments));
+                    return (functionShape.IsAsync ? Session.Run(invocation.Scoped(Some(environment))) : invocation.RunSafe(environment))
+                        .Bind(value => outlet.Solved(environment, value)).Bind(result => result.Matching(rows.Count));
+                } finally {
+                    arguments.Return();
+                }
+            }
+
+            static Option<Seq<object?>> Values(Seq<Binding<TArgumentState>> bindings, Solving at, Seq<Solving> refused)
+                => Try.lift(() => bindings.Traverse(binding => binding.Read(at)).As()).Run()
+                    .Match(Succ: static values => Some(values.Strict()), Fail: error => Solving.Rejected(refused, error, MessageLevel.Warning).Return(Option<Seq<object?>>.None));
         }
 
         private static Func<Solving, Fin<object?>> Passed(string argument, Func<Solving, Fin<object?>> read)
@@ -191,6 +206,7 @@ public sealed record PortSet {
             Signature = signature,
             Inputs = inputs,
             Parameters = parameters,
+            Common = IsWhole ? inputs.Filter(port => Arguments.Exists(argument => !argument.PerIteration && argument.Origins.Exists(origin => origin == port.Origin))).Strict() : [],
             Widgets = widgets,
             Variable = parameters.Exists(static port => port.Placement is Placement.Repeated),
             CaseInputs = toHashMap(conditional.Map(static port => (port.Key, port.Cases)).DistinctBy(static row => row.Key)),

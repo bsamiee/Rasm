@@ -138,13 +138,13 @@ public static class Annotations {
 
     // --- [LAYERS]
 
-    public static unsafe IO<Option<Guid>> DimensionLayer(RhinoDoc doc)
-        => IO.lift(() => Native.Value<Guid>(doc.RuntimeSerialNumber, layer => DocumentNative.rhino_dimension_layer_read(doc.RuntimeSerialNumber, layer)))
-            .Map(Conversions.Present).OnMainThread;
+    public static IO<Option<Guid>> DimensionLayer(RhinoDoc doc) => Layered(doc, None);
 
-    public static IO<Unit> DimensionLayer(RhinoDoc doc, Option<Guid> layer)
-        => IO.lift(() => Native.Value<byte>(doc.RuntimeSerialNumber, _ => DocumentNative.rhino_dimension_layer_set(doc.RuntimeSerialNumber, Conversions.Unset(layer))))
-            .Map(static _ => unit).OnMainThread;
+    public static IO<Unit> DimensionLayer(RhinoDoc doc, Option<Guid> layer) => Layered(doc, Conversions.Unset(layer)).Map(static _ => unit);
+
+    private static unsafe IO<Option<Guid>> Layered(RhinoDoc doc, Option<Guid> next)
+        => IO.lift(() => Native.Value<Guid>(doc.RuntimeSerialNumber, layer => Native.Sent(next, stated => DocumentNative.rhino_dimension_layer_set(doc.RuntimeSerialNumber, stated, layer))))
+            .Map(Conversions.Present).OnMainThread;
 
     // --- [TEXT]
 
@@ -358,7 +358,7 @@ public static class Annotations {
                 RadialDimension radial when radial.GetTextRectangle(out Point3d[] text) && radial.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines)
                     => Drawing(lines, text),
                 Centermark mark when mark.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines) => Drawing(lines, []),
-                Dimension dimension and (AngularDimension or OrdinateDimension) => DimensionDisplay(dimension, style, scale),
+                Dimension dimension and (AngularDimension or OrdinateDimension) => Drawn(dimension, style, scale),
                 Leader leader => LeaderDisplay(leader, style, scale),
                 TextEntity note => TextDisplay(note),
                 Dimension => Fault.Of(RhinoReason.Declined, annotation.AnnotationType),
@@ -366,18 +366,16 @@ public static class Annotations {
             });
         }).OnMainThread;
 
-    private static unsafe Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> DimensionDisplay(Dimension dimension, DimensionStyle style, double scale)
-        => Native.Value<rhino_dimension_display>(
-                dimension.AnnotationType,
-                display => DocumentNative.rhino_dimension_display_read(
-                    (ON_Geometry*)Interop.NativeGeometryConstPointer(dimension), (ON_DimStyle*)Native.ConstPointer(style), scale, display),
-                dimension, style)
+    private static unsafe Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> Drawn(AnnotationBase annotation, Option<DimensionStyle> style = default, double scale = 1d)
+        => Native.Value<rhino_annotation_display>(
+                annotation.AnnotationType,
+                display => DocumentNative.rhino_annotation_display_read((ON_Geometry*)Interop.NativeGeometryConstPointer(annotation),
+                    (ON_DimStyle*)style.Map(Native.ConstPointer).IfNone(nint.Zero), scale, display),
+                annotation, style)
             .Map(static display => (
                 Lines: LanguageExt.Seq.createRange(((ReadOnlySpan<Line>)display.lines)[..checked((int)display.line_count)]),
                 Arcs: LanguageExt.Seq.createRange(((ReadOnlySpan<Arc>)display.arcs)[..checked((int)display.arc_count)]),
-                Text: Conversions.Present(display.has_text, display.text).Map(Corners).IfNone([])));
-
-    private static Seq<Point3d> Corners(rhino_text_corners held) => LanguageExt.Seq.createRange((ReadOnlySpan<Point3d>)held.corners);
+                Text: display.has_text ? LanguageExt.Seq.createRange((ReadOnlySpan<Point3d>)display.text) : []));
 
     private static Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> LeaderDisplay(Leader leader, DimensionStyle style, double scale) {
         Seq<Point3d> points = Conversions.Rows(leader.Points3D);
@@ -397,12 +395,6 @@ public static class Annotations {
                 ? (Seq<Line>(), Seq<Arc>(), Seq(box.PointAt(0d, 0d, 0d), box.PointAt(1d, 0d, 0d), box.PointAt(1d, 1d, 0d), box.PointAt(0d, 1d, 0d)))
                 : Fault.Of(RhinoReason.Declined, note.AnnotationType));
 
-    private static unsafe Option<Seq<Point3d>> TextCorners(AnnotationBase annotation)
-        => Native.Value<rhino_text_corners>(
-                annotation.AnnotationType,
-                corners => DocumentNative.rhino_annotation_text_corners_read((ON_Geometry*)Interop.NativeGeometryConstPointer(annotation), corners),
-                annotation)
-            .ToOption()
-            .Map(static held => Corners(held).Filter(static point => point.IsValid).Strict())
-            .Filter(static points => points.Count is 4);
+    private static Option<Seq<Point3d>> TextCorners(AnnotationBase annotation)
+        => Drawn(annotation).ToOption().Map(static drawn => drawn.Text.Filter(static point => point.IsValid).Strict()).Filter(static points => points.Count is 4);
 }

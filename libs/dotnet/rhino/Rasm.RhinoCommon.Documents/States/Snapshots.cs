@@ -73,10 +73,7 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
 
     private static IO<Unit> Kept(RhinoDoc doc)
         => when(IO.lift(static () => Native.Available),
-            IO.lift(() => Native.Read<byte, ReadOnlyMemory<byte>>(
-                    doc.RuntimeSerialNumber, static bytes => bytes.ToArray(), rows => DocumentNative.rhino_snapshots_read(doc.RuntimeSerialNumber, *rows)))
-                .Bind(held => EditTransaction.Recorded(unitIO, _ => IO.lift(() => Native.Pinned(held, bytes => Native.Value<Unit>(
-                    doc.RuntimeSerialNumber, _ => DocumentNative.rhino_snapshots_write(doc.RuntimeSerialNumber, bytes, (nuint)held.Length), doc)))))).As();
+            IO.lift(() => Stored(doc)).Bind(held => EditTransaction.Recorded(unitIO, _ => IO.lift(() => Store(doc, held))))).As();
 
     private IO<Unit> Rendered(RhinoDoc doc, IO<Unit> restore) {
         return Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
@@ -116,18 +113,14 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
     // --- [CLIENTS]
 
     public IO<Seq<SnapshotClient>> ReadClients(RhinoDoc doc)
-        => IO.lift(() => Native.Available
-            ? Requested<rhino_snapshot_client, Seq<SnapshotClient>>((title, rows) => DocumentNative.rhino_snapshot_clients_read(doc.RuntimeSerialNumber, title, rows),
-                static rows => LanguageExt.Seq.createRange(rows).Map(static row =>
-                    new SnapshotClient(row.id, Native.Text(row.name), Native.Text(row.category), row.enabled, Some(row.partial))).Strict())
-            : Fault.Unless(doc.Snapshots.Contains(Name), RhinoReason.Missing, Name).Map(_ => {
-                FrozenDictionary<Guid, SnapshotClientInfo> registered = doc.Snapshots.RegisteredClients.ToFrozenDictionary(static info => info.Id);
-                return Conversions.Rows(doc.Snapshots.GetClientIds(Name)).Map(id => {
-                    Option<SnapshotClientInfo> info = registered.TryGetValue(id, out SnapshotClientInfo? found) ? Some(found) : None;
-                    return new SnapshotClient(
-                        id, Conversions.Unset(info.Map(static row => row.Name)), Conversions.Unset(info.Map(static row => row.Category)), doc.Snapshots.IsClientEnabled(Name, id), None);
-                }).Strict();
-            })).OnMainThread;
+        => IO.lift(() => Fault.Unless(doc.Snapshots.Contains(Name), RhinoReason.Missing, Name).Bind(_ => {
+            FrozenDictionary<Guid, SnapshotClientInfo> registered = doc.Snapshots.RegisteredClients.ToFrozenDictionary(static info => info.Id);
+            return Calls.Each(Conversions.Rows(doc.Snapshots.GetClientIds(Name)), (id, _) => PartialRestore(doc, id).Map(partial => {
+                Option<SnapshotClientInfo> info = registered.TryGetValue(id, out SnapshotClientInfo? found) ? Some(found) : None;
+                return new SnapshotClient(
+                    id, Conversions.Unset(info.Map(static row => row.Name)), Conversions.Unset(info.Map(static row => row.Category)), doc.Snapshots.IsClientEnabled(Name, id), partial);
+            }));
+        })).OnMainThread;
 
     [Description("Writes the switches of these clients of the stored snapshot")]
     public IO<Unit> WriteClients(RhinoDoc doc, params Seq<SnapshotClient> clients) {
@@ -138,21 +131,29 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
             => unless(client.Enabled == prior.Enabled, UndoRecords.Write(
                     doc, Name, IO.pure(prior.Enabled), enabled => Calls.Accepted(() => doc.Snapshots.EnableClient(Name, client.Id, enabled)), client.Enabled)).As()
                 >> client.PartialRestore.Filter(partial => prior.PartialRestore != Some(partial)).Traverse(partial => IO.lift(() => Conversions.Required(prior.PartialRestore, subject: client.Id))
-                    .Bind(was => UndoRecords.Write(doc, Name, IO.pure(was), value => Written(doc, rhino_snapshot_edit_kind.client_partial_restore, new rhino_snapshot_edit_data {
-                        client_partial_restore = new rhino_snapshot_client_partial_restore { client = client.Id, partial = value },
-                    }), partial))).As().Map(unit);
+                    .Bind(was => UndoRecords.Write(doc, Name, IO.pure(was), value => IO.lift(() => PartialRestore(doc, client.Id, value)).Map(static _ => unit), partial))).As().Map(unit);
     }
 
+    private Fin<Option<bool>> PartialRestore(RhinoDoc doc, Guid client, Option<bool> stated = default)
+        => Native.Available
+            ? Native.Sent(Name, title => Native.Sent(stated, partial => Native.Value<bool>(client, held =>
+                DocumentNative.rhino_snapshot_client_partial_restore_set(doc.RuntimeSerialNumber, title, client, partial, held)))).Map(Some)
+            : Fin.Succ(Option<bool>.None);
+
     [Description("Reads what one client stored with the snapshot, in the client's own form")]
-    public IO<ReadOnlyMemory<byte>> ReadData(RhinoDoc doc, Guid client)
-        => IO.lift(() => Requested<byte, ReadOnlyMemory<byte>>(
-            (title, rows) => DocumentNative.rhino_snapshot_client_data_read(doc.RuntimeSerialNumber, title, client, rows), static bytes => bytes.ToArray())).OnMainThread;
+    public IO<ReadOnlyMemory<byte>> ReadData(RhinoDoc doc, Guid client) => IO.lift(() => Stored(doc, Name, client)).OnMainThread;
 
     public IO<Unit> WriteData(RhinoDoc doc, Guid client, ReadOnlyMemory<byte> data)
-        => Edited(doc, ReadData(doc, client).Bind(prior => unless(prior.Span.SequenceEqual(data.Span), UndoRecords.Write(doc, Name, IO.pure(prior), stored =>
-            IO.lift(() => Native.Pinned(stored, bytes => Applied(doc, rhino_snapshot_edit_kind.client_data, new rhino_snapshot_edit_data {
-                client_data = new rhino_snapshot_client_data { client = client, data = bytes, length = (nuint)stored.Length },
-            }))), (ReadOnlyMemory<byte>)data.ToArray())).As()));
+        => Edited(doc, ReadData(doc, client).Bind(prior => unless(prior.Span.SequenceEqual(data.Span), UndoRecords.Write(
+            doc, Name, IO.pure(prior), stored => IO.lift(() => Store(doc, stored, Name, client)), (ReadOnlyMemory<byte>)data.ToArray())).As()));
+
+    private static Fin<ReadOnlyMemory<byte>> Stored(RhinoDoc doc, Option<string> name = default, Guid client = default)
+        => Native.Sent(name, title => Native.Read<byte, ReadOnlyMemory<byte>>(
+            (name, client), static bytes => bytes.ToArray(), rows => DocumentNative.rhino_snapshot_data_read(doc.RuntimeSerialNumber, title, client, *rows)));
+
+    private static Fin<Unit> Store(RhinoDoc doc, ReadOnlyMemory<byte> data, Option<string> name = default, Guid client = default)
+        => Native.Sent(name, title => Native.Pinned(data, bytes => Native.Value<Unit>(
+            (name, client), _ => DocumentNative.rhino_snapshot_data_write(doc.RuntimeSerialNumber, title, client, bytes, (nuint)data.Length), doc)));
 
     // --- [VIEW]
 
@@ -165,17 +166,4 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "NonConstPointer")]
     private static extern nint ViewNonConstPointer(ViewInfo view);
-
-    // --- [ACCESS]
-
-    private Fin<T> Requested<TRow, T>(Func<rhino_text, rhino_rows, rhino_status> entry, Func<ReadOnlySpan<TRow>, T> read) where TRow : unmanaged
-        => Native.Sent(Name, title => Native.Read(Name, read, rows => entry(title, *rows)));
-
-    private IO<Unit> Written(RhinoDoc doc, rhino_snapshot_edit_kind kind, rhino_snapshot_edit_data data) => IO.lift(() => Applied(doc, kind, data));
-
-    private Fin<Unit> Applied(RhinoDoc doc, rhino_snapshot_edit_kind kind, rhino_snapshot_edit_data data)
-        => Native.Sent(Name, title => Native.Value<Unit>(Name, _ => {
-            rhino_snapshot_edit edit = new() { kind = kind, data = data };
-            return DocumentNative.rhino_snapshot_edit_apply(doc.RuntimeSerialNumber, title, &edit);
-        }, doc));
 }

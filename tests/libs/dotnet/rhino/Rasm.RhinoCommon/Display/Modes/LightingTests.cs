@@ -30,7 +30,7 @@ public sealed class LightingTests(Fixtures fixtures) {
                 Assert.True(port.ZoomBoundingBox(bounds));
             })
             let conduit = new ViewConduit(doc) {
-                Views = [new ViewportTarget.Serial(view.RuntimeSerialNumber)],
+                Views = [ViewportTarget.Of(view)],
                 Figures = Atom(Seq<Figure>(
                     new Figure.Geometry(material, first),
                     new Figure.Held(new DrawState { Lights = Seq<Light>() }, new Figure.Geometry(material, middle)),

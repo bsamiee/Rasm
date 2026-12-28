@@ -8,14 +8,18 @@ namespace Rasm.Imaging.Patterns;
 
 [Description("A shape as the steps a shader walks, where a join takes what the steps before it left")]
 public sealed record DistanceProgram(Seq<metal_field_instruction_parameters> Steps, [property: Description("Shapes held at once")] int Depth) {
-    private readonly record struct Outline(Seq<(Seq<metal_field_instruction_parameters> Copies, metal_field_instruction_parameters Step)> Steps, int Depth) {
+    private readonly record struct Outline(
+        Seq<(Seq<metal_field_instruction_parameters> Copies, metal_field_instruction_parameters Step)> Steps, int Depth, Seq<Picture> Pictures = default) {
         internal Trampoline<Outline> Joined(metal_distance_field_code operation, float amount = 0f, Outline over = default) {
             metal_field_instruction_parameters instruction = new() { operation = operation, frame = Matrix3x2.Identity, first = new Vector4(amount, 0f, 0f, 0f) };
             Seq<(Seq<metal_field_instruction_parameters> Copies, metal_field_instruction_parameters Step)> read = Steps + over.Steps;
-            Outline result = new(read.Add((read.Last.Map(static step => step.Copies).IfNone([]), instruction)), int.Max(Depth, 1 + over.Depth));
+            Outline result = new(read.Add((read.Last.Map(static step => step.Copies).IfNone([]), instruction)), int.Max(Depth, 1 + over.Depth), Pictures + over.Pictures);
             return Trampoline.More(() => Trampoline.Pure(result));
         }
     }
+
+    [Description("Picture of distances its traced figures are read from")]
+    public Option<Picture> Distances { get; init; }
 
     public metal_field_program_parameters Header => new() { count = (uint)Steps.Count, depth = (uint)Depth };
 
@@ -28,8 +32,10 @@ public sealed record DistanceProgram(Seq<metal_field_instruction_parameters> Ste
                     Some: run => runs.Init.Add((run.Copies, run.Read.Add(step.Step))),
                     None: () => runs.Add((step.Copies, Seq(step.Step)))))
             .Bind(static run => run.Copies.Map((copy, index) => copy with { second = new Vector4(1f, 0f, index == run.Copies.Count - 1 ? run.Read.Count : 1f, 0f) }) + run.Read).Strict();
-        return Fault.Unless(outline.Depth <= (int)metal_field_limit.stack && steps.Count <= (int)metal_field_limit.instructions, ImagingReason.Oversize, (outline.Depth, steps.Count))
-            .Map(_ => new DistanceProgram(steps, outline.Depth));
+        Seq<Picture> pictures = outline.Pictures.Distinct().Strict();
+        return from single in Fault.Unless(pictures.Count <= 1, ImagingReason.Miscounted, pictures.Count)
+               from fitting in Fault.Unless(outline.Depth <= (int)metal_field_limit.stack && steps.Count <= (int)metal_field_limit.instructions, ImagingReason.Oversize, (outline.Depth, steps.Count))
+               select new DistanceProgram(steps, outline.Depth) { Distances = pictures.Head };
     }
 
     // --- [STEPS]
@@ -46,6 +52,8 @@ public sealed record DistanceProgram(Seq<metal_field_instruction_parameters> Ste
                 new Vector4(shape.Kind == ShapeKind.Polygon ? shape.Roundness : 0f, 0f, 0f, 0f)),
             DistanceField.Capsule capsule => Leaf(metal_distance_field_code.capsule, frame, copies,
                 new Vector4(capsule.Start, capsule.End.X, capsule.End.Y), new Vector4(capsule.From, capsule.To, 0f, 0f)),
+            DistanceField.Traced traced => Leaf(metal_distance_field_code.picture, frame * Matrix3x2.CreateScale(1f, -1f), copies,
+                new Vector4(traced.Half, traced.Unit, traced.Stroke), new Vector4(traced.Level, 0f, 0f, 0f), [traced.Distances]),
             DistanceField.Placed placed => Lowered(placed.Field, frame * Matrix3x2.CreateTranslation(-placed.Center) * Matrix3x2.CreateRotation(-(float)placed.Rotation.Radians), copies),
             DistanceField.Inverted inverted => Lowered(inverted.Field, frame, copies).Bind(static inner => inner.Joined(metal_distance_field_code.inverted)),
             DistanceField.Outlined outlined => Lowered(outlined.Field, frame, copies).Bind(inner => inner.Joined(metal_distance_field_code.banded, outlined.Width)),
@@ -69,6 +77,7 @@ public sealed record DistanceProgram(Seq<metal_field_instruction_parameters> Ste
                 ? right.Joined(operation, amount, left) : left.Joined(operation, amount, right)));
 
     private static Trampoline<Outline> Leaf(
-        metal_distance_field_code operation, Matrix3x2 frame, Seq<metal_field_instruction_parameters> copies, Vector4 first = default, Vector4 second = default)
-        => Trampoline.Pure(new Outline([(copies, new metal_field_instruction_parameters { operation = operation, frame = frame, first = first, second = second })], 1));
+        metal_distance_field_code operation, Matrix3x2 frame, Seq<metal_field_instruction_parameters> copies, Vector4 first = default, Vector4 second = default,
+        Seq<Picture> pictures = default)
+        => Trampoline.Pure(new Outline([(copies, new metal_field_instruction_parameters { operation = operation, frame = frame, first = first, second = second })], 1, pictures));
 }

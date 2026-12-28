@@ -3,16 +3,14 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Rasm.Skia controls, editing, layout, mounting, plotting, rendering, and typesetting on Skia without a window</Description>
+        <Description>Rasm.Skia controls, documents, editing, layout, mounting, node graphs, plotting, rendering, and typesetting on Skia without a window</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
-        <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="PolyType" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />
@@ -23,6 +21,8 @@
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia.Documents/Rasm.Skia.Documents.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/typography/Rasm.Typography/Rasm.Typography.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/typography/Rasm.Unicode/Rasm.Unicode.csproj" />

@@ -23,14 +23,18 @@ internal static class PlannedRun {
         internal IO<Made> Planned(Node node, KernelPlan plan, Seq<KernelOutput> outputs)
             => (outputs, plan.Writes) is ([KernelOutput.Picture { Channels: 4 } only], [var role])
                 ? scope.Produced(node, only.Extent.IfNone(plan.Size), destination => scope.Issued(plan, [new(role, Some<IMTLResource>(destination.Texture), Filled: false)]).Map(static _ => unit)).Map(static image => new Made(image))
-                : from stated in IO.lift(Fault.Unless(outputs.Count == plan.Writes.Count && outputs.ForAll(static output => output is not KernelOutput.Updated), ImagingReason.Mismatch, (outputs.Count, plan.Writes.Count)))
+                : from stated in IO.lift(Fault.Unless(outputs.Count == plan.Writes.Count, ImagingReason.Mismatch, (outputs.Count, plan.Writes.Count)))
                   from leased in outputs.MapM(output => output is KernelOutput.Picture { Extent: var extent, Channels: var channels }
                       ? extent.Traverse(size => IO.lift(() => scope.Renderer.Textures.Leased(size, channels, TargetKind.Written).Map(scope.Stream.Resources.Hold))).As()
                       : IO.pure(Option<TextureLease>.None))
-                  let written = plan.Writes.Zip(leased, static (role, lease) => (Role: role, Lease: lease)).Strict()
-                  from made in scope.Issued(plan, written.Map(static row => new PlannedResource(row.Role, row.Lease.Map(static lease => (IMTLResource)lease.Texture), Filled: false)).Strict())
+                  from written in plan.Writes.Zip(outputs).Zip(leased, static (row, lease) => (Role: row.First, Output: row.Second, Lease: lease)).Strict().MapM(row =>
+                      (row.Output is KernelOutput.Updated { Prior: var prior }
+                          ? scope.Standing(row.Role, new PlannedSource(prior), filled: false)
+                          : IO.pure(new PlannedResource(row.Role, row.Lease.Map(static lease => (IMTLResource)lease.Texture), Filled: false))).Map(resource => (row.Lease, Resource: resource)))
+                  from made in scope.Issued(plan, written.Map(static row => row.Resource).Strict())
                   from results in written.MapM(row => IO.lift(row.Lease.Match(
-                      Some: static lease => new RunOutput(lease), None: () => made.Find((0, row.Role)).ToFin(Fault.Of(MetalReason.Missing, row.Role)).Bind(Written))))
+                      Some: static lease => new RunOutput(lease),
+                      None: () => (row.Resource.Object || made.Find((0, row.Resource.Role))).ToFin(Fault.Of(MetalReason.Missing, row.Resource.Role)).Bind(Written))))
                   select outputs is [KernelOutput.Picture] && results is [var alone] ? Alone(alone) : new Made(results.Strict());
 
         private IO<HashMap<(int Operation, uint Role), IMTLResource>> Issued(KernelPlan plan, Seq<PlannedResource> written)

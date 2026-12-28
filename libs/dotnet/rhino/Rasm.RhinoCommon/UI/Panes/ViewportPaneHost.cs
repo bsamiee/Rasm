@@ -12,8 +12,8 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia.AppKit;
 using Rasm.Skia.Eto;
 using Rasm.Skia.Hosting;
-using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rhino;
 using SkiaSharp;
@@ -46,7 +46,7 @@ internal sealed class ViewportPaneHost : IPaneHost {
 
     private IO<Unit> Watches
         => from pointed in Follow
-           from styled in RhinoAppearance.Changed.Within(_ => Appearance.Bind(appeared => Sent(new HostSignal.Appeared(appeared))).Map(static _ => unit))
+           from styled in RhinoAppearance.Changed.Within(_ => Appearance.Bind(appeared => Sent(appeared)).Map(static _ => unit))
            from typed in when(OperatingSystem.IsWindows() && _area.IsSome, HeldKeys.Pressed.Within(Pressed)).As()
            select unit;
 
@@ -86,7 +86,7 @@ internal sealed class ViewportPaneHost : IPaneHost {
 
     private IO<Unit> Pressed(ConsoleKey key)
         => _shown.Entering.IsSome || _docked is EtoPaneHost { Docked.HasFocus: true } ? unitIO
-            : HeldKeys.Read.Bind(keys => Sent(new HostSignal.Received(new InputEvent.Pressed(key) { Modifiers = keys.Modifiers }))).Map(static _ => unit);
+            : HeldKeys.Read.Bind(keys => Sent(new InputEvent.Pressed(key) { Modifiers = keys.Modifiers })).Map(static _ => unit);
 
     // --- [STAGE]
 
@@ -105,9 +105,9 @@ internal sealed class ViewportPaneHost : IPaneHost {
 
     private IO<bool> Rewritten(HostSignal signal)
         => signal switch {
-            HostSignal.Staged { Stage: var measured } => Staged(measured).Bind(stage => Sent(new HostSignal.Staged(stage))),
-            HostSignal.Appeared { Appearance: var platform } => HostTheme.Over(platform, _doc).Bind(appeared => Sent(new HostSignal.Appeared(appeared))),
-            HostSignal.Received or HostSignal.Pointed or HostSignal.Ticked or HostSignal.Closed => Sent(signal),
+            Stage measured => Staged(measured).Bind(stage => Sent(stage)),
+            HostAppearance platform => HostTheme.Over(platform, _doc).Bind(appeared => Sent(appeared)),
+            InputEvent or NodaTime.Duration or Option<Spot> or null => Sent(signal),
         };
 
     private IO<bool> Sent(HostSignal signal) => _answer(signal);
@@ -178,7 +178,7 @@ internal sealed class ViewportPaneHost : IPaneHost {
             })).IfNone(unitIO);
 
     private IO<Unit> Left() => _pointedView.IsNone ? unitIO
-        : IO.lift(() => ignore(_pointedView = None)) >> Sent(new HostSignal.Pointed(None)).Map(static _ => unit);
+        : IO.lift(() => ignore(_pointedView = None)) >> Sent(Option<Spot>.None).Map(static _ => unit);
 
     private IO<Unit> Moved(ViewportArea covered, StageRegion region, Rhino.UI.MouseCallbackEventArgs args,
         (Rhino.Display.RhinoView View, Guid Viewport, System.Drawing.Point Client) sample) {
@@ -193,7 +193,7 @@ internal sealed class ViewportPaneHost : IPaneHost {
                from read in _readsDepth && sample.View.ActiveViewportID == sample.Viewport && sample.View.ClientRectangle.Contains(client)
                    ? DepthReading.Under(sample.View.ActiveViewport, client).Map(static hit => hit.Map(static found => found.Depth)).Bracket().Catch(static _ => IO.pure(Option<double>.None))
                    : IO.pure(Option<double>.None)
-               from pointed in Sent(new HostSignal.Pointed(Some(new Spot(new Vector2(at.X, at.Y), relative, region.Key, read))))
+               from pointed in Sent(Some(new Spot(new Vector2(at.X, at.Y), relative, region.Key, read)))
                select unit;
     }
 }

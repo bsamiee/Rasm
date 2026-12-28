@@ -3,18 +3,13 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Material designs, their edits, controls and comparison, the pieces and orders of their layouts, forming on the processor, material maps, their files and presets</Description>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <Description>Controls and stages of material designs, what they form, material maps, their files, presets and search</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="NodaTime" />
         <PackageReference Include="UnitsNet" />
-        <PackageReference Include="Wacton.Unicolour" />
-        <PackageReference Include="Wacton.Unicolour.Datasets" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">

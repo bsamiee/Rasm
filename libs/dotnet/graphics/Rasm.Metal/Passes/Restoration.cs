@@ -10,6 +10,7 @@ using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Passes;
 
@@ -22,6 +23,7 @@ internal static class Restoration {
         => field switch {
             Finishing.Debanding deband => new Work.Kernel(KernelRecord.Of(new imaging_debanding {
                 deband = new() { radius = deband.Radius, threshold = deband.Threshold, dither = deband.Dither, step = deband.Stored }, output = deband.Curve.Parameters(deband.Working),
+                origin = deband.Origin.Parameters(),
             }).Called(ShaderFunction.ImagingDeband), [deband.Picture]),
             Finishing.Antialiasing edges => Work.Draw(edges, extent, Smoothed),
             Finishing.EncodeGain encode => Mapped(Gains(encode.Map, encode.Gamut.Luminance), encode.Standard, encode.Alternate),
@@ -43,6 +45,52 @@ internal static class Restoration {
             alternate_offset = Lanes(map.AlternateOffset), luminance = map.PerChannel ? Vector3.Zero : luminance,
         };
     }
+
+    // --- [REACH]
+
+    [Description("The plan for the smallest picture that holds every size of grain, which reads as far around a pixel as one for any other")]
+    internal static Fin<PlannedOperation> Planned(ImageFilter.NoiseReduction filter)
+        => from levels in Fault.Unless(filter.Levels is >= 1 and <= 12, ImagingReason.Range, filter.Levels).Map(_ => filter.Levels)
+           from extent in PixelExtent.Validated(1 << levels, 1 << levels)
+           select PlannedOperation.Asked(nameof(Planners.imaging_noise_plan), Settings(filter), extent, imaging_noise_role.quiet, [
+               imaging_noise_role.picture, .. Known(filter).ToSeq().Map(static _ => imaging_noise_role.profile),
+           ]);
+
+    internal static Fin<PlannedOperation> Planned(ImageFilter.Defects filter)
+        => Widest.Map(extent => PlannedOperation.Asked(nameof(Planners.imaging_defects_plan), Settings(filter), extent, imaging_defects_role.marks, [
+            imaging_defects_role.picture, .. filter.Frames.ToSeq().Bind(static _ => Seq(imaging_defects_role.before, imaging_defects_role.after)),
+        ]));
+
+    internal static Fin<PlannedOperation> Planned(ImageFilter.Repair repair)
+        => Widest.Map(extent => PlannedOperation.Asked(nameof(Planners.imaging_repair_plan), Settings(repair), extent, Answered(repair), [
+            imaging_repair_role.picture, imaging_repair_role.holes, .. repair.Patches.Bind(static search => search.Within).ToSeq().Map(static _ => imaging_repair_role.allowed),
+            .. repair.Patches.Bind(static search => search.Places).ToSeq().Map(static _ => imaging_repair_role.places),
+            .. repair.Donors.Zip(Seq((imaging_repair_role.first, imaging_repair_role.first_motion), (imaging_repair_role.second, imaging_repair_role.second_motion)))
+                .Bind(static row => row.Second.Item1.Cons(row.First.Motion.ToSeq().Map(_ => row.Second.Item2))),
+        ]));
+
+    [Description("The plan once its filter and its spread are prepared, as they are read whole and the picture is not")]
+    internal static Fin<PlannedOperation> Planned(ImageFilter.Deblurred filter) {
+        return from settings in filter.Blur switch {
+            Picture spread => Size(spread).ToFin(Fault.Of(ImagingReason.Unsupported, spread.GetType())).Map(taps => Settings(filter, Some(taps))),
+            Vector2 => Fin.Succ(Settings(filter, None)),
+        }
+               from extent in Widest
+               select PlannedOperation.Asked(nameof(Planners.imaging_deconvolution_plan), settings, extent, imaging_deconvolution_role.restored, [
+                   imaging_deconvolution_role.picture, imaging_deconvolution_role.filter, imaging_deconvolution_role.spectrum,
+                   .. filter.Blur is Picture ? Seq(imaging_deconvolution_role.spread) : [],
+               ]);
+
+        static Option<PixelExtent> Size(Picture picture)
+            => picture switch {
+                Picture.Generated generated => generated.Extent,
+                Picture.Image { Source: ImageSource.Frame { Data.Extent: var extent } } => extent,
+                Picture.Point point => Size(point.Input),
+                _ => None,
+            };
+    }
+
+    private static Fin<PixelExtent> Widest => PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent);
 
     // --- [EXTREMA]
 
@@ -70,15 +118,6 @@ internal static class Restoration {
         => target.Scope.Record(nameof(Planners.imaging_noise_plan), _ => Settings(filter), (imaging_noise_role.profile, target.Destination), [(imaging_noise_role.picture, target.Source)],
             size: target.Extent);
 
-    [Description("The plan for the smallest picture that holds every size of grain, which reads as far around a pixel as one for any other")]
-    internal static unsafe Fin<PlannedOperation> Planned(ImageFilter.NoiseReduction filter)
-        => from levels in Fault.Unless(filter.Levels is >= 1 and <= 12, ImagingReason.Range, filter.Levels).Map(_ => filter.Levels)
-           from extent in PixelExtent.Validated(1 << levels, 1 << levels)
-           select new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.imaging_noise_plan)), pins => (nint)pins.Of<imaging_noise>(new[] { Settings(filter) }), extent, [
-               new PlannedResource((uint)imaging_noise_role.picture, None, Filled: true),
-               .. Known(filter).ToSeq().Map(static _ => new PlannedResource((uint)imaging_noise_role.profile, None, Filled: true)),
-           ]) { Wanted = 1UL << (int)imaging_noise_role.quiet };
-
     private static imaging_noise Settings(ImageFilter.NoiseReduction filter)
         => new() {
             reduction = new Noise_reduction {
@@ -92,34 +131,34 @@ internal static class Restoration {
     // --- [HOLES]
 
     internal static IO<Unit> Marked(Target target, ImageFilter.Defects filter)
-        => target.Scope.Record(nameof(Planners.imaging_defects_plan), _ => new imaging_defects {
-            search = filter.Parameters(new Light_weights { rgb = filter.Working.Luminance }), spots = filter.Spots, growth = filter.Growth,
-        }, (imaging_defects_role.marks, target.Destination), [
+        => target.Scope.Record(nameof(Planners.imaging_defects_plan), _ => Settings(filter), (imaging_defects_role.marks, target.Destination), [
             (imaging_defects_role.picture, target.Source), (imaging_defects_role.before, filter.Frames.Map(static held => held.Before)), (imaging_defects_role.after, filter.Frames.Map(static held => held.After)),
         ]);
+
+    private static imaging_defects Settings(ImageFilter.Defects filter)
+        => new() { search = filter.Parameters(new Light_weights { rgb = filter.Working.Luminance }), spots = filter.Spots, growth = filter.Growth };
 
     internal static IO<Unit> Repaired(Target target, ImageFilter.Repair repair) {
         (Option<RepairDonor> first, Option<RepairDonor> second) = (repair.Donors.Head, repair.Donors.Skip(1).Head);
         return (from holes in target.Read(repair.Holes)
-                from finished in repair.Evidence ? target.Scratch.Map<MPSImage>(static image => image) : IO.pure(target.Destination)
-                from repaired in target.Scope.Record(nameof(Planners.imaging_repair_plan), _ => Settings(repair), target.Extent, Written(finished), [
+                from repaired in target.Scope.Record(nameof(Planners.imaging_repair_plan), _ => Settings(repair), (Answered(repair), target.Destination), [
                     (imaging_repair_role.picture, target.Source), (imaging_repair_role.holes, holes),
                     (imaging_repair_role.first, Shown(first)), (imaging_repair_role.second, Shown(second)),
                     (imaging_repair_role.first_motion, Moved(first)), (imaging_repair_role.second_motion, Moved(second)),
-                    (imaging_repair_role.allowed, repair.Patches.Bind(static search => search.Within)),
+                    (imaging_repair_role.allowed, repair.Patches.Bind(static search => search.Within)), (imaging_repair_role.places, repair.Patches.Bind(static search => search.Places)),
                 ])
                 select unit).Bracket();
-
-        Seq<(imaging_repair_role Role, PlannedSource Source)> Written(MPSImage finished)
-            => repair.Evidence ? [(imaging_repair_role.repaired, finished), (imaging_repair_role.evidence, target.Destination)] : [(imaging_repair_role.repaired, finished)];
 
         static Option<Picture> Shown(Option<RepairDonor> donor) => donor.Map(static held => held.Picture);
 
         static Option<Picture> Moved(Option<RepairDonor> donor) => donor.Bind(static held => held.Motion).Map(static motion => motion.Vectors);
     }
 
+    private static imaging_repair_role Answered(ImageFilter.Repair repair)
+        => repair.Result.Map(picture: imaging_repair_role.repaired, evidence: imaging_repair_role.evidence, places: imaging_repair_role.places);
+
     private static Picture_repair Settings(ImageFilter.Repair repair) {
-        PatchSearch search = repair.Patches.IfNone(static () => new PatchSearch(Reach: 0f, Widest: 0f));
+        PatchSearch search = repair.Patches.IfNone(static () => new PatchSearch(Reach: 0f));
         Imaging_repair stated = new() {
             stage = repair.Stage.Map(light: Repair_stage.light, photons: Repair_stage.photons, density: Repair_stage.density), black = repair.Black,
             sampling = repair.Sampling.Code, donors = (uint)repair.Donors.Count,
@@ -137,20 +176,27 @@ internal static class Restoration {
                 along = new Vector2(float.Cos((float)search.Course.Radians), float.Sin((float)search.Course.Radians)), aside = search.Aside.IfNone(search.Reach), reach = search.Reach,
                 radius = (uint)search.Radius, faith = search.Faith, spread = search.Spread, seed = search.Seed,
             },
-            searches = repair.Patches.IsSome.Flag, widest = search.Widest, rounds = (uint)search.Rounds,
+            searches = repair.Patches.IsSome.Flag, widest = repair.Widest.IfNone(0f), rounds = (uint)search.Rounds, origin = repair.Origin.Parameters(),
         };
     }
 
     // --- [LENS_AND_LAMP]
 
     internal static IO<Unit> Deblurred(Target target, ImageFilter.Deblurred filter)
-        => from spread in target.Scope.Image(filter.Spread)
-           from taps in spread.Colored
-           from restored in target.Scope.Record(nameof(Planners.imaging_deconvolution_plan), _ => new imaging_deconvolution {
-               filter = new imaging_restoring_filter { width = (uint)taps.Width, height = (uint)taps.Height, noise = filter.Noise, smoothness = filter.Smoothness },
-               overshoot = filter.Overshoot, clipping = filter.Clipping, rounds = (uint)filter.Rounds, across = filter.Border.Code, down = filter.Border.Code,
-           }, (imaging_deconvolution_role.restored, target.Destination), [(imaging_deconvolution_role.picture, target.Source), (imaging_deconvolution_role.spread, spread)])
+        => from spread in (filter.Blur is Picture picture ? Some(picture) : None).Traverse(target.Scope.Image).As()
+           from taps in IO.lift(spread.Traverse(static image => image.Dimensions).As())
+           from restored in target.Scope.Record(nameof(Planners.imaging_deconvolution_plan), _ => Settings(filter, taps), (imaging_deconvolution_role.restored, target.Destination),
+               [(imaging_deconvolution_role.picture, target.Source), (imaging_deconvolution_role.spread, spread)])
            select restored;
+
+    private static imaging_deconvolution Settings(ImageFilter.Deblurred filter, Option<PixelExtent> taps)
+        => new() {
+            filter = new imaging_restoring_filter {
+                width = taps.Map(static size => (uint)size.Width).IfNone(0u), height = taps.Map(static size => (uint)size.Height).IfNone(0u), noise = filter.Noise, smoothness = filter.Smoothness,
+            },
+            overshoot = filter.Overshoot, clipping = filter.Clipping, rounds = (uint)filter.Rounds, across = filter.Border.Code, down = filter.Border.Code,
+            shake = filter.Blur is Vector2 way ? way : Vector2.Zero,
+        };
 
     internal static IO<Unit> Defringed(Target target, ImageFilter.FringeRemoval filter)
         => IO.lift(Fault.Unless(filter.Radius is > 0f and < float.PositiveInfinity && filter.Contrast is > 0f and < float.PositiveInfinity && filter.Amount is >= 0f and <= 1f
