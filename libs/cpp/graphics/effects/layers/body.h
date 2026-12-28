@@ -92,9 +92,8 @@ static inline float effect_layer_roughness(const float radius, const float dista
     return sqrtf(alpha < 1.0F ? alpha : 1.0F);
 }
 
-static inline bool effect_layer_body_passes(const effect_layer_body* const body) {
-    const float clear = body->material.transmission.w * (1.0F - body->material.conductor.w) + body->material.subsurface.w;
-    return body->content == effect_layer_content_beneath && clear > 0.0F;
+MEANING("Whether what lies under a body is seen through it") static inline bool effect_layer_passes(const metal_surface_properties material, const effect_layer_content content) {
+    return content == effect_layer_content_beneath && material.transmission.w * (1.0F - material.conductor.w) + material.subsurface.w > 0.0F;
 }
 
 static inline float effect_layer_body_reach(const effect_layer_body* const body) {
@@ -109,7 +108,7 @@ static inline float effect_layer_body_reach(const effect_layer_body* const body)
     const float back = backing->roughness * backing->roughness;
     const float rough = effect_layer_face_spread * (index - 1.0F) * sqrtf(front * front * way * way + back * back * backing->distance * backing->distance);
     const float clouded = material->haze.w + material->subsurface.w + material->scattering.x + material->scattering.y + material->scattering.z;
-    const float passed = effect_layer_body_passes(body) ? shift + 3.0F * fmaxf(rough, clouded > 0.0F ? 0.70710678F * way : 0.0F) : 0.0F;
+    const float passed = effect_layer_passes(*material, body->content) ? shift + 3.0F * fmaxf(rough, clouded > 0.0F ? 0.70710678F * way : 0.0F) : 0.0F;
     const float beside = body->light.surroundings.x > 0.0F ? body->light.surroundings.y * (1.0F + 4.2426407F * front) : 0.0F;
     return fmaxf(fmaxf(passed, beside), fmaxf(body->front.relief.softness, body->back.relief.softness));
 }
@@ -298,15 +297,13 @@ struct Layer_edge {
     const float2 middle = float2(outline.center) * extent;
     const float2 inverse = 1.0F / metal::max(float2(outline.stretch), FLT_EPSILON);
     const float2 point = middle + (at.position - at.bounds.xy - middle) * inverse;
-    const auto radius = [&](const effect_layer_region region) { return corner_extent(0.5F * region.rectangle.zw, corner_radius(region.radii, point - region_middle(region))); };
     const auto joined = [&]() -> Layer_edge {
-        const auto met = regions_joined(
-            point, [&](const uint index) { return regions[index]; }, count, Shape_join<float>{outline.flow, 0.0F}, [&](const uint index, const Shape_contour) { return radius(regions[index]); });
+        const auto radius = [&](const uint index, const Shape_contour) {
+            const effect_layer_region region = regions[index];
+            return corner_extent(0.5F * region.rectangle.zw, corner_radius(region.radii, point - region_middle(region)));
+        };
+        const auto met = regions_joined(with<&Site::position>(at, at.bounds.xy + point), [&](const uint index) { return regions[index]; }, count, Shape_join<float>{outline.flow, 0.0F}, radius);
         return {met.contour(), met.mixed()};
-    };
-    const auto drawn = [&]() -> Layer_edge {
-        const effect_layer_region region = regions[0];
-        return {region_contour(with<&Site::position>(at, at.bounds.xy + point), region), radius(region)};
     };
     const auto found = [&]() -> Layer_edge {
         switch (outline.source) {
@@ -315,9 +312,7 @@ struct Layer_edge {
         case effect_layer_outline_source_regions:
             return joined();
         case effect_layer_outline_source_alpha:
-            return count > 0U ? drawn() : Layer_edge{{-far_inside, float2(0.0F)}, 0.0F};
-        case effect_layer_outline_source_shape:
-            return drawn();
+            return count > 0U ? joined() : Layer_edge{{-far_inside, float2(0.0F)}, 0.0F};
         }
     };
     const Layer_edge edge = found();
@@ -336,12 +331,19 @@ struct Unfinished {
     auto operator()(const Layer_form, const device metal_light*, const float3) const -> float3 { return float3(0.0F); }
 };
 
+template <typename Layer>
+static inline auto is_laid(const Layer) -> bool {
+    return true;
+}
+
+static inline auto is_laid(const Texture_layer layer) -> bool { return !metal::is_null_texture(layer.texture); }
+
 template <bool Bodied, typename Layer, typename Finish = Unfinished>
 [[gnu::always_inline]] static inline auto laid_out(const thread effect_layer_body& body, const Layer_site<Layer> at, const Finish finish = {}) -> Lit_layer {
     const Site site = at.site;
     const float2 origin = site.bounds.xy;
     const float2 point = site.position - origin;
-    const float4 under = site.linear(at.center());
+    const float4 under = is_laid(at.layer) ? site.linear(at.center()) : float4(0.0F);
     const float opacity = Bodied ? body.backing.opacity : 0.0F;
     const bool own = body.outline.source == effect_layer_outline_source_alpha;
     const Layer_rows rows = Layer_rows::after(site.payload, body.regions, body.styles, body.lines, body.light.lamps);

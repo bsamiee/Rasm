@@ -6,15 +6,16 @@ internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
+internal import SwiftUI
 internal import Vector
 internal import VectorLayout
 internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let glyphStyles: KeyValuePairs<String, GlyphFieldStyle> = [
-    "extrude": .extrude(face: SIMD4(0.95, 0.92, 0.88, 1), wall: SIMD4(0.28, 0.32, 0.45, 1), displacement: SIMD2(12, 16), bevel: 2, light: SIMD2(0.6, -0.8), steps: 32)
-]
+private let solidLetter = LayerBody(
+    outline: .picture, surface: LayerSurface(profile: LayerProfile(rise: 8, width: 16), material: .opaque(.stated(Color(.displayP3, red: 0.95, green: 0.92, blue: 0.88)))),
+    styles: [.wall(Color(.displayP3, red: 0.28, green: 0.32, blue: 0.45), by: CGSize(width: 96, height: 128))])
 
 private let atlasGlyphs = 32
 
@@ -121,15 +122,16 @@ private func registerScenes() {
 }
 
 private func registerGlyphs() {
-    glyphStyles.forEach { name, style in
-        registerMetalWorkload("GlyphAtlas.buildAndRender", tags: ["style": name, "glyphs": "\(atlasGlyphs)"]) { resolution async throws(RenderingError) in
-            let output = try resolution.output()
-            let built = try GlyphAtlas.build(sampleGlyphOutlines(atlasGlyphs), tile: SIMD2(64, 64), columns: 8, distanceRange: 6, on: output.device)
-            return Workload(into: output) { step, graph throws(RenderingError) in
-                try graph.encode([built.pass, built.atlas.render(glyph: step % atlasGlyphs, into: output, style: style)])
-            } answer: { _, picture in
-                [picture.drawn(on: 0.005...1)]
-            }
+    registerMetalWorkload("GlyphAtlas.buildAndRender", tags: ["glyphs": "\(atlasGlyphs)"]) { resolution async throws(RenderingError) in
+        let output = try resolution.output()
+        let built = try GlyphAtlas.build(sampleGlyphOutlines(atlasGlyphs), tile: SIMD2(64, 64), columns: 8, distanceRange: 6, on: output.device)
+        let (session, frame) = (ComputeEffectSession(device: output.device), EffectFrame(covering: output))
+        return Workload(into: output) { step, graph throws(RenderingError) in
+            let letter = solidLetter.with { letter in letter.outline = .figures([.traced(built.atlas.outline(of: step % atlasGlyphs, in: frame.bounds))]) }
+            try graph.encode([built.pass])
+            try letter.encode(EffectTextures(picture: built.atlas.texture, destination: output, session: session), in: frame, into: &graph)
+        } answer: { _, picture in
+            [picture.drawn(on: 0.005...1)]
         }
     }
 

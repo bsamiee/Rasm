@@ -63,7 +63,7 @@ public import SwiftUI
             left: bloomAtBreak.unit, glare: max(glare, 0), source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), breaks: UInt32(gaps.count), seed: seed,
             reserved: (0, 0))
         return EffectDraw(
-            LayerFunction.tube, record, payload: Data(elements: edge.regions) + Data(elements: gaps), images: [edge.image], spread: .square(max(effect_layer_tube_spread(record), 0)))
+            LayerFunction.tube, record, payload: edge.rows(followedBy: Data(elements: gaps)), images: [edge.image], spread: .square(max(effect_layer_tube_spread(record), 0)))
     }
 }
 
@@ -94,7 +94,7 @@ public import SwiftUI
             spread: Float(max(frame.points(spread), 0)), stroke: Float(max(frame.points(stroke), 0)), share: max(share, 0), age: Float(age).unit, density: density.unit, response: response.unit,
             settled: settled.unit, grain: max(grain, 0), depletion: max(depletion, 0), source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), seed: seed,
             reserved: (0, 0, 0))
-        return EffectDraw(LayerFunction.bleed, record, payload: Data(elements: edge.regions), images: [edge.image], spread: .square(effect_layer_bleed_reach(record)))
+        return EffectDraw(LayerFunction.bleed, record, payload: edge.rows(), images: [edge.image], spread: .square(effect_layer_bleed_reach(record)))
     }
 }
 

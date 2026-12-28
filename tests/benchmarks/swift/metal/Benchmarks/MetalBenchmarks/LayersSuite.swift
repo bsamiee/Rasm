@@ -36,7 +36,7 @@ private let glasses =
 private let bodies = [
     EffectCase(LayerBody.organicLiquidGlass, ["variant": "organicLiquidGlass"], answer: changes(light: 0.6...1.8, touched: 0.3...1, balance: 0.4...1.8)),
     EffectCase(LayerBody.orbitingDrops, ["variant": "orbitingDrops"], answer: changes(light: 0.98...1.02, detail: 0.97...1.03, touched: 0.0004...0.02, balance: 0.97...1.03)),
-    EffectCase(LiquidDynamicsEffect.Droplets(), answer: changes(light: 0.7...1.4, touched: 0.002...0.7)),
+    EffectCase(LayerBody.droplets, ["variant": "droplets"], answer: changes(light: 0.7...1.4, touched: 0.002...0.7)),
     EffectCase(LayerBody.volumetricJelly, ["variant": "volumetricJelly"], answer: changes(light: 0.6...1.8, touched: 0.2...0.95, balance: 0.4...1.8)),
     EffectCase(Caustics(), answer: changes(light: 0.7...1.5, detail: 0.2...2, touched: 0.8...1))
 ]

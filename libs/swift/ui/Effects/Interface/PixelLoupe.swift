@@ -42,7 +42,7 @@ public import SwiftUI
         (record.lenses, record.pictured) = (UInt32(records.count), picture == nil ? 0 : 1)
         let (reach, spread) = placed.reduce((CGSize.zero, CGSize.zero)) { held, lens in (held.0.covering(lens.reach), held.1.covering(lens.spread)) }
         return EffectDraw(
-            InterfaceMark.loupe, record, payload: Data(elements: records) + Data(elements: placed.flatMap(\.edge.regions)), images: placed.map(\.edge.image) + [picture],
+            InterfaceMark.loupe, record, payload: placed.map(\.edge).joined(source: .regions).rows(after: Data(elements: records)), images: placed.map(\.edge.image) + [picture],
             reach: picture == nil ? reach : .zero, spread: spread)
     }
 }
@@ -68,23 +68,18 @@ extension PixelLoupe.Lens {
     fileprivate func placed(in frame: EffectFrame) -> Placed {
         let size = frame.bounds.size
         let whole = SIMD4(0, 0, Float(size.width), Float(size.height))
-        var edge = outline.edge(in: frame)
+        let edge = outline.edge(in: frame)
         let extent = edge.regions.dropFirst().reduce(edge.regions.first?.rectangle ?? whole) { held, region in effect_layer_bounds_joined(held, region.rectangle) }
         let drawn = CGRect(x: CGFloat(extent.x), y: CGFloat(extent.y), width: CGFloat(extent.z), height: CGFloat(extent.w))
         let asked = center.point(in: size, following: frame.context.interaction)
         let looked = CGPoint(x: asked.x.isFinite ? asked.x : drawn.midX, y: asked.y.isFinite ? asked.y : drawn.midY)
         let moved = offset.map { offset in CGSize(width: looked.x + offset.width - drawn.midX, height: looked.y + offset.height - drawn.midY) } ?? .zero
-        edge.regions = edge.regions.map { region in
-            var shifted = region
-            shifted.rectangle += SIMD4(Float(moved.width), Float(moved.height), 0, 0)
-            return shifted
-        }
         let shown = drawn.offsetBy(dx: moved.width, dy: moved.height)
         let zoom = zoom.isFinite ? max(1, zoom) : 1
         let shrunk = (1 - 1 / zoom) / 2
         let margin = 2.5 * frame.context.pixelLength
         return Placed(
-            edge: edge, center: looked, anchor: CGPoint(x: shown.midX, y: shown.midY), zoom: zoom, bezel: frame.points(bezel), marked: marked,
+            edge: edge.offset(by: moved), center: looked, anchor: CGPoint(x: shown.midX, y: shown.midY), zoom: zoom, bezel: frame.points(bezel), marked: marked,
             reach: CGSize(width: abs(looked.x - shown.midX) + shown.width * shrunk + margin, height: abs(looked.y - shown.midY) + shown.height * shrunk + margin),
             spread: CGSize(width: max(0, -shown.minX, shown.maxX - size.width), height: max(0, -shown.minY, shown.maxY - size.height)))
     }

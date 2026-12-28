@@ -1,6 +1,7 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import MemberwiseInit
+public import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,6 +11,7 @@ public import SwiftUI
     public var width: EffectLength = 0
     public var cornerShare: CGFloat = 0
     public var section: effect_layer_section = effect_layer_section_smooth
+    public var corners: [field_section_corner] = []
     public var dome: EffectLength = 0
     public var center: LayerPosition = .fixed(.center)
     public var stretch: CGSize = CGSize(width: 1, height: 1)
@@ -44,17 +46,39 @@ public import SwiftUI
 extension LayerSurface {
     internal var drivers: EffectDriver { [profile.center.drivers, tilt.drivers, front.drivers, back.drivers, lighting?.drivers ?? []].reduce([]) { held, drivers in held.union(drivers) } }
 
+    internal var passes: Bool { backing.opacity > 0 && effect_layer_passes(material.surface, content) }
+
+    internal func solid(showing content: effect_layer_content) -> Self {
+        let straight = LayerLamp(placement: .distant(toward: SIMD3(0, 0, 1), radius: .degrees(1)), intensity: .pi)
+        return Self(
+            profile: LayerProfile(center: profile.center, stretch: profile.stretch, feather: profile.feather), material: .opaque(.theme(\.surface), roughness: 1, index: 1),
+            backing: LayerBacking(thickness: 0), content: content, lighting: LayerLighting(lamps: [straight], room: LayerRoom(intensity: 0)))
+    }
+
     internal var colors: Set<Color> { (material.color?.authored ?? []).union(lighting?.colors ?? []) }
 }
 
 extension LayerProfile {
-    internal func record(of edge: LayerEdge, in frame: EffectFrame) -> effect_layer_outline {
+    public static func heights(_ heights: [Float]) -> [field_section_corner] {
+        heights.enumerated().map { index, height in field_section_corner(place: Float(index) / Float(max(heights.count - 1, 1)), height: height, rounding: 0) }
+    }
+
+    internal var drawn: [field_section_corner] {
+        switch corners.last {
+        case let last? where last.place < 1: corners + [field_section_corner(place: 1, height: last.height, rounding: 0)]
+        case .some, nil: corners
+        }
+    }
+
+    internal func record(of edge: LayerEdge, in frame: EffectFrame, corners offset: Int) -> effect_layer_outline {
         let size = frame.bounds.size
         let middle = center.point(in: size, following: frame.context.interaction)
         let share = SIMD2(size.width > 0 ? Float(middle.x / size.width) : 0.5, size.height > 0 ? Float(middle.y / size.height) : 0.5)
-        return effect_layer_outline(
+        let rows = unsafe field_section_corner_rows(first: nil, count: UInt32(drawn.count), offset: UInt32(offset))
+        return unsafe effect_layer_outline(
             source: edge.source, flow: Float(max(edge.flow, 0)), bezel: SIMD2(Float(max(frame.points(width), 0)), Float(max(cornerShare, 0))), rise: Float(frame.points(rise)), section: section,
-            dome: Float(frame.points(dome)), center: share, stretch: SIMD2(Float(max(stretch.width, 0x1p-6)), Float(max(stretch.height, 0x1p-6))), feather: Float(max(frame.points(feather), 0)))
+            dome: Float(frame.points(dome)), center: share, stretch: SIMD2(Float(max(stretch.width, 0x1p-6)), Float(max(stretch.height, 0x1p-6))), feather: Float(max(frame.points(feather), 0)),
+            corners: rows)
     }
 }
 

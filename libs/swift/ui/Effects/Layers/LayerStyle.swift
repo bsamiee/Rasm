@@ -78,6 +78,12 @@ extension LayerStyle {
         return Self(style: style, ink: .even(LayerColor(color, or: \.primaryInk)), opacity: opacity, mode: mode)
     }
 
+    public static func wall(_ color: Color? = nil, by offset: CGSize, foot: Float = effect_layer_style_wall.foot, radius: CGFloat = 0, opacity: Float = 1) -> Self {
+        var style = effect_layer_style_wall.placed(radius: radius, offset: offset)
+        style.foot = min(max(foot, 0), 1)
+        return Self(style: style, ink: .even(LayerColor(color, or: \.surface)), opacity: opacity)
+    }
+
     public static func stroke(_ line: RegionLine, color: Color? = nil, opacity: Float = 1) -> Self {
         Self(style: .over, ink: .even(LayerColor(color, or: \.border)), opacity: opacity, line: line)
     }
@@ -124,8 +130,6 @@ extension LayerStyle {
         return color * SIMD4(SIMD3(repeating: max(opacity, 1)), min(max(opacity, 0), 1))
     }
 
-    private static func packed(_ value: SIMD4<Float>) -> packed_float4 { packed_float4(x: value.x, y: value.y, z: value.z, w: value.w) }
-
     fileprivate func laid(over held: LoweredStyles, in context: EffectContext, lean: Float) -> LoweredStyles {
         let drawn = line?.lowered(in: context, after: held.colors.count)
         let tones = held.colors + (drawn?.colors ?? [])
@@ -136,14 +140,14 @@ extension LayerStyle {
             case .content(let pull): (effect_layer_ink_content, [], pull)
             }
         var row = style
-        row.color = Self.packed(color(in: context))
+        row.color = color(in: context)
         (row.first_knot, row.knot_count) = (UInt32(held.knots.count), UInt32(curve.count))
         row.line = drawn == nil ? 0 : UInt32(held.lines.count + 1)
         (row.ink, row.first_color, row.pull) = (source, UInt32(tones.count), Float(max(pull, 0)))
         row.blending = space.blending(mode)
         return LoweredStyles(
             styles: held.styles + [row], lines: held.lines + [drawn?.line].compactMap(\.self),
-            knots: held.knots + curve.map { knot in field_knot(at: knot.x, value: Self.packed(SIMD4(repeating: knot.y))) }, colors: tones + regions.map(context.resolveRGBA),
+            knots: held.knots + curve.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) }, colors: tones + regions.map(context.resolveRGBA),
             reach: max(held.reach, effect_layer_style_reach(row, drawn?.line ?? effect_layer_line(), lean)))
     }
 }

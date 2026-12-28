@@ -8,47 +8,8 @@
 
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
-#include "illumination.h"
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum : uint32_t { shader_most_extrusion_steps = 256U, shader_most_bevel_heights = 256U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [GLYPHS]
-
-typedef struct shader_glyph_tile {
-    packed_float4 crop MEANING("Low corner and size of the glyph in its atlas");
-    float weight MEANING("Texels the outline grows");
-} shader_glyph_tile;
-
-typedef struct SUBJECT(form) shader_glyph_halo {
-    float radius MEANING("Texels from the edge at which the glow ends");
-    float falloff MEANING("Times the glow halves over that radius");
-    float shoulder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius after which it fades to nothing");
-} shader_glyph_halo;
-
-typedef struct SUBJECT(form) shader_glyph_solid {
-    simd_float4 face;
-    simd_float4 wall;
-    simd_float4 outline;
-    simd_float4 glow;
-    simd_float4 shadow;
-    simd_float2 shadow_offset;
-    simd_float2 extrusion MEANING("Texels the back of the letter is shifted");
-    shader_glyph_tile tile;
-    shader_glyph_halo halo;
-    shader_illumination room;
-    float outline_width;
-    float shadow_feather;
-    float bevel MEANING("Texels from the edge over which the face rises");
-    float height MEANING("Texels it rises, below 0 for a letter cut into its ground, 0 for a flat one without light");
-    float refractive_index PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of the face, which sets how much it mirrors") USUAL(1.3F, 1.8F);
-    float occlusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a wall loses at its foot");
-    uint32_t steps PARAMETER(parameter_unit_one, 1U, shader_most_extrusion_steps, "Steps along the extrusion");
-    uint32_t profile PARAMETER(parameter_unit_one, 0U, shader_most_bevel_heights, "Heights from 0 to 1 across the bevel, bound behind the lamps. 0 for a round edge, 2 for a straight cut");
-} shader_glyph_solid;
 
 // --- [REVEALS]
 
@@ -139,9 +100,6 @@ typedef struct shader_trail_style {
     uint32_t reserved;
 } shader_trail_style;
 
-static_assert(sizeof(shader_glyph_tile) == 20U && alignof(shader_glyph_tile) == 4U);
-static_assert(sizeof(shader_glyph_halo) == 12U && alignof(shader_glyph_halo) == 4U);
-static_assert(sizeof(shader_glyph_solid) == 256U && alignof(shader_glyph_solid) == 16U);
 static_assert(sizeof(shader_reveal_line) == 16U && alignof(shader_reveal_line) == 4U);
 static_assert(sizeof(shader_reveal_slot) == 12U && alignof(shader_reveal_slot) == 4U);
 static_assert(sizeof(shader_glyph_reveal) == 36U && alignof(shader_glyph_reveal) == 4U);

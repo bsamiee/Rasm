@@ -91,6 +91,13 @@ extension SurfaceEffect where Self == LayerBody {
             styles: [.stroke(RegionLine())])
     }
 
+    public static var droplets: Self {
+        Self(
+            outline: .figures([.beads(LayerBeads())], flow: 1.5),
+            surface: LayerSurface(
+                profile: LayerProfile(rise: 3, cornerShare: 1, section: effect_layer_section_round), material: .glass(dielectric_water, dispersion: 0), backing: LayerBacking(thickness: 3, distance: 6)))
+    }
+
     public static var volumetricJelly: Self {
         Self(
             outline: .rounded(.even(.share(0.36)), inset: .share(0.14)),

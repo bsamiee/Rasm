@@ -79,7 +79,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
     public var geometry: Geometry
     public var guide: TransitionGuide? = nil
     public var motion: TransitionFieldGrid? = nil
-    public var light: MaterialLighting.Light? = nil
+    public var light: LayerLamp? = nil
     public var measuresPoints = false
     public var followsLayoutDirection = true
     private var paints: [Paint] = []
@@ -115,7 +115,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
     internal func stated(in stage: TransitionStage) -> effect_transition {
         let (budget, context) = (stage.frame.budget, stage.frame.context)
         let scaled = { (count: UInt32) in UInt32(max(1, (Double(count) * budget.sampleScale).rounded())) }
-        let lamp = light?.record(in: context)
+        let lamp = light?.seen(from: stage.frame.bounds.size, in: context)
         var record = paints.reduce(into: self.record) { record, paint in record[keyPath: paint.place] = paint.color.light(at: paint.place, in: context) }
         (record.scene.timing.progress, record.scene.timing.rate) = (Float(stage.progress), Float(stage.rate ?? duration.map { seconds in 1 / seconds } ?? 1))
         (record.scene.frame.taps, record.scene.camera.steps) = (scaled(scene.frame.taps), scaled(scene.camera.steps))

@@ -84,8 +84,9 @@ PRESET effect_layer_section effect_layer_section_chamfer = {.edge = 1.0F, .round
 PRESET effect_layer_section effect_layer_section_ogee = {.edge = 2.0F, .fillet = 0.5F, .roundness = 1.0F};
 
 typedef struct effect_layer_outline {
-    effect_layer_outline_source source MEANING("Where the body ends: at the bounds of the layer, around its regions, where the layer turns clear, or on the picture of distances of the first region. "
-                                               "Opacity with one region takes the distances of that opacity from the picture");
+    effect_layer_outline_source source
+        MEANING("Where the body ends: at the bounds of the layer, around its regions, or where the layer turns clear. Opacity with one region takes the distances of that "
+                "opacity from the picture");
     float flow MEANING("Points over which regions run together");
     packed_float2 bezel MEANING("Points over which the edge rises at least, and share of the corner radius it follows");
     float rise MEANING("Points the face stands above its edge, below 0 where it is cut in");
@@ -94,10 +95,13 @@ typedef struct effect_layer_outline {
     packed_float2 center MEANING("Share of the bounds the middle sits at");
     packed_float2 stretch MEANING("Factor on each axis, for a body that squashes as it moves");
     float feather MEANING("Points over which the silhouette fades, a pixel at least");
+    field_section_corner_rows corners MEANING("That edge as it is drawn, by rising place, from height 0 at the outline to 1 where the face is reached, in place of the section. Fewer than 2 for the "
+                                              "section. The offset counts from the "
+                                              "first row after the record");
 } effect_layer_outline;
 
 static_assert(sizeof(effect_layer_section) == 12U && alignof(effect_layer_section) == 4U);
-static_assert(sizeof(effect_layer_outline) == 56U && alignof(effect_layer_outline) == 4U);
+static_assert(sizeof(effect_layer_outline) == 72U && alignof(effect_layer_outline) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -133,6 +137,21 @@ struct Rim_shape {
         return float3(level, rate * face.y, rate * (face.z + (section.roundness - 1.0F) * safe_div(face.y * face.y, face.x)));
     }
 };
+
+template <typename Section>
+struct Drawn_rim {
+    Section section;
+
+    auto ends() const -> float2 { return float2(0.0F, 1.0F); }
+
+    auto operator()(const float x) const -> float3 {
+        const Section_moments met = section.ending(x);
+        return float3(met.height, met.slope, met.bend);
+    }
+};
+
+template <typename Section>
+Drawn_rim(Section) -> Drawn_rim<Section>;
 
 // --- [FORMS]
 
@@ -199,11 +218,15 @@ template <typename Read>
 
 // --- [EDGES]
 
-static inline auto beveled(const effect_layer_outline outline, const Shape_contour contour, const float corner, const Place<2, 2, true>& at) -> Dual<2> {
+static inline auto beveled(const effect_layer_outline outline, const Shape_contour contour, const float corner, const Place<2, 2, true>& at, const device uchar* const rows) -> Dual<2> {
     const float width = metal::max(outline.bezel.x, outline.bezel.y * corner);
     const auto sloped = [&] {
         const Dual<2> inward(-contour.distance / width, -contour.slope / width);
-        return at.averaged(Sampled_section<Rim_shape>{{outline.section}}, inward);
+        const auto drawn = [&] {
+            const Drawn_rim rim{drawn_section(reinterpret_cast<const device field_section_corner*>(rows + outline.corners.offset), outline.corners.count, 0.0F)};
+            return at.averaged(Sampled_section<decltype(rim)>{rim}, inward);
+        };
+        return outline.corners.count > 1U ? drawn() : at.averaged(Sampled_section<Rim_shape>{{outline.section}}, inward);
     };
     return (width > 0.0F && outline.rise != 0.0F ? sloped() - 1.0F : Dual<2>()) * outline.rise;
 }
@@ -229,7 +252,7 @@ template <typename Read>
     const Place<2, 2, true>& at,
     const Read read,
     const device uchar* const rows) -> Layer_form {
-    return {thickness + beveled(outline, contour, corner, at) + domed(outline, extent, at) + raised(front, at, read, rows), raised(back, at, read, rows)};
+    return {thickness + beveled(outline, contour, corner, at, rows) + domed(outline, extent, at) + raised(front, at, read, rows), raised(back, at, read, rows)};
 }
 
 #endif

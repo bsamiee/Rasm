@@ -82,7 +82,7 @@ public import SwiftUI
         record.opacity = fade > 0 ? Float(leaving * leaving * (3 - 2 * leaving)) : 1
         record.pictured = picture == nil ? 0 : 1
         (record.source, record.flow, record.regions) = (edge.source, Float(edge.flow), UInt32(edge.regions.count))
-        return EffectDraw(InterfaceMark.front, record, payload: Data(elements: edge.regions), images: [edge.image, picture])
+        return EffectDraw(InterfaceMark.front, record, payload: edge.rows(), images: [edge.image, picture])
     }
 }
 
