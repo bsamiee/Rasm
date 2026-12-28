@@ -57,11 +57,24 @@ typedef struct graphics_submission {
     double* _Nullable share MEANING("Set between commands to the share of the work done");
 } graphics_submission;
 
-static_assert(sizeof(graphics_opening) == 32U && sizeof(graphics_resource) == 32U && sizeof(graphics_submission) == 32U);
+typedef struct graphics_fault {
+    uint32_t operation MEANING("Operation of the call, counted from 1. 0 where none is at fault");
+    uint32_t role MEANING("Role of that operation, counted from 1. 0 where none is at fault");
+    uint32_t row MEANING("Row of the array the refused control lies in, counted from 1. 0 where it lies in none");
+    uint32_t limited MEANING("1 where a control was refused for its value, which the three below state");
+    double value;
+    double least;
+    double most;
+} graphics_fault;
+
+static_assert(sizeof(graphics_opening) == 32U && sizeof(graphics_resource) == 32U && sizeof(graphics_submission) == 32U && sizeof(graphics_fault) == 40U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Answers done for a caller built against these headers and unsupported for any other") scheduling_status graphics_interface_verify(uint64_t digest);
+
+[[gnu::nothrow]] MEANING("Reads what is at fault from the NSError of any library opened on a queue. Its failure reason names the refused control") graphics_fault
+    graphics_error_read(const void* error);
 
 // --- [SESSION]
 
