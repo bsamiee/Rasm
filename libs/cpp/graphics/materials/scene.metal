@@ -5,7 +5,6 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/sources.h"
@@ -295,21 +294,17 @@ auto strand_patch(const device material_shape_instance& shape, const device mate
 
 // --- [PLANES]
 
-auto plane_hit(const device material_shape_instance& shape, const Ray ray) -> Hit {
-    const float3 outward = transform(shape.frame.axes)[2];
-    const float reach = safe_div(metal::dot(float3(shape.frame.origin) - ray.origin, outward), metal::dot(ray.direction, outward), -1.0F);
-    return {.distance = reach > 0.0F ? reach : INFINITY, .part = shape.first};
-}
-
-auto plane_patch(const device material_shape_instance& shape, const material_relief relief, const float3 point) -> Patch {
+auto plane_seen(const device material_shape_instance& shape, const material_relief relief, const Ray ray) -> Seen_patch {
     const metal::float3x3 axes = transform(shape.frame.axes);
-    const float3 local = (point - float3(shape.frame.origin)) * axes;
+    const float3 origin(shape.frame.origin);
+    const float reach = shading::plane_hit(origin, axes[0], axes[1], ray);
+    const float3 point = ray.origin + reach * ray.direction;
+    const float3 local = (point - origin) * axes;
+    const float2 place = float2(local.x, -local.y) + 0.5F * float2(relief.size);
+    const bool met = reach > 0.0F && metal::all(place >= 0.0F && place <= float2(relief.size));
     return {
-        .plane = {axes[0], -axes[1], axes[2]},
-        .point = point,
-        .local = local,
-        .place = float2(relief.origin) + float2(local.x, -local.y) + 0.5F * float2(relief.size),
-        .extent = metal::length(point),
+        met ? Hit{.distance = reach, .part = shape.first} : Hit{},
+        {.plane = {axes[0], -axes[1], axes[2]}, .point = point, .local = local, .place = float2(relief.origin) + place, .extent = metal::length(point)},
     };
 }
 
@@ -1234,11 +1229,7 @@ template <bool Traces>
             const Hit hit = scene.met(ray.origin, ray.direction, INFINITY, key);
             return {hit, hit.missed() ? Patch{} : scene.patch(hit, ray.origin, ray.direction)};
         } else {
-            const device material_shape_instance& shape = tables.instances[0];
-            const Hit reached = plane_hit(shape, ray);
-            const Patch patch = plane_patch(shape, relief, ray.origin + reached.distance * ray.direction);
-            const float2 shown = patch.place - float2(relief.origin);
-            return {!reached.missed() && metal::all(shown >= 0.0F && shown <= float2(relief.size)) ? reached : Hit{}, patch};
+            return plane_seen(tables.instances[0], relief, ray);
         }
     };
     const auto shown_at = [&](const Seen_patch seen) { return seen.hit.missed() ? Shading_point{} : shown_point(formed, tables, seen.hit.part, view.view.camera, pixel, seen.patch, -ray.direction); };

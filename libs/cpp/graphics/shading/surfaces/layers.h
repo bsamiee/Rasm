@@ -387,13 +387,13 @@ struct Base_lobes {
         const float3 facing(light.xy, metal::abs(light.z));
         const float above = float(light.z > 0.0F);
         const Visible_facets at = substance.facets.visible(facing);
-        const auto entered = [&] {
+        const auto lit_body = [&] {
             const float3 returned = substance.interior.reflected + substance.opaque(view, facing) + remaining * (1.0F - substance.hazing(facing));
             return substance.interface.entered(at) * metal::mix(substance.interior.transmitted, returned, above);
         };
         const auto solid = [&] { return strayed.reflected * substance.crossing(at, facing).upward; };
         const float3 upward = repeated * at.lost + (substance.clear() > 0.0F ? solid() : float3(0.0F));
-        return metal::mix(strayed.transmitted, upward, above) + (metal::any(body > 0.0F) ? body * entered() : float3(0.0F));
+        return metal::mix(strayed.transmitted, upward, above) + (metal::any(body > 0.0F) ? body * lit_body() : float3(0.0F));
     }
 
     auto sparkling(const Microfacets facets, const float3 joined, const float radius) const -> float {
