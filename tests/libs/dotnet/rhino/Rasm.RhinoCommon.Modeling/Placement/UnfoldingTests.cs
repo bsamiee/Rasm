@@ -31,4 +31,17 @@ public sealed class UnfoldingTests {
         Assert.Equal(3 * Unit, lengths[1 * Unit].Sum(), 0.1);
         Assert.Equal(2, lengths.Count);
     }
+
+    [Fact]
+    public async Task WallsOfDifferentHeightCarryOneSheetAcrossTheCornerTheyShare() {
+        using Mesh tall = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 10, 1, 4), 1, 1, 1);
+        using Mesh low = Mesh.CreateFromBox(new BoundingBox(9, 1, 0, 10, 6, 3), 1, 1, 1);
+        using Mesh walls = new();
+        walls.Append([tall, low]);
+        using UnfoldedMesh sheet = await RhinoHost.RunAsync(new Unfolding { Origin = Some(new Point3d(3, 0, 0)) }.Run(ModelGrid.Model, walls));
+        Point2d At(Point3d point) => sheet.At(walls.ClosestMeshPoint(point, 0d).FaceIndex, point);
+        Assert.Equal(0d, At(new Point3d(3, 0, 0)).DistanceTo(Point2d.Origin), 1e-6);
+        Assert.Equal((7.5, 2d), (Math.Round(At(new Point3d(10, 0.5, 2)).X, 6), Math.Round(At(new Point3d(10, 0.5, 2)).Y, 6)));
+        Assert.Equal((11d, 2d), (Math.Round(At(new Point3d(10, 4, 2)).X, 6), Math.Round(At(new Point3d(10, 4, 2)).Y, 6)));
+    }
 }
