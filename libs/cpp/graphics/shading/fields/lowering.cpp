@@ -32,6 +32,7 @@
 #include "ramp.h"
 #include "response.h"
 #include "sample.h"
+#include "scatter.h"
 #include "section.h"
 #include "timing.h"
 #include "touches.h"
@@ -145,6 +146,7 @@ constexpr std::array touches_members{
 };
 constexpr std::array pressing_members{member(field_member_kind_rows, offsetof(field_pressing, corners), sizeof(field_section_corner))};
 constexpr std::array shape_members{member(field_member_kind_rows, offsetof(field_shape, figures), sizeof(field_figure)), member(field_member_kind_basis, offsetof(field_shape, place.basis))};
+constexpr std::array scatter_members{member(field_member_kind_field, offsetof(field_scatter, clock)), member(field_member_kind_basis, offsetof(field_scatter, place.basis))};
 constexpr std::array stroke_members{member(field_member_kind_made, offsetof(field_stroke, waypoints), sizeof(field_waypoint))};
 
 auto share_in(field_repeat past, float share) -> float {
@@ -246,7 +248,15 @@ constexpr std::array kinds{
                 .reserved = 0U
             };
         }
-    }
+    },
+    field_type{.name = "field_scatter", .size = sizeof(field_scatter), .members = scatter_members.data(), .member_count = scatter_members.size(), .moving = [](const void* record) -> std::uint32_t {
+                   const auto scatter = loaded<field_scatter>(record);
+                   const auto& elements = scatter.elements;
+                   const auto& rate = elements.attitude.rate;
+                   const bool tumbling = rate.x != 0.0F || rate.y != 0.0F || rate.z != 0.0F;
+                   const bool wandering = elements.wander != 0.0F && elements.wander_rate != 0.0F;
+                   return tumbling || wandering || elements.lifetime > 0.0F || scatter.drift.x != 0.0F || scatter.drift.y != 0.0F ? 1U : 0U;
+               }}
 };
 
 static_assert(kinds.size() + 1U == field_kind_added);
