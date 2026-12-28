@@ -1,7 +1,7 @@
 #pragma once
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
+#include <Foundation/Foundation.h>
+#include <Metal/Metal.h>
 #include <objc/objc.h>
 #include <simd/simd.h>
 

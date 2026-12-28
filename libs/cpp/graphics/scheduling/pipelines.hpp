@@ -1,6 +1,6 @@
 #pragma once
 
-#import <Metal/Metal.h>
+#include <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <bitset>

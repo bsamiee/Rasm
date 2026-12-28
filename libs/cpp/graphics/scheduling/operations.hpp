@@ -1,7 +1,7 @@
 #pragma once
 
-#import <Metal/MTLLibrary.h>
-#import <Metal/MTLResource.h>
+#include <Metal/MTLLibrary.h>
+#include <Metal/MTLResource.h>
 #include <objc/objc.h>
 
 #include <algorithm>
