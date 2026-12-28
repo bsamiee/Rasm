@@ -5,7 +5,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/textures.h"
+#include "graphics/vector/paints.h"
 #include "rhino/widgets/drawing/uniforms.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -80,22 +80,6 @@ static inline auto stroke_coord(const Stroke_fragment sample) -> float3 {
     return metal::mix(sample.first, sample.last, safe_div(weights.y, weights.x + weights.y));
 }
 
-static inline auto gradient_coordinate(const rhino_widget_gradient_kind kind, const float3 coord) -> float { return kind == rhino_widget_gradient_kind_radial ? metal::length(coord) : coord.x; }
-
-static inline auto repeated_position(const float along, const float repeat) -> float {
-    return metal::abs(repeat) > 1.0F ? folded(repeat > 0.0F ? metal_wrap_mode_code_mirror : metal_wrap_mode_code_periodic, along * metal::abs(repeat), 1.0F, 0.0F).x : along;
-}
-
-static inline auto sample_stops(const device rhino_widget_gradient_stop* const stops, const uint count, const float at) -> float4 {
-    const uint index = partition_point(0U, count, [&](const uint middle) { return stops[middle].position < at; });
-    const rhino_widget_gradient_stop upper = stops[metal::min(index, count - 1U)];
-    const auto interpolated = [&] {
-        const rhino_widget_gradient_stop lower = stops[index - 1U];
-        return metal::mix(float4(lower.color), float4(upper.color), safe_div(at - lower.position, upper.position - lower.position));
-    };
-    return index > 0U && index < count ? interpolated() : float4(upper.color);
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[vertex]] auto rhino_widget_stroke_vertex(
@@ -138,10 +122,18 @@ static inline auto sample_stops(const device rhino_widget_gradient_stop* const s
 
 [[fragment]] auto rhino_widget_stroke_fragment(const Stroke_fragment sample [[stage_in]],
     constant rhino_widget_stroke_uniforms& uniforms [[buffer(0)]],
-    const device rhino_widget_gradient_stop* const stops [[buffer(1)]],
+    const device vector_ramp_stop* const stops [[buffer(1)]],
     const device rhino_widget_dash_gap* const gaps [[buffer(2)]]) -> float4 {
     const float2 coverage = stroke_coverage(sample, uniforms, gaps);
-    const auto graded = [&] { return sample_stops(stops, uniforms.stop_count, repeated_position(gradient_coordinate(uniforms.gradient, stroke_coord(sample)), uniforms.repeat)); };
+    const float3 coord = stroke_coord(sample);
+    const float at = uniforms.turns * (uniforms.gradient == vector_paint_kind_radial ? metal::length(coord) : coord.x);
+    const float reach = 0.5F * metal::fwidth(at);
+    const auto graded = [&] {
+        vector_paint ramp{};
+        ramp.count = uniforms.stop_count;
+        ramp.across = uniforms.across;
+        return ramp_average(Paint_blend{{}, vector_interpolation_encoded}, ramp, stops, float2(at - reach, at + reach), 0.0F);
+    };
     return source_over(uniforms.halo * coverage.y, coverage.x > 0.0F ? coverage.x * (uniforms.stop_count > 0U ? graded() : uniforms.color) : float4(0.0F));
 }
 
