@@ -74,17 +74,22 @@ auto measured(const material_set_unit& unit, std::span<const material_set_corner
         const auto [least, most] = std::ranges::minmax(outline | std::views::transform([=](const material_set_corner& corner) { return corner.place.x * x + corner.place.y * y; }));
         return most - least;
     };
-    const auto enclosed = [&](float held, std::size_t index) {
-        const auto& from = outline[index];
-        const auto& to = outline[(index + 1U) % outline.size()];
-        const auto chord = std::hypot(to.place.x - from.place.x, to.place.y - from.place.y);
-        return held + 0.5F * (from.place.x * to.place.y - from.place.y * to.place.x) + segment(chord, from.bulge);
+    const auto enclosed = [](auto&& ring) static {
+        const auto swept = [](float held, const auto& side) static {
+            const material_set_corner& from = std::get<0>(side);
+            const material_set_corner& to = std::get<1>(side);
+            const auto chord = std::hypot(to.place.x - from.place.x, to.place.y - from.place.y);
+            return held + 0.5F * (from.place.x * to.place.y - from.place.y * to.place.x) + segment(chord, from.bulge);
+        };
+        return std::ranges::fold_left(std::views::zip(ring, std::views::concat(ring | std::views::drop(1), ring | std::views::take(1))), 0.0F, swept);
     };
-    return outline.empty()
-               ? Extent{.length = unit.size.x, .height = unit.size.y, .area = unit.size.x * unit.size.y}
-               : Extent{
-                     .length = spanned(unit.along.x, unit.along.y), .height = spanned(-unit.along.y, unit.along.x), .area = std::ranges::fold_left(std::views::indices(outline.size()), 0.0F, enclosed)
-                 };
+    const auto rings = outline | std::views::chunk_by([](const material_set_corner& a, const material_set_corner& b) static { return a.ring == b.ring; });
+    return outline.empty() ? Extent{.length = unit.size.x, .height = unit.size.y, .area = unit.size.x * unit.size.y}
+                           : Extent{
+                                 .length = spanned(unit.along.x, unit.along.y),
+                                 .height = spanned(-unit.along.y, unit.along.x),
+                                 .area = std::ranges::fold_left(rings | std::views::transform(enclosed), 0.0F, std::plus{})
+                             };
 }
 
 // --- [ORDERS]
@@ -157,7 +162,9 @@ auto counted(std::span<const material_set_unit> units, std::span<const material_
     const auto of_piece = std::views::chunk_by([](const material_set_unit& a, const material_set_unit& b) static { return a.piece == b.piece; });
     const auto counted_in = [&](Share held, auto&& faces) {
         const auto pieces = static_cast<std::uint32_t>(std::ranges::distance(faces | of_piece));
-        const auto cut = std::ranges::any_of(faces, [](const material_set_unit& face) static { return face.sawn != 0U; });
+        const auto cut = std::ranges::any_of(faces, [&](const material_set_unit& face) {
+            return std::ranges::any_of(corners.subspan(face.first_corner, face.corner_count), [](const material_set_corner& corner) static { return corner.sawn != 0U; });
+        });
         const auto extent = measured(*std::ranges::begin(faces), corners);
         held.tally.whole += cut ? 0U : 1U;
         held.tally.cut += cut ? pieces : 0U;
