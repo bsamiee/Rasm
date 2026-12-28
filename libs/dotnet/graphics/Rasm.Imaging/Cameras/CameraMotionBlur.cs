@@ -48,9 +48,8 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
     public EffectNeeds Needs => Moving ? Clock.Reseeding with { Guides = [PlaneRole.Depth] } : EffectNeeds.None;
 
     public Option<EffectReach> Reach(EffectContext context)
-        => from blurred in Exposed(new Picture.Frame(), context).ToOption()
-           from reach in blurred.Match(Some: blur => context.Reach(blur), None: static () => Some(new EffectReach(0)))
-           select reach;
+        => Exposed(new Picture.Frame(), context).ToOption().Bind(blurred => blurred.Match(
+            Some: blur => context.Reach(blur), None: static () => Some(new EffectReach(0))));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Exposed(input, context).Map(blurred => blurred.Map(context.Replacement));
 
