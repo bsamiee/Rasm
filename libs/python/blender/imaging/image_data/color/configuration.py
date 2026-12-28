@@ -1,23 +1,20 @@
 """Blender's OpenColorIO configuration, and one of the user's own installed over it."""
 
 from collections.abc import Callable
-from functools import partial
 from itertools import chain
 import os
 from pathlib import Path
-import shutil
 from typing import Final
 
 import bpy
 from expression import Error, Ok, option
-from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
 
 from rasm.rasters.color.authoring import ConfigBuild
 from rasm.rasters.color.processors import called, color_space, WorkingSpace
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.files import atomic_write, copy_files, make_folder
+from rasm.records.files import atomic_write, copy_files, make_folder, remove_folder
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -94,11 +91,7 @@ class UserConfig(msgspec.Struct, frozen=True, kw_only=True):
         folder, kept = self.folder, self.folder / namespace
         if not kept.is_dir():
             return Error(Fault.of(Reason.ABSENT, folder, member=f"configuration kept for {namespace}"))
-        return (
-            atomic_write(folder, lambda stage: copy_files(((kept, stage),)))
-            if any(kept.iterdir())
-            else catch(shutil.rmtree, exception=OSError)(folder).map(lambda _: folder).map_error(partial(Fault.of, Reason.UNWRITABLE, folder))
-        )
+        return atomic_write(folder, lambda stage: copy_files(((kept, stage),))) if any(kept.iterdir()) else remove_folder(folder)
 
     def _merged(self) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
         earlier = self.folder / _FILE
