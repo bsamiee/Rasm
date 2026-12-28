@@ -104,7 +104,7 @@ extension PictureTransition: RenderedTransition {
         let target = try overlaps ? graph.effectTexture(like: output, label: "Transition.Picture") : output
         let reading = fields.compactMapValues(\.self).mapValues { image in Pass.Plan.Resource.texture(image) }
         let written: [effect_transition_role: (any MTLTexture)?] = [.picture: target, .arrival: moments]
-        let plan = Pass.Plan(
+        let plan = unsafe Pass.Plan(
             effect_transition_plan, record, size: SIMD2(output.width, output.height), reading: reading.merging(scattered.map { field in [.density: field] } ?? [:]) { given, _ in given },
             writing: written.compactMapValues(\.self).mapValues { image in Pass.Plan.Resource.texture(image) }, library: .bundle(EffectLibrary.bundle))
         _ = try graph.encode(plan)
