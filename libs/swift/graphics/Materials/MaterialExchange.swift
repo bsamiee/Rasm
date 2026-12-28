@@ -104,9 +104,10 @@ extension MaterialBake {
     ) { held, property in held | 1 << UInt64(Int(property.rawValue) / SIMD4<Float>.scalarCount) }
 
     func measured(_ pictures: [ExchangePicture], within measure: material_measure) async throws(RenderingError) -> [String: MeasuredPicture] {
-        let parts = try await exchanged(within: measure) { texels in
+        let parts = try await texels(within: measure) { texels in
             texels.reduce(into: pictures.map { _ in MeasuredPicture.Bounds() }) { held, texel in
-                (texel.isCovered ? pictures.indices : 0..<0).forEach { index in held[index].take(pictures[index].pack(texel.surface)) }
+                let surface = material_exchanged(texel.texel)
+                (texel.isCovered ? pictures.indices : 0..<0).forEach { index in held[index].take(pictures[index].pack(surface)) }
             }
         }
         let bounds = parts.reduce(pictures.map { _ in MeasuredPicture.Bounds() }) { held, part in zip(held, part).map { one, other in one.joined(other) } }
@@ -116,9 +117,10 @@ extension MaterialBake {
 
     func encoded(_ pictures: some Collection<MeasuredPicture>, within measure: material_measure, progress: (@Sendable (Double) async -> Void)?) async throws(RenderingError) -> [String: Data] {
         let maps = pictures.filter(\.isMap).map { map in (map: map, lanes: map.varies(3) ? 4 : 3, store: map.storing) }
-        let parts = try await exchanged(within: measure, progress: progress) { texels in
-            maps.map { map, lanes, store in
-                let values = texels.map { texel in store(texel.surface) }
+        let parts = try await texels(within: measure, progress: progress) { texels in
+            let surfaces = texels.map { texel in material_exchanged(texel.texel) }
+            return maps.map { map, lanes, store in
+                let values = surfaces.map(store)
                 let full = Float(map.picture.isDeep ? UInt16.max : UInt16(UInt8.max))
                 let samples = (0..<values.count * lanes).map { place in UInt16((values[place / lanes][place % lanes] * full).rounded()) }
                 return map.picture.isDeep ? samples.withUnsafeBytes { bytes in unsafe Data(bytes) } : Data(samples.map(UInt8.init(truncatingIfNeeded:)))
@@ -133,13 +135,13 @@ extension MaterialBake {
         return Dictionary(uniqueKeysWithValues: files)
     }
 
-    private func exchanged<Part: Sendable>(
-        within measure: material_measure, progress: (@Sendable (Double) async -> Void)? = nil, _ read: @escaping @Sendable ([(surface: material_exchange, isCovered: Bool)]) -> Part
+    func texels<Part: Sendable>(
+        within measure: material_measure, progress: (@Sendable (Double) async -> Void)? = nil, _ read: @escaping @Sendable ([(texel: material_texel, isCovered: Bool)]) -> Part
     ) async throws(RenderingError) -> [Part] {
         let (uniform, mask, isLaid) = (measure.least, measure.varying & Self.read, domain.positions != nil)
         let rows = (0..<UInt64.bitWidth).filter { row in mask >> UInt64(row) & 1 == 1 }
         let (width, step) = (domain.width, max(1, (1 << 16) / domain.width))
-        var parts = rows.isEmpty ? [read([(material_exchanged(uniform), true)])] : []
+        var parts = rows.isEmpty ? [read([(uniform, true)])] : []
         try await bands(over: rows.isEmpty ? 0..<0 : 0..<domain.height, progress: progress) { lines async throws(RenderingError) in
             let texture = try texture(of: lines, rows: rows.count)
             try await write(Window(rows: texture, rowMask: mask, first: .init(x: 0, y: UInt32(lines.lowerBound))))
@@ -151,7 +153,7 @@ extension MaterialBake {
                         withUnsafeMutableBytes(of: &held) { bytes in
                             rows.indices.forEach { place in unsafe bytes.storeBytes(of: planes[place][texel], toByteOffset: rows[place] * MemoryLayout<SIMD4<Float>>.size, as: SIMD4<Float>.self) }
                         }
-                        return (material_exchanged(held), !isLaid || held.coverage > 0)
+                        return (held, !isLaid || held.coverage > 0)
                     })
             }
         }
