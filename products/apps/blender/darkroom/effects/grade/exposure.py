@@ -18,7 +18,7 @@ from rasm.compositing.effects.inputs import entry_input, path_key
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord
 from rasm.compositing.operations.blending import BLEND, OPACITY
-from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin
+from rasm.compositing.operations.motion import origin
 from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.animation.curves import Animation, Keyframes, numeric_value, sample
 from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
@@ -36,7 +36,8 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative
-from rasm.render.view_layers.passes import PassRequest
+
+from ..operations.motion import Clock
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -64,15 +65,12 @@ class Flicker(CompositorRecord, frozen=True, kw_only=True):
     seed: Input[Seed] = 0
     clock: Clock = Clock(speed=24.0)
 
-    @property
-    @override
-    def requested(self) -> Callable[[str], Outcome[PassRequest]]:
-        return precise
+    requested = staticmethod(precise)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Exposes by a noise wave along the clock."""
-        phase = clocked(inputs.input, CLOCK) * self.rate + origin(self.seed, float(stream(Flicker)))["X"]
+        phase = self.clock.time() * self.rate + origin(self.seed, float(stream(Flicker)))["X"]
         wave = Noise(noise_dimensions="1D", scale=1.0).node((0.0, 0.0, 0.0), phase)
         return Ok(exposed(inputs.color, math("MULTIPLY_ADD", wave, 2.0, -1.0) * self.amplitude))
 
@@ -180,4 +178,4 @@ levels: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LATER", "Exposure", "Flicker", "Levels", "auto_levels", "exposed", "exposure", "flicker", "gain", "later", "levels"]
+__all__ = ["LATER", "Exposure", "exposed", "exposure", "flicker", "gain", "later", "levels"]

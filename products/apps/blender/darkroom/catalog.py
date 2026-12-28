@@ -24,12 +24,13 @@ from .effects.grade.channel_mixer import channel_mixer
 from .effects.grade.colorspace import convert_colorspace
 from .effects.grade.curves import curves, hue_curves
 from .effects.grade.exposure import exposure, flicker, levels
+from .effects.grade.film_grain import film_grain
 from .effects.grade.gamut_compression import gamut_compression
-from .effects.grade.grain import grain
 from .effects.grade.local_exposure import local_exposure
 from .effects.grade.luts import cdl, lookup
 from .effects.grade.primary import primary_grade
 from .effects.grade.saturation import saturation
+from .effects.grade.sensor_noise import sensor_noise
 from .effects.grade.tonal_zones import tonal_zones
 from .effects.grade.white_balance import white_balance
 from .effects.optics.detail import denoise, filtering, sharpen
@@ -101,7 +102,8 @@ effect_chain: Final = EffectChain(
                 hue_curves,
                 local_exposure,
                 lookup,
-                grain,
+                sensor_noise,
+                film_grain,
             ),
         ),
         Phase(key="formation", members=(tones, (view_transform,), (peak_mapping,))),

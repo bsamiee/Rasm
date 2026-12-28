@@ -99,4 +99,4 @@ gamut_compression: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["REFERENCE_LOOK", "Boundary", "GamutCompression", "Method", "gamut_compression"]
+__all__ = ["gamut_compression"]

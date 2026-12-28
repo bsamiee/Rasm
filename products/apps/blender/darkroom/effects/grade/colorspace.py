@@ -33,4 +33,4 @@ convert_colorspace: Final = CompositorEffect(ConvertColorspace, mix=Mix.STRAIGHT
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ConvertColorspace", "convert_colorspace"]
+__all__ = ["convert_colorspace"]

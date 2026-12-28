@@ -81,4 +81,4 @@ white_balance: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["White", "WhiteBalance", "sample_white", "white_balance"]
+__all__ = ["White", "WhiteBalance", "white_balance"]

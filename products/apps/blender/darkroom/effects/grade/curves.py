@@ -9,6 +9,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+
 from rasm.addons.addon import Addon
 from rasm.compositing.color.curves import curve, mark_curves, periodic
 from rasm.compositing.color.transforms import hsy, logarithmic
@@ -163,4 +164,4 @@ hue_curves: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Curves", "HueCurves", "add_curve_points", "add_hue_points", "curves", "hue_curves"]
+__all__ = ["curves", "hue_curves"]

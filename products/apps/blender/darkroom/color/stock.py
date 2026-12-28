@@ -19,7 +19,7 @@ from ..effects.finish.halftone import Halftone, Mono
 from ..effects.finish.outline import Contrast, CreaseAngle, InnerLines, OuterLines, Outline, Paper
 from ..effects.formation.film import FilmStock, STOCKS
 from ..effects.grade.exposure import Exposure
-from ..effects.grade.grain import FILM, grain, GRANULARITY
+from ..effects.grade.film_grain import film_grain, FilmGrain
 from ..effects.grade.primary import PrimaryGrade
 from ..effects.grade.saturation import Saturation
 from ..effects.grade.tonal_zones import TonalZones
@@ -32,7 +32,6 @@ from ..effects.optics.lens import Falloff, Shaped, Vignette, vignette
 # --- [VALUES] ---------------------------------------------------------------------------
 
 MIX: Final = path_key(BLEND, OPACITY)
-GRAIN_AMOUNT: Final = path_key(FILM, GRANULARITY)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -64,6 +63,11 @@ def graded(contrast: float, *, offset: float = 0.0, gain: tuple[float, float, fl
     return PrimaryGrade(linear=grading.Linear(offset=grading.Shift(master=offset), gain=grading.Gain(color=gain), contrast=grading.Contrast(master=contrast)))
 
 
+def grained(strength: float, *, mix: float) -> tuple[CompositorEffect, Mapping[str, Value]]:
+    """Film grain and its values, at an opacity."""
+    return film_grain, {MIX: mix, **film_grain.values(FilmGrain(strength=strength))}
+
+
 def shaded_corners(*, mix: float, size: tuple[float, float], feather: float, amount: float, highlights: float) -> Mapping[str, Value]:
     """Values of an oval vignette."""
     return {MIX: mix, **vignette.values(Vignette(amount=amount, falloff=Falloff.SHAPED, highlights=highlights, shaped=Shaped(size=size, feather=feather)))}
@@ -80,29 +84,29 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
             (bloom, {MIX: 0.65, **bloom.values(Bloom(scatter=0.06, size=0.3))}),
             (vignette, shaded_corners(mix=0.85, size=(0.44, 0.44), feather=0.36, amount=0.58, highlights=0.72)),
             Exposure(stops=0.25),
-            (grain, {GRAIN_AMOUNT: 0.035, MIX: 0.45}),
             balanced(7400.0),
             graded(1.08, gain=(1.04, 0.98, 0.91)),
             Saturation(saturation=1.06),
+            grained(0.035, mix=0.45),
         ),
         "Night": (
             (bloom, {MIX: 0.72, **bloom.values(Bloom(scatter=0.08, size=0.34))}),
             (vignette, shaded_corners(mix=0.75, size=(0.46, 0.46), feather=0.38, amount=0.45, highlights=0.8)),
             Exposure(stops=-0.65),
-            (grain, {GRAIN_AMOUNT: 0.05, MIX: 0.5}),
             balanced(4400.0),
             graded(1.18, offset=-0.008, gain=(0.9, 0.96, 1.06)),
             Saturation(saturation=0.92),
+            grained(0.05, mix=0.5),
         ),
         "Film 500T": (
             (bloom, {MIX: 0.5, **bloom.values(Bloom(scatter=0.045, size=0.16))}),
             (halation, {MIX: 0.7, **halation.values(Halation(radius=0.224, color=(1.0, 0.14, 0.02, 1.0), highlights=Highlights(threshold=1.5, smoothness=0.8)))}),
             Exposure(stops=0.35),
-            (grain, {GRAIN_AMOUNT: 0.06, MIX: 0.85}),
             balanced(5900.0),
+            grained(0.06, mix=0.85),
             film("Film"),
         ),
-        "Monochrome": ((grain, {GRAIN_AMOUNT: 0.03, MIX: 0.35}), TonalZones(contrast=1.12), graded(1.14), Saturation(saturation=0.0)),
+        "Monochrome": (TonalZones(contrast=1.12), graded(1.14), Saturation(saturation=0.0), grained(0.03, mix=0.35)),
         "Cyanotype": (
             Exposure(stops=0.25),
             Outline(
@@ -113,7 +117,7 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
         ),
         "Newsprint": (Exposure(stops=0.15), graded(1.12), Halftone(ruling=65.0, print_width=33.0, paper=(0.91, 0.86, 0.76, 1.0), ink_lift=0.14, mono=Mono(color=(0.08, 0.075, 0.07, 1.0)))),
         "High Key": ((bloom, {MIX: 0.4, **bloom.values(Bloom(scatter=0.04, size=0.22))}), Exposure(stops=0.85), balanced(5800.0), graded(0.88, offset=0.015), Saturation(saturation=0.82)),
-        "Archival Print": ((grain, {GRAIN_AMOUNT: 0.035, MIX: 0.4}), graded(0.96, offset=0.012, gain=(1.02, 1.0, 0.96)), Saturation(saturation=0.86), film("Film Nostalgia")),
+        "Archival Print": (graded(0.96, offset=0.012, gain=(1.02, 1.0, 0.96)), Saturation(saturation=0.86), grained(0.035, mix=0.4), film("Film Nostalgia")),
         "Warm Plaster": (
             (bloom, {MIX: 0.35, **bloom.values(Bloom(scatter=0.035, size=0.2))}),
             Exposure(stops=0.3),
