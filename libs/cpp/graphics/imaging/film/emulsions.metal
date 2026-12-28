@@ -1,10 +1,15 @@
 #include <metal_stdlib>
 
 #include "emulsions.h"
+#include "grain.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "stocks.h"
@@ -13,10 +18,42 @@
 
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
 constexpr metal::sampler level_clamp(metal::coord::normalized, metal::filter::linear, metal::mip_filter::nearest, metal::address::clamp_to_edge);
+constexpr constant uint spread_taps = 64U;
 constexpr constant float gray_card = 0.18F;
 constexpr constant float points_per_stop = 12.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Film_quadrature {
+    static auto wavelength(const uint sample) -> float { return cie_1931_observer.shortest + cie_1931_observer.interval * float(sample); }
+
+    static auto weight(const uint sample) -> float { return cie_1931_observer.interval * (sample == 0U || sample + 1U == uint(film_wavelengths) ? 0.5F : 1.0F); }
+
+    static auto observer(const float wavelength) -> float3 {
+        constexpr float rows = float(sizeof(cie_1931_observer.matching) / sizeof(packed_float3));
+        return wavelength < cie_1931_observer.shortest + cie_1931_observer.interval * rows ? cie_1931_observer(Wavelengths{wavelength, 0.0F})[0] : float3(0.0F);
+    }
+
+    static auto value(const constant Film_spectrum& held, const float wavelength) -> float {
+        return held.count > 1U ? spectral_values(&held.values[0], int(held.count), {held.shortest, held.interval}, Wavelengths{wavelength, 0.0F}).x : 0.0F;
+    }
+
+    static auto covered(const constant Film_spectrum& held, const float wavelength) -> float {
+        const float place = (wavelength - held.shortest) / held.interval;
+        return place > -0.5F && place < float(held.count) - 0.5F ? value(held, wavelength) : 0.0F;
+    }
+
+    static auto density(const float3 color, const float wavelength) -> float {
+        constexpr float darkest = 1.0e-4F;
+        const float3 share = spectral_rows(primary_spectra, primary_grid, Wavelengths{wavelength, 0.0F})[0];
+        return -metal::log10(metal::max(metal::dot(share, color), darkest));
+    }
+
+    template <typename State, typename Weight>
+    static auto integrate(const State none, const Weight draw) -> State {
+        return fold(Steps<film_wavelengths>(), none, [&](const uint sample, const State sum) { return sum + weight(sample) * draw(sample); });
+    }
+};
 
 struct Film_light {
     float temperature;
@@ -29,7 +66,7 @@ struct Film_light {
     auto operator()(const float wavelength) const -> float {
         constexpr float daylight = 4000.0F;
         const Wavelengths at{wavelength, 0.0F};
-        return measured != nullptr      ? metal::max(covered_value(*measured, wavelength), 0.0F)
+        return measured != nullptr      ? metal::max(Film_quadrature::covered(*measured, wavelength), 0.0F)
                : temperature < daylight ? metal_thermal_emitter{temperature, INFINITY, 0.0F}(at).x
                                         : metal_daylight{temperature, 1.0F}(at).x;
     }
@@ -51,6 +88,149 @@ struct Film_calibration {
     float4 grade;
 };
 
+struct Film_response {
+    float4 light;
+    float4 density;
+};
+
+struct Film_curve {
+    const constant Film_stock* stock;
+    Film_development development;
+    float grade = 1.0F;
+    float4 pivot = 0.0F;
+
+    template <typename Below>
+    static auto bisected(const float4 low, const float4 high, const Below below) -> float4 {
+        const metal::float2x4 found = fold(Steps<24U>(), metal::float2x4(low, high), [&](const uint, const metal::float2x4 held) {
+            const float4 middle = 0.5F * (held[0] + held[1]);
+            const bool4 under = below(middle);
+            return metal::float2x4(metal::select(held[0], middle, under), metal::select(middle, held[1], under));
+        });
+        return 0.5F * (found[0] + found[1]);
+    }
+
+    // --- [LAYERS]
+
+    template <auto Member>
+    auto knee() const -> float4 {
+        return lanes_of<film_layer_limit, float>([&](const int layer) { return stock->layers[layer].curve.*Member; });
+    }
+
+    auto forming() const -> metal::float4x3 {
+        const auto formed = [&](const int layer) { return float3(stock->layers[layer].dyes) * float(stock->layers[layer].curve.contrast > 0.0F); };
+        return {formed(0), formed(1), formed(2), formed(3)};
+    }
+
+    auto recording() const -> float4 { return float4(float3(1.0F) * forming() > 0.0F); }
+
+    auto dyes(const float4 image) const -> float3 { return forming() * image; }
+
+    auto mean(const float4 image) const -> float { return safe_div(metal::dot(image, recording()), metal::dot(recording(), float4(1.0F))); }
+
+    // --- [DEVELOPMENT]
+
+    auto unexposed() const -> bool { return film_image(stock->image, development) == film_image_code_unexposed; }
+
+    auto dose() const -> float { return film_dose(stock->developer, development); }
+
+    auto vigor() const -> float4 {
+        return lanes_of<film_layer_limit, float>([&, given = dose()](const int layer) { return film_vigor(stock->layers[layer].completion, given); });
+    }
+
+    auto speed() const -> float { return stock->developer.speed_gain * metal::log2(dose()); }
+
+    auto contrast() const -> float4 { return vigor() * knee<&Film_characteristic::contrast>(); }
+
+    auto shoulder() const -> float4 {
+        const float4 toe = knee<&Film_characteristic::toe>();
+        const float4 published = knee<&Film_characteristic::shoulder>();
+        return unexposed() ? toe + (published - toe) / vigor() : published;
+    }
+
+    auto gain() const -> float4 { return unexposed() ? float4(1.0F) : vigor(); }
+
+    auto ceiling() const -> float4 {
+        return gain() * lanes_of<film_layer_limit, float>([&](const int layer) { return film_ceiling(stock->layers[layer].curve); });
+    }
+
+    auto developed(const float4 exposure) const -> float4 {
+        const float4 seen = pivot + grade * (exposure - pivot) + speed();
+        const auto bend = [&](const float4 from, const float4 width) {
+            const float4 past = seen - from;
+            return metal::max(past, 0.0F) + width * metal::log(1.0F + metal::exp(-safe_div(metal::abs(past), width)));
+        };
+        const float4 rising = bend(knee<&Film_characteristic::toe>(), knee<&Film_characteristic::toe_width>());
+        return contrast() * metal::max(rising - bend(shoulder(), knee<&Film_characteristic::shoulder_width>()), 0.0F);
+    }
+
+    auto operator()(const float4 exposure) const -> float4 {
+        const float4 exposed = developed(exposure);
+        return unexposed() ? metal::max(ceiling() - exposed, 0.0F) : exposed;
+    }
+
+    auto span() const -> float2 {
+        constexpr float tails = 8.0F;
+        const bool4 held = knee<&Film_characteristic::contrast>() > 0.0F;
+        const auto given = [&](const float4 seen) { return pivot + (seen - speed() - pivot) / grade; };
+        const float4 low = metal::select(float4(INFINITY), given(knee<&Film_characteristic::toe>() - tails * knee<&Film_characteristic::toe_width>()), held);
+        const float4 high = metal::select(float4(-INFINITY), given(shoulder() + tails * knee<&Film_characteristic::shoulder_width>()), held);
+        return float2(metal::min(metal::min3(low.x, low.y, low.z), low.w), metal::max(metal::max3(high.x, high.y, high.z), high.w));
+    }
+
+    auto inverse(const float4 image) const -> float4 {
+        const float2 range = span();
+        const float rising = unexposed() ? -1.0F : 1.0F;
+        return bisected(float4(range.x), float4(range.y), [&](const float4 exposure) { return rising * ((*this)(exposure)-image) < 0.0F; });
+    }
+
+    // --- [INHIBITION]
+
+    auto inhibition() const -> metal::float4x4 {
+        const auto lost = [&](const int layer) { return development.inhibition * float4(stock->layers[layer].inhibition); };
+        return {lost(0), lost(1), lost(2), lost(3)};
+    }
+
+    auto released() const -> metal::float4x4 { return inhibition() + metal::float4x4((1.0F - development.agitation) * stock->developer.exhaustion); }
+
+    auto compensated(const float4 target) const -> float4 {
+        const metal::float4x4 lost = inhibition();
+        const float4 most = lost * ceiling();
+        const auto left = [&](const float4 exposure) {
+            return lanes_of<film_layer_limit, float>([&](const int layer) { return exposure[layer] - (lost * developed(float4(exposure[layer])))[layer]; });
+        };
+        const float widest = metal::max(metal::max3(most.x, most.y, most.z), most.w);
+        return (*this)(widest > 0.0F ? bisected(target, target + widest, [&](const float4 exposure) { return left(exposure) < target; }) : target);
+    }
+
+    // --- [LIGHT]
+
+    auto sensitivity(const float wavelength) const -> float4 {
+        return lanes_of<film_layer_limit, float>([&](const int layer) { return Film_quadrature::covered(stock->layers[layer].sensitivity, wavelength); });
+    }
+
+    auto response(const float wavelength, const float4 light) const -> Film_response {
+        const float toned = Film_quadrature::density(development.tone, wavelength);
+        const float3 absorbed = lanes_of<film_dye_count, float>([&](const int dye) { return Film_quadrature::value(stock->dyes[dye], wavelength); });
+        return {light, float4(absorbed + toned, Film_quadrature::value(stock->support.density, wavelength) + Film_quadrature::density(development.tint, wavelength))};
+    }
+
+    auto passed(const float4 density) const -> float4 {
+        constexpr float returned = 0.6F;
+        constexpr float straight = 2.13F;
+        constexpr float diffuse = 3.4F;
+        const float white = stock->support.reflectance;
+        const float body = white / (1.0F - returned + returned * white);
+        const auto reflected = [&] { return (1.0F - returned) * body * metal::exp10(-straight * density) / (1.0F - returned * body * metal::exp10(-diffuse * density)); };
+        return white > 0.0F ? reflected() : metal::exp10(-density);
+    }
+
+    auto silver(const float3 dye) const -> float {
+        const float3 taken = float3(forming() * float4(1.0F) > 0.0F);
+        const float3 left = unexposed() ? dyes(ceiling()) : dye;
+        return development.retained_silver * safe_div(metal::dot(left, taken), metal::dot(taken, float3(1.0F)));
+    }
+};
+
 struct Film_basis {
     float4 reflectance[film_wavelengths];
     float4 radiance[film_wavelengths];
@@ -60,29 +240,13 @@ struct Film_basis {
     Film_calibration calibration[1];
 };
 
-struct Film_quadrature {
-    static auto wavelength(const uint sample) -> float { return cie_1931_observer.shortest + cie_1931_observer.interval * float(sample); }
-
-    static auto weight(const uint sample) -> float { return cie_1931_observer.interval * (sample == 0U || sample + 1U == uint(film_wavelengths) ? 0.5F : 1.0F); }
-
-    static auto observer(const float wavelength) -> float3 {
-        constexpr float rows = float(sizeof(cie_1931_observer.matching) / sizeof(packed_float3));
-        return wavelength < cie_1931_observer.shortest + cie_1931_observer.interval * rows ? cie_1931_observer(Wavelengths{wavelength, 0.0F})[0] : float3(0.0F);
-    }
-
-    template <typename State, typename Weight>
-    static auto integrate(const State none, const Weight draw) -> State {
-        return fold(Steps<film_wavelengths>(), none, [&](const uint sample, const State sum) { return sum + weight(sample) * draw(sample); });
-    }
-};
-
 struct Film_pipeline {
-    const constant Film_tables* settings;
+    const constant Film_process* settings;
     Film_curve negative;
     Film_curve positive;
     const threadgroup Film_basis* basis;
 
-    [[gnu::always_inline]] static auto of(constant Film_tables& settings, const threadgroup Film_basis* basis) -> Film_pipeline {
+    [[gnu::always_inline]] static auto of(constant Film_process& settings, const threadgroup Film_basis* basis) -> Film_pipeline {
         const Film_curve published{&settings.print.stock, settings.print.development};
         return {&settings, {&settings.camera.stock, settings.camera.development}, {published.stock, published.development, settings.printing.grade, published.inverse(middle_image(published))}, basis};
     }
@@ -97,7 +261,12 @@ struct Film_pipeline {
         return metal::min(density / metal::max(shared, FLT_MIN), most * film.ceiling());
     }
 
-    static auto reciprocity(const Film_curve film, const float seconds) -> float4 { return metal::exp2(-film.term<&Film_layer::reciprocity>() * metal::log2(metal::max(seconds, 1.0F))); }
+    static auto reciprocity(const Film_curve film, const float seconds) -> float4 {
+        const float4 lost = lanes_of<film_layer_limit, float>([&](const int layer) { return film.stock->layers[layer].reciprocity; });
+        return metal::exp2(-lost * metal::log2(metal::max(seconds, 1.0F)));
+    }
+
+    auto working() const -> metal_working_gamut { return settings->working.to_xyz.c1.y > 0.0F ? metal_working_gamut(settings->working) : metal_working_gamut(rec709_gamut); }
 
     auto prints() const -> bool { return settings->print.stock.layers[0].curve.contrast > 0.0F; }
 
@@ -142,7 +311,7 @@ struct Film_pipeline {
     }
 
     [[gnu::always_inline]] auto exposing() const -> metal::float3x4 {
-        const metal::float3x3 entering = gamut_conversion(settings->working, rec709_gamut);
+        const metal::float3x3 entering = gamut_conversion(working(), rec709_gamut);
         return Film_quadrature::integrate(metal::float3x4(0.0F), [&](const uint sample) {
             const float3 share = spectral_rows(primary_spectra, primary_grid, Wavelengths{Film_quadrature::wavelength(sample), 0.0F})[0] * entering;
             const float4 layers = basis->reflectance[sample];
@@ -235,10 +404,10 @@ struct Film_pipeline {
         const metal::float2x3 bare = Film_quadrature::integrate(metal::float2x3(0.0F), [&](const uint sample) {
             const float at = Film_quadrature::wavelength(sample);
             const float3 light = Film_quadrature::observer(at) * given(at);
-            return metal::float2x3(light, light * film.passed(float4(spectral_value(film.stock->support.density, at))).x);
+            return metal::float2x3(light, light * film.passed(float4(Film_quadrature::value(film.stock->support.density, at))).x);
         });
-        const metal::float3x3 entering = cones * transform(settings->working.to_xyz);
-        const metal::float3x3 leaving = transform(settings->working.from_xyz) * returned;
+        const metal::float3x3 entering = cones * transform(working().to_xyz);
+        const metal::float3x3 leaving = transform(working().from_xyz) * returned;
         const float3 gain = safe_div(entering * float3(1.0F), cones * safe_div(bare[0], float3(bare[0].y)), float3(1.0F));
         const float3 unadapted = metal::powr(metal::max(gain, FLT_MIN), settings->projection.adaptation - 1.0F);
         const auto scaled = [](const float3 scale, const metal::float3x3 matrix) { return metal::float3x3(scale * matrix[0], scale * matrix[1], scale * matrix[2]); };
@@ -265,67 +434,30 @@ struct Film_pipeline {
 
     // --- [TABLE]
 
-    [[gnu::always_inline]] auto stage_entry(const Film_curve film, const constant Film_stage& stage, const float4 flash, const float unit, const uint at) const -> float4 {
-        const Film_crystals crystals = Film_crystals::of(film);
-        const constant Film_halation& halation = film.stock->halation;
-        const float area = stage.crystal_size * stage.crystal_size;
-        const float4 ceiling = film.ceiling();
-        const metal::float4x4 lost = film.released();
-        const metal::float4x3 formed = film.forming();
-        const float4 rows[film_stage_entry_count] = {
-            float4(film.span() - unit, crystals.cloud_density, crystals.size_spread),
-            ceiling,
-            area * crystals.mass[0],
-            area * crystals.mass[1],
-            area * crystals.mass[2],
-            crystals.share[0],
-            crystals.share[1],
-            crystals.share[2],
-            area * crystals.fog,
-            lost[0],
-            lost[1],
-            lost[2],
-            lost[3],
-            film.term<&Film_layer::scatter>(),
-            float4(film.inhibitor_reach()),
-            float4(settings->projection.lens),
-            float4(halation.shares) * metal::exp10(-2.0F * stage.backing * halation.antihalation),
-            float4(film.depths(), 0.0F),
-            float4(stage.halation_size * halation.thickness, halation.index, float(film.unexposed()), 0.0F),
-            float4(formed[0], 0.0F),
-            float4(formed[1], 0.0F),
-            float4(formed[2], 0.0F),
-            float4(formed[3], 0.0F),
-            stage.flash * flash,
-            float4(film.dyes(ceiling), 0.0F)
-        };
-        return rows[at];
+    [[gnu::always_inline]] static auto developing(const Film_curve film, const float4 flash, const float unit) -> Film_stage_values {
+        return {.inhibition = film.released(), .dyes = film.forming(), .flash = flash, .fullest = film.dyes(film.ceiling()), .span = film.span() - unit};
     }
 
-    [[gnu::always_inline]] auto photograph_entry(const uint at) const -> float4 {
+    [[gnu::always_inline]] auto values() const -> Film_process_values {
         const Film_calibration held = basis->calibration[0];
-        const float4 rows[film_entry_stages] = {
-            held.exposing[0],
-            held.exposing[1],
-            held.exposing[2],
-            float4(held.transmitting[0], 0.0F),
-            float4(held.transmitting[1], 0.0F),
-            float4(held.transmitting[2], 0.0F),
-            float4(held.casting[0], 0.0F),
-            float4(held.casting[1], 0.0F),
-            float4(held.casting[2], 0.0F),
-            float4(float2(settings->projection.center), settings->projection.falloff, flare_fraction()),
-            held.aim,
-            reciprocity(negative, settings->camera.seconds)
+        return {
+            .exposing = held.exposing,
+            .transmitting = held.transmitting,
+            .casting = held.casting,
+            .aim = held.aim,
+            .reciprocity = reciprocity(negative, settings->camera.seconds),
+            .center = float2(settings->projection.center),
+            .falloff = settings->projection.falloff,
+            .flare = flare_fraction()
         };
-        return rows[at];
     }
 
-    [[gnu::always_inline]] auto entry(const uint at) const -> float4 {
-        const uint place = at - film_entry_stages;
-        const auto camera = [&] { return stage_entry(negative, settings->camera, float4(1.0F), negative.stock->middle_exposure, place); };
-        const auto print = [&] { return stage_entry(positive, settings->print, metal::exp10(positive.pivot), 0.0F, place - film_stage_entry_count); };
-        return at < film_entry_stages ? photograph_entry(at) : place < film_stage_entry_count ? camera() : place < 2U * film_stage_entry_count ? print() : float4(0.0F);
+    [[gnu::always_inline]] auto value(const uint at) const -> float4 {
+        constexpr uint shared = Film_texels<Film_process_values>::count;
+        constexpr uint own = Film_texels<Film_stage_values>::count;
+        const auto camera = [&] { return Film_texels<Film_stage_values>{developing(negative, float4(settings->camera.flash), negative.stock->middle_exposure)}.texels[at - shared]; };
+        const auto print = [&] { return Film_texels<Film_stage_values>{developing(positive, settings->print.flash * metal::exp10(positive.pivot), 0.0F)}.texels[at - shared - own]; };
+        return at < shared ? Film_texels<Film_process_values>{values()}.texels[at] : at < shared + own ? camera() : at < shared + 2U * own ? print() : float4(0.0F);
     }
 
     [[gnu::always_inline]] auto curve(const uint2 at) const -> float4 {
@@ -362,16 +494,12 @@ struct Film_pipeline {
         return at.y >= uint(film_table_rows) ? lattice(row / points, place * (1.0F + 2.0F * film_lattice_margin) - film_lattice_margin)
                : at.y == film_response_row   ? response(at.x)
                : at.x < film_curve_width     ? curve(at)
-               : at.y == film_entry_row      ? entry(at.x - film_curve_width)
+               : at.y == film_values_row     ? value(at.x - film_curve_width)
                                              : float4(0.0F);
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto read_film_line(const metal::texture2d<float, metal::access::read> picture, const uint2 at, const bool vertical) {
-    return [=](const int offset) { return clamped(picture, int2(at) + (vertical ? int2(0, offset) : int2(offset, 0))); };
-}
 
 template <uint Count, typename Value, typename Make>
 [[gnu::always_inline]] static inline auto fill_threadgroup_table(threadgroup Value (&table)[Count], const Worker worker, const Make make, const uint used = Count) -> void {
@@ -379,12 +507,40 @@ template <uint Count, typename Value, typename Make>
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
 }
 
-[[gnu::always_inline]] static inline auto prepare_crystal_convolution(
-    threadgroup float4 (&weights)[3U * spread_taps], const Worker worker, const Film_crystals crystals, const float pixel, const bool vertical) {
-    const auto spot = [=](const int speed) { return Film_spread_profile{crystals.cloud(speed) / pixel, 0.0F}; };
-    fill_threadgroup_table(weights, worker, [&](const uint place) { return spot(int(place / spread_taps))(place % spread_taps); });
-    return [=, &weights](const metal::texture2d<float, metal::access::read> grain, const int speed) {
-        return convolve_film_line(read_film_line(grain, grid_position(), vertical), spot(speed), &weights[uint(speed) * spread_taps]);
+// --- [SPREAD]
+
+static inline auto spread_reach(const Film_spread spread) -> float {
+    const float4 deviation = spread.deviation;
+    return metal::ceil(film_spread_end(metal::max(metal::max3(deviation.x, deviation.y, deviation.z), deviation.w), spread.halo_width));
+}
+
+static inline auto spread_stride(const Film_spread spread) -> float { return metal::max(metal::ceil(spread_reach(spread) / float(spread_taps)), 1.0F); }
+
+static inline auto spread_weight(const Film_spread spread, const uint tap) -> float4 {
+    constexpr float texel_variance = 1.0F / 12.0F;
+    const float4 deviation = spread.deviation;
+    const float apart = spread_stride(spread) * float(tap + 1U);
+    const auto bell = [&](const float4 width) { return metal::exp(-0.5F * apart * apart / (width * width + texel_variance)); };
+    return metal::select(float4(0.0F), metal::mix(bell(deviation), bell(spread.halo_width * deviation), spread.halo), deviation > 0.0F);
+}
+
+template <typename Weights>
+static inline auto convolve_film_line(const metal::texture2d<float, metal::access::read> picture, const uint2 at, const Film_spread spread, const Weights weights) -> float4 {
+    const float stride = spread_stride(spread);
+    const auto read = [&](const int offset) { return clamped(picture, int2(at) + (spread.vertical != 0U ? int2(0, offset) : int2(offset, 0))); };
+    const metal::float2x4 held = fold(Steps<spread_taps>(spread_reach(spread) / stride), metal::float2x4(read(0), float4(1.0F)), [&](const uint tap, const metal::float2x4 sum) {
+        const float4 weight = weights[tap];
+        const int apart = int(stride) * int(tap + 1U);
+        return sum + metal::float2x4(weight * (read(apart) + read(-apart)), 2.0F * weight);
+    });
+    return held[0] / held[1];
+}
+
+[[gnu::always_inline]] static inline auto prepare_crystal_convolution(threadgroup float4 (&weights)[3U * spread_taps], const Worker worker, const Film_grain grain, const uint vertical) {
+    const auto spread = [=](const int speed) { return Film_spread{packed_float4(grain.crystals.cloud(speed) / grain.frame.pixel), 0.0F, 1.0F, vertical}; };
+    fill_threadgroup_table(weights, worker, [&](const uint place) { return spread_weight(spread(int(place / spread_taps)), place % spread_taps); });
+    return [=, &weights](const metal::texture2d<float, metal::access::read> crystals, const int speed) {
+        return convolve_film_line(crystals, grid_position(), spread(speed), &weights[uint(speed) * spread_taps]);
     };
 }
 
@@ -393,7 +549,7 @@ template <uint Count, typename Value, typename Make>
 // --- [TABLE]
 
 [[kernel]] void imaging_film_table(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    constant Film_tables& settings [[buffer(0)]],
+    constant Film_process& settings [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     threadgroup Film_basis basis;
@@ -451,40 +607,28 @@ template <uint Count, typename Value, typename Make>
 
 [[kernel]] void imaging_film_spread(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> light [[texture(1)]],
-    metal::texture2d<float, metal::access::read> table [[texture(2)]],
     constant Film_spread& settings [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     const uint2 at = grid_position();
-    const Film_spread_profile cause = Film_table{table}.spread(settings.frame.stage, settings.cause);
-    const Film_spread_profile spot{cause.deviation / settings.frame.pixel, cause.halo_fraction};
+    const Film_spread spread = settings;
     threadgroup float4 weights[spread_taps];
-    fill_threadgroup_table(weights, {lane, lanes.x * lanes.y}, spot);
-    output.write(convolve_film_line(read_film_line(light, at, settings.vertical != 0U), spot, weights), at);
-}
-
-[[kernel]] void imaging_film_reduction(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> finer [[texture(1)]]) {
-    constexpr float tent = 0.375F;
-    const uint2 at = grid_position();
-    const float2 step = float2(texture_extent(finer)) / float2(texture_extent(output));
-    const auto tap = [&](const float across, const float down) { return finer.sample(linear_clamp, (shading::sample_position(at) + tent * float2(across, down)) * step); };
-    output.write(0.25F * (tap(-1.0F, -1.0F) + tap(1.0F, -1.0F) + tap(-1.0F, 1.0F) + tap(1.0F, 1.0F)), at);
+    fill_threadgroup_table(weights, {lane, lanes.x * lanes.y}, [&](const uint tap) { return spread_weight(spread, tap); });
+    output.write(convolve_film_line(light, at, spread, weights), at);
 }
 
 [[kernel]] void imaging_film_halation(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> light [[texture(1)]],
-    metal::texture2d<float, metal::access::read> table [[texture(2)]],
-    constant Film_frame& frame [[buffer(0)]],
+    constant Film_halo& settings [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     const uint2 at = grid_position();
-    const float2 support = Film_table{table}.support(frame.stage);
+    const Film_halo base = settings;
     threadgroup packed_float3 paths[film_halation_rays];
     fill_threadgroup_table(paths, {lane, lanes.x * lanes.y}, [&](const uint ray) {
         const Sample_point point = fibonacci_point(ray, uint(film_halation_rays));
         const float squared = point.scalar();
-        const float radius = film_halation_radius(support.x, squared) / frame.pixel;
-        return packed_float3(float3(point.around(radius), dielectric_fresnel(metal::sqrt(1.0F - squared), 1.0F, support.y)));
+        return packed_float3(float3(point.around(film_halation_radius(base.thickness, squared)), dielectric_fresnel(metal::sqrt(1.0F - squared), 1.0F, base.index)));
     });
     const uint coarsest = light.get_num_mip_levels() - 1U;
     const float2 extent = float2(texture_extent(light, coarsest));
@@ -493,7 +637,7 @@ template <uint Count, typename Value, typename Make>
         const float3 path = paths[ray];
         return held + metal::float2x4(path.z * light.sample(level_clamp, (place + path.xy) / extent, metal::level(float(coarsest))), float4(path.z));
     });
-    output.write(sum[0] / sum[1], at);
+    output.write(float4(base.shares) * sum[0] / sum[1], at);
 }
 
 // --- [DEVELOPMENT]
@@ -515,11 +659,23 @@ template <uint Count, typename Value, typename Make>
     const uint2 at = grid_position();
     const Film_table film{table};
     const float2 scale = float2(texture_extent(returned)) / float2(texture_extent(light));
-    const float4 halo = film.returned(frame.stage) * returned.sample(linear_clamp, shading::sample_position(at) * scale);
+    const float4 halo = returned.sample(linear_clamp, shading::sample_position(at) * scale);
     output.write(film.developed(frame.stage, light.read(at) + halo, inhibitor.read(at)), at);
 }
 
 // --- [IMAGE]
+
+[[kernel]] void imaging_film_grain(metal::texture2d<float, metal::access::write> fast [[texture(0)]],
+    metal::texture2d<float, metal::access::write> medium [[texture(1)]],
+    metal::texture2d<float, metal::access::write> slow [[texture(2)]],
+    metal::texture2d<float, metal::access::read> image [[texture(3)]],
+    constant Film_grain& settings [[buffer(0)]]) {
+    const uint2 at = grid_position();
+    const metal::float3x4 grain = sample_grain_density(settings, image.read(at), float2(at));
+    fast.write(grain[0], at);
+    medium.write(grain[1], at);
+    slow.write(grain[2], at);
+}
 
 [[kernel]] void imaging_film_clouds(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::write> medium_output [[texture(1)]],
@@ -527,13 +683,12 @@ template <uint Count, typename Value, typename Make>
     metal::texture2d<float, metal::access::read> fast [[texture(3)]],
     metal::texture2d<float, metal::access::read> medium [[texture(4)]],
     metal::texture2d<float, metal::access::read> slow [[texture(5)]],
-    metal::texture2d<float, metal::access::read> table [[texture(6)]],
-    constant Film_frame& frame [[buffer(0)]],
+    constant Film_grain& settings [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     const uint2 at = grid_position();
     threadgroup float4 weights[3U * spread_taps];
-    const auto spread = prepare_crystal_convolution(weights, {lane, lanes.x * lanes.y}, Film_table{table}.crystals(frame.stage), frame.pixel, false);
+    const auto spread = prepare_crystal_convolution(weights, {lane, lanes.x * lanes.y}, settings, 0U);
     output.write(spread(fast, 0), at);
     medium_output.write(spread(medium, 1), at);
     slow_output.write(spread(slow, 2), at);
@@ -545,15 +700,19 @@ template <uint Count, typename Value, typename Make>
     metal::texture2d<float, metal::access::read> medium [[texture(3)]],
     metal::texture2d<float, metal::access::read> slow [[texture(4)]],
     metal::texture2d<float, metal::access::read> table [[texture(5)]],
-    constant Film_frame& frame [[buffer(0)]],
+    constant Film_grain& settings [[buffer(0)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     const uint2 at = grid_position();
-    const Film_table film{table};
     threadgroup float4 weights[3U * spread_taps];
-    const auto spread = prepare_crystal_convolution(weights, {lane, lanes.x * lanes.y}, film.crystals(frame.stage), frame.pixel, true);
+    const auto spread = prepare_crystal_convolution(weights, {lane, lanes.x * lanes.y}, settings, 1U);
     const auto grained = [&] { return spread(fast, 0) + spread(medium, 1) + spread(slow, 2); };
-    output.write(float4(film.dyes(frame.stage, image.read(at) + (metal::is_null_texture(fast) ? float4(0.0F) : grained())), 0.0F), at);
+    output.write(float4(Film_table{table}.dyes(settings.frame.stage, image.read(at) + (metal::is_null_texture(fast) ? float4(0.0F) : grained())), 0.0F), at);
+}
+
+[[stitchable]] auto picture_grain(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
+    const auto picture = parameters_of<Picture_grain>(step);
+    return apply_picture_grain(color, float2(position), picture.grain, picture.chroma, picture.scan);
 }
 
 // --- [PRINTING_AND_PROJECTION]

@@ -183,7 +183,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Imaging", "libs/swift/graphics/Imaging",
             ["Color", "Concurrency", "Containers", "Host", "ImagingLayout", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"],
-            swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]), Suite(["Host", "Rendering", "PropertyBased"], metal: ["Host", "ImagingLayout", "ReconstructionLayout", "Rendering", "ShadingLayout"])
+            swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin", "PresetsPlugin"]), Suite(["Host", "Rendering", "PropertyBased"], metal: ["Host", "ImagingLayout", "ReconstructionLayout", "Rendering", "ShadingLayout"])
     ),
     (
         library(
@@ -415,7 +415,7 @@ let layouts: [Target] = [
             "camera/exposure.json", "camera/flares.json", "camera/flares.metal", "camera/glare.metal", "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/sensors.json",
             "camera/sensors.metal", "camera/vignetting.metal", "color/blue_noise.metal", "color/chroma_subsampling.metal", "color/dither.metal", "color/gain_maps.metal", "color/layers.metal",
             "color/matching.metal", "color/program.metal", "film/burn.json", "film/burn.metal", "film/damage.json", "film/damage.metal", "film/emulsions.json", "film/emulsions.metal",
-            "film/frame.json", "film/grain.metal", "film/light_leaks.json", "film/light_leaks.metal", "film/stocks.json", "filters/blur.metal", "filters/convolution.metal",
+            "film/frame.json", "film/light_leaks.json", "film/light_leaks.metal", "film/stocks.json", "filters/blur.metal", "filters/convolution.metal",
             "filters/distance_transform.metal", "filters/downsampling.metal", "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal",
             "filters/neural_network.metal", "filters/repair.metal", "filters/restoration.metal", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal",
             "masks/sky_segmentation.metal", "painting/brush.metal", "painting/glyphs.json", "painting/glyphs.metal", "painting/hatching.metal", "painting/kuwahara.json", "painting/kuwahara.metal", "painting/mosaics.json",

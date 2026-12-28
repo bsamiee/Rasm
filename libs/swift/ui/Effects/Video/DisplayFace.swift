@@ -1,5 +1,6 @@
 internal import EffectsLayout
 internal import Foundation
+public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 public import SwiftUI

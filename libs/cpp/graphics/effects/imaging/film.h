@@ -4,7 +4,6 @@
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/grain.h"
 #include "graphics/imaging/film/light_leaks.h"
-#include "graphics/imaging/film/stocks.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -15,7 +14,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(age) effect_film_strip {
-    Film_damage wear MEANING("Age and dirt of the strip, and its stock, none for no strip. The number of its marks is the amount of its marking, and its own frame can stand while the others run");
+    Film_damage wear MEANING("Age and dirt of the strip. The number of its marks is the amount of its marking, and its own frame can stand while the others run");
+    Film_crystals crystals MEANING("Crystals of the stage the strip is, which film_crystals gives. A slide or a print shows its film as it is, a negative the other way round");
     packed_float3 grain PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Grain of its fast, medium and slow crystals against the published one. The fast ones carry the shadows of a negative")
         USUAL(0.0F, 3.0F);
     float chroma PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 gives the three layers one grain, 1 each its own");
@@ -35,9 +35,9 @@ typedef struct SUBJECT(age) effect_worn_film {
     uint32_t leaks PARAMETER(parameter_unit_one, 0U, light_leak_limit_leaks, "Light_leak records that follow this one, each with a color of the palette over its own");
 } effect_worn_film;
 
-static_assert(sizeof(effect_film_strip) == 136U && alignof(effect_film_strip) == 4U && __builtin_offsetof(effect_film_strip, grain) == 112U);
-static_assert(sizeof(effect_worn_film) == 440U && alignof(effect_worn_film) == 4U);
-static_assert(__builtin_offsetof(effect_worn_film, print) == 136U && __builtin_offsetof(effect_worn_film, gate) == 276U && __builtin_offsetof(effect_worn_film, corner) == 416U);
+static_assert(sizeof(effect_film_strip) == 276U && alignof(effect_film_strip) == 4U && __builtin_offsetof(effect_film_strip, grain) == 252U);
+static_assert(sizeof(effect_worn_film) == 720U && alignof(effect_worn_film) == 4U);
+static_assert(__builtin_offsetof(effect_worn_film, print) == 276U && __builtin_offsetof(effect_worn_film, gate) == 556U && __builtin_offsetof(effect_worn_film, corner) == 696U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -73,27 +73,23 @@ static inline auto film_scaled(const Film_frame frame, const float points) -> Fi
 }
 
 [[gnu::always_inline]] static inline auto film_worn(const float4 light, const float2 place, const float blur, const thread effect_film_strip& strip, const Site at) -> float4 {
-    const auto exposed = [&]() __attribute__((always_inline)) {
-        Film_damage wear = strip.wear;
-        const Film_curve stock{film_stock(wear.stock, nullptr), film_development_published};
-        const Film_frame scaled = film_scaled(wear.marking.frame, at.pixel);
-        const Film_frame frame = with<&Film_frame::stage>(scaled, stock.unexposed() ? film_stage_code_print : scaled.stage);
-        wear.marking.frame = frame;
-        const auto grained = [&]() __attribute__((always_inline)) {
-            const float kept = metal::rsqrt(1.0F + M_PI_F * blur * blur / (frame.pixel * frame.pixel));
-            return apply_picture_grain(light, place - 0.5F, Film_crystals::of(stock), {frame, packed_float3(kept * float3(strip.grain))}, strip.chroma);
-        };
-        const float4 developed = metal::any(float3(strip.grain) > 0.0F) ? grained() : light;
-        const auto damaged_here = [&]() __attribute__((always_inline)) {
-            Film_marking softened = wear.marking;
-            softened.frame.pixel = metal::length(float2(frame.pixel, 2.0F * blur));
-            return damaged_picture(developed, place, wear, film_marks(at.payload + strip.rows, softened, film_place_code_strip, strip.marked));
-        };
-        const bool marked = strip.marked > 0.0F && wear.marking.marks > 0U;
-        const bool aged = metal::any(float3(wear.fading) > 0.0F) || wear.stain > 0.0F || wear.unevenness > 0.0F;
-        return marked || aged ? damaged_here() : developed;
+    Film_damage wear = strip.wear;
+    const Film_frame scaled = film_scaled(wear.marking.frame, at.pixel);
+    const Film_frame frame = with<&Film_frame::stage>(scaled, strip.crystals.unexposed != 0U ? film_stage_code_print : scaled.stage);
+    wear.marking.frame = frame;
+    const auto grained = [&]() __attribute__((always_inline)) {
+        const float kept = metal::rsqrt(1.0F + M_PI_F * blur * blur / (frame.pixel * frame.pixel));
+        return apply_picture_grain(light, place - 0.5F, {frame, packed_float3(kept * float3(strip.grain)), strip.crystals}, strip.chroma);
     };
-    return strip.wear.stock != film_stock_code_none ? exposed() : light;
+    const float4 developed = metal::any(float3(strip.grain) > 0.0F) ? grained() : light;
+    const auto damaged_here = [&]() __attribute__((always_inline)) {
+        Film_marking softened = wear.marking;
+        softened.frame.pixel = metal::length(float2(frame.pixel, 2.0F * blur));
+        return damaged_picture(developed, place, wear, film_marks(at.payload + strip.rows, softened, film_place_code_strip, strip.marked));
+    };
+    const bool marked = strip.marked > 0.0F && wear.marking.marks > 0U;
+    const bool aged = metal::any(float3(wear.fading) > 0.0F) || wear.stain > 0.0F || wear.unevenness > 0.0F;
+    return marked || aged ? damaged_here() : developed;
 }
 
 // --- [PROJECTION]

@@ -85,14 +85,6 @@ extension Photoreceptor_parameters {
         intensity: 0, has_contrast: 0, contrast: 0, light: 0, chromatic: 0, luminance: .luminance, log_mean: .init(), log_maximum: .init(), log_minimum: .init(), mean_color: .init())
 }
 
-extension Picture_grain {
-    public init(_ stock: Film_stock, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: metal_grid_origin = .init(), seed: UInt32 = 0, frame: UInt32 = 0) {
-        self.init(
-            scan: .init(), grain: .init(frame: .init(gauge: .init(), stage: .camera, index: frame, reel: seed, pixel: pixelMicrometers, origin: origin), amount: .init(amount)), crystals: stock.grain,
-            ceiling: film_ceilings(stock), image: stock.image, chroma: chroma)
-    }
-}
-
 // --- [TRANSFERS] -----------------------------------------------------------------------
 
 extension Log_curve_parameters {

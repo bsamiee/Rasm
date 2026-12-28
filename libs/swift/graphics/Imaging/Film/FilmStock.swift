@@ -21,7 +21,7 @@ public struct FilmStock: Equatable, Sendable {
         self.texels = texels
     }
 
-    public static func developed(_ process: Film_tables, into table: any MTLTexture) -> Pass {
+    public static func developed(_ process: Film_process, into table: any MTLTexture) -> Pass {
         .plan(Pass.Plan(imaging_film_table_plan, process, writing: [film_role.table: .texture(table)], library: .imaging))
     }
 

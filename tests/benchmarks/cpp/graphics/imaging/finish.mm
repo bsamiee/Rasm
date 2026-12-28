@@ -21,6 +21,7 @@
 extern "C" {
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/film/grain.h"
+#include "graphics/imaging/film/presets.h"
 #include "graphics/imaging/video/signals.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
@@ -95,10 +96,9 @@ auto film_grain(const Compute_harness& harness, const benchmark::State& state) -
                     Picture_grain{
                         .scan = table_handle(draws),
                         .grain =
-                            {.frame = {.gauge = film_gauge_super35, .stage = film_stage_code_camera, .index = 0, .reel = 0U, .pixel = 6.5F, .origin = {}}, .amount = {.x = 1.0F, .y = 1.0F, .z = 1.0F}},
-                        .crystals = film_stock_vision3_250d.grain,
-                        .ceiling = film_ceilings(film_stock_vision3_250d),
-                        .image = film_stock_vision3_250d.image,
+                            {.frame = {.gauge = film_gauge_super35, .stage = film_stage_code_camera, .index = 0, .reel = 0U, .pixel = 6.5F, .origin = {}},
+                                .amount = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+                                .crystals = film_crystals(film_process_daylight.camera)},
                         .chroma = 1.0F
                     },
                     {draws})},
