@@ -60,7 +60,9 @@ extension DesignCatalog {
         "particle_system": ParticleSystem.self, "ribbons": Ribbons.self, "trail_agents": TrailAgents.self, "population": Population.self, "reaction": Reaction.self, "fluid": Fluid.self
     ]
 
-    private static let designs: Self = ["outline": PlacedOutline.self, "swirl": Swirl.self]
+    private static let designs: Self = [
+        "outline": PlacedOutline.self, "swirl": Swirl.self, "solved": FieldReading.self, "clip": ClipSource.self, "waves": Waves.self, "pointer_push": PointerPush.self
+    ]
 
     private static let rows: Self = [
         "simulation_particle_shape_source": simulation_particle_shape_source.self, "simulation_particle_grid_source": simulation_particle_grid_source.self,

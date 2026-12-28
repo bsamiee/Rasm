@@ -1,3 +1,4 @@
+internal import Encoding
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
@@ -5,7 +6,7 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public protocol FieldSource: Hashable, Sendable {
-    associatedtype Reading: Hashable & Sendable
+    associatedtype Reading: Codable & Hashable & Sendable
 
     var drivers: EffectDriver { get }
 
@@ -14,7 +15,7 @@ public protocol FieldSource: Hashable, Sendable {
 
 internal struct FieldReading: PictureSource {
     let source: any FieldSource
-    let reading: any Hashable & Sendable
+    let reading: any Codable & Hashable & Sendable
     let cells: Int
     let drivers: EffectDriver
 
@@ -39,6 +40,36 @@ internal struct FieldReading: PictureSource {
             }
         }
         return try solved(by: source)
+    }
+}
+
+// --- [DOCUMENTS] -----------------------------------------------------------------------
+
+extension FieldReading: Codable {
+    private enum CodingKeys: CodingKey { case by, reading, cells }
+
+    init(from decoder: any Decoder) throws(any Error) {
+        let (stated, parts) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.of(decoder.userInfo))
+        let (solver, reading): ([String: JSONValue], JSONValue) = (try stated.decode(forKey: .by), try stated.decode(forKey: .reading))
+        let cells: Int = try stated.decode(forKey: .cells, default: 128)
+        func made<Source: FieldSource & Decodable>(by _: Source.Type) throws(RenderingError) -> Self {
+            Self(try parts.decoded(Source.self, from: DesignParts.untagged(solver, by: "solver"), at: "by"), try parts.decoded(Source.Reading.self, from: reading, at: "reading"), cells: cells)
+        }
+        switch parts.kind(of: solver, by: "solver") {
+        case let source as any (FieldSource & Decodable).Type: self = try made(by: source)
+        case .some, nil: throw RenderingError.refused(.init(.unknown, at: solver["solver"]?.text, stating: "This build has no solver named \(solver["solver"]?.text ?? "nothing")"))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws(any Error) {
+        let parts = DesignParts.of(encoder.userInfo)
+        var stated = encoder.container(keyedBy: CodingKeys.self)
+        switch source {
+        case let source as any FieldSource & Encodable: try stated.encode(parts.tagged(source, by: "solver"), forKey: .by)
+        case let source: throw RenderingError.refused(.init(.unfit, at: String(describing: type(of: source)), stating: "\(String(describing: type(of: source))) has no written form until it is Codable"))
+        }
+        try stated.encode(parts.encoded(reading), forKey: .reading)
+        try stated.encode(cells, forKey: .cells)
     }
 }
 

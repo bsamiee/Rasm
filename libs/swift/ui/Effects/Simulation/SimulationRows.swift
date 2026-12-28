@@ -30,7 +30,7 @@ public protocol RowRecord {
 
 public protocol ShapedRecord: RowRecord { static var plain: Self { get } }
 
-@DefaultedCodable public struct SimulationRow<Row>: Equatable, Sendable {
+public struct SimulationRow<Row>: Equatable, Sendable {
     @TaggedCodable(tag: "kind") public enum Outline: Equatable, Sendable {
         case box
         case ellipse
@@ -82,6 +82,30 @@ internal protocol RecordOverRows: Sendable {
     associatedtype Record
 
     @safe func stating<Value>(_ read: (UnsafePointer<Record>, FieldNodes) -> Value) -> Value
+}
+
+// --- [DOCUMENTS] -----------------------------------------------------------------------
+
+extension SimulationRow: Codable {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let (stated, parts) = (try JSONValue(from: decoder).entries ?? [:], DesignParts.of(decoder.userInfo))
+        let (name, within) = (stated["stage"]?.text ?? "Nothing", stated["within"])
+        switch (parts.kind(of: stated, by: "stage") as? any RowRecord.Type).flatMap({ record in Self.number(of: record) }) {
+        case let number?:
+            (type, record) = (number, try parts.record(stated.filter { key, _ in key != "within" }))
+            place = try within.map { within throws(RenderingError) in try parts.decoded(Place.self, from: within, at: "\(name).within") }
+        case nil: throw RenderingError.refused(.init(.unfit, at: name, stating: "\(name) is no row of this list"))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let parts = DesignParts.of(encoder.userInfo)
+        let within = try place.map { place throws(RenderingError) in try parts.encoded(place) }
+        let around: [String: JSONValue?] = ["stage": .string(record.name), "within": within]
+        try JSONValue.object(record.stated(by: parts).merging(around.compactMapValues(\.self)) { _, around in around }).encode(to: encoder)
+    }
+
+    private static func number<Record: RowRecord>(of _: Record.Type) -> UInt32? { Record.Row.self == Row.self ? Record.number : nil }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
