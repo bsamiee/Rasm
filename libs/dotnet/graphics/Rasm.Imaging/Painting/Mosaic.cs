@@ -87,17 +87,17 @@ public closed record Tiling : ProceduralField {
             => toSeq(Range(0, letters.Size.Height)).Map(row => string.Concat(letters.View.Span.GetRowSpan(row).ToArray().Select(cell => cell.W is 0f ? " " : Elements[(int)cell.X % Elements.Count]))).Strict();
 
         [MethodShape]
-        public static Fin<Glyphs> Validated(string characters, double cell, Seq<string> fonts = default) => Laid(Split(characters), cell, fonts);
+        public static Fin<Glyphs> Validated(string characters, double cell, Seq<string> fonts = default) => Arranged(Split(characters), cell, fonts);
 
         [Description("The characters of a text, each once, and the place among them of every letter in reading order. A line that ends reads as a space")]
         public static Fin<(Glyphs Sheet, Seq<int> Letters)> Reading(string text, double cell, Seq<string> fonts = default) {
             Seq<string> letters = Split(text).Map(static letter => Breaks(letter) ? " " : letter).Strict();
             Seq<string> characters = letters.Distinct().Strict();
             FrozenDictionary<string, int> places = characters.Index().ToFrozenDictionary(static held => held.Item, static held => held.Index, StringComparer.Ordinal);
-            return Laid(characters, cell, fonts).Map(sheet => (sheet, letters.Map(letter => places[letter]).Strict()));
+            return Arranged(characters, cell, fonts).Map(sheet => (sheet, letters.Map(letter => places[letter]).Strict()));
         }
 
-        private static Fin<Glyphs> Laid(Seq<string> characters, double cell, Seq<string> fonts)
+        private static Fin<Glyphs> Arranged(Seq<string> characters, double cell, Seq<string> fonts)
             => from sized in Fault.Unless(cell is > 0d and <= int.MaxValue, ImagingReason.Range, (characters, cell))
                from distinct in Fault.Unless(
                    !characters.IsEmpty && characters.Distinct().Count == characters.Count && !characters.Exists(Breaks), ImagingReason.Range, (characters, cell))
