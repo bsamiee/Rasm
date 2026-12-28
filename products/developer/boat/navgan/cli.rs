@@ -98,13 +98,19 @@ impl Invocation<'_> {
 }
 
 #[derive(Debug, Args)]
+#[command(group(ArgGroup::new("invocation").args(["sh", "words", "command"]).multiple(true)))]
 #[command(after_help = "Put tool options before the command. Arguments after -- are quoted individually. Words before -- also use the project's [run] script when configured. \
 A file or pipe on stdin keeps the remote command attached to the connection. \
 --commit runs on a spare and retains any resulting patch under the Git directory. \
+--scratch activates the project shell before entering a disposable copy of DIR. It defaults to HEAD on a spare and returns no files. \
 The exit status is the command's own, 125 for a tool failure, or 130/143 after SIGINT/SIGTERM.")]
 pub(crate) struct RunArgs {
     #[arg(long, value_name = "REV", help = "Run on the files of this commit in place of the working tree")]
     pub commit: Option<String>,
+    #[arg(long, value_name = "DIR", requires = "invocation", help = "Run in a temporary copy of this directory with the checkout's environment")]
+    pub scratch: Option<PathBuf>,
+    #[arg(long, requires = "scratch", conflicts_with = "commit", help = "Prepare the scratch run from the working tree, including local edits")]
+    pub working_tree: bool,
     #[command(flatten)]
     pub line: CommandLine,
 }

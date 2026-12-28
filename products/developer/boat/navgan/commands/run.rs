@@ -74,7 +74,8 @@ impl Run<'_> {
             .as_deref()
             .map(|path| Utf8Path::from_path(path).map(ToString::to_string).ok_or_else(|| TransferError::io("decoding the checkout-relative working directory")(io::ErrorKind::InvalidData.into())))
             .transpose()?;
-        self.record.caller.beside = invocation.words().is_some_and(|words| stated.config.run.own.iter().any(|row| opens_with(words.iter().map(OsStr::new), row)));
+        let caller = &mut self.record.caller;
+        caller.beside = caller.scratch.is_none() && invocation.words().is_some_and(|words| stated.config.run.own.iter().any(|row| opens_with(words.iter().map(OsStr::new), row)));
         let call = &mut self.record.execution.call;
         (call.project, call.workspace) = (Some(stated.name.clone()), Some(workspace.key()));
         self.stream.relocate(&stated.checkout, &workspace.worktree.root);
@@ -202,20 +203,21 @@ impl Run<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(super) fn run(ctx: &Context, args: &RunArgs) -> Result<u8, AppError> {
+pub(super) fn run(ctx: &Context, args: RunArgs) -> Result<u8, AppError> {
     match args.line.invocation() {
         Invocation::Sync => super::sync::run(ctx, args.commit.as_deref()),
         invocation @ (Invocation::Arguments(_) | Invocation::Routed(_) | Invocation::Shell(_)) => {
             let input = is_file_or_pipe(io::stdin()).map_err(TransferError::io("reading standard input"))?;
-            let prepared = Workspace::open(&ctx.paths, args.commit.as_deref());
+            let revision = args.commit.as_deref().or((args.scratch.is_some() && !args.working_tree).then_some("HEAD"));
+            let prepared = Workspace::open(&ctx.paths, revision);
             let sharding = prepared
                 .as_ref()
                 .ok()
-                .zip(invocation.words().filter(|_| !input))
+                .zip(invocation.words().filter(|_| !input && args.scratch.is_none()))
                 .and_then(|((workspace, project), words)| shards::of(ctx, workspace, project, words, || render(&invocation, Some(project))));
             match sharding {
                 Some(split) => shards::run(ctx, &split),
-                None => Ok(execute(ctx, &invocation, None, Caller { input, ..Caller::default() }, prepared).0),
+                None => Ok(execute(ctx, &invocation, None, Caller { input, scratch: args.scratch, ..Caller::default() }, prepared).0),
             }
         }
     }
@@ -223,18 +225,16 @@ pub(super) fn run(ctx: &Context, args: &RunArgs) -> Result<u8, AppError> {
 
 fn render(invocation: &Invocation<'_>, project: Option<&Definition>) -> String {
     match (invocation, project) {
-        (Invocation::Sync, _) => String::new(),
         (Invocation::Shell(line), _) => (*line).to_owned(),
         (Invocation::Routed(words), Some(project)) => project.routed_command(words),
-        (Invocation::Routed(words), None) => words.join(" "),
-        (Invocation::Arguments(arguments), _) => arguments.iter().map(|word| shell_quote(word)).join(" "),
+        _ => invocation.words().unwrap_or_default().iter().map(|word| shell_quote(word)).join(" "),
     }
 }
 
 pub(super) fn execute(ctx: &Context, invocation: &Invocation<'_>, serve: Option<ServeArgs>, caller: Caller, prepared: Result<(Workspace, Definition), AppError>) -> (u8, Record) {
     let (started, began) = (Timestamp::now(), Instant::now());
     let (lease_kind, kind) = serve.as_ref().map_or((LeaseKind::Run, RecordKind::Run), |_| (LeaseKind::Serve, RecordKind::Serve));
-    let command = render(invocation, prepared.as_ref().ok().map(|(_, project)| project));
+    let command = render(invocation, prepared.as_ref().ok().filter(|_| caller.scratch.is_none()).map(|(_, project)| project));
     let execution = Execution { call: Call { kind, command, ..Call::default() }, ..Execution::default() };
     let record = Record { timing: Timing { started, elapsed: Duration::ZERO }, execution, caller, ..Record::default() };
     let mut run = Run { ctx, stream: Stream::new(ctx.out.is_json()), serve, exposed: Vec::new(), base_warning: None, began, lapped: began, launched: None, record };

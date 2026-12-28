@@ -7,6 +7,7 @@ use rasm_ssh::forward::{Bind, Direction, Forward};
 use rasm_ssh::{ForwardAction, Target};
 use rasm_worktrees::Snapshot;
 use tokio::time::Instant;
+use uuid::Uuid;
 
 use super::{Ran, Run};
 use crate::base::member_warning;
@@ -181,6 +182,8 @@ fn dispatch(
     let Taken { member, target, .. } = &connection.taken;
     run.serve.as_ref().map(|serve| lease::serve(&connection.pool.store, target.alias(), serve.service())).transpose()?;
     fetch::send(target, &run.record.caller.paths)?;
+    let nonce = Uuid::new_v4();
+    let scratch = run.record.caller.scratch.as_deref().map(|path| fetch::scratch(target, path, nonce)).transpose()?;
 
     let request = connection.request(snapshot);
     let id = target.alias();
@@ -201,13 +204,14 @@ fn dispatch(
     });
     let mode = serve.map_or(RunMode::Run { reconnect: Some(Reconnect { repair: &repair, window: RECONNECT_FOR }) }, RunMode::Serve);
     let call = &run.record.execution.call;
-    let input = RunInput { caller: &run.record.caller, command: &call.command, credentials, workspace: call.workspace.as_deref(), mode };
+    let input = RunInput { nonce, caller: &run.record.caller, command: &call.command, credentials, workspace: call.workspace.as_deref(), mode };
     let mut watch = Watch { stream: &mut run.stream, launched: &mut run.launched, connection, serve, probe, seen: Progress::default() };
     let mirrored = sync::run_command(&connection.pool.host(target, member, spec), &request, &input, &mut watch, probe);
     let mut seen = watch.seen;
     seen.listening.iter().for_each(|&port| forward(target, ForwardAction::Cancel, port).unwrap_or_else(|error| run.stream.note(format_args!("could not close the forward: {error}"))));
 
     let mirrored = mirrored?;
+    _ = scratch.filter(|_| matches!(mirrored.end, RunEnd::Done(_))).map(mem::DropGuard::dismiss);
     let Timing { blocked, apply, steps } = seen.timing;
     let (began, phases) = (run.lapped, &mut run.record.execution.phases);
     match (seen.synced, run.launched) {
