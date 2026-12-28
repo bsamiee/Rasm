@@ -218,10 +218,12 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
         const Tuft_yarn bundle{guard.diameter * metal::sqrt(hairs * grid.pitch.x * grid.pitch.y / packed), 1.0F - guard.clumping, guard.diameter};
         const float reach = whole * metal::min(cut(whole), 1.0F);
         const float astray = metal::min(lie.turning(body, heading, reach * sideways, lying) + lie.disorder, 2.0F);
-        const Tuft_growth mean{heading * coat.slope, coat.slope * lie.disorder * uniform, reach, 0.0F, 1.0F};
+        const Tuft_growth longest{heading * coat.slope, coat.slope * astray / 3.0F, reach, 0.0F, 1.0F};
+        const float2 turned(safe_div(metal::sin(lie.disorder), lie.disorder, 1.0F), lie.disorder * uniform * M_SQRT1_2_F);
+        const Tuft_growth mean{heading * (coat.slope * turned.x), coat.slope * turned.y, reach, 0.0F, 1.0F};
         const metal::float2x2 texel(at.dx.xy, at.dy.xy);
         const metal::float2x2 inverse = inverted(texel);
-        const Tuft_canopy canopy = coat.tufts.canopy(point, texel, grid, mean, reach * metal::rsqrt(1.0F + coat.slope * coat.slope), bundle);
+        const Tuft_canopy canopy = coat.tufts.canopy(point, texel, grid, mean, reach * metal::rsqrt(1.0F + metal::length_squared(mean.lean)), bundle);
         const float straight = 1.0F - canopy.rounding;
 
         const auto dyed = [&](const float2 root, const float place, const float stretch, const uint hair, const float seen) -> float3 {
@@ -307,7 +309,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
             const float turn = lie.disorder * (2.0F * unit_draws(pcg(key + 1U)).x - 1.0F);
             return {rotation(turn) * (lie.toward(body, step, lying) * coat.slope), 0.0F, clipped > 0.0F ? metal::min(grown, clipped) : grown, 0.0F, 1.0F};
         };
-        const Tuft_search search = coat.tufts.around(point, grid, with<&Tuft_growth::disorder>(mean, coat.slope * astray / 3.0F), bundle, pixel, branch(seed, 3U));
+        const Tuft_search search = coat.tufts.around(point, grid, longest, bundle, pixel, branch(seed, 3U));
         const float resolution = frequency_clamp(pixel / metal::min(grid.pitch.x, grid.pitch.y)) * (1.0F - metal::smoothstep(1.0F, 1.25F, search.breadth));
         const auto parted = [&]() -> Cloth_sample {
             const Tuft_layers<material_fur_depth> layers = search.highest<material_fur_depth>(point, stood);
