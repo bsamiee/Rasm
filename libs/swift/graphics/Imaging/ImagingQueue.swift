@@ -354,29 +354,20 @@ extension CIContext {
         let region = bounds ?? (image.extent.hasFinitePixels ? CGRect(origin: image.extent.integral.origin, size: target.size) : target)
         let source = try region.finitePixelExtent().integral
         try RenderingError.require(source.width <= target.width && source.height <= target.height, .region)
-        let schedule = ImagingContextCache.renders
-        try await schedule.settled()
-        _ = try schedule.clearFault()
-        let slot = try await schedule.acquire()
-        let result = Deferred<Void, RenderingError>()
-        do throws(RenderingError) {
+        try await ImagingContextCache.renders.run { finish throws(RenderingError) in
             let commands =
                 switch queue.makeCommandBuffer() {
                 case let buffer?: buffer
-                case nil: throw RenderingError.unavailable(.commandBuffer(slot))
+                case nil: throw RenderingError.renderFailed(nil)
                 }
             let destination = CIRenderDestination(mtlTexture: texture, commandBuffer: commands)
             try configure(destination)
             _ = try RenderingError.bridging(as: RenderingError.renderFailed) { try startTask(toRender: image, from: source, to: destination, at: .zero) }
-            let ticket = try schedule.begin(
-                on: slot, answer: { _, outcome in result.resolve(with: outcome.map { _ in () }) }, retire: { [self] in withExtendedLifetime((self, queue, image, texture)) {} })
-            commands.addCompletedHandler { commands in schedule.complete(ticket, with: .init(start: commands.gpuStartTime, end: commands.gpuEndTime, error: commands.error as NSError?)) }
+            commands.addCompletedHandler { [self] commands in
+                withExtendedLifetime((self, queue, image, texture)) { finish(.init(start: commands.gpuStartTime, end: commands.gpuEndTime, error: commands.error as NSError?)) }
+            }
             commands.commit()
-        } catch {
-            schedule.release(slot)
-            throw error
         }
-        try await withTaskCancellationShield { () async throws(RenderingError) in try await result.value() }
         try RenderingError.checkCancellation()
     }
 }
