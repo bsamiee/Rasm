@@ -115,7 +115,7 @@ internal static class Placement {
     internal static IO<Option<SettingOut>> Existing(StudioState state) => Worn(state).IsSome ? Read(state) : IO.pure(Option<SettingOut>.None);
 
     internal static IO<LaidRun> Laid(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached) {
-        return state.Bench.SettingOut.Filter(held => reached.ForAll(held.Covers)).Match(
+        return state.Bench.SettingOut.Filter(held => reached.ForAll(held.Covers) && held.Bonds.Find((finish.Design, finish.Formed)).ForAll(static bond => bond.IsSucc)).Match(
             Some: Started,
             None: () => +(LaidRun.Worn(state.Document, state.Units, finish, reached) | @catch(static error => error.Only(RhinoReason.Missing), _ =>
                 from found in SettingOut.Read(state.Document, state.Units, reached.Bind(WallFace.Targets).Strict()).OnMainThread
@@ -134,7 +134,8 @@ internal static class Placement {
             Some: finish => held.Bonds.Find((finish.Design, finish.Formed)).Map(bond => bond.Match(
                 Succ: _ => held.Counted.Filter(count => count.At == held.At(finish)).Map(count => Summed(state, count.Run)).IfNone("Counting the bricks."),
                 Fail: refusal => DesignMaterial.Forming.IsFail && !state.Shown.Entry.Bind(entry => Optional(state.Document.RenderMaterials.Find(entry.Id) as DesignMaterial)).Exists(static stored => stored.IsFormed)
-                    ? "Saved. The wall shows it once a Mac opens this model." : refusal.Message)).IfNone("Reading the bricks from the material."),
+                    ? "Saved. The wall shows it once a Mac opens this model."
+                    : UnitLayout.Of(finish.Design).Exists(static layout => layout.IsTurned) ? "This pattern lies at an angle, so it has no level courses to set out." : refusal.Message)).IfNone("Reading the bricks from the material."),
             None: static () => "Only a material with a design has bricks to count.");
 
     private static string Summed(StudioState state, LaidRun run)
