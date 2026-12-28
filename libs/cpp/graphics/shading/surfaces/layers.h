@@ -110,8 +110,8 @@ static inline auto slant(const float index, const float cosine) -> float { retur
 
 static inline auto slant(const float index) -> float { return slant(metal::max(index, 1.0F), Visible_facets::at(0.0F).cosine); }
 
-MEANING("Thickness of a film inside the body, whose index it has, 0 for one on its face") static inline auto inner_film(const shading_surface_properties& surface) -> float {
-    return surface.film_thickness * float(surface.film_weight > 0.0F && surface.film_on_coat < 1.0F && metal::abs(surface.film_ior - surface.ior) < 0.01F);
+static inline auto film_of(const shading_surface_properties& surface, const float share) -> Film {
+    return {surface.film_weight * share, {.thickness = surface.film_thickness, .index = surface.film_ior}};
 }
 
 struct Interface {
@@ -129,13 +129,12 @@ struct Interface {
         return 1.0F + metal::copysign(metal::max(metal::abs(ratio - 1.0F), least_contrast), ratio - 1.0F);
     }
 
-    [[gnu::always_inline]] static auto of(const shading_surface_properties surface, const Shading_context context, const bool within, const bool dispersed) -> Interface {
+    [[gnu::always_inline]] static auto of(const shading_surface_properties surface, const Film film, const Shading_context context, const bool within, const bool dispersed) -> Interface {
         constexpr float strongest = 1.0F - 0x1p-12F;
         const float ratio = surface.ior / context.ior;
         const float amplitude = metal::copysign(metal::sqrt(metal::min(surface.specular.a * shading_surface_index_reflect(ratio), strongest)), ratio - 1.0F);
         const float weighted = (1.0F + amplitude) / (1.0F - amplitude);
         const float inner = context.ior * metal::mix(metal::max(weighted, 1.0F / weighted), weighted, metal::max(surface.transmission.a, float(within)));
-        const Film film{surface.film_weight * (1.0F - surface.film_on_coat) * float(inner_film(surface) <= 0.0F), {.thickness = surface.film_thickness, .index = surface.film_ior}};
         return Interface{
             .beneath = metal::select(inner, context.ior, within),
             .ambient = metal::select(context.ior, inner, within),
@@ -250,7 +249,7 @@ struct Substance {
     float3 flash MEANING("Color its fibers or layers send back from inside, head on");
     metal::float3x3 layers;
     float ior;
-    float film;
+    Film film;
     float3 body;
     float3 lie MEANING("Way the fibers of a pile lean, as long as they are sharp");
     float3 deepening;
@@ -294,9 +293,14 @@ struct Substance {
 
     MEANING("Flash at the squared sine of its light in air, half for light from all around, and what it leaves the body") auto flashed(const float share, const float level = 0.5F) const -> Flashing {
         constexpr float oblique = 0.75F;
-        const auto order = [&](const float at) { return 0.5625F / (1.0625F - 0.5F * metal::cos(4.0F * M_PI_F * metal::sqrt(ior * ior - at) * film / rgb_wavelengths)); };
-        const float3 facing = order(0.0F);
-        const float3 turning = metal::dot(flash, float3(1.0F)) / metal::dot(facing, float3(1.0F)) * (order(level) - metal::mix(facing, order(oblique), level / oblique));
+        const auto interference = [&] {
+            const auto order = [&](const float at) {
+                return 0.5625F / (1.0625F - 0.5F * metal::cos(4.0F * M_PI_F * metal::sqrt(metal::max(ior * ior - at, 0.0F)) * film.layer.thickness / rgb_wavelengths));
+            };
+            const float3 facing = order(0.0F);
+            return film.weight * metal::dot(flash, float3(1.0F)) / metal::dot(facing, float3(1.0F)) * (order(level) - metal::mix(facing, order(oblique), level / oblique));
+        };
+        const float3 turning = film.weight > 0.0F && film.layer.thickness > 0.0F ? interference() : float3(0.0F);
         const float3 color = metal::max(flash * metal::mix(float3(1.0F), conductor.edge, metal::saturate(level / (1.0F - conductor_edge_cosine * conductor_edge_cosine))) + turning, 0.0F);
         return {metal::saturate(share), color, metal::saturate(safe_div(1.0F - color, 1.0F - flash, float3(1.0F)))};
     }
@@ -418,7 +422,9 @@ struct Base {
         const float thickness = (deep ? endless : surface.thickness) * float(!within && (!context.walked || thin > 0.0F));
         const float walled = metal::max(thin, float(thickness > 0.0F && !context.walked));
         const bool dispersed = surface.dispersion * surface.transmission.a * (1.0F - walled) > 0.0F;
-        const Interface interface = Interface::of(surface, context, within, dispersed);
+        const Film film = film_of(surface, 1.0F - surface.film_on_coat);
+        const bool inside = metal::abs(film.layer.index - surface.ior) < 0.01F;
+        const Interface interface = Interface::of(surface, inside ? Film{} : film, context, within, dispersed);
         const float3 detail = hidden + tangent_covariance(context.variance, frame);
         const float ratio = surface.ior / context.ior;
         const float4 indices = dispersed ? Interface::bending(refractive_index(surface.ior, surface.dispersion)(interface.light.at) / context.ior) : float4(Interface::bending(ratio));
@@ -438,7 +444,7 @@ struct Base {
             .flash = flashed * surface.haze.rgb * diffuse,
             .layers = basis(leaned_axis(surface.haze_lean), float3(1.0F, 0.0F, 0.0F)),
             .ior = surface.ior,
-            .film = inner_film(surface),
+            .film = inside ? film : Film{},
             .body = metal::clamp(diffuse, FLT_MIN, 1.0F),
             .lie = leaned_axis(surface.fuzz_lean) * metal::sqrt(1.0F - sharpest * sharpest),
             .deepening = float(metal::any(surface.fuzz_lean != 0.0F)) * surface.fuzz.a * (1.0F - surface.coat.a) * metal::fma(diffuse, float3(0.21F), float3(0.07F)),
@@ -954,9 +960,8 @@ Bsdf(Lobes, metal::float3x3, float) -> Bsdf<Lobes>;
 
 [[gnu::always_inline]] static inline auto layered(
     const shading_surface_properties surface, const metal::float3x3 frame, const metal::float3x3 coat_frame, const float3 base_detail = float3(0.0F), const float3 coat_detail = float3(0.0F)) {
-    const Film film{surface.film_weight * surface.film_on_coat, {.thickness = surface.film_thickness, .index = surface.film_ior}};
     const Layer<Lacquer> coat{
-        .lobe = {Microfacets::rough(surface.coat_roughness, surface.coat_anisotropy, coat_detail), {.beneath = surface.coat_ior, .film = film}},
+        .lobe = {Microfacets::rough(surface.coat_roughness, surface.coat_anisotropy, coat_detail), {.beneath = surface.coat_ior, .film = film_of(surface, surface.film_on_coat)}},
         .frame = coat_frame,
         .weight = surface.coat.a,
         .darkening = surface.coat_darkening,
