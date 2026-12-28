@@ -9,7 +9,6 @@ using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Painting;
-using Rasm.Imaging.Particles;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Reconstruction;

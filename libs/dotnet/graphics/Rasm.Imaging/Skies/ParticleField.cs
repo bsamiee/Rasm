@@ -14,7 +14,7 @@ using Rasm.Imaging.Pixels;
 using UnitsNet;
 using Wacton.Unicolour;
 
-namespace Rasm.Imaging.Particles;
+namespace Rasm.Imaging.Skies;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
