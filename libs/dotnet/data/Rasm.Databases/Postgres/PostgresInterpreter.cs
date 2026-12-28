@@ -52,7 +52,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     protected override StoreCapabilities Capabilities
         => base.Capabilities | StoreCapabilities.Maintain | StoreCapabilities.Events | StoreCapabilities.Search
-            | StoreCapabilities.Watch | StoreCapabilities.ReadyWatch | StoreCapabilities.Follow | StoreCapabilities.Publish;
+            | StoreCapabilities.Watch | StoreCapabilities.Follow | StoreCapabilities.Publish;
 
     protected override MappingSchema Mapping => Sources.Mapping;
 

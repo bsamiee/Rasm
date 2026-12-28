@@ -83,9 +83,6 @@ public closed record BlobSource {
         Stored or PathWriter => Fault.Of(StorageReason.Unsupported, this),
     };
 
-    internal IO<Unit> WriteTo(FilePath path, FileWriteMode mode, Durability durability)
-        => FilePublication.Together([(path, this)], mode, durability);
-
     internal static Func<Stream, IO<Unit>> Writing(ReadOnlyMemory<byte> data) => stream => IO.liftAsync(env => stream.WriteAsync(data, env.Token).AsTask().ToUnit());
 
     internal static Func<Stream, IO<Unit>> Copy<T>(Func<IO<T>> open) where T : Stream

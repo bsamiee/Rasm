@@ -72,7 +72,7 @@ internal static class FolderLocks {
 
     internal static IO<Unit> Released<T>(IO<Unit> release, Fin<T> result)
         => result switch {
-            Fin<T>.Succ(StageManifest { State: StageState.Published } manifest) => FilePublication.AfterClaim(release, manifest),
+            Fin<T>.Succ(StagedSet { State.Phase: StagePhase.Published } set) => FilePublication.AfterClaim(release, set),
             Fin<T>.Succ(SidecarEntry entry) => FilePublication.AfterClaim(release, entry),
             _ => release,
         };

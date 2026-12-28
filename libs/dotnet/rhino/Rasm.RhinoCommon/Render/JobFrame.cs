@@ -68,33 +68,30 @@ public sealed record StagedFile(Seq<NamePart> Parts, FileExtension Extension, Fu
             output.Reserve(place, Publication, names, planned =>
                 journal.Match(
                     Some: held => Recorded(planned, held.Clock, held.Save).Map(Some),
-                    None: () => FilePublication.Together(planned.Zip(files).Map<(FilePath Target, BlobSource Source)>(static row =>
-                        (row.First.Path, new BlobSource.PathWriter(row.Second.Write, Some(row.Second.Extension)))), output.Mode)
-                        .Map(Option<StagedFrame>.None))
+                    None: () => FilePublication.Together(Sources(planned), output.Mode).Map(Option<StagedFrame>.None))
                 .Map(receipt => (planned, receipt)));
+
+        Seq<(FilePath Path, BlobSource Source)> Sources(Seq<(OutputName Name, FilePath Path)> planned)
+            => planned.Zip(files).Map<(FilePath Path, BlobSource Source)>(static row => (row.First.Path, new BlobSource.PathWriter(row.Second.Write, Some(row.Second.Extension))));
 
         IO<StagedFrame> Recorded(Seq<(OutputName Name, FilePath Path)> planned, TimeProvider clock, Func<StagedFrame, Option<OutputVersion>, IO<Unit>> save) {
             Option<OutputVersion> version = planned.Map(static row => row.Name.Version).Distinct() is [OutputVersioning.Pinned pinned] ? Some(pinned.Version) : None;
             return new FolderAddress(place.Folder, Owner: FolderOwner.Caller).Use(IO.lift(clock.GetCurrentInstant), store =>
-                StagedSet.PublishFiles(store, place.Folder, Guid.CreateVersion7(), Publication.To(),
-                    planned.Zip(files).Map(static pair => (pair.First.Path, pair.Second.Write)),
-                    manifest => save(new StagedFrame(number, output.Mode, manifest), version), output.Mode.Condition))
+                IO.lift(Sources(planned).Traverse(row => place.Folder.RelativeKey(row.Path).Map(key => (Key: key, row.Source))).As()).Bind(sources =>
+                    StagedSet.Publish(store, Guid.CreateVersion7(), Publication.To(), sources,
+                        checkpoint: Some<Func<StagedSet, IO<Unit>>>(manifest => save(new StagedFrame(number, output.Mode, manifest), version)), condition: Precondition.Of(output.Mode))))
                 .Map(committed => new StagedFrame(number, output.Mode, committed));
         }
     }
 }
 
-internal sealed record StagedFrame(Option<SequenceNumber> Number, FileWriteMode Mode, StageManifest Manifest) {
+internal sealed record StagedFrame(Option<SequenceNumber> Number, FileWriteMode Mode, StagedSet Manifest) {
     internal IO<Option<Seq<FileReceipt>>> Recover(FolderPath folder, TimeProvider clock) {
         FolderAddress address = new(folder, Owner: FolderOwner.Caller);
         return FilePublication.Serialized(address, StagedFile.Publication, address.Use(IO.lift(clock.GetCurrentInstant), store =>
-            store.Run(Manifest.Recover(Mode.Condition)).Bind(recovered =>
-                recovered.Filter(static row => row.State is StageState.Published).Match(
-                    Some: static row => IO.pure(Some(row.Receipts)),
-                    None: () => {
-                        Seq<FileReceipt> files = recovered.Map(static row => row.Receipts).IfNone(Manifest.Receipts);
-                        return files.MapM(receipt => store.Run(receipt.Confirm())).Map(rows =>
-                            Conversions.Present(!rows.IsEmpty && rows.ForAll(identity), files));
-                    }))));
+            store.Run(Manifest.Recover(Precondition.Of(Mode))).Bind(recovered => recovered.Match(
+                Some: static row => IO.pure(Some(row.Receipts)),
+                None: () => FileReceipt.Standing(store, Manifest.Receipts).Map(standing =>
+                    Conversions.Present(!standing.IsEmpty && standing.Count == Manifest.Receipts.Count, standing))))));
     }
 }

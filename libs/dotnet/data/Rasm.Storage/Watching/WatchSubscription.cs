@@ -22,7 +22,10 @@ public sealed record ChangeNotice(string Channel, string Key, ChangeKind Kind, O
     public static Operation<Source<ChangeNotice>> Watch(string channel, Option<string> prefix = default)
         => new(Replay.Idempotent, (target, scope, _) => Fault
             .Unless(scope.IsNone, StorageReason.Unsupported, (Channel: channel, Scope: scope))
-            .Bind(_ => target.Watch(channel, prefix)));
+            .Bind(_ => target.OpenWatch(channel, prefix))
+            .Map(static plan => Execution.Direct(IO.pure(new Source<ChangeNotice>(SourceT
+                .liftIO<IO, WatchSubscription>(useAsync(plan.Run()))
+                .Bind(static subscription => subscription.Notices.runSource))))));
 
     public static Operation<WatchSubscription> Subscribe(string channel, Option<string> prefix = default)
         => new(Replay.Idempotent, (target, scope, _) => Fault

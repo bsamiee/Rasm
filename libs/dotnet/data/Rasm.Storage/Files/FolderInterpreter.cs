@@ -21,6 +21,7 @@ internal sealed class FolderInterpreter : StoreInterpreter {
     private readonly FolderEntries _entries;
     private readonly FolderListing _listing;
     private readonly FolderQueues _queues;
+    private readonly IO<Instant> _shared;
     private readonly AtomHashMap<FilePath, StageLock> _stages;
     private readonly Option<Atom<(LanguageExt.HashSet<FolderPath> Folders, Seq<object> Receipts)>> _batch;
 
@@ -29,7 +30,8 @@ internal sealed class FolderInterpreter : StoreInterpreter {
         (_address, _stages, _batch) = (address, stages, batch);
         _entries = new FolderEntries(address, now, batch);
         _listing = new FolderListing(_entries);
-        _queues = new FolderQueues(address, now);
+        _shared = NativeFiles.Shared(address.Root) ? address.Clock : now;
+        _queues = new FolderQueues(address, _shared);
         Staging = new FolderStaging(_entries, stages);
     }
 
@@ -45,8 +47,7 @@ internal sealed class FolderInterpreter : StoreInterpreter {
             | StoreCapabilities.Stages
             | StoreCapabilities.Queues
             | StoreCapabilities.Maintain
-            | StoreCapabilities.Watch
-            | StoreCapabilities.ReadyWatch;
+            | StoreCapabilities.Watch;
 
     public override ValueTask DisposeAsync() {
         _ = _batch.IsNone ? _stages.Values.Iter(static gate => gate.Dispose()) : unit;
@@ -194,6 +195,10 @@ internal sealed class FolderInterpreter : StoreInterpreter {
     internal Fin<Execution<long>> ScanBlobsUnordered(Option<string> prefix, Func<BlobMeta, IO<bool>> continueAfter, Option<int> limit)
         => Fault.Unless(limit.ForAll(static count => count >= 0), StorageReason.Invalid, limit)
             .Map(_ => Execution.Direct(_listing.Scan(new Page(Prefix: prefix, Limit: limit), continueAfter, ordered: false)));
+
+    // --- [STAGES]
+
+    internal override Fin<Execution<Seq<StagedSet>>> Stage(StageRequest request) => Staging.Answer(request, _shared);
 
     // --- [QUEUES]
 

@@ -101,22 +101,14 @@ public static class Cache {
     public static CacheEntry<string, TValue> Entry<TValue>(string region, string key, StoreCodec<TValue> codec, Option<string> wireIdentity = default)
         => new(region, key, Some(codec), wireIdentity);
 
-    public static Operation<Unit> Evict<TKey>(string region, TKey key) where TKey : notnull => ChangeKey(region, key, CacheRemoval.Evict);
+    public static Operation<Unit> Remove<TKey>(string region, TKey key, CacheRemoval mode = CacheRemoval.Evict) where TKey : notnull
+        => Operation.Write(Replay.Idempotent, target => target.RemoveCache(region, key, mode));
 
-    public static Operation<Unit> Expire<TKey>(string region, TKey key) where TKey : notnull => ChangeKey(region, key, CacheRemoval.Expire);
-
-    public static Operation<Unit> Remove<TKey>(string region, TKey key) where TKey : notnull => ChangeKey(region, key, CacheRemoval.Remove);
-
-    public static Operation<Unit> EvictTag(string region, string tag) => EvictTags(region, Seq(tag));
-
-    public static Operation<Unit> EvictTags(string region, Seq<string> tags)
+    public static Operation<Unit> EvictTags(string region, params Seq<string> tags)
         => Fault.Unless(tags.ForAll(static tag => !string.IsNullOrEmpty(tag)), StorageReason.Invalid, (Region: region, Tags: tags))
             .Map(_ => toSeq(tags.Distinct(StringComparer.Ordinal)).Strict())
             .Writing(Replay.Idempotent, (target, unique) => target.EvictTags(region, unique));
 
     public static Operation<Unit> Retain<TKey>(string region, Func<TKey, bool> keep) where TKey : notnull
         => Operation.Write(Replay.Idempotent, target => target.Retain(region, keep));
-
-    private static Operation<Unit> ChangeKey<TKey>(string region, TKey key, CacheRemoval mode) where TKey : notnull
-        => Operation.Write(Replay.Idempotent, target => target.RemoveCache(region, key, mode));
 }

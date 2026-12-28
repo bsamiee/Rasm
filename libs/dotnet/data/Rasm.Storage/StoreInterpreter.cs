@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using LinqToDB;
 using NodaTime;
 using Rasm.Storage.Caching;
-using Rasm.Storage.Digests;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
@@ -44,15 +43,13 @@ public enum StoreCapabilities {
     BatchStreams = 1 << 22,
     StreamRows = 1 << 23,
     StreamInserts = 1 << 24,
-    ReadyWatch = 1 << 25,
+    DocumentBatchMatching = 1 << 25,
 }
 
 public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     protected IO<Instant> Now { get; } = now;
 
     protected internal virtual StoreCapabilities Capabilities => StoreCapabilities.None;
-
-    protected internal virtual bool AcceptsDocumentBatchMatching => Capabilities.HasFlag(StoreCapabilities.BatchMatching);
 
     public virtual ValueTask DisposeAsync() {
         GC.SuppressFinalize(this);
@@ -182,19 +179,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     protected internal virtual StageBackend? Staging => null;
 
-    protected internal virtual Fin<Execution<StageManifest>> PrepareStage(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries,
-        Option<StagePointer> pointer = default) => Staging?.Prepare(stageId, prefix, entries, pointer) ?? Refused();
-
-    protected internal virtual Fin<Execution<Option<StageManifest>>> LookupStage(Guid stageId, string prefix) => Staging?.Lookup(stageId, prefix) ?? Refused();
-
-    protected internal virtual Fin<Execution<StageManifest>> SealStage(Guid stageId, string prefix, DigestKind digest) => Staging?.Seal(stageId, prefix, digest) ?? Refused();
-
-    protected internal virtual Fin<Execution<StageManifest>> CommitStage(Guid stageId, string prefix, Option<Precondition> when) => Staging?.Commit(stageId, prefix, when) ?? Refused();
-
-    protected internal virtual Fin<Execution<Unit>> DiscardStage(Guid stageId, string prefix) => Staging?.Discard(stageId, prefix) ?? Refused();
-
-    protected internal virtual Fin<Execution<Seq<StageManifest>>> RecoverStages(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when, Option<Guid> stage)
-        => Staging?.Recover(prefix, staleAfter, when, Now, stage) ?? Refused();
+    internal virtual Fin<Execution<Seq<StagedSet>>> Stage(StageRequest request) => Staging?.Answer(request, Now) ?? Refused();
 
     // --- [SEARCH]
 
@@ -221,11 +206,6 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     protected internal virtual Fin<Execution<Unit>> Retain<TKey>(string region, Func<TKey, bool> keep) where TKey : notnull => Refused();
 
     // --- [NOTICES]
-
-    protected internal virtual Fin<Execution<Source<ChangeNotice>>> Watch(string channel, Option<string> prefix)
-        => OpenWatch(channel, prefix).Map(static plan => Execution.Direct(IO.pure(new Source<ChangeNotice>(SourceT
-            .liftIO<IO, WatchSubscription>(useAsync(plan.Run()))
-            .Bind(static subscription => subscription.Notices.runSource)))));
 
     protected internal virtual Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix) => Refused();
 

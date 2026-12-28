@@ -115,7 +115,7 @@ internal sealed class TieredCacheInterpreter(
     }
 
     internal const StoreCapabilities ValkeyCapabilities =
-        StoreCapabilities.Batch | StoreCapabilities.Cache | StoreCapabilities.Watch | StoreCapabilities.ReadyWatch | StoreCapabilities.Publish;
+        StoreCapabilities.Batch | StoreCapabilities.Cache | StoreCapabilities.Watch | StoreCapabilities.Publish;
 
     protected override StoreCapabilities Capabilities => tiered.Valkey.IsSome ? ValkeyCapabilities : StoreCapabilities.Cache;
 
