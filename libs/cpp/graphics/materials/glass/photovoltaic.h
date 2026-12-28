@@ -99,8 +99,6 @@ typedef struct ROLE(substance, 1.0F) material_photovoltaic {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/structure/relief.h"
-#include "graphics/materials/structure/strands.h"
 #include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -243,14 +241,12 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
     const Surface_state wired = mounted && collectors.width > 0.0F && metal::all(counts > 0.0F) ? collected() : ribboned;
 
     const auto glazed = [&] {
-        const Figure_relief relief = face(held.site, face.seed);
-        const Dual<2> top = open.coat + relief.height + thickness;
+        const Dual<2> top = open.coat + face(held.site, face.seed) + thickness;
         const float depth = top.value - wired.coat.value;
-        const auto finish = roughened(dielectric_surface(float3(1.0F), face.roughness), relief.spread, held.site);
-        const auto cover = submerged(wired.surface, glass, finish.roughness, depth);
+        const auto cover = submerged(wired.surface, glass, face.roughness, depth);
         const float aged = present ? wear.browning * smootherstep(0.0F, wear.bleached, sheltered) : 0.0F;
         const float3 passed = metal::mix(float3(1.0F), float3(wear.browned) * float3(wear.browned), aged);
-        const auto sealed = with<&metal_surface_properties::coat, &metal_surface_properties::coat_anisotropy>(cover, float4(cover.coat.rgb * passed, cover.coat.a), finish.anisotropy);
+        const auto sealed = with<&metal_surface_properties::coat>(cover, float4(cover.coat.rgb * passed, cover.coat.a));
         return wired.with<&Surface_state::surface, &Surface_state::coat>(sealed, top);
     };
     const Surface_state module = thickness > 0.0F ? glazed() : wired;
