@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
+using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -14,11 +15,22 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Render.PostEffects;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+file sealed record HeldFrame(NodaTime.Duration From) : IEffect<HeldFrame> {
+    public static HeldFrame Default { get; } = new(NodaTime.Duration.Zero);
+
+    public EffectNeeds Needs => new() { Time = true, Shot = true };
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => context.At(From).Map(static held => Some<EffectResult>(held.Input));
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -65,6 +77,36 @@ public sealed class StackRunTests(Fixtures fixtures) {
 
         Fault<RhinoReason> refused = await Expect.FailReasonAsync(RhinoHost.Native(new StackRun(Some(doc), Chain(typeof(Bloom))).Drawable(large)), RhinoReason.Unsupported);
         Assert.Equal(Chain(typeof(Bloom)).Effects.Map(static effect => effect.Kind.Key), Assert.IsType<Seq<string>>(refused.Subject));
+    }
+
+    [Fact]
+    public async Task AnEffectReadsAnotherFrameOfTheShotAsItWasSavedAndAFrameNobodySavedIsRefusedByNumber() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        PixelFrame[] lights = [.. Enumerable.Range(0, 3).Select(static frame => new PixelFrame(default, s_extent, s_extent, FramePlanes.Light(Gamut.StandardRgb),
+            PixelSamples.Fill(s_extent.Width, s_extent.Height, at => new Vector4(at.X / 32f, at.Y / 200f, frame + at.Index % 7, 1f))))];
+        (FilePath Print, FilePath Small)[] files = new (FilePath, FilePath)[lights.Length];
+        foreach (int frame in Enumerable.Range(0, files.Length))
+            files[frame] = (FilePath.From(await fixtures.PathAsync($"print.{frame}.exr")).ThrowIfFail(), FilePath.From(await fixtures.PathAsync($"small.{frame}.exr")).ThrowIfFail());
+        FrameSequence shot = new(24d, toHashMap(files.Select(static (saved, frame) => (frame, Seq(saved.Small, saved.Print)))));
+        IO<PixelFrame> Graded(CameraView camera, FrameSource drawn, int frame)
+            => new StackRun(Some(doc), EffectChain.Validated([
+                EffectKind.Of<HeldFrame>("held-frame", EffectStage.SceneLight, EffectFamily.Film).First with { State = new HeldFrame(NodaTime.Duration.FromSeconds(frame / 24d)) },
+            ]).ThrowIfFail()) {
+                Camera = Some(camera), Time = Some(NodaTime.Duration.FromSeconds(2d / 24d)), Shot = IO.pure(Some(shot)),
+            }.Rendered(drawn);
+
+        (PixelFrame shown, IO<PixelFrame> missing) = await RhinoHost.RunAsync(RhinoHost.Native(
+            from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
+            from sources in IO.lift(toSeq(lights).Traverse(static light => FrameSource.Of(light)).As())
+            from kept in sources.Zip(toSeq(files)).Map(static (row, frame) => (row.First, row.Second, Frame: frame)).IterM(row => FrameArchive.Keep(
+                new RenderedView(row.First, doc, camera) { Time = Some(NodaTime.Duration.FromSeconds(row.Frame / 24d)) }, Gamut.StandardRgb, TimeProvider.System,
+                [(row.Second.Print, None), (row.Second.Small, Some(40))]))
+            from graded in Graded(camera, sources[2], frame: 1)
+            select (graded, Graded(camera, sources[2], frame: 5))));
+
+        Assert.Equal(lights[1].View.Span.ToArray(), shown.View.Span.ToArray());
+        Fault<RhinoReason> refused = await Expect.FailReasonAsync(RhinoHost.Native(missing), RhinoReason.Missing);
+        Assert.Equal((nameof(FrameSequence), 5), refused.Subject);
     }
 
     private static EffectChain Chain(Type effect)
