@@ -116,7 +116,7 @@ static inline packed_float3 shading_weather_wind_between(
 #ifndef __METAL_VERSION__
 #pragma clang unsafe_buffer_usage begin
 
-static inline packed_float3 shading_weather_wind_aloft(const shading_weather_wind wind, const shading_weather_level* const levels, const uint32_t count, const float height) {
+static inline packed_float3 shading_weather_wind_aloft(const shading_weather_wind wind, const shading_weather_level* _Nonnull const levels, const uint32_t count, const float height) {
     uint32_t next = 1U;
     while (next + 1U < count && levels[next].height - levels[0].height <= height) {
         next++;
