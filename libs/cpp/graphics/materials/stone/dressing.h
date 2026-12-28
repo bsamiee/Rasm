@@ -142,10 +142,12 @@ inline auto material_margin::inside(const Surface_state held) const -> Dual<2> {
         const Dual<2> pressed = blow.pressed * panel;
         const Dual<2> reached = swept + (1.0F - swept) * pressed;
         const Dual<2> split = splitting > 0.0F && metal::isfinite(held.constituent_breadth) ? split_open(held, splitting) * reached : Dual<2>();
-        return {((parted ? cut : positive_part(cut)) - blow.rise * yielding(held.hardness, reference, volume) * panel + split) * area,
+        return {
+            ((parted ? cut : positive_part(cut)) - blow.rise * yielding(held.hardness, reference, volume) * panel + split) * area,
             reached * area,
             area,
-            metal::mix(margin.bruising, bruising, panel.value)};
+            metal::mix(margin.bruising, bruising, panel.value)
+        };
     };
     return area.value > 0.0F ? dressed() : Dressed_face{};
 }
