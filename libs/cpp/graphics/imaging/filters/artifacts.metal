@@ -1,4 +1,4 @@
-#include "finishing.h"
+#include "artifacts.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -32,11 +32,4 @@ constexpr metal::sampler linear_pixels(metal::coord::pixel, metal::address::clam
     const uint2 pixel = grid_position();
     const auto tap = [&](const float2 point) { return transfer_encoded(source.sample(linear_pixels, point), settings.output); };
     output.write(transfer_decoded(debanded(tap, shading::sample_position(pixel), int2(pixel), settings.deband), settings.output), pixel);
-}
-
-[[kernel]] void imaging_sharpen(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> input [[texture(1)]],
-    constant Adaptive_sharpen_parameters& record [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    output.write(sharpened_detail(input.read(position), record, [&](const float2 offset) { return input.sample(linear_pixels, shading::sample_position(position) + offset); }), position);
 }

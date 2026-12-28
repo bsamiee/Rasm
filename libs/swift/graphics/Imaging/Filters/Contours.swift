@@ -1,35 +1,17 @@
-public import CoreImage
-internal import CoreImage.CIFilterBuiltins
+internal import Algorithms
+internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
+public import ShadingLayout
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ImageEdges: Sendable {
     public enum Magnitude: Sendable {
         case maximum
         case rootSumOfSquares
-    }
-
-    public static func canny(
-        _ source: CIImage, thresholds: ClosedRange<Float> = 0.05...0.1, sigma: Float? = nil, hysteresisPasses: Int? = nil, perceptual: Bool = false
-    ) throws(RenderingError) -> CIImage {
-        try RenderingError.require(
-            thresholds.lowerBound >= 0 && thresholds.upperBound <= 1 && (sigma.map { $0.isFinite && $0 >= 0 } ?? true) && (hysteresisPasses.map { $0 >= 0 } ?? true), .parameters)
-        let filter = CIFilter.cannyEdgeDetector()
-        filter.inputImage = source
-        filter.thresholdLow = thresholds.lowerBound
-        filter.thresholdHigh = thresholds.upperBound
-        filter.perceptual = perceptual
-        filter.gaussianSigma = sigma ?? filter.gaussianSigma
-        filter.hysteresisPasses = hysteresisPasses ?? filter.hysteresisPasses
-        return switch filter.outputImage {
-        case let contours?: contours.cropped(to: source.extent)
-        case nil: throw .renderFailed(nil)
-        }
     }
 
     public static func response(of source: any MTLTexture, operators: [ImageConvolution], magnitude: Magnitude, gain: Float, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -53,130 +35,103 @@ public enum ImageEdges: Sendable {
         default: throw .unmet(.parameters)
         }
     }
-
-    public static func lines(
-        from edges: any MTLTexture, threshold: Float, ink: SIMD4<Float>, underlay: SIMD4<Float>, width: Float, into target: any MTLTexture, minimumOpacity: Float = 0,
-        coverage: (any MTLTexture)? = nil, least: Float = 0, widthByStrength: Float = 0, strength: (any MTLTexture)? = nil
-    ) throws(RenderingError) -> [Pass] {
-        let reads = coverage.map { [$0] } ?? []
-        try RenderingError.requireMatchingExtent([edges, strength ?? edges], target)
-        try RenderingError.requireDisjoint(reads, from: target)
-        try RenderingError.require(width.isFinite && width >= 0 && least.isFinite && threshold.isFinite && (0...1).contains(minimumOpacity) && (0...1).contains(widthByStrength), .parameters)
-        let sites = try ImageGPU.surface(target, format: .rgba16Unorm)
-        let colors = try [ink, underlay].map { color throws(RenderingError) in try ImageContours.ink(color, on: target.device) }
-        let record = imaging_outlines(
-            pixels: .init(coverage: .init(), value: width, least: least), alignment: 0, near: 0, meters: 0, camera: .init(), wobble: 0, breaks: 0, spacing: 0, seed: 0, narrowing: widthByStrength,
-            faded: 1 - minimumOpacity, reserved: 0)
-        return [
-            .plan(imaging_distance_transform(threshold: threshold, first: 0b0111).plan(of: edges, sites: sites)),
-            ImageGPU.kernel(
-                "imaging_outlines", into: target, reading: [sites, nil, colors[0], nil, nil, strength ?? edges, colors[1]], buffers: [.value(Pass.attach(record, [(\.pixels.coverage, coverage)]))],
-                indirectReads: reads)
-        ]
-    }
 }
 
-public enum ImageContours: Sendable {
-    fileprivate enum Slot: CaseIterable {
-        case names
-        case numbers
-        case signedNumbers
-        case normals
-        case surface
-    }
-
+@MemberwiseInit(.public) public struct ImageContours: Sendable {
     public enum Mark: Sendable {
+        case mask(any MTLTexture, above: Float)
         case identity(any MTLTexture)
         case crease(normals: any MTLTexture, radians: Float)
-        case silhouette(depth: any MTLTexture, orthographic: Bool, threshold: Float)
+        case silhouette(depth: any MTLTexture, bend: Float)
 
         fileprivate var guide: any MTLTexture {
             switch self {
-            case .identity(let texture), .crease(let texture, _), .silhouette(let texture, _, _): texture
+            case .mask(let picture, _), .identity(let picture), .crease(let picture, _), .silhouette(let picture, _): picture
             }
         }
 
-        fileprivate var slot: Slot {
+        fileprivate var record: imaging_contour_mark {
             switch self {
-            case .identity(let names):
-                switch names.pixelFormat {
-                case .r8Uint, .r16Uint, .r32Uint, .rg8Uint, .rg16Uint, .rg32Uint, .rgba8Uint, .rgb10a2Uint, .rgba16Uint, .rgba32Uint: .numbers
-                case .r8Sint, .r16Sint, .r32Sint, .rg8Sint, .rg16Sint, .rg32Sint, .rgba8Sint, .rgba16Sint, .rgba32Sint: .signedNumbers
-                default: .names
+            case .mask(_, let light): .init(kind: .mask, limit: light)
+            case .identity(let numbers):
+                switch numbers.pixelFormat {
+                case .r8Uint, .r16Uint, .r32Uint, .rg8Uint, .rg16Uint, .rg32Uint, .rgba8Uint, .rgb10a2Uint, .rgba16Uint, .rgba32Uint: .init(kind: .unsigned, limit: 0)
+                case .r8Sint, .r16Sint, .r32Sint, .rg8Sint, .rg16Sint, .rg32Sint, .rgba8Sint, .rgba16Sint, .rgba32Sint: .init(kind: .signed, limit: 0)
+                default: .init(kind: .fraction, limit: 0)
                 }
-            case .crease: .normals
-            case .silhouette: .surface
+            case .crease(_, let radians): .init(kind: .crease, limit: radians)
+            case .silhouette(_, let bend): .init(kind: .silhouette, limit: bend)
             }
         }
     }
 
     @MemberwiseInit(.public) public struct Stroke: Sendable {
+        public var line: imaging_contour_line
         public var marks: [Mark]
-        public var color: SIMD4<Float>
-        public var width: imaging_outlines
-        public var taper: ImageColorTable? = nil
-        public var widthCoverage: (any MTLTexture)? = nil
+        public var following: [FieldMember<imaging_contour_line>] = []
     }
 
-    public static func layers(_ strokes: [Stroke], depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.requireMatchingExtent([depth] + strokes.flatMap { stroke in stroke.marks.map(\.guide) }, target)
-        try RenderingError.require(!strokes.isEmpty && strokes.allSatisfy { stroke in !stroke.marks.isEmpty }, .parameters)
-        let bound = strokes.map { stroke in Self.sharingPasses(stroke.marks) }
-        let most = bound.reduce(0) { count, passes in max(count, passes.count) }
-        let marks = try (0..<min(2, most)).map { _ throws(RenderingError) in try ImageGPU.surface(target) }
-        let claims = try (0..<min(2, strokes.count)).map { _ throws(RenderingError) in try ImageGPU.surface(target) }
-        let sites = try ImageGPU.surface(target, format: .rgba16Unorm)
-        let layers = try (0..<min(2, strokes.count - 1)).map { _ throws(RenderingError) in try ImageGPU.surface(target, format: .rgba16Float) }
-        let passes = try strokes.enumerated().map { index, stroke throws(RenderingError) in
-            try RenderingError.require(
-                stroke.width.pixels.value.isFinite && stroke.width.pixels.value >= 0 && stroke.width.pixels.least.isFinite && (-1...1).contains(stroke.width.alignment) && stroke.width.meters.isFinite
-                    && stroke.width.meters >= 0 && (stroke.taper.map { taper in taper.texture.height == 1 } ?? true) && stroke.width.wobble.isFinite && stroke.width.wobble >= 0
-                    && (0...1).contains(stroke.width.breaks) && ((stroke.width.wobble == 0 && stroke.width.breaks == 0) || (stroke.width.spacing.isFinite && stroke.width.spacing > 0)), .parameters)
-            let markPasses = try bound[index].enumerated().map { place, guides throws(RenderingError) in
-                try Self.mark(guides, depth: depth, prior: place == 0 ? nil : marks[(place - 1) % 2], into: marks[place % 2])
-            }
-            let mask = marks[(bound[index].count - 1) % 2]
-            let claim = claims[index % 2]
-            let light = try Self.ink(stroke.color, on: target.device)
-            let width = Pass.attach(stroke.width, [(\.pixels.coverage, stroke.widthCoverage)])
-            let result = index == strokes.count - 1 ? target : layers[index % 2]
-            let reads = stroke.widthCoverage.map { [$0] } ?? []
-            try RenderingError.requireDisjoint(reads, from: result)
-            let previous = index == 0 ? nil : layers[(index - 1) % 2]
-            let claimed = ImageGPU.kernel("imaging_outline_claim", into: claim, reading: [mask, index == 0 ? nil : claims[(index - 1) % 2]])
-            let nearest = Pass.plan(imaging_distance_transform(first: 0b0001, second: 0b0010).plan(of: claim, sites: sites))
-            let paint = ImageGPU.kernel("imaging_outlines", into: result, reading: [sites, claim, light, stroke.taper?.texture, previous], buffers: [.value(width)], indirectReads: reads)
-            return markPasses + [claimed, nearest, paint]
+    public var strokes: [Stroke]
+    public var depth: (any MTLTexture)? = nil
+    public var under: (any MTLTexture)? = nil
+    public var sheet: imaging_contour_sheet = .init(paper: .zero)
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension imaging_edge_trace {
+    public init(_ source: imaging_edge_source, deviation: Float = 1.6, heights: ClosedRange<Float> = 0.05...0.1, rounds: UInt32 = 4) {
+        self.init(source: source, deviation: deviation, low: heights.lowerBound, high: heights.upperBound, rounds: rounds)
+    }
+
+    public func plan(of picture: any MTLTexture, into edges: any MTLTexture) -> Pass.Plan {
+        Pass.Plan(imaging_edge_trace_plan, self, reading: [imaging_edge_trace_role.scene: .texture(picture)], writing: [.edges: .texture(edges)], library: .imaging)
+    }
+}
+
+extension imaging_contour_line {
+    public init(_ color: SIMD4<Float>, width: Float, meters: Float = 0, alignment: Float = 0, wobble: Float = 0, breaks: Float = 0, spacing: Float = 0, seed: UInt32 = 0) {
+        self.init(
+            color: .init(x: color.x * color.w, y: color.y * color.w, z: color.z * color.w, w: color.w), width: width, meters: meters, alignment: alignment, wobble: wobble, breaks: breaks,
+            spacing: spacing, seed: seed)
+    }
+}
+
+extension imaging_contour_sheet {
+    public init(paper: SIMD4<Float>, kept: Float = 1, lens: shading_camera_lens = .init(), canvas: imaging_canvas = .pixels) {
+        self.init(lens: lens, canvas: canvas, paper: .init(x: paper.x * paper.w, y: paper.y * paper.w, z: paper.z * paper.w, w: paper.w), kept: kept)
+    }
+}
+
+extension ImageContours {
+    public func plan(
+        into drawing: any MTLTexture, made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
+    ) throws(RenderingError) -> Pass.Plan {
+        let chains = try strokes.map { stroke throws(RenderingError) in try AuthoredRecord(stroke.line, stroke.following).chain(on: sheet.canvas, over: drawing, made: made) }
+        let marks = strokes.flatMap(\.marks)
+        let pictures = marks.map(\.guide) + chains.flatMap(\.pictures)
+        try RenderingError.requireDisjoint(pictures, from: drawing)
+        let read = pictures.enumerated().compactMap { index, texture in
+            imaging_contour_role(rawValue: imaging_contour_role.guide.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource?.some(.texture(texture))) }
         }
-        return passes.flatMap(\.self)
-    }
-
-    private static func sharingPasses(_ marks: [Mark]) -> [[Mark]] {
-        let turns = marks.indices.map { at in marks[..<at].count { earlier in earlier.slot == marks[at].slot } }
-        return (0..<(turns.max().map { $0 + 1 } ?? 0)).map { turn in zip(marks, turns).filter { _, held in held == turn }.map(\.0) }
-    }
-
-    private static func mark(_ guides: [Mark], depth: any MTLTexture, prior: (any MTLTexture)?, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        let isValid = guides.allSatisfy { mark in
-            switch mark {
-            case .identity: true
-            case .crease(_, let radians): (0...Float.pi).contains(radians)
-            case .silhouette(_, _, let threshold): threshold.isFinite && threshold >= 0
+        let reading = Dictionary(uniqueKeysWithValues: read).merging([.depth: depth.map { .texture($0) }, .under: under.map { .texture($0) }]) { _, own in own }
+        let starts = chains.reductions(0) { start, chain in RecordArena.aligned(start + chain.record.chain.count) }.dropLast()
+        let bytes = chains.reduce(into: Data()) { bytes, chain in bytes += Data(count: RecordArena.aligned(bytes.count) - bytes.count) + chain.record.chain }
+        let places = zip(starts, chains).map { start, chain in chain.record.chain.isEmpty ? nil : start }
+        let (lines, counts, guides, sheet) = (strokes.map(\.line), strokes.map { stroke in UInt32(stroke.marks.count) }, marks.map(\.record), sheet)
+        return Pass.Plan(reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging) { request, storage, size, refusal in
+            unsafe bytes.withUnsafeBytes { bytes in
+                let rows = unsafe lines.indices.map { index in
+                    unsafe imaging_contour_stroke(line: lines[index], marks: counts[index], fields: places[index].map { start in unsafe bytes.baseAddress.unsafelyUnwrapped + start })
+                }
+                return unsafe rows.withUnsafeBufferPointer { rows in
+                    unsafe guides.withUnsafeBufferPointer { guides in
+                        let contours = unsafe imaging_contours(
+                            strokes: rows.baseAddress.unsafelyUnwrapped, stroke_count: rows.count, marks: guides.baseAddress.unsafelyUnwrapped, mark_count: guides.count, sheet: sheet)
+                        return unsafe withUnsafePointer(to: contours) { contours in unsafe imaging_contours_plan(contours, request, storage, size, refusal) }
+                    }
+                }
             }
         }
-        try RenderingError.require(isValid, .parameters)
-        let record = guides.reduce(imaging_outline_marks()) { record, mark in
-            switch mark {
-            case .identity: record
-            case .crease(_, let radians): .init(crease: cos(radians), step: record.step, orthographic: record.orthographic)
-            case .silhouette(_, let orthographic, let threshold): .init(crease: record.crease, step: threshold, orthographic: orthographic ? 1 : 0)
-            }
-        }
-        let slots = Slot.allCases.map { slot in guides.first { mark in mark.slot == slot }?.guide }
-        return ImageGPU.kernel("imaging_outline_marks", into: target, reading: [depth, prior] + slots, buffers: [.value(record)])
-    }
-
-    fileprivate static func ink(_ color: SIMD4<Float>, on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
-        try ImageGPU.table([color * SIMD4(color.w, color.w, color.w, 1)], on: device)
     }
 }

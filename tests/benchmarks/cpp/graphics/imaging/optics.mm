@@ -32,7 +32,6 @@ extern "C" {
 #include "graphics/imaging/camera/point_spread.h"
 #include "graphics/imaging/camera/vignetting.h"
 #include "graphics/imaging/filters/convolution.h"
-#include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/edges.h"
 #include "graphics/imaging/filters/local_tone.h"
 #include "graphics/imaging/painting/kuwahara.h"
@@ -330,70 +329,6 @@ auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::
         plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
-auto outlines_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    constexpr imaging_distance_transform claimed_sides{
-        .threshold = 0.0F, .first = 1U, .second = 2U, .complement = 0U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
-    };
-    const imaging_outlines outline_settings{
-        .pixels = uniform_varying(2.0F),
-        .alignment = 0.0F,
-        .near = 1.0F,
-        .meters = 0.0F,
-        .camera = default_camera(extent),
-        .wobble = 0.0F,
-        .breaks = 0.0F,
-        .spacing = 0.0F,
-        .seed = 0,
-        .narrowing = 0.0F,
-        .faded = 0.0F,
-        .reserved = 0U
-    };
-    return lift(
-        [&](id<MTLBuffer> mark_settings,
-            id<MTLBuffer> storage,
-            id<MTLBuffer> sides,
-            id<MTLBuffer> paint,
-            id<MTLTexture> light,
-            id<MTLTexture> marks,
-            id<MTLTexture> claim,
-            id<MTLTexture> sites,
-            id<MTLTexture> output,
-            id<MTLTexture> first_depth,
-            id<MTLTexture> second_depth,
-            id<MTLTexture> first_normals,
-            id<MTLTexture> second_normals,
-            id<MTLTexture> first_ids,
-            id<MTLTexture> second_ids) {
-            const auto frame = [&](id<MTLTexture> depth, id<MTLTexture> normals, id<MTLTexture> ids) {
-                return std::vector<Step>{
-                    kernel({.entry = "imaging_outline_marks"}, extent, marks, {depth, nil, ids, nil, nil, normals, depth}, {mark_settings}),
-                    kernel({.entry = "imaging_outline_claim"}, extent, claim, {marks}),
-                    kernel({.entry = "imaging_distance_rows"}, {.width = extent.height, .height = 2U}, claim, {}, {storage, sides}),
-                    kernel({.entry = "imaging_distance_columns"}, {.width = extent.width, .height = 2U}, claim, {}, {storage, sides}),
-                    kernel({.entry = "imaging_distance_sites"}, extent, sites, {}, {storage, sides}),
-                    kernel({.entry = "imaging_outlines"}, extent, output, {sites, claim, light}, {paint})
-                };
-            };
-            return Gpu_workload{.frames = {frame(first_depth, first_normals, first_ids), frame(second_depth, second_normals, second_ids)}, .output = output};
-        },
-        harness.upload(std::views::single(imaging_outline_marks{.crease = 0.85F, .step = 0.15F, .orthographic = 0U})),
-        harness.buffer(imaging_distance_bytes(claimed_sides, extent.width, extent.height)),
-        harness.upload(std::views::single(claimed_sides)),
-        harness.upload(std::views::single(outline_settings)),
-        texel_of(harness, {0.1F, 0.1F, 0.12F, 1.0F}),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        image_of(harness, extent, 0U, Content::depth),
-        image_of(harness, extent, 1U, Content::depth),
-        image_of(harness, extent, 0U, Content::normals),
-        image_of(harness, extent, 1U, Content::normals),
-        image_of(harness, extent, 0U, Content::identities),
-        image_of(harness, extent, 1U, Content::identities));
-}
-
 auto local_tone_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     constexpr std::uint32_t references = 16U;
@@ -494,7 +429,6 @@ auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::st
     full_hd("imaging/optics/bokeh", bokeh_workload, {.name = "cap", .values = bokeh_caps});
     register_workload(context, "imaging/optics/diffraction", diffraction_workload, Parameter{.name = "blades", .values = diffraction_blade_counts});
     full_hd("imaging/optics/kuwahara/sectors", kuwahara_sectors_workload, {.name = "radius", .values = sector_radii});
-    register_workload(context, "imaging/optics/outlines", outlines_workload);
     register_workload(context, "imaging/optics/local_tone", local_tone_workload);
     register_workload(context, "imaging/optics/lens_program", lens_program_workload);
 }

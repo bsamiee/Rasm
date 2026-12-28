@@ -20,6 +20,7 @@
 
 extern "C" {
 #include "graphics/imaging/filters/blur.h"
+#include "graphics/imaging/filters/edges.h"
 }
 
 namespace bench::imaging {
@@ -105,6 +106,46 @@ auto smeared(bool turning, float dispersion) {
     };
 }
 
+auto contoured(const benchmark::State&) -> Work {
+    constexpr std::uint32_t side = 64U;
+
+    struct Scene {
+        std::array<imaging_contour_mark, 3> marks;
+        imaging_contour_stroke stroke;
+        imaging_contours contours;
+    };
+
+    const auto turned = [](std::uint32_t x, std::uint32_t y) static { return (x / side + y / side) % 2U != 0U; };
+    const auto scene = std::make_shared<Scene>(Scene{
+        .marks = {{{.kind = imaging_contour_kind_fraction, .limit = 0.0F}, {.kind = imaging_contour_kind_crease, .limit = 0.5548F}, {.kind = imaging_contour_kind_silhouette, .limit = 0.15F}}},
+        .stroke =
+            {.line = {.color = {0.1F, 0.1F, 0.1F, 1.0F}, .width = 2.0F, .meters = 0.0F, .alignment = 0.0F, .wobble = 0.0F, .breaks = 0.0F, .spacing = 0.0F, .seed = 0U},
+                .marks = 3U,
+                .fields = nullptr},
+        .contours = {}
+    });
+    scene->contours = {
+        .strokes = &scene->stroke,
+        .stroke_count = 1U,
+        .marks = scene->marks.data(),
+        .mark_count = scene->marks.size(),
+        .sheet = {.lens = {}, .canvas = {}, .paper = {1.0F, 1.0F, 1.0F, 1.0F}, .kept = 1.0F}
+    };
+    const auto meters = [=](std::uint32_t x, std::uint32_t y) { return texel_of(turned(x, y) ? 4.0F : 8.0F, 0.0F, 0.0F); };
+    const auto shown = [](float light) { return [light](const Texel& texel) { return std::abs(float{texel.lanes[0]} - light) <= 0.01F; }; };
+    return {
+        .planner = graphics::scheduling::planner_of(imaging_contours_plan),
+        .record = std::shared_ptr<const void>{scene, &scene->contours},
+        .picture = imaging_contour_role_drawing,
+        .given =
+            {{.role = imaging_contour_role_depth, .texel = meters},
+                {.role = imaging_contour_role_guide, .texel = [=](std::uint32_t x, std::uint32_t y) { return texel_of(turned(x, y) ? 0.25F : 0.5F, 0.0F, 0.0F); }},
+                {.role = imaging_contour_role_guide + 1U, .texel = [=](std::uint32_t x, std::uint32_t y) { return turned(x, y) ? texel_of(1.0F, 0.0F, 0.0F) : texel_of(0.0F, 0.0F, 1.0F); }},
+                {.role = imaging_contour_role_guide + 2U, .texel = meters}},
+        .holds = [=](std::span<const Texel> texels) { return std::ranges::any_of(texels, shown(0.1F)) && std::ranges::any_of(texels, shown(1.0F)); }
+    };
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -119,6 +160,7 @@ auto register_filters(const std::expected<std::shared_ptr<Bench_context>, std::s
     add("imaging/path_blur/straight", smeared(false, 0.0F));
     add("imaging/path_blur/parted", smeared(false, 1.0F));
     add("imaging/path_blur/turning", smeared(true, 0.0F));
+    add("imaging/contours/parted", contoured);
 }
 
 }
