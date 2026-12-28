@@ -52,7 +52,7 @@ def load_image[T](
     """Loads a file, or every tile of a `<UDIM>` path, under the settings given.
 
     Args:
-        path: File to load, relative to the blend file when it starts with `//`.
+        path: File to load, relative to the blend file when it starts with `//`. That of a sequence can still be missing, and each of its frames shows once its file is there.
         settings: Color space, alpha and source to give it.
         use: Work on the image, whose answer is returned. A new image is removed again when it fails.
         check_existing: Whether an unedited image that already reads the file alike serves in place of a new one.
@@ -122,7 +122,9 @@ def _reading(image: bpy.types.Image, /) -> tuple[object, ...] | None:
 
 def _created[T](path: str, settings: ImageSettings, use: Callable[[bpy.types.Image], Outcome[T]], scope: ExitStack | None, /) -> Outcome[T]:
     if not is_tiled(path):
-        return build_id(_opened(bpy.data, path), lambda image: settings.apply(image).bind(lambda _: use(image)), scope)
+        awaited = settings.source is not None and not Path(bpy.path.abspath(path)).is_file()
+        made = bpy_call(path, bpy.data.images.new, bpy.path.basename(path), 1, 1) if awaited else _opened(bpy.data, path)
+        return build_id(made, lambda image: write(image, {"filepath_raw": path} if awaited else {}).bind(lambda _: settings.apply(image)).bind(lambda _: use(image)), scope)
     if settings.source is not None:
         return Error(Fault.of(Reason.OUTSIDE, path, settings.source, member="tiles"))
 
