@@ -52,8 +52,7 @@ class EffectLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             Textures of each operation by the roles of its outputs, or a fault for each unknown name and refused value, before anything runs.
         """
-        held = progress or Progress()
-        submission = {"pace": pace or {}, "cancelled": ctypes.pointer(held.stopped), "share": ctypes.pointer(held.done)}
+        submission = {"pace": pace or {}, **(progress or Progress()).members}
 
         def drawn(call: _Call, /) -> Outcome[tuple[Mapping[str, Texture], ...]]:
             ran = self.native.call("graphics_session_run", call.subject, self.native.handle, call.native, len(call.native), submission=submission)

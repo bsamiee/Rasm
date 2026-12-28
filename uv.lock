@@ -7784,6 +7784,7 @@ version = "0.1.0"
 source = { virtual = "tests/libs/python/graphics/bindings" }
 dependencies = [
     { name = "msgspec" },
+    { name = "numpy" },
     { name = "pytest" },
     { name = "rasm-bindings" },
     { name = "rasm-records" },

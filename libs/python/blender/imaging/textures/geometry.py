@@ -1,20 +1,20 @@
 """Shelter, curvature, thickness, edges, contact and drainage of triangle meshes, in meters."""
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 import ctypes
 from enum import IntEnum
 from functools import cache
 import math
 from pathlib import Path
-import sys
-from typing import Any, Final, Self
-from weakref import finalize
+from typing import Final, Self
 
-from expression import Error, Ok
+from expression import Error
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
+from rasm.bindings.library import Handle, NativeLibrary, Progress
+from rasm.bindings.listing import NativeType
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.textures.materials.listing import SHIPPED
 
@@ -28,68 +28,6 @@ CONTINUATION: Final = numpy.dtype([("at", "u4", 2), ("texel", "f4", 2), ("right"
 WINDOW: Final = numpy.dtype([("x", "u4"), ("y", "u4"), ("width", "u4"), ("height", "u4")])
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-# --- [NATIVE]
-
-
-class _Vector(ctypes.Structure):
-    _fields_ = (("x", ctypes.c_float), ("y", ctypes.c_float), ("z", ctypes.c_float))
-
-
-class _Body(ctypes.Structure):
-    _fields_ = (
-        ("positions", ctypes.c_void_p),
-        ("vertex_count", ctypes.c_size_t),
-        ("triangles", ctypes.c_void_p),
-        ("triangle_count", ctypes.c_size_t),
-        ("normals", ctypes.c_void_p),
-        ("coordinates", ctypes.c_void_p),
-        ("slots", ctypes.c_void_p),
-        ("parts", ctypes.c_void_p),
-        ("frame", ctypes.c_void_p),
-    )
-
-
-class _Placement(ctypes.Structure):
-    _fields_ = (("shape", ctypes.c_void_p), ("frame", ctypes.c_float * 12), ("identity", ctypes.c_uint32), ("shelters", ctypes.c_uint32))
-
-
-class _Raster(ctypes.Structure):
-    _fields_ = (("slot", ctypes.c_uint32), ("corner", ctypes.c_float * 2), ("width", ctypes.c_uint32), ("height", ctypes.c_uint32), ("reach", ctypes.c_uint32))
-
-
-class _Openness(ctypes.Structure):
-    _fields_ = (("toward", _Vector), ("spread", ctypes.c_float), ("reach", ctypes.c_float), ("error", ctypes.c_float), ("space", ctypes.c_uint32))
-
-
-class _Thickness(ctypes.Structure):
-    _fields_ = (("spread", ctypes.c_float), ("reach", ctypes.c_float), ("error", ctypes.c_float))
-
-
-class _EdgeSearch(ctypes.Structure):
-    _fields_ = (("body", ctypes.c_uint32), ("kind", ctypes.c_uint32), ("crease", ctypes.c_float), ("gap", ctypes.c_float))
-
-
-class _Line(ctypes.Structure):
-    _fields_ = (("points", ctypes.c_void_p), ("count", ctypes.c_size_t), ("closed", ctypes.c_uint32), ("reserved", ctypes.c_uint32))
-
-
-class _Rain(ctypes.Structure):
-    _fields_ = (
-        ("up", _Vector),
-        ("fall", _Vector),
-        ("gusts", ctypes.c_float),
-        ("spacing", ctypes.c_float),
-        ("cling", ctypes.c_float),
-        ("absorption", ctypes.c_float),
-        ("splash", ctypes.c_float),
-        ("rebound", ctypes.c_float),
-    )
-
-
-class _LinePlanes(ctypes.Structure):
-    _fields_ = (("distances", ctypes.c_void_p), ("heights", ctypes.c_void_p), ("strokes", ctypes.c_void_p), ("lines", ctypes.c_void_p))
-
 
 # --- [CHOICES]
 
@@ -176,24 +114,6 @@ class MeshBody(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     frame: NDArray[numpy.float64] | None = None
 
 
-class Progress:
-    """Share of a long call that is done, and the means to stop it from another thread."""
-
-    def __init__(self) -> None:
-        """Starts at nothing done."""
-        self.cancelled = ctypes.c_uint32()
-        self.done = ctypes.c_double()
-
-    @property
-    def share(self) -> float:
-        """Share from 0 to 1."""
-        return self.done.value
-
-    def cancel(self) -> None:
-        """Has the call return early with a fault."""
-        self.cancelled.value = 1
-
-
 class Water(msgspec.Struct, frozen=True, eq=False):
     """Water at each place, for rain of unit depth on open ground.
 
@@ -223,22 +143,22 @@ class LinePlanes(msgspec.Struct, frozen=True, eq=False):
 # --- [HELD]
 
 
-class MeshLines(msgspec.Struct, frozen=True, eq=False, weakref=True):
+class MeshLines(msgspec.Struct, frozen=True, eq=False):
     """Edges found on a body or strokes drawn over it."""
 
-    library: ctypes.CDLL
-    handle: int
+    library: NativeLibrary[None]
+    native: Handle
 
 
-class MeshAtlas(msgspec.Struct, frozen=True, eq=False, weakref=True):
+class MeshAtlas(msgspec.Struct, frozen=True, eq=False):
     """One UV tile of a shape as a raster. `pitch` is what a texel spans in meters on the median of the covered area.
 
     Windows are left, top, width and height in texels, by default the whole tile. Planes run from the top row, are measured only where they change and
     stop at creases and seams. `detail` is the width in meters of the smallest thing whose effect counts, 0 to go by the values alone.
     """
 
-    library: ctypes.CDLL
-    handle: int
+    library: NativeLibrary[None]
+    native: Handle
     shape: tuple[int, int]
     pitch: float
 
@@ -250,8 +170,8 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False, weakref=True):
             A texel past a border has the site the surface goes on at, with a coverage of -1, and the number of the chart it lies past.
         """
         rectangle, shape = self._window(window)
-        sites, charts = numpy.empty(shape, SITE), numpy.empty(shape, numpy.uint32)
-        return self._measured(self.library.mesh_atlas_sites_read(self.handle, rectangle, body, sites.ctypes, charts.ctypes), (sites, charts))
+        sites, charts = _records(shape, SITE), numpy.empty(shape, numpy.uint32)
+        return self._measured("mesh_atlas_sites_read", (sites, charts), window=rectangle, body=body, sites=sites, charts=charts)
 
     def continued(self, window: tuple[int, int, int, int] | None = None, /) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
         """Finds, as `CONTINUATION` rows, the texel where the surface goes on for each one within the reach of the atlas past a border.
@@ -260,9 +180,9 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False, weakref=True):
             Rows, their texels outside the raster on another tile, and a bit for each of the 8 neighbors that the texel there leads back to.
         """
         rectangle, (height, width) = self._window(window)
-        rows, mutual, count = numpy.empty(height * width, CONTINUATION), numpy.empty(height * width, numpy.uint32), ctypes.c_size_t()
-        status = self.library.mesh_atlas_continue(self.handle, rectangle, rows.ctypes, mutual.ctypes, len(rows), ctypes.byref(count))
-        return self._measured(status, count).map(lambda found: (rows[: found.value].copy(), mutual[: found.value].copy()))
+        rows, mutual, count = _records(height * width, CONTINUATION), numpy.empty(height * width, numpy.uint32), ctypes.c_size_t()
+        read = self._measured("mesh_atlas_continue", count, window=rectangle, continuations=rows, mutual=mutual, capacity=len(rows), count=count)
+        return read.map(lambda found: (rows[: found.value].copy(), mutual[: found.value].copy()))
 
     # --- [SHAPE]
 
@@ -273,16 +193,17 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False, weakref=True):
         rectangle, shape = self._window(window)
         sizes = numpy.array(radii, numpy.float32)
         found = numpy.empty((len(sizes), *shape, 2), numpy.float32)
-        return self._measured(self.library.mesh_atlas_curvature_measure(self.handle, rectangle, sizes.ctypes, len(sizes), error, detail, *_asked(progress), found.ctypes), found)
+        return self._measured(
+            "mesh_atlas_curvature_measure", found, **(progress or Progress()).members, window=rectangle, radii=sizes, radius_count=len(sizes), error=error, detail=detail, convexities=found
+        )
 
     def thickness(
         self, window: tuple[int, int, int, int] | None = None, /, *, spread: float = 0.5, reach: float = 0.0, error: float = 0.05, detail: float = 0.0, progress: Progress | None = None
     ) -> Outcome[NDArray[numpy.float32]]:
         """Measures the meters of body behind each texel, 0 where it has no far side. It holds for every placement."""
         rectangle, shape = self._window(window)
-        depths = numpy.empty(shape, numpy.float32)
-        stated = _Thickness(spread, reach, error)
-        return self._measured(self.library.mesh_atlas_thickness_measure(self.handle, rectangle, ctypes.byref(stated), detail, *_asked(progress), depths.ctypes), depths)
+        depths, asked = numpy.empty(shape, numpy.float32), {"spread": spread, "reach": reach, "error": error}
+        return self._measured("mesh_atlas_thickness_measure", depths, **(progress or Progress()).members, window=rectangle, thickness=asked, detail=detail, depths=depths)
 
     # --- [SURROUNDINGS]
 
@@ -295,10 +216,9 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False, weakref=True):
             Mean open direction with the open share in the fourth lane, and what arrives against a surface facing `toward` in the open.
         """
         rectangle, shape = self._window(window)
-        planes = numpy.empty((*shape, 4), numpy.float32), numpy.empty(shape, numpy.float32)
-        stated = _openness(asked)
-        call = self.library.mesh_atlas_openness_measure
-        return self._measured(call(self.handle, scene.handle, body, rectangle, ctypes.byref(stated), detail, *_asked(progress), planes[0].ctypes, planes[1].ctypes), planes)
+        directions, received = numpy.empty((*shape, 4), numpy.float32), numpy.empty(shape, numpy.float32)
+        stated = {"scene": scene.native, "body": body, "window": rectangle, "openness": msgspec.structs.asdict(asked), "detail": detail}
+        return self._measured("mesh_atlas_openness_measure", (directions, received), **(progress or Progress()).members, **stated, open=directions, received=received)
 
     def lines(
         self,
@@ -315,9 +235,8 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False, weakref=True):
         """Reads the nearest line under each texel, exact at each of them."""
         rectangle, shape = self._window(window)
         made = LinePlanes(numpy.empty(shape, numpy.float32), numpy.empty(shape, numpy.float32), numpy.empty((*shape, 4), numpy.float32), numpy.empty(shape, numpy.uint32))
-        stated = _LinePlanes(*(plane.ctypes.data for plane in (made.distances, made.heights, made.strokes, made.lines)))
-        call = self.library.mesh_atlas_lines_measure
-        return self._measured(call(self.handle, scene.handle, body, rectangle, lines.handle, reach, _Vector(*up), *_asked(progress), ctypes.byref(stated)), made)
+        stated = {"scene": scene.native, "body": body, "window": rectangle, "lines": lines.native, "reach": reach, "up": up}
+        return self._measured("mesh_atlas_lines_measure", made, **(progress or Progress()).members, **stated, planes=msgspec.structs.asdict(made))
 
     def water(
         self, drainage: "MeshDrainage", window: tuple[int, int, int, int] | None = None, /, *, body: int = 0, error: float = 0.005, detail: float = 0.0, progress: Progress | None = None
@@ -325,42 +244,40 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False, weakref=True):
         """Reads the water on a body under each texel, `error` the greatest error of the splash as a depth."""
         rectangle, shape = self._window(window)
         made = _water(shape)
-        call = self.library.mesh_atlas_drainage_measure
-        planes = (made.runoff.ctypes, made.arriving.ctypes, made.splash.ctypes)
-        return self._measured(call(self.handle, drainage.handle, body, rectangle, error, detail, *_asked(progress), *planes), made)
+        stated = {"drainage": drainage.native, "body": body, "window": rectangle, "error": error, "detail": detail}
+        return self._measured("mesh_atlas_drainage_measure", made, **(progress or Progress()).members, **stated, **msgspec.structs.asdict(made))
 
     # --- [CHANGES]
 
     def openness_changes(self, before: "MeshScene", after: "MeshScene", asked: Openness, /, *, body: int = 0) -> Outcome[NDArray[numpy.void]]:
         """Lists the `WINDOW` rows to measure again in `after`, as bodies that differ between the scenes can change nothing beyond the error elsewhere."""
-        stated = _openness(asked)
-        return self._changes(lambda *rows: self.library.mesh_openness_changes_find(self.handle, before.handle, after.handle, body, ctypes.byref(stated), *rows))
+        return self._changes("mesh_openness_changes_find", before=before.native, after=after.native, body=body, openness=msgspec.structs.asdict(asked))
 
     def water_changes(self, before: "MeshDrainage", after: "MeshDrainage", /, *, body: int = 0) -> Outcome[NDArray[numpy.void]]:
         """Lists the `WINDOW` rows in which the water on a body differs between two drainages."""
-        return self._changes(lambda *rows: self.library.mesh_drainage_changes_find(self.handle, before.handle, after.handle, body, *rows))
+        return self._changes("mesh_drainage_changes_find", before=before.native, after=after.native, body=body)
 
     # --- [RESULTS]
 
-    def _changes(self, find: Callable[..., int], /) -> Outcome[NDArray[numpy.void]]:
+    def _changes(self, function: str, /, **given: object) -> Outcome[NDArray[numpy.void]]:
         rows, columns = self.shape
-        windows, count = numpy.empty(((rows + 127) // 128) * ((columns + 127) // 128), WINDOW), ctypes.c_size_t()
-        return self._measured(find(windows.ctypes, len(windows), ctypes.byref(count)), count).map(lambda found: windows[: found.value].copy())
+        windows, count = _records(((rows + 127) // 128) * ((columns + 127) // 128), WINDOW), ctypes.c_size_t()
+        return self._measured(function, count, **given, windows=windows, capacity=len(windows), count=count).map(lambda found: windows[: found.value].copy())
 
-    def _measured[T](self, status: int, value: T, /) -> Outcome[T]:
-        return _checked(self.library, "atlas", status).map(lambda _: value)
+    def _measured[T](self, function: str, made: T, /, **given: object) -> Outcome[T]:
+        return self.library.call(function, "atlas", self.native, **given).map(lambda _: made)
 
-    def _window(self, window: tuple[int, int, int, int] | None, /) -> tuple[ctypes.Array[ctypes.c_uint32], tuple[int, int]]:
+    def _window(self, window: tuple[int, int, int, int] | None, /) -> tuple[Mapping[str, int], tuple[int, int]]:
         rows, columns = self.shape
         left, top, width, height = window or (0, 0, columns, rows)
-        return (ctypes.c_uint32 * 4)(left, top, width, height), (height, width)
+        return {"x": left, "y": top, "width": width, "height": height}, (height, width)
 
 
-class MeshShape(msgspec.Struct, frozen=True, eq=False, weakref=True):
+class MeshShape(msgspec.Struct, frozen=True, eq=False):
     """A mesh prepared once to be measured in any number of scenes, copied from its arrays. Equal meshes share one preparation. `triangles` counts them."""
 
-    library: ctypes.CDLL
-    handle: int
+    library: NativeLibrary[None]
+    native: Handle
     triangles: int
 
     @classmethod
@@ -370,19 +287,15 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False, weakref=True):
         Returns:
             Shapes in the order of `bodies`, or a fault naming the mesh refused.
         """
-        path = library or SHIPPED.with_name({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so").format("meshes"))
-        try:
-            native = _library(path)
-        except OSError as error:
-            return Error(Fault.of(Reason.UNREADABLE, path, error))
-        kept = tuple(map(_arrays, bodies))
-        rows = (_Body * len(kept))(*(_row(arrays) for arrays in kept))
-        handles, refused = (ctypes.c_void_p * len(kept))(), ctypes.c_size_t(len(kept))
-        status = native.mesh_shapes_create(rows, len(rows), *_asked(progress), ctypes.byref(refused), handles)
-        subject = f"mesh {refused.value}" if refused.value < len(kept) else "meshes"
-        return _checked(native, subject, status).map(
-            lambda _: tuple(_owned(cls(native, handle or 0, body.triangles.size // 3), native.mesh_shape_destroy) for handle, body in zip(handles, bodies, strict=True))
-        )
+
+        def prepared(native: NativeLibrary[None], /) -> Outcome[tuple[Self, ...]]:
+            handles, refused = (native.records.types.native(NativeType(type="mesh_shape", pointer=1)) * len(bodies))(), ctypes.c_size_t(len(bodies))
+            rows = {"bodies": tuple(map(_body, bodies)), "count": len(bodies)}
+            made = native.call("mesh_shapes_create", "meshes", **rows, **(progress or Progress()).members, refused=refused, shapes=handles)
+            shapes = made.map(lambda _: tuple(cls(native, native.own("mesh_shape", handle), body.triangles.size // 3) for handle, body in zip(handles, bodies, strict=True)))
+            return _refused(shapes, "mesh", refused.value, len(bodies))
+
+        return _library(library or SHIPPED.with_name("meshes")).bind(prepared)
 
     def edges(self) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
         """Reads the edges between places as `EDGE` rows, and for each triangle the three from each corner to the next.
@@ -390,19 +303,20 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False, weakref=True):
         Returns:
             Edges, whose ends are the first vertices of those that share a place and whose second face is `EVERY` on a free border, and three edges a triangle.
         """
-        edges, count, sides = ctypes.c_void_p(), ctypes.c_size_t(), ctypes.c_void_p()
-        status = self.library.mesh_shape_edges_read(self.handle, ctypes.byref(edges), ctypes.byref(count), ctypes.byref(sides))
-        return _checked(self.library, "edges", status).map(lambda _: (_copied(edges, count.value, EDGE), _copied(sides, 3 * self.triangles, numpy.dtype(numpy.uint32)).reshape(-1, 3)))
+        native, count = self.library.records.types.native, ctypes.c_size_t()
+        edges, sides = (native(NativeType(type=kind, pointer=1))() for kind in ("mesh_edge", "uint32_t"))
+        read = self.library.call("mesh_shape_edges_read", "edges", self.native, edges=edges, count=count, sides=sides)
+        return read.map(lambda _: (_copied(edges, count.value, EDGE), _copied(sides, 3 * self.triangles, numpy.dtype(numpy.uint32)).reshape(-1, 3)))
 
     def tiles(self, *, slot: int = EVERY) -> Outcome[tuple[tuple[float, float], ...]]:
         """Lists the lower left corners of the UV tiles the mapping of a material slot covers."""
+        count = ctypes.c_size_t()
 
         def read(capacity: int, /) -> Outcome[NDArray[numpy.float32]]:
-            corners, count = numpy.empty((capacity, 2), numpy.float32), ctypes.c_size_t()
-            status = self.library.mesh_shape_tiles_read(self.handle, slot, corners.ctypes, capacity, ctypes.byref(count))
-            return _checked(self.library, "tiles", status).bind(lambda _: Ok(corners[: count.value]) if count.value <= capacity else read(count.value))
+            corners = numpy.empty((capacity, 2), numpy.float32)
+            return self.library.call("mesh_shape_tiles_read", "tiles", self.native, slot=slot, corners=corners, capacity=capacity, count=count).map(lambda _: corners)
 
-        return read(16).map(lambda corners: tuple((float(u), float(v)) for u, v in corners))
+        return read(0).bind(lambda _: read(count.value)).map(lambda corners: tuple((float(u), float(v)) for u, v in corners))
 
     def atlas(self, shape: tuple[int, int], /, *, slot: int = EVERY, corner: tuple[float, float] = (0.0, 0.0), reach: int = 0) -> Outcome[MeshAtlas]:
         """Lays `shape` rows and columns over the UV tile whose lower left corner is `corner`, for the triangles of one material slot or all.
@@ -411,10 +325,9 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False, weakref=True):
             Atlas whose planes go on past the border of a chart for `reach` texels, to where the surface goes on.
         """
         rows, columns = shape
-        raster = _Raster(slot, (ctypes.c_float * 2)(*corner), columns, rows, reach)
-        handle, pitch = ctypes.c_void_p(), ctypes.c_float()
-        status = self.library.mesh_atlas_create(self.handle, ctypes.byref(raster), ctypes.byref(pitch), ctypes.byref(handle))
-        return _checked(self.library, "atlas", status).map(lambda _: _owned(MeshAtlas(self.library, handle.value or 0, shape, pitch.value), self.library.mesh_atlas_destroy))
+        raster, pitch = {"slot": slot, "corner": corner, "width": columns, "height": rows, "reach": reach}, ctypes.c_float()
+        made = self.library.create("mesh_atlas_create", "atlas", self.native, raster=raster, pitch=pitch)
+        return made.map(lambda handle: MeshAtlas(self.library, handle, shape, pitch.value))
 
 
 class MeshPlacement(msgspec.Struct, frozen=True, eq=False):
@@ -429,18 +342,18 @@ class MeshPlacement(msgspec.Struct, frozen=True, eq=False):
     shelters: bool = False
 
 
-class MeshDrainage(msgspec.Struct, frozen=True, eq=False, weakref=True):
+class MeshDrainage(msgspec.Struct, frozen=True, eq=False):
     """Rain followed over every body of a scene. Any tile of any body reads it."""
 
-    library: ctypes.CDLL
-    handle: int
+    library: NativeLibrary[None]
+    native: Handle
 
 
-class MeshScene(msgspec.Struct, frozen=True, eq=False, weakref=True):
+class MeshScene(msgspec.Struct, frozen=True, eq=False):
     """A measured body and the bodies that shelter it, shed water onto it or touch it. Moving one needs only a new scene of the same shapes."""
 
-    library: ctypes.CDLL
-    handle: int
+    library: NativeLibrary[None]
+    native: Handle
 
     @classmethod
     def of(cls, placements: Sequence[MeshPlacement], /, *, progress: Progress | None = None) -> Outcome[Self]:
@@ -451,12 +364,10 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False, weakref=True):
         """
         if not placements:
             return Error(Fault.of(Reason.ABSENT, "scene", member="placements"))
-        native = placements[0].shape.library
-        rows = (_Placement * len(placements))(*(_Placement(held.shape.handle, (ctypes.c_float * 12)(*_frame(held.frame).ravel()), held.identity, held.shelters) for held in placements))
-        handle, refused = ctypes.c_void_p(), ctypes.c_size_t(len(placements))
-        status = native.mesh_scene_create(rows, len(rows), *_asked(progress), ctypes.byref(refused), ctypes.byref(handle))
-        subject = f"placement {refused.value}" if refused.value < len(placements) else "scene"
-        return _checked(native, subject, status).map(lambda _: _owned(cls(native, handle.value or 0), native.mesh_scene_destroy))
+        library, refused = placements[0].shape.library, ctypes.c_size_t(len(placements))
+        rows = tuple({"shape": held.shape.native, "frame": _frame(held.frame), "identity": held.identity, "shelters": int(held.shelters)} for held in placements)
+        made = library.create("mesh_scene_create", "scene", placements=rows, count=len(rows), **(progress or Progress()).members, refused=refused)
+        return _refused(made.map(lambda handle: cls(library, handle)), "placement", refused.value, len(placements))
 
     # --- [SITES]
 
@@ -467,29 +378,29 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False, weakref=True):
             Sites with their distances in meters, body `EVERY` and the largest number where none is within `reach`.
         """
         places = _packed(points, numpy.float32).reshape(-1, 3)
-        sites, distances = numpy.empty(len(places), SITE), numpy.empty(len(places), numpy.float32)
-        status = self.library.mesh_sites_find(self.handle, places.ctypes, len(places), body, besides, reach, sites.ctypes, distances.ctypes)
-        return self._measured("points", status, (sites, distances))
+        sites, distances = _records(len(places), SITE), numpy.empty(len(places), numpy.float32)
+        stated = {"points": places, "count": len(places), "body": body, "except": besides, "reach": reach}
+        return self.library.call("mesh_sites_find", "points", self.native, **stated, sites=sites, distances=distances).map(lambda _: (sites, distances))
 
     def positions(self, sites: NDArray[numpy.void], /, *, space: Space = Space.SCENE) -> Outcome[NDArray[numpy.float32]]:
         """Places the sites in meters, coverage in the fourth lane, less than 0 past the border of a chart."""
         places = numpy.empty((*sites.shape, 4), numpy.float32)
-        return self._measured("sites", self.library.mesh_sites_read(self.handle, _packed(sites, SITE).ctypes, sites.size, space, places.ctypes, None, None, None), places)
+        return self._read(sites, space, places, positions=places)
 
     def frames(self, sites: NDArray[numpy.void], /, *, space: Space = Space.SCENE) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.float32]]]:
         """Reads the unit normal at each site with coverage in the fourth lane, and the unit tangent along rising u with the sign of its bitangent."""
-        planes = numpy.empty((*sites.shape, 4), numpy.float32), numpy.empty((*sites.shape, 4), numpy.float32)
-        return self._measured("sites", self.library.mesh_sites_read(self.handle, _packed(sites, SITE).ctypes, sites.size, space, None, planes[0].ctypes, planes[1].ctypes, None), planes)
+        normals, tangents = numpy.empty((*sites.shape, 4), numpy.float32), numpy.empty((*sites.shape, 4), numpy.float32)
+        return self._read(sites, space, (normals, tangents), normals=normals, tangents=tangents)
 
     def parts(self, sites: NDArray[numpy.void], /) -> Outcome[NDArray[numpy.uint32]]:
         """Names the part under each site, the same while other parts change."""
         parts = numpy.empty(sites.shape, numpy.uint32)
-        return self._measured("sites", self.library.mesh_sites_read(self.handle, _packed(sites, SITE).ctypes, sites.size, Space.SCENE, None, None, None, parts.ctypes), parts)
+        return self._read(sites, Space.SCENE, parts, parts=parts)
 
     def facing(self, sites: NDArray[numpy.void], /, *, up: tuple[float, float, float] = (0.0, 0.0, 1.0)) -> Outcome[NDArray[numpy.float32]]:
         """Measures unit gravity to the right and down the raster, then the outward normal against up, with coverage in the fourth lane."""
         facings = numpy.empty((*sites.shape, 4), numpy.float32)
-        return self._measured("sites", self.library.mesh_sites_face(self.handle, _packed(sites, SITE).ctypes, sites.size, _Vector(*up), facings.ctypes), facings)
+        return self._measured("mesh_sites_face", sites, facings, up=up, facings=facings)
 
     # --- [MEASURES]
 
@@ -501,8 +412,7 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False, weakref=True):
         """
         sizes = numpy.array(radii, numpy.float32)
         found, ways = (numpy.empty((len(sizes), *sites.shape, lanes), numpy.float32) for lanes in (2, 3))
-        call = self.library.mesh_curvature_measure
-        return self._measured("curvature", call(self.handle, _packed(sites, SITE).ctypes, sites.size, sizes.ctypes, len(sizes), space, found.ctypes, ways.ctypes), (found, ways))
+        return self._measured("mesh_curvature_measure", sites, (found, ways), radii=sizes, radius_count=len(sizes), space=space, convexities=found, directions=ways)
 
     def openness(self, sites: NDArray[numpy.void], asked: Openness, /) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.float32]]]:
         """Measures at each site how far the directions asked for are open.
@@ -510,10 +420,8 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False, weakref=True):
         Returns:
             Mean open direction with the open share in the fourth lane, and what arrives against a surface facing `toward` in the open.
         """
-        stated = _openness(asked)
-        planes = numpy.empty((*sites.shape, 4), numpy.float32), numpy.empty(sites.shape, numpy.float32)
-        call = self.library.mesh_openness_measure
-        return self._measured("openness", call(self.handle, _packed(sites, SITE).ctypes, sites.size, ctypes.byref(stated), planes[0].ctypes, planes[1].ctypes), planes)
+        directions, received = numpy.empty((*sites.shape, 4), numpy.float32), numpy.empty(sites.shape, numpy.float32)
+        return self._measured("mesh_openness_measure", sites, (directions, received), openness=msgspec.structs.asdict(asked), open=directions, received=received)
 
     def thickness(self, sites: NDArray[numpy.void], /, *, spread: float = 0.5, reach: float = 0.0, error: float = 0.05) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.void]]]:
         """Measures the meters of its own body behind each site, 0 where it has no far side.
@@ -521,10 +429,8 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False, weakref=True):
         Returns:
             Meters, and the `SITE` the shortest way out ends at, body `EVERY` where none was found.
         """
-        stated = _Thickness(spread, reach, error)
-        depths, ends = numpy.empty(sites.shape, numpy.float32), numpy.empty(sites.shape, SITE)
-        call = self.library.mesh_thickness_measure
-        return self._measured("thickness", call(self.handle, _packed(sites, SITE).ctypes, sites.size, ctypes.byref(stated), depths.ctypes, ends.ctypes), (depths, ends))
+        depths, ends = numpy.empty(sites.shape, numpy.float32), _records(sites.shape, SITE)
+        return self._measured("mesh_thickness_measure", sites, (depths, ends), thickness={"spread": spread, "reach": reach, "error": error}, depths=depths, ends=ends)
 
     # --- [WATER]
 
@@ -534,30 +440,27 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False, weakref=True):
         Returns:
             Drainage every tile of every body reads, its arrival of rain taken over from `before` wherever no changed body stands in the way.
         """
-        stated = _Rain(_Vector(*rain.up), _Vector(*rain.fall), rain.gusts, rain.spacing, rain.cling, rain.absorption, rain.splash, rain.rebound)
-        handle = ctypes.c_void_p()
-        status = self.library.mesh_drainage_create(self.handle, ctypes.byref(stated), None if before is None else before.handle, *_asked(progress), ctypes.byref(handle))
-        return _checked(self.library, "rain", status).map(lambda _: _owned(MeshDrainage(self.library, handle.value or 0), self.library.mesh_drainage_destroy))
+        stated = {"rain": msgspec.structs.asdict(rain), "before": None if before is None else before.native, **(progress or Progress()).members}
+        return self.library.create("mesh_drainage_create", "rain", self.native, **stated).map(lambda handle: MeshDrainage(self.library, handle))
 
     def water(self, drainage: MeshDrainage, sites: NDArray[numpy.void], /) -> Outcome[Water]:
         """Reads the water at each site."""
-        made = _water(sites.shape)
-        call = self.library.mesh_drainage_measure
-        return self._measured("water", call(drainage.handle, _packed(sites, SITE).ctypes, sites.size, made.runoff.ctypes, made.arriving.ctypes, made.splash.ctypes), made)
+        made, places = _water(sites.shape), _packed(sites, SITE)
+        read = self.library.call("mesh_drainage_measure", "water", drainage.native, sites=places, count=places.size, **msgspec.structs.asdict(made))
+        return read.map(lambda _: made)
 
     # --- [LINES]
 
     def edges(self, kind: EdgeKind, /, *, body: int = 0, crease: float = 0.35, gap: float = 0.001, progress: Progress | None = None) -> Outcome[MeshLines]:
         """Finds the edges of one kind on a body, `crease` the least turn between faces and `gap` the greatest distance between bodies that touch."""
-        search, handle = _EdgeSearch(body, kind, crease, gap), ctypes.c_void_p()
-        return self._lines(self.library.mesh_lines_find(self.handle, ctypes.byref(search), *_asked(progress), ctypes.byref(handle)), handle)
+        search = {"body": body, "kind": kind, "crease": crease, "gap": gap}
+        return self.library.create("mesh_lines_find", "edges", self.native, search=search, **(progress or Progress()).members).map(lambda handle: MeshLines(self.library, handle))
 
     def strokes(self, strokes: Iterable[Stroke], /) -> Outcome[MeshLines]:
         """Takes drawn curves, painted strokes and dabs, or a datum such as the ground line."""
-        kept = tuple((_packed(stroke.points, numpy.float32).reshape(-1, 5), stroke.closed) for stroke in strokes)
-        rows = (_Line * len(kept))(*(_Line(points.ctypes.data, len(points), closed, 0) for points, closed in kept))
-        handle = ctypes.c_void_p()
-        return self._lines(self.library.mesh_lines_create(rows, len(rows), ctypes.byref(handle)), handle)
+        points = ((_packed(stroke.points, numpy.float32).reshape(-1, 5), stroke.closed) for stroke in strokes)
+        rows = tuple({"points": held, "count": len(held), "closed": int(closed)} for held, closed in points)
+        return self.library.create("mesh_lines_create", "strokes", lines=rows, count=len(rows)).map(lambda handle: MeshLines(self.library, handle))
 
     def nearest(self, lines: MeshLines, sites: NDArray[numpy.void], /, *, reach: float = math.inf, up: tuple[float, float, float] = (0.0, 0.0, 1.0)) -> Outcome[NDArray[numpy.void]]:
         """Reads the nearest line to each site as `READING` rows.
@@ -565,116 +468,59 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False, weakref=True):
         Returns:
             Distance, and height against gravity, in meters. Both are the largest number and `line` is `EVERY` where none is within `reach`.
         """
-        readings = numpy.empty(sites.shape, READING)
-        call = self.library.mesh_lines_measure
-        return self._measured("lines", call(lines.handle, self.handle, _packed(sites, SITE).ctypes, sites.size, reach, _Vector(*up), readings.ctypes), readings)
+        readings, places = _records(sites.shape, READING), _packed(sites, SITE)
+        read = self.library.call("mesh_lines_measure", "lines", lines.native, scene=self.native, sites=places, count=places.size, reach=reach, up=up, readings=readings)
+        return read.map(lambda _: readings)
 
     # --- [RESULTS]
 
-    def _measured[T](self, subject: str, status: int, value: T, /) -> Outcome[T]:
-        return _checked(self.library, subject, status).map(lambda _: value)
+    def _measured[T](self, function: str, sites: NDArray[numpy.void], made: T, /, **given: object) -> Outcome[T]:
+        return self.library.call(function, "sites", self.native, sites=_packed(sites, SITE), count=sites.size, **given).map(lambda _: made)
 
-    def _lines(self, status: int, handle: ctypes.c_void_p, /) -> Outcome[MeshLines]:
-        return _checked(self.library, "lines", status).map(lambda _: _owned(MeshLines(self.library, handle.value or 0), self.library.mesh_lines_destroy))
+    def _read[T](self, sites: NDArray[numpy.void], space: Space, made: T, /, **planes: object) -> Outcome[T]:
+        return self._measured("mesh_sites_read", sites, made, space=space, **{**dict.fromkeys(("positions", "normals", "tangents", "parts")), **planes})
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @cache
-def _library(path: Path, /) -> ctypes.CDLL:
-    """Opens the native library once and states the argument types of its calls."""
-    native = ctypes.CDLL(str(path.resolve()))
-    pointer, count, number, real = ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_float
-    signatures: dict[str, tuple[type[ctypes._CDataType], ...]] = {
-        "mesh_shapes_create": (pointer, count, pointer, pointer, pointer, pointer),
-        "mesh_shape_edges_read": (pointer, pointer, pointer, pointer),
-        "mesh_scene_create": (pointer, count, pointer, pointer, pointer, pointer),
-        "mesh_sites_find": (pointer, pointer, count, number, number, real, pointer, pointer),
-        "mesh_sites_read": (pointer, pointer, count, number, pointer, pointer, pointer, pointer),
-        "mesh_sites_face": (pointer, pointer, count, _Vector, pointer),
-        "mesh_atlas_create": (pointer, pointer, pointer, pointer),
-        "mesh_atlas_sites_read": (pointer, pointer, number, pointer, pointer),
-        "mesh_atlas_continue": (pointer, pointer, pointer, pointer, count, pointer),
-        "mesh_shape_tiles_read": (pointer, number, pointer, count, pointer),
-        "mesh_atlas_curvature_measure": (pointer, pointer, pointer, count, real, real, pointer, pointer, pointer),
-        "mesh_atlas_openness_measure": (pointer, pointer, number, pointer, pointer, real, pointer, pointer, pointer, pointer),
-        "mesh_atlas_thickness_measure": (pointer, pointer, pointer, real, pointer, pointer, pointer),
-        "mesh_atlas_lines_measure": (pointer, pointer, number, pointer, pointer, real, _Vector, pointer, pointer, pointer),
-        "mesh_atlas_drainage_measure": (pointer, pointer, number, pointer, real, real, pointer, pointer, pointer, pointer, pointer),
-        "mesh_openness_changes_find": (pointer, pointer, pointer, number, pointer, pointer, count, pointer),
-        "mesh_drainage_changes_find": (pointer, pointer, pointer, number, pointer, count, pointer),
-        "mesh_curvature_measure": (pointer, pointer, count, pointer, count, number, pointer, pointer),
-        "mesh_openness_measure": (pointer, pointer, count, pointer, pointer, pointer),
-        "mesh_thickness_measure": (pointer, pointer, count, pointer, pointer, pointer),
-        "mesh_lines_create": (pointer, count, pointer),
-        "mesh_lines_find": (pointer, pointer, pointer, pointer, pointer),
-        "mesh_lines_measure": (pointer, pointer, pointer, count, real, _Vector, pointer),
-        "mesh_drainage_create": (pointer, pointer, pointer, pointer, pointer, pointer),
-        "mesh_drainage_measure": (pointer, pointer, count, pointer, pointer, pointer),
-    }
-    for name, arguments in signatures.items():
-        call = getattr(native, name)
-        call.argtypes, call.restype = arguments, number
-    for name in ("mesh_shape_destroy", "mesh_scene_destroy", "mesh_atlas_destroy", "mesh_lines_destroy", "mesh_drainage_destroy"):
-        call = getattr(native, name)
-        call.argtypes, call.restype = (pointer,), None
-    native.mesh_status_describe.argtypes, native.mesh_status_describe.restype = (number,), ctypes.c_char_p
-    return native
+def _library(path: Path, /) -> Outcome[NativeLibrary[None]]:
+    return NativeLibrary[None].open(path, None)
 
 
-def _checked(library: ctypes.CDLL, subject: str, status: int, /) -> Outcome[None]:
-    return Ok(None) if status == 0 else Error(Fault.of(Reason.FAILED, subject, library.mesh_status_describe(status).decode()))
+def _refused[T](outcome: Outcome[T], kind: str, index: int, count: int, /) -> Outcome[T]:
+    """Names the row a library refused where it points to one."""
+    return outcome.map_error(lambda faults: Fault.of(faults[0].reason, f"{kind} {index}", faults[0].cause)) if index < count else outcome
 
 
-def _owned[T: MeshAtlas | MeshDrainage | MeshLines | MeshScene | MeshShape](made: T, destroy: Callable[[int], None], /) -> T:
-    """Releases the native object with the last reader of its record."""
-    finalize(made, destroy, made.handle)
-    return made
-
-
-def _asked(progress: Progress | None, /) -> tuple[object, object]:
-    return (None, None) if progress is None else (ctypes.byref(progress.cancelled), ctypes.byref(progress.done))
-
-
-def _openness(asked: Openness, /) -> _Openness:
-    return _Openness(_Vector(*asked.toward), asked.spread, asked.reach, asked.error, asked.space)
+def _records(shape: int | tuple[int, ...], kind: "numpy.dtype[numpy.void]", /) -> NDArray[numpy.void]:
+    return numpy.empty(shape, kind)
 
 
 def _water(shape: tuple[int, ...], /) -> Water:
     return Water(numpy.empty((*shape, 2), numpy.float32), numpy.empty(shape, numpy.float32), numpy.empty(shape, numpy.float32))
 
 
-def _copied(rows: ctypes.c_void_p, count: int, kind: numpy.dtype[Any], /) -> NDArray[Any]:
+def _copied[K: numpy.generic](rows: object, count: int, kind: "numpy.dtype[K]", /) -> NDArray[K]:
     return numpy.frombuffer(ctypes.string_at(rows, count * kind.itemsize), kind) if count else numpy.empty(0, kind)
 
 
-def _frame(matrix: NDArray[numpy.float64] | None, /) -> NDArray[numpy.float32]:
-    """Three axes and the origin, one to a row."""
-    return _packed(numpy.asarray(numpy.eye(4) if matrix is None else matrix, numpy.float32)[:3, :4].T, numpy.float32)
-
-
-def _packed(values: NDArray[numpy.generic], kind: numpy.typing.DTypeLike, /) -> NDArray[numpy.generic]:
+def _packed(values: "NDArray[numpy.generic]", kind: "numpy.typing.DTypeLike", /) -> "NDArray[numpy.generic]":
     return numpy.require(values, dtype=kind, requirements=("C", "A"))
 
 
-def _arrays(body: MeshBody, /) -> tuple[NDArray[numpy.generic] | None, ...]:
-    """Packs each array as the native rows lay it out, in the order of its fields."""
-    layouts = (
-        (body.positions, numpy.float32),
-        (body.triangles, numpy.uint32),
-        (body.normals, numpy.float32),
-        (body.coordinates, numpy.float32),
-        (body.slots, numpy.uint32),
-        (body.parts, numpy.uint32),
-    )
-    return (*(None if values is None else _packed(values, kind) for values, kind in layouts), _frame(body.frame))
+def _frame(matrix: NDArray[numpy.float64] | None, /) -> Mapping[str, tuple[float, ...]]:
+    """States the three axes and the origin."""
+    rows = numpy.asarray(numpy.eye(4) if matrix is None else matrix, numpy.float32)[:3, :4].T
+    return {name: tuple(map(float, row)) for name, row in zip(("x", "y", "z", "origin"), rows, strict=True)}
 
 
-def _row(arrays: tuple[NDArray[numpy.generic] | None, ...], /) -> _Body:
-    positions, triangles, *rest = arrays
-    held = (None if array is None else array.ctypes.data for array in rest)
-    return _Body(*(field for rows in (positions, triangles) if rows is not None for field in (rows.ctypes.data, rows.size // 3)), *held)
+def _body(body: MeshBody, /) -> Mapping[str, object]:
+    """States a mesh with each array packed as its rows lie."""
+    kinds = {"positions": numpy.float32, "triangles": numpy.uint32, "normals": numpy.float32, "coordinates": numpy.float32, "slots": numpy.uint32, "parts": numpy.uint32}
+    arrays = {name: None if (values := getattr(body, name)) is None else _packed(values, kind) for name, kind in kinds.items()}
+    return {**arrays, "vertex_count": body.positions.size // 3, "triangle_count": body.triangles.size // 3, "frame": _frame(body.frame)}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
@@ -696,7 +542,6 @@ __all__ = [
     "MeshScene",
     "MeshShape",
     "Openness",
-    "Progress",
     "Rain",
     "Space",
     "Stroke",

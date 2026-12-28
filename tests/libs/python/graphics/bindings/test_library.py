@@ -9,6 +9,7 @@ import subprocess
 from unittest.mock import create_autospec
 
 import msgspec
+import numpy
 import pytest
 
 from rasm.bindings.errors import NativeFailure, NativeReason
@@ -75,6 +76,17 @@ void test_world_destroy(test_world* held) {
 }
 
 uint32_t test_living_read(void) { return living; }
+
+typedef struct pair { float x; float y; } pair;
+
+uint32_t test_pairs_move(const pair* pairs, size_t count, pair by, pair* moved) {
+    for (size_t index = 0; index < count && count < 3; ++index) {
+        moved[index] = (pair){pairs[index].x + by.x, pairs[index].y + by.y};
+    }
+    return count > 2;
+}
+
+const char* status_describe(uint32_t status) { return status == 1 ? "too many pairs" : "done"; }
 """
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -120,6 +132,7 @@ def listing(digest: str) -> bytes:
             "opening": "char* archives; uint64_t kept; memory memory",
             "test_library": "uint64_t queue; uint64_t room; uint64_t kept; uint64_t shaders",
             "test_world": "",
+            "pair": "float x; float y",
         },
         {
             "test_interface_verify": "status(uint64_t digest)",
@@ -131,6 +144,8 @@ def listing(digest: str) -> bytes:
             "test_world_again": "test_world*(test_world* held)",
             "test_world_destroy": "void(test_world* held)",
             "test_living_read": "uint32_t()",
+            "test_pairs_move": "status(pair* pairs, size_t count, pair by, pair* moved)",
+            "status_describe": "char*(status status)",
         },
         {"status": ("done", "unsupported")},
         digest=digest,
@@ -165,6 +180,17 @@ def test_a_refusal_holds_what_the_library_said(library: NativeLibrary[Queue]) ->
     """A status becomes the reason of its name, with the message as its cause."""
     (fault, *_) = refused(library.create("test_world_create", "world", given={"layers": [{"code": 1, "tint": 3}]}), NativeReason.UNSUPPORTED, subject="world", cause=NativeFailure)
     assert str(fault.cause) == "too thick"
+
+
+def test_arrays_are_read_and_filled_where_they_lie_and_a_status_alone_says_what_failed(library: NativeLibrary[Queue]) -> None:
+    """A function without an error answers through its status, and an array with gaps is refused before the library reads past it."""
+    pairs, moved = numpy.array([[1, 2], [3, 4], [5, 6]], numpy.float32), numpy.zeros((3, 2), numpy.float32)
+    settled(library.call("test_pairs_move", "pairs", pairs=pairs, count=2, by=(10, 20), moved=moved))
+    numpy.testing.assert_array_equal(moved, [[11, 22], [13, 24], [0, 0]])
+
+    (fault, *_) = refused(library.call("test_pairs_move", "move", pairs=pairs, count=3, by=(0, 0), moved=moved), NativeReason.UNSUPPORTED, subject="move", cause=NativeFailure)
+    assert str(fault.cause) == "too many pairs"
+    refused(library.call("test_pairs_move", "move", pairs=pairs[::2], count=2, by=(0, 0), moved=moved), Reason.OUTSIDE, subject="pairs")
 
 
 def test_a_listing_of_other_headers_opens_nothing(built: Path, queue: Queue, tmp_path: Path) -> None:
