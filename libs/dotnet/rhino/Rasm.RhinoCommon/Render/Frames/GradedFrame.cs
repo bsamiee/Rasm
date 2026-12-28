@@ -46,8 +46,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private sealed class Exposure(EnvIO scope, MetalRenderer renderer, FrameSource source, double far, long generation, TextureLease rgba,
         Seq<(GuideRole Role, PixelFrame Frame, TextureLease Texture)> textures) : IDisposable {
         private readonly TextureLease _rgba = rgba;
-        private readonly IMTLTexture _light = rgba.Reading(renderer.Queue);
-        private readonly FrozenDictionary<GuideRole, IMTLTexture> _planes = textures.ToFrozenDictionary(static row => row.Role, row => row.Texture.Reading(renderer.Queue));
+        private readonly IMTLTexture _light = rgba.Detached();
+        private readonly FrozenDictionary<GuideRole, IMTLTexture> _planes = textures.ToFrozenDictionary(static row => row.Role, static row => row.Texture.Detached());
         private readonly FrozenDictionary<GuideRole, UInt128> _digests = textures.ToFrozenDictionary(static row => row.Role, static row => TexturePool.Digest(row.Frame));
 
         internal Scoped<EnvIO> Resources { get; } = new(scope);
@@ -362,7 +362,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 Encoded(frame, pass, target, measurements).Map(measured => (Picture: target, Measured: measured))));
 
     private IO<HashMap<Picture.Measured, MeasuredValue>> Encoded(Exposure frame, Picture pass, TextureLease target, Seq<Picture.Measured> measurements)
-        => (from buffer in use(_renderer.Encode(pass, frame.Into(target.Reading(_renderer.Queue)), readings: measurements))
+        => (from buffer in use(_renderer.Encode(pass, frame.Into(target.Detached()), readings: measurements))
             from completed in MetalRenderer.Completed(buffer).Uninterrupted
             from measured in IO.lift(() => MetalRenderer.Measured(buffer))
             select measured).Bracket();

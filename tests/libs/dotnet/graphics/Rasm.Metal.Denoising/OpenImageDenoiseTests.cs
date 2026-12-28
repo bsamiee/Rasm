@@ -1,5 +1,5 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
@@ -82,8 +82,7 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         });
         CancellationToken token = TestContext.Current.CancellationToken;
         TextureShape shape = new(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
-        ReadOnlySpan<byte> storage = MemoryMarshal.AsBytes(samples.AsSpan());
-        using TextureLease input = host.Renderer.Textures.Leased(shape, storage, storage.Length / extent.Height).ThrowIfFail();
+        using TextureLease input = host.Renderer.Textures.Leased(shape, new ReadOnlySpan2D<Vector4>(samples, extent.Height, extent.Width)).ThrowIfFail();
         using IMTLTexture output = TextureSamples.Allocate(host.Renderer.Device, extent, shape.Format, MTLTextureUsage.ShaderWrite);
         Picture pass = new Picture.Denoised(new Picture.Frame(), new DenoiseFilter<Picture>.Beauty(None), DenoiseQuality.Fast);
         FrameTextures frame = new(input.Texture, output, []);

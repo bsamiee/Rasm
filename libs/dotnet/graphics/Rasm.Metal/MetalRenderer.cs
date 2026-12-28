@@ -226,7 +226,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private static Fin<UInt128> Contents(ImageSource source)
         => source switch {
             ImageSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => TexturePool.Digest(held.Data)),
-            ImageSource.File file => TexturePool.Digest(file, new FileInfo(file.Path)),
+            ImageSource.File file => TextureCache.Digest(file, new FileInfo(file.Path)),
         };
 
     private unsafe IO<HashMap<UInt128, UInt128>> Digested(Seq<(Seq<UInt128> Keys, IMTLTexture Texture)> bound)
@@ -351,8 +351,8 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         uint squared = uint.CreateSaturating((double)radius * radius);
         return from donors in CommandStream.Shared(Device, bytes)
                from built in (from stream in use(Opened())
-                              from offsets in use(IO.lift(() => Textures.Private(bytes)))
-                              from sites in use(IO.lift(() => Textures.Private(bytes)))
+                              from offsets in IO.lift(() => stream.Resources.Buffer(bytes))
+                              from sites in IO.lift(() => stream.Resources.Buffer(bytes))
                               from swept in Threads(stream, "atlas_rows", new MTLSize(extent.Height, 2, 1), extent.Width, squared, 3, [(offsets, 0u)], Some(properties))
                               from located in Threads(stream, "atlas_nearest", new MTLSize(extent.Width, 1, 1), extent.Height, squared, 3,
                                   [(offsets, 0u), (sites, 1u), (donors, 2u)], Some(properties))
