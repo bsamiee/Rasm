@@ -328,7 +328,7 @@ struct Bends {
         const auto along = unit(way);
         const auto facing = Vector3::of(held.facing);
         const auto free = facing.dot(facing) == 0.0;
-        const auto least = std::abs(along.x) < 0.6 ? Vector3(1.0, 0.0, 0.0) : Vector3(0.0, 1.0, 0.0);
+        const auto least = std::abs(along.x) < 0.6 ? Vector3{.x = 1.0, .y = 0.0, .z = 0.0} : Vector3{.x = 0.0, .y = 1.0, .z = 0.0};
         const auto first = unit((free ? least : facing).cross(along));
         return {first, free ? along.cross(first) : Vector3{}};
     }
