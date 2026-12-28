@@ -1,14 +1,35 @@
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Pixels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class PixelTable {
+// --- [RESOURCES]
+
+[Description("Texture or buffer a GPU package holds. A version names its content, and work made from it is then kept for reuse")]
+public interface IGpuResource {
+    public Option<UInt128> Version { get; }
+}
+
+[Description("What a kernel reads: a picture, a table of texels, rows of a buffer or a volume")]
+public closed class KernelResource {
+    private sealed class Absent : KernelResource;
+
+    [Description("A texture left out on purpose, which the shader finds with is_null_texture")]
+    public static KernelResource Unbound { get; } = new Absent();
+
+    [Description("This picture, or the texture left out where there is none")]
+    public static KernelResource Of(Option<Picture> picture) => picture.Map(static held => (KernelResource)held).IfNone(Unbound);
+}
+
+public sealed class PixelTable : KernelResource {
     public ImmutableArray<Vector4> Texels { get; }
     public int Width { get; }
 
@@ -24,34 +45,239 @@ public sealed class PixelTable {
         };
 }
 
-public record PixelKernel {
-    private static readonly ConditionalWeakTable<Type, string> s_entries = [];
-    private readonly ReadOnlyMemory<byte> _parameters;
-    private readonly ReadOnlyMemory<byte> _companion;
+public closed class KernelRows(int count, int stride) : KernelResource {
+    public int Count { get; } = count;
+    public int Stride { get; } = stride;
 
-    public Assembly Library { get; init; }
-    public string Entry { get; init; }
-    public ReadOnlyMemory<byte> Parameters { get => _parameters; init => _parameters = value.ToArray(); }
-    public ReadOnlyMemory<byte> Companion { get => _companion; init => _companion = value.ToArray(); }
-    public Seq<(int Offset, Picture Plane)> Planes { get; init; } = [];
-    public Seq<PixelTable> Tables { get; init; } = [];
-    public Seq<(int Index, uint Value)> Constants { get; init; } = [];
-    public long Taps { get; init; } = 1L;
-    public Option<PixelExtent> Block { get; init; }
-    public Option<PixelExtent> Group { get; init; }
-    public bool SupportsRegions { get; init; }
+    public sealed class Stated : KernelRows {
+        public BoundRecord<KernelResource> Record { get; }
 
-    public PixelKernel(Assembly library, string entry, long taps, ReadOnlyMemory<byte> parameters = default) : this(library, entry, parameters.ToArray()) => Taps = taps;
+        internal Stated(BoundRecord<KernelResource> record, int stride) : base(record.Bytes.Length / stride, stride) => Record = record;
+    }
 
-    private protected PixelKernel(Assembly library, string entry, byte[] parameters)
-        => (Library, Entry, _parameters) = (library, entry, parameters);
+    public sealed class Written : KernelRows {
+        public KernelRun Run { get; }
+        public int Output { get; }
 
-    public static string DefaultEntry<TParameters>() where TParameters : unmanaged => DefaultEntry(typeof(TParameters));
+        internal Written(KernelRun run, int output, int count, int stride) : base(count, stride) => (Run, Output) = (run, output);
+    }
 
-    public static string DefaultEntry(Type operation) => s_entries.GetValue(operation, static type => JsonNamingPolicy.SnakeCaseLower.ConvertName(type.Name));
+    public sealed class Held(IGpuResource resource, int count, int stride, long offset = 0L) : KernelRows(count, stride) {
+        public IGpuResource Resource { get; } = resource;
+        public long Offset { get; } = offset;
+    }
+
+    public static KernelRows Of<T>(params ReadOnlySpan<T> rows) where T : unmanaged => new Stated(new(MemoryMarshal.AsBytes(rows).ToArray(), []), Unsafe.SizeOf<T>());
+
+    [Description("Rows whose texture fields come from the function each is handed, as for a record")]
+    public static KernelRows Of<TRow, T>(Seq<TRow> rows, Func<Func<KernelResource, KernelHandle>, TRow, T> stated) where T : unmanaged
+        => new Stated(BoundRecord.Stacked(rows.Map(row => BoundRecord.Of<T, KernelResource>(bind => stated(bind, row)))), Unsafe.SizeOf<T>());
 }
 
-public sealed record PixelKernel<TParameters> : PixelKernel where TParameters : unmanaged {
-    public PixelKernel(TParameters values, long taps = 1L)
-        : base(typeof(TParameters).Assembly, DefaultEntry<TParameters>(), MemoryMarshal.AsBytes(new ReadOnlySpan<TParameters>(in values)).ToArray()) => Taps = taps;
+public closed class KernelVolume : KernelResource {
+    public sealed class Written : KernelVolume {
+        public KernelRun Run { get; }
+        public int Output { get; }
+
+        internal Written(KernelRun run, int output) => (Run, Output) = (run, output);
+    }
+
+    public sealed class Held(IGpuResource resource) : KernelVolume {
+        public IGpuResource Resource { get; } = resource;
+    }
+}
+
+// --- [KERNELS]
+
+public readonly record struct KernelHandle {
+    internal ulong Place { get; init; }
+
+    public static implicit operator metal_table_texture(KernelHandle bound) => new() { handle = bound.Place };
+
+    public static implicit operator metal_table_texture_3d(KernelHandle bound) => new() { handle = bound.Place };
+}
+
+public sealed record BoundRecord<TSource>(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, TSource Source)> Handles) {
+    private static int HeaderSize => Unsafe.SizeOf<metal_step_header>();
+
+    private static int Aligned(int size) => checked((size + HeaderSize - 1) / HeaderSize * HeaderSize);
+
+    [Description("This record with others after it, each behind a header that states its length")]
+    public BoundRecord<TSource> Followed(params Seq<BoundRecord<TSource>> steps) {
+        Seq<BoundRecord<TSource>> stated = steps.Strict();
+        byte[] bytes = Extended(stated.Fold(0, static (size, step) => checked(size + HeaderSize + Aligned(step.Bytes.Length))));
+        return new(bytes, stated.Fold((Offset: Aligned(Bytes.Length), Handles), (held, step) => {
+            int stride = HeaderSize + Aligned(step.Bytes.Length);
+            int body = held.Offset + HeaderSize;
+            MemoryMarshal.Write(bytes.AsSpan(held.Offset), new metal_step_header { stride = (uint)stride });
+            step.Bytes.Span.CopyTo(bytes.AsSpan(body));
+            return (held.Offset + stride, held.Handles + step.Handles.Map(handle => (Offset: body + handle.Offset, handle.Source)));
+        }).Handles.Strict());
+    }
+
+    [Description("This record with plain rows after it, for a kernel that reads them as an array behind its record")]
+    public BoundRecord<TSource> Joined<T>(ReadOnlySpan<T> rows) where T : unmanaged {
+        ReadOnlySpan<byte> added = MemoryMarshal.AsBytes(rows);
+        byte[] bytes = Extended(added.Length);
+        added.CopyTo(bytes.AsSpan(Aligned(Bytes.Length)));
+        return this with { Bytes = bytes };
+    }
+
+    private byte[] Extended(int size) {
+        byte[] bytes = new byte[checked(Aligned(Bytes.Length) + size)];
+        Bytes.Span.CopyTo(bytes);
+        return bytes;
+    }
+}
+
+public static class BoundRecord {
+    private static class Slots<T> where T : unmanaged {
+        internal static readonly Seq<int> s_offsets = Within(typeof(T)).Map(static slot => slot.Shift + (slot.Path.IsEmpty ? 0 : Offset([.. slot.Path]))).Strict();
+
+        private static int Offset(FieldInfo[] path) {
+            object boxed = default(T);
+            TypedReference slot = TypedReference.MakeTypedReference(boxed, path);
+            ref byte start = ref Unsafe.As<T, byte>(ref Unsafe.Unbox<T>(boxed));
+            return (int)(path[^1].FieldType == typeof(metal_table_texture)
+                ? Unsafe.ByteOffset(ref start, ref Unsafe.As<metal_table_texture, byte>(ref __refvalue(slot, metal_table_texture)))
+                : Unsafe.ByteOffset(ref start, ref Unsafe.As<metal_table_texture_3d, byte>(ref __refvalue(slot, metal_table_texture_3d))));
+        }
+    }
+
+    public static BoundRecord<TSource> Of<T, TSource>(T record) where T : unmanaged => new(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in record)).ToArray(), []);
+
+    [Description("Record whose texture fields come from the function it is handed, which takes a source and answers a handle for the field")]
+    public static BoundRecord<TSource> Of<T, TSource>(Func<Func<TSource, KernelHandle>, T> record) where T : unmanaged {
+        List<TSource> sources = [with(Slots<T>.s_offsets.Count)];
+        BoundRecord<TSource> stated = Of<T, TSource>(record(source => {
+            sources.Add(source);
+            return new KernelHandle { Place = (ulong)sources.Count };
+        }));
+        return stated with {
+            Handles = (from offset in Slots<T>.s_offsets
+                       let place = MemoryMarshal.Read<ulong>(stated.Bytes.Span[offset..])
+                       where place is not 0UL
+                       select (Offset: offset, Source: sources[(int)place - 1])).Strict(),
+        };
+    }
+
+    [Description("Records one after another with nothing between, as the rows of an array")]
+    public static BoundRecord<TSource> Stacked<TSource>(Seq<BoundRecord<TSource>> rows) {
+        Seq<BoundRecord<TSource>> stated = rows.Strict();
+        byte[] bytes = new byte[stated.Fold(0, static (size, row) => checked(size + row.Bytes.Length))];
+        return new(bytes, stated.Fold((Offset: 0, Handles: Seq<(int Offset, TSource Source)>()), (held, row) => {
+            row.Bytes.Span.CopyTo(bytes.AsSpan(held.Offset));
+            return (held.Offset + row.Bytes.Length, held.Handles + row.Handles.Map(handle => (Offset: held.Offset + handle.Offset, handle.Source)));
+        }).Handles.Strict());
+    }
+
+    private static Seq<(Seq<FieldInfo> Path, int Shift)> Within(Type type)
+        => type switch {
+            _ when type == typeof(metal_table_texture) || type == typeof(metal_table_texture_3d) => [([], 0)], { IsPrimitive: true } or { IsEnum: true } => [],
+            _ when type.GetCustomAttribute<InlineArrayAttribute>() is { Length: var length }
+                && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is [var element] =>
+                from slot in Within(element.FieldType)
+                let path = element.Cons(slot.Path)
+                let stride = RuntimeHelpers.SizeOf(element.FieldType.TypeHandle)
+                from index in toSeq(Range(0, length))
+                select (path, slot.Shift + index * stride),
+            _ => toSeq(type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)).Bind(static field => Within(field.FieldType)
+                .Map(slot => (field.Cons(slot.Path), slot.Shift))),
+        };
+}
+
+[Description("Function of a compiled Metal library with the record it reads. Its textures and buffers find their slots in the order they are stated")]
+public sealed record PixelKernel(Assembly Library, string Entry) {
+    private const string Suffix = "_parameters";
+    private const string Prefix = "metal_";
+
+    private static readonly ConditionalWeakTable<Type, string> s_names = [];
+
+    public BoundRecord<KernelResource> Record { get; init; } = new(default, []);
+    public Seq<KernelResource> Reads { get; init; } = [];
+    public Seq<(int Index, uint Value)> Constants { get; init; } = [];
+
+    // --- [RECORDS]
+
+    [Description("Kernel named after its record in snake case, from the library beside the record")]
+    public static PixelKernel Of<T>(T record) where T : unmanaged => new(typeof(T).Assembly, Named(typeof(T))) { Record = BoundRecord.Of<T, KernelResource>(record) };
+
+    public static PixelKernel Of<T>(Func<Func<KernelResource, KernelHandle>, T> record) where T : unmanaged
+        => new(typeof(T).Assembly, Named(typeof(T))) { Record = BoundRecord.Of(record) };
+
+    public PixelKernel Followed(params Seq<PixelKernel> steps) => this with { Record = Record.Followed(steps.Map(static step => step.Record)) };
+
+    public PixelKernel Joined<T>(params ReadOnlySpan<T> rows) where T : unmanaged => this with { Record = Record.Joined(rows) };
+
+    // --- [NAMES]
+
+    public static string Named(Type record)
+        => s_names.GetValue(record, static type => JsonNamingPolicy.SnakeCaseLower.ConvertName(type.Name) switch {
+            var name when name.EndsWith(Suffix, StringComparison.Ordinal) => name[(name.StartsWith(Prefix, StringComparison.Ordinal) ? Prefix.Length : 0)..^Suffix.Length],
+            var name => name,
+        });
+
+    // --- [PICTURES]
+
+    public Picture Drawn(PixelExtent extent, params Seq<KernelResource> reads) => new KernelRun(this with { Reads = reads }, new KernelOutput.Picture(extent)).Picture();
+}
+
+[Description("How often a kernel runs. Without one it runs once for each pixel of the first picture it writes, or reads where it writes none")]
+public sealed record KernelGrid {
+    public int Width { get; }
+    public int Height { get; }
+    public int Depth { get; }
+    public bool Grouped { get; }
+    public bool Tiled { get; }
+
+    private KernelGrid(int width, int height, int depth, bool grouped, bool tiled = false) => (Width, Height, Depth, Grouped, Tiled) = (width, height, depth, grouped, tiled);
+
+    [Description("So many threads")]
+    public static KernelGrid Threads(int width, int height = 1, int depth = 1) => new(width, height, depth, grouped: false);
+
+    [Description("So many threadgroups of the size the kernel was compiled for")]
+    public static KernelGrid Groups(int width, int height = 1, int depth = 1) => new(width, height, depth, grouped: true);
+
+    [Description("One threadgroup for each tile of so many pixels")]
+    public static KernelGrid Tiles(int width, int height) => new(width, height, 1, grouped: true, tiled: true);
+}
+
+[Description("What a kernel writes: a picture, a volume or rows of its own, or a resource it changes in place")]
+public closed record KernelOutput {
+    public sealed record Picture(Option<PixelExtent> Extent = default, int Channels = 4) : KernelOutput {
+        [Description("Picture whose size this one takes where no extent is stated. The kernel need not read it")]
+        public Option<Imaging.Picture> Like { get; init; }
+    }
+
+    public sealed record Volume(PixelExtent Extent, int Depth, int Channels = 4) : KernelOutput;
+
+    public sealed record Rows(int Count, int Stride) : KernelOutput {
+        public static Rows Of<T>(int count) where T : unmanaged => new(count, Unsafe.SizeOf<T>());
+    }
+
+    public sealed record Updated(KernelResource Prior) : KernelOutput;
+}
+
+[Description("One run of a kernel. Each output is what a later kernel or picture reads, and one run serves all its readers")]
+public sealed class KernelRun(PixelKernel kernel, params Seq<KernelOutput> outputs) {
+    public PixelKernel Kernel { get; } = kernel;
+    public Seq<KernelOutput> Outputs { get; } = outputs.Strict();
+    public Option<KernelGrid> Grid { get; init; }
+    public int GroupBytes { get; init; }
+
+    public Picture Picture(int output = 0) => new Picture.Kernel(this, output);
+
+    public KernelVolume Volume(int output = 0) => new KernelVolume.Written(this, output);
+
+    public KernelRows Rows(int output = 0) {
+        (int count, int stride) = Outputs.At(output).Map(Shape).IfNone((0, 0));
+        return new KernelRows.Written(this, output, count, stride);
+
+        static (int Count, int Stride) Shape(KernelOutput written)
+            => written switch {
+                KernelOutput.Rows rows => (rows.Count, rows.Stride),
+                KernelOutput.Updated { Prior: KernelRows rows } => (rows.Count, rows.Stride),
+                KernelOutput.Updated or KernelOutput.Picture or KernelOutput.Volume => (0, 0),
+            };
+    }
 }

@@ -14,6 +14,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 
@@ -336,17 +337,17 @@ internal static class Upscaling {
                 response = (float)pass.Settings.Response.TotalSeconds, clip = pass.Settings.Clip, certainty = pass.Settings.Certainty,
                 separation = pass.Settings.Separation, turn = (float)pass.Settings.Turn.Radians, exposure = pass.Exposure,
             }
-            let kernel = Parameters.Of(new History_parameters {
+            let kernel = KernelRecord.Of(new History_parameters {
                 accumulation = settings, depth = ShaderTypes.Metered,
                 motion = new motion_field { across = Vector2.UnitX, down = Vector2.UnitY, span = -1f, confident = 1u },
-            }).Called("history_accumulate", 56L)
-            from accumulated in kernel.Encode(scope.Stream, frames.Next[0],
-                [.. frames.Next.Tail.Map(Some), Some(source), Some(motion), Some(depth), normal, .. frames.Prior.Map(Some)])
+            }).Called(ShaderFunction.HistoryAccumulate)
+            from accumulated in kernel.Encode(scope.Stream,
+                [.. frames.Next.Map(Some), Some(source), Some(motion), Some(depth), normal, .. frames.Prior.Map(Some)])
             from recorded in IO.lift(() => held.Value.Recorded(scope.Stream.RootCommandBuffer))
             from mean in IO.lift(frames.Turned)
             from filtered in pass.Filter.Match(filter => Filtered(scope, frames.Prior, extent, settings, filter), () => IO.pure(mean))
             from wrapped in scope.Wrap(filtered)
-            from shown in scope.Dispatch("present_copy", destination, [wrapped])
+            from shown in scope.Dispatch(new KernelRecord(ShaderFunction.PresentCopy), destination, [wrapped])
             select shown).Bracket();
 
     private static IO<IMTLTexture> Filtered(CommandScope scope, Seq<IMTLTexture> history, PixelExtent extent, metal_accumulation settings, AccumulationFilter filter)
@@ -356,8 +357,8 @@ internal static class Upscaling {
                select (Color: color, State: state)).As()
            from smoothed in toSeq(Range(0, filter.Rounds)).FoldM((Color: history[0], State: history[1]), (source, round) =>
                from target in IO.pure(targets[round % targets.Count])
-               from encoded in Parameters.Of(new History_filter { accumulation = settings, settled = filter.Settled, stride = 1u << round }).Called("history_filter", 96L)
-                   .Encode(scope.Stream, target.Color, [Some(target.State), Some(source.Color), Some(source.State), Some(history[2])])
+               from encoded in KernelRecord.Of(new History_filter { accumulation = settings, settled = filter.Settled, stride = 1u << round }).Called(ShaderFunction.HistoryFilter)
+                   .Encode(scope.Stream, [Some(target.Color), Some(target.State), Some(source.Color), Some(source.State), Some(history[2])])
                select target)
            select smoothed.Color;
 
@@ -438,7 +439,7 @@ internal static class Upscaling {
                   from wrapped in scope.Wrap(texture)
                   from texel in IO.lift(PixelExtent.Validated(1, 1))
                   from sampled in Resampling.Bilinear(scope, image, texel)
-                  from converted in scope.Dispatch("image_first_channel", wrapped, [sampled])
+                  from converted in scope.Dispatch(new KernelRecord(ShaderFunction.ImageFirstChannel), wrapped, [sampled])
                   select texture
             select half).As();
 }

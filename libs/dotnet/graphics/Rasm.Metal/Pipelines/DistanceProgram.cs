@@ -1,18 +1,17 @@
 using System.Numerics;
 using Rasm.Imaging.Patterns;
+using Rasm.Metal.Pictures;
 
 namespace Rasm.Metal.Pipelines;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal readonly record struct DistanceProgram(Seq<metal_field_instruction_parameters> Steps, int Depth) {
-    internal static Fin<(Parameters Record, int Instructions)> Encode(
-        DistanceField field, Matrix3x2 frame, Func<metal_field_program_parameters, Parameters> header) {
+    internal static Fin<KernelRecord> Encode(
+        DistanceField field, Matrix3x2 frame, Func<metal_field_program_parameters, KernelRecord> header) {
         (Seq<metal_field_instruction_parameters> steps, int depth) = Lower(field, frame).Run();
-        int count = steps.Count;
         return Fault.Unless(depth <= (int)metal_field_limit.stack, MetalReason.Overflow, (depth, metal_field_limit.stack))
-            .Map(_ => (header(new metal_field_program_parameters { count = (uint)count, depth = (uint)depth })
-                .Record(steps), count));
+            .Map(_ => header(new metal_field_program_parameters { count = (uint)steps.Count, depth = (uint)depth }).Followed(steps.Map(static step => KernelRecord.Of(step))));
     }
 
     private static Trampoline<DistanceProgram> Lower(DistanceField field, Matrix3x2 frame)

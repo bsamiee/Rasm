@@ -9,7 +9,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
-using static Rasm.Metal.Pipelines.KernelPrograms;
+using static Rasm.Metal.Pictures.KernelRecord;
 using static Rasm.Metal.Pipelines.PixelKernels;
 
 namespace Rasm.Metal.Passes;
@@ -33,34 +33,22 @@ internal static class Particles {
         => rule.Order <= InternalMetalTypes.particle_most_nodes ? rule : new(rule.IntervalBegin, rule.IntervalEnd, (int)InternalMetalTypes.particle_most_nodes);
 
     private static Fin<Work> Encode(ProceduralField.Particles particles, PixelExtent extent, int band, Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> lattices) {
-        bool emitted = particles.Emitter.Z > 0f;
-        bool windy = particles.Turbulence is not 0f && particles.Eddy > 0f;
-        bool stationary = !windy && particles.Velocity == Vector2.Zero && particles.Gravity is 0f && particles.Twinkle is 0f
-            && (!particles.Covering || particles.Incandescence <= 0f || particles.Fade is 0f);
-        double frame = (double)extent.Width / extent.ShortSide;
-        long candidates = long.CreateSaturating(lattices.Sum(held => held.Window.W * (emitted ? held.Window.Z
-            : double.Clamp(held.Window.Z + 1d - double.Floor(frame / held.Window.X), 1d, held.Window.Z))));
         metal_noise_source_parameters wind = particles.Wind.Parameters();
         return from motes in PixelExtent.Validated((int)Motes(lattices), (extent.Height - 1) / band + 1)
                from lattice in PixelTable.Row(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)).AsSpan())
                from nodes in PixelTable.Row([.. particles.Nodes.Map(static node => new Vector4(node, 0f, 0f))])
                from quadrature in Quadrature
-               from block in PixelExtent.Validated(1, (int)InternalMetalTypes.particle_field_planes)
-               from planes in PixelExtent.Validated(motes.Width, block.Height * motes.Height)
-               let placement = lattices.Count + (windy ? (particles.Shutter > 0d ? 4L : 2L) * (1L + (long)float.Ceiling(wind.octaves.detail)) : 0L)
-                   + (particles.Twinkle is 0f || particles.Radiance.IsNone ? 0L : particles.Shutter > 0d ? 4L : 1L)
-               let arcs = (particles.Gravity is 0f ? 1L : 2L) * (emitted ? 2L : 1L)
-               let paints = particles.Shutter is 0d ? 1L : arcs * (stationary ? 1L : nodes.Width)
-               let field = new Picture.Kernel(Parameters.Bound(
-                   (Func<Picture, metal_table_texture> bind) => new Dust_field { particles = Layered(bind), width = (uint)extent.Width, height = (uint)extent.Height },
-                   (value, reads) => new PixelKernel<Dust_field>(value) { Taps = placement, Block = Some(block), Tables = [lattice], Planes = reads }), [], planes)
+               from planes in PixelExtent.Validated(motes.Width, (int)InternalMetalTypes.particle_field_planes * motes.Height)
+               let field = new KernelRun(PixelKernel.Of(bind => new Dust_field {
+                   particles = Layered(plane => bind(plane)), width = (uint)extent.Width, height = (uint)extent.Height,
+               }) with { Reads = [lattice] }, new KernelOutput.Picture(planes)) { Grid = KernelGrid.Threads(motes.Width, motes.Height) }.Picture()
                let bounds = new Picture.Filtered(field, new ImageFilter.Crop(new Rectangle(0, 0, motes.Width, motes.Height)))
-               select (Work)Dispatch(Layered,
+               select (Work)Dispatch(bind => Layered(plane => bind(plane)),
                    [
                        new Picture.Sorted(bounds, s_descending),
                        ColorKernels.Table([.. particles.Colors.Samples, .. particles.Coating.Samples, .. particles.Glow.Samples], particles.Encoding.Transfer),
-                       field,
-                   ], taps: motes.Width + candidates * (block.Height - 1L + paints), tables: [nodes, quadrature]);
+                       field, nodes, quadrature,
+                   ]);
 
         Particle_layer Layered(Func<Picture, metal_table_texture> bind)
             => new() {

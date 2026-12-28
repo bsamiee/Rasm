@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Patterns;
@@ -18,11 +17,11 @@ internal static class Atmospheres {
     internal static Fin<Work> Encode(ProceduralField.AirTable table)
         => table.Kind.Switch(
             table.Air,
-            depths: static air => new Work.Kernel(Parameters.Of(air.medium).Called("atmosphere_optical_depth", 64L)),
+            depths: static air => new Work.Kernel(KernelRecord.Of(air.medium).Called(ShaderFunction.AtmosphereOpticalDepth)),
             scattering: static air => Table(air, AirTableKind.Depths)
-                .Map<Work>(depths => new Work.Kernel(Parameters.Of(air.medium).Called("atmosphere_multiple_scattering", 32L * 32L), [depths])),
+                .Map<Work>(depths => new Work.Kernel(KernelRecord.Of(air.medium).Called(ShaderFunction.AtmosphereMultipleScattering), [depths])),
             radiance: static air => (Table(air, AirTableKind.Depths), Table(air, AirTableKind.Scattering))
-                .Apply(Work (depths, scattered) => new Work.Kernel(Parameters.Of(air).Called("clear_sky_scattering", air.samples), [depths, scattered])).As());
+                .Apply(Work (depths, scattered) => new Work.Kernel(KernelRecord.Of(air).Called(ShaderFunction.ClearSkyScattering), [depths, scattered])).As());
 
     private static Fin<Picture> Table(shader_sky_air air, AirTableKind kind)
         => PixelExtent.Validated(kind.Width, kind.Height).Map(Picture (size) => new Picture.Generated(size, new ProceduralField.AirTable(kind == AirTableKind.Radiance ? air : new() { medium = air.medium }, kind)));
@@ -33,14 +32,14 @@ internal static class Atmospheres {
         => (Table(sky.Air, AirTableKind.Radiance), Table(sky.Air, AirTableKind.Depths)).Apply((radiance, depths) => {
             float sine = float.Sin(sky.Air.solar_radius);
             float area = float.Pi * sine * sine * (1f - sky.Limb / 3f);
-            KernelDispatch drawn = KernelPrograms.Kernel(new shader_clear_sky {
+            KernelRecord drawn = KernelRecord.Of(new shader_clear_sky {
                 camera = sky.Camera.Parameters(), sun = sky.Air.sun, solar_radiance = sky.Air.irradiance / area, exposure = 1f,
                 solar_radius = sky.Air.solar_radius, limb_darkening = sky.Limb, observer_radius = sky.Air.medium.planet_radius + sky.Air.altitude, output_limit = float.MaxValue,
-            }, 8L) with { Companion = Bytes(sky.Air.medium) };
-            return Work.Draw((radiance, depths, Drawn: drawn.Parameters, drawn.Companion), new TensorImage(extent), static (scope, state, destination) =>
+            }).Called(ShaderFunction.ClearSky) with { Buffers = [KernelRecord.Rows(sky.Air.medium)] };
+            return Work.Draw((radiance, depths, Drawn: drawn), new TensorImage(extent), static (scope, state, destination) =>
                 from light in scope.Image(state.radiance)
                 from depth in scope.Image(state.depths)
-                from written in scope.DispatchSlots(state.Drawn.Called("clear_sky", 8L) with { Companion = state.Companion }, destination, [Some(light), None, Some(depth)])
+                from written in scope.Dispatch(state.Drawn, destination, [Some(light), None, Some(depth)])
                 select written);
         }).As();
 
@@ -51,8 +50,8 @@ internal static class Atmospheres {
                 from light in scope.Image(state.scattered)
                 from surfaces in scope.Image(state.layer.Depth)
                 from shade in Shaded(scope, state.layer.Clouds, state.layer.Air, state.layer.Cells)
-                from drawn in (Parameters.Of(state.layer.Clouds).Called("cloud_layer", state.layer.Clouds.march.samples * (state.layer.Clouds.near_steps + 3L)) with { Companion = Bytes(state.layer.Air) })
-                    .Encode(scope.Stream, destination.Texture, [Some(shade), Some(depth.Texture), Some(light.Texture), Some(surfaces.Texture)], inlineWeights: Words(state.layer.Camera.Metric()))
+                from drawn in (KernelRecord.Of(state.layer.Clouds).Called(ShaderFunction.CloudLayer) with { Buffers = [KernelRecord.Rows(state.layer.Air), KernelRecord.Rows(state.layer.Camera.Metric())] })
+                    .Encode(scope.Stream, [Some(destination.Texture), Some(shade), Some(depth.Texture), Some(light.Texture), Some(surfaces.Texture)])
                 select drawn)).As();
 
     internal static Fin<Work> Encode(ProceduralField.AirLayer layer, PixelExtent extent)
@@ -63,9 +62,8 @@ internal static class Atmospheres {
                  from surfaces in scope.Image(state.layer.Depth)
                  from slices in Fourier.Slices(scope, destination)
                  from shade in state.layer.Clouds.Traverse(clouds => Shaded(scope, clouds, state.layer.Air, state.layer.Cells)).As()
-                 from drawn in (Parameters.Of(state.layer.Clouds.IfNone(default(metal_cloud_layer))).Called("air_layer", state.layer.Air.samples * 4L) with { Companion = Bytes(state.layer.Air) })
-                     .Encode(scope.Stream, slices[0].Texture, [Some(slices[1].Texture), None, Some(surfaces.Texture), Some(depth.Texture), Some(light.Texture), shade],
-                         inlineWeights: Words(state.layer.Camera.Metric()))
+                 from drawn in (KernelRecord.Of(state.layer.Clouds.IfNone(default(metal_cloud_layer))).Called(ShaderFunction.AirLayer) with { Buffers = [KernelRecord.Rows(state.layer.Air), KernelRecord.Rows(state.layer.Camera.Metric())] })
+                     .Encode(scope.Stream, [Some(slices[0].Texture), Some(slices[1].Texture), None, Some(surfaces.Texture), Some(depth.Texture), Some(light.Texture), shade])
                  select drawn).Bracket())).As();
 
     internal static Work Encode(ProceduralField.Slice slice, PixelExtent extent)
@@ -79,10 +77,6 @@ internal static class Atmospheres {
             TextureType = MTLTextureType.k3D, PixelFormat = MTLPixelFormat.RGBA16Float, Width = (nuint)cells, Height = (nuint)(cells / 4), Depth = (nuint)cells,
             StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
         })
-           from filled in (Parameters.Of(clouds).Called("cloud_shading", 4L * clouds.shadow_steps) with { Companion = Bytes(air) }).Encode(scope.Stream, shade, [])
+           from filled in (KernelRecord.Of(clouds).Called(ShaderFunction.CloudShading) with { Buffers = [KernelRecord.Rows(air)] }).Encode(scope.Stream, [Some(shade)])
            select shade;
-
-    private static ReadOnlyMemory<byte> Bytes<T>(T record) where T : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in record)).ToArray();
-
-    private static ReadOnlyMemory<float> Words(metal_depth_view view) => MemoryMarshal.Cast<metal_depth_view, float>(new ReadOnlySpan<metal_depth_view>(in view)).ToArray();
 }

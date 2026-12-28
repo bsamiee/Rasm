@@ -52,7 +52,7 @@ internal sealed class ResourceHold<T> : IDisposable where T : class, IMTLResourc
                 : unit);
 }
 
-public sealed class TextureLease : IDisposable {
+public sealed class TextureLease : IGpuResource, IDisposable {
     private readonly ResourceHold<IMTLTexture> _hold;
 
     public IMTLTexture Texture => _hold.Resource;
@@ -60,6 +60,8 @@ public sealed class TextureLease : IDisposable {
 
     [Description("Digest of the pixels the texture was filled from, and none for a texture the GPU writes")]
     public Option<UInt128> Digest { get; }
+
+    Option<UInt128> IGpuResource.Version => Digest;
 
     internal TextureLease(ResourceHold<IMTLTexture> hold, TextureShape shape, Option<UInt128> digest = default) => (_hold, Shape, Digest) = (hold, shape, digest);
 
@@ -79,13 +81,15 @@ public sealed class TextureLease : IDisposable {
     public void Dispose() => _hold.Dispose();
 }
 
-public sealed class BufferLease : IDisposable {
+public sealed class BufferLease : IGpuResource, IDisposable {
     private readonly ResourceHold<IMTLBuffer> _hold;
 
     [Description("The buffer, which can be longer than the lease")]
     public IMTLBuffer Buffer => _hold.Resource;
 
     public nuint Length { get; }
+
+    Option<UInt128> IGpuResource.Version => None;
 
     internal BufferLease(ResourceHold<IMTLBuffer> hold, nuint length) => (_hold, Length) = (hold, length);
 

@@ -13,6 +13,6 @@ internal static class Enhancements {
     internal static Fin<Work> Encode(Enhancement field, PixelExtent extent)
         => field switch {
             Enhancement.Veil veil => Fault.Unless(veil.Density is >= 0f and < float.PositiveInfinity, ImagingReason.Range, veil)
-                .Map(Work (_) => new Work.Kernel(Parameters.Of(new Depth_veil { density = veil.Density }).Called("imaging_depth_veil"), [veil.Distances], [])),
+                .Map(Work (_) => new Work.Kernel(KernelRecord.Of(new Depth_veil { density = veil.Density }).Called(ShaderFunction.ImagingDepthVeil), [veil.Distances])),
         };
 }

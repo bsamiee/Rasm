@@ -56,7 +56,7 @@ public class PictureGraphBenchmarks {
     }
 
     private PictureGraph Lower(Picture root)
-        => PictureGraph.Lowered(root, _readings, static source => throw new InvalidOperationException(source.ToString()), DigestValidator.Required(_support)).ThrowIfFail();
+        => PictureGraph.Lowered(root, _readings, static source => throw new InvalidOperationException(source.ToString()), static _ => false, DigestValidator.Required(_support)).ThrowIfFail();
 
     private Seq<Node> Compiled() {
         PictureGraph graph = Lower(DigestValidator.Required(_pass));

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Drawing;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using BitFaster.Caching;
 using CoreImage;
@@ -148,13 +149,17 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     // --- [FRAMES]
 
     [Description("Whether this renderer can draw the picture, found before anything is recorded")]
-    public Fin<Unit> Accepts(Picture picture) => PictureGraph.Lowered(picture, [], Contents, Support).Map(static _ => unit);
+    public Fin<Unit> Accepts(Picture picture) => PictureGraph.Lowered(picture, [], Contents, _shared.Pipelines.Stitchable, Support).Map(static _ => unit);
 
     [Description("Draws a picture into a caller's textures and returns once the work is committed. Refused, failed or cancelled before that, the target keeps what it held")]
     public IO<Submission> Submit(Picture picture, FrameTextures frame, Seq<Picture.Measured> readings = default, Option<IProgress<double>> progress = default)
         => (from ended in use(() => frame, static textures => IO.lift(textures.Raised))
             from submission in Submitted(frame.Pace, stream => Encoded(stream, Some(frame), picture, progress, None, readings.Distinct().Strict()).Map(static _ => unit))
             select submission).BracketFail();
+
+    [Description("Runs a kernel for what it writes into textures and buffers its caller holds")]
+    public IO<Submission> Submit(KernelRun run, GpuPace? pace = null)
+        => Submitted(pace ?? Pace, stream => Encoded(stream, None, run, None, None, [], nameof(KernelRun), static _ => IO.pure(unit), static _ => None));
 
     [Description("Copies a texture into another on this GPU, converted to that one's format and color")]
     public IO<Submission> Copy(FrameTexture source, FrameTexture destination, Option<Rectangle> region = default,
@@ -192,7 +197,15 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     private IO<IMTLTexture> Encoded(
         CommandStream buffer, Option<FrameTextures> frame, Picture pass, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<Picture.Measured> readings)
-        => from graph in IO.lift(() => PictureGraph.Lowered(pass, readings, Contents, Support, supplied))
+        => Encoded(buffer, frame, pass, progress, supplied, readings, frame.IsSome ? nameof(Picture.Frame) : nameof(Rendered), scope =>
+            from image in scope.Image(pass)
+            from read in readings.MapM(reading => scope.Image(reading).Bind(image => buffer.Reading(reading, image)))
+            select image.Texture, static texture => Some(texture));
+
+    private IO<T> Encoded<T>(
+        CommandStream buffer, Option<FrameTextures> frame, GraphItem root, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<Picture.Measured> readings,
+        string name, Func<CommandScope, IO<T>> made, Func<T, Option<IMTLTexture>> drawn)
+        => from graph in IO.lift(() => PictureGraph.Lowered(root, readings, Contents, _shared.Pipelines.Stitchable, Support, supplied))
            let bound = frame.ToSeq().Bind(textures => graph.Identified().Choose(entry =>
                Optional(entry.Node.Work as Work.Supplied).Bind(textures.Bound)
                    .Map(plane => (entry.Node.Digest, Plane: plane, Read: textures.Settled && entry.Required && plane.Digest.IsNone)))).Strict()
@@ -202,19 +215,17 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
            let contents = toHashMap(bound.Choose(entry => (entry.Plane.Digest || digests.Find(entry.Plane.Texture.Handle)).Map(digest => (entry.Digest, digest))))
            from observed in IO.lift(() => buffer.Resources.Observe(contents))
            let nodes = graph.Compiled(contents, buffer.Resources.Found)
-           let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(frame.IsSome ? nameof(Picture.Frame) : nameof(Rendered))
+           let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(name)
            from scope in IO.lift(() => {
                buffer.Label = operation;
                CommandScope opened = new(this, buffer, frame, graph, operation, nodes.Count, StartSpan(operation), progress);
                buffer.OnDrop(opened.Drop);
                return opened;
            })
-           from root in (from image in scope.Encoded(nodes, pass)
-                         from read in readings.MapM(reading => scope.Image(reading).Bind(image => buffer.Reading(reading, image)))
-                         select image.Texture).Bracket().MapFail(scope.Abandon)
+           from result in scope.Encoded(nodes, root).Bind(_ => made(scope)).Bracket().MapFail(scope.Abandon)
            from released in IO.lift(scope.Drained)
-           from _ in IO.lift(() => scope.Finished(root).MapFail(scope.Abandon))
-           select root;
+           from _ in IO.lift(() => scope.Finished(drawn(result)).MapFail(scope.Abandon))
+           select result;
 
     private static Activity? StartSpan(string operation) {
         Activity? prior = Activity.Current;
@@ -232,10 +243,11 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     // --- [CONTENT]
 
-    private static Fin<UInt128> Contents(ImageSource source)
+    internal static Fin<UInt128> Contents(ImageSource source)
         => source switch {
             ImageSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
             ImageSource.File file => TextureCache.Digest(file, new FileInfo(file.Path)),
+            ImageSource.Held held => held.Resource.Identity,
         };
 
     [Description("A caller's texture as a lease that states what it holds now, so pictures made from it are kept for reuse. What writes it must have ended")]
@@ -244,16 +256,16 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private unsafe IO<UInt128> Digest(IMTLTexture texture)
         => (from readable in IO.lift(() => Fault.Unless(texture.Supports(Device, MTLTextureUsage.ShaderRead), ImagingReason.Unsupported,
                 (texture.Label, texture.TextureType, texture.StorageMode, texture.Usage)))
-            from pipeline in use(_shared.Pipelines.Kernel(Parameters.NoArguments.Called("texture_digest")))
+            from pipeline in use(_shared.Pipelines.Kernel(new KernelRecord(ShaderFunction.TextureDigest)))
             from sum in use(IO.lift(() => Textures.Leased<UInt128>([UInt128.Zero])))
             from hashed in Finished(GpuPace.Frame, stream => CommandStream.Encoded(() => {
-                ignore(stream.Settled().Spent(new WorkKey("texture_digest"), (double)texture.Width * texture.Height));
+                ignore(stream.Settled().Spent(new WorkKey(nameof(ShaderFunction.TextureDigest)), (double)texture.Width * texture.Height));
                 return stream.RootCommandBuffer.ComputeCommandEncoder;
             }, pass => {
                 pass.SetComputePipelineState(pipeline.Value.State);
                 pass.SetTexture(texture, 0);
                 pass.SetBuffer(sum.UsedBy(new GpuCommands(stream)), 0, 0);
-                pass.DispatchThreads(texture.DispatchSize, KernelDispatch.Group(pipeline.Value.State, texture.DispatchSize));
+                pass.DispatchThreads(texture.DispatchSize, KernelRecord.Group(pipeline.Value.State, texture.DispatchSize));
             }, texture.Label ?? nameof(Identified)))
             from digest in IO.lift(() => *(UInt128*)sum.Buffer.Contents)
             select digest).Bracket();
@@ -285,6 +297,26 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                         from value in collect(stream, pending)
                         select value).Bracket());
 
+    [Description("Rows of a buffer a kernel wrote or its caller holds, copied for the CPU once the work before them has ended")]
+    public unsafe IO<ReadOnlyMemory<T>> Read<T>(KernelRows rows) where T : unmanaged {
+        nuint length = (nuint)rows.Count * (nuint)rows.Stride;
+        return (from alike in IO.lift(() => Fault.Unless(rows.Stride == Unsafe.SizeOf<T>(), MetalReason.Mismatch, (typeof(T), rows.Stride)))
+                from read in use(IO.lift(() => Textures.Leased(nuint.Max(1, length), MTLResourceOptions.StorageModeShared | MTLResourceOptions.HazardTrackingModeTracked)))
+                from copied in rows.Count is 0 ? IO.pure(unit) : Finished(Pace, stream => from source in Stored(stream)
+                                                                                          from placed in stream.Blit(blit => blit.CopyFromBuffer(source.Buffer, source.Offset, read.UsedBy(new GpuCommands(stream)), 0, length))
+                                                                                          select placed)
+                from held in IO.lift(() => (ReadOnlyMemory<T>)new ReadOnlySpan<T>((void*)read.Buffer.Contents, rows.Count).ToArray())
+                select held).Bracket();
+
+        IO<BufferRange> Stored(CommandStream stream)
+            => rows switch {
+                KernelRows.Held held => IO.lift(() => held.Resource.Buffer(stream.Resources)).Map(buffer => new BufferRange(buffer, (nuint)held.Offset)),
+                KernelRows.Stated stated => IO.lift(() => Textures.Leased<byte>(stated.Record.Bytes.Span).Map(stream.Resources.Hold)).Map(static lease => new BufferRange(lease.Buffer)),
+                KernelRows.Written => Encoded(stream, None, rows, None, None, [], nameof(KernelRows), scope => scope.Rows(rows).Bind(static buffer =>
+                    IO.lift(buffer is BufferRange range ? Fin.Succ(range) : Fault.Of(MetalReason.Missing, nameof(KernelRows)))), static _ => None),
+            };
+    }
+
     [Description("A lease the CPU can read in place. A texture private to the GPU is copied once all it was submitted for has ended")]
     public IO<TextureLease> Mapped(TextureLease source)
         => source.Texture is { Buffer.StorageMode: MTLStorageMode.Shared }
@@ -302,13 +334,13 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                && held.ForAll(prior => prior.Supports(Device, MTLTextureUsage.ShaderRead) && !prior.SharesStorage(layers))
                && layers.Supports(Device, MTLTextureUsage.ShaderWrite) && !slices.SharesStorage(layers), ImagingReason.Unsupported, slices))
            from aligned in IO.lift(() => Fault.Unless(Seq(slices).Concat(held).ForAll(read => (read.Width, read.Height) == (layers.Width, layers.Height)), MetalReason.Mismatch, slices))
-           let exposure = Parameters.Of(new Film_exposure {
+           let exposure = KernelRecord.Of(new Film_exposure {
                light = capture.Holding.Map(reflectance: film_light_code.reflectance, radiance: film_light_code.radiance),
                shortest = (float)capture.Shortest.Micrometers, interval = (float)capture.Interval.Micrometers, flicker = capture.Flicker,
-           }).Called("imaging_film_exposure", (long)slices.ArrayLength)
+           }).Called(ShaderFunction.ImagingFilmExposure)
            from captured in Submitted(Pace, stream =>
                from prepared in Encoded(stream, None, table, None, None, [])
-               from issued in exposure.Encode(stream, layers, [None, Some(slices), held, Some(prepared)])
+               from issued in exposure.Encode(stream, [Some(layers), None, Some(slices), held, Some(prepared)])
                select issued)
            select captured;
 
@@ -317,7 +349,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                && float.IsNormal(texelSizeInMeters.Y) && texelSizeInMeters.Y > 0f, ImagingReason.Unsupported, texelSizeInMeters))
            let wrap = edges.IfNone((WrapMode.Clamp, WrapMode.Clamp))
            let domain = new Relief_domain { texel_size = texelSizeInMeters, across = wrap.Across.Code, down = wrap.Down.Code }
-           from drawn in HeightNormals(Parameters.NoArguments.Called("height_normals", 5L) with { Companion = Parameters.Of(domain).Bytes }, [heights], destination)
+           from drawn in HeightNormals(new KernelRecord(ShaderFunction.HeightNormals) with { Buffers = [KernelRecord.Rows(domain)] }, [heights], destination)
            select drawn;
 
     public IO<Submission> HeightNormals(
@@ -326,60 +358,41 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                (heights.PixelFormat is MTLPixelFormat.R16Float or MTLPixelFormat.R32Float || ReliefRgba(heights))
                && projection.Positions.PixelFormat is MTLPixelFormat.RGBA32Float && projection.Charts.PixelFormat is MTLPixelFormat.R32Uint
                && ReliefRgba(projection.Normals) && ReliefRgba(projection.Tangents), ImagingReason.Unsupported, projection))
-           from drawn in HeightNormals(Parameters.NoArguments.Called("height_normals_projected", 12L),
+           from drawn in HeightNormals(new KernelRecord(ShaderFunction.HeightNormalsProjected),
                [heights, projection.Positions, projection.Charts, projection.Normals, projection.Tangents], destination)
            select drawn;
 
     private static bool ReliefRgba(IMTLTexture texture) => texture.PixelFormat is MTLPixelFormat.RGBA16Float or MTLPixelFormat.RGBA32Float;
 
-    private IO<Submission> HeightNormals(KernelDispatch operation, Seq<IMTLTexture> inputs, IMTLTexture destination)
+    private IO<Submission> HeightNormals(KernelRecord operation, Seq<IMTLTexture> inputs, IMTLTexture destination)
         => from supported in IO.lift(() => Fault.Unless(ReliefRgba(destination) && destination.Supports(Device, MTLTextureUsage.ShaderWrite)
                && inputs.ForAll(source => source.Supports(Device, MTLTextureUsage.ShaderRead) && !source.SharesStorage(destination)), ImagingReason.Unsupported, destination))
            from matched in IO.lift(() => Fault.Unless(inputs.ForAll(source => (source.Width, source.Height) == (destination.Width, destination.Height)), MetalReason.Mismatch, destination))
            from drawn in Dispatch(operation, destination, inputs)
            select drawn;
 
-    private IO<Submission> Dispatch(KernelDispatch dispatch, IMTLTexture destination, Seq<IMTLTexture> inputs)
-        => Submitted(Pace, stream => dispatch.Encode(stream, destination, inputs.Map(Some)));
-
-    internal static IO<Unit> Threads<T>(CommandStream stream, string kernel, MTLSize threads, long units, T values, nuint slot,
-        Seq<(IMTLBuffer Buffer, uint Slot)> buffers, Option<IMTLTexture> image = default) where T : unmanaged {
-        KernelDispatch dispatch = Parameters.NoArguments.Called(kernel);
-        WorkKey work = new(kernel, (UInt128)units);
-        return (from pipeline in use(stream.Pipelines.Kernel(dispatch))
-                from pieces in IO.lift(dispatch.Pieces(stream, pipeline.Value, work, new MTLRegion(default, threads)))
-                from issued in pieces.IterM(piece => CommandStream.Encoded(() => {
-                    ignore(stream.Settled().Spent(work, KernelDispatch.Threads(piece.Grid) * (piece.Grouped ? KernelDispatch.Threads(piece.Group) : 1d)));
-                    return stream.RootCommandBuffer.ComputeCommandEncoder;
-                }, pass => {
-                    pass.SetComputePipelineState(pipeline.Value.State);
-                    image.Iter(texture => pass.SetTexture(texture, 0));
-                    buffers.Iter(bound => pass.SetBuffer(bound.Buffer, 0, bound.Slot));
-                    ArgumentSlots arguments = ArgumentSlots.Of(pass);
-                    arguments.Inline([values], slot);
-                    arguments.Inline([piece.Origin.x, piece.Origin.y, 0u], ShadingTypes.grid_origin_slot);
-                    (piece.Grouped ? pass.DispatchThreadgroups : (Action<MTLSize, MTLSize>)pass.DispatchThreads)(piece.Grid, piece.Group);
-                }, kernel))
-                select issued).Bracket();
-    }
+    private IO<Submission> Dispatch(KernelRecord record, IMTLTexture destination, Seq<IMTLTexture> inputs)
+        => Submitted(Pace, stream => record.Encode(stream, destination.Cons(inputs).Map(Some)));
 
     // --- [POPULATIONS]
 
-    internal unsafe IO<ReadOnlyMemory<population_element>> Emitted(population_emission emission, int tiles, int strata, long units, long neighbors) {
+    internal unsafe IO<ReadOnlyMemory<population_element>> Emitted(population_emission emission, int tiles, int strata) {
         int threads = checked(tiles * tiles * strata);
+        KernelGrid places = KernelGrid.Threads(tiles, tiles, strata);
+        KernelBuffer stated = KernelRecord.Rows(emission);
         return (from ranks in CommandStream.Shared(Device, (nuint)threads * sizeof(uint))
-                from counted in Run("population_count", new MTLSize(tiles, tiles, strata), units, [(ranks, 0u)])
+                from counted in Run(ShaderFunction.PopulationCount, places, new BufferRange(ranks), stated)
                 let found = Offsets(new Span<uint>((void*)ranks.Contents, threads))
                 from stored in CommandStream.Shared(Device, nuint.Max(1u, found) * (nuint)sizeof(population_element))
                 from draw in CommandStream.Shared(Device, (nuint)sizeof(population_draw))
                 from prepared in IO.lift(() => ignore(*(population_draw*)draw.Contents = new population_draw { count = found, capacity = found }))
-                from written in Run("population_emit", new MTLSize(tiles, tiles, strata), units, [(stored, 0u), (draw, 2u), (ranks, 3u)])
+                from written in Run(ShaderFunction.PopulationEmit, places, new BufferRange(stored), stated, new BufferRange(draw), new BufferRange(ranks))
                 from parted in emission is { clearance: 0f, contact: 0f } || found is 0u
-                    ? IO.pure(unit) : Run("population_part", new MTLSize((nint)found, 1, 1), neighbors, [(stored, 0u), (draw, 2u)])
+                    ? IO.pure(unit) : Run(ShaderFunction.PopulationPart, KernelGrid.Threads((int)found), new BufferRange(stored), stated, new BufferRange(draw))
                 select (ReadOnlyMemory<population_element>)toSeq(new ReadOnlySpan<population_element>((void*)stored.Contents, (int)found).ToArray()).Filter(static element => element.share > 0f).ToArray()).Bracket();
 
-        IO<Unit> Run(string kernel, MTLSize grid, long work, Seq<(IMTLBuffer Buffer, uint Slot)> buffers)
-            => Finished(Pace, stream => Threads(stream, kernel, grid, work, emission, 1, buffers));
+        IO<Unit> Run(ShaderFunction function, KernelGrid grid, params Seq<KernelBuffer> rows)
+            => Finished(Pace, stream => (new KernelRecord(function) with { Grid = grid, Buffers = rows }).Encode(stream, []));
 
         static uint Offsets(Span<uint> counts) {
             uint total = 0u;

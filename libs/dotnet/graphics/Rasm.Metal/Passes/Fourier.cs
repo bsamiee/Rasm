@@ -7,6 +7,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 using Rasm.Traversals;
@@ -94,20 +95,20 @@ internal static class Fourier {
             from convolved in scope.Execute(new PointSpreadProduct(size, kernel, optical.Border), [coarse, spread], [blurred])
             from stats in scope.Scratch(Statistics.Bounds)
             from averaged in scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageStatisticsMeanAndVariance(device), spread, stats)
-            from resolved in scope.Dispatch("spread_resolve", destination, [source, coarse, blurred, spread, stats])
+            from resolved in scope.Dispatch(new KernelRecord(ShaderFunction.SpreadResolve), destination, [source, coarse, blurred, spread, stats])
             select resolved).Bracket();
 
     // --- [SPECTRA]
 
     internal static IO<Unit> Veiled(CommandScope scope, (PointSpread.Veiling Function, PixelExtent Extent) veiled, MPSImage destination)
-        => Blocked(scope, veiled.Extent, destination, block => KernelPrograms.Kernel(new Eye_spread { block = block, degrees_per_pixel = (float)veiled.Function.DegreesPerPixel }))
+        => Blocked(scope, veiled.Extent, destination, block => KernelRecord.Of(new Eye_spread { block = block, degrees_per_pixel = (float)veiled.Function.DegreesPerPixel }))
             .Bracket();
 
     internal static IO<Unit> Diffracted(CommandScope scope, (PointSpread.Diffraction Function, PixelExtent Extent) diffracted, MPSImage destination)
-        => Blocked(scope, diffracted.Extent, destination, block => KernelPrograms.Kernel(new Diffraction_spread {
+        => Blocked(scope, diffracted.Extent, destination, block => KernelRecord.Of(new Diffraction_spread {
             block = block, iris = diffracted.Function.Pupil.Parameters(), radius = (float)diffracted.Function.Airy, dispersion = diffracted.Function.SpectralSpread,
             gamut = diffracted.Function.Working.Parameters(),
-        }, taps: SpreadWork)).Bracket();
+        })).Bracket();
 
     internal static IO<Unit> Speckled(CommandScope scope, (ProceduralField.Spectral Field, PixelExtent Extent) speckled, MPSImage destination)
         => (from grid in IO.lift(PixelExtent.Validated(Length(int.Max(2, speckled.Extent.Width)), Length(int.Max(2, speckled.Extent.Height))))
@@ -116,13 +117,13 @@ internal static class Fourier {
             from gains in scope.Scratch(half)
             from drawn in scope.Dispatch(ProceduralKernels.NormalDispatch(new ProceduralField.Normals(speckled.Field.Seed, None)), draws, [])
             from shaped in scope.Dispatch(
-                new Spectral_gain {
+                KernelRecord.Of(new Spectral_gain {
                     width = grid.Width, exponent = (float)speckled.Field.Exponent, knee = 1f / (float)speckled.Field.Scale, coverage = (float)speckled.Field.Density,
-                }, gains, [])
+                }), gains, [])
             from ranked in scope.Execute(new SpectralNoise(speckled.Extent, grid), [draws, gains], [destination])
             select ranked).Bracket();
 
-    private static IO<Unit> Blocked(CommandScope scope, PixelExtent spread, MPSImage destination, Func<Spread_block, KernelDispatch> dispatch) {
+    private static IO<Unit> Blocked(CommandScope scope, PixelExtent spread, MPSImage destination, Func<Spread_block, KernelRecord> dispatch) {
         TensorImage layout = Layout(spread);
         int across = (spread.Width + layout.Extent.Width - 1) / layout.Extent.Width;
         return from blocks in Slices(scope, destination)

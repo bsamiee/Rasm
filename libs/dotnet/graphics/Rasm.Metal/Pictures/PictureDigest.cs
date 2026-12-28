@@ -14,7 +14,8 @@ namespace Rasm.Metal.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record PictureDigest(Picture Self, Func<Picture, Fin<UInt128>> Pass, Func<ImageSource, Fin<UInt128>> Content) {
+internal sealed record PictureDigest(
+    object Self, Func<(XxHash128 Digest, Seq<UInt128> Edges), KernelResource, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Resource, Func<ImageSource, Fin<UInt128>> Content) {
     private sealed class Shape(Type type) {
         internal UInt128 Key { get; } = new XxHash128().Text(type.AssemblyQualifiedName ?? type.Name).GetCurrentHashAsUInt128();
         internal Seq<FieldInfo> Fields { get; } = Hierarchy(type).Bind(static level =>
@@ -24,7 +25,11 @@ internal sealed record PictureDigest(Picture Self, Func<Picture, Fin<UInt128>> P
             || type.GetGenericTypeDefinition() == typeof(LanguageExt.HashSet<>));
         internal bool Enumerated { get; } = type.IsAssignableTo(typeof(IEnumerable)) && !(type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>));
         internal bool Referenceless { get; } = Unreferenced(type);
+        internal Option<Func<object, byte[]>> Packed { get; } = type.IsValueType && Unreferenced(type)
+            ? Some(((Func<object, byte[]>)Raw<int>).Method.GetGenericMethodDefinition().MakeGenericMethod(type).CreateDelegate<Func<object, byte[]>>()) : None;
         internal bool Plain { get; } = Element(type) is { } element && Unreferenced(element);
+
+        private static byte[] Raw<T>(object value) where T : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in Unsafe.Unbox<T>(value))).ToArray();
 
         private static bool Unreferenced(Type type)
             => type.IsPrimitive || type.IsEnum || type.IsPointer
@@ -45,12 +50,13 @@ internal sealed record PictureDigest(Picture Self, Func<Picture, Fin<UInt128>> P
     internal static readonly Func<Assembly, UInt128> s_library = memoUnsafe<Assembly, UInt128>(static library => new XxHash128()
         .Text(library.GetName().FullName).Id(library.ManifestModule.ModuleVersionId).GetCurrentHashAsUInt128());
 
-    internal static Seq<Picture> Inputs(Picture self) => Within(self, self, s_shapes(self.GetType()));
+    internal static Seq<KernelResource> Inputs(Picture self) => Within(self, self, s_shapes(self.GetType()));
 
-    private static Seq<Picture> Read(Picture self, object? value)
+    private static Seq<KernelResource> Read(Picture self, object? value)
         => value switch {
             null => [],
-            Picture pass when !ReferenceEquals(pass, self) => [pass],
+            PixelTable => [],
+            KernelResource resource when !ReferenceEquals(resource, self) => [resource],
             ImageSource or Assembly or string or Delegate or Enum or ReadOnlyMemory<byte> or ReadOnlyMemory2D<float> or IConvertible<string> or IConvertible<int> => [],
             _ when s_settled.TryGetValue(value, out _) => [],
             _ => s_shapes(value.GetType()) switch { { Referenceless: true } or { Plain: true } => [], { Unordered: true } or { Enumerated: true } =>
@@ -59,7 +65,7 @@ internal sealed record PictureDigest(Picture Self, Func<Picture, Fin<UInt128>> P
             },
         };
 
-    private static Seq<Picture> Within(Picture self, object value, Shape shape) => shape.Fields.Bind(field => Read(self, field.GetValue(value)));
+    private static Seq<KernelResource> Within(Picture self, object value, Shape shape) => shape.Fields.Bind(field => Read(self, field.GetValue(value)));
 
     internal Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Appended((XxHash128 Digest, Seq<UInt128> Edges) held, object? value)
         => value is null
@@ -69,8 +75,8 @@ internal sealed record PictureDigest(Picture Self, Func<Picture, Fin<UInt128>> P
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Typed((XxHash128 Digest, Seq<UInt128> Edges) held, object value, Shape shape) {
         (XxHash128 digest, Seq<UInt128> edges) = (held.Digest.Integer(shape.Key), held.Edges);
         return value switch {
-            Picture pass when !ReferenceEquals(pass, Self) => Pass(pass).Map(edge => (digest.Integer(edge), edges.Add(edge))),
-            Picture => Fields((digest, edges), value, shape),
+            KernelResource resource when !ReferenceEquals(resource, Self) => Resource((digest, edges), resource),
+            KernelResource => Fields((digest, edges), value, shape),
             ImageSource source => Content(source).Map(identified => (digest.Integer(identified), edges)),
             Assembly library => (digest.Integer(s_library(library)), edges),
             string text => (digest.Text(text), edges),
@@ -94,7 +100,7 @@ internal sealed record PictureDigest(Picture Self, Func<Picture, Fin<UInt128>> P
             IConvertible<int> number => (digest.Integer(number.ToValue()), edges),
             IEnumerable items when shape.Unordered => Ordered((digest, edges), items),
             IEnumerable items when shape.Enumerated => Listed((digest, edges), toSeq(items.Cast<object?>()).Strict()),
-            ValueType => Fields((digest, edges), value, shape),
+            ValueType => shape.Packed.Match(Some: packed => Fin.Succ((digest.Bytes(packed(value)), edges)), None: () => Fields((digest, edges), value, shape)),
             _ when s_settled.TryGetValue(value, out StrongBox<UInt128>? settled) => (digest.Integer(settled.Value), edges),
             _ => Fields((new XxHash128(), []), value, shape).Map(hashed => hashed switch {
                 (var own, []) => (digest.Integer(s_settled.GetOrAdd(value, static (_, hash) => new StrongBox<UInt128>(hash.GetCurrentHashAsUInt128()), own).Value), edges),

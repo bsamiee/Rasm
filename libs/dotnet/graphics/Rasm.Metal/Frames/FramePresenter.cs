@@ -7,10 +7,10 @@ using Metal;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
-using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 
@@ -101,7 +101,7 @@ public sealed class FramePresenter {
         internal ReadOnlyMemory<Vector4> Sections => View.Map(static view => view.Sections).IfNone(ReadOnlyMemory<Vector4>.Empty);
 
         internal Seq<Record> Records
-            => (Placed.ToSeq() + Seq(new Record(MTLRenderStages.Fragment, 0, Parameters.Of(Uniforms with { sections = (uint)Sections.Length }).Bytes))
+            => (Placed.ToSeq() + Seq(new Record(MTLRenderStages.Fragment, 0, KernelRecord.Of(Uniforms with { sections = (uint)Sections.Length }).Bytes))
                 + (Sections.IsEmpty ? [] : Seq(new Record(MTLRenderStages.Fragment, 1, MemoryMarshal.AsBytes(Sections.Span).ToArray())))).Strict();
 
         internal Seq<(MTLRenderStages Stage, IMTLTexture Texture)> Textures(IMTLTexture source)
@@ -150,7 +150,7 @@ public sealed class FramePresenter {
         => picture.Place switch {
             PicturePlace.Whole => new Drawing("present_vertex", 3, uniforms),
             PicturePlace.Sheet sheet => new Drawing("present_placed_vertex", 6, uniforms) {
-                Placed = new Record(MTLRenderStages.Vertex, 1, Parameters.Of(new Vector4(sheet.First, sheet.Last.X, sheet.Last.Y)).Bytes),
+                Placed = new Record(MTLRenderStages.Vertex, 1, KernelRecord.Of(new Vector4(sheet.First, sheet.Last.X, sheet.Last.Y)).Bytes),
             },
             PicturePlace.Standing { Distance: var distance } standing => Fault.Unless((float)distance.Meters is > 0f and < float.PositiveInfinity, ImagingReason.Range, distance)
                 .Map(_ => Projected(standing.View, uniforms, new Present_projected_uniforms { columns = 1, rows = 1, sheet_depth = (float)distance.Meters }, picture.Texture)),
@@ -163,7 +163,7 @@ public sealed class FramePresenter {
 
     private static Drawing Projected(PictureView view, Present_uniforms uniforms, Present_projected_uniforms grid, IMTLTexture depth)
         => new("present_projected_vertex", 6 * (nuint)grid.columns * grid.rows, uniforms) {
-            Placed = new Record(MTLRenderStages.Vertex, 0, Parameters.Of(grid with {
+            Placed = new Record(MTLRenderStages.Vertex, 0, KernelRecord.Of(grid with {
                 presentation = uniforms,
                 world_to_clip = view.WorldToClip,
                 camera = view.Camera.Parameters(),

@@ -6,6 +6,7 @@ using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Passes;
@@ -71,8 +72,8 @@ public static class Populations {
                 from settled in scope.Copy(held, destination, extent)
                 select settled).Bracket();
 
-        KernelDispatch Round(int round)
-            => Parameters.Of(new population_relaxation { seed = seed, round = (uint)round, reach = relaxation.Reach, step = relaxation.Step }).Called("population_relax", 25L);
+        KernelRecord Round(int round)
+            => KernelRecord.Of(new population_relaxation { seed = seed, round = (uint)round, reach = relaxation.Reach, step = relaxation.Step }).Called(ShaderFunction.PopulationRelax);
     }
 
     extension(population_element element) {
@@ -109,8 +110,7 @@ public static class Populations {
                    from held in renderer.Emitted(
                        new population_emission {
                            population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / tiles, clearance = clearance, contact = contact, tiles = (uint)tiles,
-                       }, tiles, (population.Elements.Places.Levels + 1) * population.Elements.Places.Layers + 1,
-                       visits, neighbors)
+                       }, tiles, (population.Elements.Places.Levels + 1) * population.Elements.Places.Layers + 1)
                    select held;
         }
     }

@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Film;
@@ -22,7 +21,7 @@ internal static class Films {
     // --- [RECORDS]
 
     internal static Fin<Work> Table(ProceduralField.FilmTable table)
-        => Tables(table.Process, table.Working.Parameters()).Map<Work>(static settings => new Work.Kernel(Parameters.Of(settings).Called("imaging_film_table", 1L << 14)));
+        => Tables(table.Process, table.Working.Parameters()).Map<Work>(static settings => new Work.Kernel(KernelRecord.Of(settings).Called(ShaderFunction.ImagingFilmTable), []));
 
     private static Fin<Film_tables> Tables(FilmProcess process, metal_working_gamut working)
         => from scene in Spectrum(process.SceneSpectrum)
@@ -65,8 +64,8 @@ internal static class Films {
                     return spectrum;
                 }));
 
-    internal static Parameters Grained(PositionalOperation.PictureGrain grain)
-        => Parameters.Of(bind => new Picture_grain {
+    internal static KernelRecord Grained(PositionalOperation.PictureGrain grain)
+        => KernelRecord.Of(bind => new Picture_grain {
             scan = grain.Scan.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), stock = grain.Stock.Code(), chroma = grain.Chroma,
             grain = new Film_grain {
                 frame = new Film_frame {
@@ -76,16 +75,12 @@ internal static class Films {
             },
         });
 
-    internal static Fin<long> Worn(FilmWear wear)
-        => from limit in Fault.Unless(wear.Marks.Count <= (int)Film_damage_limit.populations, ImagingReason.Range, wear.Marks.Count)
-           let neighbors = (long)Film_damage_limit.neighbors
-           let candidates = neighbors * neighbors * (long)Film_damage_limit.crowd
-           select 2L * wear.Marks.Count * (candidates + 1L) + (long)Film_damage_limit.overlap;
+    private static Fin<Unit> Worn(FilmWear wear) => Fault.Unless(wear.Marks.Count <= (int)Film_damage_limit.populations, ImagingReason.Range, wear.Marks.Count);
 
-    internal static Parameters Damaged(PositionalOperation.PictureDamage damage)
-        => Marked(new Picture_damage {
+    internal static Fin<KernelRecord> Damaged(PositionalOperation.PictureDamage damage)
+        => Worn(damage.Wear).Map(_ => Marked(new Picture_damage {
             damage = Damage(damage.Wear, damage.Frame, damage.Extent, damage.Origin, film_stage_code.print, damage.Seed), stock = damage.Stock.Code(),
-        }, damage.Wear, film_stage_code.print, damage.Seed);
+        }, damage.Wear, film_stage_code.print, damage.Seed));
 
     private static Film_format Format(FilmFrame frame, PixelExtent extent, film_stage_code stage) => new() { pixel = (float)(frame.Width / extent.Width).Micrometers, stage = stage };
 
@@ -97,8 +92,8 @@ internal static class Films {
         => wear.Parameters(Format(frame, extent, stage), origin.Parameters(), Size(frame, extent), (float)frame.Pitch.Micrometers, (uint)frame.Index, seed.Use((uint)SeedUse.Wear).Parameters(),
             (uint)wear.Marks.Count);
 
-    private static Parameters Marked<T>(T record, FilmWear wear, film_stage_code stage, HashSeed seed) where T : unmanaged
-        => Parameters.Of(record, payload: MemoryMarshal.AsBytes([.. wear.Marks.Map((marks, at) => {
+    private static KernelRecord Marked<T>(T record, FilmWear wear, film_stage_code stage, HashSeed seed) where T : unmanaged
+        => KernelRecord.Of(record).Joined<Film_marks>([.. wear.Marks.Map((marks, at) => {
             (film_place_code place, Vector2 position, uint single) = marks.Place switch {
                 FilmPlace.Strip => (film_place_code.strip, Vector2.Zero, 0u),
                 FilmPlace.Gate => (film_place_code.gate, Vector2.Zero, 0u),
@@ -106,14 +101,14 @@ internal static class Films {
             };
             return (marks with { Density = marks.Density * wear.Amount }).Parameters(place, position, single,
                 (seed with { Seed = marks.Seed ^ seed.Seed }).Use((uint)SeedUse.Marks, (uint)(wear.Marks.Count * (int)stage + at)).Parameters());
-        })]));
+        })]);
 
     // --- [PHOTOGRAPHS]
 
     internal static IO<Unit> Gated(Target target, ImageFilter.FilmGate shown)
-        => target.Scope.Dispatch(shown.Gate.Parameters(Format(shown.Frame, shown.Extent, film_stage_code.print), shown.Origin.Parameters(), Size(shown.Frame, shown.Extent),
+        => target.Scope.Dispatch(KernelRecord.Of(shown.Gate.Parameters(Format(shown.Frame, shown.Extent, film_stage_code.print), shown.Origin.Parameters(), Size(shown.Frame, shown.Extent),
             new Vector2((float)shown.Gate.Across.Micrometers, (float)shown.Gate.Along.Micrometers), shown.Frame.Index / shown.Frame.Rate * shown.Gate.Rate, (uint)shown.Frame.Index,
-            shown.Seed.Use((uint)SeedUse.Gate).Parameters()), target.Destination, [target.Source], workUnits: 16L);
+            shown.Seed.Use((uint)SeedUse.Gate).Parameters())), target.Destination, [target.Source]);
 
     internal static IO<Unit> Photographed(Target target, ImageFilter.Film film)
         => target.Scope.Image(film.Table).Bind(table => new Roll(target, film, table).Projected());
@@ -138,16 +133,16 @@ internal static class Films {
                 from exposed in Exposed(stops, light)
                 from projected in (Stage(film_stage_code.camera, Film.Frame.CameraGrain, Film.Frame.CameraWear)
                         + (Film.Printed
-                            ? Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, paper) => RunSlots(Parameters.NoArguments.Called("imaging_film_printing"), paper, [Some(dyes), None]))
+                            ? Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, paper) => RunSlots(new KernelRecord(ShaderFunction.ImagingFilmPrinting), paper, [Some(dyes), None]))
                                 + Stage(film_stage_code.print, Film.Frame.PrintGrain, Film.Frame.PrintWear)
                             : [])
                         + Seq<Func<MPSImage, MPSImage, IO<Unit>>>(
-                            (dyes, passed) => Run(Placed("imaging_film_transmission", Shown), passed, dyes),
-                            (passed, screen) => Run(Placed("imaging_film_projection", Shown), screen, passed)))
+                            (dyes, passed) => Run(Placed(ShaderFunction.ImagingFilmTransmission, Shown), passed, dyes),
+                            (passed, screen) => Run(Placed(ShaderFunction.ImagingFilmProjection, Shown), screen, passed)))
                     .FoldM(light, (held, step) => Target.Scope.Chain(Target.Extent, held, (prior, next) => step(prior, next), MPSImageFeatureChannelFormat.Float16))
                 from focus in Plane()
                 from focused in Spread(projected, focus, film_spread_code.lens, Shown)
-                from finished in Run(Parameters.Of(new Film_finish { color = Film.Frame.Color }).Called("imaging_film_finish"), Target.Destination, focus, Target.Source)
+                from finished in Run(KernelRecord.Of(new Film_finish { color = Film.Frame.Color }).Called(ShaderFunction.ImagingFilmFinish), Target.Destination, focus, Target.Source)
                 select finished).Bracket();
 
         private IO<Unit> Exposed(float stops, MPSImage output) {
@@ -158,15 +153,15 @@ internal static class Films {
             };
 
             IO<Unit> Lit(film_light_code light, Option<MPSImage> held)
-                => RunSlots(Parameters.Of(new Film_exposure { light = light, flicker = stops }).Called("imaging_film_exposure"), output, [Some(Target.Source), None, held]);
+                => RunSlots(KernelRecord.Of(new Film_exposure { light = light, flicker = stops }).Called(ShaderFunction.ImagingFilmExposure), output, [Some(Target.Source), None, held]);
         }
 
         // --- [STAGES]
 
         private Seq<Func<MPSImage, MPSImage, IO<Unit>>> Stage(film_stage_code stage, Vector3 grain, Option<FilmWear> wear)
             => Seq<Func<MPSImage, MPSImage, IO<Unit>>>((light, image) => Developed(light, image, stage), (image, dyes) => Dyed(image, dyes, grain, stage))
-                + wear.ToSeq().Map<Func<MPSImage, MPSImage, IO<Unit>>>(held => (dyes, worn) => IO.lift(Worn(held)).Bind(units => Run(
-                    Marked(Damage(held, Film.Frame, Film.Extent, Film.Origin, stage, Film.Seed), held, stage, Film.Seed).Called(PixelKernel.DefaultEntry<Film_damage>(), units), worn, dyes)));
+                + wear.ToSeq().Map<Func<MPSImage, MPSImage, IO<Unit>>>(held => (dyes, worn) => IO.lift(Worn(held)).Bind(_ => Run(
+                    Marked(Damage(held, Film.Frame, Film.Extent, Film.Origin, stage, Film.Seed), held, stage, Film.Seed), worn, dyes)));
 
         private IO<Unit> Developed(MPSImage light, MPSImage image, film_stage_code stage)
             => (from soft in Plane()
@@ -174,20 +169,20 @@ internal static class Films {
                 from halo in Halo(light, stage)
                 from inhibitor in Plane()
                 from inhibited in (from formed in Plane()
-                                   from released in Run(Placed("imaging_film_inhibition", stage), formed, soft)
+                                   from released in Run(Placed(ShaderFunction.ImagingFilmInhibition, stage), formed, soft)
                                    from spread in Spread(formed, inhibitor, film_spread_code.inhibitor, stage)
                                    select spread).Bracket()
-                from developed in Run(Placed("imaging_film_development", stage), image, soft, halo, inhibitor)
+                from developed in Run(Placed(ShaderFunction.ImagingFilmDevelopment, stage), image, soft, halo, inhibitor)
                 select developed).Bracket();
 
         private IO<Unit> Dyed(MPSImage image, MPSImage dyes, Vector3 amount, film_stage_code stage)
             => amount == Vector3.Zero
-                ? RunSlots(Placed("imaging_film_dyes", stage), dyes, [Some(image), None, None, None])
+                ? RunSlots(Placed(ShaderFunction.ImagingFilmDyes, stage), dyes, [Some(image), None, None, None])
                 : (from crystals in Seq(0, 1, 2).MapM(_ => Plane())
-                   from drawn in Run(Parameters.Of(new Film_grain { frame = Frame(stage), amount = amount }).Called("imaging_film_grain", 40L), crystals, image)
+                   from drawn in Run(KernelRecord.Of(new Film_grain { frame = Frame(stage), amount = amount }).Called(ShaderFunction.ImagingFilmGrain), crystals, image)
                    from clouds in Seq(0, 1, 2).MapM(_ => Plane())
-                   from spread in Run(Placed("imaging_film_clouds", stage, 9L), clouds, [.. crystals])
-                   from joined in Run(Placed("imaging_film_dyes", stage, 9L), dyes, [image, .. clouds])
+                   from spread in Run(Placed(ShaderFunction.ImagingFilmClouds, stage), clouds, [.. crystals])
+                   from joined in Run(Placed(ShaderFunction.ImagingFilmDyes, stage), dyes, [image, .. clouds])
                    select joined).Bracket();
 
         // --- [LIGHT]
@@ -195,8 +190,8 @@ internal static class Films {
         private IO<Unit> Spread(MPSImage light, MPSImage output, film_spread_code cause, film_stage_code stage) {
             Film_spread across = new() { frame = Frame(stage), cause = cause };
             return (from middle in Plane()
-                    from first in Run(Parameters.Of(across).Called("imaging_film_spread"), middle, light)
-                    from second in Run(Parameters.Of(across with { vertical = 1u }).Called("imaging_film_spread"), output, middle)
+                    from first in Run(KernelRecord.Of(across).Called(ShaderFunction.ImagingFilmSpread), middle, light)
+                    from second in Run(KernelRecord.Of(across with { vertical = 1u }).Called(ShaderFunction.ImagingFilmSpread), output, middle)
                     select second).Bracket();
         }
 
@@ -205,11 +200,11 @@ internal static class Films {
             int halvings = int.Max((int)float.Floor(float.Log2(LongestTexel / frame.pixel)), 0);
             return from pyramid in Resampling.Pyramid(Target.Extent, light, int.Min(halvings, int.Log2(Target.Extent.Width)), int.Min(halvings, int.Log2(Target.Extent.Height)), (image, size, _) =>
                        from coarse in Target.Scope.Scratch(size, format: MPSImageFeatureChannelFormat.Float16)
-                       from halved in Target.Scope.Dispatch("imaging_film_reduction", coarse, [image], 4L)
+                       from halved in Target.Scope.Dispatch(new KernelRecord(ShaderFunction.ImagingFilmReduction), coarse, [image])
                        select (MPSImage)coarse)
                    let smallest = pyramid[^1]
                    from halo in Target.Scope.Scratch(smallest.Extent, format: MPSImageFeatureChannelFormat.Float16)
-                   from spread in Run(Parameters.Of(frame with { pixel = frame.pixel * Target.Extent.Width / smallest.Extent.Width }).Called("imaging_film_halation", 128L), halo, smallest.Image)
+                   from spread in Run(KernelRecord.Of(frame with { pixel = frame.pixel * Target.Extent.Width / smallest.Extent.Width }).Called(ShaderFunction.ImagingFilmHalation), halo, smallest.Image)
                    select (MPSImage)halo;
         }
 
@@ -217,13 +212,13 @@ internal static class Films {
 
         private IO<MPSTemporaryImage> Plane() => Target.Scope.Scratch(Target.Extent, format: MPSImageFeatureChannelFormat.Float16);
 
-        private KernelDispatch Placed(string entry, film_stage_code stage, long taps = 1L) => Parameters.Of(Frame(stage)).Called(entry, taps);
+        private KernelRecord Placed(ShaderFunction function, film_stage_code stage) => KernelRecord.Of(Frame(stage)).Called(function);
 
-        private IO<Unit> RunSlots(KernelDispatch dispatch, MPSImage output, Seq<Option<MPSImage>> inputs) => Target.Scope.DispatchSlots(dispatch, output, inputs.Add(Some(Table)));
+        private IO<Unit> RunSlots(KernelRecord record, MPSImage output, Seq<Option<MPSImage>> inputs) => Target.Scope.Dispatch(record, output, inputs.Add(Some(Table)));
 
-        private IO<Unit> Run(KernelDispatch dispatch, MPSImage output, params Seq<MPSImage> inputs) => Target.Scope.Dispatch(dispatch, output, inputs.Add(Table));
+        private IO<Unit> Run(KernelRecord record, MPSImage output, params Seq<MPSImage> inputs) => Target.Scope.Dispatch(record, output, inputs.Add(Table).Map(Some));
 
-        private IO<Unit> Run(KernelDispatch dispatch, Seq<MPSTemporaryImage> output, params Seq<MPSImage> inputs)
-            => Target.Scope.Dispatch(dispatch, output[0], inputs.Add(Table), additionalDestinations: output.Tail.Map<MPSImage>(static image => image));
+        private IO<Unit> Run(KernelRecord record, Seq<MPSTemporaryImage> output, params Seq<MPSImage> inputs)
+            => Target.Scope.Dispatch(record, output[0], (output.Tail.Map<MPSImage>(static image => image) + inputs.Add(Table)).Map(Some));
     }
 }

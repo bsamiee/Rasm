@@ -14,7 +14,7 @@ namespace Rasm.Imaging;
 
 public sealed record WarpSample(CoordinateMap Map, Vector4 Gains);
 
-public closed class Picture {
+public closed class Picture : KernelResource {
     public sealed class Frame : Picture;
 
     public closed class InputPass(Picture input) : Picture {
@@ -102,10 +102,9 @@ public closed class Picture {
         public UpscaleMethod Method { get; } = method;
     }
 
-    public sealed class Kernel(PixelKernel function, Seq<Picture> arguments, PixelExtent extent) : Picture {
-        public PixelKernel Function { get; } = function;
-        public Seq<Picture> Arguments { get; } = arguments;
-        public PixelExtent Extent { get; } = extent;
+    public sealed class Kernel(KernelRun run, int output = 0) : Picture {
+        public KernelRun Run { get; } = run;
+        public int Output { get; } = output;
     }
 
     private static readonly PixelContent s_values = new PixelContent.Values();
@@ -114,6 +113,8 @@ public closed class Picture {
     // --- [CONTENT]
 
     public static Picture Of(PixelFrame frame) => new Image(new ImageSource.Frame(frame));
+
+    public static Picture Of(IGpuResource texture, PixelContent content) => new Image(new ImageSource.Held(texture, content));
 
     public static Picture Of(PixelFrame frame, ColorEncoding working)
         => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
@@ -137,6 +138,7 @@ public closed class Picture {
                 ImageSource.Frame { Data: var frame } when frame.Origin.IsEmpty && frame.Size == frame.Extent => Uploaded(frame.Content),
                 ImageSource.Frame { Data.Content: var content } => content.WithAlpha(AlphaConvention.Associated),
                 ImageSource.File file => file.Content.Map(Uploaded).IfNone(s_colors),
+                ImageSource.Held held => held.Content,
             },
             Point point => point.Encoding.Fold(point.Input.Content, static (content, target) => content.Encoded(target)),
             Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),
@@ -197,6 +199,8 @@ public closed class Picture {
         };
 
     public Picture Recolored(Picture color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
+
+    public Picture Drawn(PixelKernel kernel) => new KernelRun(kernel with { Reads = ((KernelResource)this).Cons(kernel.Reads) }, new KernelOutput.Picture()).Picture();
 
     public Picture Through(CoordinateMap map) => new Warped(this, [new WarpSample(map, Vector4.One)]);
 }

@@ -4,6 +4,7 @@ using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Passes;
@@ -26,7 +27,7 @@ internal static class LocalContrast {
         int veil = haze.Map(removal => int.Min(last, removal.VeilLevel.IfNone(removal.Veil.IsSome ? 0 : int.Max(1, halvings - 6)))).IfNone(0);
         int bases = references / 4 + 1;
         int veils = (references + 1) / 2;
-        Parameters record = Parameters.Of(new Local_tone_pass {
+        KernelRecord record = KernelRecord.Of(new Local_tone_pass {
             tone = new Local_tone {
                 light = new Light_weights { rgb = filter.Working.Luminance }, pivot = float.Log2(filter.Pivot), contrast = filter.Contrast, lift = filter.Lift, reach = filter.Reach,
                 detail = filter.Detail, edge = filter.Edge, noise = filter.Noise, darkest = filter.Range.Low, brightest = filter.Range.High,
@@ -52,29 +53,25 @@ internal static class LocalContrast {
                 from levels in Resampling.Pyramid(target.Extent, target.Source, int.Max(read, veil), int.Max(read, veil), (finer, extent, level) =>
                     from next in target.Scope.Scratch(extent, 4 * (bases + (level < veil ? veils : 0)), MPSImageFeatureChannelFormat.Float16)
                     from encoded in level is 0
-                        ? target.Scope.DispatchSlots(record.Called("imaging_tone_levels", 16L + 4L * references) with { WritesLayers = true }, next, [Some(finer), air, given])
-                        : target.Scope.Dispatch("imaging_tone_reduced", next, [finer], 4L)
+                        ? target.Scope.Dispatch(record.Called(ShaderFunction.ImagingToneLevels) with { Grid = KernelGrid.Threads(extent.Width, extent.Height) }, next, [Some(finer), air, given])
+                        : target.Scope.Dispatch(new KernelRecord(ShaderFunction.ImagingToneReduced), next, [finer])
                     select (MPSImage)next)
-                from toned in target.Scope.DispatchSlots(record.Called("imaging_local_tone", 1L + 9L * read), target.Destination,
-                    [Some(target.Source), curves, air, given, .. levels.Tail.Map(static level => Some(level.Image))],
-                    inlineWeights: Enumerable.Range(0, int.Max(1, read)).Select(band => band < filter.Gains.Count ? filter.Gains[band] : 0f).ToArray())
+                from toned in target.Scope.Dispatch(record.Called(ShaderFunction.ImagingLocalTone) with {
+                    Buffers = [KernelRecord.Rows<float>([.. toSeq(Range(0, int.Max(1, read))).Map(band => band < filter.Gains.Count ? filter.Gains[band] : 0f)])],
+                }, target.Destination,
+                    [Some(target.Source), curves, air, given, .. levels.Tail.Map(static level => Some(level.Image))])
                 select toned).Bracket();
 
         IO<MPSImage> Measured()
             => from measured in target.Scope.Scratch(s_air)
-               from encoded in target.Scope.Dispatch(record.Called("imaging_airlight", 64L) with {
-                   Collective = Some(new ThreadgroupShape(new MTLSize(s_air.Width, s_air.Height, 1))),
-                   Block = (s_air.Width, s_air.Height),
-               }, measured, [target.Source])
+               from encoded in target.Scope.Dispatch(record.Called(ShaderFunction.ImagingAirlight), measured, [target.Source])
                select (MPSImage)measured;
 
         IO<MPSImage> Curves(ToneEqualization tiles)
             => from extent in IO.lift(PixelExtent.Validated((int)InternalMetalTypes.tone_curve_bins, tiles.Columns * tiles.Rows))
                from curves in target.Scope.Scratch(extent, 1)
-               from counted in target.Scope.Dispatch(record.Called("imaging_tone_curves",
-                       1L + long.Min(512L * 512L, (long)target.Extent.Width * target.Extent.Height / extent.Height) / extent.Width) with {
-                   Collective = Some(ThreadgroupShape.AtMost(nint.MaxValue)),
-                   Block = (extent.Width, 1),
+               from counted in target.Scope.Dispatch(record.Called(ShaderFunction.ImagingToneCurves) with {
+                   Grid = KernelGrid.Groups(1, extent.Height),
                }, curves, [target.Source])
                select (MPSImage)curves;
     }

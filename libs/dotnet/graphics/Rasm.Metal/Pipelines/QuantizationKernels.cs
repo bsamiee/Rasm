@@ -5,6 +5,7 @@ using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pictures;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -14,24 +15,24 @@ internal static class QuantizationKernels {
     private static readonly ConditionalWeakTable<object, Fin<PixelTable>> s_tables = [];
     private static readonly Picture.Retained s_blueNoise = new(DitherPattern.BlueNoise.Values);
 
-    internal static KernelDispatch Uniform(QuantizationScheme.Uniform uniform)
-        => Dithered("quantized", uniform.Amount is 0f ? Dither.Off.Pattern : uniform.Pattern, uniform.Period, new Quantized {
+    internal static KernelRecord Uniform(QuantizationScheme.Uniform uniform)
+        => Dithered(ShaderFunction.Quantized, uniform.Amount is 0f ? Dither.Off.Pattern : uniform.Pattern, uniform.Period, new Quantized {
             max_code = uniform.Levels.MaxCode, amount = uniform.Amount, evenness = uniform.Evenness, curve = Curve(uniform.Encoding),
         });
 
-    internal static KernelDispatch Posterized(Posterized posterized)
-        => Parameters.Of(new Quantized {
+    internal static KernelRecord Posterized(Posterized posterized)
+        => KernelRecord.Of(new Quantized {
             max_code = posterized.Levels.MaxCode, amount = posterized.Amount, kept_hue = posterized.PreserveHue, curve = Curve(posterized.Encoding),
             dither = new() { source = Threshold_code.dispersed, doublings = 3u, cell = posterized.Cell },
-        }).Called("quantized");
+        }).Called(ShaderFunction.Quantized);
 
-    internal static Option<KernelDispatch> Palette(Palettized palette)
+    internal static Option<KernelRecord> Palette(Palettized palette)
         => palette.Strength is 0f || palette.Pattern is DitherPattern.Rounding
             ? None
-            : Some(Dithered("palette_mapped", palette.Pattern, palette.Period, new Quantized { max_code = 1f, amount = palette.Strength, curve = Curve(new Transfer.Linear()) }));
+            : Some(Dithered(ShaderFunction.PaletteMapped, palette.Pattern, palette.Period, new Quantized { max_code = 1f, amount = palette.Strength, curve = Curve(new Transfer.Linear()) }));
 
-    private static KernelDispatch Dithered(string screened, DitherPattern pattern, uint period, Quantized record) {
-        return pattern is DitherPattern.Diffusion diffusion ? Diffused(diffusion) : Parameters.Of(bind => record with {
+    private static KernelRecord Dithered(ShaderFunction screened, DitherPattern pattern, uint period, Quantized record) {
+        return pattern is DitherPattern.Diffusion diffusion ? Diffused(diffusion) : KernelRecord.Of(bind => record with {
             dither = pattern switch {
                 DitherPattern.Rounding or DitherPattern.Diffusion => default,
                 DitherPattern.WhiteNoise => new() { period = period, source = Threshold_code.white, cell = 1f },
@@ -43,19 +44,17 @@ internal static class QuantizationKernels {
             },
         }).Called(screened);
 
-        KernelDispatch Diffused(DitherPattern.Diffusion kernel) {
+        KernelRecord Diffused(DitherPattern.Diffusion kernel) {
             (int rows, int columns) = (kernel.Weights.Height, kernel.Weights.Width);
-            return Parameters.Of(bind => record with {
+            return KernelRecord.Of(bind => record with {
                 dither = new() {
                     offset = kernel.Offset,
                     weights = bind(Fault.Unless(kernel.Weights.Length <= (long)Palette_limit.weights && rows <= (int)Dither_tile.rows && columns <= (int)Dither_tile.reach,
                         ImagingReason.Range, (rows, columns)).Bind(_ => Texels(kernel, kernel.Weights))),
                 },
-            }).Called("diffused") with {
-                Collective = Some(new ThreadgroupShape(new MTLSize((nint)Dither_tile.rows, 1, 1))),
-                Block = ((int)Dither_tile.width, (int)Dither_tile.height),
-                ThreadgroupMemory = Some((nuint)(rows * (int)Dither_tile.span * Unsafe.SizeOf<Vector3>())),
-                WorkUnits = (long)Dither_tile.span * (long)Dither_tile.rows * (1L + (long)rows * columns),
+            }).Called(ShaderFunction.Diffused) with {
+                Grid = KernelGrid.Tiles((int)Dither_tile.width, (int)Dither_tile.height),
+                GroupBytes = rows * (int)Dither_tile.span * Unsafe.SizeOf<Vector3>(),
             };
         }
     }

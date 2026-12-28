@@ -1,30 +1,60 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using CoreFoundation;
 using Foundation;
 using Metal;
+using ObjCRuntime;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Frames;
+using Rasm.Metal.Pictures;
 
 namespace Rasm.Metal.Pipelines;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record ComputeProgram(IMTLComputePipelineState State, FrozenDictionary<(MTLBindingType Type, nuint Slot), MTLBindingAccess> Bindings) : IDisposable {
-    internal bool ReadsOrigin => Bindings.ContainsKey((MTLBindingType.Buffer, ShadingTypes.grid_origin_slot));
+internal readonly record struct ProgramBinding(MTLBindingType Type, nuint Slot, int Element, bool Written, bool Used, bool Layered);
 
-    internal bool Writes(MTLBindingType type, nuint slot)
-        => Bindings.TryGetValue((type, slot), out MTLBindingAccess access) && access is not MTLBindingAccess.ReadOnly;
+internal sealed record ComputeProgram(IMTLComputePipelineState State, string Name, bool ReadsOrigin, Seq<ProgramBinding> Bindings) : IDisposable {
+    internal bool Writes(MTLBindingType type, nuint slot) => Bindings.Exists(binding => binding.Type == type && binding.Slot == slot && binding.Written);
 
-    internal static ComputeProgram? Of(IMTLComputePipelineState? state) {
+    internal bool Layered(nuint slot) => Bindings.Exists(binding => binding.Type is MTLBindingType.Texture && binding.Slot == slot && binding.Layered);
+
+    internal bool Bound(Seq<nuint> textures, Seq<nuint> buffers)
+        => Bindings.ForAll(binding => !binding.Used || (binding.Type is MTLBindingType.Texture ? textures : buffers).Contains(binding.Slot));
+
+    internal Fin<Seq<(nuint Slot, A Held)>> Placed<A>(MTLBindingType type, Seq<A> held, Option<bool> written = default) {
+        Seq<ProgramBinding> declared = Bindings.Filter(binding => binding.Type == type && written.ForAll(writes => writes == binding.Written)).Strict();
+        return Seq(declared, declared.Filter(static binding => binding.Used).Strict()).Find(slots => Taken(slots).Contains(held.Count))
+            .ToFin(Fault.Of(MetalReason.Mismatch, (Name, type, Stated: held.Count, Declared: declared.Count)))
+            .Map(slots => slots.Zip(held, static (binding, item) => (binding.Slot, item)).Strict());
+
+        static Seq<int> Taken(Seq<ProgramBinding> slots) {
+            int open = slots.Rev().TakeWhile(static binding => binding.Element > 0).Count;
+            return toSeq(Range(slots.Count - open, open + 1));
+        }
+    }
+
+    internal static ComputeProgram? Of(IMTLComputePipelineState? state, string name) {
         switch (state) {
             case { Reflection: { } reflection }:
-                return new(state, reflection.Bindings.Where(static binding => binding.Used)
-                    .ToFrozenDictionary(static binding => (binding.Type, binding.Index), static binding => binding.Access));
+                Seq<ProgramBinding> bindings = toSeq(reflection.Bindings).Filter(static binding => binding.Type is MTLBindingType.Texture or MTLBindingType.Buffer).Bind(Slots).Strict();
+                return new(state, name, bindings.Exists(static binding => Origin(binding) && binding.Used),
+                    toSeq(bindings.Filter(static binding => !Origin(binding)).OrderBy(static binding => binding.Slot)).Strict());
             default:
                 state?.Dispose();
                 return null;
+        }
+
+        static bool Origin(ProgramBinding binding) => binding.Type is MTLBindingType.Buffer && binding.Slot == ShadingTypes.grid_origin_slot;
+
+        static Seq<ProgramBinding> Slots(IMTLBinding binding) {
+            Option<IMTLTextureBinding> texture = binding.Type is MTLBindingType.Texture ? Optional(Runtime.GetINativeObject<IMTLTextureBinding>(binding.Handle, owns: false)) : None;
+            bool layered = texture.Exists(static held => held.TextureType is MTLTextureType.k2DArray);
+            return toSeq(Range(0, int.Max(1, texture.Map(static held => (int)held.ArrayLength).IfNone(1))))
+                .Map(element => new ProgramBinding(binding.Type, binding.Index + (nuint)element, element, binding.Access is not MTLBindingAccess.ReadOnly, binding.Used, layered));
         }
     }
 
@@ -43,30 +73,31 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private const string StepFunction = "next_step";
     private const int PipelineCapacity = 256;
 
+    private readonly ConcurrentDictionary<(Assembly Library, string Entry), bool> _stitchable = new();
     private readonly HeldResource<PipelineArchive> _archive = new(() => PipelineArchive.Open(device));
     private readonly IScopedCache<Assembly, IMTLLibrary> _libraries = Scoped<Assembly, IMTLLibrary>(32);
-    private readonly IScopedCache<(Assembly Library, string Entry, Seq<(int Index, uint Value)> Constants, Seq<string> Steps), ComputeProgram> _kernels =
-        Scoped<(Assembly, string, Seq<(int Index, uint Value)>, Seq<string>), ComputeProgram>(PipelineCapacity);
-    private readonly IScopedCache<(Assembly Library, string Entry, Seq<(int Index, uint Value)> Constants, Seq<string> Steps, MTLPixelFormat Target), IMTLRenderPipelineState> _draws =
-        Scoped<(Assembly, string, Seq<(int Index, uint Value)>, Seq<string>, MTLPixelFormat), IMTLRenderPipelineState>(PipelineCapacity);
+    private readonly IScopedCache<(Assembly Library, string Entry, Seq<(int Index, uint Value)> Constants, Seq<(Assembly Library, string Function)> Steps), ComputeProgram> _kernels =
+        Scoped<(Assembly, string, Seq<(int Index, uint Value)>, Seq<(Assembly Library, string Function)>), ComputeProgram>(PipelineCapacity);
+    private readonly IScopedCache<(Assembly Library, string Entry, Seq<(int Index, uint Value)> Constants, Seq<(Assembly Library, string Function)> Steps, MTLPixelFormat Target), IMTLRenderPipelineState> _draws =
+        Scoped<(Assembly, string, Seq<(int Index, uint Value)>, Seq<(Assembly Library, string Function)>, MTLPixelFormat), IMTLRenderPipelineState>(PipelineCapacity);
     private readonly IScopedCache<PresentKey, IMTLRenderPipelineState> _presents = Scoped<PresentKey, IMTLRenderPipelineState>(PipelineCapacity);
     private readonly IScopedCache<(MTLCompareFunction Compare, bool Writes), IMTLDepthStencilState> _depths =
         Scoped<(MTLCompareFunction, bool), IMTLDepthStencilState>(2 * Enum.GetValues<MTLCompareFunction>().Length);
 
     // --- [PIPELINES]
 
-    internal IO<Lifetime<ComputeProgram>> Kernel(KernelDispatch dispatch)
-        => IO.lift(() => Cached(_kernels, (dispatch.Library, Entry: dispatch.Function, dispatch.Constants, dispatch.Steps), key => Compiled(key.Library, key.Entry, key.Constants, key.Steps, (_, archive, function, linked) => {
+    internal IO<Lifetime<ComputeProgram>> Kernel(KernelRecord record)
+        => IO.lift(() => Cached(_kernels, (record.Library, Entry: record.Function, record.Constants, record.Steps), key => Compiled(key.Library, key.Entry, key.Constants, key.Steps, (_, archive, function, linked) => {
             using MTL4PipelineOptions reflected = new() { ShaderReflection = MTL4ShaderReflection.BindingInfo };
             using MTL4ComputePipelineDescriptor descriptor = new() { Label = key.Entry, Options = reflected, ComputeFunctionDescriptor = function };
             linked.Iter(steps => descriptor.StaticLinkingDescriptor = steps);
             return archive.Built(
-                found => ComputeProgram.Of(found.CreateComputePipelineState(descriptor, out NSError? _)),
-                compiler => (ComputeProgram.Of(compiler.CreateComputePipelineState(descriptor, compilerTaskOptions: null, out NSError? error)), error), key);
+                found => ComputeProgram.Of(found.CreateComputePipelineState(descriptor, out NSError? _), key.Entry),
+                compiler => (ComputeProgram.Of(compiler.CreateComputePipelineState(descriptor, compilerTaskOptions: null, out NSError? error), key.Entry), error), key);
         })));
 
-    internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelDispatch dispatch, MTLPixelFormat target)
-        => IO.lift(() => Cached(_draws, (dispatch.Library, Entry: dispatch.Steps.IsEmpty ? dispatch.Function : $"{dispatch.Function}_fragment", dispatch.Constants, dispatch.Steps, Target: target),
+    internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelRecord record, MTLPixelFormat target)
+        => IO.lift(() => Cached(_draws, (record.Library, Entry: record.Steps.IsEmpty ? record.Function : $"{record.Function}_fragment", record.Constants, record.Steps, Target: target),
             key => Compiled(key.Library, key.Entry, key.Constants, key.Steps, (library, archive, function, linked) => {
                 return Described(library, "present_vertex").Bind(Linked);
 
@@ -134,13 +165,14 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     // --- [FUNCTIONS]
 
     private Fin<T> Compiled<T>(
-        Assembly source, string entry, Seq<(int Index, uint Value)> constants, Seq<string> steps, Func<IMTLLibrary, PipelineArchive, MTL4FunctionDescriptor, Option<MTL4StaticLinkingDescriptor>, Fin<T>> compile)
+        Assembly source, string entry, Seq<(int Index, uint Value)> constants, Seq<(Assembly Library, string Function)> steps, Func<IMTLLibrary, PipelineArchive, MTL4FunctionDescriptor, Option<MTL4StaticLinkingDescriptor>, Fin<T>> compile)
         => WithLibrary(source, library =>
             from archive in _archive.Value
             from function in Specialized(library, entry, constants)
-            from linked in steps.IsEmpty ? Seq<MTL4FunctionDescriptor>() : steps.Distinct().Add(StepFunction).Traverse(name => Specialized(library, name, constants)).As()
+            from linked in steps.IsEmpty ? Seq<MTL4FunctionDescriptor>() : steps.Distinct().Add((KernelRecord.Shaders, StepFunction))
+                .Traverse(step => WithLibrary(step.Library, held => Specialized(held, step.Function, constants))).As()
             from compiled in compile(library, archive, function, linked.IsEmpty ? None : Some(new MTL4StaticLinkingDescriptor {
-                PrivateFunctionDescriptors = [new MTL4StitchedFunctionDescriptor { FunctionGraph = Stitched(steps), FunctionDescriptors = [.. linked] }],
+                PrivateFunctionDescriptors = [new MTL4StitchedFunctionDescriptor { FunctionGraph = Stitched(steps.Map(static step => step.Function)), FunctionDescriptors = [.. linked] }],
             }))
             select compiled);
 
@@ -157,6 +189,14 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
                     : new MTL4SpecializedFunctionDescriptor { FunctionDescriptor = described, ConstantValues = Values(toSeq(function.FunctionConstants.Values), constants) };
             }
         });
+
+    internal Fin<bool> Stitchable(PixelKernel kernel)
+        => _stitchable.TryGetValue((kernel.Library, kernel.Entry), out bool known)
+            ? known
+            : WithLibrary(kernel.Library, library => Optional(library.CreateFunction(kernel.Entry)).ToFin(Fault.Of(MetalReason.Missing, kernel.Entry)).Map(function => {
+                using (function)
+                    return _stitchable.GetOrAdd((kernel.Library, kernel.Entry), function.FunctionType is MTLFunctionType.Visible);
+            }));
 
     private static MTLFunctionConstantValues Values(Seq<MTLFunctionConstant> declared, Seq<(int Index, uint Value)> constants) {
         MTLFunctionConstantValues values = new();
@@ -183,7 +223,10 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             from name in Optional(assembly.GetName().Name).ToFin(Fault.Of(MetalReason.Missing, assembly))
             from stream in Optional(assembly.GetManifestResourceStream($"{name}.metallib") as UnmanagedMemoryStream).ToFin(Fault.Of(MetalReason.Missing, name))
             from library in Loaded(stream, name)
-            from alike in Alike(assembly, toHashSet(library.FunctionNames))
+            let functions = toHashSet(library.FunctionNames)
+            from alike in Alike(assembly, functions)
+            let missing = assembly == KernelRecord.Shaders ? KernelRecord.Names.Filter(function => !functions.Contains(function)).Strict() : []
+            from complete in Fault.Unless(missing.IsEmpty, MetalReason.Missing, missing)
             select library).Bind(loaded => {
                 using Lifetime<IMTLLibrary> held = loaded;
                 return read(held.Value);

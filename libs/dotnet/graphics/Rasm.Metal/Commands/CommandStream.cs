@@ -13,6 +13,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 using Rasm.Traversals;
@@ -65,12 +66,12 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     // --- [TRANSFERS]
 
-    internal Fin<Unit> Output(Option<IO<Unit>> publishing, IMTLTexture source, Option<FrameTextures> frame,
+    internal Fin<Unit> Output(Option<IO<Unit>> publishing, Option<IMTLTexture> source, Option<FrameTextures> frame,
         Action<(double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd), Fin<Unit>> completed)
-        => publishing.Match(Some: static work => Some(work), None: () => frame.Map(static textures => (Target: textures.Write.Texture, textures.Region)).Traverse(written => Fault.Unless(
-            (written.Target.Width, written.Target.Height) == (source.Width, source.Height) && written.Target.ArrayLength >= source.ArrayLength,
-            MetalReason.Mismatch, ((source.Width, source.Height, source.ArrayLength), (written.Target.Width, written.Target.Height, written.Target.ArrayLength)))
-            .Bind(_ => Transfer(source, written.Target, written.Region, None))).As())
+        => publishing.Match(Some: static work => Some(work), None: () => source.Bind(texture => frame.Map(textures => (Source: texture, Target: textures.Write.Texture, textures.Region))).Traverse(written => Fault.Unless(
+            (written.Target.Width, written.Target.Height) == (written.Source.Width, written.Source.Height) && written.Target.ArrayLength >= written.Source.ArrayLength,
+            MetalReason.Mismatch, ((written.Source.Width, written.Source.Height, written.Source.ArrayLength), (written.Target.Width, written.Target.Height, written.Target.ArrayLength)))
+            .Bind(_ => Transfer(written.Source, written.Target, written.Region, None))).As())
             .Map(output => {
                 _onComplete = completed;
                 _copyOutput = output.IfNone(() => IO.pure(unit)).Bind(_ => IO.lift(() => frame.Iter(textures => textures.Signals.Iter(signal =>
@@ -103,6 +104,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         MTLOrigin origin = new(clip.X, clip.Y, 0);
         MTLSize size = new(clip.Width, clip.Height, 1);
         nuint slices = nuint.Min(source.ArrayLength, target.ArrayLength);
+        bool layered = source.TextureType is MTLTextureType.k2DArray;
         bool whole = clip.Location.IsEmpty && (source.Width, source.Height) == (target.Width, target.Height) && ((nuint)clip.Width, (nuint)clip.Height) == (source.Width, source.Height);
         return (blit, whole) switch {
             (true, true) => Blit(pass => pass.Copy(source, 0, 0, target, 0, 0, slices, 1)),
@@ -112,22 +114,19 @@ internal sealed class CommandStream : MPSCommandBuffer {
                 destination = new metal_pixel_encoding { alpha = metal_pixel_alpha.premultiplied },
             })),
             _ => color.Match(
-                Some: conversion => Dispatched(Parameters.Of(conversion), "present_convert", Alpha(conversion)),
-                None: () => Dispatched(Parameters.NoArguments, "present_copy", [])),
+                Some: conversion => Dispatched(KernelRecord.Of(conversion).Called(layered ? ShaderFunction.PresentConvertArray : ShaderFunction.PresentConvert) with { Constants = Alpha(conversion) }),
+                None: () => Dispatched(new KernelRecord(layered ? ShaderFunction.PresentCopyArray : ShaderFunction.PresentCopy))),
         };
 
         IO<Unit> Drawn(Present_color conversion) {
-            KernelDispatch step = KernelPrograms.Stitched([Parameters.Of(conversion).Called("pixel_conversion")]) with { Constants = Alpha(conversion) };
-            return KernelDispatch.Draw(this, target, [(step, source, [])], coverage: Some(new MTLRegion(origin, size)));
+            KernelRecord step = KernelRecord.Stitched([KernelRecord.Of(conversion).Called(ShaderFunction.PixelConversion)]) with { Constants = Alpha(conversion) };
+            return KernelRecord.Draw(this, target, [(step, source, [])], coverage: Some(new MTLRegion(origin, size)));
         }
 
         static Seq<(int Index, uint Value)> Alpha(Present_color conversion) => [((int)InternalMetalTypes.present_constant_alpha, (uint)conversion.destination.alpha)];
 
-        IO<Unit> Dispatched(Parameters parameters, string function, Seq<(int Index, uint Value)> constants) {
-            KernelDispatch transfer = parameters.Called(source.TextureType is MTLTextureType.k2DArray ? $"{function}_array" : function) with { Constants = constants };
-            return transfer.Encode(this, target, [Some(source)],
-                coverage: Some(new MTLRegion(origin, new MTLSize(size.Width, size.Height, (nint)slices))));
-        }
+        IO<Unit> Dispatched(KernelRecord record)
+            => record.Encode(this, [Some(target), Some(source)], coverage: Some(new MTLRegion(origin, new MTLSize(size.Width, size.Height, (nint)slices))));
     }
 
     internal static bool PresentationFormat(MTLPixelFormat format)
