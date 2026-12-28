@@ -100,7 +100,7 @@ internal static class FileRows {
             PanelLayout.Line(Wording.Write(LocalText.Culture, "Files.Look"), PanelLayout.Button(LookName(workspace), FinishingPanel.Page(workspace, PanelInterface.Picture))),
             .. files.Targets.Map((target, index) => Format(workspace, target, index, busy, form.State.Format)),
             .. PanelLayout.Settings(files, [Property.Of(static (OutputCapture held) => held.Stem).Mapped(static stem => stem is Stem.DocumentName ? "" : stem.ToValue(), Stem.Validated,
-                    Some<Func<OutputCapture, Domain<string>>>(_ => new Domain<string>.Text(new TextRules { Placeholder = start })))],
+                    Some<Func<OutputCapture, Domain<string>>>(_ => new Domain<string>.Text(new TextRules { Placeholder = start }))), OutputCapture.Numbers],
                 new Key.Named(nameof(OutputCapture)), Wording.Catalog.Scoped("Files.Setting"), form.State.Format,
                 Conversions.Present<Func<string, Func<OutputCapture, Fin<OutputCapture>>, IO<Unit>>>(!busy, (label, change) => Change(workspace, label, change))),
             Clause("Files.Name", files.Naming, s_naming.Map(static preset => preset.Fields),

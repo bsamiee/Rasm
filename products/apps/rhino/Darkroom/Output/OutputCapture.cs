@@ -42,10 +42,17 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
 
     public static OutputCapture Default { get; } = new([new OutputTarget.Flat(ImageFormat.Png)], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
     public Seq<NameField> Naming { get; init; } = [NameField.View];
+    public OutputConvention Numbering { get; init; } = OutputConvention.Default;
     [Description("Writes the files of each view as it renders, with nobody there to deliver them")]
     public bool Delivers { get; init; }
     public bool ExportLut { get; init; }
     public bool ExportStMap { get; init; }
+
+    [Description("The numbering as a person writes it, by the end of a name")]
+    internal static Property<OutputCapture, string> Numbers
+        => Property.Of(static (OutputCapture held) => held.Numbering).Mapped(static held => held.ToValue(),
+            static text => OutputConvention.From(text).MapFail(static error => Wording.Example(OutputConvention.Default.ToValue(), error)),
+            Some<Func<OutputCapture, Domain<string>>>(static _ => new Domain<string>.Text(new TextRules())));
 
     [JsonIgnore]
     public OutputTarget Primary {
@@ -57,6 +64,7 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
     public FileOutput Output
         => new(Folder, Stem, Overwrite ? FileWriteMode.Overwrite : FileWriteMode.CreateNew) {
             Version = Overwrite ? new OutputVersioning.Unversioned() : new OutputVersioning.Next(),
+            Convention = Numbering,
         };
 
     [JsonIgnore]
@@ -122,6 +130,7 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
     public static Func<OutputEdit, Seq<Property<OutputEdit>>> Properties { get; } = static edit => [
         Property.Of(static (OutputEdit held) => held.Capture.Folder),
         Property.Of(static (OutputEdit held) => held.Capture.Stem),
+        OutputCapture.Numbers.Under(Property.Of(static (OutputEdit held) => held.Capture)),
         Property.Of(static (OutputEdit held) => held.Capture.Overwrite),
         Property.Of(static (OutputEdit held) => held.Capture.Delivers),
         Property.Of(static (OutputEdit held) => held.Capture.ExportLut),
