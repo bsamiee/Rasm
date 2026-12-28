@@ -118,7 +118,7 @@ struct Face_bearings {
     float3 up;
     float3 east;
 
-    static auto of(const Surface_state held, const material_place place) -> Face_bearings {
+    [[gnu::always_inline]] static auto of(const Surface_state held, const material_place place) -> Face_bearings {
         const metal::float3x3 level = held.upright();
         const float3 up = level[1];
         const auto drawn = [&] {
