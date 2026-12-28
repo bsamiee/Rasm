@@ -39,7 +39,7 @@ public sealed record InkPrint(
         .. Shown("glass", Scan.Presets, static title => $"{title} scan", static scan => Taken(new SheetCapture.Scanned(new ScannedPicture { Scan = scan, Keys = [] }))),
         .. Shown("scan", ScannedPicture.Presets.Filter(static scan => scan.Value.Copier.IsNone), static title => title, static scan => Taken(new SheetCapture.Scanned(scan))),
         .. Shown("copy", Copiers, static title => title, static copy => new(PrintProof.Photocopy) { Toner = Some(copy) }),
-        .. Shown("photograph", PagePhotograph.Presets, static title => $"Photograph of a {title.ToLowerInvariant()}", static camera => Taken(new SheetCapture.Photographed(camera))),
+        .. Shown("photograph", PagePhotograph.Presets, static title => $"{title} photograph", static camera => Taken(new SheetCapture.Photographed(camera))),
     ];
 
     private static Seq<EffectLook<InkPrint>> Shown<T>(string group, Seq<Preset<T>> presets, Func<string, string> title, Func<T, InkPrint> print) where T : notnull
@@ -52,7 +52,7 @@ public sealed record InkPrint(
     // --- [SETTINGS]
 
     [Description("Width of the whole picture on paper, in place of the size it is printed at. Smaller widths enlarge every dot, fiber and crease")]
-    [Range(0.0001d, 100d)] [Usual(0.05d, 1.2d)] public Option<UnitsNet.Length> Width { get; init; }
+    [Range(0.0001d, 100d)][Usual(0.05d, 1.2d)] public Option<UnitsNet.Length> Width { get; init; }
 
     [Description("Gives the sheet the shape of the picture, off to keep its own size")]
     public bool Fitted { get; init; } = true;
