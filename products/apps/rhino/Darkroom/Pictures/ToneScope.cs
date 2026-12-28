@@ -203,9 +203,9 @@ internal static class ToneScope {
                 Ticks = toSeq(Range(int.CreateChecked(stops.Low), int.CreateChecked(stops.Span) + 1))
                     .Filter(static stop => stop is not 0).Map(static stop => new Tick(stop, stop % ScopeKind.ContourInterval is 0)),
                 Format = Some<Func<float, string>>(at => exposure.Format.Write(s_stops, at)),
-                Datums = [
-                    new Datum(0f) { Role = s_reference, Label = compact ? exposure.Format.Write(s_stops, 0f) : Wording.Write(culture, "Strip.MiddleGrayAxis") },
-                    new Datum(LevelsReading.DisplayWhite) { Role = s_white, Label = "" },
+                References = [
+                    new ReferenceLine(0f) { Role = s_reference, Label = compact ? exposure.Format.Write(s_stops, 0f) : Wording.Write(culture, "Strip.MiddleGrayAxis") },
+                    new ReferenceLine(LevelsReading.DisplayWhite) { Role = s_white, Label = "" },
                 ],
             })),
             PlotStyle = new(s_plot) { Rules = s_styles },
@@ -343,7 +343,7 @@ internal static class ToneScope {
 
         Guide Guided(PhysicalAxis along, string title) => new(along) {
             Title = Words(title),
-            Datums = scope is Rasm.Imaging.Pixels.Scope.Vectorscope ? [new Datum(0f) { Role = s_reference, Label = "" }] : [],
+            References = scope is Rasm.Imaging.Pixels.Scope.Vectorscope ? [new ReferenceLine(0f) { Role = s_reference, Label = "" }] : [],
         };
 
         View Reading(PlotPlane plane, int index, Vector2 at) => plot.Cell(index)

@@ -11,7 +11,7 @@ namespace Rasm.Skia.Plotting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Datum(float Value) {
+public sealed record ReferenceLine(float Value) {
     public Option<string> Label { get; init; }
     public StyleRole Role { get; init; } = StyleRole.Crosshair;
 }
@@ -22,7 +22,7 @@ public sealed record Guide(PhysicalAxis Along) {
     public Option<string> Title { get; init; }
     public Option<Func<float, string>> Format { get; init; }
     public Option<Seq<Tick>> Ticks { get; init; }
-    public Seq<Datum> Datums { get; init; }
+    public Seq<ReferenceLine> References { get; init; }
     public Option<Metric> Stem { get; init; }
     public bool Grid { get; init; } = true;
     public float Angle { get; init; }
@@ -88,7 +88,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
     }
 
     private sealed record Marked(Guide Guide, float Stem, Option<float> Spacing, Seq<(float Value, bool Major, float Share)> Ticks,
-        Seq<(float Value, float Share, LayoutNode Layout)> Labels, Seq<(Datum Datum, float Share, Option<LayoutNode> Label)> Datums, Option<LayoutNode> Title) {
+        Seq<(float Value, float Share, LayoutNode Layout)> Labels, Seq<(ReferenceLine Line, float Share, Option<LayoutNode> Label)> References, Option<LayoutNode> Title) {
         internal Seq<Placement> Row(PlotFrame frame, float gap) {
             Rail rail = new(Guide, frame);
             return Labels.Map(label => Beside(rail, label.Share, label.Layout, gap)).Strict();
@@ -101,7 +101,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
             Seq<Placement> thinned = labels.IsEmpty ? [] : Enumerable.Range(1, labels.Count)
                 .Select(stride => toSeq(labels.Where((held, index) => held.Placed && (index - origin) % stride is 0)).Strict())
                 .First(row => Placement.Spaced(row, gap));
-            Seq<Placement> named = Datums.Choose(datum => datum.Label.Map(label => Beside(rail, datum.Share, label, gap))).Filter(static held => held.Placed)
+            Seq<Placement> named = References.Choose(reference => reference.Label.Map(label => Beside(rail, reference.Share, label, gap))).Filter(static held => held.Placed)
                 .Fold(Seq<Placement>(), (kept, held) => kept.ForAll(prior => prior.Clears(held, gap)) ? kept.Add(held) : kept);
             Seq<Placement> row = named + thinned.Filter(held => named.ForAll(prior => prior.Clears(held, gap)));
             return row + Title.Map(title => {
@@ -117,7 +117,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                 + (from whole in rail.Across(Stem)
                    from half in rail.Across(Stem / 2f)
                    select Ruled(whole, half, reach).Add(new Line(new Figure.Grid(Guide.Along.Cross) { Positions = Seq((rail.Share, true)) }, StyleRole.Grid, reach))).IfNone([])
-                + Datums.Map(datum => new Line(Drawn([(datum.Datum.Value, true, datum.Share)]), datum.Datum.Role, frame.Box));
+                + References.Map(reference => new Line(Drawn([(reference.Line.Value, true, reference.Share)]), reference.Line.Role, frame.Box));
         }
 
         private Seq<Line> Ruled(AxisRange major, AxisRange minor, SKRect reach)
@@ -225,9 +225,9 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                 Marked marked = new(guide, guide.Stem.Map(available.Layout.Cascade.Theme.Points).IfNone(0f), guide.Ticks.IsNone ? Some(spacing) : None, ticks,
                     ticks.Filter(static tick => tick.Major && Shown(tick.Share)).Choose(tick => Label(format(tick.Value), [], new Key.Ordinal(BitConverter.SingleToUInt32Bits(tick.Value)))
                         .Map(layout => (tick.Value, tick.Share, layout))).Strict(),
-                    guide.Datums.Map((datum, index) => (Datum: datum, Share: axis.Fraction(datum.Value),
-                        Label: Label(datum.Label.IfNone(() => format(datum.Value)), [StyleState.Chosen], new Key.Ordinal((uint)index).Under(new Key.Named(nameof(Guide.Datums))))))
-                        .Filter(static datum => Shown(datum.Share)).Strict(), title);
+                    guide.References.Map((line, index) => (Line: line, Share: axis.Fraction(line.Value),
+                        Label: Label(line.Label.IfNone(() => format(line.Value)), [StyleState.Chosen], new Key.Ordinal((uint)index).Under(new Key.Named(nameof(Guide.References))))))
+                        .Filter(static reference => Shown(reference.Share)).Strict(), title);
                 float needed = (marked.Labels.Map(label => Extent(Turned(label.Layout))).Max(0f) + gap) / pixels;
                 return guide.Ticks.IsNone && needed > least && !Placement.Spaced(marked.Row(frame, gap), gap) ? Fitted(needed) : marked;
             }
