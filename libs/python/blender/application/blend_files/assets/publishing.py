@@ -15,7 +15,6 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.blend_files.jobs import FileJob
 from rasm.blend_files.libraries import LibraryContents, LibraryFile
 from rasm.blend_files.paths import absolute_path
 from rasm.blend_files.session import BlendFile
@@ -199,7 +198,7 @@ def _appended(text: str, held: tuple[Catalog, ...], paths: list[str], namespace:
 
 def publish_assets(
     library: Path, name: str, assets: Mapping[bpy.types.ID, AssetMetadata], /, *, namespace: str, replace: bool = False, keep_marked: bool = False, compress: bool = False
-) -> Outcome[FileJob[Path]]:
+) -> Generator[float, None, Outcome[Path]]:
     """Writes data-blocks to `<name>.blend` below a library folder once their previews are rendered, adding the catalogs the library lacks.
 
     An open library stays readable, as the finished file takes the place of the old one and other publishers wait while the catalogs change.
@@ -215,7 +214,10 @@ def publish_assets(
         compress: Whether the file is compressed.
 
     Returns:
-        The job writing the file, or an `OUTSIDE` fault for a name that leaves the library, `TAKEN` for the open file, which `save_blend` writes.
+        The file, or an `OUTSIDE` fault for a name that leaves the library, `TAKEN` for the open file, which `save_blend` writes.
+
+    Yields:
+        0 while previews render, which a window session does in its event loop.
     """
     root = library.absolute()
     target = root / f"{name}.blend"
@@ -226,28 +228,24 @@ def publish_assets(
     entries = tuple((IdReference.of(block), metadata) for block, metadata in assets.items())
     names = {(collection_name(type(block)), block.name) for block in assets}
 
-    def resolved() -> Outcome[tuple[tuple[bpy.types.ID, AssetMetadata], ...]]:
-        return accumulated(held.resolve().map(lambda block: (block, metadata)) for held, metadata in entries)
-
     def covered(contents: LibraryContents) -> Outcome[object]:
         lost = (f"{store} {asset}" for store, held in contents.collections.items() for asset in held if (store, asset) not in names)
         return accumulated(Error(Fault.of(Reason.UNMET, target, "The file there holds it", member=asset)) for asset in lost)
 
-    def steps() -> Generator[float, None, Outcome[Path]]:
-        render = seq.iter(lambda block: block.asset_generate_preview())
-        requested = resolved().bind(lambda blocks: bpy_call(target, render, tuple(block for block, _ in blocks if (held := block.preview) is None or not held.is_image_custom)))
-        while bpy.app.is_job_running("RENDER_PREVIEW"):
-            yield 0.0
-        ready = combined(requested, Ok(None) if replace or not target.is_file() else LibraryFile(target).contents(assets_only=True).bind(covered))
-        catalogs = ready.bind(lambda *_: CatalogFile.read(root)).bind(
-            lambda held: held.add((metadata.catalog for metadata in assets.values() if isinstance(metadata.catalog, str)), namespace=namespace)
-        )
-        with ExitStack() as marks:
-            marked = catalogs.bind(lambda held: resolved().bind(lambda blocks: accumulated(metadata.mark(block, held, namespace=namespace, scope=marks, preview=False) for block, metadata in blocks)))
-            written = marked.bind(lambda blocks: atomic_write(target, lambda stage: _written(stage, target, set(blocks), compress=compress)))
-            return commit(written, marks) if keep_marked else written
+    render = seq.iter(lambda block: block.asset_generate_preview())
+    requested = bpy_call(target, render, tuple(block for block in assets if (preview := block.preview) is None or not preview.is_image_custom))
+    while bpy.app.is_job_running("RENDER_PREVIEW"):
+        yield 0.0
+    ready = combined(requested, Ok(None) if replace or not target.is_file() else LibraryFile(target).contents(assets_only=True).bind(covered))
+    paths = tuple(metadata.catalog for _, metadata in entries if isinstance(metadata.catalog, str))
+    catalogs = ready.bind(lambda *_: CatalogFile.read(root)).bind(lambda held: held.add(paths, namespace=namespace))
+    with ExitStack() as marks:
 
-    return Ok(FileJob(target=target, steps=steps()))
+        def marked(held: CatalogFile) -> Outcome[tuple[bpy.types.ID, ...]]:
+            return accumulated(block.resolve().bind(lambda live, metadata=metadata: metadata.mark(live, held, namespace=namespace, scope=marks, preview=False)) for block, metadata in entries)
+
+        written = catalogs.bind(marked).bind(lambda blocks: atomic_write(target, lambda stage: _written(stage, target, set(blocks), compress=compress)))
+        return commit(written, marks) if keep_marked else written
 
 
 def _written(stage: Path, target: Path, blocks: set[bpy.types.ID], /, *, compress: bool) -> Outcome[Path]:

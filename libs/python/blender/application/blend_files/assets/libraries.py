@@ -1,6 +1,6 @@
 """Asset libraries of the project, the preferences and Blender itself, and importing what they hold."""
 
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from datetime import timedelta
 from pathlib import Path
 from time import monotonic
@@ -12,16 +12,15 @@ import bpy
 from expression import Error, identity, Ok, option
 import msgspec
 
-from rasm.blend_files.jobs import FileJob
 from rasm.blend_files.libraries import LibraryFile
 from rasm.blend_files.paths import visible_files
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.progress import continued
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -117,36 +116,38 @@ def import_block[T: bpy.types.ID](path: Path, kind: type[T], name: str, library:
     return blocks.map(lambda held: held[0])
 
 
-def import_asset[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: type[T], /, *, timeout: timedelta = timedelta(minutes=2)) -> Outcome[FileJob[T]]:
+def import_asset[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: type[T], /, *, timeout: timedelta = timedelta(minutes=2)) -> Generator[float, None, Outcome[T]]:
     """Brings an asset of Blender's asset browser into the open file by the import method it prefers, else its library's.
 
-    An asset of the open file is that data-block. An online one is downloaded first, within `timeout`, which takes a window session.
+    An asset of the open file is that data-block. An online one is downloaded first, within `timeout`, which takes a window session, as Blender downloads while its event loop runs.
 
     Returns:
-        The job importing it, or a fault for an asset of another type or one no library here lists.
+        The data-block, or a fault for an asset of another type or one no library here lists.
+
+    Yields:
+        0 while a download is under way.
     """
     name, full_path, local, path = asset.name, asset.full_path, asset.local_id, Path(asset.full_library_path)
-    awaited = asset.is_online and not path.is_file()
 
-    def importing(load: Callable[[], Outcome[T]]) -> Generator[float, None, Outcome[T]]:
-        deadline = monotonic() + timeout.total_seconds()
-        while awaited and not path.is_file():
-            if monotonic() >= deadline:
-                return Error(Fault.of(Reason.UNMET, path, timeout, member="completed asset download"))
-            yield 0.0
-        return load()
-
-    def requested(library: AssetLibrary) -> Outcome[FileJob[T]]:
-        job = FileJob(target=path, steps=importing(lambda: import_block(path, kind, name, library)))
-        if awaited and bpy.app.background:
-            return Error(Fault.of(Reason.UNMET, full_path, member="downloaded asset"))
-        return call_operator(bpy.ops.asset.assets_download, {}, override=bpy.context.temp_override(selected_assets=[asset])).map(lambda _: job) if awaited else Ok(job)
+    def imported(library: AssetLibrary) -> Generator[float, None, Outcome[T]]:
+        if asset.is_online and not path.is_file():
+            if bpy.app.background:
+                return Error(Fault.of(Reason.UNMET, full_path, member="downloaded asset"))
+            requested = call_operator(bpy.ops.asset.assets_download, {}, override=bpy.context.temp_override(selected_assets=[asset]))
+            if isinstance(requested, Error):
+                return requested
+            deadline = monotonic() + timeout.total_seconds()
+            while not path.is_file():
+                if monotonic() >= deadline:
+                    return Error(Fault.of(Reason.UNMET, path, timeout, member="completed asset download"))
+                yield 0.0
+        return import_block(path, kind, name, library)
 
     if isinstance(local, kind):
-        return Ok(FileJob(target=path, steps=importing(IdReference.of(local).resolve)))
+        return Ok(local)
     if local is not None or not asset.full_library_path:
         return Error(Fault.of(Reason.ABSENT, full_path, member=name))
-    return _import_settings(asset).bind(requested)
+    return (yield from continued(_import_settings(asset), imported))
 
 
 def _import_settings(asset: bpy.types.AssetRepresentation, /) -> Outcome[AssetLibrary]:

@@ -19,7 +19,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
-from rasm.blend_files.paths import absolute_path, external_files
+from rasm.blend_files.paths import absolute_path, missing_data
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.ids.references import node_trees
@@ -236,16 +236,15 @@ def active_id(context: bpy.types.Context) -> Outcome[bpy.types.ID]:
 
 
 def file_audit() -> Outcome[None]:
-    """Accumulates missing files, empty material slots, group nodes with no group tree, and image texture nodes with no image."""
+    """Accumulates what the file refers to and lacks, empty material slots, group nodes with no group tree, and image texture nodes with no image."""
 
     def absent(owner: object, key: str) -> Outcome[None]:
         """Returns absent fault naming owner and key."""
         return Error(Fault.of(Reason.ABSENT, owner, member=key))
 
-    paths = dict.fromkeys((entry.owner, entry.path) for entry in external_files(caches=True))
     nodes = tuple(node for tree in node_trees(bpy.data) for node in tree.nodes)
     return accumulated((
-        *(absent(owner, str(path)) for owner, path in paths if not path.exists()),
+        *(Error((fault,)) for fault in missing_data()),
         *(absent(item, str(index)) for item in bpy.data.objects for index, slot in enumerate(item.material_slots) if slot.material is None),
         *(
             absent(node, "node_tree")

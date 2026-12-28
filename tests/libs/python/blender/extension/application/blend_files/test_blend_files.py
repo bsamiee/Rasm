@@ -23,6 +23,7 @@ from rasm.blend_files.session import open_blend
 from rasm.blender_host.plugin import BlendFile, Extension
 from rasm.image_data.images import load_image
 from rasm.records.faults import Outcome, Reason, shown
+from rasm.records.progress import run_steps
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -57,7 +58,7 @@ def test_an_asset_published_again_keeps_the_others_and_never_links_itself(tmp_pa
     def published(blocks: tuple[bpy.types.ID, ...], *, replace: bool = False) -> Outcome[Path]:
         for block in blocks:
             block.preview_ensure().is_image_custom = True
-        return settled(publish_assets(folder, "furniture", dict.fromkeys(blocks, AssetMetadata(catalog="Furniture")), namespace="studio", replace=replace)).wait()
+        return run_steps(publish_assets(folder, "furniture", dict.fromkeys(blocks, AssetMetadata(catalog="Furniture")), namespace="studio", replace=replace))
 
     def furniture(name: str) -> bpy.types.Object:
         mesh = bpy.data.meshes.new(name)

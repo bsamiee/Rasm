@@ -443,7 +443,7 @@ def pack_blend(dispatcher: Dispatcher, call: Call) -> Generator[float, None, Out
     moment = datetime.datetime.now(datetime.UTC).astimezone()
     outputs = context_member(call.context, bpy.types.Scene).bind(lambda scene: ScenePaths.path(dispatcher.addon, scene, day=moment.date()))
     target = outputs.map(lambda path: path.base / "packs" / f"{Path(bpy.data.filepath).stem}_{moment:%Y%m%d-%H%M%S}")
-    packed = yield from continued(target.bind(pack), lambda job: job.steps)
+    packed = yield from continued(target, pack)
     return packed.map(lambda held: msgspec.structs.replace(Finished.wrote((held.blend,)), skipped=held.skipped))
 
 
