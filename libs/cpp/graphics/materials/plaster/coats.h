@@ -33,9 +33,9 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_plaster_coat {
-    material_mix mix MEANING(
-        "Binder with its sand and the lumps a thrown coat stands in, its spots the pits air left and its skin the fines a trowel brought up, which rain takes first. A stated free path lets what "
-        "lies beneath show wherever the coat is thin");
+    material_mix mix MEANING("Binder with its sand and the lumps a thrown coat stands in, its spots the pits air left and its skin the fines a trowel brought up, which rain takes first. A stated "
+                             "free path lets what "
+                             "lies beneath show wherever the coat is thin");
     material_embedded_fibers fibers MEANING("Straw, chaff or hair beaten into the mix, which ties its flakes together");
     material_application tool MEANING("Passes that spread the mix, marking it wherever their plane touches");
     material_roughness waves MEANING("Waves of the wall the rule, the darby or the arm left in its face, none for a wall ruled true");
@@ -184,9 +184,8 @@ struct Plaster_sample {
 
         const float3 path(mix.matrix.body.solved().free_path);
         const auto veiled = [&] {
-            const float3 color = shown.surface.base.rgb;
-            const float3 turned = shading::two_stream_scattering * depth.value * shading::scattering_albedo(color, 0.0F) / path;
-            return recolored(shown.surface, kubelka_munk_reflectance(turned * kubelka_munk_ratio(color), turned, ground.surface.base.rgb));
+            const Band_spectrum turned = Band_spectrum::reflecting(shading::two_stream_scattering * depth.value * shading::scattering_albedo(shown.surface.base.rgb, 0.0F) / path);
+            return recolored(shown.surface, Pigment{Pigment::from(shown.bands()).absorption * turned, turned}.over(ground.bands()));
         };
         const auto covering = [&] {
             const Dual<2> edge = metal::isfinite(loss.inside.value) ? -loss.inside : Dual<2>(material_texel_unformed().edge_distance);

@@ -26,8 +26,10 @@ typedef struct ROLE(finish, 0.3F) material_dye {
 
 template <typename Absorption>
 static inline auto redyed(const Surface_state held, const Absorption absorption) -> Surface_state {
-    return held.with<&Surface_state::surface>(
-        shading::repigmented(held.surface, [&](const Pigment own) { return Pigment{absorption(own.absorption / own.scattering) * own.scattering, own.scattering}; }));
+    return held.with<&Surface_state::surface>(shading::repigmented(held.surface, [&](const Pigment own) {
+        const Band_spectrum ratio = own.absorption.mapped(own.scattering, [](const float4 absorbed, const float4 turned) { return safe_div(absorbed, turned); });
+        return Pigment{absorption(ratio) * own.scattering, own.scattering};
+    }));
 }
 
 inline auto material_dye::operator()(const Surface_state held) const -> Surface_state {

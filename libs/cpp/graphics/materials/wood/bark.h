@@ -171,10 +171,10 @@ typedef struct ROLE(substance, 1.0F) material_bark {
     material_strands fibers MEANING("Fibers along the stem that such a broken face shows, a density of 0 for cork that crumbles");
     material_matrix wood MEANING("Dead wood in an open wound and where the bark has left, its grain along the stem");
     material_spots lenticels MEANING("Breathing pores of smooth bark as they are on a shoot 25 mm thick, which lengthen around the stem as it grows");
-    material_fracture_network furrows MEANING(
-        "Cracks the growing stem opens along it, spaced around it and then along it, no finest distance and no sheets for bark that never splits. Their aperture is what drying alone would open");
-    material_section furrow MEANING(
-        "Section of a furrow from its floor at -1, half its mean opening away from its lip at 0, to the ridge at 1, a reach away, its heights running from -1 to 0 over its depth");
+    material_fracture_network furrows MEANING("Cracks the growing stem opens along it, spaced around it and then along it, no finest distance and no sheets for bark that never splits. Their aperture "
+                                              "is what drying alone would open");
+    material_section furrow
+        MEANING("Section of a furrow from its floor at -1, half its mean opening away from its lip at 0, to the ridge at 1, a reach away, its heights running from -1 to 0 over its depth");
     material_fracture_motion motion MEANING("Movement of the plates between the furrows and lift of their lips");
     material_strands strings MEANING("Strings that part from fibrous bark along the stem, a density of 0 for none");
     material_bark_rings rings;
@@ -564,10 +564,11 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
     const Surface_state bed = held.with<&Surface_state::stock>(seated);
     const float pulled = string.coverage() * unit_draws(uint2(string.element)).x;
     const float depth = metal::exp(variety * parting.share * triangular_quantile(unit_draws(int4(as_type<int>(plate), 0, 0, 0), seed).x));
-    const auto toned = [&](const metal_surface_properties surface, const float shade, const float3 further, const float roughness) {
-        const float3 absorbed = shade * metal::max(kubelka_munk_ratio(surface.base.rgb) + further, 0.0F);
-        return with<&metal_surface_properties::base, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
-            surface, float4(kubelka_munk_reflectance(absorbed, float3(1.0F)), 1.0F), roughness, roughness);
+    const auto toned = [&](const metal_surface_properties surface, const float shade, const Band_spectrum further, const float roughness) {
+        const Band_spectrum own = Pigment::from(Band_spectrum::reflecting(surface.base.rgb, surface.metamerism)).absorption;
+        const Band_spectrum seen = Pigment{own.mapped(further, [&](const float4 had, const float4 more) { return shade * metal::max(had + more, 0.0F); }), 1.0F}.opaque();
+        return with<&metal_surface_properties::base, &metal_surface_properties::metamerism, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
+            surface, float4(seen.color(), 1.0F), seen.metamerism(), roughness, roughness);
     };
     const bool youthful = old.value < 1.0F - least_share;
     const auto faced = [&](const uint index, const Faced before) __attribute__((always_inline)) -> Faced {
@@ -587,9 +588,9 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
         const float2 recent = metal::mix(float2(1.0F, 0.0F), newest, left * (1.0F - pulled)) * (1.0F - open.value);
         const auto skin = formed.surface();
         const Surface_state pored = kind == 0U ? lengthened(lenticels, thick.value).settled(skin, 1.0F - rings.gathering * (1.0F - ring)) : skin;
-        const auto from_skin = [&](const material_tone tone) { return kubelka_munk_ratio(float3(tone.color)) - kubelka_munk_ratio(float3(face.skin.body.color)); };
+        const auto from_skin = [&](const material_tone tone) { return Pigment::from(float3(tone.color)).absorption - Pigment::from(float3(face.skin.body.color)).absorption; };
         const float turned = mixed_roughness(pored.surface.roughness, face.turned.roughness, safe_div(recent.y, 1.0F - recent.x));
-        const auto weathered = toned(pored.surface, depth * scale.shade, recent.x * from_skin(face.fresh) + recent.y * from_skin(face.turned), mixed_roughness(turned, face.fresh.roughness, recent.x));
+        const auto weathered = toned(pored.surface, depth * scale.shade, from_skin(face.fresh) * recent.x + from_skin(face.turned) * recent.y, mixed_roughness(turned, face.fresh.roughness, recent.x));
         const Faced found{
             pored.with<&Surface_state::surface, &Surface_state::constituent>(weathered, uint(material_bark_part_scale)),
             scale.depth + dropped.depth,
@@ -619,7 +620,7 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
         const Surface_state inside = held.with<&Surface_state::stock>(stem) >> cork;
         const Strand_sample fiber = fibers.active() ? fibers.sampled(straight_guide(stem, 0.0F).closing(held.period, rotation(down))) : empty_strands();
         const float shade = metal::exp(variety * fiber.coverage() * triangular_quantile(unit_draws(uint2(fiber.element)).x));
-        const auto broken = toned(inside.surface, depth * shade, float3(0.0F), inside.surface.roughness);
+        const auto broken = toned(inside.surface, depth * shade, 0.0F, inside.surface.roughness);
         return blended(dressed.state, inside.with<&Surface_state::surface, &Surface_state::constituent>(broken, uint(material_bark_part_break)).raised(fiber.height), bare);
     };
     const Surface_state exposed = (bare.value > 0.0F ? torn() : dressed.state).raised(-dressed.depth * kept);

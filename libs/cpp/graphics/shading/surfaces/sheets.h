@@ -42,22 +42,11 @@ static inline auto layer_light(const Pigment layer) -> Sheet { return Stacked_li
 
 static inline auto layer_of(const Sheet light, const float4 metamerism = 0.0F) -> Pigment {
     constexpr float darkest = 0x1p-13F;
-    constexpr float faintest = 0x1p-16F;
-    constexpr float straight = 0x1p-10F;
-    const auto solved = [&](const float4 reflected, const float4 transmitted) {
-        const float4 returned = metal::max(reflected, darkest);
-        const float4 passed = metal::max(transmitted, faintest);
-        const float4 loss = metal::max((1.0F - returned - passed) * (1.0F - returned + passed) / (2.0F * returned), 0.0F);
-        const float4 rate = metal::sqrt(loss * (loss + 2.0F));
-        const float4 ratio = returned / passed;
-        const float4 turned = metal::select(safe_div(metal::asinh(rate * ratio), rate, ratio), ratio, rate * ratio < straight);
-        return metal::float2x4(loss * turned, turned);
-    };
     const Band_spectrum reflected = Band_spectrum::reflecting(light.reflected, metamerism);
     const Band_spectrum transmitted = Band_spectrum::reflecting(light.transmitted, metamerism);
-    const metal::float2x4 shorter = solved(reflected.shorter, transmitted.shorter);
-    const metal::float2x4 longer = solved(reflected.longer, transmitted.longer);
-    return {{shorter[0], longer[0]}, {shorter[1], longer[1]}};
+    const auto shorter = two_flux_layer(metal::max(reflected.shorter, darkest), transmitted.shorter);
+    const auto longer = two_flux_layer(metal::max(reflected.longer, darkest), transmitted.longer);
+    return {{shorter.absorbed, longer.absorbed}, {shorter.turned, longer.turned}};
 }
 
 // --- [SURFACES]
@@ -105,8 +94,24 @@ template <typename Change>
     };
     const Sheet light = sheet_light(surface);
     const auto sheet = [&] { return lit_through(surface, Stacked_light{}.under(change(layer_of(light, surface.metamerism)))); };
-    return with<&metal_surface_properties::fuzz>(
-        metal::any(light.transmitted > 0.0F) ? sheet() : body(), surface.fuzz.a > 0.0F ? float4(changed(surface.fuzz.rgb, 0.0F).opaque().color(), surface.fuzz.a) : surface.fuzz);
+    const auto clouded = [&](const metal_surface_properties held) {
+        constexpr float clearest = 0x1p-20F;
+        const auto banded = [](const float3 rate) { return Band_spectrum::reflecting(rate).mapped([](const float4 band) { return metal::max(band, 0.0F); }); };
+        const float3 lost = -metal::log(metal::max(surface.transmission.rgb, FLT_MIN)) / surface.transmission_depth;
+        const Band_spectrum absorbed = banded(lost * (1.0F - surface.scattering.rgb));
+        const Band_spectrum turned = banded(lost * surface.scattering.rgb).mapped(absorbed, [](const float4 back, const float4 kept) { return metal::max(back, kept * clearest); });
+        const Pigment matter = change(Pigment{absorbed, turned});
+        const float3 scattered = matter.scattering.color();
+        const float3 whole = matter.absorption.color() + scattered;
+        const float reach = safe_div(1.0F, metal::dot(whole, float3(1.0F / 3.0F)));
+        return with<&metal_surface_properties::transmission, &metal_surface_properties::scattering, &metal_surface_properties::transmission_depth>(held,
+            float4(metal::exp(-whole * reach), metal::powr(surface.transmission.a, safe_div(matter.scattering.total(), turned.total(), 1.0F))),
+            float4(safe_div(scattered, whole), surface.scattering.a),
+            reach);
+    };
+    const auto lit = metal::any(light.transmitted > 0.0F) ? sheet() : body();
+    const bool deep = surface.transmission.a * surface.transmission_depth > 0.0F && metal::any(surface.scattering.rgb > 0.0F);
+    return with<&metal_surface_properties::fuzz>(deep ? clouded(lit) : lit, surface.fuzz.a > 0.0F ? float4(changed(surface.fuzz.rgb, 0.0F).opaque().color(), surface.fuzz.a) : surface.fuzz);
 }
 
 // --- [MOISTURE]
@@ -114,17 +119,8 @@ template <typename Change>
 [[gnu::always_inline]] static inline auto imbibed(const thread metal_surface_properties& surface, const float filled, const float liquid) -> metal_surface_properties {
     constexpr float clearest = 1.0F / 256.0F;
     const float remaining = metal::max(metal::mix(1.0F, scattering_ratio(surface.ior, 1.0F, liquid), filled), clearest);
-    const metal_surface_properties cleared = repigmented(surface, [&](const Pigment dry) { return Pigment{dry.absorption, dry.scattering * remaining}; });
-    const auto lit_through_pores = [&] {
-        const float3 lost = -metal::log(metal::max(surface.transmission.rgb, FLT_MIN)) / surface.transmission_depth;
-        const float3 turned = remaining * lost * surface.scattering.rgb;
-        const float3 whole = lost * (1.0F - surface.scattering.rgb) + turned;
-        const float reach = safe_div(1.0F, metal::dot(whole, float3(1.0F / 3.0F)));
-        return with<&metal_surface_properties::transmission, &metal_surface_properties::scattering, &metal_surface_properties::transmission_depth>(
-            cleared, float4(metal::exp(-whole * reach), metal::powr(surface.transmission.a, remaining)), float4(safe_div(turned, whole), surface.scattering.a), reach);
-    };
-    const bool clouded = surface.transmission.a * surface.transmission_depth > 0.0F && metal::any(surface.scattering.rgb > 0.0F);
-    return with<&metal_surface_properties::diffuse_roughness>(clouded ? lit_through_pores() : cleared, surface.diffuse_roughness * (1.0F - filled));
+    return with<&metal_surface_properties::diffuse_roughness>(
+        repigmented(surface, [&](const Pigment dry) { return Pigment{dry.absorption, dry.scattering * remaining}; }), surface.diffuse_roughness * (1.0F - filled));
 }
 
 [[gnu::always_inline]] static inline auto wetted(const thread metal_surface_properties& surface, const float porosity, const float moisture, const float liquid) -> metal_surface_properties {

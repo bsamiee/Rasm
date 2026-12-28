@@ -43,11 +43,17 @@ typedef struct ROLE(substance, 0.1F) material_compound {
         const float passed = surface.transmission.a * metal::exp(-scattering);
         const float clouding = safe_div(surface.transmission.a - passed, 1.0F - passed);
         const Pigment added{Band_spectrum::reflecting(absorption), scattering};
-        const float3 cloud = added.opaque().color();
-        const auto returned = [&](const float4 clean, const float weight) { return float4(metal::mix((Pigment::from(clean.rgb) + added).opaque().color(), cloud, clouding), weight); };
-        return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::transmission>(surface,
-            returned(surface.base, surface.base.a),
-            returned(surface.subsurface, surface.subsurface.a * (1.0F - clouding)),
+        const Band_spectrum cloud = added.opaque();
+        const auto returned = [&](const float3 clean) { return mix((Pigment::from(Band_spectrum::reflecting(clean, surface.metamerism)) + added).opaque(), cloud, clouding); };
+        const Band_spectrum face = returned(surface.base.rgb);
+        return with<&metal_surface_properties::base,
+            &metal_surface_properties::metamerism,
+            &metal_surface_properties::subsurface,
+            &metal_surface_properties::subsurface_radius,
+            &metal_surface_properties::transmission>(surface,
+            float4(face.color(), surface.base.a),
+            face.metamerism(),
+            float4(returned(surface.subsurface.rgb).color(), surface.subsurface.a * (1.0F - clouding)),
             float4(surface.subsurface_radius.xyz / whole, surface.subsurface_radius.w),
             float4(surface.transmission.rgb * metal::exp(-absorption), passed));
     };
