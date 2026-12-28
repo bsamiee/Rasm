@@ -78,7 +78,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                     Label = Accessibility.Label.IfNone(nameof(Catalog)),
                     Grid = new AccessibilityGrid { RowCount = tiers.Count + offset, ColumnCount = states.Count + offset },
                 },
-            }.Grown()) { Key = Slots.Grid }.Grown();
+            }.Grown()) { Key = Slots.Grid, Accessibility = new() { Label = Accessibility.Label.IfNone(nameof(Catalog)) } }.Grown();
 
             (Exhibit Entry, Option<View> Section, Seq<View> Captions) Decorate(Exhibit entry, Exhibit? prior)
                 => (entry, entry.Item.Section.Filter(_ => Headers && entry.Item.Section != (prior?.Item.Section ?? None))
