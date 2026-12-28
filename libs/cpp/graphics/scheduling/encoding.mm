@@ -964,14 +964,29 @@ auto Work::priced() const -> double {
     return known(cost) ? scheduling_cost_estimate(cost, whole) : std::fmax(whole, 1.0) * unmeasured_seconds;
 }
 
+auto Work::seconds(simd_ulong3 part) const -> double {
+    const auto cost = cost_of(*this);
+    return known(cost) ? scheduling_cost_estimate(cost, amount(part)) : 0.0;
+}
+
+auto Work::halves(simd_ulong3 part, double limit) const -> std::optional<Halves> {
+    const auto cost = cost_of(*this);
+    const auto unit = simd_any(part > grain) || !known(cost) ? grain : finest;
+    const simd_ulong3 cuts = (part - 1U) / unit;
+    const auto axis = std::ranges::max(std::views::indices(3UZ), {}, [&](std::size_t side) { return cuts[side]; });
+    simd_ulong3 step{};
+    step[axis] = (cuts[axis] + 1U) / 2U * unit[axis];
+    auto near = part;
+    near[axis] = step[axis];
+    return cuts[axis] > 0U && scheduling_cost_permits(cost, amount(part), limit) == 0U ? std::optional{Halves{.near = near, .far = part - step, .step = step}} : std::nullopt;
+}
+
 auto time_of(std::span<const Work> works) -> Demand {
     return std::ranges::fold_left(works, Demand{}, [](const Demand& held, const Work& work) static {
-        const auto cost = cost_of(work);
-        const auto expected = [&](simd_ulong3 part) { return known(cost) ? scheduling_cost_estimate(cost, work.amount(part)) : 0.0; };
         return Demand{
-            .seconds = held.seconds + expected(work.extent),
-            .indivisible = std::fmax(held.indivisible, expected(simd_min(work.extent, work.grain))),
-            .unmeasured = held.unmeasured + (work.tried && !known(cost) ? 1U : 0U)
+            .seconds = held.seconds + work.seconds(work.extent),
+            .indivisible = std::fmax(held.indivisible, work.seconds(simd_min(work.extent, work.grain))),
+            .unmeasured = held.unmeasured + (work.tried && !known(cost_of(work)) ? 1U : 0U)
         };
     });
 }
