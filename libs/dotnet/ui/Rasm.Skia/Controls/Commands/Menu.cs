@@ -46,18 +46,19 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
                     Accessibility = new() { Role = AccessibilityRole.Heading },
                 }).ToSeq() + toSeq(section.Select(static item => item.Item));
         }).Flatten();
+        AccessibilityProperties scroll = new() { Label = (Accessibility.Label || Query.Map(static query => query.Name)).IfNone(nameof(Menu<>)) };
         View list = EmptyContent.Filter(_ => items.IsEmpty).IfNone(() =>
             new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, rows) {
                 Gap = Gap.Row,
                 Behavior = Behavior.None with { Interaction = choose },
-            }).Grown());
+            }) { Accessibility = scroll }.Grown());
         View body = ReferenceEquals(Preview, s_noPreview) ? list : Inspected();
         return new Flex(PhysicalAxis.Vertical, Query.Field.Map<View>(entry => entry with {
             Key = Slots.Search,
             Submitted = Some<Func<string, IO<Unit>>>(text => Submitted(Search.Of(text)).IfNone(unitIO)),
         }).ToSeq().Add(body)) {
             Style = StyleRole.Menu,
-            Accessibility = new() { Role = AccessibilityRole.Menu },
+            Accessibility = scroll with { Role = AccessibilityRole.Menu },
         };
 
         View Inspected() {

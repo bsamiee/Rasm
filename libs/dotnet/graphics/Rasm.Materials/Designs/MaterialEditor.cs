@@ -364,7 +364,7 @@ public static class MaterialEditor {
                 Domain = design => new Domain<double>.Measured(Scaled(guide, whole: false)).Driven(design.Step(key).ToSeq().Bind(now => Drivers(now, path, guide, measures))),
                 Write = Some<Func<MaterialDesign, Driven<double>, Fin<MaterialDesign>>>((design, value) => design.Edit(Measured(design, value.Following.Map(static held => held.Driver), measures) + value.Following.Match(
                     Some: held => MaterialEdit.Stated(at, [("field", MaterialEdit.Text(FieldDriver.Read(held.Driver).Map(static driver => driver.Field))),
-                        ("lane", MaterialEdit.Text(FieldDriver.Read(held.Driver).Bind(static driver => driver.Lane).Map(static lane => lane.ToString()))), .. MaterialValue.Number.Curved(held.Response)]),
+                        ("lane", FieldDriver.Read(held.Driver).Bind(static driver => driver.Lane).Map<JsonNode>(static lane => JsonValue.Create((uint)lane))), .. MaterialValue.Number.Curved(held.Response)]),
                     None: () => MaterialEdit.Json(at, () => JsonValue.Create(value.Value))))),
             }) { Folded = new Group<MaterialDesign>(Extent(0, "Width"), Extent(1, "Height")) };
 

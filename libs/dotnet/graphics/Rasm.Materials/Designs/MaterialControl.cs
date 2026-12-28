@@ -64,8 +64,8 @@ internal sealed record MaterialValue<T>(Func<T, Seq<double>> Lanes, Func<Seq<dou
     internal Seq<(string Key, Option<JsonNode> Value)> Followed(Option<(string Field, Option<FieldLane> Lane, FieldReach Reach)> driver, Response<T> response)
         => [
             ("field", MaterialEdit.Text(driver.Map(static held => held.Field).Filter(static field => field.Length > 0 && !field.Contains('.', StringComparison.Ordinal)))),
-            ("lane", MaterialEdit.Text(driver.Bind(static held => held.Lane).Map(static lane => lane.ToString()))),
-            ("reach", MaterialEdit.Text(driver.Map(static held => held.Reach.ToString()))),
+            ("lane", driver.Bind(static held => held.Lane).Map<JsonNode>(static lane => JsonValue.Create((uint)lane))),
+            ("reach", driver.Map<JsonNode>(static held => JsonValue.Create((uint)held.Reach))),
             .. Curved(response),
         ];
 

@@ -65,6 +65,7 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
                 Style = StyleRole.TabList,
                 Accessibility = new() {
                     Role = AccessibilityRole.TabList,
+                    Label = Accessibility.Label.IfNone(Chosen.Name),
                     Orientation = Axis,
                     ActiveDescendant = active,
                 },

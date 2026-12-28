@@ -70,15 +70,16 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                     Empty with { BoxSizing = sticky },
                     .. states.Map((held, col) => Cell(Label(held.Name, StyleRole.Header, TypeRole.Label), held.Key, held.Name, PhysicalAxis.Horizontal, col + 1)),
                 ])) : None;
+            AccessibilityProperties scroll = new() { Label = Accessibility.Label.IfNone(nameof(Catalog)) };
             return new Scroll(PhysicalAxis.Horizontal, new Flex(PhysicalAxis.Vertical, [
-                .. heading.ToSeq(), .. Headers ? Seq(Divider(PhysicalAxis.Vertical)) : [], new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, tiers.Map(TierRow)) { Gap = Gap.Group, Width = Sizing.Fill }).Grown(),
+                .. heading.ToSeq(), .. Headers ? Seq(Divider(PhysicalAxis.Vertical)) : [],
+                new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, tiers.Map(TierRow)) { Gap = Gap.Group, Width = Sizing.Fill }) { Accessibility = scroll }.Grown(),
             ]) {
-                Accessibility = new() {
+                Accessibility = scroll with {
                     Role = AccessibilityRole.Grid,
-                    Label = Accessibility.Label.IfNone(nameof(Catalog)),
                     Grid = new AccessibilityGrid { RowCount = tiers.Count + offset, ColumnCount = states.Count + offset },
                 },
-            }.Grown()) { Key = Slots.Grid, Accessibility = new() { Label = Accessibility.Label.IfNone(nameof(Catalog)) } }.Grown();
+            }.Grown()) { Key = Slots.Grid, Accessibility = scroll }.Grown();
 
             (Exhibit Entry, Option<View> Section, Seq<View> Captions) Decorate(Exhibit entry, Exhibit? prior)
                 => (entry, entry.Item.Section.Filter(_ => Headers && entry.Item.Section != (prior?.Item.Section ?? None))

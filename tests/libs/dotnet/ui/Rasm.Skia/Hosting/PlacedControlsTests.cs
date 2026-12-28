@@ -12,7 +12,8 @@ namespace Rasm.Skia.Tests.Hosting;
 public sealed class PlacedControlsTests(RasterFixture raster) {
     private PresentedPane Pane(params Seq<(Key Key, (SKRect Frame, SKRect Clip) At)> placed) {
         SKRect area = SKRect.Create(200f, 100f);
-        return Assert.Single(raster.Open(new View.Layers { Height = RasterFixture.Fixed(area.Height) }, area.Size).Panes) with { Frame = area, Clip = area, Controls = toHashMap(placed) };
+        PresentedPane pane = Assert.Single(raster.Stage(area).Show([RasterFixture.Panel(View.Empty)], NodaTime.Duration.Zero).ThrowIfFail().Next.Panes);
+        return pane with { Controls = toHashMap(placed) };
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -128,7 +129,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
         View ScrollAlong(View view) => new Scroll(along, view.Stretched(along)) { Follows = Follows, BoxSizing = view.BoxSizing }.Stretched(along);
 
-        View Track(OutlineRow<Lane<T>> row) => new LaneTrack<T>(this, row, frame).Drawn().Stretched(along);
+        View Track(OutlineRow<Lane<T>> row) => new LaneTrack<T>(this, row, frame, context.Format.Culture).Drawn().Stretched(along);
 
         View Section(View caption, View track) => along == PhysicalAxis.Horizontal
             ? new Grid(columns, Seq(caption, ScrollAlong(track))).Stretched(along)
@@ -270,7 +271,7 @@ internal sealed record TimelineFrame(PlotPlane.Track Plane, Option<Interaction.N
     internal View.Plotted Strip(params Seq<View> content) => new(Plane, content.Map<Positioned>(static view => view)) { Style = StyleRole.Lane };
 }
 
-internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Row, TimelineFrame Frame) where T : notnull {
+internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Row, TimelineFrame Frame, CultureInfo Culture) where T : notnull {
     private sealed record CueGrips(KeyedIndex<(T Item, Cue Cue)> Index, Seq<(Grip Grip, int Order, int Slot)> Handles) {
         private readonly HashMap<Key, (Grip Grip, int Order, int Slot)> _keys = toHashMap(Handles.Map(static held => (held.Grip.Key, held)));
 
@@ -304,7 +305,9 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
     private HashSet<StyleState> States(Key key) => Frame.Selected.Contains(key) ? _states.TryAdd(StyleState.Chosen) : _states;
 
     private View Faced(KeyedEntry<(T Item, Cue Cue)> entry) {
-        View face = Timeline.Face.Map(draw => draw(entry.Item.Item)).IfNone(View.Empty);
+        View face = Timeline.Face.Map(draw => draw(entry.Item.Item)).IfNone(() => View.Empty with {
+            Accessibility = new() { Label = Item.Of(entry.Item.Item).In(Culture).Name },
+        });
         return face with {
             Style = face.Style with {
                 Role = entry.Item.Cue is Cue.Point point ? Some(point.Role) : face.Style.Role,
