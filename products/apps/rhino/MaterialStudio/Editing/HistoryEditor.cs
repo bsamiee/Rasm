@@ -88,7 +88,7 @@ internal static class HistoryEditor {
 
     private static Option<AgedHistory> Read(MaterialDesign design)
         => design.Step(Years).Bind(static step => step.Record<field_value>())
-            .Map(value => new AgedHistory(value.value.X, value.most, (Amounts(design).Choose(member => member.Read(design)
+            .Map(value => new AgedHistory(value.value.X, RepairEvent.Of(design).Choose(static held => held.Dated.Map(static dated => dated.Date)).Add(value.value.X).Max((double)value.most), (Amounts(design).Choose(member => member.Read(design)
                 .Filter(static amount => amount.Following.Exists(static held => !held.Response.Knots.IsEmpty))
                 .Map(amount => new AgedEvent(member.Key, member.Section.Head.IfNone(member.Name), amount))) + Repaired(design)).Strict()));
 

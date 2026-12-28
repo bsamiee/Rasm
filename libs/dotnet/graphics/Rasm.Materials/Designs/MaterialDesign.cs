@@ -325,7 +325,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     [Description("The stages and fields of these names or places as a design of their own, with the fields and chains they use. A stage between two of them is left out")]
     public Fin<MaterialDesign> Lifted(Seq<string> steps) => MaterialLinks.Lifted(this with { Shown = None }, steps);
 
-    [Description("Lays the stages and fields of another design in front of a stage, or at the end. One whose name is taken gets a name like it")]
+    [Description("Lays the stages and fields of another design under a stage, on what it lay on until then, or on top of all. One whose name is taken gets a name like it")]
     public Fin<MaterialDesign> With(MaterialDesign part, Option<string> before = default) => MaterialLinks.With(this, part, before);
 
     [Description("""

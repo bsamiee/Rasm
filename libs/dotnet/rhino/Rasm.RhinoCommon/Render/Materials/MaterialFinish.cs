@@ -234,7 +234,8 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             from stated in held.Binding.Change(_ => filed)
             select unit).OnMainThread;
 
-    private IO<MaterialFinish> Filed
+    [Description("The same finish with every picture it holds in memory in a file of this machine, for a design that leaves this process as text")]
+    public IO<MaterialFinish> Filed
         => Design.Images.Exists(static image => image.Picture.IsSome)
             ? (from folder in IO.lift(MaterialBake.Store)
                from identity in Design.Identity
