@@ -1,6 +1,7 @@
 {
     "rigs": {
         "three_point": {
+            "title": "Three-Point",
             "illuminance": 10255,
             "distance": 2.5,
             "lamps": [
@@ -96,7 +97,7 @@
                 { "role": "fill", "azimuth": -20, "elevation": 0, "size": 60, "stops": -2.737, "kelvin": 4800 }
             ]
         },
-        "dark_field_glass": { "illuminance": 2145.7, "distance": 2.5, "lamps": [{ "role": "key", "azimuth": 180, "elevation": 0, "size": 100, "stops": 0, "kelvin": 5600, "shape": "rectangle" }], "cards": [{ "azimuth": 180, "elevation": 0, "size": 50, "distance": 2, "color": [0, 0, 0] }] }
+        "dark_field_glass": { "title": "Dark-Field Glass", "illuminance": 2145.7, "distance": 2.5, "lamps": [{ "role": "key", "azimuth": 180, "elevation": 0, "size": 100, "stops": 0, "kelvin": 5600, "shape": "rectangle" }], "cards": [{ "azimuth": 180, "elevation": 0, "size": 50, "distance": 2, "color": [0, 0, 0] }] }
     },
     "matches": {
         "auto": { "distance": 2.5, "color_strength": 0.85, "softness": 1, "tint": [1, 1, 1], "rim": 0 },
