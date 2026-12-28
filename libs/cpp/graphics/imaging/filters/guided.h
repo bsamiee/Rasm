@@ -69,6 +69,10 @@ static_assert(sizeof(Guide_measure) == 20U && alignof(Guide_measure) == 4U);
 static_assert(sizeof(Imaging_guided) == 28U && alignof(Imaging_guided) == 4U);
 static_assert(sizeof(imaging_guided_filter) == 36U && alignof(imaging_guided_filter) == 4U);
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET Guide_measure imaging_light_and_color = {.light = {.rgb = {0.212639006F, 0.715168679F, 0.0721923154F}}, .color = 1.0F, .black = 0.0F};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__

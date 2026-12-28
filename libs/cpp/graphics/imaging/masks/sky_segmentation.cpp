@@ -9,6 +9,7 @@
 #include <ranges>
 #include <utility>
 
+#include "foreground.h"
 #include "foreground.hpp"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
@@ -53,6 +54,7 @@ auto swept(Plan& plan, Resource coarse, const scheduling_resource& cells, const 
 auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto analysis_side = 1080U;
     constexpr auto profile_texels = 4U;
+    constexpr auto window_texels = 32.0F;
     return within_limits(sky, sky.band, sky.retention).transform([&] {
         Plan plan{request, imaging_sky_role_sky};
         const auto content = plan.picture(scheduling_format_rgba16_float);
@@ -68,9 +70,9 @@ auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::
         const auto key = plan.run({.function = "imaging_sky_key"}, small, {.resources = {source, profile, matte}});
         const auto coarse = plan.run({.function = "imaging_sky_coarse"}, cells, {.resources = {key}});
         const auto rough = plan.run({.function = "imaging_sky_matte"}, plane(scheduling_format_r16_float, small.extent[0], small.extent[1]), {.resources = {key, swept(plan, coarse, cells, sky)}});
-        const auto texel = static_cast<float>(1U << halvings);
-        const Matte_fit fit{.guide = {}, .reach = texel, .window = 32.0F * texel, .tolerance = 0.02F, .subject = 0.03F, .backdrop = 0.97F, .behind = 0U, .kept = 0.0F, .interval = 0.0F, .motion = {}};
-        fit_coverage(plan, fit, {.picture = picture, .matte = rough}, plan.result(imaging_sky_role_sky, plan.picture(scheduling_format_r16_float)));
+        const auto side = static_cast<float>(std::min(request.width, request.height));
+        const imaging_foreground edge{.reach = static_cast<float>(1U << halvings) / side, .tolerance = 0.02F, .subject = 0.03F, .backdrop = 0.97F};
+        fit_coverage(plan, edge, window_texels, {.picture = picture, .matte = rough}, plan.result(imaging_sky_role_sky, plan.picture(scheduling_format_r16_float)));
         return plan;
     });
 }
