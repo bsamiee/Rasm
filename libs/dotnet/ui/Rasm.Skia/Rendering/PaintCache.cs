@@ -62,6 +62,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     private ResourceCache<(FontCollection Fonts, ArtKey Key), LoadedArtwork> Arts { get; } = new(Release, pool);
     private ResourceCache<DecodedKey, Decoded> Decoded { get; } = new(Release, pool);
     internal ResourceCache<SubtreePictureKey, SKPicture> SubtreePictures { get; } = new(Release, pool);
+    internal ResourceCache<(View.Canvas Drawing, SKSize Size), SKPicture> Drawings { get; } = new(Release, pool);
 
     // --- [DEVICE_SPECIFIC_SLOTS]
 

@@ -49,7 +49,7 @@ public sealed class InterfaceSessionTests {
             Question<Inspector> save = apply with { Title = "Save a copy?" };
             bool Visible(Question<Inspector> question)
                 => session.Presented.Run().Panes
-                    .SelectMany(static pane => pane.Spoken.Flattened).Any(node => node.Spoken.Label == Some(question.Title));
+                    .SelectMany(static pane => pane.Accessibility.Flattened).Any(node => node.Properties.Label == Some(question.Title));
             (Task<Option<Inspector>> applying, bool applyShown) = await Application.Instance.InvokeAsync(() => (session.Ask(apply).RunAsync(first).AsTask(), Visible(apply)));
             (Task<Option<Inspector>> saving, bool saveShown) = await Application.Instance.InvokeAsync(() => (session.Ask(save).RunAsync(second).AsTask(), Visible(save)));
             Assert.Equal((true, true), (applyShown, saveShown));
@@ -119,8 +119,8 @@ public sealed class InterfaceSessionTests {
             InterfaceSession<Inspector> session = page.Opened(new Interface<Inspector>(_tool, review) { Panes = [everywhere, reviewing] },
                 _source, StateSource.Held(new SessionLayout(_tool.Key)));
             int Announced(Pane<Inspector> pane)
-                => session.Presented.Run().Panes.Bind(static pane => pane.Spoken.Flattened)
-                    .Count(node => node.Spoken.Label == Some($"{pane.Name} {SkiaReason.Unfit.Message}"));
+                => session.Presented.Run().Panes.Bind(static pane => pane.Accessibility.Flattened)
+                    .Count(node => node.Properties.Label == Some($"{pane.Name} {SkiaReason.Unfit.Message}"));
             Assert.Equal((1, 0), (Announced(everywhere), Announced(reviewing)));
 
             session.Show(state => state with { Layout = state.Layout with { Tool = review.Key } }).Run();

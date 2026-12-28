@@ -24,7 +24,7 @@ public sealed class InterfaceControl : Panel {
     private volatile bool _closed;
     private bool _detached;
 
-    public Func<Key, Accessible, IO<Control>> Native { get; init; } = static (_, _) => IO.lift<Control>(static () => new Panel());
+    public Func<Key, AccessibilityProperties, IO<Control>> Native { get; init; } = static (_, _) => IO.lift<Control>(static () => new Panel());
 
     public IOverlayHost Host { get; }
 
@@ -33,7 +33,7 @@ public sealed class InterfaceControl : Panel {
         (Host, Content) = OperatingSystem.IsMacOS() && Platform.Instance.IsMac ? OnAppKit(interceptsKey) : OnEto();
     }
 
-    private IO<Control> Placed(Key key, Option<AccessibilityNode> node) => Native(key, node.Map(static held => held.Spoken).IfNone(Accessible.Derived));
+    private IO<Control> Placed(Key key, Option<AccessibilityNode> node) => Native(key, node.Map(static held => held.Properties).IfNone(AccessibilityProperties.Empty));
 
     private (IOverlayHost Host, Control Docked) OnEto() {
         EtoPaneHost host = new(_clock) { Native = Placed };

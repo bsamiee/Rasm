@@ -244,7 +244,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     internal Option<View> Addition(CultureInfo culture)
         => Added.Map<View>(add => Buttons.Pressable([new Layers { Style = StyleRole.Add }], Some<Interaction>(new Interaction.Press(_ => add)),
-            Accessible.Derived with { Label = Readout.Words.Write(culture, "Add") }, role: StyleRole.ListRow) with { Key = s_added });
+            new AccessibilityProperties { Label = Readout.Words.Write(culture, "Add") }, role: StyleRole.ListRow) with { Key = s_added });
 
     internal Option<IO<Unit>> Removing(OutlineRow<CollectionItem<T>> row)
         => Removable && Items.Settable && (row.Depth is 0 || WithChildren.IsSome) && !row.Item.Index.Pinned
@@ -265,12 +265,12 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         Seq<TPart> Held<TPart>(Seq<Key> moving, Func<(Seq<Key> Path, Seq<T> Items), TPart> part) => moving.Choose(find).Map(part).Strict();
     }
 
-    internal Accessible CollectionSpeech(Interaction.Choose choose, AccessRole role, PhysicalAxis axis)
-        => Accessible.Derived with {
+    internal AccessibilityProperties CollectionSpeech(Interaction.Choose choose, AccessibilityRole role, PhysicalAxis axis)
+        => new() {
             Role = role,
             Label = Items.Name,
             Orientation = axis,
-            Collection = new AccessSet { SetSize = choose.Keys.Count, MultiSelectable = Selection.Of(choose.Chosen) is Selection.Many && choose.Chosen.IsSome },
+            SetSize = choose.Keys.Count, MultiSelectable = Selection.Of(choose.Chosen) is Selection.Many && choose.Chosen.IsSome,
         };
 
     internal Interaction.Choose Chooser(CollectionRows<T> rows) {

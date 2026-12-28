@@ -49,7 +49,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
                 + section.Key.Map<View>(name => new Text(name) {
                     Key = new Key.Named(nameof(StyleRole.Section)).Under(first),
                     Role = TypeRole.Note,
-                    Spoken = Accessible.Derived with { Role = AccessRole.Heading },
+                    Accessibility = new() { Role = AccessibilityRole.Heading },
                 }).ToSeq() + toSeq(section.Select(static item => item.Item));
         }).Flatten();
         View list = EmptyContent.Filter(_ => items.IsEmpty).IfNone(() =>
@@ -66,7 +66,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             Submitted = Some<Func<string, IO<Unit>>>(text => Submitted(Search.Of(text)).IfNone(unitIO)),
         }).ToSeq().Add(body)) {
             Style = StyleRole.Menu,
-            Spoken = Accessible.Derived with { Role = AccessRole.Menu },
+            Accessibility = new() { Role = AccessibilityRole.Menu },
         };
 
         View Inspected() {
@@ -92,16 +92,16 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             CommandState<TState> resolved = CommandState.Resolve(command, State);
             View face = resolved switch {
                 CommandState<TState>.Offered { Choices: var rows } => Submenu(command, rows, badge),
-                CommandState<TState>.Executable or CommandState<TState>.Refused => Action(command, AccessRole.MenuItem,
+                CommandState<TState>.Executable or CommandState<TState>.Refused => Action(command, AccessibilityRole.MenuItem,
                     CommandAppearance.Emphasized(command), resolved.Refusal, resolved.Action.Map<Interaction>(static run => new Interaction.Press(_ => run)), badge, [Label(command)], context),
             };
             return (face, resolved.Action, resolved.PreviewAction);
         }
 
         (View, Option<IO<Unit>>, Option<IO<Unit>>) Toggled(Field<TState, bool> field, Bound<bool> bound, Option<string> badge) {
-            HashSet<StyleState> states = toHashSet(Check.Of(bound.Value).State.ToSeq()).Union(bound.States);
+            HashSet<StyleState> states = Toggle.Marked(bound.Value).Union(bound.States);
             Bound<bool> availability = bound with { Settable = bound.Settable && bound.Refused.IsNone };
-            return (Action(field, AccessRole.CheckBox, states, bound.Refused, Toggle.Flipped(availability, field.Kind.IfNone(ControlKind.Check)), badge,
+            return (Action(field, AccessibilityRole.CheckBox, states, bound.Refused, Toggle.Flipped(availability, field.Kind.IfNone(ControlKind.Check)), badge,
                 [new Layers { Style = new(StyleRole.Checkmark) { States = states } }, Label(field)], context), Immediate(field, bound), None);
         }
 
@@ -128,7 +128,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
                 Side = UnitPoint.TopTrailing,
                 Style = new(StyleRole.ListRow) { States = CommandAppearance.Emphasized(row) },
                 Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(row.Help) },
-                Spoken = CommandAppearance.Spoken(row, AccessRole.MenuItem, badge, None),
+                Accessibility = CommandAppearance.Spoken(row, AccessibilityRole.MenuItem, badge, None),
             };
 
         View Label(Row<TState> row) => new Flex(PhysicalAxis.Horizontal,
@@ -166,12 +166,13 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             ? Some(bound.Write(EditPhase.Commit, !bound.Value.IfNone(noneValue: false)))
             : None;
 
-    private View Action(Row<TState> row, AccessRole role, HashSet<StyleState> states, Option<Error> refusal, Option<Interaction> part, Option<string> badge, Seq<View> content, BuildContext context) {
-        Accessible spoken = CommandAppearance.Spoken(row, role, badge, refusal);
+    private View Action(Row<TState> row, AccessibilityRole role, HashSet<StyleState> states, Option<Error> refusal, Option<Interaction> part, Option<string> badge,
+        Seq<View> content, BuildContext context) {
+        AccessibilityProperties spoken = CommandAppearance.Spoken(row, role, badge, refusal);
         return Face(row, content, badge, None, context) with {
             Style = new(StyleRole.ListRow) { States = part.IsSome ? states : states.TryAdd(StyleState.Disabled) },
-            Behavior = Behavior.None with { Interaction = part, Help = CommandAppearance.HelpTip(spoken.Help) },
-            Spoken = spoken,
+            Behavior = Behavior.None with { Interaction = part, Help = CommandAppearance.HelpTip(spoken.Description) },
+            Accessibility = spoken,
         };
     }
 

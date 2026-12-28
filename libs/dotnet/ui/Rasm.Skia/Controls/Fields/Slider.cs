@@ -106,10 +106,10 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
             text: static held => new Layers(held.Measured.Entry));
         return (face with {
             Behavior = face.Behavior with { Help = Kind == ControlKind.Meter ? Some(measured.Reading) : face.Behavior.Help },
-            Spoken = face.Spoken.Combine(Accessible.Derived with {
-                Role = Value.Settable ? AccessRole.Group : AccessRole.Status,
+            Accessibility = face.Accessibility.Combine(new() {
+                Role = Value.Settable ? AccessibilityRole.Group : AccessibilityRole.Status,
                 Orientation = track is ValueTrack.Line ? Some(track.Along) : None,
-                Value = measured.Text.Map<AccessValue>(static text => new AccessValue.Text(text)),
+                Value = measured.Text,
             }),
         }).Showing(Value).Stretched(track.Along);
     }
@@ -141,9 +141,9 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                     Align = UnitPoint.Leading,
                     Gap = Gap.Inner,
                     BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-                    Spoken = !place.ShowsName ? Accessible.Derived
-                        : refusal.IsSome ? Accessible.Derived with { Relations = new AccessRelations { ErrorMessage = caption } }
-                        : Accessible.Derived with { LabelledBy = caption },
+                    Accessibility = !place.ShowsName ? AccessibilityProperties.Empty
+                        : refusal.IsSome ? new AccessibilityProperties { ErrorMessage = caption }
+                        : new AccessibilityProperties { LabelledBy = caption },
                 };
             },
             None: () => within || boxed || track is ValueTrack.Arc ? box : box.Resized(track.Along.Cross, Thickness()));
@@ -247,8 +247,8 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                         Cancelled = Value.Edited(new Edit<T>(EditPhase.Cancel, static value => value)),
                     }) : None,
                 },
-                Spoken = Accessible.Derived with {
-                    Role = AccessRole.Button,
+                Accessibility = new() {
+                    Role = AccessibilityRole.Button,
                     Label = Readout.Words.Write(measured.Format.Culture, sign < 0 ? "Value.Decrease" : "Value.Increase", ("field", Value.Name)),
                 },
             };

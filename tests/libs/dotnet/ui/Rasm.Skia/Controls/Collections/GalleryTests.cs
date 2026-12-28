@@ -41,9 +41,9 @@ public sealed class GalleryTests(RasterFixture ui) {
             Find = Search.Of("MIST"),
             Arrangement = new Arrangement.Gallery(),
         };
-        Seq<AccessibilityNode> nodes = ui.Open(gallery, new SKSize(480f, 320f)).Spoken[RasterFixture.Pane].Flattened;
+        Seq<AccessibilityNode> nodes = ui.Open(gallery, new SKSize(480f, 320f)).Accessibility[RasterFixture.Pane].Flattened;
 
-        Assert.Equal(Some(wanted.Name), Assert.Single(nodes, node => Shows(node, new Key.Named(wanted.Code))).Spoken.Label);
+        Assert.Equal(Some(wanted.Name), Assert.Single(nodes, node => Shows(node, new Key.Named(wanted.Code))).Properties.Label);
         Assert.DoesNotContain(nodes, node => Shows(node, new Key.Named(other.Code)));
     }
 
@@ -106,7 +106,7 @@ public sealed class GalleryTests(RasterFixture ui) {
             Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(96f)) },
         };
         Mount mount = ui.Open(gallery, new SKSize(250f, 640f));
-        Seq<SKRect> tiles = keys.Map(key => Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, key)).Frame).Strict();
+        Seq<SKRect> tiles = keys.Map(key => Assert.Single(mount.Accessibility[RasterFixture.Pane].Flattened, node => Shows(node, key)).Frame).Strict();
 
         Assert.Equal(tiles[1].Left, tiles[0].Left, 0.5f);
         Assert.Equal(tiles[2].Right, tiles[0].Right, 0.5f);

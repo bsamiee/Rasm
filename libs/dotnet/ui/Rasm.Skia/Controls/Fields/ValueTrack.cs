@@ -32,7 +32,7 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
             .IfNone(() => TrackPartition.FromWidths(Segments.Map(static segment => segment.Weight)));
         Seq<(TrackSegment Segment, float Start, float End, Fraction Share)> segments = Segments.Zip(partition.Spans,
             static (segment, span) => (segment, span.Start, span.End, Fraction.Clamped(span.End - span.Start))).Strict();
-        Accessible group = Accessible.Derived with { Role = AccessRole.Group, Label = Label, Orientation = Along };
+        AccessibilityProperties group = new() { Role = AccessibilityRole.Group, Label = Label, Orientation = Along };
         View bar = new Plotted(track.Plane, segments.Map<Positioned>((part, index) => {
             TrackSegment segment = part.Segment;
             string written = segment.Value.IfNone(() => context.Format.Write(Scale.Percent.Notation, (float)part.Share));
@@ -42,15 +42,16 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
             return mark with {
                 Key = segment.Key,
                 Behavior = Behavior.None with { Help = (segment.Help || Some(string.Join(' ', segment.Label, written))).Map<View>(static text => new Text(text)) },
-                Spoken = Accessible.Derived with {
-                    Role = AccessRole.Status,
+                Accessibility = new() {
+                    Role = AccessibilityRole.Status,
                     Label = segment.Label,
                     Help = segment.Help,
-                    Value = new AccessValue.Ranged((float)part.Share, 0d, 1d) { Description = written },
-                    Collection = new AccessSet { PositionInSet = index + 1, SetSize = Segments.Count },
+                    Value = written,
+                    Range = new AccessibilityRange((float)part.Share, 0d, 1d),
+                    PositionInSet = index + 1, SetSize = Segments.Count,
                 },
             };
-        })) { Style = StyleRole.Track, Spoken = group }.Stretched(Along);
+        })) { Style = StyleRole.Track, Accessibility = group }.Stretched(Along);
         return Segments.IsEmpty ? Empty : ShowCaptions && Along == PhysicalAxis.Horizontal
             ? new Flex(PhysicalAxis.Vertical, bar, new Flex(PhysicalAxis.Horizontal, segments.Map(static part =>
                     (View)new Text(part.Segment.Value.Map(value => $"{part.Segment.Label} {value}").IfNone(part.Segment.Label)) {
@@ -58,7 +59,7 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
                         MaxLines = 1,
                         Style = new(StyleRole.Caption) { States = part.Segment.States },
                         BoxSizing = BoxSizing.Content with { Width = new Sizing.Share(part.Share) },
-                    })).Stretched(PhysicalAxis.Horizontal)) { Gap = Gap.Row, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill }, Spoken = group }
+                    })).Stretched(PhysicalAxis.Horizontal)) { Gap = Gap.Row, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill }, Accessibility = group }
             : bar;
     }
 }

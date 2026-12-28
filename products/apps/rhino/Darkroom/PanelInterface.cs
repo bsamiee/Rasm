@@ -197,7 +197,7 @@ internal static class PanelInterface {
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Text(look ? Wording.Write(culture, "Picture.Empty") : Overlays.CameraName(workspace)) {
                 Role = TypeRole.Title,
-                Spoken = Accessible.Derived with { Role = AccessRole.Heading },
+                Accessibility = new() { Role = AccessibilityRole.Heading },
             },
             new View.Text(Wording.Write(culture, look ? "Picture.EmptyHint" : "Picture.RenderHint")) { Role = TypeRole.Note },
             .. look ? Seq((Find.Styled(icon: Overlays.IconFor("Looks")) with { Name = Wording.Write(culture, "Picture.Browse") }).Button(state))
@@ -223,7 +223,7 @@ internal static class PanelInterface {
     internal static Sizing.Fixed Fixed(float points) => new(new StyleLength(points));
 
     internal static View Rule(PhysicalAxis axis) => new View.Layers {
-        Spoken = Accessible.Derived with { Role = AccessRole.Separator },
+        Accessibility = new() { Role = AccessibilityRole.Separator },
         BoxSizing = new BoxSizing(axis.Map(horizontal: Sizing.Fill, vertical: new Sizing.Fixed(new StyleLength { Stems = 1f })),
             axis.Map(horizontal: new Sizing.Fixed(new StyleLength { Stems = 1f }), vertical: Sizing.Fill)),
         Style = new(StyleRole.Divider) { Rules = new([(StyleRole.Divider, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.15f)))) })]) },

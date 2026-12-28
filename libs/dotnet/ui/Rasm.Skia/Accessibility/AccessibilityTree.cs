@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
@@ -43,7 +44,7 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
 
     public Option<InputEvent> Select(Key key, SelectionChange change)
         => Find(key).Filter(item => item.CanSelect && SelectionOwner(item.FullPath).ForAll(owner =>
-                change == SelectionChange.Include ? item.Selected || owner.MultipleSelection || owner.SelectedCount is 0
+                change == SelectionChange.Include ? item.Selected || owner.Properties.MultiSelectable || owner.SelectedCount is 0
                     : change != SelectionChange.Exclude || !item.Selected || !owner.SelectionRequired || owner.SelectedCount > 1))
             .Map<InputEvent>(item => new InputEvent.Assign(item.FullPath, change));
 
@@ -53,7 +54,7 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
         => root.Match(key => Find(key).ToSeq(), () => Roots.Rev())
             .Choose(start => toSeq(SuperEnumerable.TraverseDepthFirst((Node: start, Hit: false), entry => {
                 bool contains = !entry.Hit && entry.Node.VisibleFrame.Exists(frame => frame.Contains(point));
-                Seq<(AccessibilityNode Node, bool Hit)> children = entry.Hit || (!contains && entry.Node.Role == AccessRole.ScrollArea)
+                Seq<(AccessibilityNode Node, bool Hit)> children = entry.Hit || (!contains && entry.Node.Role == AccessibilityRole.ScrollArea)
                     ? [] : entry.Node.Children.Rev().Map(static child => (Node: child, Hit: false));
                 return contains ? children.Add((entry.Node, true)) : children;
             })).Find(entry => entry.Hit && (eligible?.Invoke(entry.Node) ?? true)).Map(static entry => entry.Node)).Head;
@@ -71,46 +72,35 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
             .ToLookup(static entry => entry.Key, static entry => entry.Node));
         return new(nodes, byPath, byKey,
             Parents: new(() => toHashMap(order.Choose(static entry => entry.Parent.Map(parent => (entry.Node.FullPath, parent))).DistinctBy(static pair => pair.FullPath))),
-            Titles: new(() => toHashMap(nodes.Choose(node => node.Spoken.LabelledBy.Bind(key => byPath.Value.Find(key) || Optional(byKey.Value[key].TrySingle()))
+            Titles: new(() => toHashMap(nodes.Choose(node => node.Properties.LabelledBy.Bind(key => byPath.Value.Find(key) || Optional(byKey.Value[key].TrySingle()))
                 .Map(label => (Label: label.FullPath, Node: node))).GroupBy(static held => held.Label, static held => held.Node)
                 .Select(static group => (group.Key, toSeq(group).Strict())))));
     });
 }
 
-public sealed record AccessibilityPeers<TPeer>(AccessibilityTree Tree, HashMap<Key, TPeer> Peers) where TPeer : class {
-    public static AccessibilityPeers<TPeer> Empty { get; } = new(AccessibilityTree.Empty, []);
+public sealed record AccessibilityPeers<TPeer, TControl>(AccessibilityTree Tree) where TPeer : class where TControl : class {
+    public static AccessibilityPeers<TPeer, TControl> Empty { get; } = new(AccessibilityTree.Empty);
 
-    public Option<TPeer> Find(Key key) => Tree.Find(key).Bind(node => Peers.Find(node.FullPath));
+    public HashMap<Key, TPeer> Peers { get; private init; }
+    public HashMap<Key, TControl> Controls { get; private init; }
+
+    public Option<TControl> Control(AccessibilityNode node) => node.NativeControl.Bind(Controls.Find);
 
     public Option<AccessibilityNode> Current(Key path, TPeer peer)
         => Peers.Find(path).Filter(held => ReferenceEquals(held, peer)).Bind(_ => Tree.FindByPath(path));
 
-    public (AccessibilityPeers<TPeer> Next, Seq<TPeer> Retired) Reconciled(AccessibilityTree tree, Func<AccessibilityNode, bool> native, Func<AccessibilityNode, TPeer> create) {
-        AccessibilityPeers<TPeer> next = new(tree, toHashMap(tree.Flattened.Filter(node => !native(node)).DistinctBy(static node => node.FullPath)
-            .Select(node => (node.FullPath, Tree.FindByPath(node.FullPath).Filter(prior => prior.Identity == node.Identity)
-                .Bind(prior => Peers.Find(prior.FullPath)).IfNone(() => create(node))))));
-        return (next, toSeq(Peers.AsIterable()).Filter(held => next.Peers.Find(held.Key).ForAll(kept => !ReferenceEquals(kept, held.Value)))
-            .Map(static held => held.Value).Strict());
-    }
-}
+    [Description("Keeps the peer of each element that is still there. The same value comes back where neither the tree nor a control changed")]
+    public (AccessibilityPeers<TPeer, TControl> Next, Seq<TPeer> Retired) Reconciled(
+        AccessibilityTree tree, HashMap<Key, TControl> controls, Func<TControl, bool> speaks, Func<Key, TPeer> create) {
+        return ReferenceEquals(Tree, tree) && Controls.Count == controls.Count
+            && controls.ForAll((key, control) => Controls.Find(key).Exists(prior => ReferenceEquals(prior, control))) ? (this, []) : Replaced();
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class AccessibilityPeers {
-    extension(AccessibilityNode node) {
-        public Option<T> NativeIn<T>(HashMap<Key, T> controls) => node.NativeControl.Bind(controls.Find);
-    }
-
-    extension(Seq<AccessibilityNode> nodes) {
-        public Seq<(Key Path, AccessRole Role, Option<Key> Native)> Identities => nodes.Map(static node => node.Identity);
-    }
-
-    extension(AccessChangeKind change) {
-        public bool HasAny(AccessChangeKind choices) => (change & choices) is not AccessChangeKind.None;
-    }
-
-    extension<T>(HashMap<Key, T> placed) where T : class {
-        public bool SamePlacements(HashMap<Key, T> next)
-            => placed.Count == next.Count && next.ForAll((key, control) => placed.Find(key).Exists(prior => ReferenceEquals(prior, control)));
+        (AccessibilityPeers<TPeer, TControl>, Seq<TPeer>) Replaced() {
+            HashMap<Key, TPeer> peers = toHashMap(tree.Flattened.Filter(node => !node.NativeControl.Bind(controls.Find).Exists(speaks)).DistinctBy(static node => node.FullPath)
+                .Select(node => (node.FullPath, Tree.FindByPath(node.FullPath).Filter(prior => prior.Identity == node.Identity)
+                    .Bind(prior => Peers.Find(prior.FullPath)).IfNone(() => create(node.FullPath)))));
+            return (new(tree) { Controls = controls, Peers = peers }, toSeq(Peers.AsIterable())
+                .Filter(held => peers.Find(held.Key).ForAll(kept => !ReferenceEquals(kept, held.Value))).Map(static held => held.Value).Strict());
+        }
     }
 }

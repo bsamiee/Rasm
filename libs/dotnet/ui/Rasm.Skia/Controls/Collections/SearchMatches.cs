@@ -38,7 +38,7 @@ internal static class SearchMatches {
             => query.Bind(static asked => asked.Value).Filter(static text => !Search.Of(text).Terms.IsEmpty)
                 .Map<View>(text => new View.Text(Readout.Words.Write(culture, "Search.Nothing", ("words", text.Trim()))) {
                     Role = TypeRole.Note,
-                    Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite },
+                    Accessibility = new() { Role = AccessibilityRole.Status, Live = LiveRegion.Polite },
                 });
     }
 

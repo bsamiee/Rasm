@@ -60,7 +60,7 @@ internal static class QueueSession {
                 Interaction = new Interaction.Press(_ => workspace.Run.InProgress ? ViewRows.Select(workspace, entry) : ViewRows.Stand(workspace, entry)),
                 Help = PanelLayout.Note($"{name} · {time}"),
             },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = name, Help = time },
+            Accessibility = new() { Role = AccessibilityRole.Button, Label = name, Help = time },
             Style = new(StyleRole.Well) {
                 Rules = new([(StyleRole.Well, new ViewStyle {
                 Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.12f)))),

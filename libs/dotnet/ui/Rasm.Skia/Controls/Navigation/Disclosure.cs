@@ -33,7 +33,7 @@ public sealed partial class DisclosureState {
         => Expanded.Map(shown => (View)new View.Layers {
             Key = owner.Map(static key => new Key.Named(nameof(Disclosure)).Under(key)),
             Style = new(StyleRole.Chevron) { States = Marks(shown, toggle.IsSome) },
-            Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Label = label, Expanded = shown },
+            Accessibility = new() { Role = AccessibilityRole.Disclosure, Label = label, Expanded = shown },
             Behavior = Behavior.None with { Interaction = toggle.Map(static run => (Interaction)new Interaction.Press(_ => run)) },
         }).IfNone(Spacer);
 }
@@ -64,26 +64,26 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
             .. open ? Seq(Open.Match<View>(
                 Some: _ => new Layers(Content()) {
                     Key = bodyKey,
-                    Spoken = Accessible.Derived with { Role = AccessRole.Group, LabelledBy = toggleKey },
+                    Accessibility = new() { Role = AccessibilityRole.Group, LabelledBy = toggleKey },
                 }.Stretched(PhysicalAxis.Horizontal),
                 None: Content)) : [],
         ]) {
             Key = Key.IsNone ? Some(key) : None,
             Gap = Gap,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = Spoken.Combine(Accessible.Derived with { Role = AccessRole.Group, Label = Header.Title, Help = Header.Help, Expanded = Open.Map(_ => open) }),
+            Accessibility = Accessibility.Combine(new() { Role = AccessibilityRole.Group, Label = Header.Title, Help = Header.Help, Expanded = Open.Map(_ => open) }),
         };
 
         View Trigger(Bound<bool> bound, Seq<View> face) {
             HashSet<StyleState> marks = DisclosureState.Marks(open, bound.Settable).Union(HeaderStyle.States);
             View chevron = new Layers { Style = new(StyleRole.Chevron) { States = marks } };
-            Accessible spoken = (Accessible.Derived with {
-                Role = AccessRole.Disclosure,
+            AccessibilityProperties spoken = new AccessibilityProperties {
+                Role = AccessibilityRole.Disclosure,
                 Label = Header.Title,
                 Help = Header.Help || Header.Summary,
                 Expanded = open,
-                Relations = open ? Some(new AccessRelations { Controls = bodyKey }) : None,
-            }).Describing(bound);
+                Controls = open ? Some(bodyKey) : None,
+            }.Describing(bound);
             return new Flex(PhysicalAxis.Horizontal, ChevronFirst ? chevron.Cons(face) : face.Add(chevron)) {
                 Key = toggleKey,
                 Align = UnitPoint.Center,
@@ -92,7 +92,7 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
                     Interaction = bound.Settable ? Some<Interaction>(new Interaction.Press(_ => bound.Write(EditPhase.Commit, !open))) : None,
                     Help = CommandAppearance.HelpTip(spoken.Help),
                 },
-                Spoken = spoken,
+                Accessibility = spoken,
             };
         }
     }
@@ -129,15 +129,15 @@ public sealed record Accordion(Seq<Destination> Destinations, Bound<HashSet<Key>
                 },
                 HeaderStyle = HeaderStyle,
                 ChevronFirst = true,
-                Spoken = Accessible.Derived with {
-                    Collection = new AccessSet { PositionInSet = index + 1, SetSize = sections.Count, Selected = isOpen },
+                Accessibility = new() {
+                    PositionInSet = index + 1, SetSize = sections.Count, Selected = isOpen,
                 },
             };
         })) {
             Key = Open.Key,
             Gap = Gap.Group,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = Open.Name, Help = Open.Help },
+            Accessibility = new() { Role = AccessibilityRole.Group, Label = Open.Name, Help = Open.Help },
         };
     }
 }

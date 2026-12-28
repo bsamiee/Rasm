@@ -38,7 +38,7 @@ internal static class RenderRows {
             string dimensions = Wording.Write(culture, "Picture.Dimensions", ("width", source.Extent.Width), ("height", source.Extent.Height));
             View proof = new LivePicture(RenderPicture.Thumbnail(workspace, EffectChain.Empty)) {
                 BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 3f }), new Sizing.Fixed(new StyleLength { Controls = 2f })),
-                Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = camera },
+                Accessibility = new() { Role = AccessibilityRole.Image, Label = camera },
             };
             View details = new View.Flex(PhysicalAxis.Vertical, [
                 new View.Text(camera) { Role = TypeRole.Heading },
@@ -105,7 +105,7 @@ internal static class RenderRows {
             Display<Workspace> words = Row.Show<Workspace>(caption, _ => new View.Text(caption) {
                 Role = TypeRole.Heading,
                 MaxLines = 1,
-                Spoken = Accessible.Derived with { Role = AccessRole.Status, Label = caption, Live = AccessLive.Polite },
+                Accessibility = new() { Role = AccessibilityRole.Status, Label = caption, Live = LiveRegion.Polite },
             });
             Row<Workspace> stop = Control("Pill.Stop", static render => render.Stop);
             return paused || active.State.CanPause

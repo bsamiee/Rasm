@@ -147,7 +147,7 @@ internal static class EffectRows {
                     Gap = Gap.Inner,
                     Style = new(None) { Opacity = ink },
                     Behavior = Behavior.None with { Interaction = new Interaction.Press(_ => ToggleSettings(effect)), Help = new View.Text(disclosure) },
-                    Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Expanded = open, Label = effect.Kind.Name },
+                    Accessibility = new() { Role = AccessibilityRole.Disclosure, Expanded = open, Label = effect.Kind.Name },
                 };
                 return new Item<Effect>(effect.Kind.Name) {
                     Section = Some(Wording.Stage(effect.Kind.Stage, culture)),

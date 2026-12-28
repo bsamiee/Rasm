@@ -109,7 +109,7 @@ internal sealed class ChartDrawing {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Style = _chart.PlotStyle with { Rules = Rules.Combine(_chart.PlotStyle.Rules) },
             Behavior = Behavior.None with { Interaction = pressed.Filter(_ => drags.IsEmpty) },
-            Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = _title, Chart = Described(guides, cursor) },
+            Accessibility = new() { Role = AccessibilityRole.Image, Label = _title, Chart = Described(guides, cursor) },
             Guides = guides,
             Hovered = _chart.Hovered,
             Pointed = Pointed,
@@ -159,13 +159,13 @@ internal sealed class ChartDrawing {
             States(layer, series.Key, series.Value).Map<Positioned>(states => member(Traced(layer, figure, states, series.Value) with {
                 Key = series.Key,
                 Inspect = layer.Shown,
-                Spoken = Accessible.Derived with { Label = series.Name },
+                Accessibility = new() { Label = series.Name },
             }, series.Key)).ToSeq()).IfNone(() => Seen(layer, marks.Observations).Bind(held => States(layer, held.Key, held.Value).ToSeq().Bind(states =>
                 new Positioned(held.Center.IfNone(layer.Plane.Center), member(Faced(layer, held, states), held.Key))
                     .Cons((from label in series.Labels from at in held.Center select Labeled(at, label(held))).ToSeq()))))) {
             Style = ElementStyle.None with { Opacity = series.Opacity, States = series.Marks.States },
         }.Grown();
-        return marks.Traced.IsSome ? plotted : plotted with { Key = series.Key, Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = series.Name } };
+        return marks.Traced.IsSome ? plotted : plotted with { Key = series.Key, Accessibility = new() { Role = AccessibilityRole.Group, Label = series.Name } };
     }
 
     private Seq<Observation> Seen(Layer layer, Seq<Observation> observations) {
@@ -211,7 +211,7 @@ internal sealed class ChartDrawing {
         };
         return face with {
             Key = held.Key,
-            Spoken = face.Spoken with { Label = face.Spoken.Label || held.Name },
+            Accessibility = face.Accessibility with { Label = face.Accessibility.Label || held.Name },
             Style = (face.Style with {
                 Role = face.Style.Role | layer.Series.Role | Some(StyleRole.Series),
                 States = face.Style.States + states,
@@ -399,8 +399,8 @@ internal sealed class ChartDrawing {
             + cursor.Bind(static held => held.Position).ToSeq().Bind(at => _rest.Dimensions.Map(dimension => Line(dimension.Along, dimension.Along.Of(at))))
             + Scrubber.Needle(_chart.Playhead, Primary(_rest).Along)) with {
             Style = new(StyleRole.Well) { Rules = Rules },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Image,
+            Accessibility = new() {
+                Role = AccessibilityRole.Image,
                 Label = _format.Listed(AxisRange.Ends.Map(end =>
                     _plane.Spoken(_plane.Dimensions.Fold(Vector2.Zero, (at, held) => held.Along.With(at, end.Get(held.Axis.Domain))), _format))),
             },
@@ -456,13 +456,13 @@ internal sealed class ChartDrawing {
     private SeriesSummary Statistics(Layer layer) => layer.Spoken.Summarize(layer.Series.Name, layer.Plane, _format);
 
     private ChartDescription Described(Seq<Guide> guides, Option<Nearest> cursor) {
-        Seq<AxisDescription> axes = _plane.Dimensions.Map(held => new AxisDescription(
-            guides.Filter(guide => guide.Along == held.Along && guide.Axis.IsNone).Choose(static guide => guide.Title).Head || held.Axis.Name, held.Axis) { Along = held.Along })
-            + guides.Choose(static guide => guide.Axis.Map(axis => new AxisDescription(guide.Title || axis.Name, axis) { Along = guide.Along }));
+        Seq<(PhysicalAxis Along, Axis Axis, Option<string> Title)> axes = _plane.Dimensions.Map(held => (held.Along, held.Axis,
+            Title: guides.Filter(guide => guide.Along == held.Along && guide.Axis.IsNone).Choose(static guide => guide.Title).Head || held.Axis.Name))
+            + guides.Choose(static guide => guide.Axis.Map(axis => (guide.Along, Axis: axis, Title: guide.Title || axis.Name)));
         Seq<string> notes = _shown.Map(layer => _format.Listed(
                 layer.Spoken.Describe(layer.Series.Name, layer.Plane, _format).Description.Cons(layer.Series.Binned.Map(histogram => Counted(histogram)).IfNone([]))))
             + cursor.Bind(static held => held.Position).Map(at => s_messages.Write(_format.Culture, "Chart.Cursor", ("position", _plane.Spoken(at, _format)))).ToSeq();
-        return new(_title, axes, _shown.Map(static layer => new SeriesDescription(layer.Series.Name, layer.Spoken))) {
+        return new(_title, axes, _shown.Map(static layer => (Label: layer.Series.Name, Figure: layer.Spoken, layer.Plane))) {
             Summary = notes.IsEmpty ? None : string.Join("; ", notes),
         };
 

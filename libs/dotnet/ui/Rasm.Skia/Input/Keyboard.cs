@@ -118,7 +118,7 @@ internal sealed record Keyboard {
         Key first = Focused.Bind(static focus => focus.Head).IfNone(pane);
         return toSeq(map.Panes.Map(static held => held.Tree).Filter(tree => !map.Inert(tree.Pane)).OrderBy(tree => tree.Pane != first))
             .Bind(static tree => tree.Shortcuts)
-            .Choose(layout => from shortcut in layout.View.Spoken.Shortcut
+            .Choose(layout => from shortcut in layout.View.Accessibility.Shortcut
                               where Entering.IsNone || !shortcut.Rests
                               from target in layout.Preorder.Find(held => !held.Style.Phase.Has(StyleState.Disabled) && map.Speaks(held.Path))
                               select (Target: target.Path, Keys: shortcut));

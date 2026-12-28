@@ -2,7 +2,6 @@ using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
-using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Figures;
@@ -88,12 +87,12 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
 
     private View Shown(View control, Option<Key> label)
         => Quieted(Refused.Fold(control, static (view, _) => view.WithState(StyleState.Refused)) with {
-            Spoken = Control.Spoken with {
-                Label = Control.Spoken.Label || Some(Label),
-                Help = Control.Spoken.Help || Help,
-                LabelledBy = label || Control.Spoken.LabelledBy,
-                Validation = Accessible.Merge(Control.Spoken.Validation, Accessible.Refused(Refused).Validation),
-                Relations = Accessible.Merge(Refusal.Map(static note => new AccessRelations { ErrorMessage = note.Key }), Control.Spoken.Relations),
+            Accessibility = Control.Accessibility with {
+                Label = Control.Accessibility.Label || Some(Label),
+                Help = Control.Accessibility.Help || Help,
+                LabelledBy = label || Control.Accessibility.LabelledBy,
+                Refused = Control.Accessibility.Refused || Refused,
+                ErrorMessage = Refusal.Bind(static note => note.Key) || Control.Accessibility.ErrorMessage,
             },
             StaysWhileHeld = true,
         });

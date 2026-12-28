@@ -9,7 +9,7 @@ using Rasm.Skia.Interactions;
 using SkiaSharp;
 using Wacton.Unicolour;
 
-namespace Rasm.Skia.AppKit.Input;
+namespace Rasm.Skia.AppKit;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
