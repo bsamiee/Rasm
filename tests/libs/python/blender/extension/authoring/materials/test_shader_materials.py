@@ -23,7 +23,7 @@ from rasm.materials.baking.positions import UnwrappedObject
 from rasm.materials.surfaces.closures import closures
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.normals import uv_frame
-from rasm.materials.surfaces.outputs import install_surface
+from rasm.materials.surfaces.outputs import install_surface, sheet_mesh
 from rasm.materials.texture_maps.sets import Textured
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.groups.definitions import node_group
@@ -251,6 +251,26 @@ def test_coat_color_deepens_with_the_height_laid_on_the_body() -> None:
     numpy.testing.assert_allclose(numpy.asarray(glazed.coat_color)[:3], color ** (pooled / reference), rtol=1e-3)
     level = SurfaceFields.from_maps(stored(coat_color=(*color, 1.0), height=0.01), uv_map="Chart", name="Glaze").outputs(1.0)
     assert level["coat_height"] == level["height"] == pytest.approx(0.01, rel=1e-4)
+
+
+def test_a_raised_sheet_closes_around_a_hole_in_its_middle(addon: Addon) -> None:
+    """Only the outside and the four sides of the opening need a wall."""
+    axis = numpy.arange(4, dtype=numpy.float32)
+    x, y = numpy.meshgrid(axis, axis)
+    points = numpy.stack((x, -y, numpy.zeros_like(x)), -1).astype(numpy.float64)
+    normals = numpy.broadcast_to(numpy.asarray((0, 0, 1), numpy.float32), points.shape)
+    uv = numpy.stack(((x + 0.5) / 4, 1.0 - (y + 0.5) / 4), -1)
+    starts = numpy.arange(16, dtype=numpy.int32).reshape(4, 4)[:-1, :-1].reshape(-1, 1)
+    quads = starts + numpy.array((0, 4, 5, 1), dtype=numpy.int32)
+    mask = numpy.ones((4, 4, 1), numpy.float32)
+    mask[1:3, 1:3] = 0
+    maps = stored(sheet_coverage=mask, sheet_height=0.025, reverse_height=0.001, sheet_color=(0.7, 0.6, 0.2), reverse_color=(0.25, 0.1, 0.03))
+    with ExitStack() as scope:
+        mesh = settled(sheet_mesh(maps, points, normals, quads, uv, "Cover", scope=scope))
+        assert mesh is not None
+        assert (len(mesh.vertices), len(mesh.polygons)) == (32, 2 * 8 + 12 + 4)
+        assert sum(face.material_index == 0 for face in mesh.polygons) == 8
+        assert mesh.vertices[0].co.z - mesh.vertices[16].co.z == pytest.approx(0.024)
 
 
 def test_a_body_and_its_metal_keep_a_color_each_where_both_show() -> None:

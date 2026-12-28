@@ -575,7 +575,9 @@ template <typename Body, typename Top>
             const Layer_section strip{1.0F, coat.film.total()};
             const Surface_state shown =
                 coat.filmed(all.sealed, {}, strip, all.roll.rise, [&](const Dual<2> thickness) __attribute__((always_inline)) { return coat.pigments.mixture(coat.film.ior, thickness); });
-            return ground.supporting(shown.surface, all.sealed.surface, shown.coat.value, strip.thickness.value, all.roll.share.value);
+            const float thickness = metal::max(strip.thickness.value + covering(all.back) - laying.worn.value, 0.0F);
+            const float underside = all.sealed.coat.value + all.roll.rise.value;
+            return ground.supporting(shown.surface, all.sealed.surface, underside + thickness, thickness, all.roll.share.value * float(thickness > 0.0F));
         };
         return all.roll.share.value > 0.0F ? rolled() : ground;
     });

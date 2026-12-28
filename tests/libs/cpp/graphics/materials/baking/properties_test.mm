@@ -373,6 +373,21 @@ TEST_CASE("slopes are the change of the height", "[native][gpu][materials]") {
     });
 }
 
+TEST_CASE("a freestanding sheet keeps its depth, reverse and coverage over an open support", "[native][gpu][materials]") {
+    constexpr auto rows = material_stored_rows(material_property_geometry_opacity, material_property_sheet_height, material_property_reverse_color, material_property_sheet_color);
+    const std::array chain{
+        Node{.stage = "material_adjustment", .text = R"({"stage":"material_adjustment","property":"geometry_opacity","operation":"over","value":[0,0,0,0],"share":1})"},
+        Node{.stage = "material_layer", .text = R"({"stage":"material_layer","base":"grating","share":0.75,"with":[{"stage":"material_alloy","base":"iron"}]})"}
+    };
+    const auto piece = baked(*checked(library().program(chain)), {.texel = 0x1p-10F, .width = 4U, .height = 4U, .row_mask = rows});
+    const auto read = [&](material_property name) { return piece.at(name, 0U, 0U); };
+    CHECK(read(material_property_geometry_opacity) < 1.0e-6F);
+    CHECK(std::abs(read(material_property_sheet_coverage) - 0.75F) < 1.0e-6F);
+    CHECK(std::abs(read(material_property_reverse_height) - 0.001F) < 1.0e-6F);
+    CHECK(std::abs(read(material_property_sheet_height) - read(material_property_reverse_height) - 0.024F) < 1.0e-6F);
+    CHECK(read(material_property_reverse_color) < read(material_property_sheet_color));
+}
+
 TEST_CASE("no two units share an identity", "[native][gpu][materials]") {
     constexpr std::size_t side = 512U;
     const auto units = [](std::span<const Node> chain, float texel) static {
