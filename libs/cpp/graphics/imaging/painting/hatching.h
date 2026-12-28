@@ -45,8 +45,8 @@ typedef struct SUBJECT(pattern) Hatch_layer {
     float patch PARAMETER(parameter_unit_one,
         0.0F,
         64.0F,
-        "Strokes side by side in a patch, which lie parallel and end where the next patch begins, so none crosses another. Every layer with patches of one size shares them. 0 for rows that run on "
-        "across the picture") USUAL(0.0F, 12.0F);
+        "Strokes side by side in a patch, which lie parallel and end where the next patch begins, so none crosses another. Every layer with patches of one size shares them. The patch sets their "
+        "length, so length, pitch, stagger, jitter and crowding do not count. 0 for rows that run on across the picture") USUAL(0.0F, 12.0F);
     float turning PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Farthest a patch turns from the form to either side, by a draw of its own") USUAL(0.0F, 0.7853982F);
     float wander PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Farthest a row strays to its side, in spacings. Rows beside it stray with it, so none meets another") USUAL(0.0F, 0.5F);
     float wander_length PARAMETER(parameter_unit_one, 2.0F, 100.0F, "Way from one stray to the next, in spacings") USUAL(2.0F, 24.0F);
@@ -145,18 +145,21 @@ struct Hatched_rows {
     float length MEANING("Spacings from end to end of the stroke that crosses its patch, 0 for rows that run on") = 0.0F;
 };
 
-MEANING("Rows that stray to their sides over the page") static inline auto wandered(const Ruled_place place, const Hatch_layer layer, const float2 point, const float pixel, const uint field)
-    -> Ruled_place {
-    const auto strayed = [&] {
+MEANING("Spacings by which the rows stray to their sides at a point of the page") static inline auto row_stray(const Hatch_layer layer, const float2 point, const float pixel, const uint field)
+    -> Dual<2> {
+    const auto strayed = [&]() -> Dual<2> {
         const float rate = 1.0F / (layer.spacing * metal::max(layer.wander_length, 2.0F));
-        const Dual<2> stray = layer.wander * perlin_noise(field)(point * rate, Dual<2>::diagonal(float2(pixel * rate)));
-        return Ruled_place{place.cell + float2(0.0F, stray.value), place.along, place.across + stray.slope};
+        return layer.wander * perlin_noise(field)(point * rate, Dual<2>::diagonal(float2(pixel * rate)));
     };
-    return layer.wander > 0.0F ? strayed() : place;
+    return layer.wander > 0.0F ? strayed() : Dual<2>();
 }
 
-MEANING("Strokes of the patch a point lies in, each from one side of it to the other. Its heading is asked for at the middle of the patch") template <typename Heading>
-[[gnu::always_inline]] static inline auto patched_hatching(const Hatching record, const Hatch_layer layer, const float2 point, const float pixel, const Heading heading) -> Hatched_rows<> {
+static inline auto wandered(const Ruled_place place, const Dual<2> stray) -> Ruled_place { return {place.cell + float2(0.0F, stray.value), place.along, place.across + stray.slope}; }
+
+MEANING("Strokes of the patch a point lies in, each from one side of it to the other where the shift, its stray and its phase lay it. Its heading is asked for at the middle of the patch") template <
+    typename Heading>
+[[gnu::always_inline]] static inline auto patched_hatching(
+    const Hatching record, const Hatch_layer layer, const float2 point, const float pixel, const float2 shift, const float strayed, const Heading heading) -> Hatched_rows<> {
     struct Nearest {
         int2 cell;
         float distance;
@@ -180,7 +183,9 @@ MEANING("Strokes of the patch a point lies in, each from one side of it to the o
     const float2 along = rotation(bearing(layer.angle + layer.turning * (2.0F * draw.x - 1.0F))) * heading(middle);
     const float2 across(-along.y, along.x);
     const float row = metal::dot(across, point - middle) / layer.spacing + draw.y;
-    const float line = layer.spacing * (metal::rint(row) - draw.y);
+    const float ahead = strayed + metal::dot(across, shift) * pixel / layer.spacing - layer.phase;
+    const float drawn = metal::rint(row + ahead) - ahead;
+    const float line = layer.spacing * (drawn - draw.y);
     const float2 ends = fold(Steps<around * around>(), float2(-side, side), [&](const uint index, const float2 held) {
         const int2 step = beside(index, around);
         const float2 way = middle_of(cell + step) - middle;
@@ -192,7 +197,7 @@ MEANING("Strokes of the patch a point lies in, each from one side of it to the o
     const float length = crosses ? ends.y - ends.x : layer.spacing;
     const float place = crosses ? (metal::dot(along, point - middle) - ends.x) / length - 0.5F : 0.0F;
     const int2 key = int2(uint2(draw.zw * float2(255.0F, 1023.0F)));
-    return {{{float2(key) + float2(place, crosses ? row : row + 0.5F), along * (pixel / length), across * (pixel / layer.spacing)}, 0.0F}, {}, length / layer.spacing};
+    return {{{float2(key) + float2(place, crosses ? row : drawn + 0.5F), along * (pixel / length), across * (pixel / layer.spacing)}, 0.0F}, {}, length / layer.spacing};
 }
 
 template <typename Tap>
@@ -210,13 +215,14 @@ template <typename Tap>
     return record.bend != 0.0F && record.relief != hatch_relief_none ? record.bend * risen() : float2(0.0F);
 }
 
-[[gnu::always_inline]] static inline auto straight_hatching(const Hatching record, const Hatch_layer layer, const float2 point, const float pixel) -> Hatched_rows<> {
+[[gnu::always_inline]] static inline auto straight_hatching(const Hatching record, const Hatch_layer layer, const float2 point, const float pixel, const float2 shift, const float strayed)
+    -> Hatched_rows<> {
     const auto ruled = [&]() -> Hatched_rows<> {
         const Ruled_place rows = straight_rows(point, bearing(record.course.hand + layer.angle), layer.spacing, layer.pitch);
         const float2 along = rows.along - layer.stagger * rows.across;
         return {{{float2(rows.cell.x - layer.stagger * rows.cell.y, rows.cell.y), along * pixel, rows.across * pixel}, 0.0F}, {}};
     };
-    return layer.patch > 0.0F ? patched_hatching(record, layer, point, pixel, [&](const float2) { return bearing(record.course.hand); }) : ruled();
+    return layer.patch > 0.0F ? patched_hatching(record, layer, point, pixel, shift, strayed, [&](const float2) { return bearing(record.course.hand); }) : ruled();
 }
 
 struct Even_ground {

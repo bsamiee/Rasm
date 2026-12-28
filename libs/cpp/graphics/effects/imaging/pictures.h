@@ -235,15 +235,17 @@ static inline auto drawn(const thread Hatching& record, const Site at) -> float4
     const float2 point = at.position - at.bounds.xy;
     const float4 light = at.linear(at.color);
     const auto relief = [&](const float2 place) { return at.image.sample(with<&Site::position>(at, place).uv()); };
+    const float2 shift = at.image.held() ? relief_shift(at.position, record, relief) / at.pixel : float2(0.0F);
     const float ink = hatched(
         record,
         [&](const uint index) { return Hatch_layer(at.items<Hatch_layer>()[index]); },
         [&](const uint index, const Hatch_layer layer) {
-            Hatched_rows<> found = straight_hatching(record, layer, point, at.pixel);
-            found.rows.place = wandered(found.rows.place, layer, point, at.pixel, branch(record.seed, 3U * uint(hatch_most_layers) + index));
+            const Dual<2> stray = row_stray(layer, point, at.pixel, branch(record.seed, 3U * uint(hatch_most_layers) + index));
+            Hatched_rows<> found = straight_hatching(record, layer, point, at.pixel, shift, stray.value);
+            found.rows.place = wandered(found.rows.place, stray);
             return found;
         },
-        at.image.held() ? relief_shift(at.position, record, relief) / at.pixel : float2(0.0F),
+        shift,
         1.0F - metal::saturate(luminance(light)));
     return at.shown(metal::mix(premultiply(at.ink(1U)), premultiply(at.ink(0U)), ink) * light.a);
 }

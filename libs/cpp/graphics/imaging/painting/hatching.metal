@@ -32,18 +32,19 @@ constexpr metal::sampler relief_uv(metal::coord::normalized, metal::address::cla
         const float darkness = 1.0F - metal::saturate(luminance(color, float3(record.luminance)));
         const float2 shift = relief_shift(point, record, [&](const float2 at) { return relief.sample(relief_uv, at * pixel); });
         const auto rows = [&](const uint index, const Hatch_layer layer) {
+            const Dual<2> stray = row_stray(layer, point, 1.0F, branch(record.seed, 3U * uint(hatch_most_layers) + index));
             const auto led = [&](const float2 middle) {
                 const float4 form = bilinear(waves[index], middle * pixel * float2(texture_extent(waves[index])));
                 const float2 along = Orientation::led(form.xyz, record.course.hand, record.course.following).along;
                 return metal::dot(along, bearing(record.course.hand)) < 0.0F ? -along : along;
             };
-            const auto patched = [&] { return patched_hatching(record, layer, point, 1.0F, led); };
+            const auto patched = [&] { return patched_hatching(record, layer, point, 1.0F, shift, stray.value, led); };
             const auto followed = [&] { return solved_rows(stripes[index], waves[index], point * pixel, pixel, layer.stagger, Outline_marks{outlines}); };
             const bool leads = layer.patch > 0.0F && !metal::is_null_texture(waves[index]);
-            const auto alone = [&] { return leads ? patched() : straight_hatching(record, layer, point, 1.0F); };
+            const auto alone = [&] { return leads ? patched() : straight_hatching(record, layer, point, 1.0F, shift, stray.value); };
             const Hatched_rows<> own = metal::is_null_texture(stripes[index]) ? alone() : Hatched_rows<>{followed(), {}};
-            const Ruled_place place = wandered(own.rows.place, layer, point, 1.0F, branch(record.seed, 3U * uint(hatch_most_layers) + index));
-            const float2 moved(metal::dot(place.along, shift), metal::dot(place.across, shift) - layer.phase + place.cell.y - own.rows.place.cell.y);
+            const Ruled_place place = wandered(own.rows.place, stray);
+            const float2 moved(metal::dot(place.along, shift), metal::dot(place.across, shift) - layer.phase + stray.value);
             return Hatched_rows<Stripe_numbers>{{place, own.rows.strayed}, {stripes[index], waves[index], own.rows.place, moved, point * pixel, pixel, layer.stagger}, own.length};
         };
         const auto ground = [&](const uint index, const Hatch_layer layer) {
