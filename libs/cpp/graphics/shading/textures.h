@@ -46,6 +46,7 @@ static_assert(sizeof(metal_varying_parameters) == 16U && alignof(metal_varying_p
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant metal::sampler edge_texels(metal::coord::pixel, metal::address::clamp_to_edge);
+constexpr constant metal::sampler edge_linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -348,10 +349,9 @@ template <typename Tap>
 }
 
 static inline auto cubic_bspline(const metal::texture2d<float, metal::access::sample> image, const float2 pixel, const bool2 smooth = bool2(true)) -> float4 {
-    constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 size = texture_extent(image);
     const float2 grid = metal::select(pixel - 0.5F, float2(0.0F), size == 1U);
-    return cubic_bspline_taps([&](const float2 at, const float weight) { return image.sample(linear, at) * weight; }, grid, smooth && size > 1U);
+    return cubic_bspline_taps([&](const float2 at, const float weight) { return image.sample(edge_linear, at) * weight; }, grid, smooth && size > 1U);
 }
 
 static inline auto cubic_bspline_level(const float variance, const float halving = 0.25F) -> float {
