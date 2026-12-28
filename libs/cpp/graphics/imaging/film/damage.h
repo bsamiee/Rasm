@@ -125,9 +125,6 @@ static_assert(sizeof(Film_damage) == 124U && alignof(Film_damage) == 4U && sizeo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 enum { imaging_film_gate_stream = 0x67617465 };
 
 MEANING("Um the film stands off the plane in focus") static inline float imaging_film_gate_lifted(const Film_gate gate) {
@@ -142,7 +139,7 @@ MEANING("Radius in um of the blur of film that stands off the plane in focus") s
 MEANING("Where the gate holds the film of this frame") static inline imaging_film_motion imaging_film_gate_moved(const Film_gate gate) {
     const Film_frame frame = gate.marking.frame;
     const float every_frame = frame.gauge.rate < 0.0F ? -frame.gauge.rate : frame.gauge.rate;
-    const float since = (float)(frame.index - gate.slip.frame);
+    const float since = STATIC_CAST(float, frame.index - gate.slip.frame);
     const float settled = gate.slip.settling > 0.0F ? since < gate.slip.settling ? since / gate.slip.settling : 1.0F : 0.0F;
     const float slipped = since < 0.0F ? 0.0F : 1.0F - settled * settled * (3.0F - 2.0F * settled);
     const float across = gate.shift.x + gate.weave.x * imaging_film_drift(frame, imaging_film_gate_stream, gate.pace);
@@ -162,7 +159,7 @@ MEANING("Gate while film stands in it. The film creeps on and the lamp flickers 
     const Film_gate gate, const imaging_film_stop stop, const float rate, const double seconds) {
     Film_gate stopped = gate;
     stopped.shift.y -= imaging_film_crawled(stop, seconds);
-    stopped.stood += (int32_t)(imaging_film_stood(stop, seconds) * (double)rate + 0.5);
+    stopped.stood += STATIC_CAST(int32_t, imaging_film_stood(stop, seconds) * STATIC_CAST(double, rate) + 0.5);
     return stopped;
 }
 
@@ -183,8 +180,6 @@ imaging_film_gate_reach(const Film_gate gate) {
 }
 
 #endif
-
-#pragma clang diagnostic pop
 
 #ifdef __METAL_VERSION__
 

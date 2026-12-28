@@ -375,19 +375,16 @@ static_assert(sizeof(effect_transition) == 1056U && alignof(effect_transition) =
 
 #undef COSTS
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 // --- [SHARED]
 
 static inline float effect_transition_stepped(const float share, const uint32_t steps) {
-    const float scaled = share * (float)steps;
-    const uint32_t passed = (uint32_t)scaled;
-    return steps > 0U ? (float)(passed + (scaled > (float)passed ? 1U : 0U)) / (float)steps : share;
+    const float scaled = share * STATIC_CAST(float, steps);
+    const uint32_t passed = STATIC_CAST(uint32_t, scaled);
+    return steps > 0U ? STATIC_CAST(float, passed + (scaled > STATIC_CAST(float, passed) ? 1U : 0U)) / STATIC_CAST(float, steps) : share;
 }
 
 static inline simd_float2 effect_transition_counted(const simd_float2 count, const simd_float2 extent) {
-    const simd_float2 squared = {count.x, (float)(uint32_t)(count.x * extent.y / extent.x + 0.5F)};
+    const simd_float2 squared = {count.x, STATIC_CAST(float, STATIC_CAST(uint32_t, count.x* extent.y / extent.x + 0.5F))};
     return count.y > 0.0F ? count : squared;
 }
 
@@ -665,7 +662,7 @@ effect_transition_footprint(const effect_transition* _Nonnull transition, const 
     const float middle = 4.0F * progress * (1.0F - progress);
     const float side = scene->frame.side > 0.0F ? scene->frame.side : 1.0F;
     const float unit = __builtin_fminf(extent.x, extent.y) / side;
-    const float taps = __builtin_fmaxf((float)scene->frame.taps, 1.0F);
+    const float taps = __builtin_fmaxf(STATIC_CAST(float, scene->frame.taps), 1.0F);
     const float blurred = unit * __builtin_fmaxf(camera->mosaic * effect_transition_stepped(middle, camera->mosaic_steps), camera->defocus * middle * __builtin_sqrtf(3.1415927F / taps));
     const float zoomed = __builtin_exp2f(__builtin_fmaxf(-camera->zoom * progress, camera->zoom * (1.0F - progress)));
     const float across = transition->container.from_rect.z + (transition->container.to_rect.z - transition->container.from_rect.z) * progress;
@@ -698,8 +695,6 @@ MEANING("Passes that carry one picture into the next. Answers the bytes the plan
     const effect_transition* _Nonnull transition, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #endif
-
-#pragma clang diagnostic pop
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }

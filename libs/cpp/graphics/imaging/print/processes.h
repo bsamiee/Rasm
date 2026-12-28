@@ -239,18 +239,13 @@ struct Print_face {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 static inline Plate_extent plate_extent(const Plate_setter setter) {
     const float dots = setter.resolution / 0.0254F;
     const float columns = __builtin_ceilf((setter.trim.x + 2.0F * setter.margin) * dots);
     const float rows = __builtin_ceilf((setter.trim.y + 2.0F * setter.margin) * dots);
-    const Plate_extent extent = {.columns = (uint32_t)columns, .rows = (uint32_t)rows};
+    const Plate_extent extent = {.columns = STATIC_CAST(uint32_t, columns), .rows = STATIC_CAST(uint32_t, rows)};
     return extent;
 }
-
-#pragma clang diagnostic pop
 
 #ifdef __METAL_VERSION__
 
