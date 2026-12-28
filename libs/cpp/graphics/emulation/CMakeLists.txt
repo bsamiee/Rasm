@@ -3,7 +3,6 @@ project(rasm-emulation VERSION 0.1.0 DESCRIPTION "Metal shaders compiled as C++ 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/lower.cmake")
-set(package_dependencies rasm-outcomes rasm-scheduling)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

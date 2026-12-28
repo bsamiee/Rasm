@@ -1,13 +1,10 @@
-project(rasm-denoising VERSION 0.1.0 DESCRIPTION "Take the noise out of rendered pictures, lightmaps and guides with Open Image Denoise through a C23 interface" LANGUAGES C CXX)
+project(rasm-denoising VERSION 0.1.0 DESCRIPTION "Take the noise out of rendered pictures, lightmaps and guides with Open Image Denoise through a C23 interface")
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-set(package_dependencies rasm-scheduling rasm-shading)
 
 # --- [DISCOVERY]
 
 find_package(OpenImageDenoise CONFIG REQUIRED GLOBAL)
-include(GNUInstallDirs)
 
 # --- [PATHS]
 
