@@ -1,14 +1,17 @@
+using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Text;
+using System.Text.Json;
 using LanguageExt.ClassInstances;
 using NodaTime;
-using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.States;
+using Rasm.Storage.Digests;
+using Rasm.Storage.Documents;
 using Rasm.Storage.Serialization;
 using Rasm.Storage.Watching;
 using Rasm.Traversals;
@@ -45,11 +48,91 @@ public readonly union TextOwner(
     RhinoDoc, File3dm, RhinoObject, ObjectAttributes, GeometryBase, RhinoViewport, Layer, Group, PageViewGroup, DimensionStyle, HatchPattern, Linetype, Material,
     InstanceDefinitionGeometry, File3dmNamedSnapshot, SnapshotText);
 
+public sealed record UserTextAddress(TextOwner Owner, Option<KeyName> Section = default) : StoreAddress {
+    protected override IO<StoreInterpreter> Connect(IO<Instant> now) => IO.lift<StoreInterpreter>(() => new UserTextInterpreter(now, Owner, Section));
+}
+
 internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyName> section) : StoreInterpreter(now) {
     private const char Joint = '.';
+    private const string SchemaProperty = "schema";
+    private const string TimeProperty = "at";
+    private const string ContentProperty = "content";
 
     protected override StoreCapabilities Capabilities
-        => StoreCapabilities.Values | (owner is RhinoDoc or RhinoObject ? StoreCapabilities.Watch | StoreCapabilities.ReadyWatch : StoreCapabilities.None);
+        => StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values
+            | (owner is RhinoDoc or RhinoObject ? StoreCapabilities.Watch | StoreCapabilities.ReadyWatch : StoreCapabilities.None);
+
+    protected virtual IO<T> Access<T>(IO<T> work) => work;
+
+    protected virtual IO<bool> Written(Option<KeyName> place, string key, Option<string> value)
+        => UserText.Apply(owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, value)), place);
+
+    private Fin<(Option<KeyName> Section, string Entry)> Placed(string keyspace, string key, bool hasKey = false)
+        => (owner is RhinoDoc or File3dm, section) switch {
+            (true, _) when hasKey && !KeyName.Qualified(key) => Fault.Of(RhinoReason.Unqualified, key),
+            (_, _) when keyspace.Contains('\0', StringComparison.Ordinal) || key.Contains('\0', StringComparison.Ordinal)
+                => Fault.Of(RhinoReason.Unqualified, (keyspace, key)),
+            (true, { IsNone: true }) => KeyName.Validated(keyspace).Map(name => (Section: Some(name), Entry: key)),
+            (false, { IsSome: true }) => Fault.Of(RhinoReason.Unsupported, (owner, section)),
+            (_, var named) => Fault.Unless(!keyspace.Contains(Joint, StringComparison.Ordinal), RhinoReason.Unqualified, keyspace)
+                .Map(_ => (Section: named, Entry: $"{keyspace}{Joint}{key}")),
+        };
+
+    private IO<Seq<(string Key, string Text)>> Listed(Option<KeyName> place, string prefix, Page page, StringComparison order)
+        => Access(UserText.Read(owner, place)).Map(held => page.Over(
+            held.AsEnumerable<(string Key, string Text)>().Where(row => row.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                .Select(row => (Key: row.Key[prefix.Length..], row.Text)),
+            static row => row.Key, order));
+
+    // --- [DOCUMENTS]
+
+    protected override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key)
+        => Placed(collection, key, hasKey: true).Map(place => Execution.Direct(Access(UserText.Get(owner, place.Entry, place.Section))
+            .Bind(found => IO.lift(() => found.Traverse(text => Opened(key, text)).As()))));
+
+    protected override Fin<Execution<Revision>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
+        => from supported in Fault.Unless(when.IsNone && content.Kind == CodecKind.Json, StorageReason.Unsupported, (owner, collection, key, when, content.Kind))
+           from place in Placed(collection, key, hasKey: true)
+           from payload in Try.lift(() => {
+               using JsonDocument parsed = JsonDocument.Parse(content.Bytes);
+               return new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(parsed.RootElement.GetRawText()));
+           }).Run().MapFail(error => Fault.Of(StorageReason.Unreadable, (owner, collection, key), inner: error))
+           select Execution.Direct(
+               from time in Now
+               from saved in Access(Written(place.Section, place.Entry, Some(Enveloped(time, version, payload.Bytes.Span))))
+               select payload.Digest);
+
+    protected override Fin<Execution<bool>> DeleteDocument(string collection, string key, Option<Precondition> when) => RemoveValue(collection, key, when);
+
+    protected override Fin<Execution<Seq<Stored<Unit>>>> ListDocuments(string collection, Page page)
+        => ListDocumentValues(collection, page).Map(static plan => plan.Map(static rows => rows.Map(static row => row.Metadata).Strict()));
+
+    protected override Fin<Execution<Seq<Stored<EncodedBytes>>>> ListDocumentValues(string collection, Page page)
+        => Placed(collection, "").Map(place => Execution.Direct(Listed(place.Section, place.Entry, page, StringComparison.Ordinal)
+            .Bind(rows => IO.lift(() => rows.Traverse(row => Opened(row.Key, row.Text)).As()))));
+
+    private static string Enveloped(Instant at, Option<int> version, ReadOnlySpan<byte> payload) {
+        ArrayBufferWriter<byte> buffer = new();
+        using (Utf8JsonWriter writer = new(buffer)) {
+            writer.WriteStartObject();
+            _ = version.Iter(schema => writer.WriteNumber(SchemaProperty, schema));
+            writer.WriteNumber(TimeProperty, at.ToUnixTimeTicks());
+            writer.WritePropertyName(ContentProperty);
+            writer.WriteRawValue(payload, skipInputValidation: true);
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private Fin<Stored<EncodedBytes>> Opened(string key, string text)
+        => Try.lift(() => {
+            using JsonDocument envelope = JsonDocument.Parse(text);
+            JsonElement root = envelope.RootElement;
+            EncodedBytes content = new(CodecKind.Json, Encoding.UTF8.GetBytes(root.GetProperty(ContentProperty).GetRawText()));
+            return content.Stored(key, Instant.FromUnixTimeTicks(root.GetProperty(TimeProperty).GetInt64()),
+                root.TryGetProperty(SchemaProperty, out JsonElement schema) ? Some(schema.GetInt32()) : None);
+        }).Run().MapFail(error => Fault.Of(StorageReason.Unreadable, (owner, key), inner: error));
 
     // --- [VALUES]
 
@@ -71,28 +154,8 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
            select Execution.Direct(Access(Written(place.Section, place.Entry, None)));
 
     protected override Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page)
-        => Placed(keyspace, "").Map(place => Execution.Direct(Access(UserText.Read(owner, place.Section))
-            .Map(held => page.Over(
-                held.Keys.Where(entry => entry.StartsWith(place.Entry, StringComparison.OrdinalIgnoreCase))
-                    .Select(entry => entry[place.Entry.Length..]),
-                identity,
-                StringComparison.OrdinalIgnoreCase))));
-
-    protected virtual IO<T> Access<T>(IO<T> work) => work;
-
-    protected virtual IO<bool> Written(Option<KeyName> place, string key, Option<string> value)
-        => UserText.Apply(owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, value)), place);
-
-    private Fin<(Option<KeyName> Section, string Entry)> Placed(string keyspace, string key, bool hasKey = false)
-        => (owner is RhinoDoc or File3dm, section) switch {
-            (true, _) when hasKey && !KeyName.Qualified(key) => Fault.Of(RhinoReason.Unqualified, key),
-            (_, _) when keyspace.Contains('\0', StringComparison.Ordinal) || key.Contains('\0', StringComparison.Ordinal)
-                => Fault.Of(RhinoReason.Unqualified, (keyspace, key)),
-            (true, { IsNone: true }) => KeyName.Validated(keyspace).Map(name => (Section: Some(name), Entry: key)),
-            (false, { IsSome: true }) => Fault.Of(RhinoReason.Unsupported, (owner, section)),
-            (_, var named) => Fault.Unless(!keyspace.Contains(Joint, StringComparison.Ordinal), RhinoReason.Unqualified, keyspace)
-                .Map(_ => (Section: named, Entry: $"{keyspace}{Joint}{key}")),
-        };
+        => Placed(keyspace, "").Map(place => Execution.Direct(Listed(place.Section, place.Entry, page, StringComparison.OrdinalIgnoreCase)
+            .Map(static rows => rows.Map(static row => row.Key).Strict())));
 
     // --- [NOTICES]
 
@@ -145,9 +208,22 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class UserText {
+    private sealed record Entries(
+        Func<string, Fin<Option<string>>> Get, Func<HashMap<EqStringOrdinalIgnoreCase, string, string>> Read, Func<Seq<(string Key, Option<string> Value)>, IO<Unit>> Write);
+
     private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     // --- [CONVERSIONS]
+
+    extension(EncodedBytes content) {
+        internal Revision Digest => Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span));
+
+        internal Stored<EncodedBytes> Stored(string key, Instant at, Option<int> version) => new(key, content, content.Digest, at, content.Bytes.Length, version);
+    }
+
+    extension(Stored<EncodedBytes> stored) {
+        internal Stored<Unit> Metadata => new(stored.Key, unit, stored.Revision, stored.UpdatedAt, stored.ByteCount, stored.SchemaVersion);
+    }
 
     internal static Fin<string> StorageText(ReadOnlyMemory<byte> bytes)
         => Try.lift(() => s_utf8.GetString(bytes.Span)).Run()
@@ -167,123 +243,41 @@ public static class UserText {
 
     public static IO<Seq<KeyName>> Sections(TextOwner owner)
         => Hosted(owner, IO.lift(() => owner switch {
-            RhinoDoc doc => Conversions.Rows(doc.Strings.GetSectionNames()).Traverse(KeyName.Validated).As(),
-            File3dm file => Conversions.Rows(file.Strings.GetSectionNames()).Traverse(KeyName.Validated).As(),
+            RhinoDoc doc => Conversions.Rows(doc.Strings.GetKeyNames()).Traverse(KeyName.Validated).As(),
+            File3dm file => Conversions.Rows(file.Strings.GetKeyNames()).Traverse(KeyName.Validated).As(),
             RhinoObject or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
                 or InstanceDefinitionGeometry or File3dmNamedSnapshot or SnapshotText
                 => Fault.Of(RhinoReason.Unsupported, (Owner: owner, Sections: true)),
         }));
 
     public static IO<Option<string>> Get(TextOwner owner, string key, Option<KeyName> section = default)
-        => Hosted(owner, IO.lift(() => {
-            Fin<Option<string>> TableGet(Func<string, string?> root, Func<string, string, string?> scoped)
-                => Fault.Unless(KeyName.Qualified(key), RhinoReason.Unqualified, key)
-                    .Map(_ => Conversions.Present(section.Match(Some: name => scoped(name, key), None: () => root(key))));
-
-            Fin<Option<string>> EntryGet(Func<string, string?> read)
-                => Fault.Unless(section.IsNone, RhinoReason.Unsupported, (Owner: owner, Section: section))
-                    .Map(_ => Conversions.Present(read(key)));
-
-            return owner switch {
-                RhinoDoc doc => TableGet(doc.Strings.GetValue, doc.Strings.GetValue),
-                File3dm file => TableGet(file.Strings.GetValue, file.Strings.GetValue),
-                RhinoObject held => ObjectAttributesOf(held).Traverse(attributes => EntryGet(attributes.GetUserString)).As().Map(static found => found.Flatten()),
-                ObjectAttributes held => EntryGet(held.GetUserString),
-                GeometryBase held => EntryGet(held.GetUserString),
-                RhinoViewport held => EntryGet(held.GetUserString),
-                Layer held => EntryGet(held.GetUserString),
-                Group held => EntryGet(held.GetUserString),
-                PageViewGroup held => EntryGet(held.GetUserString),
-                DimensionStyle held => EntryGet(held.GetUserString),
-                HatchPattern held => EntryGet(held.GetUserString),
-                Linetype held => EntryGet(held.GetUserString),
-                Material held => EntryGet(held.GetUserString),
-                InstanceDefinitionGeometry held => EntryGet(held.GetUserString),
-                File3dmNamedSnapshot held => EntryGet(held.GetUserString),
-                SnapshotText held => Fault.Unless(section.IsNone, RhinoReason.Unsupported, (Owner: owner, Section: section))
-                    .Bind(_ => Present(held))
-                    .Map(_ => Conversions.Present(held.Table.GetUserString(held.Name, key))),
-            };
-        }));
+        => Hosted(owner, IO.lift(() => Opened(owner, section).Bind(entries => entries.Get(key))));
 
     public static IO<HashMap<EqStringOrdinalIgnoreCase, string, string>> Read(TextOwner owner, Option<KeyName> section = default)
-        => Hosted(owner, IO.lift(() => owner is RhinoObject held && section.IsNone
-            ? ObjectAttributesOf(held).Map(static attributes => Of(attributes.GetUserStrings())).IfNone([])
-            : Access(owner, section, static (values, _) => values)));
+        => Hosted(owner, IO.lift(() => Opened(owner, section).Map(static entries => entries.Read())));
 
     // --- [WRITES]
 
-    public static IO<Unit> Write(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section = default) => Apply(owner, edits, section).Map(unit);
+    public static IO<Unit> Write(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section = default)
+        => Apply(owner, edits, section).Map(unit);
 
-    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<Layer> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => WriteTable(doc, Layers.Table, address, edits, static held => held);
-
-    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<PageViewGroup> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => WriteTable(doc, PageViewGroups.Table, address, edits, static held => held);
-
-    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<DimensionStyle> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => WriteTable(doc, DimensionStyles.Table, address, edits, static held => held);
-
-    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<HatchPattern> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => WriteTable(doc, HatchPatterns.Table, address, edits, static held => held);
-
-    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<Linetype> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => WriteTable(doc, Linetypes.Table, address, edits, static held => held);
-
-    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<Group> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => Groups.Find(doc, address).Bind(group => Apply(group, edits, None).Map(unit)).OnMainThread;
-
-    private static IO<Unit> WriteTable<T>(RhinoDoc doc, Table<T> table, ComponentRef<T> address,
-        HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Func<T, TextOwner> owner) where T : ModelComponent
-        => table.Put(doc, Some(address), [Staged(edits, owner)]).Map(unit);
-
-    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<Material> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => WriteComponent(
-            IO.lift(() => (address switch {
-                ComponentRef<Material>.ById { Id: var id } => Conversions.Present(doc.Materials.Find(id, ignoreDeletedMaterials: true)).Bind(index => Optional(doc.Materials.FindIndex(index))),
-                ComponentRef<Material>.ByIndex { Index: var index } => Optional(doc.Materials.FindIndex(index)),
-                ComponentRef<Material>.ByName { Name: var name } => Conversions.Present(doc.Materials.Find(name, ignoreDeletedMaterials: true)).Bind(index => Optional(doc.Materials.FindIndex(index))),
-            }).Filter(static row => !row.IsDeleted).ToFin(Fault.Of(RhinoReason.Missing, address))).OnMainThread,
-            static live => {
-                Material staged = new();
-                staged.CopyFrom(live);
-                return staged;
-            },
-            static row => row,
-            (live, staged) => doc.Materials.Modify(staged, live.Index, quiet: true),
-            edits);
-
-    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<InstanceDefinition> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => (from definition in IO.lift(Fin<InstanceDefinition> () => {
-            InstanceDefinition? candidate = address switch {
-                ComponentRef<InstanceDefinition>.ById byId => doc.InstanceDefinitions.Find(byId.Id, ignoreDeletedInstanceDefinitions: true),
-                ComponentRef<InstanceDefinition>.ByIndex byIndex => byIndex.Index >= 0 && byIndex.Index < doc.InstanceDefinitions.Count ? doc.InstanceDefinitions[byIndex.Index] : null,
-                ComponentRef<InstanceDefinition>.ByName byName => doc.InstanceDefinitions.Find(byName.Name),
-            };
-            return Optional(candidate).Filter(static row => !row.IsDeleted).ToFin(Fault.Of(RhinoReason.Missing, address));
-        })
-            from applied in Apply(definition, edits, None)
-            select unit).OnMainThread;
+    public static IO<Unit> Write(RhinoDoc doc, Material live, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
+        => (from staged in use(static () => new Material())
+            from copied in IO.lift(() => staged.CopyFrom(live))
+            from changed in Apply(staged, edits, None)
+            from saved in when(changed, Calls.Accepted(() => doc.Materials.Modify(staged, live.Index, quiet: true))).As()
+            select unit).Bracket().OnMainThread;
 
     public static Step<T> Staged<T>(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Func<T, TextOwner> owner) where T : class
         => new(target => Apply(owner(target), edits, None).Map(_ => target), edits) {
-            Holds = Some<Func<T, bool>>(target => Access(owner(target), None, (held, _) => Changed(held, edits).IsEmpty).Exists(static same => same)),
+            Holds = Some<Func<T, bool>>(target => Opened(owner(target), None).Exists(entries => Changed(entries.Read(), edits).IsEmpty)),
         };
 
     internal static IO<bool> Apply(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section)
-        => Hosted(owner, IO.lift(() => Access(owner, section, (held, write) => Changed(held, edits) switch {
+        => Hosted(owner, IO.lift(() => Opened(owner, section).Map(entries => Changed(entries.Read(), edits) switch {
             { IsEmpty: true } => IO.pure(value: false),
-            var changes => write(changes).Map(static _ => true),
+            var changes => entries.Write(changes).Map(static _ => true),
         })).Flatten());
-
-    private static IO<Unit> WriteComponent<T>(
-        IO<T> find, Func<T, T> copy, Func<T, TextOwner> owner, Func<T, T, bool> commit,
-        HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits) where T : ModelComponent
-        => (from live in find
-            from staged in use(() => copy(live))
-            from changed in Apply(owner(staged), edits, None)
-            from saved in when(changed, IO.lift(() => Fault.Unless(commit(live, staged), RhinoReason.Declined, live.Id))).As()
-            select unit).Bracket().OnMainThread;
 
     private static Seq<(string Key, Option<string> Value)> Changed(
         HashMap<EqStringOrdinalIgnoreCase, string, string> held, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
@@ -294,74 +288,71 @@ public static class UserText {
 
     // --- [ACCESS]
 
-    private static Option<ObjectAttributes> ObjectAttributesOf(RhinoObject owner)
-        => owner is not GripObject && owner.Document is { } doc
-            ? Optional(doc.Objects.FindId(owner.Id)).Map(static live => live.Attributes)
-            : Optional(owner.Attributes);
-
-    private static Fin<Unit> Present(SnapshotText target) => Fault.Unless(target.Table.Contains(target.Name), RhinoReason.Missing, target.Name);
-
     private static IO<T> Hosted<T>(TextOwner owner, IO<T> work) => owner is File3dm or File3dmNamedSnapshot ? work : work.OnMainThread;
 
-    private static Fin<T> Access<T>(TextOwner owner, Option<KeyName> section,
-        Func<HashMap<EqStringOrdinalIgnoreCase, string, string>, Func<Seq<(string Key, Option<string> Value)>, IO<Unit>>, T> use) {
-        T Table(
-            int count, Func<int, string> key, Func<int, string> value,
-            Func<string, string[]?> entryNames, Func<string, string, string?> sectionValue,
-            Func<string, string, string> setRoot, Func<string, string, string, string> setSection,
-            Action<string> deleteRoot, Action<string, string> deleteSection) {
-            HashMap<EqStringOrdinalIgnoreCase, string, string> entries = section.Match(
-                Some: name => toHashMap<EqStringOrdinalIgnoreCase, string, string>(
-                    Conversions.Rows(entryNames(name)).Choose(entry => Conversions.Present(sectionValue(name, entry)).Map(found => (entry, found)))),
-                None: () => toHashMap<EqStringOrdinalIgnoreCase, string, string>(
-                    toSeq(Enumerable.Range(0, count)).Choose(index => key(index) is var full && !full.Contains(KeyName.Separator, StringComparison.Ordinal)
-                        ? Conversions.Present(value(index)).Map(found => (full, found))
-                        : None)));
-
-            IO<Unit> Write(Seq<(string Key, Option<string> Value)> changes)
-                => IO.lift(() => changes.Traverse(static edit => Fault.Unless(
-                        KeyName.Qualified(edit.Key), RhinoReason.Unqualified, edit.Key))
-                    .As()
-                    .Map(_ => changes.Fold(unit, (_, edit) => section.Match(
-                        Some: name => edit.Value.Match(Some: text => ignore(setSection(name, edit.Key, text)), None: () => fun(deleteSection)(name, edit.Key)),
-                        None: () => edit.Value.Match(Some: text => ignore(setRoot(edit.Key, text)), None: () => fun(deleteRoot)(edit.Key))))));
-
-            return use(entries, Write);
-        }
-
-        Fin<T> Bag(Func<NameValueCollection> read, Func<Seq<(string Key, Option<string> Value)>, IO<Unit>> write)
-            => Fault.Unless(section.IsNone, RhinoReason.Unsupported, (Owner: owner, Section: section)).Map(_ => use(Of(read()), write));
-
-        Fin<T> Instance(Func<NameValueCollection> read, Func<string, string?, bool> set)
-            => Bag(read, changes => IO.lift(() => Calls.Each(changes, (edit, index) =>
-                Fault.Unless(set(edit.Key, edit.Value.ValueUnsafe()), RhinoReason.Declined, edit.Key, index)).Map(static _ => unit)));
-
+    private static Fin<Entries> Opened(TextOwner owner, Option<KeyName> section) {
         return owner switch {
-            RhinoDoc doc => Table(doc.Strings.Count, doc.Strings.GetKey, doc.Strings.GetValue,
+            RhinoDoc doc => Strings(doc.Strings.Count, doc.Strings.GetKey, doc.Strings.GetValue, doc.Strings.GetValue,
                 doc.Strings.GetEntryNames, doc.Strings.GetValue, doc.Strings.SetString, doc.Strings.SetString, doc.Strings.Delete, doc.Strings.Delete),
-            File3dm file => Table(file.Strings.Count, file.Strings.GetKey, file.Strings.GetValue,
+            File3dm file => Strings(file.Strings.Count, file.Strings.GetKey, file.Strings.GetValue, file.Strings.GetValue,
                 file.Strings.GetEntryNames, file.Strings.GetValue, file.Strings.SetString, file.Strings.SetString, file.Strings.Delete, file.Strings.Delete),
-            RhinoObject held => ObjectAttributesOf(held).ToFin(Fault.Of(RhinoReason.Missing, held.Id))
-                .Bind(attributes => Bag(attributes.GetUserStrings, changes => ObjectEdits.Attributes(
-                held.Document, new ObjectTarget.Ids([held.Id]), _ => [Staged<ObjectAttributes>(
-                    toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(changes), static staged => staged)], Some(ObjectModes.Ignored)).Map(unit))),
-            RhinoViewport held => Bag(held.GetUserStrings, changes => Calls.Accepted(() =>
+            RhinoObject held => (held is not GripObject && held.Document is { } doc
+                    ? Optional(doc.Objects.FindId(held.Id)).Map(static live => live.Attributes)
+                    : Optional(held.Attributes))
+                .ToFin(Fault.Of(RhinoReason.Missing, held.Id))
+                .Bind(attributes => Bag(attributes.GetUserString, attributes.GetUserStrings, changes => ObjectEdits.Attributes(
+                    held.Document, new ObjectTarget.Ids([held.Id]), _ => [Staged<ObjectAttributes>(
+                        toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(changes), static staged => staged)], Some(ObjectModes.Ignored)).Map(unit))),
+            RhinoViewport held => Bag(held.GetUserString, held.GetUserStrings, changes => Calls.Accepted(() =>
                 held.SetUserStrings(changes.Map(static edit => KeyValuePair.Create(edit.Key, edit.Value.ValueUnsafe())), replace: false))),
-            ObjectAttributes held => Instance(held.GetUserStrings, held.SetUserString),
-            GeometryBase held => Instance(held.GetUserStrings, held.SetUserString),
-            Layer held => Instance(held.GetUserStrings, held.SetUserString),
-            Group held => Instance(held.GetUserStrings, held.SetUserString),
-            PageViewGroup held => Instance(held.GetUserStrings, held.SetUserString),
-            DimensionStyle held => Instance(held.GetUserStrings, held.SetUserString),
-            HatchPattern held => Instance(held.GetUserStrings, held.SetUserString),
-            Linetype held => Instance(held.GetUserStrings, held.SetUserString),
-            Material held => Instance(held.GetUserStrings, held.SetUserString),
-            InstanceDefinitionGeometry held => Instance(held.GetUserStrings, held.SetUserString),
-            File3dmNamedSnapshot held => Instance(held.GetUserStrings, held.SetUserString),
-            SnapshotText held => Present(held).Bind(_ => Bag(() => held.Table.GetUserStrings(held.Name), changes =>
-                Snapshots.Edit(held.Table.Document, held.Name,
+            ObjectAttributes held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
+            GeometryBase held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
+            Layer held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
+            Group held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
+            PageViewGroup held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
+            DimensionStyle held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
+            HatchPattern held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
+            Linetype held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
+            Material held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
+            InstanceDefinitionGeometry held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
+            File3dmNamedSnapshot held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
+            SnapshotText held => Fault.Unless(held.Table.Contains(held.Name), RhinoReason.Missing, held.Name).Bind(_ => Bag(
+                key => held.Table.GetUserString(held.Name, key), () => held.Table.GetUserStrings(held.Name), changes => Snapshots.Edit(held.Table.Document, held.Name,
                     new SnapshotEdit.Texts(toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(changes))))),
         };
+
+        Fin<Entries> Bag(Func<string, string?> get, Func<NameValueCollection> read, Func<Seq<(string Key, Option<string> Value)>, IO<Unit>> write)
+            => Fault.Unless(section.IsNone, RhinoReason.Unsupported, (Owner: owner, Section: section))
+                .Map(_ => new Entries(key => Conversions.Present(get(key)), () => Of(read()), write));
+
+        Fin<Entries> Row(Func<string, string?> get, Func<NameValueCollection> read, Func<string, string?, bool> set)
+            => Bag(get, read, changes => IO.lift(() => Calls.Each(changes, (edit, index) =>
+                Fault.Unless(set(edit.Key, edit.Value.ValueUnsafe()), RhinoReason.Declined, edit.Key, index)).Map(static _ => unit)));
+
+        Entries Strings(
+            int count, Func<int, string> key, Func<int, string> value, Func<string, string?> rootValue,
+            Func<string, string[]?> entryNames, Func<string, string, string?> sectionValue,
+            Func<string, string, string> setRoot, Func<string, string, string, string> setSection,
+            Action<string> deleteRoot, Action<string, string> deleteSection)
+            => section.Match(
+                Some: name => new Entries(
+                    entry => Qualified(entry).Map(_ => Conversions.Present(sectionValue(name, entry))),
+                    () => toHashMap<EqStringOrdinalIgnoreCase, string, string>(
+                        Conversions.Rows(entryNames(name)).Choose(entry => Conversions.Present(sectionValue(name, entry)).Map(found => (entry, found)))),
+                    changes => Written(changes, (entry, text) => ignore(setSection(name, entry, text)), entry => fun(deleteSection)(name, entry))),
+                None: () => new Entries(
+                    entry => Qualified(entry).Map(_ => Conversions.Present(rootValue(entry))),
+                    () => toHashMap<EqStringOrdinalIgnoreCase, string, string>(
+                        toSeq(Enumerable.Range(0, count)).Choose(index => key(index) is var full && !full.Contains(KeyName.Separator, StringComparison.Ordinal)
+                            ? Conversions.Present(value(index)).Map(found => (full, found))
+                            : None)),
+                    changes => Written(changes, (entry, text) => ignore(setRoot(entry, text)), fun(deleteRoot))));
+
+        static Fin<Unit> Qualified(string key) => Fault.Unless(KeyName.Qualified(key), RhinoReason.Unqualified, key);
+
+        static IO<Unit> Written(Seq<(string Key, Option<string> Value)> changes, Func<string, string, Unit> set, Func<string, Unit> delete)
+            => IO.lift(() => changes.Traverse(static edit => Qualified(edit.Key)).As()
+                .Map(_ => changes.Iter(edit => edit.Value.Match(Some: text => set(edit.Key, text), None: () => delete(edit.Key)))));
     }
 }
 
@@ -369,9 +360,8 @@ public static class HostObservations {
     extension<T>(HostEvent<T> source) {
         public IO<IO<Unit>> Observe(Action<T> receive)
             => IO.env.Bind(caller => IO.lift(() => EnvIO.New(token: CancellationToken.None, syncContext: caller.SyncContext))
-                .Transferring(scope => source.Subscribe(receive).Scoped(Some(scope)).OnMainThread.Map(_ => Release(scope)),
-                    static scope => Release(scope)));
+                .Transferring(scope => source.Subscribe(receive).Scoped(Some(scope)).OnMainThread.Map(_ => Released(scope)), Released));
     }
 
-    private static IO<Unit> Release(EnvIO scope) => IO.lift(scope.Dispose).OnMainThread.Uninterrupted;
+    private static IO<Unit> Released(EnvIO scope) => IO.lift(scope.Dispose).OnMainThread.Uninterrupted;
 }

@@ -1,8 +1,5 @@
-using System.Buffers;
 using System.Drawing;
 using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.Json;
 using Microsoft.VisualStudio.Threading;
 using NodaTime;
 using Rasm.Storage.Files;
@@ -10,8 +7,6 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
-using Rasm.Storage.Documents;
-using Rasm.Storage.Serialization;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
@@ -91,87 +86,20 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
 
     internal ArchiveInterpreter(IO<Instant> now, FilePath path, File3dm model, bool readOnly) : base(now, model, None) => (_path, _model, _readOnly) = (path, model, readOnly);
 
-    protected override StoreCapabilities Capabilities
-        => _readOnly ? StoreCapabilities.Documents | StoreCapabilities.Values : StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values;
+    protected override StoreCapabilities Capabilities => _readOnly ? base.Capabilities & ~StoreCapabilities.DeleteDocument : base.Capabilities;
 
-    // --- [DOCUMENTS]
-
-    protected override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key)
-        => KeyName.Validated(collection).Map(section => Execution.Direct(Access(UserText.Get(_model, key, Some(section)))
-            .Bind(found => IO.lift(() => found.Traverse(text => Opened(key, text)).As()))));
-
-    protected override Fin<Execution<Revision>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => from supported in Fault.Unless(!_readOnly && when.IsNone && content.Kind == CodecKind.Json, StorageReason.Unsupported, (_path, collection, key, when, content.Kind))
-           from section in KeyName.Validated(collection)
-           from qualified in Fault.Unless(KeyName.Qualified(key), RhinoReason.Unqualified, key)
-           from payload in JsonPayload(content.Bytes, key)
-           select Execution.Direct(
-               from time in Now
-               let envelope = Envelope(time.ToUnixTimeTicks(), version, payload.Bytes.Span)
-               from saved in Access(Written(Some(section), key, Some(envelope)))
-               select payload.Digest);
-
-    protected override Fin<Execution<bool>> DeleteDocument(string collection, string key, Option<Precondition> when)
-        => RemoveValue(collection, key, when);
-
-    protected override Fin<Execution<Seq<Stored<Unit>>>> ListDocuments(string collection, Page page)
-        => ListDocumentValues(collection, page).Map(static plan => plan.Map(static rows => rows.Map(static row => row.Metadata).Strict()));
-
-    protected override Fin<Execution<Seq<Stored<EncodedBytes>>>> ListDocumentValues(string collection, Page page)
-        => KeyName.Validated(collection).Map(section => Execution.Direct(Access(UserText.Read(_model, Some(section)))
-            .Bind(held => IO.lift(() => page.Over(held.AsEnumerable<(string Key, string Value)>(), static row => row.Key)
-                .Traverse(row => Opened(row.Key, row.Value)).As()))));
-
-    private Fin<EncodedBytes> JsonPayload(ReadOnlyMemory<byte> bytes, string key)
-        => Try.lift(() => {
-            using JsonDocument parsed = JsonDocument.Parse(bytes);
-            return new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(parsed.RootElement.GetRawText()));
-        }).Run().MapFail(error => Fault.Of(StorageReason.Unreadable, (_path, key), inner: error));
-
-    private static string Envelope(long at, Option<int> version, ReadOnlySpan<byte> payload) {
-        ArrayBufferWriter<byte> buffer = new();
-        using (Utf8JsonWriter writer = new(buffer)) {
-            writer.WriteStartObject();
-            _ = version.Iter(schema => writer.WriteNumber("schema", schema));
-            writer.WriteNumber("at", at);
-            writer.WritePropertyName("content");
-            writer.WriteRawValue(payload, skipInputValidation: true);
-            writer.WriteEndObject();
-        }
-
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
-    }
-
-    private Fin<Stored<EncodedBytes>> Opened(string key, string text)
-        => Try.lift(() => {
-            using JsonDocument envelope = JsonDocument.Parse(text);
-            JsonElement root = envelope.RootElement;
-            EncodedBytes content = new(CodecKind.Json, Encoding.UTF8.GetBytes(root.GetProperty("content").GetRawText()));
-            return content.Stored(key, Instant.FromUnixTimeTicks(root.GetProperty("at").GetInt64()),
-                root.TryGetProperty("schema", out JsonElement schema) ? Some(schema.GetInt32()) : None);
-        }).Run().MapFail(error => Fault.Of(StorageReason.Unreadable, (_path, key), inner: error));
-
-    // --- [VALUES]
-
-    protected override Fin<Execution<Revision>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
-        => _readOnly ? Fault.Of(StorageReason.Unsupported, (_path, keyspace, key)) : base.SetValue(keyspace, key, value, when, expiry);
-
-    protected override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
-        => _readOnly ? Fault.Of(StorageReason.Unsupported, (_path, keyspace, key)) : base.RemoveValue(keyspace, key, when);
+    // --- [ACCESS]
 
     protected override IO<T> Access<T>(IO<T> work)
         => Scopes.Acquired(IO.liftAsync(scope => _access.EnterAsync(scope.Token))).Bind(_ => work).Bracket();
 
     protected override IO<bool> Written(Option<KeyName> place, string key, Option<string> value)
-        => IO.lift(() => place.Exists(section => {
-            Option<string> before = Conversions.Present(_model.Strings.GetValue(section, key));
-            return before != value && value.Match(
-                Some: text => ignore(_model.Strings.SetString(section, key, text)),
-                None: () => {
-                    _model.Strings.Delete(section, key);
-                    return unit;
-                }).Return(_changed = true);
-        }));
+        => _readOnly
+            ? IO.fail<bool>(Fault.Of(StorageReason.Unsupported, (_path, place, key)))
+            : base.Written(place, key, value).Map(written => {
+                _changed |= written;
+                return written;
+            });
 
     // --- [CLEANUP]
 

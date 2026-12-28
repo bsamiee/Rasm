@@ -28,7 +28,7 @@ public sealed record SnapshotRecord<TSubject, TState>(uint TypeCode, DictionaryC
 
     public Option<IEqualityComparer<TState>> Comparer { get; init; }
 
-    internal IO<Unit> Save(TSubject subject, BinaryArchiveWriter archive) => IO.lift(() => Read(subject)).Flatten().Bind(state => AttachedData.Write(archive, TypeCode, Codec, state));
+    internal IO<Unit> Save(TSubject subject, BinaryArchiveWriter archive) => IO.lift(() => Read(subject)).Flatten().Bind(state => Codec.Write(archive, TypeCode, state));
 
     internal IO<Unit> Restore(TSubject subject, BinaryArchiveReader archive) => Placed(subject, Decoded(archive));
 
@@ -60,7 +60,7 @@ public sealed record SnapshotRecord<TSubject, TState>(uint TypeCode, DictionaryC
 
     private IO<Option<TState>> Stored(BinaryArchiveReader archive)
         => from positioned in Calls.Accepted(() => archive.SeekFromStart(0UL))
-           from stored in AttachedData.Read(archive, TypeCode, Codec)
+           from stored in Codec.Read(archive, TypeCode)
            select stored.Present;
 }
 
