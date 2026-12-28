@@ -14,8 +14,7 @@
             ],
             "beds": { "thickness": 1.0, "extent": 10.0 },
             "laminae": { "thickness": 0.0012, "variation": 1.0, "correlation": 0.25, "extent": 26.0, "pinching": 1.0, "gradation": 0.4, "fading": 0.7, "doublings": 7, "seed": 1 },
-            "inclination": 1.45,
-            "azimuth": 1.5708,
+            "attitude": { "lean": 0.1208 },
             "seed": 4
         },
         "nodular": {
@@ -25,8 +24,7 @@
             ],
             "beds": { "thickness": 1.0, "extent": 10.0 },
             "laminae": { "thickness": 0.0008, "variation": 1.0, "correlation": 0.35, "extent": 50.0, "pinching": 0.5, "gradation": 0.8, "fading": 0.4, "doublings": 6, "seed": 13 },
-            "inclination": 0.6,
-            "azimuth": 0.4,
+            "attitude": { "strike": -1.1708, "lean": 0.9708 },
             "seed": 37
         },
         "dune": {
@@ -36,8 +34,7 @@
             ],
             "beds": { "thickness": 0.1, "variation": 0.88, "correlation": 0.2, "extent": 5.0, "pinching": 1.2, "doublings": 4, "seed": 1 },
             "laminae": { "thickness": 0.004, "variation": 0.8, "correlation": 0.25, "extent": 60.0, "pinching": 0.6, "gradation": 0.9, "fading": 0.9, "doublings": 5, "seed": 5 },
-            "inclination": 1.5,
-            "azimuth": 1.5708,
+            "attitude": { "lean": 0.0708 },
             "foreset": 0.44,
             "tangency": 0.45,
             "wander": 0.8,
@@ -47,8 +44,7 @@
             "folds": [{ "name": "major", "amplitude": 0.003, "wavelength": 0.06, "hinge": 0.08, "persistence": 0.04, "roughness": 0.5, "octaves": 3 }],
             "beds": { "thickness": 0.06, "variation": 1.0, "correlation": 0.3, "extent": 9.0, "pinching": 1.0, "doublings": 4, "seed": 7 },
             "laminae": { "thickness": 0.006, "variation": 1.0, "correlation": 0.3, "extent": 14.0, "pinching": 1.0, "gradation": 1.0, "fading": 0.5, "doublings": 5, "seed": 8 },
-            "inclination": 1.5,
-            "azimuth": 1.5708,
+            "attitude": { "lean": 0.0708 },
             "seed": 57
         },
         "cleavage": {
@@ -58,8 +54,7 @@
             ],
             "beds": { "thickness": 1.0, "extent": 10.0 },
             "laminae": { "thickness": 0.0014, "variation": 1.0, "correlation": 0.3, "extent": 200.0, "pinching": 1.0, "doublings": 5, "seed": 5 },
-            "inclination": 0.012,
-            "azimuth": 0.6,
+            "attitude": { "strike": -0.9708, "lean": 1.5588 },
             "seed": 91
         }
     },
@@ -103,8 +98,7 @@
                 ],
                 "beds": { "thickness": 0.0165, "variation": 1.3, "correlation": 0.35, "extent": 60.0, "pinching": 0.9, "gradation": 0.35, "fading": 0.5, "doublings": 5, "seed": 3 },
                 "laminae": { "thickness": 0.0012, "variation": 0.9, "correlation": 0.3, "extent": 60.0, "pinching": 0.8, "gradation": 0.5, "doublings": 5, "seed": 2 },
-                "inclination": 1.45,
-                "azimuth": 1.7,
+                "attitude": { "strike": 0.1292, "lean": 0.1208 },
                 "seed": 9
             },
             "minerals": [
@@ -137,8 +131,7 @@
                 ],
                 "beds": { "thickness": 0.022, "variation": 1.3, "correlation": 0.25, "extent": 12.0, "pinching": 1.3, "gradation": 0.12, "fading": 0.8, "doublings": 5, "seed": 4 },
                 "laminae": { "thickness": 0.001, "variation": 0.9, "correlation": 0.35, "extent": 24.0, "pinching": 1.0, "gradation": 0.8, "fading": 0.8, "doublings": 4, "seed": 3 },
-                "inclination": 1.5,
-                "azimuth": 1.5708,
+                "attitude": { "lean": 0.0708 },
                 "seed": 21
             },
             "minerals": [
@@ -345,8 +338,7 @@
                 ],
                 "beds": { "thickness": 0.02, "variation": 1.0, "correlation": 0.3, "extent": 10.0, "pinching": 1.6, "gradation": 0.4, "fading": 0.7, "doublings": 5, "seed": 6 },
                 "laminae": { "thickness": 0.0014, "variation": 1.0, "correlation": 0.4, "extent": 24.0, "pinching": 1.2, "gradation": 0.8, "fading": 0.7, "doublings": 5, "seed": 3 },
-                "inclination": 1.45,
-                "azimuth": 1.1,
+                "attitude": { "strike": -0.4708, "lean": 0.1208 },
                 "seed": 27
             },
             "growth": { "nuclei": [0.24, 0.14], "relief": 0.045, "leveling": 0.42 },
@@ -530,7 +522,7 @@
         },
         "agate": {
             "source": "Chalcedony bands under 1 mm that follow the wall of a cavity. Cavity and band sizes are estimates",
-            "layering": { "base": "nodular", "folds": [{ "name": "swell", "amplitude": 0.012, "wavelength": 0.16, "hinge": 0.16, "persistence": 0.16, "roughness": 0.35, "octaves": 2 }], "inclination": 0.6 },
+            "layering": { "base": "nodular", "folds": [{ "name": "swell", "amplitude": 0.012, "wavelength": 0.16, "hinge": 0.16, "persistence": 0.16, "roughness": 0.35, "octaves": 2 }], "attitude": { "lean": 0.9708 } },
             "minerals": [
                 { "name": "chalcedony", "body": { "color": [0.36, 0.345, 0.34], "free_path": [0.006, 0.0054, 0.005], "roughness": 0.04, "ior": 1.54, "hardness": 0.68 } },
                 { "name": "white", "body": { "color": [0.78, 0.77, 0.75], "free_path": [0.0008, 0.00076, 0.00072], "roughness": 0.05, "ior": 1.54, "hardness": 0.68 }, "laminae": { "contrast": 2.0, "coherence": 0.3 }, "gathering": -0.667 },
@@ -548,8 +540,7 @@
                 "beds": { "thickness": 1.0, "extent": 10.0 },
                 "laminae": { "thickness": 0.0007, "variation": 1.0, "correlation": 0.3, "extent": 40.0, "pinching": 1.0, "gradation": 0.9, "fading": 0.6, "doublings": 6, "seed": 11 },
                 "folds": [{ "name": "swell", "amplitude": 0.01, "wavelength": 0.2, "hinge": 0.2, "persistence": 0.2, "octaves": 1 }],
-                "inclination": 0.5,
-                "azimuth": 0.9,
+                "attitude": { "strike": -0.6708, "lean": 1.0708 },
                 "seed": 71
             },
             "minerals": [

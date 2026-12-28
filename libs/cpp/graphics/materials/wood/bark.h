@@ -530,7 +530,7 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
         const uint kind = harvest.bare ? 2U : youthful ? index : 1U;
         const material_bark_face face = kind == 0U ? smooth : kind == 1U ? rough : stripping.mother;
         const uint field = branch(branch(seed, scales), kind);
-        const Strata_point worn = unfolded(face.scales.shedding, upright, branch(field, folds));
+        const Strata_point worn = face.scales.shedding.restored(upright, branch(field, folds));
         const Shed_bark scale = face.scales.shed(with<&Strata_point::depth>(worn, worn.depth - upright.depth + spread(sunk + max(held.surroundings.worn, 0.0F))), plate, face.turning, field);
         const Shed_bark dropped = face.plates.active() ? face.plates.fallen(seated, face.turning, branch(field, lost)) : Shed_bark{0.0F};
         const auto aged = [&] {

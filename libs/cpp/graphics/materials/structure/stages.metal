@@ -3,11 +3,11 @@
 #include "crests.h"
 #include "detachment.h"
 #include "filling.h"
-#include "flow.h"
 #include "fractures.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/stated_steps.h"
 #include "impressions.h"
+#include "layering.h"
 #include "nap.h"
 #include "shrinkage.h"
 #include "solids.h"
@@ -23,6 +23,7 @@ MATERIAL_LOSS(material_fractures);
 MATERIAL_STAGE(material_imprints);
 MATERIAL_STAGE(material_rind);
 MATERIAL_STAGE(material_nap);
+MATERIAL_STAGE(material_oiling);
 MATERIAL_LOSS(material_shrinkage);
 MATERIAL_STAGE(material_face);
 MATERIAL_STAGE(material_zoning);

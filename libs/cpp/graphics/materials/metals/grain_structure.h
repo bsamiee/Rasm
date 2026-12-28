@@ -86,7 +86,7 @@ inline auto material_grain_structure::operator()(const Surface_state held) const
             return {ridge.relief + facet, ridge.grain, tone, dull_share > 0.0F ? low_flank(crystal, habit, up, dull_share, at) : 0.0F, 1.0F, crystal.key};
         };
         const auto many = [&]() -> Grain_face {
-            const float tilted = metal::sin(growth.inclination);
+            const float tilted = metal::cos(growth.attitude.lean);
             const float power = metal::mix(2.0F / 3.0F, tilted * tilted, habit.alignment);
             const float leaning = metal::mix(M_PI_4_F, tilted, habit.alignment);
             return {ridge.relief + at.hidden(power * slope * slope), ridge.grain, tone, dull_share * leaning, 1.0F, held.element};
@@ -115,7 +115,7 @@ inline auto material_grain_structure::operator()(const Surface_state held) const
 
     const auto formed = [&] {
         const material_crystal_phase phase{.habit = habit, .population = {.share = 1.0F, .affinity = 1.0F}};
-        const Grain_face face = grown<2, 1U>(growth, [&](const uint) { return phase; }, at, fabric_setting(growth), Grain_face{.key = held.element}, met);
+        const Grain_face face = grown<2, 1U>(growth, [&](const uint) { return phase; }, at, growth.setting(), Grain_face{.key = held.element}, met);
         const float4 conductor = held.surface.conductor;
         const float2 ridging = slope_moment(anisotropy, 0.0F).x * (1.0F - metal::length(held.surface.anisotropy)) * face.ridges;
         const auto bright = with<&metal_surface_properties::conductor, &metal_surface_properties::anisotropy>(

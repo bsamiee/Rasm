@@ -619,7 +619,7 @@ static inline auto sample_stem(const material_log tree, const Wood_cut cut, cons
     const Dual<3> z = strayed(2);
     const Dual<3> through = z + cut.pith;
     const Dual<3> level = z - z.value;
-    const Strata_point swollen = unfolded(stem.swells, {y, level, x, 0.0F, pixel, float3(0.0F, through.value, 0.0F)}, branch(field, 3U));
+    const Strata_point swollen = stem.swells.restored({y, level, x, 0.0F, pixel, float3(0.0F, through.value, 0.0F)}, branch(field, 3U));
     const Dual<3> radius = max(length(swollen.along, through), FLT_EPSILON);
     const Dual<3> radial = cut.pith > 0.0F && through.value > 0.0F ? z + swollen.along * (swollen.along / (radius + through)) : radius - cut.pith;
     const Dual<3> ring = radial + swollen.along * stem.eccentricity + (swollen.depth - level) * min(radius * safe_div(1.0F, stem.swells.wavelength), 1.0F);
@@ -628,7 +628,7 @@ static inline auto sample_stem(const material_log tree, const Wood_cut cut, cons
                                    ? sample_buds(tree.grain.buds, clear, stem.radius, pixel, branch(field, 4U))
                                    : clear;
     const Dual<3> depth = dimpled.through - dimpled.through.value;
-    const Strata_point bent = unfolded(tree.grain.waves, {dimpled.across, depth, dimpled.along, 0.0F, pixel, float3(0.0F, dimpled.through.value, 0.0F)}, branch(field, 5U));
+    const Strata_point bent = tree.grain.waves.restored({dimpled.across, depth, dimpled.along, 0.0F, pixel, float3(0.0F, dimpled.through.value, 0.0F)}, branch(field, 5U));
     const Dual<3> reach = max(length(bent.along, dimpled.through), FLT_EPSILON);
     const auto swung = [&] {
         const Dual<3> layers = dimpled.growth * (1.0F / tree.wood.interlock_span);

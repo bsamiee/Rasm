@@ -3,7 +3,6 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
-#include "graphics/materials/structure/flow.h"
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
@@ -404,13 +403,13 @@ static inline auto included(const Rock_texture host, const Inclusion_population 
 // --- [BEDS]
 
 inline auto material_banded_stone::read(const Rock_place& at, const Dual<2> joint) const -> Rock_reading {
-    enum Stream : uint { splits = material_fold_generations, crystals, clouds, floors, bushes, seams = 16U, bodies = 32U };
+    enum Stream : uint { splits = 3U, crystals, clouds, floors, bushes, seams = 16U, bodies = 32U };
 
     const auto stream = [&](const uint index) { return branch(layering.seed, index); };
     const Surface_location block = at.stock;
     const float3 outward = block.normal();
-    const Strata_point blank = undeformed(layering, block, float3(quarry));
-    const auto crusted = [&](const Strata_point held) { return growth.grown(restored(layering, held), stream(floors)); };
+    const Strata_point blank = Strata_point::framed(layering.attitude, block, float3(quarry));
+    const auto crusted = [&](const Strata_point held) { return growth.grown(layering.restored(held), stream(floors)); };
     const auto cleft = [&] {
         return splitting.split(
             blank,
