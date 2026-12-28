@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -157,6 +158,17 @@ public sealed class DictionaryCodecTests(Fixtures fixtures) {
                  Assert.Equal(count, owner.UserData.Count);
              }))
              select unit).Bracket()));
+
+    [Fact]
+    public void AnOlderRecordIsBroughtForwardFromTheVersionThatWroteIt() {
+        using Point geometry = new(Point3d.Origin);
+        ArchivableDictionary past = new() { Version = 2, Name = "Survey" };
+        Assert.True(past.Set("Json", "3"u8.ToArray()) && geometry.UserDictionary.Set("Survey", past));
+        DictionaryCodec<int> current = DictionaryCodec.Json<int>("Survey", 4,
+            static _ => Fault.Of(RhinoReason.Unreadable, 1), static node => JsonValue.Create(node.GetValue<int>() + 4), static node => JsonValue.Create(node.GetValue<int>() * 10));
+
+        Assert.Equal(Some(70), current.Read(geometry).ThrowIfFail());
+    }
 
     [Theory]
     [InlineData(true)]

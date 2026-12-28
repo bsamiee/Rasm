@@ -37,7 +37,7 @@ public record RendererDocumentSetting<TStored, T>(IO<SettingsNode> Owner, Func<T
     public Step<RenderSettings> Chosen(Option<TStored> value)
         => Step.Write<RenderSettings>(settings => IO.lift(() => value.Match(
             Some: held => settings.UserDictionary.Put(Name, held),
-            None: () => ignore(settings.UserDictionary.Remove(Name)))));
+            None: () => settings.UserDictionary.Erase(Name))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

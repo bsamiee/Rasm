@@ -11,7 +11,7 @@ namespace Rasm.Grasshopper.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record SynchronizedFrame<T>(ArchiveFrame<T> RhinoFrame, StoredValueKey<T> GrasshopperKey)
+public sealed record SynchronizedFrame<T>(DocumentData<T> RhinoFrame, StoredValueKey<T> GrasshopperKey)
     where T : notnull, IEquatable<T> {
     private sealed class Updates(SynchronizedFrame<T> frame, RhinoDoc rhino, Document graph) {
         private readonly Ref<(Seq<T> Pending, object? Writing, bool Open)> _state = Ref<(Seq<T> Pending, object? Writing, bool Open)>(([], null, true));

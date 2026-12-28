@@ -240,7 +240,7 @@ public static class Preference {
                 owner.Read.Bind(dictionary => IO.lift(dictionary.Find<T>(name))),
                 value => owner.Edit(dictionary => value.Match(
                     Some: held => dictionary.Put(name, held),
-                    None: () => Fault.Unless(!dictionary.ContainsKey(name) || dictionary.Remove(name), RhinoReason.Unwritable, name))),
+                    None: () => dictionary.Erase(name))),
                 changed),
             PreferenceSource.Document { Doc: var doc, Section: var section } => Text(new(
                 Read(doc, Some(section)), text => Write(doc, text, Some(section)), DocumentEvents.UserTextChanged.In(doc).Signal())),

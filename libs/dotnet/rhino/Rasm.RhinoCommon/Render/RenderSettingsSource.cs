@@ -181,7 +181,7 @@ public closed record RenderSettingsSource {
             object? before = Value(prior);
             object? written = Value(applied);
             return Same(before, written) || !Same(written, Value(live)) ? unit
-                : before is null ? ignore(current.UserDictionary.Remove(key)) : current.UserDictionary.Put(key, before);
+                : before is null ? current.UserDictionary.Erase(key) : current.UserDictionary.Put(key, before);
         }).Map(static _ => unit);
     }
 

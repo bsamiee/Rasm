@@ -80,26 +80,18 @@ public sealed class PlugInBody {
 
     public bool ShouldCallWriteDocument(FileWriteOptions options)
         => Owner.Run(options.RhinoDoc is { } doc
-                ? _definition.Chunks.IsEmpty
-                    ? AttachedData.ShouldWrite(doc, options, _definition.Frames)
-                    : IO.lift(Owner.Product).Bind(plugInId => DocumentArchive.ShouldWrite(plugInId, doc, options, _definition.Chunks))
+                ? IO.lift(Owner.Product).Bind(plugInId => DocumentData.ShouldWrite(doc, plugInId, options, _definition.Stored))
                 : IO.pure(value: false),
             nameof(ShouldCallWriteDocument)).IfFail(alternative: false);
 
     public void WriteDocument(RhinoDoc doc, BinaryArchiveWriter archive, FileWriteOptions options)
         => ignore(Owner.Run(
-            _definition.Chunks.IsEmpty
-                ? AttachedData.Write(doc, archive, options, _definition.Frames)
-                : IO.lift(Owner.Product).Bind(plugInId => DocumentArchive.Write(plugInId, doc, archive, options, _definition.Chunks)),
+            IO.lift(Owner.Product).Bind(plugInId => DocumentData.Write(doc, plugInId, archive, options, _definition.Stored)),
             nameof(WriteDocument)));
 
     public void ReadDocument(RhinoDoc doc, BinaryArchiveReader archive, FileReadOptions options)
         => ignore(Owner.Run(
-            _definition.Chunks.IsEmpty
-                ? AttachedData.Read(doc, archive, options, _definition.Frames)
-                : IO.lift(Owner.Product)
-                    .Bind(plugInId => DocumentArchive.Read(plugInId, doc, archive, options, _definition.Chunks))
-                    .Bind(static diagnostics => diagnostics.IsEmpty ? unitIO : IO.fail<Unit>(Error.Many(diagnostics.Map(static diagnostic => diagnostic.Cause)))),
+            IO.lift(Owner.Product).Bind(plugInId => DocumentData.Read(doc, plugInId, archive, options, _definition.Stored)),
             nameof(ReadDocument)));
 
     // --- [LIFECYCLE]
