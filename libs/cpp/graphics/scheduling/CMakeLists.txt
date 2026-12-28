@@ -3,7 +3,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../shading/listing/listing.cmake")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME}-abi STATIC ordering.cpp pace.cpp)
+add_library(${PROJECT_NAME}-abi STATIC ordering.cpp pace.cpp plan.cpp)
 target_interface(${PROJECT_NAME}-abi)
 target_limits(${PROJECT_NAME}-abi graphics/shading)
 target_sources(
