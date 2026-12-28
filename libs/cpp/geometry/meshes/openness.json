@@ -1,0 +1,7 @@
+{
+    "mesh_openness": {
+        "sky": { "title": "Open to the sky", "source": "Every direction above the horizon", "toward": [0.0, 0.0, 1.0], "spread": 1.5707964, "reach": 10.0, "error": 0.02, "space": "scene" },
+        "surroundings": { "base": "sky", "title": "Open to its surroundings", "source": "Every direction in front of each site", "toward": [0.0, 0.0, 0.0] }
+    },
+    "mesh_thickness": { "wall": { "title": "Thickness of a wall", "source": "Estimated", "spread": 0.5235988, "reach": 1.0, "error": 0.05 } }
+}
