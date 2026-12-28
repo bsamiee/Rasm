@@ -11,6 +11,8 @@ public import SwiftUI
 
 internal enum CameraFunction: String, EffectFunction {
     case path = "imaging_path_blur"
+    case defocus = "imaging_defocus_view"
+    case star = "imaging_diffraction_view"
 
     var name: String { "\(rawValue)_view" }
     var textureName: String? { nil }
