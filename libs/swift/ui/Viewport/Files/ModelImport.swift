@@ -133,7 +133,7 @@ struct ModelFile: Sendable {
             }
             let fresh = Array(rows.uniqued(on: \.digest).filter { row in known[row.digest] == nil })
             let surfaces = await fresh.concurrentMap { [device, assumed] row in
-                (row.digest, row.mesh.name, await Result { () async throws(RenderingError) in try await row.mesh.surface(isOutlined: row.mesh.size < assumed.mostOutlined, on: device) })
+                (row.digest, row.mesh.name, await Result { () async throws(RenderingError) in try await row.mesh.surface(isOutlined: row.mesh.corners.count / 3 < assumed.mostOutlined, on: device) })
             }
             _ = try surfaces.map { digest, name, outcome throws(RenderingError) in
                 switch outcome {
