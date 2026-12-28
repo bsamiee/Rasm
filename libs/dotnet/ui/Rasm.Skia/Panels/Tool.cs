@@ -123,7 +123,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
                                  select Beside(side, tools);
             return sided.IfNone(page) with {
                 Style = Owner.Declared.Style(State),
-                Accessibility = new() { Role = AccessibilityRole.Group, Label = Tool.Name, Help = Tool.Help },
+                Accessibility = new() { Role = AccessibilityRole.Group, Label = Some(Tool.Name).Filter(static name => name.Length > 0), Help = Tool.Help },
             };
 
             View Beside(Side side, View tools) {

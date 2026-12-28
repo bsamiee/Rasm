@@ -87,6 +87,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private HashSet<ResourceCache<OutlineKey, Outline>> _outlines;
     private Presentation _shown = Presentation.Empty;
     private Option<NodaTime.Duration> _deadline;
+    private Option<Store<TState>> _store;
     private Held _applied;
     private bool _turning;
     private bool _closed;
@@ -132,6 +133,14 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     // --- [LIFECYCLE]
 
+    internal static IO<InterfaceSession<TState>> Opened(IPaneHost host, StateSource<TState> state, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock)
+        => host.Invoke(host.Appearance).Bind(appearance => Store.Open(state, appearance.Format)).Transferring(
+            store => Opened(host, store, layout, declared, clock).Bind(session => IO.lift(() => {
+                session._store = store;
+                return session;
+            })),
+            static store => IO.lift(store.Dispose));
+
     internal static IO<InterfaceSession<TState>> Opened(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock)
         => host.Invoke((from stage in host.Stage
                         from appearance in host.Appearance
@@ -176,7 +185,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             .Iter(static effect => ignore(effect.RunSafe()));
         toSeq(_outlines).Iter(static cache => cache.Dispose());
         _pictures.Close(held.Pictures);
-        return ignore(_changes.Complete().RunSafe());
+        _ = _changes.Complete().RunSafe();
+        return _store.Iter(static store => store.Dispose());
     }
 
     // --- [STEPS]

@@ -43,6 +43,10 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public IO<InterfaceSession<TState>> Open(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, TimeProvider clock)
         => InterfaceSession<TState>.Opened(host, store, layout, this, clock);
 
+    [Description("Opens the interface over a state in the format of its host. Unless a source keeps the layout, it lasts as long as the session")]
+    public IO<InterfaceSession<TState>> Open(IPaneHost host, StateSource<TState> state, TimeProvider clock, Option<StateSource<SessionLayout>> layout = default)
+        => InterfaceSession<TState>.Opened(host, state, layout.IfNone(() => StateSource.Held(InitialLayout)), this, clock);
+
     public Interface<TState> In(CultureInfo culture) {
         StateScope<TState, TState> scope = StateScope.Localized<TState>(Messages, culture);
         return this with {
@@ -95,6 +99,21 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
             closed: static _ => None);
 
     internal static Option<Tool<TState>> Current(Seq<Tool<TState>> shown, Option<Key> chosen) => chosen.Bind(key => shown.Find(tool => tool.Key == key)) || shown.Head;
+}
+
+public static class Interface {
+    [Description("One view with nothing around it. Assistive technology reads the name")]
+    public static Interface<TState> Of<TState>(Func<TState, View> view, string name = "") where TState : notnull
+        => new(new Tool<TState>(name) {
+            Key = Slots.Tools,
+            Groups = [],
+            Icon = None,
+            Drawn = Some<Func<Form<TState>, View>>(form => form.State.Targets.Head.Map(view).IfNone(View.Empty)),
+        }) {
+            Docked = new PanelArrangement(new Place.Panel()) { Lines = [[PanelPart.Content]] },
+            Collapsed = None,
+            Style = static _ => ElementStyle.None,
+        };
 }
 
 public sealed record LivePicturePolicy {

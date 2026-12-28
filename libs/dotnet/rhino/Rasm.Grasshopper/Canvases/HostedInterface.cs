@@ -97,11 +97,10 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
             scope => (
                 from state in IO.lift(source)
                 from appearance in Styled(canvas, ShadeState.Of(owner, canvas))
-                from store in Scopes.Acquired(Editing.Store.Open(state, appearance.Format))
                 from host in Scopes.Acquired(IO.lift(() => new CanvasHost(appearance, clock) { Invalidated = Redraw, Requested = Requested }))
                 from sized in host.Resize(stage)
                 let start = declaration.Start.IfNone(() => new Key.Named(owner.Nomen.Name))
-                from session in Scopes.Acquired(declaration.Open(host, store, StateSource.Held(new SessionLayout(start)), clock))
+                from session in Scopes.Acquired(declaration.Open(host, state, clock, StateSource.Held(new SessionLayout(start))))
                 from raster in Scopes.Acquired(IO.lift(static () => new RasterSurface()))
                 from watched in Watch(canvas, host)
                 select new Opened(scope, host, session, raster)).Scoped(Some(scope))))
