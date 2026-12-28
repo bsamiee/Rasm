@@ -369,6 +369,7 @@ struct Worked_face {
 struct Abraded {
     Worked_relief relief MEANING("Face the tools leave, without the scratches that can be told apart"){};
     Dual<2> loss MEANING("Meters taken from this matter");
+    float struck MEANING("Share of the face the tools took it from, 1 where they reached all of it, however little went") = 0.0F;
     float renewed MEANING("Share of the face whose finish is now that of the tools") = 0.0F;
     float scattered MEANING("Share whose highlight broken skin spreads") = 0.0F;
     float crushed MEANING("Light the crushed skin scatters over that of the sound matter") = 0.0F;
@@ -999,6 +1000,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
             return {
                 .relief = tool.left(contact, path, reach, reach.face() + reach.burr),
                 .loss = before.loss + gone * tool.share,
+                .struck = metal::mix(before.struck, 1.0F, tool.share * reach.plane.reached),
                 .renewed = metal::mix(before.renewed, 1.0F, made),
                 .scattered = matte,
                 .crushed = metal::mix(before.crushed, safe_div(gritty ? scratched : tool.ridge(), pass.whitening), made),
@@ -1060,7 +1062,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 [[gnu::always_inline]] inline auto material_abrasion::lost(const Surface_state held) const -> Surface_loss {
     const Tool_contact face = met(held).whole(held);
     const Abraded own = worked(held, face);
-    return {with<&Dual<2>::variance, &Dual<2>::slope_covariance>(own.loss, metal::fdim(own.relief.height.variance, face.relief.height.variance), own.relief.height.slope_covariance), own.renewed};
+    return {with<&Dual<2>::variance, &Dual<2>::slope_covariance>(own.loss, metal::fdim(own.relief.height.variance, face.relief.height.variance), own.relief.height.slope_covariance), own.struck};
 }
 
 [[gnu::always_inline]] inline auto material_abrasion::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
