@@ -121,6 +121,20 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
                 (int)(((long)strip.Right * Extent.Width + size.Width - 1L) / size.Width), (int)(((long)strip.Bottom * Extent.Height + size.Height - 1L) / size.Height));
     }
 
+    [Description("Squares of the picture at its own size, spread evenly and laid side by side, for what looks at single pixels of a picture too large to hold. There are no more of them across or down than stated")]
+    public IO<PixelFrame> Sampled(int side, int most) {
+        int held = int.Clamp(side, 1, Extent.ShortSide);
+        (int columns, int rows) = (int.Clamp(most, 1, Extent.Width / held), int.Clamp(most, 1, Extent.Height / held));
+        return from whole in IO.lift(Fault.Unless(Fills && !Integers, ImagingReason.Unsupported, (Window, Integers)))
+               from sheet in IO.lift(PixelExtent.Validated(columns * held, rows * held))
+               from drawn in PixelFrame.Filled(sheet, Content, pixels => toSeq(Enumerable.Range(0, columns * rows)).IterM(cell =>
+                   Cut(new Rectangle(Place(cell % columns, columns, Extent.Width), Place(cell / columns, rows, Extent.Height), held, held)).Bind(square => IO.lift(() =>
+                       square.View.Span.CopyTo(pixels.Span.Slice(cell / columns * held, cell % columns * held, held, held))))))
+               select drawn;
+
+        int Place(int at, int count, int length) => (int)((2L * at + 1L) * (length - held) / (2L * count));
+    }
+
     private readonly struct Averaging(PixelFrame source, PixelExtent size, Rectangle region, Memory2D<Vector4> pixels) : IAction {
         internal static AlphaConvention Blended(PixelContent content)
             => content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque ? alpha : AlphaConvention.Associated;

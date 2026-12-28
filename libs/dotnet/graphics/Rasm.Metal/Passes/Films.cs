@@ -95,14 +95,7 @@ internal static class Films {
 
     // --- [REACH]
 
-    [Description("How far a picture on film reads around a pixel, refused where it reads all of it")]
-    internal static Fin<EffectReach> Reach(ImageFilter filter)
-        => filter switch {
-            ImageFilter.Photographed film => Planned(film).Window().Bind(window => (window.Across, window.Down)
-                .Apply((across, down) => new EffectReach(int.Max(across, down), window.Step)).As().ToFin(Fault.Of(ImagingReason.Unsupported, filter.GetType()))),
-            ImageFilter.Worn { Film.Wear.Gate: var gate } worn => gate.Map(held => Read(Gated(worn, held, 0u, 0u))).IfNone(static () => new EffectReach(0)),
-            _ => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
-        };
+    internal static Fin<EffectReach> Reach(ImageFilter.Worn worn) => worn.Film.Wear.Gate.Map(gate => Read(Gated(worn, gate, 0u, 0u))).IfNone(static () => new EffectReach(0));
 
     private static Fin<EffectReach> Read(Film_gate gate) {
         Vector2 texels = FilmTypes.imaging_film_gate_reach(gate) / gate.marking.frame.pixel;
@@ -110,7 +103,7 @@ internal static class Films {
             .Map(_ => new EffectReach(int.CreateSaturating(float.Ceiling(float.Max(texels.X, texels.Y))) + 1));
     }
 
-    private static unsafe PlannedOperation Planned(ImageFilter.Photographed film)
+    internal static unsafe PlannedOperation Planned(ImageFilter.Photographed film)
         => new(BundledNativeLibrary.Export(nameof(Planners.imaging_film_plan)), pins => (nint)pins.Of<Film_photograph>(new[] { Stated(pins, film) }), film.Run.Extent,
             [new PlannedResource((uint)film_role.scene, None, Filled: true)]) { Wanted = 1UL << (int)film_role.picture };
 

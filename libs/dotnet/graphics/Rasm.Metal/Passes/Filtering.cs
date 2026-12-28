@@ -88,8 +88,9 @@ internal static class Filtering {
             ImageFilter.LocalTone tone => Pass(target => LocalContrast.Toned(target, tone)),
             ImageFilter.Extremum extremum => Pass(target => Restoration.Extreme(target, extremum)),
             ImageFilter.NoiseReduction noise => Pass(target => Restoration.Quieted(target, noise)),
-            ImageFilter.DefectRepair defects => Pass(target => Restoration.Repaired(target, defects)),
-            ImageFilter.Repair repair => Pass(target => target.Read(repair.Holes).Bind(holes => Restoration.Filled(target, repair.Filling, holes))),
+            ImageFilter.Defects defects => Pass(target => Restoration.Marked(target, defects)),
+            ImageFilter.Repair repair => Pass(target => Restoration.Repaired(target, repair)),
+            ImageFilter.Deblurred blurred => Pass(target => Restoration.Deblurred(target, blurred)),
             ImageFilter.FringeRemoval fringes => Pass(target => Restoration.Defringed(target, fringes)),
             ImageFilter.FlickerRemoval flicker => Pass(target => Restoration.Steadied(target, flicker)),
             ImageFilter.Foreground foreground => Pass(target => target.Scope.Record(nameof(Planners.imaging_foreground_plan), _ => new imaging_foreground {
@@ -128,6 +129,22 @@ internal static class Filtering {
 
     private static (Func<Target, IO<Unit>> Encode, Func<PixelExtent, Fin<PixelExtent>> Extent) Pass(Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>>? extent = null)
         => (encode, extent ?? Fin.Succ);
+
+    // --- [REACH]
+
+    [Description("How far a filter reads around a pixel, refused where the whole picture decides")]
+    internal static Fin<EffectReach> Reach(ImageFilter filter) {
+        return filter switch {
+            ImageFilter.Photographed film => Bounded(Films.Planned(film)),
+            ImageFilter.NoiseReduction noise => Restoration.Planned(noise).Bind(Bounded),
+            ImageFilter.Worn worn => Films.Reach(worn),
+            _ => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
+        };
+
+        Fin<EffectReach> Bounded(PlannedOperation plan)
+            => plan.Window().Bind(window => (window.Across, window.Down).Apply((across, down) => new EffectReach(int.Max(across, down), window.Step)).As()
+                .ToFin(Fault.Of(ImagingReason.Unsupported, filter.GetType())));
+    }
 
     // --- [CONVOLUTION]
 
