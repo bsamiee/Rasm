@@ -1,6 +1,6 @@
 """Draws one window: a surface formed or mapped, laid on a panel or around a body, in the light and through the camera of each picture. Blender runs it as a script, a job's folder and that of its answer last in its arguments."""
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 import ctypes
 from enum import IntEnum
 from itertools import batched, chain
@@ -21,10 +21,9 @@ import OpenImageIO
 from rasm.datablocks.rna.structs import resolve_path
 from rasm.datablocks.rna.writes import assigned
 from rasm.mahak.rendering.drawings import Job, Report
-from rasm.mahak.views import windows
+from rasm.mahak.views import shots, windows
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.lights import Rig
-from rasm.mahak.views.shots import Channel, Form
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.nodes.expressions import terms
@@ -36,8 +35,10 @@ from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_o
 from rasm.rasters.files.buffers import by_rows
 from rasm.records.faults import combined, Outcome
 from rasm.records.mappings import grouped
-from rasm.textures.materials.listing import Listing, Plane
-from rasm.textures.materials.maps import MaterialMaps, Window
+from rasm.textures.materials.listing import Channel, Listing, Plane
+from rasm.textures.materials.maps import MaterialMaps, OpenPBR, Window
+from rasm.textures.materials.programs import Raster, Tile
+from rasm.textures.materials.surfaces import SurfaceLibrary
 from rasm.textures.materials.texture_sets import TextureSet
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -162,8 +163,19 @@ class Surface(Protocol):
     def baked(self, area: Box, properties: tuple[str, ...], /) -> MaterialMaps:
         """Holds properties over an area at its own texels."""
 
-    def thinned(self) -> MaterialMaps:
-        """Holds what a shader is built from at one texel a vertex."""
+    def coarse(self) -> MaterialMaps:
+        """Holds what a shader is built from over the whole window, at no more than its own texels and no fewer than its mesh has cells."""
+
+
+class Former(Protocol):
+    """What forms a surface without end at any place and pitch."""
+
+    @property
+    def listing(self) -> Listing:
+        """What a texel holds."""
+
+    def raster(self, tile: Tile, /, *, origin: tuple[float, float]) -> Outcome[Raster]:
+        """Lays the surface over a tile, `origin` the point in meters under its first corner."""
 
 
 class Evaluator(msgspec.Struct, frozen=True):
@@ -181,12 +193,22 @@ class Evaluator(msgspec.Struct, frozen=True):
         library.texels_formed.restype = None
         return cls(library, msgspec.json.decode((folder / "channels.json").read_bytes(), type=Listing), ctypes.c_uint.in_dll(library, "sample_lanes").value)
 
-    def baked(self, origin: tuple[float, float], steps: tuple[float, float], shape: tuple[int, int], properties: tuple[str, ...], /) -> MaterialMaps:
-        """Evaluates texels some meters apart across and down from a corner, rows side by side, and holds a plane for a property only where it varies."""
-        (rows, columns), pitch = shape, max(steps)
+    def raster(self, tile: Tile, /, *, origin: tuple[float, float]) -> Outcome[Raster]:
+        """Lays the design over a tile, `origin` the point in meters under its first corner."""
+        pitch = tile.texel(0.0)
+
+        def read(properties: Mapping[str, Channel], window: Window, _: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
+            yield 0.0
+            return Ok(self.formed(properties, (origin[0] + window.left * pitch, origin[1] + window.top * pitch), pitch, (window.height, window.width)))
+
+        return Ok(Raster(listing=self.listing, shape=tile.shape, texel=pitch, uv_map=tile.uv_map, read=read))
+
+    def formed(self, properties: Mapping[str, Channel], origin: tuple[float, float], pitch: float, shape: tuple[int, int], /) -> Mapping[str, Plane]:
+        """Evaluates texels from a corner, rows side by side, and holds a plane for a property only where it varies."""
+        rows, columns = shape
         appearance = {"color": slice(self.lanes - 4, self.lanes - 1), "resolved_roughness": slice(self.lanes - 1, self.lanes)}
-        places = {name: appearance.get(name, slice(held.property, held.property + held.lanes)) for name in properties for held in (self.listing.channels[name],)}
-        across, down = (numpy.asarray(corner + (numpy.arange(count) + 0.5) * step, numpy.float32) for corner, step, count in zip(origin, steps, (columns, rows), strict=True))
+        places = {name: appearance.get(name, slice(held.property, held.property + held.lanes)) for name, held in properties.items()}
+        across, down = (numpy.asarray(corner + (numpy.arange(count) + 0.5) * pitch, numpy.float32) for corner, count in zip(origin, (columns, rows), strict=True))
         planes = {name: numpy.empty((rows, columns, place.stop - place.start), numpy.float32) for name, place in places.items()}
         varied = {name: numpy.zeros(rows, numpy.bool) for name in places}
 
@@ -198,7 +220,7 @@ class Evaluator(msgspec.Struct, frozen=True):
 
         start = sampled(numpy.s_[0:1])[0, 0].copy()
 
-        def formed(band: "slice[int, int, None]", /) -> None:
+        def held(band: "slice[int, int, None]", /) -> None:
             samples = sampled(band)
             for name, place in places.items():
                 differs = (samples[..., place] != start[place]).any((1, 2))
@@ -206,17 +228,17 @@ class Evaluator(msgspec.Struct, frozen=True):
                 if differs.any():
                     planes[name][band] = samples[..., place]
 
-        by_rows(formed, rows, columns * self.lanes)
+        by_rows(held, rows, columns * self.lanes)
         for name, differs in varied.items():
             if differs.any():
                 planes[name][~differs] = start[places[name]]
-        return MaterialMaps(self.listing, {name: planes[name] if varied[name].any() else start[place][None, None] for name, place in places.items()}, shape, pitch=pitch, uv_map="")
+        return {name: planes[name] if varied[name].any() else start[place][None, None] for name, place in places.items()}
 
 
 class Formed(msgspec.Struct, frozen=True, kw_only=True):
-    """A window of a surface its evaluator forms at any place and pitch, so an area of it holds the texels the whole would."""
+    """A window of a surface formed at any place and pitch, so an area of it holds the texels the whole would."""
 
-    evaluator: Evaluator
+    former: Former
     window: windows.Window
 
     @property
@@ -231,28 +253,34 @@ class Formed(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def shading(self) -> tuple[str, ...]:
-        """Every property a texel stores, with the color it shows."""
-        return *self.evaluator.listing.stored, "color"
+        """Properties of a texel a shader reads, with the color it shows."""
+        return *OpenPBR.properties(self.former.listing), "color"
+
+    def raster(self, pitch: float, shape: tuple[int, int], /, *, shift: float = 0.0) -> Raster:
+        """Lays rows and columns of texels over the surface from the window's corner or some meters right of it."""
+        x, y = self.window.origin
+        return required(self.former.raster(Tile(shape, pitch=pitch, across="clamp", down="clamp"), origin=(x + shift, y)))
 
     def baked(self, area: Box, properties: tuple[str, ...], /) -> MaterialMaps:
-        """Evaluates an area on the texel grid of the window."""
-        (left, top, right, bottom), (x, y), pitch = area, self.window.origin, self.window.pitch
-        return self.evaluator.baked((x + left * pitch, y + top * pitch), (pitch, pitch), (bottom - top, right - left), properties)
+        """Forms an area on the texel grid of the window."""
+        (left, top, right, bottom), (columns, rows) = area, self.shape
+        return required(self.raster(self.window.pitch, (rows, columns)).maps(properties, window=Window(left, top, right - left, bottom - top)))
 
-    def thinned(self) -> MaterialMaps:
-        """Evaluates a texel around each vertex, as wide as those stand apart."""
-        (x, y), (across, down) = self.window.origin, (span / CELLS for span in self.covered)
-        return self.evaluator.baked((x - 0.5 * across, y - 0.5 * down), (across, down), (CELLS + 1, CELLS + 1), self.shading)
+    def coarse(self) -> MaterialMaps:
+        """Forms the window at texels as wide as the narrower side of a cell of its mesh."""
+        pitch = min(self.covered) / CELLS
+        columns, rows = (round(span / pitch) for span in self.covered)
+        return required(self.raster(pitch, (rows, columns)).maps(self.shading))
 
     def moved(self) -> dict[str, float]:
         """Measures what a closing camera changes: the mean color of one area between texels of 0.25, 1 and 4 mm, in shares of it, and the lightness of a texel over 16 shifts of a sixteenth of its width."""
 
-        def color(shift: float, pitch: float, side: int, /) -> Plane:
-            return self.evaluator.baked((self.window.origin[0] + shift, self.window.origin[1]), (pitch, pitch), (side, side), ("color",))["color"][..., :3]
+        def color(pitch: float, side: int, shift: float, /) -> Plane:
+            return required(self.raster(pitch, (side, side), shift=shift).maps("color"))["color"][..., :3]
 
-        means = numpy.array([color(0.0, 0.064 / side, side).mean((0, 1)) for side in (256, 64, 16)])
         pitch = self.window.pitch
-        shifted = [xyz_to_oklab(color(shift * pitch / 16.0, pitch, SMALLEST) @ BT709_RGB_TO_XYZ.T)[..., 0] for shift in range(16)]
+        means = numpy.array([color(0.064 / side, side, 0.0).mean((0, 1)) for side in (256, 64, 16)])
+        shifted = [xyz_to_oklab(color(pitch, SMALLEST, shift * pitch / 16.0) @ BT709_RGB_TO_XYZ.T)[..., 0] for shift in range(16)]
         return {"drift": float(numpy.ptp(means, 0).max() / max(float(means.mean()), 1e-4)), "flicker": float(numpy.std(shifted, 0).mean())}
 
 
@@ -289,10 +317,9 @@ class Scanned(msgspec.Struct, frozen=True, kw_only=True):
         held = msgspec.structs.replace(self.maps, values={name: self.maps.values[name] for name in properties if name in self.maps.values})
         return held.window(Window(left, top, right - left, bottom - top))
 
-    def thinned(self) -> MaterialMaps:
-        """Takes the texel under each vertex."""
-        across, down = (numpy.minimum(numpy.arange(CELLS + 1) * count // CELLS, count - 1) for count in self.shape)
-        return msgspec.structs.replace(self.maps, values={**self.maps.values, **{name: plane[down[:, None], across] for name, plane in self.maps.varying.items()}}, shape=(CELLS + 1, CELLS + 1))
+    def coarse(self) -> MaterialMaps:
+        """Holds the maps as they are."""
+        return self.maps
 
 
 # --- [BODIES]
@@ -455,7 +482,9 @@ def fine(surface: Surface, area: Box, /) -> Laid:
 
 def rough(surface: Surface, /) -> Laid:
     """Shades a whole window at one texel a vertex, its heights those a renderer reads there between the full texels, held a few rows at a time."""
-    maps, (columns, rows), (wide, high) = surface.thinned(), surface.shape, surface.covered
+    maps, (columns, rows), (wide, high) = surface.coarse(), surface.shape, surface.covered
+    under = numpy.ix_(*(numpy.minimum(numpy.arange(CELLS + 1) * count // CELLS, count - 1) for count in maps.extent))
+    values = {**maps.values, **{name: plane[under] for name, plane in maps.varying.items()}}
 
     def stood(count: int, /) -> tuple[NDArray[numpy.intp], Plane]:
         at = numpy.clip(numpy.arange(CELLS + 1) * count / CELLS - 0.5, 0.0, count - 1.0)
@@ -466,23 +495,24 @@ def rough(surface: Surface, /) -> Laid:
 
     def between(held: tuple[int, ...], /) -> Plane:
         low, high = int(above[held[0]]), int(above[held[-1]]) + 2
-        plane = numpy.broadcast_to(surface.baked((0, low, columns, high), ("height",))["height"][..., 0], (high - low, columns))
+        plane = numpy.broadcast_to(surface.baked((0, low, columns, high), ("height", "coat_height")).outermost[..., 0], (high - low, columns))
         beside = plane[:, left] * (1.0 - across) + plane[:, left + 1] * across
         row, share = above[list(held)] - low, down[list(held), None]
         return numpy.asarray(beside[row] * (1.0 - share) + beside[row + 1] * share, numpy.float32)
 
     heights = numpy.concatenate(tuple(map(between, batched(range(CELLS + 1), RINGS))))
-    raised = {"height": heights[..., None], **({"coat_height": heights[..., None] + maps["coat_height"] - maps["height"]} if "coat_height" in maps.values else {})}
+    top = heights[..., None]
+    raised = {"height": top + values["height"] - values["coat_height"], "coat_height": top} if "coat_height" in values else {"height": top}
     x, y = 0.5 * wide / CELLS, 0.5 * high / CELLS
-    return shaded(msgspec.structs.replace(maps, values={**maps.values, **raised}), "rough", (-x, -y, wide + x, high + y), heights=heights)
+    return shaded(msgspec.structs.replace(maps, values=values | raised, shape=(CELLS + 1, CELLS + 1)), "rough", (-x, -y, wide + x, high + y), heights=heights)
 
 
-def seen(surface: Surface, /) -> dict[Channel, Plane]:
+def seen(surface: Surface, /) -> dict[shots.Channel, Plane]:
     """Color, roughness and height in meters over a window, those its surface states."""
     columns, rows = surface.shape
-    lanes = (Channel.COLOR, "color"), (Channel.ROUGHNESS, "resolved_roughness"), (Channel.HEIGHT, "height"), (Channel.HEIGHT, "coat_height")
+    lanes = (shots.Channel.COLOR, "color"), (shots.Channel.ROUGHNESS, "resolved_roughness"), (shots.Channel.HEIGHT, "height"), (shots.Channel.HEIGHT, "coat_height")
     maps = surface.baked((0, 0, columns, rows), tuple(name for _, name in lanes))
-    held = {channel: plane if channel is Channel.COLOR else plane[..., 0] for channel, name in lanes if (plane := maps.values.get(name)) is not None}
+    held = {channel: plane if channel is shots.Channel.COLOR else plane[..., 0] for channel, name in lanes if (plane := maps.values.get(name)) is not None}
     return {channel: numpy.broadcast_to(plane, (rows, columns, *plane.shape[2:])) for channel, plane in held.items()}
 
 
@@ -689,11 +719,11 @@ def written(path: Path, codes: NDArray[numpy.uint8], /) -> None:
         raise RefusedError(image.geterror())
 
 
-def plotted(channel: Channel, plane: Plane, /) -> NDArray[numpy.uint8]:
+def plotted(channel: shots.Channel, plane: Plane, /) -> NDArray[numpy.uint8]:
     """Shows one plane as a picture: color through the sRGB curve, roughness as it is and height from its lowest to its highest."""
-    low, high = numpy.percentile(plane, (0.5, 99.5)) if channel is Channel.HEIGHT else (0.0, 1.0)
+    low, high = numpy.percentile(plane, (0.5, 99.5)) if channel is shots.Channel.HEIGHT else (0.0, 1.0)
     shown = numpy.clip((plane - low) / max(float(high - low), 1e-12), 0.0, 1.0)
-    return numpy.rint(255.0 * (srgb_oetf(shown) if channel is Channel.COLOR else numpy.repeat(shown[..., None], 3, -1))).astype(numpy.uint8)
+    return numpy.rint(255.0 * (srgb_oetf(shown) if channel is shots.Channel.COLOR else numpy.repeat(shown[..., None], 3, -1))).astype(numpy.uint8)
 
 
 def body_of(surface: Surface, window: windows.Window, *, tiled: bool) -> Body:
@@ -701,7 +731,7 @@ def body_of(surface: Surface, window: windows.Window, *, tiled: bool) -> Body:
     first, across = window.frames[0], window.across
     whole = first.view is not None and first.view.shot.whole > 0
     match first:
-        case Frame(form=Form.OBJECT):
+        case Frame(form=shots.Form.OBJECT):
             return solid(across[0], first.thickness or 0.2 * across[0])
         case _:
             return panel(across, surface.covered, first.thickness, around=0.0 if whole else max(0.25 * max(across), 4.0 * (first.thickness or 0.0)), tiled=tiled)
@@ -777,7 +807,7 @@ def pictured(surface: Surface, body: Body, window: windows.Window, out: Path, /)
             counts.append(len(divisions))
             pictures(camera, frames, divisions, scratch)
     return Report(
-        faults=faults(surface.evaluator.listing, ranges, reflectances[0]) if isinstance(surface, Formed) else (),
+        faults=faults(surface.former.listing, ranges, reflectances[0]) if isinstance(surface, Formed) else (),
         motion=surface.moved() if isinstance(surface, Formed) and window.frames[0].moving and window.frames[0].index in {None, 0} else {},
         whites=whites,
         output_transform=scene.display_settings.display_device,
@@ -796,11 +826,14 @@ def drawn(folder: Path, out: Path, /) -> Report:
     """Draws the pictures of a job and saves the planes behind its maps and crops beside them."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     job = msgspec.json.decode((folder / "job.json").read_bytes(), type=Job)
-    window, view = job.window, job.window.frames[0].view
+    window, view, built = job.window, job.window.frames[0].view, folder.parents[1]
     tiled = job.covered is not None and view is not None and view.shot.whole > 1
-    surface: Surface = (
-        Formed(evaluator=Evaluator.open(folder.parents[1]), window=window) if job.covered is None else required(Scanned.read((folder / "maps").iterdir(), job.covered, job.relief, tiled=tiled))
-    )
+    match job.covered:
+        case None:
+            former: Former = required(SurfaceLibrary.open(built)) if (built / "surface.so").is_file() else Evaluator.open(built)
+            surface: Surface = Formed(former=former, window=window)
+        case covered:
+            surface = required(Scanned.read((folder / "maps").iterdir(), covered, job.relief, tiled=tiled))
     shown = tuple(frame for frame in window.frames if frame.channel is not None)
     planes = seen(surface) if shown or window.frames[0].crop else {}
     for channel, plane in planes.items():
