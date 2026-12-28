@@ -76,6 +76,10 @@ typedef struct SUBJECT(pattern) material_strands {
     template <typename Finish = struct Smooth_strand>
     auto placed(const Strand_guide middle, const uint key, const Dual<2> breadth = 1.0F, const Finish finish = {}) const -> struct Strand_sample;
 
+    auto bend(const metal::float2x4 draws) const -> float { return curvature + curvature_spread * triangular_quantile(draws[1].z); }
+
+    auto chord(const Dual<2> path, const Dual<2> beside, const float2 lean, const float half_length, const float bent, const float size, const uint key) const -> struct Strand_chord;
+
     template <typename Sample, typename Finish>
     auto met(const struct Strand_chord chord, const struct Strand_shape shape, const struct Strand_weight weight, const Sample sum, const Finish finish) const -> Sample;
 
@@ -250,6 +254,29 @@ struct Strand_chord {
     Dual<2> breadth MEANING("Width and depth here over those of the whole strand") = 1.0F;
 };
 
+struct Strand_sway {
+    static constexpr constant float steepness MEANING("Deviation of its slope over that of its value") = 1.9097F;
+    static constexpr constant float deviation = 0.51106F;
+
+    float4 value MEANING("Strays that change along a strand, each with a deviation of 1");
+    float4 slope;
+    float4 bend;
+
+    static auto drawn(const uint key, const float at, const int cells = 0, const uint stream = 0U) -> Strand_sway {
+        const float whole = metal::floor(at);
+        const float local = at - whole;
+        const auto draw = [&](const int corner) { return (2.0F * unit_draws(key, as_type<uint>(wrapped_index(int(whole) + corner, cells)), stream, 1U) - 1.0F) / deviation; };
+        const float4 first = draw(0);
+        const float4 rise = draw(1) - first;
+        const float rest = local * (1.0F - local);
+        return {first + rise * smootherstep(local), rise * (30.0F * rest * rest), rise * (60.0F * rest * (1.0F - 2.0F * local))};
+    }
+
+    auto at(const float, const uint lane) const -> float { return value[lane]; }
+
+    auto at(const Dual<2> distance, const uint lane) const -> Dual<2> { return distance.mapped(value[lane], slope[lane], bend[lane]); }
+};
+
 struct Strand_weight {
     Dual<2> seen = 1.0F;
     float shown MEANING("Share of its depth that later strands leave") = 1.0F;
@@ -328,6 +355,13 @@ MEANING("Widens each highlight by the slopes in meters hidden under it, the coat
 static inline auto rested_on(const Dual<2> strand, const Dual<2> ground, const float clear, const float stiffness) -> Dual<2> {
     const Dual<2> shown = strand + ground * metal::mix(1.0F, clear, stiffness);
     return with<&Dual<2>::value>(shown, strand.value + ground.value);
+}
+
+[[gnu::always_inline]] inline auto material_strands::chord(
+    const Dual<2> path, const Dual<2> beside, const float2 lean, const float half_length, const float bent, const float size, const uint key) const -> Strand_chord {
+    const Dual<2> along = path * lean.x + beside * lean.y;
+    const Dual<2> travel = along / half_length;
+    return {along, beside * lean.x - path * lean.y, travel, half_length, bent, size, key, thinned(travel)};
 }
 
 template <typename Sample, typename Finish>
@@ -425,13 +459,10 @@ template <typename Finish>
 [[gnu::always_inline]] inline auto material_strands::placed(const Strand_guide middle, const uint key, const Dual<2> breadth, const Finish finish) const -> Strand_sample {
     const auto draws = paired_draws(pcg(uint4(key, seed, 0U, 3U)));
     const float half_length = 0.5F * length * metal::exp2(length_spread * triangular_quantile(draws[0].z));
-    const auto heading = rotation(orientation + orientation_spread * triangular_quantile(draws[1].y));
-    const Dual<2> along = middle.along * heading[0].x + middle.across * heading[0].y;
-    const Dual<2> across = middle.along * heading[1].x + middle.across * heading[1].y;
-    const float bent = curvature + curvature_spread * triangular_quantile(draws[1].z);
-    const Dual<2> travel = along / half_length;
-    const Strand_chord chord{along, across, travel, half_length, bent, triangular_quantile(draws[0].w), key, breadth * thinned(travel)};
-    return active() && metal::abs(travel.value) < 1.0F ? met(chord, Strand_shape::of(*this), Strand_weight{}, Strand_sample{}, finish) : Strand_sample{};
+    const float2 lean = bearing(orientation + orientation_spread * triangular_quantile(draws[1].y));
+    const Strand_chord whole = chord(middle.along, middle.across, lean, half_length, bend(draws), triangular_quantile(draws[0].w), key);
+    const Strand_chord broad = with<&Strand_chord::breadth>(whole, breadth * whole.breadth);
+    return active() && metal::abs(whole.travel.value) < 1.0F ? met(broad, Strand_shape::of(*this), Strand_weight{}, Strand_sample{}, finish) : Strand_sample{};
 }
 
 [[gnu::always_inline]] static inline auto forked(const Strand_sample first, const Strand_sample second, const float parting) -> Strand_sample {
@@ -540,16 +571,11 @@ template <typename Sample, typename Finish>
             const float fit = metal::min((stride - gap) / longest, 1.0F);
             const float half_length = 0.5F * fit * length * metal::exp2(length_spread * triangular_quantile(draws[0].z));
             const float shift = (position - site - 0.5F) * stride - (draws[0].x - 0.5F) * metal::max(stride - gap - 2.0F * half_length, 0.0F);
-            const auto heading = rotation((closed ? orientation + side : 0.0F) + orientation_spread * triangular_quantile(draws[1].y));
+            const float2 lean = bearing((closed ? orientation + side : 0.0F) + orientation_spread * triangular_quantile(draws[1].y));
             const Dual<2> path = closed ? Dual<2>(shift / offset, math_tau * x.slope, math_tau * x.curvature) * y : Dual<2>(shift, x.slope, x.curvature);
-            const Dual<2> beside = y - offset;
-            const Dual<2> along = path * heading[0].x + beside * heading[0].y;
-            const Dual<2> across = path * heading[1].x + beside * heading[1].y;
-            const float bent = curvature + curvature_spread * triangular_quantile(draws[1].z);
-            const Dual<2> travel = along / half_length;
-            const Strand_chord chord{along, across, travel, half_length, bent, triangular_quantile(draws[0].w), words.x, thinned(travel)};
-            const bool present = draws[1].x < share && fit > 0.0F && (!closed || offset > 0.0F) && metal::abs(travel.value) < 1.0F;
-            return present ? met(chord, shape, Strand_weight{.seen = seen, .order = draws[1].w * seen.value}, sum, finish) : sum;
+            const Strand_chord own = chord(path, y - offset, lean, half_length, bend(draws), triangular_quantile(draws[0].w), words.x);
+            const bool present = draws[1].x < share && fit > 0.0F && (!closed || offset > 0.0F) && metal::abs(own.travel.value) < 1.0F;
+            return present ? met(own, shape, Strand_weight{.seen = seen, .order = draws[1].w * seen.value}, sum, finish) : sum;
         };
         return fold(Steps<material_strand_lines>(metal::floor((y.value + reach) / step.y) - first + 1.0F), held, met_on);
     };
@@ -753,8 +779,8 @@ template <uint Visits, typename Sample, typename Finish>
                 const float lean = orientation_spread * triangular_quantile(metal::mix(among.rank.x, among.rank.y, second.y)) + among.lean;
                 const float turn = circled ? math_tau * shift / sites : 0.0F;
                 const float distance = circled ? turn * guide.across.value : shift * unit;
-                const auto heading = rotation(float2(metal::fast::cos(lean), metal::fast::sin(lean)));
-                const float2 local = float2(distance, drop) * heading;
+                const float2 way(metal::fast::cos(lean), metal::fast::sin(lean));
+                const float2 local = float2(distance, drop) * rotation(way);
                 const bool wrapped = looped && 2.0F * metal::abs(shift) > metal::abs(local.x) / half_length;
                 const float run = wrapped ? 2.0F * shift : local.x / half_length;
                 const float size = triangular_quantile(first.w);
@@ -770,19 +796,18 @@ template <uint Visits, typename Sample, typename Finish>
                     const Dual<2> radial = with<&Dual<2>::value>(component(among.axes[1]), drop);
                     const Dual<2> angle(turn, math_tau * guide.along.slope, math_tau * guide.along.curvature);
                     const Dual<2> path = circled ? angle * guide.across.without_unresolved_variance() : Dual<2>(distance, linear.slope, linear.curvature);
-                    const Dual<2> x = path * heading[0].x + radial * heading[0].y;
-                    const Dual<2> y = path * heading[1].x + radial * heading[1].y;
+                    const Strand_chord straight = chord(path, radial, way, half_length, bent, size, words.x);
                     const float turning = 2.0F * sites * (circled ? 1.0F : safe_div(1.0F, repeat));
-                    const Dual<2> travel = wrapped ? Dual<2>(run, turning * linear.slope, turning * linear.curvature) : x / half_length;
+                    const Dual<2> round(run, turning * linear.slope, turning * linear.curvature);
                     const bool alternate = ((among.parity + row) & 1U) != 0U;
                     const Strand_weight weight{alternate ? fading : retained, shown, second.w * (alternate ? priority : visible.value)};
-                    return met(Strand_chord{x, y, travel, half_length, bent, size, words.x, thinned(travel)}, shape, weight, sum, finish);
+                    return met(wrapped ? with<&Strand_chord::travel, &Strand_chord::breadth>(straight, round, thinned(round)) : straight, shape, weight, sum, finish);
                 };
                 return metal::abs(run) < 1.0F && (looped || nearby()) ? crossed() : sum;
             };
             const float full_length = longest * metal::fast::exp2(length_spread * (triangular_quantile(first.z) - 1.0F));
             const float half_length = 0.5F * full_length;
-            const float bent = curvature + curvature_spread * triangular_quantile(second.z);
+            const float bent = bend(draws);
             const auto passes = [&] {
                 const float extent = metal::min(half_length, dx[choice] + dy[choice] * among.arc.y);
                 const float steep = metal::abs(bent) * extent;
