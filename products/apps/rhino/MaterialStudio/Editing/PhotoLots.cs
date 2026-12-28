@@ -8,6 +8,7 @@ using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
@@ -48,7 +49,7 @@ internal sealed record PhotoLots(Seq<PaletteColor> Found, Seq<PaletteColor> Lots
             from photo in state.Photo
             select IO.lift(() => from seen in photo.Look(region)
                                  from wall in WallMatch.Read(photo, region, seen, state.Finish.Map(static finish => RepairEvent.Present(finish.Design)).Filter(static years => years > 0d).IfNone((double)state.Bench.Delivery.Oldest))
-                                 select Of(seen.Palette.Joined().Colors, blend.Joints(state), wall))).Match(
+                                 select Of(seen.Palette.Joined().Colors, Blend.Joints(state), wall))).Match(
             Some: read => read.OffMainThread.Bind(lots => StudioPanel.Interface.Ask(state.Document,
                 new Question<PhotoLots>("Lots from the photo", lots, Rows, lots.Wall.IsSome
                     ? WallMatch.Rows(blend).Under<PhotoLots>(static held => held.Wall, static (held, wall) => held with { Wall = Some(wall) })
