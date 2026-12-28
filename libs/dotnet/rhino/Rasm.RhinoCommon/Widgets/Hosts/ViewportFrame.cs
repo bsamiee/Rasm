@@ -537,16 +537,14 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     private Unit Ruled(DisplayPipeline pipeline, Placement row, Primitive.Ruler ruler, WidgetAppearance appearance, bool labeled) {
         ScalarScope evaluated = appearance.Scope;
-        Transform moved = row.Model;
         (Scalar from, Scalar to) = ruler.Drawn.IfNone(() => ruler.Track.Domain);
-        return (from.Value(evaluated), to.Value(evaluated)) switch {
-            var (start, end) when double.IsFinite(start) && double.IsFinite(end) => ruler.Track.OnCurve(evaluated, curve => Shares(Samples)
-                .Map(share => ruler.Track.Located(evaluated, curve, double.Lerp(start, end, share)).Map(frame => moved * frame.Origin))
-                .Traverse(static at => at).As()
-                .Map(rail => Stroke(pipeline, rail, appearance).Map(_ => Ticked(pipeline, row, ruler, appearance, (start, end), rail, curve, labeled)).IfFail(unit)))
-                .IfFail(unit),
-            _ => unit,
-        };
+        (double start, double end) = (from.Value(evaluated), to.Value(evaluated));
+        return double.IsFinite(start) && double.IsFinite(end) ? ruler.Track.OnCurve(evaluated, curve =>
+                from frames in ruler.Track.Located(evaluated, curve, Shares(Samples).Map(share => double.Lerp(start, end, share)).Strict())
+                let rail = frames.Map(frame => row.Model * frame.Origin).Strict()
+                from stroked in Stroke(pipeline, rail, appearance)
+                select Ticked(pipeline, row, ruler, appearance, (start, end), rail, curve, labeled)).IfFail(unit)
+            : unit;
     }
 
     private Unit Ticked(DisplayPipeline pipeline, Placement row, Primitive.Ruler ruler, WidgetAppearance appearance,
@@ -589,19 +587,17 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             : None;
         Seq<double> marks = graduation.Marks.IsEmpty
             ? Stepped(graduation.Step, span)
-            : graduation.Marks.Map(mark => mark.Value(evaluated)).Filter(value => value >= low && value <= high);
-        return marks.Map(value => (Value: value, Major: labelsIndex.Exists(index => index == ticksIndex || Carries(ruler.Graduations[index], value, evaluated))))
-            .Iter(mark => ignore(ruler.Track.Located(evaluated, curve, mark.Value)
-                .Map(frame => (Frame: frame, At: moved * frame.Origin, Across: Across(pipeline, moved, frame, ruler.Facing)))
-                .Map(tick => appearance.Stroke.Filter(static stroke => stroke.A > 0).Iter(stroke => {
-                    double length = mark.Major ? ruler.Major : between.Exists(rung => Carries(rung, mark.Value, evaluated)) ? ruler.Medium : ruler.Minor;
-                    Sided(ruler.Side).Iter(side => pipeline.DrawLine(tick.At, tick.At + tick.Across * side * length * perPoint, stroke));
-                })
-                    .Return(mark.Major ? tickLabel.Iter(labelAppearance => Lettered(pipeline,
-                        new Readout(new ReadoutRun.Value(mark.Value, labels.Map(static label => label.Format).IfNone(graduation.Format))),
-                        tick.At + tick.Across * Sided(ruler.Side).Head.IfNone(1d) * (ruler.Major + labelAppearance.Style.Gap.IfNone(4d)) * perPoint,
-                        LabelPlace.On, ruler.AlignedLabels ? Some(moved * tick.Frame.XAxis) : None, labelAppearance)) : unit))
-                .IfFail(unit)));
+            : graduation.Marks.Map(mark => mark.Value(evaluated)).Filter(value => value >= low && value <= high).Strict();
+        return ruler.Track.Located(evaluated, curve, marks).Map(frames => marks.Zip(frames, (value, frame) => (Value: value, Frame: frame, At: moved * frame.Origin,
+                Across: Across(pipeline, moved, frame, ruler.Facing), Major: labelsIndex.Exists(index => index == ticksIndex || Carries(ruler.Graduations[index], value, evaluated))))
+            .Iter(mark => appearance.Stroke.Filter(static stroke => stroke.A > 0).Iter(stroke => {
+                double length = mark.Major ? ruler.Major : between.Exists(rung => Carries(rung, mark.Value, evaluated)) ? ruler.Medium : ruler.Minor;
+                Sided(ruler.Side).Iter(side => pipeline.DrawLine(mark.At, mark.At + mark.Across * side * length * perPoint, stroke));
+            })
+                .Return(mark.Major ? tickLabel.Iter(labelAppearance => Lettered(pipeline,
+                    new Readout(new ReadoutRun.Value(mark.Value, labels.Map(static label => label.Format).IfNone(graduation.Format))),
+                    mark.At + mark.Across * Sided(ruler.Side).Head.IfNone(1d) * (ruler.Major + labelAppearance.Style.Gap.IfNone(4d)) * perPoint,
+                    LabelPlace.On, ruler.AlignedLabels ? Some(moved * mark.Frame.XAxis) : None, labelAppearance)) : unit))).IfFail(unit);
     }
 
     private static Seq<double> Stepped(double step, (double From, double To) span)
