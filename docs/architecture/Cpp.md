@@ -170,6 +170,10 @@ Objective-C, Objective-C++, and MSL files sit in the package of their domain bes
 C headers declare the interface used by foreign bindings:
 - Keep every declaration a C reader sees valid in C. Name an SDK object's type under `__OBJC__` and give other readers the pointer
 - Libraries open on the queue or session their caller owns, and share one status, error and pacing record
+- Functions of a handle end on `_open` or `_create`, `_edit`, `_read` and `_destroy`
+- Take pace by value with each call and memory in bytes, 0 leaving either to the library
+- Long work reads `cancelled`, which any thread sets, and writes the `share` it finished, so no binding enters a callback
+- Work recorded into a caller's commands returns one object holding what they use, which the caller releases once they end
 - Decode ownership, extents, and tags at the entry. Reuse value records shared across readers
 - Derive status and error detail from one outcome. Document which statuses supply a caller-owned error and how callers release it
 - Function tables a host loads derive prototypes and fields from one operation list, and the resolver compares the interface digest once
@@ -181,6 +185,17 @@ C headers declare the interface used by foreign bindings:
 |  [02]   | C entry holding domain logic                                    | C++ core the entry calls                 |
 |  [03]   | Raw ownership or tags repeated through C++ cores                | Decoded values from the C entry          |
 |  [04]   | Status and error detail classified independently                | One outcome with cause and context       |
+
+### [09.1]-[HOST_APPLICATIONS]
+
+Hosts bind their SDK to a main thread and close documents at any time. Native code of a host decides both once, for every entry:
+- Lookups of a document, view or object refuse other threads. Wrap work that looks nothing up in one function with the same check
+- Refuse a change or a drawing of a document that is closing, and keep reading it, as its listeners do until it is gone
+- Name a view by what the caller holds: the serial number of a window, a document with a viewport's identity, or a pointer the host lent
+- Send results of variable count through one receiver. A null receiver skips the list where a call also answers something else
+- Hold a temporary change of the host (a pause, a held update) as one lease that restores it when its handle is released
+- Share an event source or loop while anyone holds it, by a weak reference to the owner in use
+- Open every callback table with `on`, `released` and `context`. Destroy what a host callback can still reach on the main thread
 
 ## [10]-[IMPORTS]
 
