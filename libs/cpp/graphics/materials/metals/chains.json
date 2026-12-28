@@ -15,7 +15,7 @@
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "long_belt", "waves": ["sheet"], "name": "lines" },
-                { "stage": "material_metal_finish", "base": "belt_240", "tool": { "grit": { "grooves": { "base": "belt", "length": 0.3, "orientation_spread": 0.002, "density": 0.08 }, "mesh": 240.0, "grades": 3 }, "removal": 0.0, "bridging": 0.05 }, "name": "fine" }
+                { "stage": "material_metal_finish", "base": "belt_240", "tool": { "grit": { "grooves": { "base": "belt", "length": 0.3, "orientation_spread": 0.002, "density": 0.08 }, "grades": 3 }, "removal": 0.0, "bridging": 0.05 }, "name": "fine" }
             ]
         },
         "crosshatched_finish": {
@@ -473,8 +473,8 @@
             "source": "Through every third crest over each purlin",
             "width": 0.3,
             "stages": [
-                { "stage": "material_stamping", "base": "washers", "shapes": { "rows": "crest_rows" } },
-                { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": "crest_rows" } }
+                { "stage": "material_stamping", "base": "washers" },
+                { "stage": "material_stamping", "base": "hex_heads" }
             ]
         },
         "pan_screws": {
@@ -841,7 +841,25 @@
         "new_outdoor_bronze": { "synonyms": ["young bronze patina"], "width": 0.3, "stages": [{ "chain": "buffed_bronze" }, { "stage": "material_corrosion", "base": "young_bronze" }] },
         "streaked_bronze": { "synonyms": ["weathered bronze monument", "green-streaked statue"], "width": 0.3, "stages": [{ "chain": "buffed_bronze" }, { "stage": "material_corrosion", "base": "bronze_streaks" }] },
         "handled_bronze": { "synonyms": ["touched bronze statue", "rubbed bronze"], "width": 0.3, "stages": [{ "chain": "buffed_bronze" }, { "stage": "material_corrosion", "base": "handled_bronze" }] },
-        "white_rusted_steel": { "synonyms": ["white rust", "wet storage stain"], "width": 0.3, "stages": [{ "chain": "galvanized_steel" }, { "stage": "material_corrosion", "base": "white_rust" }] },
+        "white_rusted_steel": {
+            "synonyms": ["white rust", "wet storage stain"],
+            "width": 0.3,
+            "stages": [
+                { "chain": "galvanized_steel" },
+                {
+                    "stage": "material_corrosion",
+                    "base": "white_rust",
+                    "age": {
+                        "field": { "stage": "material_reading", "property": "constituent_edge" },
+                        "knots": [
+                            [-0.001, 0.5],
+                            [0.0, 1.8]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            ]
+        },
         "weathered_zinc": { "synonyms": ["gray zinc roof", "patinated zinc"], "width": 0.5, "stages": [{ "chain": "rolled_zinc" }, { "stage": "material_corrosion", "base": "weathered_zinc" }] },
         "tarnished_silver": { "synonyms": ["black silver", "sulfided silver"], "width": 0.2, "stages": [{ "chain": "buffed_silver" }, { "stage": "material_corrosion", "base": "tarnished_silver" }] },
         "pitted_aluminum": { "synonyms": ["corroded aluminum", "oxidized aluminum"], "width": 0.2, "stages": [{ "chain": "rolled_aluminum" }, { "stage": "material_corrosion", "base": "pitted_aluminum" }] },
