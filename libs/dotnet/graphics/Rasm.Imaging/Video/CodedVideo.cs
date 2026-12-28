@@ -133,7 +133,7 @@ public sealed partial record CodedVideo : IEffect<CodedVideo> {
                select shown.Map(static picture => (EffectResult)picture);
 
         Fin<Option<Picture>> Sent(Func<Picture, Picture> signal)
-            => context.Transmitted(input, light => Fin.Succ(light.Recolored(new Picture.Transformed(signal(light), encoding.Decode)))).Map(Some);
+            => context.Transmitted(input, light => light.Recolored(new Picture.Transformed(signal(light), encoding.Decode))).Map(Some);
     }
 
     private Picture Saved(Picture signal, int saves, PixelExtent extent, PixelExtent size)

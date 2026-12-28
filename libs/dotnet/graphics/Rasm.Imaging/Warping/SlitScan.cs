@@ -14,7 +14,7 @@ public sealed partial record SlitScan : IEffect<SlitScan> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Playback.Match(
             Some: shot => StreamFrame.Streamed(this, input, context, shot.Rate, static (settings, picture, known) => new SlitFrame(settings, known.Decoded(picture))),
-            None: () => Fin.Succ<StreamFrame>(new SlitFrame(this, context.Decoded(input)) { Time = context.Time.IfNone(NodaTime.Duration.Zero) }))
+            None: () => new SlitFrame(this, context.Decoded(input)) { Time = context.Time.IfNone(NodaTime.Duration.Zero) })
             .Map(frame => Some<EffectResult>(context.Encoded(context.Generated(frame))));
 }
 

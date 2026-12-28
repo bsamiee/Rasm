@@ -120,7 +120,7 @@ public sealed record InkPrint(
         (_, NodaTime.Duration time, uint period) = Clock.At(context);
         uint impression = unchecked((uint)Impression + period);
         return from valid in Fault.Unless(width is > 0d and < double.PositiveInfinity, ImagingReason.Range, width)
-               from objects in ObjectScreens ? context.Required(PlaneRole.ObjectId).Map(Some) : Fin.Succ(Option<Picture>.None)
+               from objects in ObjectScreens ? context.Required(PlaneRole.ObjectId).Map(Some) : Option<Picture>.None
                from dryness in Dryness.Traverse(context.Image).As()
                let fields = new PlateFields {
                    Choice = objects.Map(static picture => Field.Of(Some(picture), Sampling.Nearest).X),
