@@ -168,7 +168,9 @@ def filling: "    internal static \(.name) Parameters(\(["this \(.name | typed) 
 
 # --- [OUTPUT] ---------------------------------------------------------------------------
 
-[$records[] | select($spaces[.name] == $space and $types[.name] == null)] as $listed
+(def authored($name): if has($name) then . else .[$name] = true | reduce ($records[$name].parameters[] | select(given or seeded | not) | .part // empty) as $part (.; authored($part)) end;
+    reduce ($records[] | select((.presets // []) != []) | .name) as $name ({}; authored($name))) as $authored
+| [$records[] | select($authored[.name] and $spaces[.name] == $space and $types[.name] == null)] as $listed
 | if $form == "Records" then
     "using System.ComponentModel;", "using System.ComponentModel.DataAnnotations;", "using Rasm.Editing.Properties;", "using Rasm.Imaging;", "", "namespace \($space);", "",
     ([$listed[].parameters[] | select(.enumeration != null and (given | not) and $types[.enumeration] == null and $spaces[.enumeration] == $space)] | unique_by(.enumeration)[] | enumeration),
