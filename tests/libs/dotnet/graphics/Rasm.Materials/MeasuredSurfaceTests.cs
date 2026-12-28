@@ -5,6 +5,7 @@ using Xunit;
 using UnitsNet;
 
 namespace Rasm.Materials.Tests;
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MeasuredSurfaceTests {

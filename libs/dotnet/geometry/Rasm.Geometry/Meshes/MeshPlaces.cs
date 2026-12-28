@@ -3,11 +3,11 @@ using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using UnitsNet;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
-using UnitsNet;
-
 namespace Rasm.Geometry.Meshes;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
@@ -46,7 +46,7 @@ public closed unsafe record MeshPlaces {
 
         public Option<Rectangle> Window { get; init; }
 
-        public Length Detail { get; init; }
+        public UnitsNet.Length Detail { get; init; }
     }
 
     private delegate mesh_status Measure<TRows>(mesh_places* places, uint* cancelled, double* share, TRows rows);
@@ -89,7 +89,7 @@ public closed unsafe record MeshPlaces {
     // --- [SHAPE]
 
     public IO<Seq<(ReadOnlyMemory<Vector2> Bends, ReadOnlyMemory<Vector3> Directions)>> Curvature(
-        Seq<Length> radii, float error = 0.02f, Option<MeshSpace> directions = default, Option<IProgress<double>> progress = default)
+        Seq<UnitsNet.Length> radii, float error = 0.02f, Option<MeshSpace> directions = default, Option<IProgress<double>> progress = default)
         => Read(radii, count => (Radii: Rows(radii.Map(static radius => (float)radius.Meters)), Bends: Rows<Vector2>(checked(count * radii.Count)),
                 Directions: Rows<Vector3>(directions.IsSome ? checked(count * radii.Count) : 0)),
             (at, cancelled, share, rows) => NativeMethods.mesh_curvature_measure(
@@ -110,7 +110,7 @@ public closed unsafe record MeshPlaces {
             return NativeMethods.mesh_openness_measure(at, &stated, cancelled, share, First(rows.Open), First(rows.Received));
         }, progress).Map(static rows => ((ReadOnlyMemory<Vector4>)rows.Open, (ReadOnlyMemory<float>)rows.Received));
 
-    public IO<MeshLineReadings> Nearest(MeshLines lines, Length reach, Vector3 up, Option<IProgress<double>> progress = default)
+    public IO<MeshLineReadings> Nearest(MeshLines lines, UnitsNet.Length reach, Vector3 up, Option<IProgress<double>> progress = default)
         => Read(reach, static count => (Distances: Rows<float>(count), Heights: Rows<float>(count), Strokes: Rows<Vector4>(count), Lines: Rows<uint>(count)),
             (at, cancelled, share, rows) => lines.Native.Retained(drawn => NativeMethods.mesh_lines_measure(
                 (mesh_lines*)drawn, at, (float)reach.Meters, up, cancelled, share, First(rows.Distances), First(rows.Heights), First(rows.Strokes), First(rows.Lines))), progress)

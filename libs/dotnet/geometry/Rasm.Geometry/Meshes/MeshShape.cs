@@ -3,11 +3,11 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.ClangSharp;
 using Rasm.Traversals;
+using UnitsNet;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
-using UnitsNet;
-
 namespace Rasm.Geometry.Meshes;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed unsafe class MeshShape : IDisposable {

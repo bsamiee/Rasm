@@ -132,10 +132,14 @@ public sealed record Scale(Notation Notation) {
 
     private Option<Limit> Passed(double value)
         => (Wraps: Turn.IsSome, Size: Sized(value)) switch {
-            (false, var size) when Low.Excluded ? !(size > Low) : !(size >= Low) && !Near(size, Low) => Low,
-            (false, var size) when High.Excluded ? size >= High : size > High && !Near(size, High) => High,
+            (false, var size) when Under(size) => Low,
+            (false, var size) when Over(size) => High,
             _ => None,
         };
+
+    private bool Under(double size) => Low.Excluded ? !(size > Low) : !(size >= Low) && !Near(size, Low);
+
+    private bool Over(double size) => High.Excluded ? size >= High : size > High && !Near(size, High);
 
     private double Stopped(Limit limit)
         => Pitch.Filter(_ => limit.Excluded).Map(step => Settled(limit, step, limit.At.Equals(High.At) ? -1d : 1d)).IfNone(limit);

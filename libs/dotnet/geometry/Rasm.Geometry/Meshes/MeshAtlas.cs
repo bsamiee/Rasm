@@ -2,9 +2,8 @@ using System.Drawing;
 using Rasm.ClangSharp;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
-using UnitsNet;
-
 namespace Rasm.Geometry.Meshes;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed unsafe class MeshAtlas : IDisposable {
@@ -12,9 +11,9 @@ public sealed unsafe class MeshAtlas : IDisposable {
 
     public Size Size { get; }
 
-    public Length Pitch { get; }
+    public UnitsNet.Length Pitch { get; }
 
-    internal MeshAtlas(nint atlas, Size size, Length pitch) {
+    internal MeshAtlas(nint atlas, Size size, UnitsNet.Length pitch) {
         Native = new(atlas, static address => NativeMethods.mesh_atlas_destroy((mesh_atlas*)address));
         Size = size;
         Pitch = pitch;

@@ -2,11 +2,11 @@ using System.Buffers;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Traversals;
+using UnitsNet;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
-using UnitsNet;
-
 namespace Rasm.Geometry.Meshes;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MeshPlacement(MeshShape Shape) {
@@ -62,7 +62,7 @@ public sealed unsafe class MeshScene : IDisposable {
     // --- [SEARCHES]
 
     public IO<(ReadOnlyMemory<mesh_site> Sites, ReadOnlyMemory<float> Distances)> Nearest(
-        ReadOnlyMemory<Vector3> points, Length reach, Option<int> body = default, Option<int> except = default, Option<IProgress<double>> progress = default)
+        ReadOnlyMemory<Vector3> points, UnitsNet.Length reach, Option<int> body = default, Option<int> except = default, Option<IProgress<double>> progress = default)
         => Native.Walked(progress, (scene, cancelled, share) => {
             (mesh_site[] sites, float[] distances) = (Rows<mesh_site>(points.Length), Rows<float>(points.Length));
             using MemoryHandle pinned = points.Pin();
@@ -80,7 +80,7 @@ public sealed unsafe class MeshScene : IDisposable {
             });
         });
 
-    public IO<MeshLines> Edges(int body, MeshEdgeKind kind, Option<Angle> crease = default, Option<Length> gap = default, Option<IProgress<double>> progress = default)
+    public IO<MeshLines> Edges(int body, MeshEdgeKind kind, Option<Angle> crease = default, Option<UnitsNet.Length> gap = default, Option<IProgress<double>> progress = default)
         => Native.Walked(progress, (scene, cancelled, share) => Made((body, kind), static lines => new MeshLines(lines), made => {
             mesh_edge_search stated = new() {
                 body = (uint)body, kind = kind, crease = (float)crease.IfNone(static () => Angle.FromDegrees(30d)).Radians, gap = (float)gap.IfNone(static () => Length.FromMillimeters(2d)).Meters,
