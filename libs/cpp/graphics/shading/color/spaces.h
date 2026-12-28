@@ -511,7 +511,7 @@ MEANING("Straight color a share of the way between two") static inline auto colo
 // --- [QUANTIZATION]
 
 template <typename Decode>
-static inline auto quantized(const float3 code, const float levels, const float3 lift, const Decode decode) -> float3 {
+static inline auto quantized(const float3 code, const float levels, const float3 lift, const thread Decode& decode) -> float3 {
     const float3 scaled = metal::saturate(code) * levels;
     const float3 below = metal::min(metal::floor(scaled), metal::max(levels - 1.0F, 0.0F));
     const float3 darker = decode(below / levels);
@@ -520,7 +520,7 @@ static inline auto quantized(const float3 code, const float levels, const float3
 }
 
 template <typename Decode>
-static inline auto quantized(const float4 color, const float levels, const float3 lift, const Decode decode) -> float4 {
+static inline auto quantized(const float4 color, const float levels, const float3 lift, const thread Decode& decode) -> float4 {
     return float4(metal::select(color.rgb, metal::min(quantized(color.rgb, levels, lift, decode), color.a), color.rgb >= 0.0F && color.rgb <= color.a), color.a);
 }
 

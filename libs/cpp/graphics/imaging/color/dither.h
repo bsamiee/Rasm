@@ -140,7 +140,7 @@ typedef struct SUBJECT(pattern) imaging_quantized {
     }
 
     template <typename Decode>
-    auto operator()(const float3 color, const float3 offset, const Decode decode) const -> float3 {
+    auto operator()(const float3 color, const float3 offset, const thread Decode& decode) const -> float3 {
         const float3 coded = quantized(color, max_code, lifted(color, max_code, offset), decode);
         return kept_hue > 0.0F ? Hue_preservation::applied(color, coded, kept_hue) : coded;
     }

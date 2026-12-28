@@ -196,7 +196,7 @@ struct Paints {
         return with<&Paint_ground::diffuse>(ground, ground.diffuse.mapped([&](const float4 band) { return saunderson_external(band, index); }));
     }
 
-    auto coated(const Paint_film amounts, const Paint_ground ground, const float2 point = 0.0F, const float pixel = 0.0F) const -> Paint_ground {
+    auto coated(const Paint_film amounts, const Paint_ground& ground, const float2 point = 0.0F, const float pixel = 0.0F) const -> Paint_ground {
         struct Grains {
             float4 facing;
             float4 edge;
@@ -244,7 +244,7 @@ struct Paints {
         return paint_flakes() ? flecked() : Paint_ground{body.over(ground.diffuse)};
     }
 
-    auto over(const Paint_film amounts, const Paint_ground ground, const float index, const float2 point = 0.0F, const float pixel = 0.0F) const -> Paint_ground {
+    auto over(const Paint_film amounts, const Paint_ground& ground, const float index, const float2 point = 0.0F, const float pixel = 0.0F) const -> Paint_ground {
         return seen(coated(amounts, within(ground), point, pixel), index);
     }
 };

@@ -156,7 +156,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
 
     const auto stock_at = [&](const float2 at, const float width) { return held.stock.shifted(float3(at - center, 0.0F)).widened(safe_div(width, held.stock.footprint(), 1.0F)); };
     const auto ground_at = [&](const float2 at, const float width) __attribute__((always_inline)) { return Nap_ground::over(held, stock_at(at, width)); };
-    const auto rubbed_off = [&](const Surface_location there) -> Dual<2> {
+    const auto rubbed_off = [&](const Surface_location& there) -> Dual<2> {
         const Dual<2> taken = with<&Dual<2>::value>(abraded, abraded.value + metal::dot(abraded.slope, there.point.xy - center));
         return max(taken, 0.0F) + max(worn.stated() ? planed(there, worn(there)) : Dual<2>(), 0.0F);
     };

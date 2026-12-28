@@ -49,7 +49,7 @@ MEANING("Thin sheet a renderer lights, from what the planes of a finished one ho
     const float open = 1.0F - plated;
     const float3 given = safe_div(emission.rgb, float3(open));
     const float glow = metal::max3(given.x, given.y, given.z);
-    const auto fluorescent = [&] {
+    const auto fluorescent = [&]() __attribute__((always_inline)) {
         const float3 tint = metal::saturate(given / glow);
         const float center = emission.a > 0.0F ? emission.a : bare.fluorescence_band.x;
         const auto needed = [&](const float width) {
