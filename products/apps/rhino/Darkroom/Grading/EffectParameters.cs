@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using Darkroom.Grading.Masks;
 using Darkroom.Looks;
 using Darkroom.Pictures;
@@ -9,7 +8,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
-using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Painting;
@@ -48,9 +46,6 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
         Group.Derived<MotionCurve>().Map(static group => group.Under<Motion>(static held => Some(held.Curve), static (held, curve) => held with { Curve = curve }))
         + Group.Derived<EffectClock>().Map(static group => group.Under<Motion>(static held => Some(held.Clock), static (held, clock) => held with { Clock = clock }));
 
-    private static readonly Key s_range = Property.Of(static (SelectiveColor state) => state.Range).Key;
-    private static readonly Key s_curves = Property.Of(static (HueCurveGrade state) => state.Curves).Key;
-
     private static readonly Property<Effect, float> s_cutoff = new(s_threshold.Key, s_threshold.Name,
         static held => s_threshold.Read(held).Bind(identity)) {
         Write = Some<Func<Effect, float, Fin<Effect>>>(static (held, threshold) => s_threshold.Written(held, Some(threshold))),
@@ -81,7 +76,12 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
             : derived;
         Seq<Row<Effect>> rest = bloom ? rows.Filter(row => !row.Key.Exists(key => bloomSettings.Exists(setting => setting == key))) : [];
         Seq<Group<Effect>> advanced = rest.IsEmpty ? [] : [new Group<Effect>(rest) { Name = Wording.Write(LocalText.Culture, "Picture.Advanced"), Folded = true }];
+        Seq<Group<Effect>> hue = Room.Filter(workspace => workspace.Picture.Frame.IsSome && effect.AroundHue().IsSome).ToSeq().Map(workspace => new Group<Effect>(
+            Tool(workspace, Wording.Write(LocalText.Culture, "Picture.PickHue"), new PictureTool.HuePick(effect.Id)) with {
+                Emphasis = workspace.View.Held<PictureTool.HuePick>().Exists(pick => pick.Effect == effect.Id) ? Emphasis.Primary : Emphasis.Standard,
+            }));
         return effect.Kind.Mixes ? [
+            .. hue,
             .. groups,
             new([
                 Room.Match<Row<Effect>>(
@@ -146,7 +146,6 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
         Field<Effect> Decorated(Field<Effect> field)
             => Room.Map(workspace => {
                 Key setting = field.Property.Key;
-                bool hue = (effect is Effect<SelectiveColor> or Effect<HueIsolation> && setting == s_range) || (effect is Effect<HueCurveGrade> && setting == s_curves);
                 bool vary = EffectVariation.Of(effect, setting).Exists(static varied => varied.Applies);
                 Property<Effect, (double First, double Second)> pair = EffectVariation.EndsOf(field.Property);
                 bool Active(Effect held) => pair.Read(held).IsSome;
@@ -162,11 +161,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                     _ => field.Property.Open(new Parameter(workspace, field.Property, effect, field, samples.IsSome)),
                 };
                 return control.Sampled(samples) with {
-                    Action = hue && workspace.Picture.Frame.IsSome
-                        ? Some<(Command<Effect>, Func<Effect, bool>)>((Tool(workspace, Wording.Write(LocalText.Culture,
-                            "Picture.PickHue"), new PictureTool.HuePick(effect.Id, setting)),
-                            _ => workspace.View.Held<PictureTool.HuePick>().Exists(pick => pick.Effect == effect.Id)))
-                        : vary ? Some<(Command<Effect>, Func<Effect, bool>)>((EffectRows.Variation(workspace, setting), Active)) : None,
+                    Action = vary ? Some<(Command<Effect>, Func<Effect, bool>)>((EffectRows.Variation(workspace, setting), Active)) : None,
                 };
             }).IfNone(field);
     }
@@ -220,14 +215,4 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
 
     private static Field<Effect, (double First, double Second)> Endpoints(Property<Effect, (double First, double Second)> pair)
         => new Field<Effect, (double First, double Second)>(pair).Styled(arrangement: new Arrangement.List()).Drawn(static bound => GradeTrack.Of(bound) with { Ends = true });
-
-    public static Fin<Effect> AppliedHue(Effect effect, Vector3 linearLight)
-        => Fault.Unless(HueRange.HasHue(linearLight), ImagingReason.Range, linearLight).Bind(_ => effect switch {
-            Effect<SelectiveColor> held => held.State.Range.Around(linearLight).Map(range => (Effect)(held with { State = held.State with { Range = range } })),
-            Effect<HueIsolation> held => held.State.Range.Around(linearLight).Map(range => (Effect)(held with { State = held.State with { Range = range } })),
-            Effect<HueCurveGrade> held => HueRange.Create(Vector3.Zero, new Vector3(1f / 6f), Vector3.Zero).Around(linearLight)
-                .Bind(around => toSeq(HueCurveKind.Items).Filter(static kind => kind.Periodic).FoldM(held.State, (state, curve) => state.Pinned(curve, around)).As())
-                .Map(state => (Effect)(held with { State = state })),
-            _ => Fault.Of(FinishingReason.Missing, effect.Kind.Key),
-        });
 }

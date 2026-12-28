@@ -291,8 +291,8 @@ internal static class ViewportHandles {
     private static Widget Hue(WidgetState<Workspace> workspace, GradedFrame frame, PictureTool.HuePick pick) {
         CultureInfo culture = LocalText.Culture;
         string name = Wording.Write(culture, "Part.SampleHue");
-        Widget surface = PickSurface(workspace, frame, pick.Setting.Under(PanelInterface.KeyOf(pick.Effect)), name, (state, at) =>
-            SceneHue(frame, at).Map(rgb => state.Edited(pick.Effect, effect => EffectParameters.AppliedHue(effect, rgb))
+        Widget surface = PickSurface(workspace, frame, new Key.Named(nameof(PictureTool.HuePick)).Under(PanelInterface.KeyOf(pick.Effect)), name, (state, at) =>
+            SceneHue(frame, at).Map(rgb => state.Edited(pick.Effect, effect => effect.AroundHue().ToFin(Fault.Of(FinishingReason.Missing, effect.Kind.Key)).Bind(around => around(rgb)))
                 .Map(static updated => updated.Tooled(None))).IfNone(state));
         return surface + (from session in workspace.Session
                           from at in session.Spot.Bind(workspace.Value.Picture.Projected)

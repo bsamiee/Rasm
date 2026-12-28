@@ -77,7 +77,7 @@ internal closed record PictureTool {
         internal int Occurrence { get; init; }
     }
     internal sealed record Vary(Guid Effect, Key Setting) : PictureTool;
-    internal sealed record HuePick(Guid Effect, Key Setting) : PictureTool;
+    internal sealed record HuePick(Guid Effect) : PictureTool;
     internal sealed record Changes : PictureTool;
     internal sealed record Layers : PictureTool {
         public HashSet<Key> Hidden { get; init; }
