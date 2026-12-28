@@ -119,7 +119,7 @@ public import ShadingLayout
     let library: MaterialLibrary
     let handle: material_program
     package let stages: [(stage: MaterialLibrary.Stage, preset: String?)]
-    public var width: Float { stages.last { $0.stage.role == .substance }?.stage.width ?? stages.last?.stage.width ?? 1 }
+    public var width: Float { domain(texels: SIMD2(1, 1)).placement.texel }
 
     // --- [PROGRAMS]
 
@@ -129,7 +129,9 @@ public import ShadingLayout
         try RenderingError.checkCancellation()
         let pictures = design.library.pictures
         let sources = Set(design.images.lazy.compactMap(\.source))
-        let resolved = try await sources.concurrentMap { source async throws(RenderingError) in (source, try await pictures.picture(source)) }
+        let resolved = try await sources.concurrentMap { source async throws(RenderingError) in
+            do throws(RenderingError) { return (source, try await pictures.picture(source)) } catch { throw error.shown(at: design.images.first { image in image.source == source }?.place) }
+        }
         let bindings = Dictionary(uniqueKeysWithValues: resolved)
         try self.init(design) { image in image.source.flatMap { source in bindings[source] } }
     }
