@@ -28,7 +28,6 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rasm.Storage.Files;
 using Rhino;
-using UniformTypeIdentifiers;
 
 namespace MaterialStudio.Library;
 
@@ -210,8 +209,8 @@ internal static class MaterialGallery {
         });
 
     private static bool IsPhoto(FilePath file)
-        => MaterialSampling.Suggest(file).IsNone && file.Extension.Filter(static extension => !string.Equals(extension.To(), ImageFormat.Exr.Extension, StringComparison.OrdinalIgnoreCase))
-            .Bind(static extension => Optional(UTType.CreateFromExtension(extension.Name))).Exists(static type => type.ConformsTo(UTTypes.Image));
+        => MaterialSampling.Suggest(file).IsNone && file.Extension.Exists(static extension => ImageFile.Extensions.Contains(extension.To())
+            && !string.Equals(extension.To(), ImageFormat.Exr.Extension, StringComparison.OrdinalIgnoreCase));
 
     private static IO<Unit> Sampled(StudioState state)
         => MainLoop.Turn >> Prompt.Of("Click a surface with the color you want", new PointRequest()
@@ -381,9 +380,10 @@ internal static class MaterialGallery {
     }
 
     private static Fin<Seq<PaletteColor>> Weighed(Seq<PaletteColor> mix, int index, double share)
-        => from inside in Fault.Unless(share is >= 0d and < 1d, RhinoReason.OutOfRange, share)
-           let rest = mix.Filter((_, at) => at != index).Sum(static color => (double)color.Share)
-           select mix.Map((color, at) => at == index ? color with { Share = (float)(rest * share / (1d - share)) } : color).Strict();
+        => from below in Fault.Unless(share < 1d, RhinoReason.OutOfRange, share)
+           from shares in Shares.Of(mix.Map(static color => (double)color.Share))
+           from moved in shares.With(index, share)
+           select mix.Map((color, at) => color with { Share = (float)moved.Rows[at].Part }).Strict();
 
     private static View Patch(PaletteColor color)
         => ColorPicker.Patch(color.Color) with {
