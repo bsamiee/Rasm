@@ -37,6 +37,7 @@ using graphics::scheduling::Digest;
 using graphics::scheduling::every;
 using graphics::scheduling::greatest_finite;
 using graphics::scheduling::includes;
+using graphics::scheduling::inside_whole;
 using graphics::scheduling::least_normal;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
@@ -47,6 +48,7 @@ using graphics::scheduling::sized;
 using graphics::scheduling::standing_whole;
 using graphics::scheduling::stated;
 using graphics::scheduling::texels;
+using graphics::scheduling::whole_of;
 using graphics::scheduling::within;
 using graphics::scheduling::within_limits;
 
@@ -407,10 +409,6 @@ auto burning_of(const Film_photograph& photograph, const Film_frame& frame) -> I
     return {.seconds = photograph.seconds, .before = photograph.before, .burn = *photograph.burn, .stop = stop_of(photograph), .frame = frame};
 }
 
-auto whole_of(const Film_photograph& photograph, const scheduling_request& request) -> metal_grid_origin {
-    return photograph.width == 0U || photograph.height == 0U ? metal_grid_origin{.x = request.width, .y = request.height} : metal_grid_origin{.x = photograph.width, .y = photograph.height};
-}
-
 auto camera_frame(const Film_photograph& photograph, const scheduling_request& request) -> Film_frame {
     const auto whole = whole_of(photograph, request);
     const auto running = photograph.seconds - imaging_film_stood(stop_of(photograph), photograph.seconds);
@@ -450,6 +448,7 @@ auto accepted(const Film_photograph& photograph, const scheduling_request& reque
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     const bool prints = is_printed(photograph);
     return every(sized(request, widest),
+        inside_whole(photograph, request),
         within("scene",
             roles(request.held,
                 {imaging_film_role_scene,

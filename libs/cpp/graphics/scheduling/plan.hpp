@@ -734,6 +734,16 @@ inline auto supplies(const scheduling_request& request, std::uint32_t role, Cont
     return within(control, includes(request.held, role) ? 1.0 : 0.0, needed ? 1.0 : 0.0, 1.0, row);
 }
 
+constexpr auto whole_of(const auto& shown, const scheduling_request& request) -> metal_grid_origin {
+    return shown.whole.x > 0U && shown.whole.y > 0U ? shown.whole : metal_grid_origin{.x = request.width, .y = request.height};
+}
+
+auto inside_whole(const auto& shown, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+    const auto whole = whole_of(shown, request);
+    return every(within("origin.x", shown.origin.x, 0.0, static_cast<double>(whole.x) - request.width),
+        within("origin.y", shown.origin.y, 0.0, static_cast<double>(whole.y) - request.height));
+}
+
 template <auto Planner>
 inline constexpr scheduling_planner planner_of =
     []<typename Settings>(std::size_t (*)(const Settings* _Nonnull, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable)) static -> scheduling_planner {
