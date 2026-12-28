@@ -123,7 +123,7 @@ inline auto material_clay_crack::opened(const Surface_state& held, const float c
         };
         const Dual<2> ledges = lamination > 0.0F && body.broken.value > 0.0F && held.unit.sawn == 0U ? stepped() : Dual<2>();
         const Dual<2> relief = ledges + swell(held.stock, seed);
-        const float profile = safe_div(relief.value + cut.value, metal::max(swell.amplitude, clay.matrix.relief)) + 1.0F - face.value;
+        const float profile = safe_div(relief.value + cut.value, metal::max(swell.amplitude, clay.matrix.relief));
         const Surface_state worked = clay.formed(broken_off(held, Chipped{-cut * torn, torn}), {.profile = profile}).raised(cut * (1.0F - torn) + relief);
         return pores.settled(sand.settled(worked, face * (1.0F - torn) * (1.0F - bare(held.stock))), 1.0F);
     });

@@ -52,6 +52,14 @@ struct Chipped {
     Dual<2> loss MEANING("Meters broken off the face");
     Dual<2> share MEANING("Share of the area that shows a broken face");
 
+    static auto bitten(const Boolean_element<2>& chip, const Surface_location& stock, const float jag, const float hurst, const float slope) -> Chipped {
+        const Dual<2> split = jag > 0.0F ? min(rough<4U>(stock, chip.radius, hurst, chip.words.z), farthest_deviation) * jag : Dual<2>();
+        const Dual<2> inside = 1.0F - length_squared(chip.local) + split;
+        const Dual<2> across = dot(chip.local, bearing(math_tau * chip.draw.x));
+        const Dual<2> section = max(inside, 0.0F) * max(1.0F - 0.5F * across, 0.0F);
+        return {section * (slope * chip.radius), shape_coverage(-inside)};
+    }
+
     auto marked(const Surface_state& held) const -> Surface_state;
 };
 
@@ -66,12 +74,11 @@ static inline auto border_normal(const Surface_location& at, const Dual<2> outli
 
 inline auto material_chipping::lost(const Dual<2> outline, const Dual<2> face, const Surface_location& stock, const uint key) const -> Chipped {
     const auto broken = [&] {
-        const Dual<2> jagged = min(rough(stock, size, hurst, branch(key, 1U)) * jag, farthest_deviation * jag);
         const auto bitten = [&](const Chipped held, const Boolean_element<2>& chip) {
             const float inward = inside(chip.radius, chip.draw.y);
             const Dual<2> attached = saturate(1.0F + (outline + inward) / chip.radius);
-            const Dual<2> cut = (1.0F - length_squared(chip.local) + jagged) * (slope * chip.radius);
-            return Chipped{max(held.loss, cut * attached), max(held.share, shape_coverage(-cut) * attached)};
+            const Chipped taken = Chipped::bitten(chip, stock, jag, hurst, slope);
+            return Chipped{max(held.loss, taken.loss * attached), max(held.share, taken.share * attached)};
         };
         const auto joined = [&](const Chipped& held, const Chipped drawn, const Boolean_level& level) {
             constexpr float straddling = 2.36F;

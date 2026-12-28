@@ -63,6 +63,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/breakage/chipping.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
@@ -219,18 +220,12 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
             float coverage;
         };
 
-        const Dual<2> split = raggedness > 0.0F ? raggedness * rough(held.stock, breadth, brownian, branch(seed, 1U)) : Dual<2>();
-        const Dual<2> grit = raggedness > 0.0F ? raggedness * rough(held.stock, breadth * thickness, brownian, branch(seed, 2U)) : Dual<2>();
         const auto broken = [&](const Scaled before, const Boolean_element<2>& scale) {
-            const Dual<2> across = dot(scale.local, bearing(math_tau * scale.draw.y));
-            const Dual<2> inside = 1.0F + split - length(scale.local);
-            const Dual<2> ramp = saturate(inside / (thickness + 0.5F * saturate(0.5F + 0.5F * across)));
             const float loosened = metal::saturate(2.0F * open - scale.draw.z);
-            const Dual<2> fracture = 1.0F - 0.5F * across + grit;
-            const Dual<2> depth = ramp * max(fracture, 0.0F) * (2.0F * thickness * scale.radius * loosened);
-            return Scaled{before.depth + depth, metal::max(before.coverage, shape_coverage(-inside).value * float(loosened > 0.0F))};
+            const Chipped chip = Chipped::bitten(scale, held.stock, raggedness, brownian, 2.0F * thickness);
+            return Scaled{before.depth + chip.loss * loosened, metal::max(before.coverage, chip.share.value * float(loosened > 0.0F))};
         };
-        const Scaled found = boolean_fold<2>(Boolean_model{.share = scaled, .size = breadth, .least = least, .stray = raggedness},
+        const Scaled found = boolean_fold<2>(Boolean_model{.share = scaled, .size = breadth, .least = least, .stray = material_chipping{.jag = raggedness}.stray()},
             held.stock,
             seed,
             Scaled{},
@@ -241,7 +236,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
                 const float mean = 0.5F * touched * touched + lift * (1.0F - 0.5F * lift);
                 const float hidden = with<&Boolean_level::share>(sieve, touched * sieve.share).covered().value;
                 return {
-                    before.depth + drawn.depth * sieve.seen + 2.0F * thickness * sieve.radius * mean * sieve.share * (1.0F - sieve.seen),
+                    before.depth + drawn.depth * sieve.seen + thickness * sieve.radius * mean * sieve.share * (1.0F - sieve.seen),
                     before.coverage + (1.0F - before.coverage) * (drawn.coverage * sieve.seen + hidden)
                 };
             });
