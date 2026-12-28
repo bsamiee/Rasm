@@ -5,10 +5,14 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { iris_most_blades = 256, imaging_iris_stop_limit = 12 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_iris_parameters {
-    int32_t blades;
+    int32_t blades PARAMETER(parameter_unit_one, 3, iris_most_blades, "Blades of the lens, each of them an edge of the opening") USUAL(5, 15);
     float rotation PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the whole opening");
     float roundness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bend of each edge, 1 for a round opening, 0 for straight blades and below 0 for blades that curve inward");
     float obstruction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius a mirror hides in the middle");
@@ -24,8 +28,6 @@ typedef struct imaging_iris_stop {
     float roundness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bend of each edge there");
     float turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn the blades have made by then, which turns the spikes of a star as the lens closes");
 } imaging_iris_stop;
-
-enum { iris_most_blades = 256, imaging_iris_stop_limit = 12 };
 
 typedef struct imaging_iris_closing {
     imaging_iris_stop stops MEANING("The opening at some stops, by rising f-number")[imaging_iris_stop_limit];

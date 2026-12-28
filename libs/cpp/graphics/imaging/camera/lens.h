@@ -25,7 +25,8 @@ typedef struct Lens_focus {
     float f_number PARAMETER(parameter_unit_one, 1.0e-4F, 1.0e+9F, "Focal length over the width of the opening") USUAL(1.2F, 22.0F);
     float sensor_height PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Height of the picture on the sensor") USUAL(0.005F, 0.056F);
     float distance PARAMETER(parameter_unit_meter, 1.0e-3F, 1.0e+9F, "Distance to what is sharp in the middle of the view") USUAL(0.3F, 100.0F);
-    packed_float2 tilt PARAMETER(parameter_unit_radian, -1.5F, 1.5F, "Turn of the lens toward the right and the top of the picture, which leans the plane that is sharp") USUAL(-0.14F, 0.14F);
+    packed_float2 tilt LANES("across", "up") PARAMETER(parameter_unit_radian, -1.5F, 1.5F, "Turn of the lens toward the right and the top of the picture, which leans the plane that is sharp")
+        USUAL(-0.14F, 0.14F);
     float curvature PARAMETER(parameter_unit_per_meter, -100.0F, 100.0F, "One over the distance by which the sharp surface comes closer toward a corner, below 0 where it falls away")
         USUAL(-0.5F, 0.5F);
 } Lens_focus;
