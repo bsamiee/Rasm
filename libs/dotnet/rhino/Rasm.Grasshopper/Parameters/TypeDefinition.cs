@@ -269,7 +269,7 @@ internal static class DerivedDefaults<T> where T : notnull {
             { IsEmpty: true } => Seq(limits.Value),
                 var current => current,
             });
-        slider.SliderValueChanged += (_, change) => ignore(Session.Run(IO.env.Bind(environment => ParameterValue.Apply(parameter,
+        slider.SliderValueChanged += (_, change) => ignore(Session.Run(IO.env.Bind(environment => parameter.Edit(
             tree => Reconciled(tree, change.Slider.Limits, toSeq(change.Slider.Values.AllValues).Strict(), environment.Token),
             new VerbNoun("Set", parameter.Nomen.Name), gesture.Value))));
         slider.MouseUp += (_, _) => ignore(gesture.Swap(static _ => Guid.NewGuid()));
