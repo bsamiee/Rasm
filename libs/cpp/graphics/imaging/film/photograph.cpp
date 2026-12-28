@@ -122,7 +122,7 @@ auto returned_by_base(Plan& plan, const Exposed_strip& film, Resource light) -> 
 auto developed(Plan& plan, const Exposed_strip& film, Resource light) -> Resource {
     const Record frame{film.frame};
     const auto& layers = film.stage.stock.layers;
-    const auto soft = diffused(plan, film, light, {layers[0].scatter, layers[1].scatter, layers[2].scatter, layers[3].scatter});
+    const auto soft = diffused(plan, film, light, packed_float4{layers[0].scatter, layers[1].scatter, layers[2].scatter, layers[3].scatter});
     const auto formed = plan.run({.function = "imaging_film_inhibition"}, film.image, {.resources = {soft, film.table}, .records = {frame}, .reach = {Reach{}}});
     const auto stillness = 1.0F - film.stage.development.agitation;
     const auto inhibitor = diffused(plan, film, formed, every_layer(film.stage.stock.inhibitor_reach * (1.0F + 3.0F * stillness)));
