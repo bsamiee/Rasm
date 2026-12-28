@@ -21,7 +21,6 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.values import Value
 from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.overlays import Overlay
 from rasm.editors.drawing.textures import uploaded
@@ -235,7 +234,7 @@ def proof_state(addon: Addon, context: bpy.types.Context) -> Iterable[str | Line
             return ()
 
 
-def destined(addon: Addon, scene: bpy.types.Scene, /) -> Mapping[str, Value]:
+def destined(addon: Addon, scene: bpy.types.Scene, /) -> Mapping[str, str]:
     """Returns the scene's destination as the settings of a still export."""
     held = addon.log.to_option(DESTINATION.read(addon, scene))
     return held.map(lambda chosen: {"display": chosen.display or scene.display_settings.display_device, "depth": chosen.depth}).default_value({})
