@@ -5,36 +5,8 @@
         "width": 0.4,
         "source": "Width estimated at the scale of the corrugated cardboard scan",
         "formed": [
-            {
-                "stage": "material_paper",
-                "base": "kraft",
-                "pulp": {
-                    "color": [
-                        0.476,
-                        0.267,
-                        0.078
-                    ],
-                    "mottle": 0.018,
-                    "grade": {
-                        "weight": 0.6,
-                        "density": 500,
-                        "formation": 0.03,
-                        "floc": 0.035
-                    }
-                }
-            },
-            {
-                "stage": "material_corrugation",
-                "base": "washboard_e",
-                "flutes": {
-                    "pitch": [
-                        0.0034,
-                        0
-                    ],
-                    "depth": -0.00012
-                },
-                "residue": 0.19
-            }
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.476, 0.267, 0.078], "mottle": 0.018, "grade": { "weight": 0.6, "density": 500, "formation": 0.03, "floc": 0.035 } } },
+            { "stage": "material_corrugation", "base": "washboard_e", "flutes": { "pitch": [0.0034, 0], "depth": -0.00012 }, "residue": 0.19 }
         ]
     },
     {
@@ -42,40 +14,8 @@
         "reference": "Corrugated Paper Cardboard_13202_Poliigon",
         "width": 0.4,
         "formed": [
-            {
-                "stage": "material_paper",
-                "base": "kraft",
-                "pulp": {
-                    "color": [
-                        0.265,
-                        0.152,
-                        0.064
-                    ],
-                    "mottle": 0.08,
-                    "grade": {
-                        "weight": 0.55,
-                        "density": 427,
-                        "formation": 0.018,
-                        "floc": 0.002
-                    }
-                },
-                "tooth": {
-                    "amplitude": 0.0000042,
-                    "wavelength": 0.00095
-                }
-            },
-            {
-                "stage": "material_corrugation",
-                "base": "washboard_c",
-                "flutes": {
-                    "pitch": [
-                        0.0078,
-                        0
-                    ],
-                    "depth": -0.000223
-                },
-                "unevenness": 0.13
-            }
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.265, 0.152, 0.064], "mottle": 0.08, "grade": { "weight": 0.55, "density": 427, "formation": 0.018, "floc": 0.002 } }, "tooth": { "amplitude": 0.0000042, "wavelength": 0.00095 } },
+            { "stage": "material_corrugation", "base": "washboard_c", "flutes": { "pitch": [0.0078, 0], "depth": -0.000223 }, "unevenness": 0.13 }
         ]
     },
     {
@@ -106,58 +46,18 @@
             {
                 "stage": "material_paper",
                 "base": "washi",
-                "pulp": {
-                    "color": [
-                        0.657,
-                        0.65,
-                        0.648
-                    ],
-                    "grade": {
-                        "weight": 0.1,
-                        "density": 500,
-                        "scattering": 38,
-                        "formation": 0.046,
-                        "floc": 0.012
-                    },
-                    "mottle": 0.047
-                },
-                "mold": {
-                    "kept": 0
-                },
+                "pulp": { "color": [0.657, 0.65, 0.648], "grade": { "weight": 0.1, "density": 500, "scattering": 38, "formation": 0.046, "floc": 0.012 }, "mottle": 0.047 },
+                "mold": { "kept": 0 },
                 "inclusions": [
                     {
-                        "strands": {
-                            "length": 0.022,
-                            "length_spread": 0.8,
-                            "width": 0.00032,
-                            "width_spread": 0.5,
-                            "depth": 0.00007,
-                            "curvature_spread": 254,
-                            "orientation_spread": 3.1416,
-                            "density": 0.093,
-                            "density_spread": 0.8,
-                            "taper": 0.3,
-                            "seed": 11,
-                            "curl": 0.68
-                        },
-                        "color": [
-                            0.9,
-                            0.9,
-                            0.89
-                        ],
+                        "strands": { "length": 0.022, "length_spread": 0.8, "width": 0.00032, "width_spread": 0.5, "depth": 0.00007, "curvature_spread": 254, "orientation_spread": 3.1416, "density": 0.093, "density_spread": 0.8, "taper": 0.3, "seed": 11, "curl": 0.68 },
+                        "color": [0.9, 0.9, 0.89],
                         "scattering": 20,
                         "lift": 1
                     }
                 ]
             },
-            {
-                "stage": "material_folding",
-                "base": "smoothed_paper",
-                "opening": 0.94,
-                "crushing": {
-                    "wear": 0
-                }
-            }
+            { "stage": "material_folding", "base": "smoothed_paper", "opening": 0.94, "crushing": { "wear": 0 } }
         ]
     },
     {
@@ -168,121 +68,35 @@
             {
                 "stage": "material_paper",
                 "base": "washi",
-                "pulp": {
-                    "color": [
-                        0.674,
-                        0.667,
-                        0.668
-                    ],
-                    "grade": {
-                        "weight": 0.1,
-                        "density": 500,
-                        "scattering": 38,
-                        "formation": 0.06,
-                        "floc": 0.01
-                    }
-                },
-                "mold": {
-                    "kept": 0
-                },
+                "pulp": { "color": [0.674, 0.667, 0.668], "grade": { "weight": 0.1, "density": 500, "scattering": 38, "formation": 0.06, "floc": 0.01 } },
+                "mold": { "kept": 0 },
                 "inclusions": [
                     {
-                        "strands": {
-                            "length": 0.02,
-                            "length_spread": 0.8,
-                            "width": 0.00058,
-                            "width_spread": 0.5,
-                            "depth": 0.00008,
-                            "curvature_spread": 220,
-                            "orientation_spread": 3.1416,
-                            "density": 0.06,
-                            "density_spread": 0.8,
-                            "taper": 0.3,
-                            "seed": 11,
-                            "curl": 0.54
-                        },
-                        "color": [
-                            0.808,
-                            0.791,
-                            0.802
-                        ],
+                        "strands": { "length": 0.02, "length_spread": 0.8, "width": 0.00058, "width_spread": 0.5, "depth": 0.00008, "curvature_spread": 220, "orientation_spread": 3.1416, "density": 0.06, "density_spread": 0.8, "taper": 0.3, "seed": 11, "curl": 0.54 },
+                        "color": [0.808, 0.791, 0.802],
                         "scattering": 32,
                         "lift": 1
                     },
                     {
-                        "strands": {
-                            "length": 0.013,
-                            "length_spread": 0.8,
-                            "width": 0.00036,
-                            "width_spread": 0.5,
-                            "depth": 0.00008,
-                            "curvature_spread": 190,
-                            "orientation_spread": 3.1416,
-                            "density": 0.0053,
-                            "density_spread": 0.8,
-                            "taper": 0.14,
-                            "seed": 12,
-                            "curl": 0.88
-                        },
-                        "color": [
-                            0.497,
-                            0.144,
-                            0.096
-                        ],
+                        "strands": { "length": 0.013, "length_spread": 0.8, "width": 0.00036, "width_spread": 0.5, "depth": 0.00008, "curvature_spread": 190, "orientation_spread": 3.1416, "density": 0.0053, "density_spread": 0.8, "taper": 0.14, "seed": 12, "curl": 0.88 },
+                        "color": [0.497, 0.144, 0.096],
                         "scattering": 21,
                         "lift": 1
                     },
                     {
-                        "strands": {
-                            "length": 0.013,
-                            "length_spread": 0.8,
-                            "width": 0.00036,
-                            "width_spread": 0.5,
-                            "depth": 0.00008,
-                            "curvature_spread": 190,
-                            "orientation_spread": 3.1416,
-                            "density": 0.0053,
-                            "density_spread": 0.8,
-                            "taper": 0.14,
-                            "seed": 13,
-                            "curl": 0.88
-                        },
-                        "color": [
-                            0.187,
-                            0.12,
-                            0.112
-                        ],
+                        "strands": { "length": 0.013, "length_spread": 0.8, "width": 0.00036, "width_spread": 0.5, "depth": 0.00008, "curvature_spread": 190, "orientation_spread": 3.1416, "density": 0.0053, "density_spread": 0.8, "taper": 0.14, "seed": 13, "curl": 0.88 },
+                        "color": [0.187, 0.12, 0.112],
                         "scattering": 21,
                         "lift": 1
                     },
                     {
-                        "strands": {
-                            "length": 0.013,
-                            "length_spread": 0.8,
-                            "width": 0.00036,
-                            "width_spread": 0.5,
-                            "depth": 0.00008,
-                            "curvature_spread": 190,
-                            "orientation_spread": 3.1416,
-                            "density": 0.0024,
-                            "density_spread": 0.8,
-                            "taper": 0.14,
-                            "seed": 14,
-                            "curl": 0.88
-                        },
-                        "color": [
-                            0.145,
-                            0.246,
-                            0.393
-                        ],
+                        "strands": { "length": 0.013, "length_spread": 0.8, "width": 0.00036, "width_spread": 0.5, "depth": 0.00008, "curvature_spread": 190, "orientation_spread": 3.1416, "density": 0.0024, "density_spread": 0.8, "taper": 0.14, "seed": 14, "curl": 0.88 },
+                        "color": [0.145, 0.246, 0.393],
                         "scattering": 21,
                         "lift": 1
                     }
                 ],
-                "tooth": {
-                    "amplitude": 0.000009,
-                    "wavelength": 0.006
-                }
+                "tooth": { "amplitude": 0.000009, "wavelength": 0.006 }
             }
         ]
     },
@@ -301,33 +115,8 @@
         "reference": "Cardboard 2_Textures",
         "width": 0.5,
         "formed": [
-            {
-                "stage": "material_paper",
-                "base": "kraft",
-                "pulp": {
-                    "color": [
-                        0.313,
-                        0.206,
-                        0.119
-                    ],
-                    "grade": {
-                        "weight": 0.26,
-                        "floc": 0.0011,
-                        "formation": 0.065
-                    },
-                    "mottle": 0.032
-                },
-                "roughness": 0.64,
-                "tooth": {
-                    "amplitude": 0.000041,
-                    "wavelength": 0.0024
-                }
-            },
-            {
-                "stage": "material_pressing",
-                "base": "shallow",
-                "with": []
-            }
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.313, 0.206, 0.119], "grade": { "weight": 0.26, "floc": 0.0011, "formation": 0.065 }, "mottle": 0.032 }, "roughness": 0.64, "tooth": { "amplitude": 0.000041, "wavelength": 0.0024 } },
+            { "stage": "material_pressing", "base": "shallow", "with": [] }
         ]
     },
     {
@@ -335,41 +124,8 @@
         "reference": "Cardboard Bottom Layer_Textures",
         "width": 0.3,
         "formed": [
-            {
-                "stage": "material_paper",
-                "base": "kraft",
-                "pulp": {
-                    "color": [
-                        0.285,
-                        0.179,
-                        0.087
-                    ],
-                    "grade": {
-                        "weight": 0.16,
-                        "floc": 0.0037,
-                        "formation": 0.065
-                    },
-                    "mottle": 0.072
-                },
-                "roughness": 0.88,
-                "tooth": {
-                    "amplitude": 0.000019,
-                    "wavelength": 0.00125
-                }
-            },
-            {
-                "stage": "material_corrugation",
-                "base": "washboard_e",
-                "flutes": {
-                    "pitch": [
-                        0.0042,
-                        0
-                    ],
-                    "depth": -0.00046
-                },
-                "residue": 0.37,
-                "unevenness": 0.29
-            }
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.285, 0.179, 0.087], "grade": { "weight": 0.16, "floc": 0.0037, "formation": 0.065 }, "mottle": 0.072 }, "roughness": 0.88, "tooth": { "amplitude": 0.000019, "wavelength": 0.00125 } },
+            { "stage": "material_corrugation", "base": "washboard_e", "flutes": { "pitch": [0.0042, 0], "depth": -0.00046 }, "residue": 0.37, "unevenness": 0.29 }
         ]
     },
     {
@@ -377,39 +133,8 @@
         "reference": "Cardboard Top Layer_Textures",
         "width": 0.3,
         "formed": [
-            {
-                "stage": "material_paper",
-                "base": "kraft",
-                "pulp": {
-                    "color": [
-                        0.304,
-                        0.192,
-                        0.102
-                    ],
-                    "grade": {
-                        "weight": 0.16,
-                        "floc": 0.016,
-                        "formation": 0.03
-                    },
-                    "mottle": 0.018
-                },
-                "roughness": 0.8,
-                "tooth": {
-                    "amplitude": 0.000019,
-                    "wavelength": 0.00125
-                }
-            },
-            {
-                "stage": "material_corrugation",
-                "base": "double_backer",
-                "flutes": {
-                    "pitch": [
-                        0.0075,
-                        0
-                    ]
-                },
-                "residue": 0.04
-            }
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.304, 0.192, 0.102], "grade": { "weight": 0.16, "floc": 0.016, "formation": 0.03 }, "mottle": 0.018 }, "roughness": 0.8, "tooth": { "amplitude": 0.000019, "wavelength": 0.00125 } },
+            { "stage": "material_corrugation", "base": "double_backer", "flutes": { "pitch": [0.0075, 0] }, "residue": 0.04 }
         ]
     },
     {
@@ -418,40 +143,8 @@
         "width": 0.3,
         "source": "Width estimated in the reference study",
         "formed": [
-            {
-                "stage": "material_paper",
-                "base": "kraft",
-                "pulp": {
-                    "color": [
-                        0.479,
-                        0.287,
-                        0.125
-                    ],
-                    "grade": {
-                        "weight": 0.125,
-                        "floc": 0.00125,
-                        "formation": 0.129
-                    },
-                    "mottle": 0.128
-                },
-                "roughness": 0.88,
-                "tooth": {
-                    "amplitude": 0.000023,
-                    "wavelength": 0.00061
-                }
-            },
-            {
-                "stage": "material_corrugation",
-                "base": "washboard_c",
-                "residue": 0.09,
-                "flutes": {
-                    "depth": -0.00041,
-                    "turn": 0.067
-                },
-                "unevenness": 0.38,
-                "wander": 0.00084,
-                "reach": 0.052
-            }
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.479, 0.287, 0.125], "grade": { "weight": 0.125, "floc": 0.00125, "formation": 0.129 }, "mottle": 0.128 }, "roughness": 0.88, "tooth": { "amplitude": 0.000023, "wavelength": 0.00061 } },
+            { "stage": "material_corrugation", "base": "washboard_c", "residue": 0.09, "flutes": { "depth": -0.00041, "turn": 0.067 }, "unevenness": 0.38, "wander": 0.00084, "reach": 0.052 }
         ]
     },
     {
@@ -460,80 +153,21 @@
         "width": 0.5,
         "source": "Width estimated in the reference study",
         "formed": [
-            {
-                "stage": "material_paper",
-                "base": "kraft",
-                "pulp": {
-                    "color": [
-                        0.303,
-                        0.175,
-                        0.081
-                    ],
-                    "grade": {
-                        "weight": 0.16,
-                        "floc": 0.0065,
-                        "formation": 0.04
-                    },
-                    "mottle": 0.076
-                },
-                "roughness": 0.84,
-                "tooth": {
-                    "amplitude": 0.000014
-                }
-            },
-            {
-                "stage": "material_corrugation",
-                "base": "washboard_e",
-                "residue": 0,
-                "flutes": {
-                    "pitch": [
-                        0.00574,
-                        0
-                    ],
-                    "depth": -0.00041
-                },
-                "unevenness": 0.65
-            },
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.303, 0.175, 0.081], "grade": { "weight": 0.16, "floc": 0.0065, "formation": 0.04 }, "mottle": 0.076 }, "roughness": 0.84, "tooth": { "amplitude": 0.000014 } },
+            { "stage": "material_corrugation", "base": "washboard_e", "residue": 0, "flutes": { "pitch": [0.00574, 0], "depth": -0.00041 }, "unevenness": 0.65 },
             {
                 "stage": "material_dust",
                 "base": "city_sill",
                 "years": {
-                    "field": {
-                        "stage": "field_noise",
-                        "wavelength": [
-                            0.0036,
-                            0.104,
-                            0
-                        ],
-                        "seed": 73,
-                        "octaves": {
-                            "detail": 2,
-                            "roughness": 0.51,
-                            "lacunarity": 2
-                        }
-                    },
+                    "field": { "stage": "field_noise", "wavelength": [0.0036, 0.104, 0], "seed": 73, "octaves": { "detail": 2, "roughness": 0.51, "lacunarity": 2 } },
                     "knots": [
-                        [
-                            -0.62,
-                            0.047
-                        ],
-                        [
-                            0.51,
-                            0.164
-                        ],
-                        [
-                            1.36,
-                            0.48
-                        ]
+                        [-0.62, 0.047],
+                        [0.51, 0.164],
+                        [1.36, 0.48]
                     ],
                     "blend": "smooth"
                 },
-                "preference": {
-                    "pit": 5,
-                    "reach": 0.002,
-                    "clustering": 1.39,
-                    "cluster": 0.042
-                }
+                "preference": { "pit": 5, "reach": 0.002, "clustering": 1.39, "cluster": 0.042 }
             }
         ]
     }

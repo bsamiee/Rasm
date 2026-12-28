@@ -36,7 +36,7 @@
         "half_log": { "base": "log", "source": "Split logs, their flat side in view where they lie pith side up", "flipped": 0.5 },
         "oyster": { "source": "Across a branch at 50 degrees to it", "leaf": [0.09, 0.07], "dip": 0.87, "stem_scatter": 3.0, "turn_scatter": 6.2832, "match": "random", "seed": 3 }
     },
-    "material_tolerance": { "floor": { "lippage": [0.0, 2.1e-05], "thickness": 4e-05, "span": 10.0 } },
+    "material_tolerance": { "floor": { "lippage": [0.0, 2.1e-5], "thickness": 4e-5, "span": 10.0 } },
     "material_edge_section": { "floor": { "width": 0.0012, "depth": 0.0005, "fullness": 1.4 } },
     "material_joint": { "floor": { "recess": 0.0012, "fullness": 2.0, "feather": 2.0 }, "cladding": { "recess": 0.012, "fullness": 2.0, "feather": 4.0 } },
     "material_units": {

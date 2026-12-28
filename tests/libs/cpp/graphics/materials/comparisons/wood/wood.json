@@ -4,65 +4,19 @@
         "reference": "Chevron Acacia Wood Veneer, Natural_11333_Poliigon",
         "width": 0.314,
         "formed": [
-            {
-                "stage": "material_units",
-                "base": "chevron_veneer"
-            },
-            {
-                "stage": "material_sawing",
-                "base": "plain_shorts"
-            },
+            { "stage": "material_units", "base": "chevron_veneer" },
+            { "stage": "material_sawing", "base": "plain_shorts" },
             {
                 "stage": "material_log",
                 "base": "teak",
                 "drying": 0.04,
-                "grain": {
-                    "fibers": {
-                        "variety": 0.132,
-                        "clouding": 0.066,
-                        "contrast": 0.44,
-                        "bundle": 0.0007
-                    }
-                },
-                "wood": {
-                    "ring": 0.0042,
-                    "heartwood": [
-                        0.51,
-                        0.326,
-                        0.123
-                    ],
-                    "extractive_share": 0.32,
-                    "extractive": [
-                        0.106,
-                        0.038,
-                        0.011
-                    ]
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.25
-                    }
-                }
+                "grain": { "fibers": { "variety": 0.132, "clouding": 0.066, "contrast": 0.44, "bundle": 0.0007 } },
+                "wood": { "ring": 0.0042, "heartwood": [0.51, 0.326, 0.123], "extractive_share": 0.32, "extractive": [0.106, 0.038, 0.011] },
+                "stem": { "years": { "vigor": 0.25 } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "sanded",
-                "proud": 0.00032
-            },
-            {
-                "stage": "material_oiling",
-                "base": "honey",
-                "tint": [
-                    0.94,
-                    0.86,
-                    0.58
-                ],
-                "roughness": 0.63
-            },
-            {
-                "stage": "material_pointing",
-                "base": "floor_dirt"
-            }
+            { "stage": "material_tooling", "base": "sanded", "proud": 0.00032 },
+            { "stage": "material_oiling", "base": "honey", "tint": [0.94, 0.86, 0.58], "roughness": 0.63 },
+            { "stage": "material_pointing", "base": "floor_dirt" }
         ]
     },
     {
@@ -70,83 +24,17 @@
         "reference": "Tree End 005_ambientCG#scan",
         "width": 0.45,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "round",
-                "stem_scatter": 0.1,
-                "turn_scatter": 0.4
-            },
+            { "stage": "material_sawing", "base": "round", "stem_scatter": 0.1, "turn_scatter": 0.4 },
             {
                 "stage": "material_log",
                 "base": "pine",
-                "wood": {
-                    "ring": 0.00217,
-                    "heartwood": [
-                        0.723,
-                        0.568,
-                        0.326
-                    ],
-                    "sapwood": [
-                        0.763,
-                        0.625,
-                        0.37
-                    ],
-                    "living": 0.044,
-                    "pith_width": 0.0014,
-                    "latewood": 0.213,
-                    "deposit_share": 0.49
-                },
-                "stem": {
-                    "base": "pole",
-                    "radius": 0.204,
-                    "eccentricity": 0.135,
-                    "swells": {
-                        "amplitude": 0.0048,
-                        "wavelength": 0.098,
-                        "roughness": 0.51
-                    },
-                    "years": {
-                        "vigor": 0.1
-                    }
-                },
-                "grain": {
-                    "fibers": {
-                        "bundle": 0.00115,
-                        "length": 0.019,
-                        "clouding": 0.14,
-                        "contrast": 0.26,
-                        "fray": 0.000185,
-                        "swelling": 0.00032,
-                        "roughness": 0.77
-                    }
-                },
+                "wood": { "ring": 0.00217, "heartwood": [0.723, 0.568, 0.326], "sapwood": [0.763, 0.625, 0.37], "living": 0.044, "pith_width": 0.0014, "latewood": 0.213, "deposit_share": 0.49 },
+                "stem": { "base": "pole", "radius": 0.204, "eccentricity": 0.135, "swells": { "amplitude": 0.0048, "wavelength": 0.098, "roughness": 0.51 }, "years": { "vigor": 0.1 } },
+                "grain": { "fibers": { "bundle": 0.00115, "length": 0.019, "clouding": 0.14, "contrast": 0.26, "fray": 0.000185, "swelling": 0.00032, "roughness": 0.77 } },
                 "waned": 1,
-                "defects": {
-                    "shakes": {
-                        "base": "star",
-                        "count": 11,
-                        "reach": 0.052,
-                        "spread": 2.9,
-                        "width": 0.0011,
-                        "depth": 2.7,
-                        "inward": 1
-                    }
-                }
+                "defects": { "shakes": { "base": "star", "count": 11, "reach": 0.052, "spread": 2.9, "width": 0.0011, "depth": 2.7, "inward": 1 } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "planed",
-                "tools": [],
-                "tears": {
-                    "length": 0.0023,
-                    "width": 0.00121,
-                    "depth": -0.00059,
-                    "density": 0.31,
-                    "orientation_spread": 1.42
-                },
-                "proud": 0.00097,
-                "clean_angle": 0.07
-            }
+            { "stage": "material_tooling", "base": "planed", "tools": [], "tears": { "length": 0.0023, "width": 0.00121, "depth": -0.00059, "density": 0.31, "orientation_spread": 1.42 }, "proud": 0.00097, "clean_angle": 0.07 }
         ]
     },
     {
@@ -154,93 +42,16 @@
         "reference": "Painted Wood 005_ambientCG#procedural",
         "width": 0.49,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "plain"
-            },
-            {
-                "stage": "material_log",
-                "base": "pine",
-                "drying": 0.04,
-                "grain": {
-                    "fibers": {
-                        "bundle": 0.00105,
-                        "length": 0.023,
-                        "contrast": 0.38,
-                        "variety": 0.095,
-                        "clouding": 0.38,
-                        "cloud": 0.025,
-                        "cloud_length": 4.6
-                    }
-                }
-            },
-            {
-                "stage": "material_tooling",
-                "base": "brushed"
-            },
-            {
-                "stage": "material_oiling",
-                "base": "ebonized",
-                "tint": [
-                    0.047,
-                    0.057,
-                    0.061
-                ],
-                "haze": 0.12,
-                "uptake": 1.11
-            },
+            { "stage": "material_sawing", "base": "plain" },
+            { "stage": "material_log", "base": "pine", "drying": 0.04, "grain": { "fibers": { "bundle": 0.00105, "length": 0.023, "contrast": 0.38, "variety": 0.095, "clouding": 0.38, "cloud": 0.025, "cloud_length": 4.6 } } },
+            { "stage": "material_tooling", "base": "brushed" },
+            { "stage": "material_oiling", "base": "ebonized", "tint": [0.047, 0.057, 0.061], "haze": 0.12, "uptake": 1.11 },
             {
                 "stage": "material_paint",
                 "base": "brushed",
-                "coats": {
-                    "color": {
-                        "film": {
-                            "thickness": 0.0000058
-                        },
-                        "pigments": {
-                            "colorants": [
-                                {
-                                    "pigment": {
-                                        "color": [
-                                            0.0032,
-                                            0.0033,
-                                            0.003
-                                        ],
-                                        "scattering": 4000
-                                    },
-                                    "share": 0.16
-                                }
-                            ]
-                        },
-                        "loss": {
-                            "base": "splintering",
-                            "age": 5.1,
-                            "fronts": {
-                                "drift": [
-                                    0.029,
-                                    0
-                                ]
-                            }
-                        }
-                    }
-                }
+                "coats": { "color": { "film": { "thickness": 0.0000058 }, "pigments": { "colorants": [{ "pigment": { "color": [0.0032, 0.0033, 0.003], "scattering": 4000 }, "share": 0.16 }] }, "loss": { "base": "splintering", "age": 5.1, "fronts": { "drift": [0.029, 0] } } } }
             },
-            {
-                "stage": "material_scratches",
-                "base": "wiping",
-                "strokes": {
-                    "length": 0.035,
-                    "width": 0.000245,
-                    "depth": -0.000037,
-                    "density": 0.21,
-                    "orientation_spread": 0.45
-                },
-                "splinters": [
-                    0.031,
-                    0.021,
-                    0.014
-                ]
-            }
+            { "stage": "material_scratches", "base": "wiping", "strokes": { "length": 0.035, "width": 0.000245, "depth": -0.000037, "density": 0.21, "orientation_spread": 0.45 }, "splinters": [0.031, 0.021, 0.014] }
         ]
     },
     {
@@ -248,53 +59,10 @@
         "reference": "Weathered Brown Planks_Poly Haven",
         "width": 1.8,
         "formed": [
-            {
-                "stage": "material_units",
-                "base": "cladding",
-                "size": [
-                    4,
-                    0.134
-                ],
-                "joint": [
-                    0,
-                    0.004
-                ],
-                "tolerance": { "size": [0, 0.00034], "lippage": [0.0, 0.00016], "bow": 0.000175 },
-                "edge": {
-                    "width": 0.00056,
-                    "depth": 0.00053
-                },
-                "depth": 0.009,
-                "bond": "stack"
-            },
-            {
-                "stage": "material_sawing",
-                "base": "plain",
-                "dip_scatter": 0.037,
-                "angle": 0.53,
-                "angle_scatter": 0.38
-            },
-            {
-                "stage": "material_log",
-                "base": "larch",
-                "grain": {
-                    "fibers": {
-                        "bundle": 0.00097,
-                        "length": 0.014,
-                        "contrast": 0.56,
-                        "variety": 0.095,
-                        "clouding": 0.34,
-                        "cloud": 0.025,
-                        "cloud_length": 4.6,
-                        "fray": 0.00042
-                    }
-                }
-            },
-            {
-                "stage": "material_tooling",
-                "base": "bandsawn",
-                "proud": 0.00064
-            },
+            { "stage": "material_units", "base": "cladding", "size": [4, 0.134], "joint": [0, 0.004], "tolerance": { "size": [0, 0.00034], "lippage": [0.0, 0.00016], "bow": 0.000175 }, "edge": { "width": 0.00056, "depth": 0.00053 }, "depth": 0.009, "bond": "stack" },
+            { "stage": "material_sawing", "base": "plain", "dip_scatter": 0.037, "angle": 0.53, "angle_scatter": 0.38 },
+            { "stage": "material_log", "base": "larch", "grain": { "fibers": { "bundle": 0.00097, "length": 0.014, "contrast": 0.56, "variety": 0.095, "clouding": 0.34, "cloud": 0.025, "cloud_length": 4.6, "fray": 0.00042 } } },
+            { "stage": "material_tooling", "base": "bandsawn", "proud": 0.00064 },
             {
                 "stage": "material_greying",
                 "base": "silver",
@@ -302,49 +70,19 @@
                 "patch": 0.024,
                 "patch_length": 10,
                 "unevenness": 0.68,
-                "checks": {
-                    "length": 0.068,
-                    "aperture": 0.00031,
-                    "depth": 0.00067
-                },
+                "checks": { "length": 0.068, "aperture": 0.00031, "depth": 0.00067 },
                 "mildew_share": 0.131,
                 "wet": 0.29,
                 "settling": 0.86,
                 "brightness": 0.58,
                 "washing": 0.49,
-                "browned": [
-                    0.165,
-                    0.086,
-                    0.047
-                ],
-                "mildew": [
-                    0.139,
-                    0.084,
-                    0.058
-                ],
-                "color": [
-                    0.271,
-                    0.234,
-                    0.201
-                ],
+                "browned": [0.165, 0.086, 0.047],
+                "mildew": [0.139, 0.084, 0.058],
+                "color": [0.271, 0.234, 0.201],
                 "erosion": 0.00027
             },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.351,
-                    0.274,
-                    0.221
-                ],
-                "roughness": 0.71,
-                "haze": 0.31,
-                "uptake": 0.526
-            },
-            {
-                "stage": "material_pointing",
-                "base": "floor_dirt"
-            }
+            { "stage": "material_oiling", "base": "brown", "tint": [0.351, 0.274, 0.221], "roughness": 0.71, "haze": 0.31, "uptake": 0.526 },
+            { "stage": "material_pointing", "base": "floor_dirt" }
         ]
     },
     {
@@ -352,94 +90,16 @@
         "reference": "Carved Wood_Substance",
         "width": 0.44,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0.153,
-                    0
-                ],
-                "direction": 1.5707963,
-                "distance": 0.097,
-                "face_scatter": 0.045,
-                "pith_scatter": 0.05,
-                "dip": 0.01,
-                "dip_scatter": 0.018,
-                "angle": 0.276
-            },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.153, 0], "direction": 1.5707963, "distance": 0.097, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.01, "dip_scatter": 0.018, "angle": 0.276 },
             {
                 "stage": "material_log",
                 "base": "select_pine",
-                "wood": {
-                    "ring": 0.00238,
-                    "heartwood": [
-                        0.65,
-                        0.439,
-                        0.286
-                    ],
-                    "sapwood": [
-                        0.706,
-                        0.481,
-                        0.321
-                    ],
-                    "deposit_share": 0.7,
-                    "latewood": 0.25
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22
-                    },
-                    "sweep": 0.005,
-                    "swells": {
-                        "amplitude": 0.004,
-                        "wavelength": 0.114
-                    },
-                    "base": "limby"
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.055,
-                        "variety": 0.105,
-                        "bundle": 0.00033,
-                        "contrast": 0.28,
-                        "length": 0.02
-                    }
-                }
+                "wood": { "ring": 0.00238, "heartwood": [0.65, 0.439, 0.286], "sapwood": [0.706, 0.481, 0.321], "deposit_share": 0.7, "latewood": 0.25 },
+                "stem": { "years": { "vigor": 0.22 }, "sweep": 0.005, "swells": { "amplitude": 0.004, "wavelength": 0.114 }, "base": "limby" },
+                "grain": { "fibers": { "clouding": 0.055, "variety": 0.105, "bundle": 0.00033, "contrast": 0.28, "length": 0.02 } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "fluted",
-                "proud": 0.00017,
-                "tools": [
-                    {
-                        "cut": {
-                            "flank": 1,
-                            "feed": 0.042,
-                            "nose": 0.055,
-                            "stroke": 0.074,
-                            "lift": 0.0022,
-                            "stray": 0.54,
-                            "runout": 0.0004
-                        },
-                        "lay": {
-                            "direction": 0.36
-                        },
-                        "share": 1,
-                        "removal": 0.0046,
-                        "bridging": 0.11
-                    }
-                ]
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.887,
-                    0.84,
-                    0.783
-                ],
-                "roughness": 0.76
-            }
+            { "stage": "material_tooling", "base": "fluted", "proud": 0.00017, "tools": [{ "cut": { "flank": 1, "feed": 0.042, "nose": 0.055, "stroke": 0.074, "lift": 0.0022, "stray": 0.54, "runout": 0.0004 }, "lay": { "direction": 0.36 }, "share": 1, "removal": 0.0046, "bridging": 0.11 }] },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.887, 0.84, 0.783], "roughness": 0.76 }
         ]
     },
     {
@@ -447,76 +107,10 @@
         "reference": "Chiseled Maple Wood_Textures",
         "width": 0.46,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0.23,
-                    0
-                ],
-                "direction": 1.5707963,
-                "distance": 0.15,
-                "face_scatter": 0.045,
-                "pith_scatter": 0.05,
-                "dip": 0.027,
-                "dip_scatter": 0.048
-            },
-            {
-                "stage": "material_log",
-                "base": "maple",
-                "wood": {
-                    "ring": 0.003
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22
-                    },
-                    "sweep": 0.005
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.055,
-                        "variety": 0.105,
-                        "bundle": 0.00066,
-                        "contrast": 0.35,
-                        "length": 0.02
-                    }
-                }
-            },
-            {
-                "stage": "material_tooling",
-                "base": "chiseled",
-                "proud": 0.00017,
-                "tools": [
-                    {
-                        "cut": {
-                            "flank": 1,
-                            "feed": 0.008,
-                            "nose": 0.022,
-                            "stroke": 0.027,
-                            "lift": 0.00056,
-                            "stray": 0.48,
-                            "runout": 0.00018
-                        },
-                        "share": 1,
-                        "removal": 0.0012,
-                        "bridging": 0.2,
-                        "lay": {
-                            "direction": 1.570796
-                        }
-                    }
-                ]
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.98,
-                    0.955,
-                    0.916
-                ],
-                "roughness": 0.43
-            }
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.23, 0], "direction": 1.5707963, "distance": 0.15, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.027, "dip_scatter": 0.048 },
+            { "stage": "material_log", "base": "maple", "wood": { "ring": 0.003 }, "stem": { "years": { "vigor": 0.22 }, "sweep": 0.005 }, "grain": { "fibers": { "clouding": 0.055, "variety": 0.105, "bundle": 0.00066, "contrast": 0.35, "length": 0.02 } } },
+            { "stage": "material_tooling", "base": "chiseled", "proud": 0.00017, "tools": [{ "cut": { "flank": 1, "feed": 0.008, "nose": 0.022, "stroke": 0.027, "lift": 0.00056, "stray": 0.48, "runout": 0.00018 }, "share": 1, "removal": 0.0012, "bridging": 0.2, "lay": { "direction": 1.570796 } }] },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.98, 0.955, 0.916], "roughness": 0.43 }
         ]
     },
     {
@@ -524,92 +118,17 @@
         "reference": "Hammered Oak Wood_14482_Poliigon",
         "width": 1.03,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0,
-                    0.36
-                ],
-                "direction": 0,
-                "distance": 0.108,
-                "face_scatter": 0.045,
-                "pith_scatter": 0.05,
-                "dip": 0.012,
-                "dip_scatter": 0.024,
-                "angle": 0.326
-            },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.36], "direction": 0, "distance": 0.108, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.012, "dip_scatter": 0.024, "angle": 0.326 },
             {
                 "stage": "material_log",
                 "base": "oak",
-                "wood": {
-                    "ring": 0.00196,
-                    "heartwood": [
-                        0.616,
-                        0.399,
-                        0.184
-                    ],
-                    "earlywood_vessels": {
-                        "plugged": 0.4,
-                        "crowding": 4.7
-                    },
-                    "deposit_share": 0.7,
-                    "extractive_share": 0.165,
-                    "earlywood_density": 0.618,
-                    "latewood_density": 0.762,
-                    "sapwood": [
-                        0.633,
-                        0.419,
-                        0.193
-                    ],
-                    "living_variety": 0.02
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22
-                    },
-                    "sweep": 0.005,
-                    "swells": {
-                        "wavelength": 0.069,
-                        "amplitude": 0.0032,
-                        "hinge": 0.24
-                    }
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.055,
-                        "variety": 0.097,
-                        "bundle": 0.0005,
-                        "contrast": 0.378,
-                        "length": 0.011,
-                        "soaking": 0.025
-                    }
-                }
+                "wood": { "ring": 0.00196, "heartwood": [0.616, 0.399, 0.184], "earlywood_vessels": { "plugged": 0.4, "crowding": 4.7 }, "deposit_share": 0.7, "extractive_share": 0.165, "earlywood_density": 0.618, "latewood_density": 0.762, "sapwood": [0.633, 0.419, 0.193], "living_variety": 0.02 },
+                "stem": { "years": { "vigor": 0.22 }, "sweep": 0.005, "swells": { "wavelength": 0.069, "amplitude": 0.0032, "hinge": 0.24 } },
+                "grain": { "fibers": { "clouding": 0.055, "variety": 0.097, "bundle": 0.0005, "contrast": 0.378, "length": 0.011, "soaking": 0.025 } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "hammered",
-                "proud": 0.00017
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.957,
-                    0.634,
-                    0.329
-                ],
-                "roughness": 0.43
-            },
-            {
-                "stage": "material_paint",
-                "coats": [
-                    {
-                        "name": "finish",
-                        "base": "varnish"
-                    }
-                ]
-            }
+            { "stage": "material_tooling", "base": "hammered", "proud": 0.00017 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.957, 0.634, 0.329], "roughness": 0.43 },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }
         ]
     },
     {
@@ -617,73 +136,11 @@
         "reference": "Wood Table Worn_Poly Haven",
         "width": 0.55,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0,
-                    0.3
-                ],
-                "direction": 0,
-                "distance": 0.15,
-                "face_scatter": 0.045,
-                "pith_scatter": 0.05,
-                "dip": 0.027,
-                "dip_scatter": 0.048
-            },
-            {
-                "stage": "material_log",
-                "base": "mahogany",
-                "wood": {
-                    "ring": 0.0038
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22
-                    },
-                    "sweep": 0.005
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.061,
-                        "variety": 0.105,
-                        "bundle": 0.00066,
-                        "contrast": 0.34,
-                        "length": 0.02,
-                        "cloud_length": 11
-                    }
-                }
-            },
-            {
-                "stage": "material_tooling",
-                "base": "scraped",
-                "proud": 0.00017
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.315,
-                    0.139,
-                    0.053
-                ],
-                "roughness": 0.43,
-                "haze": 0.22
-            },
-            {
-                "stage": "material_scratches",
-                "base": "keys",
-                "strokes": {
-                    "density": 0.043,
-                    "width": 0.00016,
-                    "depth": -0.000035
-                },
-                "splinters": [
-                    0.16,
-                    0.068,
-                    0.026
-                ]
-            }
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.3], "direction": 0, "distance": 0.15, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.027, "dip_scatter": 0.048 },
+            { "stage": "material_log", "base": "mahogany", "wood": { "ring": 0.0038 }, "stem": { "years": { "vigor": 0.22 }, "sweep": 0.005 }, "grain": { "fibers": { "clouding": 0.061, "variety": 0.105, "bundle": 0.00066, "contrast": 0.34, "length": 0.02, "cloud_length": 11 } } },
+            { "stage": "material_tooling", "base": "scraped", "proud": 0.00017 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.315, 0.139, 0.053], "roughness": 0.43, "haze": 0.22 },
+            { "stage": "material_scratches", "base": "keys", "strokes": { "density": 0.043, "width": 0.00016, "depth": -0.000035 }, "splinters": [0.16, 0.068, 0.026] }
         ]
     },
     {
@@ -691,109 +148,31 @@
         "reference": "Burl Veneer Wood, Natural Oak_14163_Poliigon",
         "width": 0.48,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0,
-                    0.48
-                ],
-                "distance": 0.442,
-                "pith_scatter": 0,
-                "face_scatter": 0,
-                "seed": 5
-            },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.48], "distance": 0.442, "pith_scatter": 0, "face_scatter": 0, "seed": 5 },
             {
                 "stage": "material_log",
                 "base": "oak",
-                "stem": {
-                    "base": "burl",
-                    "radius": 0.58,
-                    "branches": {
-                        "color": [
-                            0.126,
-                            0.03,
-                            0.012
-                        ]
-                    },
-                    "eccentricity": 0.055,
-                    "taper": 0.005,
-                    "swells": {
-                        "amplitude": 0.0084
-                    }
-                },
+                "stem": { "base": "burl", "radius": 0.58, "branches": { "color": [0.126, 0.03, 0.012] }, "eccentricity": 0.055, "taper": 0.005, "swells": { "amplitude": 0.0084 } },
                 "grain": {
                     "base": "burl",
-                    "buds": {
-                        "rim": 2.9,
-                        "spacing": 0.0049,
-                        "size": 0.0056,
-                        "depth": 0.0027,
-                        "core": 0.42,
-                        "share": 0.375,
-                        "cluster": 0.039,
-                        "clustering": 2.88,
-                        "swelling": 0.0077,
-                        "stretch": 1.17,
-                        "raggedness": 0.55,
-                        "spread": 0.81
-                    },
-                    "fibers": {
-                        "fray": 0.00045,
-                        "clouding": 0.13,
-                        "contrast": 0.08,
-                        "hue": 0.065,
-                        "variety": 0.082
-                    }
+                    "buds": { "rim": 2.9, "spacing": 0.0049, "size": 0.0056, "depth": 0.0027, "core": 0.42, "share": 0.375, "cluster": 0.039, "clustering": 2.88, "swelling": 0.0077, "stretch": 1.17, "raggedness": 0.55, "spread": 0.81 },
+                    "fibers": { "fray": 0.00045, "clouding": 0.13, "contrast": 0.08, "hue": 0.065, "variety": 0.082 }
                 },
                 "wood": {
-                    "heartwood": [
-                        0.674,
-                        0.365,
-                        0.143
-                    ],
-                    "sapwood": [
-                        0.712,
-                        0.41,
-                        0.198
-                    ],
+                    "heartwood": [0.674, 0.365, 0.143],
+                    "sapwood": [0.712, 0.41, 0.198],
                     "deposit_share": 0.89,
                     "extractive_share": 0.074,
-                    "earlywood_vessels": {
-                        "crowding": 5.3,
-                        "plugged": 0.57,
-                        "diameter": 0.000125
-                    },
+                    "earlywood_vessels": { "crowding": 5.3, "plugged": 0.57, "diameter": 0.000125 },
                     "living_variety": 0.09,
                     "living": 0.012,
                     "earlywood_density": 0.648,
                     "latewood_density": 0.759
                 }
             },
-            {
-                "stage": "material_tooling",
-                "base": "sanded"
-            },
-            {
-                "stage": "material_oiling",
-                "base": "amber",
-                "tint": [
-                    0.89,
-                    0.72,
-                    0.523
-                ],
-                "roughness": 0.22,
-                "uptake": 0.59
-            },
-            {
-                "stage": "material_paint",
-                "coats": [
-                    {
-                        "name": "finish",
-                        "base": "varnish"
-                    }
-                ]
-            }
+            { "stage": "material_tooling", "base": "sanded" },
+            { "stage": "material_oiling", "base": "amber", "tint": [0.89, 0.72, 0.523], "roughness": 0.22, "uptake": 0.59 },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }
         ]
     },
     {
@@ -801,93 +180,21 @@
         "reference": "Burl Wood Veneer, Dark Brown_14164_Poliigon",
         "width": 0.48,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0,
-                    0.48
-                ],
-                "distance": 0.442,
-                "pith_scatter": 0,
-                "face_scatter": 0,
-                "seed": 9
-            },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.48], "distance": 0.442, "pith_scatter": 0, "face_scatter": 0, "seed": 9 },
             {
                 "stage": "material_log",
                 "base": "maple",
-                "stem": {
-                    "base": "burl",
-                    "radius": 0.58,
-                    "branches": {
-                        "color": [
-                            0.055,
-                            0.018,
-                            0.008
-                        ]
-                    },
-                    "eccentricity": 0.055,
-                    "taper": 0.005,
-                    "swells": {
-                        "amplitude": 0.0084
-                    }
-                },
+                "stem": { "base": "burl", "radius": 0.58, "branches": { "color": [0.055, 0.018, 0.008] }, "eccentricity": 0.055, "taper": 0.005, "swells": { "amplitude": 0.0084 } },
                 "grain": {
                     "base": "burl",
-                    "buds": {
-                        "rim": 3.1,
-                        "spacing": 0.00465,
-                        "size": 0.0046,
-                        "depth": 0.0027,
-                        "core": 0.39,
-                        "share": 0.419,
-                        "cluster": 0.045,
-                        "clustering": 3.12,
-                        "swelling": 0.0077,
-                        "stretch": 1.17,
-                        "raggedness": 0.55,
-                        "spread": 0.81
-                    },
-                    "fibers": {
-                        "fray": 0.00045,
-                        "clouding": 0.13,
-                        "contrast": 0.08,
-                        "hue": 0.065,
-                        "variety": 0.082
-                    }
+                    "buds": { "rim": 3.1, "spacing": 0.00465, "size": 0.0046, "depth": 0.0027, "core": 0.39, "share": 0.419, "cluster": 0.045, "clustering": 3.12, "swelling": 0.0077, "stretch": 1.17, "raggedness": 0.55, "spread": 0.81 },
+                    "fibers": { "fray": 0.00045, "clouding": 0.13, "contrast": 0.08, "hue": 0.065, "variety": 0.082 }
                 },
-                "wood": {
-                    "earlywood_vessels": {
-                        "plugged": 0.33
-                    },
-                    "deposit_share": 0.62
-                }
+                "wood": { "earlywood_vessels": { "plugged": 0.33 }, "deposit_share": 0.62 }
             },
-            {
-                "stage": "material_tooling",
-                "base": "sanded"
-            },
-            {
-                "stage": "material_oiling",
-                "base": "antique",
-                "tint": [
-                    0.132,
-                    0.061,
-                    0.024
-                ],
-                "roughness": 0.22,
-                "haze": 0.25,
-                "uptake": 0.882
-            },
-            {
-                "stage": "material_paint",
-                "coats": [
-                    {
-                        "name": "finish",
-                        "base": "varnish"
-                    }
-                ]
-            }
+            { "stage": "material_tooling", "base": "sanded" },
+            { "stage": "material_oiling", "base": "antique", "tint": [0.132, 0.061, 0.024], "roughness": 0.22, "haze": 0.25, "uptake": 0.882 },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }
         ]
     },
     {
@@ -895,63 +202,11 @@
         "reference": "Cathedral Grain Veneer Wood_14178_Poliigon",
         "width": 0.86,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0,
-                    0.212
-                ],
-                "direction": 0,
-                "distance": 0.064,
-                "face_scatter": 0.084,
-                "pith_scatter": 0.065,
-                "dip": 0.009,
-                "dip_scatter": 0.029,
-                "rift_share": 0.22
-            },
-            {
-                "stage": "material_log",
-                "base": "ash",
-                "wood": {
-                    "ring": 0.0021
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22
-                    },
-                    "sweep": 0.0038
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.055,
-                        "variety": 0.105,
-                        "bundle": 0.00066,
-                        "contrast": 0.18,
-                        "length": 0.02
-                    }
-                }
-            },
-            {
-                "stage": "material_tooling",
-                "base": "brushed",
-                "proud": 0.00017
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    1,
-                    0.976,
-                    0.942
-                ],
-                "roughness": 0.43,
-                "uptake": 0.2
-            },
-            {
-                "stage": "material_filling",
-                "base": "white_paste"
-            }
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.212], "direction": 0, "distance": 0.064, "face_scatter": 0.084, "pith_scatter": 0.065, "dip": 0.009, "dip_scatter": 0.029, "rift_share": 0.22 },
+            { "stage": "material_log", "base": "ash", "wood": { "ring": 0.0021 }, "stem": { "years": { "vigor": 0.22 }, "sweep": 0.0038 }, "grain": { "fibers": { "clouding": 0.055, "variety": 0.105, "bundle": 0.00066, "contrast": 0.18, "length": 0.02 } } },
+            { "stage": "material_tooling", "base": "brushed", "proud": 0.00017 },
+            { "stage": "material_oiling", "base": "brown", "tint": [1, 0.976, 0.942], "roughness": 0.43, "uptake": 0.2 },
+            { "stage": "material_filling", "base": "white_paste" }
         ]
     },
     {
@@ -959,82 +214,17 @@
         "reference": "Cerused Pine Wood_Substance",
         "width": 1.09,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0,
-                    0.201
-                ],
-                "direction": 0,
-                "distance": 0.064,
-                "face_scatter": 0.084,
-                "pith_scatter": 0.065,
-                "dip": 0.009,
-                "dip_scatter": 0.029,
-                "angle": 0.223,
-                "rift_share": 0.49
-            },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.201], "direction": 0, "distance": 0.064, "face_scatter": 0.084, "pith_scatter": 0.065, "dip": 0.009, "dip_scatter": 0.029, "angle": 0.223, "rift_share": 0.49 },
             {
                 "stage": "material_log",
                 "base": "select_pine",
-                "wood": {
-                    "heartwood": [
-                        0.443,
-                        0.305,
-                        0.229
-                    ],
-                    "sapwood": [
-                        0.492,
-                        0.354,
-                        0.232
-                    ],
-                    "ring": 0.0021
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22
-                    },
-                    "sweep": 0.0038,
-                    "swells": {
-                        "wavelength": 0.093,
-                        "amplitude": 0.0054,
-                        "hinge": 0.292
-                    }
-                },
-                "grain": {
-                    "fibers": {
-                        "bundle": 0.00105,
-                        "length": 0.016,
-                        "contrast": 0.38,
-                        "variety": 0.095,
-                        "clouding": 0.32,
-                        "cloud": 0.029,
-                        "cloud_length": 6,
-                        "fray": 0.00036
-                    }
-                }
+                "wood": { "heartwood": [0.443, 0.305, 0.229], "sapwood": [0.492, 0.354, 0.232], "ring": 0.0021 },
+                "stem": { "years": { "vigor": 0.22 }, "sweep": 0.0038, "swells": { "wavelength": 0.093, "amplitude": 0.0054, "hinge": 0.292 } },
+                "grain": { "fibers": { "bundle": 0.00105, "length": 0.016, "contrast": 0.38, "variety": 0.095, "clouding": 0.32, "cloud": 0.029, "cloud_length": 6, "fray": 0.00036 } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "brushed",
-                "proud": 0.00042
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.677,
-                    0.671,
-                    0.685
-                ],
-                "roughness": 0.43
-            },
-            {
-                "stage": "material_filling",
-                "base": "ceruse",
-                "veil": 0.45
-            }
+            { "stage": "material_tooling", "base": "brushed", "proud": 0.00042 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.677, 0.671, 0.685], "roughness": 0.43 },
+            { "stage": "material_filling", "base": "ceruse", "veil": 0.45 }
         ]
     },
     {
@@ -1042,104 +232,18 @@
         "reference": "Natural European Ash Wood_Substance",
         "width": 0.94,
         "formed": [
-            {
-                "stage": "material_units",
-                "base": "cladding",
-                "size": [
-                    3,
-                    0.147
-                ],
-                "joint": [
-                    0,
-                    0.003
-                ],
-                "tolerance": {
-                    "size": [
-                        0,
-                        0.0008
-                    ],
-                    "bow": 0.0022
-                },
-                "edge": {
-                    "width": 0.00056,
-                    "depth": 0.00053
-                },
-                "depth": 0.009,
-                "bond": "stack"
-            },
-            {
-                "stage": "material_sawing",
-                "base": "plain",
-                "dip_scatter": 0.037,
-                "angle": 1.197,
-                "angle_scatter": 0.38
-            },
+            { "stage": "material_units", "base": "cladding", "size": [3, 0.147], "joint": [0, 0.003], "tolerance": { "size": [0, 0.0008], "bow": 0.0022 }, "edge": { "width": 0.00056, "depth": 0.00053 }, "depth": 0.009, "bond": "stack" },
+            { "stage": "material_sawing", "base": "plain", "dip_scatter": 0.037, "angle": 1.197, "angle_scatter": 0.38 },
             {
                 "stage": "material_log",
                 "base": "ash",
-                "grain": {
-                    "fibers": {
-                        "contrast": 0.32,
-                        "clouding": 0.12,
-                        "variety": 0.084
-                    }
-                },
-                "wood": {
-                    "heartwood": [
-                        0.593,
-                        0.418,
-                        0.292
-                    ],
-                    "sapwood": [
-                        0.628,
-                        0.453,
-                        0.346
-                    ],
-                    "living_variety": 0.07,
-                    "ring": 0.0044
-                },
-                "stem": {
-                    "base": "limby",
-                    "branches": {
-                        "color": [
-                            0.59,
-                            0.421,
-                            0.267
-                        ],
-                        "bark": 0.00022,
-                        "limbs": {
-                            "whorls": {
-                                "size": 0.078
-                            }
-                        }
-                    }
-                }
+                "grain": { "fibers": { "contrast": 0.32, "clouding": 0.12, "variety": 0.084 } },
+                "wood": { "heartwood": [0.593, 0.418, 0.292], "sapwood": [0.628, 0.453, 0.346], "living_variety": 0.07, "ring": 0.0044 },
+                "stem": { "base": "limby", "branches": { "color": [0.59, 0.421, 0.267], "bark": 0.00022, "limbs": { "whorls": { "size": 0.078 } } } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "sanded",
-                "proud": 0.00016
-            },
-            {
-                "stage": "material_filling",
-                "base": "lime",
-                "veil": 0.231
-            },
-            {
-                "stage": "material_pointing",
-                "base": "floor_dirt",
-                "mortar": {
-                    "matrix": {
-                        "body": {
-                            "color": [
-                                0.214,
-                                0.114,
-                                0.059
-                            ]
-                        }
-                    }
-                }
-            }
+            { "stage": "material_tooling", "base": "sanded", "proud": 0.00016 },
+            { "stage": "material_filling", "base": "lime", "veil": 0.231 },
+            { "stage": "material_pointing", "base": "floor_dirt", "mortar": { "matrix": { "body": { "color": [0.214, 0.114, 0.059] } } } }
         ]
     },
     {
@@ -1147,77 +251,16 @@
         "reference": "Oak Veneer 01_Poly Haven",
         "width": 1.83,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0.22,
-                    0
-                ],
-                "direction": 1.5707963,
-                "distance": 0.064,
-                "face_scatter": 0.084,
-                "pith_scatter": 0.065,
-                "dip": 0.009,
-                "dip_scatter": 0.029,
-                "angle_scatter": 0.19,
-                "rift_share": 0.49
-            },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.22, 0], "direction": 1.5707963, "distance": 0.064, "face_scatter": 0.084, "pith_scatter": 0.065, "dip": 0.009, "dip_scatter": 0.029, "angle_scatter": 0.19, "rift_share": 0.49 },
             {
                 "stage": "material_log",
                 "base": "oak",
-                "wood": {
-                    "ring": 0.0021,
-                    "heartwood": [
-                        0.554,
-                        0.397,
-                        0.217
-                    ],
-                    "extractive_share": 0.32,
-                    "affinity": 0.46,
-                    "deposit_share": 0.92,
-                    "extractive": [
-                        0.291,
-                        0.153,
-                        0.064
-                    ]
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22,
-                        "extractives": {
-                            "contrast": 0.42
-                        }
-                    },
-                    "sweep": 0.0038
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.055,
-                        "variety": 0.066,
-                        "bundle": 0.00066,
-                        "contrast": 0.3,
-                        "length": 0.04,
-                        "soaking": 0.11,
-                        "hue": 0.032
-                    }
-                }
+                "wood": { "ring": 0.0021, "heartwood": [0.554, 0.397, 0.217], "extractive_share": 0.32, "affinity": 0.46, "deposit_share": 0.92, "extractive": [0.291, 0.153, 0.064] },
+                "stem": { "years": { "vigor": 0.22, "extractives": { "contrast": 0.42 } }, "sweep": 0.0038 },
+                "grain": { "fibers": { "clouding": 0.055, "variety": 0.066, "bundle": 0.00066, "contrast": 0.3, "length": 0.04, "soaking": 0.11, "hue": 0.032 } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "brushed",
-                "proud": 0.00041
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.871,
-                    0.766,
-                    0.631
-                ],
-                "roughness": 0.49
-            }
+            { "stage": "material_tooling", "base": "brushed", "proud": 0.00041 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.871, 0.766, 0.631], "roughness": 0.49 }
         ]
     },
     {
@@ -1228,10 +271,7 @@
             {
                 "stage": "material_sawing",
                 "base": "crown_book",
-                "leaf": [
-                    0.2025,
-                    0
-                ],
+                "leaf": [0.2025, 0],
                 "direction": 1.5707963,
                 "distance": 0.115,
                 "face_scatter": 0.008,
@@ -1248,63 +288,12 @@
             {
                 "stage": "material_log",
                 "base": "rosewood",
-                "wood": {
-                    "ring": 0.00351,
-                    "extractive": [
-                        0.067,
-                        0.018,
-                        0.005
-                    ],
-                    "heartwood": [
-                        0.296,
-                        0.087,
-                        0.011
-                    ],
-                    "extractive_share": 0.293
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22,
-                        "extractives": {
-                            "contrast": 0.42
-                        }
-                    },
-                    "sweep": 0.009,
-                    "swells": {
-                        "amplitude": 0.0067,
-                        "wavelength": 0.153,
-                        "hinge": 0.31,
-                        "roughness": 0.64
-                    },
-                    "sweep_span": 0.51
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.069,
-                        "variety": 0.105,
-                        "bundle": 0.00042,
-                        "contrast": 0.43,
-                        "length": 0.067,
-                        "hue": 0.027,
-                        "soaking": 0.11
-                    }
-                }
+                "wood": { "ring": 0.00351, "extractive": [0.067, 0.018, 0.005], "heartwood": [0.296, 0.087, 0.011], "extractive_share": 0.293 },
+                "stem": { "years": { "vigor": 0.22, "extractives": { "contrast": 0.42 } }, "sweep": 0.009, "swells": { "amplitude": 0.0067, "wavelength": 0.153, "hinge": 0.31, "roughness": 0.64 }, "sweep_span": 0.51 },
+                "grain": { "fibers": { "clouding": 0.069, "variety": 0.105, "bundle": 0.00042, "contrast": 0.43, "length": 0.067, "hue": 0.027, "soaking": 0.11 } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "sanded",
-                "proud": 0.00041
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.701,
-                    0.374,
-                    0.097
-                ],
-                "roughness": 0.215
-            }
+            { "stage": "material_tooling", "base": "sanded", "proud": 0.00041 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.701, 0.374, 0.097], "roughness": 0.215 }
         ]
     },
     {
@@ -1312,58 +301,10 @@
         "reference": "Satin Flat Sawn Figured Solid Wood Veneer_14200_Poliigon",
         "width": 0.79,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0,
-                    0.206
-                ],
-                "direction": 0,
-                "distance": 0.064,
-                "face_scatter": 0.084,
-                "pith_scatter": 0.065,
-                "dip": 0.009,
-                "dip_scatter": 0.029,
-                "rift_share": 0.49
-            },
-            {
-                "stage": "material_log",
-                "base": "ash",
-                "wood": {
-                    "ring": 0.0021
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22
-                    },
-                    "sweep": 0.0038
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.055,
-                        "variety": 0.105,
-                        "bundle": 0.00066,
-                        "contrast": 0.26,
-                        "length": 0.02
-                    }
-                }
-            },
-            {
-                "stage": "material_tooling",
-                "base": "brushed",
-                "proud": 0.00017
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.242,
-                    0.098,
-                    0.063
-                ],
-                "roughness": 0.43
-            }
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.206], "direction": 0, "distance": 0.064, "face_scatter": 0.084, "pith_scatter": 0.065, "dip": 0.009, "dip_scatter": 0.029, "rift_share": 0.49 },
+            { "stage": "material_log", "base": "ash", "wood": { "ring": 0.0021 }, "stem": { "years": { "vigor": 0.22 }, "sweep": 0.0038 }, "grain": { "fibers": { "clouding": 0.055, "variety": 0.105, "bundle": 0.00066, "contrast": 0.26, "length": 0.02 } } },
+            { "stage": "material_tooling", "base": "brushed", "proud": 0.00017 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.242, 0.098, 0.063], "roughness": 0.43 }
         ]
     },
     {
@@ -1371,94 +312,16 @@
         "reference": "Solid Wood Veneer, Light Oak_14147_Poliigon",
         "width": 1.47,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0,
-                    0.184
-                ],
-                "direction": 0,
-                "distance": 0.081,
-                "face_scatter": 0.045,
-                "pith_scatter": 0.05,
-                "dip": 0.022,
-                "dip_scatter": 0.027,
-                "seed": 13,
-                "rift_share": 0.24
-            },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.184], "direction": 0, "distance": 0.081, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.022, "dip_scatter": 0.027, "seed": 13, "rift_share": 0.24 },
             {
                 "stage": "material_log",
                 "base": "oak",
-                "wood": {
-                    "ring": 0.00238,
-                    "heartwood": [
-                        0.63,
-                        0.44,
-                        0.227
-                    ],
-                    "extractive_share": 0.251,
-                    "pith": [
-                        0.447,
-                        0.257,
-                        0.116
-                    ],
-                    "deposit_share": 0.65,
-                    "affinity": -0.25
-                },
-                "stem": {
-                    "base": "limby",
-                    "sweep": 0.012,
-                    "years": {
-                        "vigor": 0.28,
-                        "extractives": {
-                            "contrast": 0.32
-                        }
-                    },
-                    "branches": {
-                        "color": [
-                            0.383,
-                            0.229,
-                            0.099
-                        ],
-                        "stain": 0.35,
-                        "bark": 0.00035,
-                        "limbs": {
-                            "whorls": {
-                                "size": 0.086,
-                                "spacing": 0.62
-                            }
-                        }
-                    }
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.095,
-                        "variety": 0.06,
-                        "bundle": 0.00066,
-                        "contrast": 0.31,
-                        "length": 0.037,
-                        "hue": 0.06,
-                        "soaking": 0.12
-                    }
-                }
+                "wood": { "ring": 0.00238, "heartwood": [0.63, 0.44, 0.227], "extractive_share": 0.251, "pith": [0.447, 0.257, 0.116], "deposit_share": 0.65, "affinity": -0.25 },
+                "stem": { "base": "limby", "sweep": 0.012, "years": { "vigor": 0.28, "extractives": { "contrast": 0.32 } }, "branches": { "color": [0.383, 0.229, 0.099], "stain": 0.35, "bark": 0.00035, "limbs": { "whorls": { "size": 0.086, "spacing": 0.62 } } } },
+                "grain": { "fibers": { "clouding": 0.095, "variety": 0.06, "bundle": 0.00066, "contrast": 0.31, "length": 0.037, "hue": 0.06, "soaking": 0.12 } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "brushed",
-                "proud": 0.000071
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    1,
-                    0.974,
-                    0.758
-                ],
-                "roughness": 0.36,
-                "uptake": 0.48
-            }
+            { "stage": "material_tooling", "base": "brushed", "proud": 0.000071 },
+            { "stage": "material_oiling", "base": "brown", "tint": [1, 0.974, 0.758], "roughness": 0.36, "uptake": 0.48 }
         ]
     },
     {
@@ -1466,59 +329,10 @@
         "reference": "Solid Wood Veneer, Light_14126_Poliigon",
         "width": 1.15,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0,
-                    0.19
-                ],
-                "direction": 0,
-                "distance": 0.064,
-                "face_scatter": 0.084,
-                "pith_scatter": 0.065,
-                "dip": 0.009,
-                "dip_scatter": 0.029,
-                "rift_share": 0.49
-            },
-            {
-                "stage": "material_log",
-                "base": "pine",
-                "wood": {
-                    "ring": 0.0021
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22
-                    },
-                    "sweep": 0.0038
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.055,
-                        "variety": 0.105,
-                        "bundle": 0.00066,
-                        "contrast": 0.14,
-                        "length": 0.02
-                    }
-                }
-            },
-            {
-                "stage": "material_tooling",
-                "base": "planed",
-                "proud": 0.00017
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.995,
-                    0.945,
-                    0.876
-                ],
-                "roughness": 0.43,
-                "uptake": 0.29
-            }
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.19], "direction": 0, "distance": 0.064, "face_scatter": 0.084, "pith_scatter": 0.065, "dip": 0.009, "dip_scatter": 0.029, "rift_share": 0.49 },
+            { "stage": "material_log", "base": "pine", "wood": { "ring": 0.0021 }, "stem": { "years": { "vigor": 0.22 }, "sweep": 0.0038 }, "grain": { "fibers": { "clouding": 0.055, "variety": 0.105, "bundle": 0.00066, "contrast": 0.14, "length": 0.02 } } },
+            { "stage": "material_tooling", "base": "planed", "proud": 0.00017 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.995, 0.945, 0.876], "roughness": 0.43, "uptake": 0.29 }
         ]
     },
     {
@@ -1526,58 +340,10 @@
         "reference": "Wood 051_ambientCG#procedural",
         "width": 0.49,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0,
-                    0.25
-                ],
-                "direction": 0,
-                "distance": 0.064,
-                "face_scatter": 0.084,
-                "pith_scatter": 0.065,
-                "dip": 0.009,
-                "dip_scatter": 0.029,
-                "rift_share": 0.49
-            },
-            {
-                "stage": "material_log",
-                "base": "ash",
-                "wood": {
-                    "ring": 0.0021
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22
-                    },
-                    "sweep": 0.0038
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.055,
-                        "variety": 0.105,
-                        "bundle": 0.00066,
-                        "contrast": 0.31,
-                        "length": 0.02
-                    }
-                }
-            },
-            {
-                "stage": "material_tooling",
-                "base": "brushed",
-                "proud": 0.00017
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.082,
-                    0.059,
-                    0.057
-                ],
-                "roughness": 0.43
-            }
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0, 0.25], "direction": 0, "distance": 0.064, "face_scatter": 0.084, "pith_scatter": 0.065, "dip": 0.009, "dip_scatter": 0.029, "rift_share": 0.49 },
+            { "stage": "material_log", "base": "ash", "wood": { "ring": 0.0021 }, "stem": { "years": { "vigor": 0.22 }, "sweep": 0.0038 }, "grain": { "fibers": { "clouding": 0.055, "variety": 0.105, "bundle": 0.00066, "contrast": 0.31, "length": 0.02 } } },
+            { "stage": "material_tooling", "base": "brushed", "proud": 0.00017 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.082, 0.059, 0.057], "roughness": 0.43 }
         ]
     },
     {
@@ -1585,39 +351,9 @@
         "reference": "Rough Wood 1_Textures",
         "width": 0.55,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "cleft"
-            },
-            {
-                "stage": "material_log",
-                "base": "oak",
-                "grain": {
-                    "fibers": {
-                        "bundle": 0.00097,
-                        "length": 0.014,
-                        "contrast": 0.56,
-                        "variety": 0.095,
-                        "clouding": 0.102,
-                        "cloud": 0.0096,
-                        "cloud_length": 5.8,
-                        "fray": 0.00042
-                    }
-                },
-                "wood": {
-                    "ring": 0.0033,
-                    "heartwood": [
-                        0.327,
-                        0.234,
-                        0.137
-                    ]
-                }
-            },
-            {
-                "stage": "material_tooling",
-                "base": "planed",
-                "proud": 0.00052
-            },
+            { "stage": "material_sawing", "base": "cleft" },
+            { "stage": "material_log", "base": "oak", "grain": { "fibers": { "bundle": 0.00097, "length": 0.014, "contrast": 0.56, "variety": 0.095, "clouding": 0.102, "cloud": 0.0096, "cloud_length": 5.8, "fray": 0.00042 } }, "wood": { "ring": 0.0033, "heartwood": [0.327, 0.234, 0.137] } },
+            { "stage": "material_tooling", "base": "planed", "proud": 0.00052 },
             {
                 "stage": "material_greying",
                 "base": "silver",
@@ -1625,45 +361,17 @@
                 "patch": 0.012,
                 "patch_length": 4.35,
                 "unevenness": 0.29,
-                "checks": {
-                    "length": 0.116,
-                    "spacing": 0.021,
-                    "aperture": 0.00124,
-                    "depth": 0.0021
-                },
+                "checks": { "length": 0.116, "spacing": 0.021, "aperture": 0.00124, "depth": 0.0021 },
                 "mildew_share": 0.105,
                 "wet": 0.177,
                 "settling": 0.85,
                 "brightness": 0.58,
                 "washing": 0.49,
-                "browned": [
-                    0.205,
-                    0.131,
-                    0.087
-                ],
-                "mildew": [
-                    0.139,
-                    0.084,
-                    0.058
-                ],
-                "color": [
-                    0.391,
-                    0.325,
-                    0.236
-                ]
+                "browned": [0.205, 0.131, 0.087],
+                "mildew": [0.139, 0.084, 0.058],
+                "color": [0.391, 0.325, 0.236]
             },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.448,
-                    0.326,
-                    0.221
-                ],
-                "roughness": 0.71,
-                "haze": 0.31,
-                "uptake": 0.54
-            }
+            { "stage": "material_oiling", "base": "brown", "tint": [0.448, 0.326, 0.221], "roughness": 0.71, "haze": 0.31, "uptake": 0.54 }
         ]
     },
     {
@@ -1671,66 +379,10 @@
         "reference": "Rough Wood 3_Textures",
         "width": 1.19,
         "formed": [
-            {
-                "stage": "material_units",
-                "base": "cladding",
-                "size": [
-                    3,
-                    0.084
-                ],
-                "joint": [
-                    0,
-                    0.001
-                ],
-                "tolerance": {
-                    "size": [
-                        0,
-                        0.00034
-                    ],
-                    "lippage": [
-                        0,
-                        0.00016
-                    ],
-                    "bow": 0.000175
-                },
-                "edge": {
-                    "width": 0.00056,
-                    "depth": 0.00053
-                },
-                "depth": 0.009,
-                "bond": "stack"
-            },
-            {
-                "stage": "material_sawing",
-                "base": "plain",
-                "dip_scatter": 0.037,
-                "angle": 0.53,
-                "angle_scatter": 0.38
-            },
-            {
-                "stage": "material_log",
-                "base": "pine",
-                "grain": {
-                    "fibers": {
-                        "bundle": 0.00097,
-                        "length": 0.014,
-                        "contrast": 0.56,
-                        "variety": 0.095,
-                        "clouding": 0.102,
-                        "cloud": 0.025,
-                        "cloud_length": 4.6,
-                        "fray": 0.00042
-                    }
-                },
-                "wood": {
-                    "ring": 0.0026
-                }
-            },
-            {
-                "stage": "material_tooling",
-                "base": "bandsawn",
-                "proud": 0.00041
-            },
+            { "stage": "material_units", "base": "cladding", "size": [3, 0.084], "joint": [0, 0.001], "tolerance": { "size": [0, 0.00034], "lippage": [0, 0.00016], "bow": 0.000175 }, "edge": { "width": 0.00056, "depth": 0.00053 }, "depth": 0.009, "bond": "stack" },
+            { "stage": "material_sawing", "base": "plain", "dip_scatter": 0.037, "angle": 0.53, "angle_scatter": 0.38 },
+            { "stage": "material_log", "base": "pine", "grain": { "fibers": { "bundle": 0.00097, "length": 0.014, "contrast": 0.56, "variety": 0.095, "clouding": 0.102, "cloud": 0.025, "cloud_length": 4.6, "fray": 0.00042 } }, "wood": { "ring": 0.0026 } },
+            { "stage": "material_tooling", "base": "bandsawn", "proud": 0.00041 },
             {
                 "stage": "material_greying",
                 "base": "silver",
@@ -1738,50 +390,19 @@
                 "patch": 0.032,
                 "patch_length": 3.32,
                 "unevenness": 0.29,
-                "checks": {
-                    "length": 0.116,
-                    "aperture": 0.00124,
-                    "depth": 0.0021,
-                    "spacing": 0.021
-                },
+                "checks": { "length": 0.116, "aperture": 0.00124, "depth": 0.0021, "spacing": 0.021 },
                 "mildew_share": 0.051,
                 "wet": 0.09,
                 "settling": 2.4,
                 "brightness": 0.46,
                 "washing": 0.49,
-                "browned": [
-                    0.225,
-                    0.119,
-                    0.081
-                ],
-                "mildew": [
-                    0.139,
-                    0.084,
-                    0.058
-                ],
-                "color": [
-                    0.391,
-                    0.325,
-                    0.236
-                ],
+                "browned": [0.225, 0.119, 0.081],
+                "mildew": [0.139, 0.084, 0.058],
+                "color": [0.391, 0.325, 0.236],
                 "erosion": 0.000151
             },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.582,
-                    0.475,
-                    0.389
-                ],
-                "roughness": 0.71,
-                "haze": 0.31,
-                "uptake": 0.43
-            },
-            {
-                "stage": "material_pointing",
-                "base": "floor_dirt"
-            }
+            { "stage": "material_oiling", "base": "brown", "tint": [0.582, 0.475, 0.389], "roughness": 0.71, "haze": 0.31, "uptake": 0.43 },
+            { "stage": "material_pointing", "base": "floor_dirt" }
         ]
     },
     {
@@ -1789,49 +410,12 @@
         "reference": "Worn Wood 3_Textures",
         "width": 0.55,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "quarter"
-            },
-            {
-                "stage": "material_log",
-                "base": "oak",
-                "grain": {
-                    "fibers": {
-                        "bundle": 0.0007,
-                        "contrast": 0.34,
-                        "clouding": 0.061,
-                        "cloud_length": 11
-                    }
-                }
-            },
-            {
-                "stage": "material_tooling",
-                "base": "brushed",
-                "proud": 0.00016
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.405,
-                    0.327,
-                    0.302
-                ]
-            },
-            {
-                "stage": "material_dust",
-                "base": "household",
-                "years": 0.009,
-                "preference": {
-                    "pit": 3,
-                    "reach": 0.0017
-                }
-            },
-            {
-                "stage": "material_abrasion",
-                "base": "handled"
-            }
+            { "stage": "material_sawing", "base": "quarter" },
+            { "stage": "material_log", "base": "oak", "grain": { "fibers": { "bundle": 0.0007, "contrast": 0.34, "clouding": 0.061, "cloud_length": 11 } } },
+            { "stage": "material_tooling", "base": "brushed", "proud": 0.00016 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.405, 0.327, 0.302] },
+            { "stage": "material_dust", "base": "household", "years": 0.009, "preference": { "pit": 3, "reach": 0.0017 } },
+            { "stage": "material_abrasion", "base": "handled" }
         ]
     },
     {
@@ -1839,58 +423,10 @@
         "reference": "Birch Veneer_Textures",
         "width": 0.49,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0.16,
-                    0
-                ],
-                "direction": 1.5707963,
-                "distance": 0.15,
-                "face_scatter": 0.045,
-                "pith_scatter": 0.05,
-                "dip": 0.012,
-                "dip_scatter": 0.048,
-                "angle": 0.78
-            },
-            {
-                "stage": "material_log",
-                "base": "birch",
-                "wood": {
-                    "ring": 0.0031
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22
-                    },
-                    "sweep": 0.005
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.028,
-                        "variety": 0.038,
-                        "bundle": 0.00066,
-                        "contrast": 0.14,
-                        "length": 0.02
-                    }
-                }
-            },
-            {
-                "stage": "material_tooling",
-                "base": "sanded",
-                "proud": 0.00009
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.48,
-                    0.508,
-                    0.553
-                ],
-                "roughness": 0.43
-            }
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.16, 0], "direction": 1.5707963, "distance": 0.15, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.012, "dip_scatter": 0.048, "angle": 0.78 },
+            { "stage": "material_log", "base": "birch", "wood": { "ring": 0.0031 }, "stem": { "years": { "vigor": 0.22 }, "sweep": 0.005 }, "grain": { "fibers": { "clouding": 0.028, "variety": 0.038, "bundle": 0.00066, "contrast": 0.14, "length": 0.02 } } },
+            { "stage": "material_tooling", "base": "sanded", "proud": 0.00009 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.48, 0.508, 0.553], "roughness": 0.43 }
         ]
     },
     {
@@ -1898,55 +434,13 @@
         "reference": "Cutting Board Wood_Textures",
         "width": 0.38,
         "formed": [
-            {
-                "stage": "material_units",
-                "base": "panel",
-                "size": [
-                    0.44,
-                    0.017
-                ]
-            },
-            {
-                "stage": "material_sawing",
-                "base": "plain_shorts"
-            },
-            {
-                "stage": "material_log",
-                "base": "maple",
-                "grain": {
-                    "fibers": {
-                        "contrast": 0.34,
-                        "bundle": 0.0007,
-                        "variety": 0.17,
-                        "clouding": 0.08
-                    }
-                }
-            },
-            {
-                "stage": "material_tooling",
-                "base": "planed",
-                "proud": 0.00021
-            },
-            {
-                "stage": "material_pointing",
-                "base": "glue_line"
-            },
-            {
-                "stage": "material_oiling",
-                "base": "linseed",
-                "tint": [
-                    0.426,
-                    0.333,
-                    0.235
-                ]
-            },
-            {
-                "stage": "material_scratches",
-                "base": "keys",
-                "strokes": {
-                    "density": 0.019
-                }
-            }
+            { "stage": "material_units", "base": "panel", "size": [0.44, 0.017] },
+            { "stage": "material_sawing", "base": "plain_shorts" },
+            { "stage": "material_log", "base": "maple", "grain": { "fibers": { "contrast": 0.34, "bundle": 0.0007, "variety": 0.17, "clouding": 0.08 } } },
+            { "stage": "material_tooling", "base": "planed", "proud": 0.00021 },
+            { "stage": "material_pointing", "base": "glue_line" },
+            { "stage": "material_oiling", "base": "linseed", "tint": [0.426, 0.333, 0.235] },
+            { "stage": "material_scratches", "base": "keys", "strokes": { "density": 0.019 } }
         ]
     },
     {
@@ -1954,64 +448,16 @@
         "reference": "Maple Veneer_Textures",
         "width": 0.41,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0.202,
-                    0
-                ],
-                "direction": 1.5707963,
-                "distance": 0.081,
-                "face_scatter": 0.045,
-                "pith_scatter": 0.05,
-                "dip": 0.013,
-                "dip_scatter": 0.048,
-                "angle": 0.25
-            },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.202, 0], "direction": 1.5707963, "distance": 0.081, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.013, "dip_scatter": 0.048, "angle": 0.25 },
             {
                 "stage": "material_log",
                 "base": "maple",
-                "wood": {
-                    "ring": 0.003,
-                    "deposit_share": 0.65
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22
-                    },
-                    "sweep": 0.005,
-                    "swells": {
-                        "amplitude": 0.006,
-                        "wavelength": 0.156,
-                        "hinge": 0.356
-                    }
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.086,
-                        "variety": 0.038,
-                        "bundle": 0.00109,
-                        "contrast": 0.072,
-                        "length": 0.043
-                    }
-                }
+                "wood": { "ring": 0.003, "deposit_share": 0.65 },
+                "stem": { "years": { "vigor": 0.22 }, "sweep": 0.005, "swells": { "amplitude": 0.006, "wavelength": 0.156, "hinge": 0.356 } },
+                "grain": { "fibers": { "clouding": 0.086, "variety": 0.038, "bundle": 0.00109, "contrast": 0.072, "length": 0.043 } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "sanded",
-                "proud": 0.000041
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.853,
-                    0.7,
-                    0.52
-                ],
-                "roughness": 0.43
-            }
+            { "stage": "material_tooling", "base": "sanded", "proud": 0.000041 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.853, 0.7, 0.52], "roughness": 0.43 }
         ]
     },
     {
@@ -2019,84 +465,16 @@
         "reference": "Oak Veneer 2_Textures",
         "width": 0.64,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0.111,
-                    0
-                ],
-                "direction": 1.5707963,
-                "distance": 0.061,
-                "face_scatter": 0.031,
-                "pith_scatter": 0.05,
-                "dip": 0.017,
-                "dip_scatter": 0.048,
-                "seed": 16
-            },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.111, 0], "direction": 1.5707963, "distance": 0.061, "face_scatter": 0.031, "pith_scatter": 0.05, "dip": 0.017, "dip_scatter": 0.048, "seed": 16 },
             {
                 "stage": "material_log",
                 "base": "oak",
-                "wood": {
-                    "ring": 0.00265,
-                    "extractive": [
-                        0.266,
-                        0.14,
-                        0.064
-                    ],
-                    "affinity": -0.465,
-                    "extractive_share": 0.305,
-                    "deposit_share": 0.62,
-                    "earlywood_vessels": {
-                        "plugged": 0.51
-                    }
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22,
-                        "extractives": {
-                            "contrast": 0.32
-                        },
-                        "latewood": {
-                            "contrast": 0.24
-                        }
-                    },
-                    "sweep": 0.006,
-                    "swells": {
-                        "wavelength": 0.063,
-                        "amplitude": 0.0054,
-                        "hinge": 0.394
-                    },
-                    "sweep_span": 0.55
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.089,
-                        "variety": 0.105,
-                        "bundle": 0.00046,
-                        "contrast": 0.246,
-                        "length": 0.006,
-                        "fray": 0.00018,
-                        "hue": 0.04,
-                        "soaking": 0.11
-                    }
-                }
+                "wood": { "ring": 0.00265, "extractive": [0.266, 0.14, 0.064], "affinity": -0.465, "extractive_share": 0.305, "deposit_share": 0.62, "earlywood_vessels": { "plugged": 0.51 } },
+                "stem": { "years": { "vigor": 0.22, "extractives": { "contrast": 0.32 }, "latewood": { "contrast": 0.24 } }, "sweep": 0.006, "swells": { "wavelength": 0.063, "amplitude": 0.0054, "hinge": 0.394 }, "sweep_span": 0.55 },
+                "grain": { "fibers": { "clouding": 0.089, "variety": 0.105, "bundle": 0.00046, "contrast": 0.246, "length": 0.006, "fray": 0.00018, "hue": 0.04, "soaking": 0.11 } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "sanded",
-                "proud": 0.000031
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.535,
-                    0.284,
-                    0.126
-                ],
-                "roughness": 0.325
-            }
+            { "stage": "material_tooling", "base": "sanded", "proud": 0.000031 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.535, 0.284, 0.126], "roughness": 0.325 }
         ]
     },
     {
@@ -2104,67 +482,16 @@
         "reference": "Pear Tirano_Flying Arch",
         "width": 0.58,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0.19,
-                    0
-                ],
-                "direction": 1.5707963,
-                "distance": 0.15,
-                "face_scatter": 0.045,
-                "pith_scatter": 0.05,
-                "dip": 0.004,
-                "dip_scatter": 0.017,
-                "angle": 1.25
-            },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.19, 0], "direction": 1.5707963, "distance": 0.15, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.004, "dip_scatter": 0.017, "angle": 1.25 },
             {
                 "stage": "material_log",
                 "base": "pear",
-                "wood": {
-                    "ring": 0.0022,
-                    "heartwood": [
-                        0.618,
-                        0.364,
-                        0.213
-                    ]
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22
-                    },
-                    "sweep": 0.005
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.135,
-                        "variety": 0.105,
-                        "bundle": 0.00032,
-                        "contrast": 0.248,
-                        "length": 0.007,
-                        "cloud_length": 16,
-                        "cloud": 0.007,
-                        "hue": 0.039
-                    }
-                }
+                "wood": { "ring": 0.0022, "heartwood": [0.618, 0.364, 0.213] },
+                "stem": { "years": { "vigor": 0.22 }, "sweep": 0.005 },
+                "grain": { "fibers": { "clouding": 0.135, "variety": 0.105, "bundle": 0.00032, "contrast": 0.248, "length": 0.007, "cloud_length": 16, "cloud": 0.007, "hue": 0.039 } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "sanded",
-                "proud": 0
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.916,
-                    0.911,
-                    0.629
-                ],
-                "roughness": 0.37,
-                "uptake": 0.49
-            }
+            { "stage": "material_tooling", "base": "sanded", "proud": 0 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.916, 0.911, 0.629], "roughness": 0.37, "uptake": 0.49 }
         ]
     },
     {
@@ -2172,81 +499,17 @@
         "reference": "Pine Avola White_Flying Arch",
         "width": 0.62,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0.156,
-                    0
-                ],
-                "direction": 1.5707963,
-                "distance": 0.15,
-                "face_scatter": 0.045,
-                "pith_scatter": 0.05,
-                "dip": 0.003,
-                "dip_scatter": 0.019,
-                "angle": 1.22
-            },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.156, 0], "direction": 1.5707963, "distance": 0.15, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.003, "dip_scatter": 0.019, "angle": 1.22 },
             {
                 "stage": "material_log",
                 "base": "select_pine",
-                "wood": {
-                    "ring": 0.00193,
-                    "heartwood": [
-                        0.798,
-                        0.626,
-                        0.471
-                    ],
-                    "sapwood": [
-                        0.811,
-                        0.65,
-                        0.514
-                    ],
-                    "latewood": 0.27,
-                    "living_variety": 0.07
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.32
-                    },
-                    "sweep": 0.005,
-                    "base": "pole",
-                    "radius": 0.25,
-                    "swells": {
-                        "amplitude": 0.004,
-                        "wavelength": 0.107
-                    }
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.055,
-                        "variety": 0.044,
-                        "bundle": 0.00066,
-                        "contrast": 0.195,
-                        "length": 0.037,
-                        "hue": 0.032
-                    }
-                }
+                "wood": { "ring": 0.00193, "heartwood": [0.798, 0.626, 0.471], "sapwood": [0.811, 0.65, 0.514], "latewood": 0.27, "living_variety": 0.07 },
+                "stem": { "years": { "vigor": 0.32 }, "sweep": 0.005, "base": "pole", "radius": 0.25, "swells": { "amplitude": 0.004, "wavelength": 0.107 } },
+                "grain": { "fibers": { "clouding": 0.055, "variety": 0.044, "bundle": 0.00066, "contrast": 0.195, "length": 0.037, "hue": 0.032 } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "sanded",
-                "proud": 0
-            },
-            {
-                "stage": "material_filling",
-                "base": "lime"
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.948,
-                    0.979,
-                    0.995
-                ],
-                "roughness": 0.58
-            }
+            { "stage": "material_tooling", "base": "sanded", "proud": 0 },
+            { "stage": "material_filling", "base": "lime" },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.948, 0.979, 0.995], "roughness": 0.58 }
         ]
     },
     {
@@ -2254,32 +517,10 @@
         "reference": "Sand Blasted Black Ash Wood_Flying Arch",
         "width": 0.51,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "mixed_sawn"
-            },
-            {
-                "stage": "material_log",
-                "base": "ash",
-                "wood": {
-                    "ring": 0.00218
-                }
-            },
-            {
-                "stage": "material_abrasion",
-                "base": "sandblasted"
-            },
-            {
-                "stage": "material_oiling",
-                "base": "ebonized",
-                "roughness": 0.53,
-                "tint": [
-                    0.003,
-                    0.0027,
-                    0.0027
-                ],
-                "uptake": 1.48
-            }
+            { "stage": "material_sawing", "base": "mixed_sawn" },
+            { "stage": "material_log", "base": "ash", "wood": { "ring": 0.00218 } },
+            { "stage": "material_abrasion", "base": "sandblasted" },
+            { "stage": "material_oiling", "base": "ebonized", "roughness": 0.53, "tint": [0.003, 0.0027, 0.0027], "uptake": 1.48 }
         ]
     },
     {
@@ -2287,83 +528,16 @@
         "reference": "Walnut Veneer_Textures",
         "width": 0.59,
         "formed": [
-            {
-                "stage": "material_sawing",
-                "base": "crown_random",
-                "leaf": [
-                    0.144,
-                    0
-                ],
-                "direction": 1.5707963,
-                "distance": 0.079,
-                "face_scatter": 0.045,
-                "pith_scatter": 0.05,
-                "dip": 0.006,
-                "dip_scatter": 0.014,
-                "angle": 0.95,
-                "angle_scatter": 0.35,
-                "seed": 8
-            },
+            { "stage": "material_sawing", "base": "crown_random", "leaf": [0.144, 0], "direction": 1.5707963, "distance": 0.079, "face_scatter": 0.045, "pith_scatter": 0.05, "dip": 0.006, "dip_scatter": 0.014, "angle": 0.95, "angle_scatter": 0.35, "seed": 8 },
             {
                 "stage": "material_log",
                 "base": "walnut",
-                "wood": {
-                    "ring": 0.00378,
-                    "heartwood": [
-                        0.268,
-                        0.152,
-                        0.087
-                    ],
-                    "extractive_share": 0.51,
-                    "extractive": [
-                        0.121,
-                        0.063,
-                        0.034
-                    ]
-                },
-                "stem": {
-                    "years": {
-                        "vigor": 0.22,
-                        "extractives": {
-                            "contrast": 0.69
-                        }
-                    },
-                    "sweep": 0.005,
-                    "swells": {
-                        "wavelength": 0.125,
-                        "hinge": 0.35,
-                        "amplitude": 0.007
-                    }
-                },
-                "grain": {
-                    "fibers": {
-                        "clouding": 0.18,
-                        "variety": 0.18,
-                        "bundle": 0.00048,
-                        "contrast": 0.28,
-                        "length": 0.017,
-                        "hue": 0.038,
-                        "soaking": 0.08,
-                        "cloud_length": 4,
-                        "cloud": 0.026
-                    }
-                }
+                "wood": { "ring": 0.00378, "heartwood": [0.268, 0.152, 0.087], "extractive_share": 0.51, "extractive": [0.121, 0.063, 0.034] },
+                "stem": { "years": { "vigor": 0.22, "extractives": { "contrast": 0.69 } }, "sweep": 0.005, "swells": { "wavelength": 0.125, "hinge": 0.35, "amplitude": 0.007 } },
+                "grain": { "fibers": { "clouding": 0.18, "variety": 0.18, "bundle": 0.00048, "contrast": 0.28, "length": 0.017, "hue": 0.038, "soaking": 0.08, "cloud_length": 4, "cloud": 0.026 } }
             },
-            {
-                "stage": "material_tooling",
-                "base": "sanded",
-                "proud": 0.000031
-            },
-            {
-                "stage": "material_oiling",
-                "base": "brown",
-                "tint": [
-                    0.8,
-                    0.575,
-                    0.365
-                ],
-                "roughness": 0.33
-            }
+            { "stage": "material_tooling", "base": "sanded", "proud": 0.000031 },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.8, 0.575, 0.365], "roughness": 0.33 }
         ]
     }
 ]

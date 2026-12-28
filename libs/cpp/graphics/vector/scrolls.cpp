@@ -107,11 +107,18 @@ struct Joint {
         const auto approach = gap.center - static_cast<double>(turn) * limit * normal(way) - edge.from;
         const double run = simd_dot(approach, normal(tangent)) / std::sin(angle);
         const double past = simd_dot(approach - run * way, tangent);
-        return past >= 0.0 && past <= span && run > 0.0
-                   ? std::optional{Joint{
-                         .start = edge.from + past * tangent, .tangent = tangent, .heading = way, .length = run, .radius = limit, .offset = edge.offset + past, .stem = edge.stem, .rank = edge.rank + 1U, .sense = turn
-                     }}
-                   : std::nullopt;
+        return past >= 0.0 && past <= span && run > 0.0 ? std::optional{Joint{
+                                                              .start = edge.from + past * tangent,
+                                                              .tangent = tangent,
+                                                              .heading = way,
+                                                              .length = run,
+                                                              .radius = limit,
+                                                              .offset = edge.offset + past,
+                                                              .stem = edge.stem,
+                                                              .rank = edge.rank + 1U,
+                                                              .sense = turn
+                                                          }}
+                                                        : std::nullopt;
     }
 };
 

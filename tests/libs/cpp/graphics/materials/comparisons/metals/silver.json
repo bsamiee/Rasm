@@ -4,48 +4,10 @@
         "reference": "Cast Silver Metal_13363_Poliigon",
         "width": 0.3,
         "formed": [
-            {
-                "stage": "material_alloy",
-                "base": "silver"
-            },
-            {
-                "stage": "material_metal_finish",
-                "base": "sand_skin",
-                "loss": 0.052,
-                "dents": {
-                    "grains": {
-                        "depth": -0.035,
-                        "ridge": 0.0000035
-                    }
-                },
-                "waves": [
-                    {
-                        "amplitude": 0.000023,
-                        "wavelength": 0.009,
-                        "stretch": 1.2
-                    }
-                ]
-            },
-            {
-                "stage": "material_metal_finish",
-                "base": "gas_pores",
-                "dents": {
-                    "pores": {
-                        "depth": 0.115,
-                        "share": 0.0018,
-                        "size": 0.0012
-                    }
-                }
-            },
-            {
-                "stage": "material_tarnish",
-                "base": "silver",
-                "age": 0.5,
-                "thickness": 0.005,
-                "spread": 0.12,
-                "size": 0.028,
-                "rubbed": 0.00032
-            }
+            { "stage": "material_alloy", "base": "silver" },
+            { "stage": "material_metal_finish", "base": "sand_skin", "loss": 0.052, "dents": { "grains": { "depth": -0.035, "ridge": 0.0000035 } }, "waves": [{ "amplitude": 0.000023, "wavelength": 0.009, "stretch": 1.2 }] },
+            { "stage": "material_metal_finish", "base": "gas_pores", "dents": { "pores": { "depth": 0.115, "share": 0.0018, "size": 0.0012 } } },
+            { "stage": "material_tarnish", "base": "silver", "age": 0.5, "thickness": 0.005, "spread": 0.12, "size": 0.028, "rubbed": 0.00032 }
         ]
     }
 ]

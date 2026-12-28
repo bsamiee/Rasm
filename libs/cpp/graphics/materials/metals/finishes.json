@@ -24,7 +24,9 @@
     },
     "material_metal_finish": {
         "fresh_cut": { "tool": { "share": 1.0 }, "roughness": 0.17, "mottle": 0.1, "mottle_size": 0.02, "haze": 0.1, "haze_spread": 0.3 },
-        "roll_ground": { "lane": 0.0016, "loss": 0.075,
+        "roll_ground": {
+            "lane": 0.0016,
+            "loss": 0.075,
             "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "synonyms": ["mill finish", "cold rolled", "rolled", "mild steel", "cold-rolled steel", "bare steel plate", "sheet", "plate"],
             "waves": ["sheet", "buffed"],
@@ -71,9 +73,22 @@
         },
         "mirror_polish": { "synonyms": ["mirror finish", "No. 8 finish", "mirror", "polished", "high polish"], "base": "buff", "waves": ["sheet", "buffed"], "seed": 110 },
         "clouded_polish": { "source": "A mirror its owner has wiped for years. Assumed", "base": "mirror_polish", "roughness": 0.13, "mottle": 0.9, "mottle_size": 0.05, "haze": 0.15, "haze_spread": 0.3, "seed": 270 },
-        "polish": { "lane": 0.00042, "loss": 0.055, "tool": { "grit": { "grooves": "polish_lines", "abundance": 2.0, "unevenness": 0.1132, "pad": 0.08, "grades": 2 }, "share": 1.0, "removal": 3e-6, "bridging": 0.01 }, "roughness": 0.12, "mottle": 0.12, "mottle_size": 0.03, "haze": 0.06, "haze_spread": 0.3, "waves": ["sheet", "buffed"], "seed": 260 },
+        "polish": {
+            "lane": 0.00042,
+            "loss": 0.055,
+            "tool": { "grit": { "grooves": "polish_lines", "abundance": 2.0, "unevenness": 0.1132, "pad": 0.08, "grades": 2 }, "share": 1.0, "removal": 3e-6, "bridging": 0.01 },
+            "roughness": 0.12,
+            "mottle": 0.12,
+            "mottle_size": 0.03,
+            "haze": 0.06,
+            "haze_spread": 0.3,
+            "waves": ["sheet", "buffed"],
+            "seed": 260
+        },
         "handling": { "tool": { "grit": { "grooves": "scuffs_light", "abundance": 2.0, "pad": 1.0, "grades": 3 }, "share": 1.0 }, "roughness": 0.2, "mottle": 0.9, "mottle_size": 0.05, "haze": 0.15, "haze_spread": 0.3, "seed": 271 },
-        "belt_80": { "lane": 0.00125, "loss": 0.16,
+        "belt_80": {
+            "lane": 0.00125,
+            "loss": 0.16,
             "source": "Stainless sheet ground by grit 80 to 600 (Materials 2012, 5:2773): roughness grows as the grain to the power 0.55, so a finer grain cuts deeper for its size, and as wide as a round one. Ra by this belt 0.84 simulated, Sa 0.81 measured",
             "base": "fresh_cut",
             "tool": { "grit": { "grooves": "belt", "mesh": 80.0, "bite": [0.26833, 0.018], "abundance": 2.0, "unevenness": 0.1132, "pad": 0.09, "lap": 0.4, "stroke": 0.9, "grades": 2 }, "removal": 2.5e-5, "bridging": 0.02 },
@@ -86,7 +101,8 @@
         "long_belt": { "lane": 0.00095, "loss": 0.18, "base": "fresh_cut", "tool": { "grit": { "grooves": "hairline", "abundance": 2.5, "unevenness": 0.1132, "pad": 0.12, "lap": 0.4, "grades": 4 }, "removal": 1.2e-5, "bridging": 0.05 }, "seed": 140 },
         "caustic": { "base": "fresh_cut", "tool": { "removal": 3e-6 }, "roughness": 0.3, "haze": 0.2, "etch": 0.5, "seed": 352 },
         "ferric": { "base": "fresh_cut", "tool": { "removal": 1.2e-5 }, "roughness": 0.24, "etch": 1.0, "seed": 351 },
-        "sand_skin": { "loss": 0.23,
+        "sand_skin": {
+            "loss": 0.23,
             "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 17",
             "base": "fresh_cut",
             "dents": [{ "name": "grains", "share": 2.5, "size": 0.0006, "least": 0.3, "abundance": 0.8, "depth": -0.175, "spread": 0.8, "easing": 1.0, "ridge": 1.2e-5, "halvings": 2 }],
@@ -120,7 +136,9 @@
             "etch": 0.1,
             "seed": 42
         },
-        "radial": { "lane": 0.00078, "loss": 0.21,
+        "radial": {
+            "lane": 0.00078,
+            "loss": 0.21,
             "synonyms": ["sunburst", "sunray", "radial brushed", "radial steel", "sunray stainless", "radial brushed stainless"],
             "base": "fresh_cut",
             "tool": { "grit": { "grooves": "wheel", "abundance": 2.5, "unevenness": 0.226, "pad": 0.006, "lap": 0.4, "grades": 4 }, "lay": { "center": [0.15, 0.15], "spot": 100.0 }, "removal": 1e-5, "bridging": 0.02 },

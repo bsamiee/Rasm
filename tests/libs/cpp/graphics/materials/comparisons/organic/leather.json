@@ -4,55 +4,9 @@
         "reference": "Brown Leather_Poly Haven",
         "width": 0.4,
         "formed": [
-            {
-                "stage": "material_hide",
-                "base": "cow",
-                "anatomy": {
-                    "base": "side",
-                    "heading": 1.5708
-                },
-                "grain": {
-                    "base": "pulled",
-                    "strain": 0.72,
-                    "width": 0.35,
-                    "steepness": 0.79,
-                    "bend": 0.037
-                },
-                "folds": {
-                    "steepness": 0
-                }
-            },
-            {
-                "stage": "material_dye",
-                "base": "logwood",
-                "color": [
-                    0.073,
-                    0.021,
-                    0.0037
-                ],
-                "depth": 1.316,
-                "flexing": 0.08,
-                "absorption": 0.09,
-                "mottling": 0.018,
-                "reach": 0.0013,
-                "retention": 0.235,
-                "penetration": 0.000046
-            },
-            {
-                "stage": "material_paint",
-                "coats": [
-                    {
-                        "name": "finish",
-                        "film": {
-                            "base": "patent",
-                            "thickness": 0.00002,
-                            "leveling": 0.000009,
-                            "roughness": 0.62
-                        },
-                        "seed": 1
-                    }
-                ]
-            }
+            { "stage": "material_hide", "base": "cow", "anatomy": { "base": "side", "heading": 1.5708 }, "grain": { "base": "pulled", "strain": 0.72, "width": 0.35, "steepness": 0.79, "bend": 0.037 }, "folds": { "steepness": 0 } },
+            { "stage": "material_dye", "base": "logwood", "color": [0.073, 0.021, 0.0037], "depth": 1.316, "flexing": 0.08, "absorption": 0.09, "mottling": 0.018, "reach": 0.0013, "retention": 0.235, "penetration": 0.000046 },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 0.00002, "leveling": 0.000009, "roughness": 0.62 }, "seed": 1 }] }
         ]
     },
     {
@@ -60,73 +14,19 @@
         "reference": "Calfskin Leather Mariposa Emboss_Substance",
         "width": 0.25,
         "formed": [
-            {
-                "stage": "material_hide",
-                "base": "calf",
-                "grain": {
-                    "rows": {
-                        "pitch": [
-                            0.0019,
-                            0.0017
-                        ]
-                    },
-                    "joined": [
-                        1,
-                        1
-                    ],
-                    "steepness": 0.12
-                },
-                "body": {
-                    "color": [
-                        0.84,
-                        0.5,
-                        0.27
-                    ]
-                }
-            },
-            {
-                "stage": "material_dye",
-                "base": "cognac",
-                "color": [
-                    0.89,
-                    0.58,
-                    0.35
-                ],
-                "depth": 0.932,
-                "absorption": 0.09,
-                "mottling": 0.018,
-                "reach": 0.0013,
-                "flexing": 0.08,
-                "retention": 0.235,
-                "penetration": 0.000046
-            },
-            {
-                "stage": "material_oiling",
-                "base": "fatliquor",
-                "uptake": 0.08
-            },
+            { "stage": "material_hide", "base": "calf", "grain": { "rows": { "pitch": [0.0019, 0.0017] }, "joined": [1, 1], "steepness": 0.12 }, "body": { "color": [0.84, 0.5, 0.27] } },
+            { "stage": "material_dye", "base": "cognac", "color": [0.89, 0.58, 0.35], "depth": 0.932, "absorption": 0.09, "mottling": 0.018, "reach": 0.0013, "flexing": 0.08, "retention": 0.235, "penetration": 0.000046 },
+            { "stage": "material_oiling", "base": "fatliquor", "uptake": 0.08 },
             {
                 "stage": "material_pressing",
                 "base": "blind_tooled",
                 "plane": {
                     "field": "damask",
                     "knots": [
-                        [
-                            -0.0016,
-                            0.00022
-                        ],
-                        [
-                            -0.00028,
-                            -0.00034
-                        ],
-                        [
-                            0.00028,
-                            -0.00034
-                        ],
-                        [
-                            0.0016,
-                            0.00022
-                        ]
+                        [-0.0016, 0.00022],
+                        [-0.00028, -0.00034],
+                        [0.00028, -0.00034],
+                        [0.0016, 0.00022]
                     ],
                     "blend": "linear"
                 },
@@ -134,138 +34,32 @@
                 "darkening": 0.48,
                 "glazing": 0.12
             },
-            {
-                "stage": "material_paint",
-                "coats": [
-                    {
-                        "name": "finish",
-                        "film": {
-                            "base": "patent",
-                            "thickness": 0.00002,
-                            "leveling": 0.0001,
-                            "roughness": 0.41
-                        }
-                    }
-                ]
-            }
+            { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 0.00002, "leveling": 0.0001, "roughness": 0.41 } }] }
         ],
         "fields": {
             "foliage": {
                 "stage": "field_stroke",
-                "period": [
-                    0.076,
-                    0.076
-                ],
+                "period": [0.076, 0.076],
                 "width": 1,
                 "reach": 0.002,
                 "waypoints": {
                     "unit": 0.001,
                     "region": "M1 1H75V75H1Z",
                     "leaf": "M0 0C.36 -.54 .68 -.95 1.4 -.8Q1.12 -.44 1.02 -.19Q1.54 -.44 2 0Q1.54 .44 1.02 .19Q1.12 .44 1.4 .8C.68 .95 .36 .54 0 0ZM0 0Q.45 .12 .91 0",
-                    "scroll": {
-                        "width": 0.68,
-                        "clearance": 0.6188,
-                        "leaf": 11,
-                        "angle": 0.82,
-                        "turn": 8.2,
-                        "shrink": 0.74,
-                        "taper": 0.91,
-                        "axis": [
-                            1,
-                            -1
-                        ],
-                        "balance": 0,
-                        "ranks": 5
-                    }
+                    "scroll": { "width": 0.68, "clearance": 0.6188, "leaf": 11, "angle": 0.82, "turn": 8.2, "shrink": 0.74, "taper": 0.91, "axis": [1, -1], "balance": 0, "ranks": 5 }
                 }
             },
             "petals": {
                 "stage": "field_shape",
                 "depth": 2,
-                "place": {
-                    "origin": [
-                        0.038,
-                        0.038,
-                        0
-                    ]
-                },
+                "place": { "origin": [0.038, 0.038, 0] },
                 "figures": [
-                    {
-                        "base": "tiled",
-                        "shape": {
-                            "frame": {
-                                "rows": {
-                                    "[0]": [
-                                        0.076,
-                                        0
-                                    ],
-                                    "[1]": [
-                                        0,
-                                        0.076
-                                    ]
-                                }
-                            },
-                            "second": [
-                                1,
-                                0,
-                                2,
-                                0
-                            ]
-                        }
-                    },
-                    {
-                        "base": "turned",
-                        "shape": {
-                            "second": [
-                                8,
-                                0,
-                                1,
-                                0
-                            ],
-                            "frame": {
-                                "rows": {
-                                    "[2]": [
-                                        0,
-                                        0.008
-                                    ]
-                                }
-                            }
-                        }
-                    },
-                    {
-                        "base": "oval",
-                        "shape": {
-                            "frame": {
-                                "rows": {
-                                    "[2]": [
-                                        0,
-                                        -0.008
-                                    ]
-                                }
-                            },
-                            "first": [
-                                0.0021,
-                                0.006,
-                                2,
-                                0
-                            ],
-                            "second": [
-                                -0.38,
-                                0.15,
-                                0,
-                                0
-                            ]
-                        }
-                    }
+                    { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.076, 0], "[1]": [0, 0.076] } }, "second": [1, 0, 2, 0] } },
+                    { "base": "turned", "shape": { "second": [8, 0, 1, 0], "frame": { "rows": { "[2]": [0, 0.008] } } } },
+                    { "base": "oval", "shape": { "frame": { "rows": { "[2]": [0, -0.008] } }, "first": [0.0021, 0.006, 2, 0], "second": [-0.38, 0.15, 0, 0] } }
                 ]
             },
-            "damask": {
-                "stage": "field_combination",
-                "operation": "least",
-                "first": "foliage",
-                "second": "petals",
-                "share": 1
-            }
+            "damask": { "stage": "field_combination", "operation": "least", "first": "foliage", "second": "petals", "share": 1 }
         }
     },
     {
@@ -276,61 +70,11 @@
             {
                 "stage": "material_hide",
                 "base": "calf",
-                "grain": {
-                    "rows": {
-                        "pitch": [
-                            0.00226,
-                            0.00188
-                        ],
-                        "irregularity": 0.75
-                    },
-                    "steepness": 0.316,
-                    "strain": 0.77,
-                    "width": 0.217,
-                    "sets": 2,
-                    "persistence": 0.44,
-                    "patching": 0.29,
-                    "fullness": 1.42,
-                    "joined": [
-                        1.34,
-                        1
-                    ],
-                    "ratio": 0.57
-                },
-                "folds": {
-                    "base": "folded",
-                    "lines": {
-                        "spacing": 0.008,
-                        "length": 0.045,
-                        "aperture": 0.00058
-                    },
-                    "steepness": 0.28
-                }
+                "grain": { "rows": { "pitch": [0.00226, 0.00188], "irregularity": 0.75 }, "steepness": 0.316, "strain": 0.77, "width": 0.217, "sets": 2, "persistence": 0.44, "patching": 0.29, "fullness": 1.42, "joined": [1.34, 1], "ratio": 0.57 },
+                "folds": { "base": "folded", "lines": { "spacing": 0.008, "length": 0.045, "aperture": 0.00058 }, "steepness": 0.28 }
             },
-            {
-                "stage": "material_dye",
-                "base": "cognac",
-                "color": [
-                    0.37,
-                    0.066,
-                    0.029
-                ],
-                "depth": 1.617,
-                "penetration": 0.000046,
-                "flexing": 0.08,
-                "absorption": 0.09,
-                "mottling": 0.069,
-                "reach": 0.0022,
-                "retention": 0.37
-            },
-            {
-                "stage": "material_oiling",
-                "base": "currying_oil",
-                "uptake": 0.21,
-                "burnish": 0.12,
-                "pull": 0.51,
-                "roughness": 0.42
-            }
+            { "stage": "material_dye", "base": "cognac", "color": [0.37, 0.066, 0.029], "depth": 1.617, "penetration": 0.000046, "flexing": 0.08, "absorption": 0.09, "mottling": 0.069, "reach": 0.0022, "retention": 0.37 },
+            { "stage": "material_oiling", "base": "currying_oil", "uptake": 0.21, "burnish": 0.12, "pull": 0.51, "roughness": 0.42 }
         ]
     },
     {
@@ -338,39 +82,8 @@
         "reference": "Leather 030_ambientCG#procedural",
         "width": 0.45,
         "formed": [
-            {
-                "stage": "material_hide",
-                "base": "cow",
-                "grain": {
-                    "base": "pebble",
-                    "strain": 0.61,
-                    "patching": 0.068,
-                    "sets": 2,
-                    "fullness": 1.45,
-                    "width": 0.235,
-                    "persistence": 0.41,
-                    "joined": [
-                        1.03,
-                        1
-                    ],
-                    "steepness": 0.51
-                },
-                "folds": {
-                    "steepness": 0.04
-                },
-                "matting": 0.23
-            },
-            {
-                "stage": "material_dye",
-                "base": "mahogany",
-                "flexing": 0.08,
-                "mottling": 0.018,
-                "reach": 0.0013,
-                "depth": 1.652,
-                "absorption": 0.09,
-                "retention": 0.235,
-                "penetration": 0.000046
-            }
+            { "stage": "material_hide", "base": "cow", "grain": { "base": "pebble", "strain": 0.61, "patching": 0.068, "sets": 2, "fullness": 1.45, "width": 0.235, "persistence": 0.41, "joined": [1.03, 1], "steepness": 0.51 }, "folds": { "steepness": 0.04 }, "matting": 0.23 },
+            { "stage": "material_dye", "base": "mahogany", "flexing": 0.08, "mottling": 0.018, "reach": 0.0013, "depth": 1.652, "absorption": 0.09, "retention": 0.235, "penetration": 0.000046 }
         ]
     },
     {
@@ -408,71 +121,10 @@
         "reference": "Plain Leather_Textures",
         "width": 0.2,
         "formed": [
-            {
-                "stage": "material_hide",
-                "base": "calf",
-                "folds": {
-                    "base": "folded",
-                    "steepness": 0.24,
-                    "lines": {
-                        "spacing": 0.008,
-                        "length": 0.05,
-                        "turn": 0.9,
-                        "spread": 0.8,
-                        "share": 0.85,
-                        "bands": {
-                            "share": 0.75
-                        }
-                    }
-                },
-                "grain": {
-                    "rows": {
-                        "pitch": [
-                            0.0009,
-                            0.0008
-                        ]
-                    },
-                    "joined": [
-                        3,
-                        1
-                    ],
-                    "steepness": 0.12
-                }
-            },
-            {
-                "stage": "material_dye",
-                "base": "cognac",
-                "color": [
-                    0.116,
-                    0.044,
-                    0.02
-                ],
-                "depth": 1.18,
-                "absorption": 0.09,
-                "mottling": 0.018,
-                "reach": 0.0013,
-                "flexing": 0.08,
-                "retention": 0.235,
-                "penetration": 0.000046
-            },
-            {
-                "stage": "material_oiling",
-                "base": "fatliquor"
-            },
-            {
-                "stage": "material_paint",
-                "coats": [
-                    {
-                        "name": "finish",
-                        "film": {
-                            "base": "patent",
-                            "thickness": 0.00002,
-                            "leveling": 0.0001,
-                            "roughness": 0.37
-                        }
-                    }
-                ]
-            }
+            { "stage": "material_hide", "base": "calf", "folds": { "base": "folded", "steepness": 0.24, "lines": { "spacing": 0.008, "length": 0.05, "turn": 0.9, "spread": 0.8, "share": 0.85, "bands": { "share": 0.75 } } }, "grain": { "rows": { "pitch": [0.0009, 0.0008] }, "joined": [3, 1], "steepness": 0.12 } },
+            { "stage": "material_dye", "base": "cognac", "color": [0.116, 0.044, 0.02], "depth": 1.18, "absorption": 0.09, "mottling": 0.018, "reach": 0.0013, "flexing": 0.08, "retention": 0.235, "penetration": 0.000046 },
+            { "stage": "material_oiling", "base": "fatliquor" },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 0.00002, "leveling": 0.0001, "roughness": 0.37 } }] }
         ]
     },
     {
@@ -483,61 +135,11 @@
             {
                 "stage": "material_hide",
                 "base": "calf",
-                "grain": {
-                    "rows": {
-                        "pitch": [
-                            0.00226,
-                            0.00188
-                        ],
-                        "irregularity": 0.75
-                    },
-                    "joined": [
-                        1.34,
-                        1
-                    ],
-                    "steepness": 0.316,
-                    "strain": 0.77,
-                    "width": 0.217,
-                    "sets": 2,
-                    "persistence": 0.44,
-                    "patching": 0.29,
-                    "fullness": 1.42,
-                    "ratio": 0.57
-                },
-                "folds": {
-                    "base": "folded",
-                    "lines": {
-                        "spacing": 0.008,
-                        "length": 0.045,
-                        "aperture": 0.00058
-                    },
-                    "steepness": 0.28
-                }
+                "grain": { "rows": { "pitch": [0.00226, 0.00188], "irregularity": 0.75 }, "joined": [1.34, 1], "steepness": 0.316, "strain": 0.77, "width": 0.217, "sets": 2, "persistence": 0.44, "patching": 0.29, "fullness": 1.42, "ratio": 0.57 },
+                "folds": { "base": "folded", "lines": { "spacing": 0.008, "length": 0.045, "aperture": 0.00058 }, "steepness": 0.28 }
             },
-            {
-                "stage": "material_dye",
-                "base": "walnut",
-                "color": [
-                    0.363,
-                    0.08,
-                    0.039
-                ],
-                "depth": 1.617,
-                "penetration": 0.000046,
-                "flexing": 0.08,
-                "absorption": 0.09,
-                "mottling": 0.069,
-                "reach": 0.0022,
-                "retention": 0.37
-            },
-            {
-                "stage": "material_oiling",
-                "base": "currying_wax",
-                "uptake": 0.21,
-                "burnish": 0.12,
-                "haze": 0.2,
-                "pull": 0.51
-            }
+            { "stage": "material_dye", "base": "walnut", "color": [0.363, 0.08, 0.039], "depth": 1.617, "penetration": 0.000046, "flexing": 0.08, "absorption": 0.09, "mottling": 0.069, "reach": 0.0022, "retention": 0.37 },
+            { "stage": "material_oiling", "base": "currying_wax", "uptake": 0.21, "burnish": 0.12, "haze": 0.2, "pull": 0.51 }
         ]
     },
     {
@@ -548,80 +150,14 @@
             {
                 "stage": "material_hide",
                 "base": "calf",
-                "grain": {
-                    "rows": {
-                        "pitch": [
-                            0.00104,
-                            0.00078
-                        ]
-                    },
-                    "steepness": 0.94,
-                    "width": 0.47,
-                    "patching": 0.26
-                },
-                "folds": {
-                    "base": "folded",
-                    "steepness": 0.6,
-                    "lines": {
-                        "attitude": {
-                            "strike": 1.5
-                        },
-                        "turn": 0.25,
-                        "spacing": 0.01,
-                        "length": 0.06,
-                        "bands": {
-                            "share": 0.45
-                        },
-                        "aperture": 0.0007
-                    }
-                },
-                "follicles": [
-                    {
-                        "base": "cattle",
-                        "members": 1,
-                        "radius": 0.00006,
-                        "groups": {
-                            "pitch": [
-                                0.0009,
-                                0.0008
-                            ]
-                        }
-                    }
-                ],
+                "grain": { "rows": { "pitch": [0.00104, 0.00078] }, "steepness": 0.94, "width": 0.47, "patching": 0.26 },
+                "folds": { "base": "folded", "steepness": 0.6, "lines": { "attitude": { "strike": 1.5 }, "turn": 0.25, "spacing": 0.01, "length": 0.06, "bands": { "share": 0.45 }, "aperture": 0.0007 } },
+                "follicles": [{ "base": "cattle", "members": 1, "radius": 0.00006, "groups": { "pitch": [0.0009, 0.0008] } }],
                 "plating": 0.172
             },
-            {
-                "stage": "material_dye",
-                "base": "cognac",
-                "color": [
-                    0.019,
-                    0.005,
-                    0.004
-                ],
-                "depth": 1,
-                "absorption": 0.25,
-                "mottling": 0.119,
-                "reach": 0.0012,
-                "flexing": 0.45
-            },
-            {
-                "stage": "material_oiling",
-                "base": "fatliquor"
-            },
-            {
-                "stage": "material_paint",
-                "coats": [
-                    {
-                        "name": "finish",
-                        "film": {
-                            "base": "patent",
-                            "thickness": 0.00002,
-                            "leveling": 0.000021,
-                            "roughness": 0.55
-                        }
-                    }
-                ]
-            }
+            { "stage": "material_dye", "base": "cognac", "color": [0.019, 0.005, 0.004], "depth": 1, "absorption": 0.25, "mottling": 0.119, "reach": 0.0012, "flexing": 0.45 },
+            { "stage": "material_oiling", "base": "fatliquor" },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 0.00002, "leveling": 0.000021, "roughness": 0.55 } }] }
         ]
     },
     {
@@ -647,35 +183,9 @@
         "reference": "Rough Suede Leather_9257_Poliigon",
         "width": 0.3,
         "formed": [
-            {
-                "stage": "material_hide",
-                "base": "calf"
-            },
-            {
-                "stage": "material_buffing",
-                "base": "suede",
-                "nap": {
-                    "length": 0.000295,
-                    "clump": 0.00068
-                },
-                "fibers": {
-                    "depth": 0.000033,
-                    "width": 0.000086
-                }
-            },
-            {
-                "stage": "material_dye",
-                "base": "walnut",
-                "color": [
-                    0.274,
-                    0.107,
-                    0.073
-                ],
-                "depth": 1,
-                "absorption": 0,
-                "mottling": 0.227,
-                "reach": 0.001
-            }
+            { "stage": "material_hide", "base": "calf" },
+            { "stage": "material_buffing", "base": "suede", "nap": { "length": 0.000295, "clump": 0.00068 }, "fibers": { "depth": 0.000033, "width": 0.000086 } },
+            { "stage": "material_dye", "base": "walnut", "color": [0.274, 0.107, 0.073], "depth": 1, "absorption": 0, "mottling": 0.227, "reach": 0.001 }
         ]
     }
 ]

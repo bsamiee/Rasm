@@ -4,35 +4,17 @@
         "medium": "pattern",
         "reference": "persian-ornament",
         "width": 0.172,
-        "families": [
-            "illumination",
-            "illuminated manuscript",
-            "arabesque",
-            "persian ornament"
-        ],
+        "families": ["illumination", "illuminated manuscript", "arabesque", "persian ornament"],
         "source": "Original garden of concentric vines. Gold laid over ochre, green flowering tendrils and a twelve-petal heart on lapis blue. Proportions, spacing and wear are design choices.",
-        "formed": [
-            {
-                "chain": "illuminated_garden"
-            }
-        ]
+        "formed": [{ "chain": "illuminated_garden" }]
     },
     {
         "name": "medallion-beside-a-frontispiece",
         "medium": "pattern",
         "reference": "illumination",
         "width": 0.172,
-        "families": [
-            "illumination",
-            "illuminated manuscript",
-            "arabesque",
-            "persian ornament"
-        ],
+        "families": ["illumination", "illuminated manuscript", "arabesque", "persian ornament"],
         "source": "Original garden of concentric vines. Gold laid over ochre, green flowering tendrils and a twelve-petal heart on lapis blue. Proportions, spacing and wear are design choices.",
-        "formed": [
-            {
-                "chain": "illuminated_garden"
-            }
-        ]
+        "formed": [{ "chain": "illuminated_garden" }]
     }
 ]

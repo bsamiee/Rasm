@@ -22,104 +22,18 @@
             { "chain": "handling_marks" }
         ]
     },
-    {
-        "name": "cast-pitted",
-        "reference": "Pitted Cast Copper Metal_13325_Poliigon",
-        "width": 0.3,
-        "formed": [
-            {
-                "stage": "material_alloy",
-                "base": "copper"
-            },
-            {
-                "chain": "sand_cast_skin"
-            },
-            {
-                "stage": "material_tarnish",
-                "base": "fresh",
-                "thickness": 0.009,
-                "spread": 0.046,
-                "size": 0.013,
-                "rubbed": 0.00005
-            }
-        ]
-    },
+    { "name": "cast-pitted", "reference": "Pitted Cast Copper Metal_13325_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "chain": "sand_cast_skin" }, { "stage": "material_tarnish", "base": "fresh", "thickness": 0.009, "spread": 0.046, "size": 0.013, "rubbed": 0.00005 }] },
     { "name": "polished", "reference": "Polished Copper Metal_13327_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "stage": "material_metal_finish", "base": "mirror_polish" }, { "stage": "material_tarnish", "base": "fresh" }, { "chain": "handling_marks" }] },
     {
         "name": "patina-panels",
         "reference": "Weathered Oxidized Copper Metal WallTexture_11588_Poliigon",
         "width": 2.5,
         "formed": [
-            {
-                "stage": "material_alloy",
-                "base": "copper"
-            },
-            {
-                "stage": "material_metal_finish",
-                "base": "roll_ground",
-                "name": "roll"
-            },
-            {
-                "stage": "material_units",
-                "base": "sheets",
-                "size": [
-                    1.385,
-                    0.278
-                ],
-                "lap": [
-                    0.0018,
-                    0.0006
-                ],
-                "bond": {
-                    "base": "uneven",
-                    "divisions": {
-                        "stretchers": {
-                            "scatter": [
-                                0.29,
-                                0,
-                                0
-                            ]
-                        },
-                        "lapped": {
-                            "scatter": [
-                                0.29,
-                                0,
-                                0
-                            ]
-                        }
-                    }
-                },
-                "angle": 1.570796,
-                "joint": [
-                    0.007,
-                    0.004
-                ],
-                "depth": 0.009
-            },
-            {
-                "stage": "material_profile",
-                "base": "standing_seam",
-                "pitch": 0.278
-            },
-            {
-                "stage": "material_corrosion",
-                "base": "green_copper",
-                "age": 104,
-                "climate": "marine",
-                "system": {
-                    "crust": {
-                        "crystal": 0.0018,
-                        "variation": 0.17,
-                        "relief": 0.19
-                    },
-                    "attack": {
-                        "preference": {
-                            "seam": 1.5,
-                            "reach": 0.012
-                        }
-                    }
-                }
-            }
+            { "stage": "material_alloy", "base": "copper" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
+            { "stage": "material_units", "base": "sheets", "size": [1.385, 0.278], "lap": [0.0018, 0.0006], "bond": { "base": "uneven", "divisions": { "stretchers": { "scatter": [0.29, 0, 0] }, "lapped": { "scatter": [0.29, 0, 0] } } }, "angle": 1.570796, "joint": [0.007, 0.004], "depth": 0.009 },
+            { "stage": "material_profile", "base": "standing_seam", "pitch": 0.278 },
+            { "stage": "material_corrosion", "base": "green_copper", "age": 104, "climate": "marine", "system": { "crust": { "crystal": 0.0018, "variation": 0.17, "relief": 0.19 }, "attack": { "preference": { "seam": 1.5, "reach": 0.012 } } } }
         ]
     },
     {
@@ -127,74 +41,10 @@
         "reference": "Cross Brushed Copper_Substance",
         "width": 0.3,
         "formed": [
-            {
-                "stage": "material_alloy",
-                "base": "copper"
-            },
-            {
-                "stage": "material_metal_finish",
-                "base": "long_belt",
-                "tool": {
-                    "grit": {
-                        "grooves": {
-                            "width": 0.00022,
-                            "length": 0.09,
-                            "density": 0.34
-                        },
-                        "grades": 2,
-                        "abundance": 1.3
-                    },
-                    "lay": {
-                        "direction": 0.785398
-                    },
-                    "share": 1
-                },
-                "roughness": 0.27,
-                "loss": 0.27,
-                "seed": 160,
-                "mottle": 0.034
-            },
-            {
-                "stage": "material_metal_finish",
-                "base": "long_belt",
-                "tool": {
-                    "grit": {
-                        "grooves": {
-                            "width": 0.00022,
-                            "length": 0.09,
-                            "density": 0.34
-                        },
-                        "grades": 2,
-                        "abundance": 1.3
-                    },
-                    "lay": {
-                        "direction": -0.785398
-                    },
-                    "share": 0.48
-                },
-                "roughness": 0.27,
-                "loss": 0.27,
-                "seed": 161,
-                "mottle": 0.034
-            },
-            {
-                "stage": "material_tarnish",
-                "matter": {
-                    "base": "cuprite",
-                    "fresh": {
-                        "color": [
-                            0.12,
-                            0.078,
-                            0.055
-                        ],
-                        "roughness": 0.32
-                    }
-                },
-                "thickness": 0.31,
-                "spread": 0.046,
-                "size": 0.05,
-                "rubbed": 0.000016
-            }
+            { "stage": "material_alloy", "base": "copper" },
+            { "stage": "material_metal_finish", "base": "long_belt", "tool": { "grit": { "grooves": { "width": 0.00022, "length": 0.09, "density": 0.34 }, "grades": 2, "abundance": 1.3 }, "lay": { "direction": 0.785398 }, "share": 1 }, "roughness": 0.27, "loss": 0.27, "seed": 160, "mottle": 0.034 },
+            { "stage": "material_metal_finish", "base": "long_belt", "tool": { "grit": { "grooves": { "width": 0.00022, "length": 0.09, "density": 0.34 }, "grades": 2, "abundance": 1.3 }, "lay": { "direction": -0.785398 }, "share": 0.48 }, "roughness": 0.27, "loss": 0.27, "seed": 161, "mottle": 0.034 },
+            { "stage": "material_tarnish", "matter": { "base": "cuprite", "fresh": { "color": [0.12, 0.078, 0.055], "roughness": 0.32 } }, "thickness": 0.31, "spread": 0.046, "size": 0.05, "rubbed": 0.000016 }
         ]
     },
     {
@@ -203,34 +53,10 @@
         "width": 0.5,
         "source": "Width estimated in the reference study",
         "formed": [
-            {
-                "stage": "material_alloy",
-                "base": "copper"
-            },
-            {
-                "stage": "material_metal_finish",
-                "base": "buff",
-                "roughness": 0.078,
-                "lane": 0.00056,
-                "loss": 0.08,
-                "mottle": 0.15
-            },
-            {
-                "stage": "material_scratches",
-                "base": "wiping",
-                "strokes": {
-                    "density": 0.009
-                }
-            },
-            {
-                "stage": "material_tarnish",
-                "base": "handled",
-                "age": 13,
-                "thickness": 1.09,
-                "spread": 0.38,
-                "size": 0.063,
-                "rubbed": 0
-            }
+            { "stage": "material_alloy", "base": "copper" },
+            { "stage": "material_metal_finish", "base": "buff", "roughness": 0.078, "lane": 0.00056, "loss": 0.08, "mottle": 0.15 },
+            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.009 } },
+            { "stage": "material_tarnish", "base": "handled", "age": 13, "thickness": 1.09, "spread": 0.38, "size": 0.063, "rubbed": 0 }
         ]
     }
 ]

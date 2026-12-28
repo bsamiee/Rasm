@@ -37,21 +37,7 @@
                         "region": "M141 86C141 116.376 116.376 141 86 141C55.624 141 31 116.376 31 86C31 55.624 55.624 31 86 31C116.376 31 141 55.624 141 86ZM104 86C104 95.941 95.941 104 86 104C76.059 104 68 95.941 68 86C68 76.059 76.059 68 86 68C95.941 68 104 76.059 104 86Z",
                         "guide": "M123 86C123 106.435 106.435 123 86 123C65.565 123 49 106.435 49 86C49 65.565 65.565 49 86 49C106.435 49 123 65.565 123 86Z",
                         "leaf": "M0 0C.36 -.54 .68 -.95 1.4 -.8Q1.12 -.44 1.02 -.19Q1.54 -.44 2 0Q1.54 .44 1.02 .19Q1.12 .44 1.4 .8C.68 .95 .36 .54 0 0ZM0 0Q.45 .12 .91 0",
-                        "scroll": {
-                            "width": 0.55,
-                            "clearance": 0.5005,
-                            "leaf": 8,
-                            "angle": 0.82,
-                            "turn": 9.1,
-                            "shrink": 0.74,
-                            "taper": 0.91,
-                            "axis": [
-                                0,
-                                0
-                            ],
-                            "balance": 0,
-                            "ranks": 5
-                        }
+                        "scroll": { "width": 0.55, "clearance": 0.5005, "leaf": 8, "angle": 0.82, "turn": 9.1, "shrink": 0.74, "taper": 0.91, "axis": [0, 0], "balance": 0, "ranks": 5 }
                     }
                 },
                 "vine": {
@@ -63,21 +49,7 @@
                         "region": "M140 86C140 115.823 115.823 140 86 140C56.177 140 32 115.823 32 86C32 56.177 56.177 32 86 32C115.823 32 140 56.177 140 86ZM105 86C105 96.493 96.493 105 86 105C75.507 105 67 96.493 67 86C67 75.507 75.507 67 86 67C96.493 67 105 75.507 105 86Z",
                         "guide": "M130 86C130 110.301 110.301 130 86 130C61.699 130 42 110.301 42 86C42 61.699 61.699 42 86 42C110.301 42 130 61.699 130 86ZM115 86C115 102.016 102.016 115 86 115C69.984 115 57 102.016 57 86C57 69.984 69.984 57 86 57C102.016 57 115 69.984 115 86Z",
                         "leaf": "M0 0Q.55 -.13 .35 -.61Q.83 -.83 1 -.27Q1 -.94 1.49 -.73Q1.86 -.48 1.37 -.17Q2 -.52 1.99 0Q2 .52 1.37 .17Q1.86 .48 1.49 .73Q1 .94 1 .27Q.83 .83 .35 .61Q.55 .13 0 0Z",
-                        "scroll": {
-                            "width": 0.235,
-                            "clearance": 0.2138,
-                            "leaf": 3.8,
-                            "angle": 0.82,
-                            "turn": -7.4,
-                            "shrink": 0.74,
-                            "taper": 0.91,
-                            "axis": [
-                                0,
-                                0
-                            ],
-                            "balance": 0,
-                            "ranks": 5
-                        }
+                        "scroll": { "width": 0.235, "clearance": 0.2138, "leaf": 3.8, "angle": 0.82, "turn": -7.4, "shrink": 0.74, "taper": 0.91, "axis": [0, 0], "balance": 0, "ranks": 5 }
                     }
                 },
                 "hem": {
@@ -89,305 +61,61 @@
                         "region": "M158 86C158 125.765 125.765 158 86 158C46.235 158 14 125.765 14 86C14 46.235 46.235 14 86 14C125.765 14 158 46.235 158 86ZM143 86C143 117.48 117.48 143 86 143C54.52 143 29 117.48 29 86C29 54.52 54.52 29 86 29C117.48 29 143 54.52 143 86Z",
                         "guide": "M150 86C150 121.346 121.346 150 86 150C50.654 150 22 121.346 22 86C22 50.654 50.654 22 86 22C121.346 22 150 50.654 150 86Z",
                         "leaf": "M0 0C.36 -.54 .68 -.95 1.4 -.8Q1.12 -.44 1.02 -.19Q1.54 -.44 2 0Q1.54 .44 1.02 .19Q1.12 .44 1.4 .8C.68 .95 .36 .54 0 0ZM0 0Q.45 .12 .91 0",
-                        "scroll": {
-                            "width": 0.38,
-                            "clearance": 0.3458,
-                            "leaf": 4.2,
-                            "angle": 0.82,
-                            "turn": 7.2,
-                            "shrink": 0.74,
-                            "taper": 0.91,
-                            "axis": [
-                                0,
-                                0
-                            ],
-                            "balance": 0,
-                            "ranks": 5
-                        }
+                        "scroll": { "width": 0.38, "clearance": 0.3458, "leaf": 4.2, "angle": 0.82, "turn": 7.2, "shrink": 0.74, "taper": 0.91, "axis": [0, 0], "balance": 0, "ranks": 5 }
                     }
                 },
                 "rosette": {
                     "stage": "field_shape",
                     "depth": 2,
-                    "place": {
-                        "origin": [
-                            0.086,
-                            0.086,
-                            0
-                        ]
-                    },
+                    "place": { "origin": [0.086, 0.086, 0] },
                     "figures": [
-                        {
-                            "base": "turned",
-                            "shape": {
-                                "second": [
-                                    12,
-                                    0,
-                                    1,
-                                    0
-                                ],
-                                "frame": {
-                                    "rows": {
-                                        "[2]": [
-                                            0,
-                                            0.0102
-                                        ]
-                                    }
-                                }
-                            }
-                        },
-                        {
-                            "base": "oval",
-                            "shape": {
-                                "frame": {
-                                    "rows": {
-                                        "[2]": [
-                                            0,
-                                            -0.0102
-                                        ]
-                                    }
-                                },
-                                "first": [
-                                    0.0027,
-                                    0.007,
-                                    2,
-                                    0
-                                ],
-                                "second": [
-                                    -0.38,
-                                    0.15,
-                                    0,
-                                    0
-                                ]
-                            }
-                        }
+                        { "base": "turned", "shape": { "second": [12, 0, 1, 0], "frame": { "rows": { "[2]": [0, 0.0102] } } } },
+                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [0, -0.0102] } }, "first": [0.0027, 0.007, 2, 0], "second": [-0.38, 0.15, 0, 0] } }
                     ]
                 },
                 "flames": {
                     "stage": "field_shape",
                     "depth": 2,
-                    "place": {
-                        "origin": [
-                            0.086,
-                            0.086,
-                            0
-                        ]
-                    },
+                    "place": { "origin": [0.086, 0.086, 0] },
                     "figures": [
-                        {
-                            "base": "turned",
-                            "shape": {
-                                "second": [
-                                    24,
-                                    0,
-                                    1,
-                                    0
-                                ],
-                                "frame": {
-                                    "rows": {
-                                        "[2]": [
-                                            0,
-                                            0.067
-                                        ]
-                                    }
-                                }
-                            }
-                        },
-                        {
-                            "base": "oval",
-                            "shape": {
-                                "frame": {
-                                    "rows": {
-                                        "[2]": [
-                                            0,
-                                            -0.067
-                                        ]
-                                    }
-                                },
-                                "first": [
-                                    0.0027,
-                                    0.007,
-                                    2,
-                                    0
-                                ],
-                                "second": [
-                                    -0.38,
-                                    0.15,
-                                    0,
-                                    0
-                                ]
-                            }
-                        }
+                        { "base": "turned", "shape": { "second": [24, 0, 1, 0], "frame": { "rows": { "[2]": [0, 0.067] } } } },
+                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [0, -0.067] } }, "first": [0.0027, 0.007, 2, 0], "second": [-0.38, 0.15, 0, 0] } }
                     ]
                 },
                 "buds": {
                     "stage": "field_shape",
                     "depth": 2,
-                    "place": {
-                        "origin": [
-                            0.086,
-                            0.086,
-                            0
-                        ]
-                    },
+                    "place": { "origin": [0.086, 0.086, 0] },
                     "figures": [
-                        {
-                            "base": "turned",
-                            "shape": {
-                                "second": [
-                                    24,
-                                    0,
-                                    1,
-                                    0
-                                ],
-                                "frame": {
-                                    "rows": {
-                                        "[2]": [
-                                            0,
-                                            0.056
-                                        ]
-                                    }
-                                }
-                            }
-                        },
-                        {
-                            "base": "oval",
-                            "shape": {
-                                "frame": {
-                                    "rows": {
-                                        "[2]": [
-                                            0,
-                                            -0.056
-                                        ]
-                                    }
-                                },
-                                "first": [
-                                    0.0019,
-                                    0.0022,
-                                    2,
-                                    0
-                                ],
-                                "second": [
-                                    -0.38,
-                                    0.15,
-                                    0,
-                                    0
-                                ]
-                            }
-                        }
+                        { "base": "turned", "shape": { "second": [24, 0, 1, 0], "frame": { "rows": { "[2]": [0, 0.056] } } } },
+                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [0, -0.056] } }, "first": [0.0019, 0.0022, 2, 0], "second": [-0.38, 0.15, 0, 0] } }
                     ]
                 },
-                "disc": {
-                    "stage": "field_shape",
-                    "place": {
-                        "origin": [
-                            0.086,
-                            0.086,
-                            0
-                        ]
-                    },
-                    "figures": [
-                        {
-                            "base": "oval",
-                            "shape": {
-                                "first": [
-                                    0.074,
-                                    0.074,
-                                    2,
-                                    0
-                                ]
-                            }
-                        }
-                    ]
-                },
+                "disc": { "stage": "field_shape", "place": { "origin": [0.086, 0.086, 0] }, "figures": [{ "base": "oval", "shape": { "first": [0.074, 0.074, 2, 0] } }] },
                 "rules": {
                     "stage": "field_stroke",
                     "width": 1,
                     "reach": 0.002,
                     "waypoints": "M0.089 0.086C0.089 0.088 0.088 0.089 0.086 0.089C0.084 0.089 0.083 0.088 0.083 0.086C0.083 0.084 0.084 0.083 0.086 0.083C0.088 0.083 0.089 0.084 0.089 0.086ZM0.104 0.086C0.104 0.096 0.096 0.104 0.086 0.104C0.076 0.104 0.068 0.096 0.068 0.086C0.068 0.076 0.076 0.068 0.086 0.068C0.096 0.068 0.104 0.076 0.104 0.086ZM0.142 0.086C0.142 0.117 0.117 0.142 0.086 0.142C0.055 0.142 0.03 0.117 0.03 0.086C0.03 0.055 0.055 0.03 0.086 0.03C0.117 0.03 0.142 0.055 0.142 0.086ZM0.159 0.086C0.159 0.126 0.126 0.159 0.086 0.159C0.046 0.159 0.013 0.126 0.013 0.086C0.013 0.046 0.046 0.013 0.086 0.013C0.126 0.013 0.159 0.046 0.159 0.086ZM0.16 0.086C0.16 0.127 0.127 0.16 0.086 0.16C0.045 0.16 0.012 0.127 0.012 0.086C0.012 0.045 0.045 0.012 0.086 0.012C0.127 0.012 0.16 0.045 0.16 0.086ZM0.162 0.086C0.162 0.128 0.128 0.162 0.086 0.162C0.044 0.162 0.01 0.128 0.01 0.086C0.01 0.044 0.044 0.01 0.086 0.01C0.128 0.01 0.162 0.044 0.162 0.086Z"
                 },
-                "tracery": {
-                    "stage": "field_combination",
-                    "operation": "least",
-                    "first": "garden",
-                    "second": "hem",
-                    "share": 1
-                },
-                "inlay": {
-                    "stage": "field_combination",
-                    "operation": "least",
-                    "first": "tracery",
-                    "second": "rules",
-                    "share": 1
-                }
+                "tracery": { "stage": "field_combination", "operation": "least", "first": "garden", "second": "hem", "share": 1 },
+                "inlay": { "stage": "field_combination", "operation": "least", "first": "tracery", "second": "rules", "share": 1 }
             },
             "stages": [
-                {
-                    "stage": "material_paper",
-                    "base": "laid_sheet",
-                    "mold": {
-                        "size": [
-                            0.172,
-                            0.25
-                        ],
-                        "center": [
-                            0.086,
-                            0.086
-                        ],
-                        "deckle": 0.0008
-                    },
-                    "pulp": {
-                        "color": [
-                            0.86,
-                            0.739,
-                            0.51
-                        ],
-                        "mottle": 0.019
-                    }
-                },
-                {
-                    "stage": "material_dye",
-                    "base": "rag_browned",
-                    "depth": 0.13
-                },
-                {
-                    "stage": "material_foxing",
-                    "base": "specks",
-                    "size": 0.0014,
-                    "spacing": 0.008,
-                    "rusting": 0.28,
-                    "browning": 0.21
-                },
-                {
-                    "stage": "material_foxing",
-                    "base": "iron",
-                    "spacing": 0.012,
-                    "size": 0.005,
-                    "least": 0.19,
-                    "middle": 0.18,
-                    "edge_reach": 0.017
-                },
+                { "stage": "material_paper", "base": "laid_sheet", "mold": { "size": [0.172, 0.25], "center": [0.086, 0.086], "deckle": 0.0008 }, "pulp": { "color": [0.86, 0.739, 0.51], "mottle": 0.019 } },
+                { "stage": "material_dye", "base": "rag_browned", "depth": 0.13 },
+                { "stage": "material_foxing", "base": "specks", "size": 0.0014, "spacing": 0.008, "rusting": 0.28, "browning": 0.21 },
+                { "stage": "material_foxing", "base": "iron", "spacing": 0.012, "size": 0.005, "least": 0.19, "middle": 0.18, "edge_reach": 0.017 },
                 {
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.021,
-                        0.012,
-                        0.022,
-                        1
-                    ],
+                    "value": [0.021, 0.012, 0.022, 1],
                     "share": {
                         "field": "disc",
                         "knots": [
-                            [
-                                0.000445,
-                                1
-                            ],
-                            [
-                                0.000555,
-                                0
-                            ]
+                            [0.000445, 1],
+                            [0.000555, 0]
                         ],
                         "blend": "linear"
                     }
@@ -396,23 +124,12 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.846,
-                        0.51,
-                        0.132,
-                        1
-                    ],
+                    "value": [0.846, 0.51, 0.132, 1],
                     "share": {
                         "field": "disc",
                         "knots": [
-                            [
-                                0.000245,
-                                1
-                            ],
-                            [
-                                0.000355,
-                                0
-                            ]
+                            [0.000245, 1],
+                            [0.000355, 0]
                         ],
                         "blend": "linear"
                     }
@@ -421,23 +138,12 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.009,
-                        0.026,
-                        0.132,
-                        1
-                    ],
+                    "value": [0.009, 0.026, 0.132, 1],
                     "share": {
                         "field": "disc",
                         "knots": [
-                            [
-                                -0.000055,
-                                1
-                            ],
-                            [
-                                0.000055,
-                                0
-                            ]
+                            [-0.000055, 1],
+                            [0.000055, 0]
                         ],
                         "blend": "linear"
                     }
@@ -446,23 +152,12 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.021,
-                        0.012,
-                        0.022,
-                        1
-                    ],
+                    "value": [0.021, 0.012, 0.022, 1],
                     "share": {
                         "field": "flames",
                         "knots": [
-                            [
-                                0.000215,
-                                1
-                            ],
-                            [
-                                0.000325,
-                                0
-                            ]
+                            [0.000215, 1],
+                            [0.000325, 0]
                         ],
                         "blend": "linear"
                     }
@@ -471,23 +166,12 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.538,
-                        0.052,
-                        0.015,
-                        1
-                    ],
+                    "value": [0.538, 0.052, 0.015, 1],
                     "share": {
                         "field": "flames",
                         "knots": [
-                            [
-                                -0.000055,
-                                1
-                            ],
-                            [
-                                0.000055,
-                                0
-                            ]
+                            [-0.000055, 1],
+                            [0.000055, 0]
                         ],
                         "blend": "linear"
                     }
@@ -496,23 +180,12 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.021,
-                        0.012,
-                        0.022,
-                        1
-                    ],
+                    "value": [0.021, 0.012, 0.022, 1],
                     "share": {
                         "field": "vine",
                         "knots": [
-                            [
-                                0.000043,
-                                1
-                            ],
-                            [
-                                0.000153,
-                                0
-                            ]
+                            [0.000043, 1],
+                            [0.000153, 0]
                         ],
                         "blend": "linear"
                     }
@@ -521,23 +194,12 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.05,
-                        0.284,
-                        0.183,
-                        1
-                    ],
+                    "value": [0.05, 0.284, 0.183, 1],
                     "share": {
                         "field": "vine",
                         "knots": [
-                            [
-                                -0.000055,
-                                1
-                            ],
-                            [
-                                0.000055,
-                                0
-                            ]
+                            [-0.000055, 1],
+                            [0.000055, 0]
                         ],
                         "blend": "linear"
                     }
@@ -546,23 +208,12 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.021,
-                        0.012,
-                        0.022,
-                        1
-                    ],
+                    "value": [0.021, 0.012, 0.022, 1],
                     "share": {
                         "field": "inlay",
                         "knots": [
-                            [
-                                0.000185,
-                                1
-                            ],
-                            [
-                                0.000295,
-                                0
-                            ]
+                            [0.000185, 1],
+                            [0.000295, 0]
                         ],
                         "blend": "linear"
                     }
@@ -571,23 +222,12 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.846,
-                        0.51,
-                        0.132,
-                        1
-                    ],
+                    "value": [0.846, 0.51, 0.132, 1],
                     "share": {
                         "field": "inlay",
                         "knots": [
-                            [
-                                0.000065,
-                                1
-                            ],
-                            [
-                                0.000175,
-                                0
-                            ]
+                            [0.000065, 1],
+                            [0.000175, 0]
                         ],
                         "blend": "linear"
                     }
@@ -596,23 +236,12 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.846,
-                        0.51,
-                        0.132,
-                        1
-                    ],
+                    "value": [0.846, 0.51, 0.132, 1],
                     "share": {
                         "field": "rosette",
                         "knots": [
-                            [
-                                0.000325,
-                                1
-                            ],
-                            [
-                                0.000435,
-                                0
-                            ]
+                            [0.000325, 1],
+                            [0.000435, 0]
                         ],
                         "blend": "linear"
                     }
@@ -621,23 +250,12 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.538,
-                        0.052,
-                        0.015,
-                        1
-                    ],
+                    "value": [0.538, 0.052, 0.015, 1],
                     "share": {
                         "field": "rosette",
                         "knots": [
-                            [
-                                -0.000055,
-                                1
-                            ],
-                            [
-                                0.000055,
-                                0
-                            ]
+                            [-0.000055, 1],
+                            [0.000055, 0]
                         ],
                         "blend": "linear"
                     }
@@ -646,23 +264,12 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.959,
-                        0.863,
-                        0.648,
-                        1
-                    ],
+                    "value": [0.959, 0.863, 0.648, 1],
                     "share": {
                         "field": "buds",
                         "knots": [
-                            [
-                                0.000105,
-                                1
-                            ],
-                            [
-                                0.000215,
-                                0
-                            ]
+                            [0.000105, 1],
+                            [0.000215, 0]
                         ],
                         "blend": "linear"
                     }
@@ -671,23 +278,12 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.538,
-                        0.052,
-                        0.015,
-                        1
-                    ],
+                    "value": [0.538, 0.052, 0.015, 1],
                     "share": {
                         "field": "buds",
                         "knots": [
-                            [
-                                -0.000465,
-                                1
-                            ],
-                            [
-                                -0.000355,
-                                0
-                            ]
+                            [-0.000465, 1],
+                            [-0.000355, 0]
                         ],
                         "blend": "linear"
                     }
@@ -698,14 +294,8 @@
                     "thickness": {
                         "field": "inlay",
                         "knots": [
-                            [
-                                0.000005,
-                                0.12
-                            ],
-                            [
-                                0.000115,
-                                0
-                            ]
+                            [0.000005, 0.12],
+                            [0.000115, 0]
                         ],
                         "blend": "linear"
                     },
@@ -716,337 +306,60 @@
         },
         "nested_paisley": {
             "width": 0.274,
-            "synonyms": [
-                "boteh",
-                "paisley"
-            ],
+            "synonyms": ["boteh", "paisley"],
             "source": "A new drawing in indigo, madder and gold. Inner heights are three quarters and half the outer height. Each bend in meters decreases as the cube of the height so all three spines coincide. Petal count, proportions and colors are design choices.",
             "fields": {
-                "outer": {
-                    "stage": "field_shape",
-                    "depth": 1,
-                    "figures": [
-                        {
-                            "base": "half_drop"
-                        },
-                        {
-                            "base": "boteh"
-                        }
-                    ]
-                },
-                "middle": {
-                    "stage": "field_shape",
-                    "depth": 1,
-                    "figures": [
-                        {
-                            "base": "half_drop"
-                        },
-                        {
-                            "base": "boteh",
-                            "shape": {
-                                "first": [
-                                    0.011,
-                                    0.03,
-                                    2,
-                                    0
-                                ],
-                                "second": [
-                                    0.82,
-                                    0.9818182,
-                                    0,
-                                    0
-                                ]
-                            }
-                        }
-                    ]
-                },
-                "inner": {
-                    "stage": "field_shape",
-                    "depth": 1,
-                    "figures": [
-                        {
-                            "base": "half_drop"
-                        },
-                        {
-                            "base": "boteh",
-                            "shape": {
-                                "first": [
-                                    0.007,
-                                    0.02,
-                                    2,
-                                    0
-                                ],
-                                "second": [
-                                    0.82,
-                                    0.45714286,
-                                    0,
-                                    0
-                                ]
-                            }
-                        }
-                    ]
-                },
+                "outer": { "stage": "field_shape", "depth": 1, "figures": [{ "base": "half_drop" }, { "base": "boteh" }] },
+                "middle": { "stage": "field_shape", "depth": 1, "figures": [{ "base": "half_drop" }, { "base": "boteh", "shape": { "first": [0.011, 0.03, 2, 0], "second": [0.82, 0.9818182, 0, 0] } }] },
+                "inner": { "stage": "field_shape", "depth": 1, "figures": [{ "base": "half_drop" }, { "base": "boteh", "shape": { "first": [0.007, 0.02, 2, 0], "second": [0.82, 0.45714286, 0, 0] } }] },
                 "flower": {
                     "stage": "field_shape",
                     "depth": 1,
-                    "place": {
-                        "origin": [
-                            0,
-                            -0.008,
-                            0
-                        ]
-                    },
+                    "place": { "origin": [0, -0.008, 0] },
                     "figures": [
-                        {
-                            "base": "half_drop",
-                            "shape": {
-                                "second": [
-                                    1,
-                                    0,
-                                    2,
-                                    0
-                                ]
-                            }
-                        },
-                        {
-                            "base": "turned",
-                            "shape": {
-                                "frame": {
-                                    "rows": {
-                                        "[2]": [
-                                            0,
-                                            0.003
-                                        ]
-                                    }
-                                },
-                                "second": [
-                                    8,
-                                    0,
-                                    1,
-                                    0
-                                ]
-                            }
-                        },
-                        {
-                            "base": "oval",
-                            "shape": {
-                                "first": [
-                                    0.0011,
-                                    0.0028,
-                                    2,
-                                    0
-                                ],
-                                "second": [
-                                    -0.5,
-                                    0.28,
-                                    0,
-                                    0
-                                ],
-                                "frame": {
-                                    "rows": {
-                                        "[2]": [
-                                            0,
-                                            -0.003
-                                        ]
-                                    }
-                                }
-                            }
-                        }
+                        { "base": "half_drop", "shape": { "second": [1, 0, 2, 0] } },
+                        { "base": "turned", "shape": { "frame": { "rows": { "[2]": [0, 0.003] } }, "second": [8, 0, 1, 0] } },
+                        { "base": "oval", "shape": { "first": [0.0011, 0.0028, 2, 0], "second": [-0.5, 0.28, 0, 0], "frame": { "rows": { "[2]": [0, -0.003] } } } }
                     ]
                 },
-                "bud": {
-                    "stage": "field_shape",
-                    "depth": 1,
-                    "place": {
-                        "origin": [
-                            0.032,
-                            0.026,
-                            0
-                        ]
-                    },
-                    "figures": [
-                        {
-                            "base": "half_drop"
-                        },
-                        {
-                            "base": "boteh",
-                            "shape": {
-                                "first": [
-                                    0.009,
-                                    0.023,
-                                    2,
-                                    0
-                                ],
-                                "second": [
-                                    0.73,
-                                    -1.2,
-                                    0,
-                                    0
-                                ]
-                            }
-                        }
-                    ]
-                },
+                "bud": { "stage": "field_shape", "depth": 1, "place": { "origin": [0.032, 0.026, 0] }, "figures": [{ "base": "half_drop" }, { "base": "boteh", "shape": { "first": [0.009, 0.023, 2, 0], "second": [0.73, -1.2, 0, 0] } }] },
                 "filigree": {
                     "stage": "field_stroke",
-                    "period": [
-                        0.0685,
-                        0.137
-                    ],
+                    "period": [0.0685, 0.137],
                     "width": 1,
                     "reach": 0.002,
                     "waypoints": {
                         "unit": 0.001,
                         "region": "M-29 -58H29V58H-29Z",
                         "leaf": "M0 0Q.55 -.13 .35 -.61Q.83 -.83 1 -.27Q1 -.94 1.49 -.73Q1.86 -.48 1.37 -.17Q2 -.52 1.99 0Q2 .52 1.37 .17Q1.86 .48 1.49 .73Q1 .94 1 .27Q.83 .83 .35 .61Q.55 .13 0 0Z",
-                        "scroll": {
-                            "width": 0.36,
-                            "clearance": 0.3276,
-                            "leaf": 5.4,
-                            "angle": 0.82,
-                            "turn": 8.5,
-                            "shrink": 0.74,
-                            "taper": 0.91,
-                            "axis": [
-                                1,
-                                1
-                            ],
-                            "balance": 0,
-                            "ranks": 5
-                        }
+                        "scroll": { "width": 0.36, "clearance": 0.3276, "leaf": 5.4, "angle": 0.82, "turn": 8.5, "shrink": 0.74, "taper": 0.91, "axis": [1, 1], "balance": 0, "ranks": 5 }
                     }
                 },
                 "pips": {
                     "stage": "field_shape",
                     "depth": 2,
-                    "place": {
-                        "origin": [
-                            0.022,
-                            0.021,
-                            0
-                        ]
-                    },
+                    "place": { "origin": [0.022, 0.021, 0] },
                     "figures": [
-                        {
-                            "base": "tiled",
-                            "shape": {
-                                "frame": {
-                                    "rows": {
-                                        "[0]": [
-                                            0.03425,
-                                            0
-                                        ],
-                                        "[1]": [
-                                            0,
-                                            0.03425
-                                        ]
-                                    }
-                                },
-                                "second": [
-                                    1,
-                                    0,
-                                    2,
-                                    0
-                                ]
-                            }
-                        },
-                        {
-                            "base": "turned",
-                            "shape": {
-                                "second": [
-                                    6,
-                                    0,
-                                    1,
-                                    0
-                                ],
-                                "frame": {
-                                    "rows": {
-                                        "[2]": [
-                                            0,
-                                            0.004
-                                        ]
-                                    }
-                                }
-                            }
-                        },
-                        {
-                            "base": "oval",
-                            "shape": {
-                                "frame": {
-                                    "rows": {
-                                        "[2]": [
-                                            0,
-                                            -0.004
-                                        ]
-                                    }
-                                },
-                                "first": [
-                                    0.0017,
-                                    0.0029,
-                                    2,
-                                    0
-                                ],
-                                "second": [
-                                    -0.38,
-                                    0.15,
-                                    0,
-                                    0
-                                ]
-                            }
-                        }
+                        { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.03425, 0], "[1]": [0, 0.03425] } }, "second": [1, 0, 2, 0] } },
+                        { "base": "turned", "shape": { "second": [6, 0, 1, 0], "frame": { "rows": { "[2]": [0, 0.004] } } } },
+                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [0, -0.004] } }, "first": [0.0017, 0.0029, 2, 0], "second": [-0.38, 0.15, 0, 0] } }
                     ]
                 },
-                "scales": {
-                    "stage": "field_stroke",
-                    "period": [
-                        0.0043,
-                        0.0046
-                    ],
-                    "width": 1,
-                    "reach": 0.0014,
-                    "waypoints": "M0 0Q0.00215 0.0046 0.0043 0M-0.00215 0.0023Q0 0.0069 0.00215 0.0023Q0.0043 0.0069 0.00645 0.0023M0.00155 0.00052Q0.00215 0.00179 0.00275 0.00052"
-                },
-                "scaled": {
-                    "stage": "field_combination",
-                    "first": "scales",
-                    "second": "middle",
-                    "operation": "greatest",
-                    "share": 1
-                }
+                "scales": { "stage": "field_stroke", "period": [0.0043, 0.0046], "width": 1, "reach": 0.0014, "waypoints": "M0 0Q0.00215 0.0046 0.0043 0M-0.00215 0.0023Q0 0.0069 0.00215 0.0023Q0.0043 0.0069 0.00645 0.0023M0.00155 0.00052Q0.00215 0.00179 0.00275 0.00052" },
+                "scaled": { "stage": "field_combination", "first": "scales", "second": "middle", "operation": "greatest", "share": 1 }
             },
             "stages": [
-                {
-                    "stage": "material_paper",
-                    "base": "watercolor",
-                    "pulp": {
-                        "color": [
-                            0.007,
-                            0.014,
-                            0.026
-                        ]
-                    }
-                },
+                { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.007, 0.014, 0.026] } },
                 {
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.593,
-                        0.391,
-                        0.118,
-                        1
-                    ],
+                    "value": [0.593, 0.391, 0.118, 1],
                     "share": {
                         "field": "filigree",
                         "knots": [
-                            [
-                                -0.000055,
-                                1
-                            ],
-                            [
-                                0.000055,
-                                0
-                            ]
+                            [-0.000055, 1],
+                            [0.000055, 0]
                         ],
                         "blend": "linear"
                     }
@@ -1055,23 +368,12 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.437,
-                        0.053,
-                        0.033,
-                        1
-                    ],
+                    "value": [0.437, 0.053, 0.033, 1],
                     "share": {
                         "field": "bud",
                         "knots": [
-                            [
-                                0.000265,
-                                1
-                            ],
-                            [
-                                0.000375,
-                                0
-                            ]
+                            [0.000265, 1],
+                            [0.000375, 0]
                         ],
                         "blend": "linear"
                     }
@@ -1080,133 +382,44 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.78,
-                        0.592,
-                        0.257,
-                        1
-                    ],
+                    "value": [0.78, 0.592, 0.257, 1],
                     "share": {
                         "field": "pips",
                         "knots": [
-                            [
-                                -0.000055,
-                                1
-                            ],
-                            [
-                                0.000055,
-                                0
-                            ]
+                            [-0.000055, 1],
+                            [0.000055, 0]
                         ],
                         "blend": "linear"
                     }
                 },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.71, 0.37, 0.078, 1], "share": { "field": "outer", "lane": "w" } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.39, 0.037, 0.028, 1], "share": { "field": "middle", "lane": "w" } },
                 {
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.71,
-                        0.37,
-                        0.078,
-                        1
-                    ],
-                    "share": {
-                        "field": "outer",
-                        "lane": "w"
-                    }
-                },
-                {
-                    "stage": "material_adjustment",
-                    "property": "base",
-                    "operation": "over",
-                    "value": [
-                        0.39,
-                        0.037,
-                        0.028,
-                        1
-                    ],
-                    "share": {
-                        "field": "middle",
-                        "lane": "w"
-                    }
-                },
-                {
-                    "stage": "material_adjustment",
-                    "property": "base",
-                    "operation": "over",
-                    "value": [
-                        0.86,
-                        0.6,
-                        0.19,
-                        1
-                    ],
+                    "value": [0.86, 0.6, 0.19, 1],
                     "share": {
                         "field": "scaled",
                         "knots": [
-                            [
-                                0.000066,
-                                1
-                            ],
-                            [
-                                0.000159,
-                                0
-                            ]
+                            [0.000066, 1],
+                            [0.000159, 0]
                         ],
                         "blend": "linear"
                     }
                 },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.016, 0.079, 0.161, 1], "share": { "field": "inner", "lane": "w" } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.95, 0.86, 0.65, 1], "share": { "field": "flower", "lane": "w" } },
                 {
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.016,
-                        0.079,
-                        0.161,
-                        1
-                    ],
-                    "share": {
-                        "field": "inner",
-                        "lane": "w"
-                    }
-                },
-                {
-                    "stage": "material_adjustment",
-                    "property": "base",
-                    "operation": "over",
-                    "value": [
-                        0.95,
-                        0.86,
-                        0.65,
-                        1
-                    ],
-                    "share": {
-                        "field": "flower",
-                        "lane": "w"
-                    }
-                },
-                {
-                    "stage": "material_adjustment",
-                    "property": "base",
-                    "operation": "over",
-                    "value": [
-                        0.86,
-                        0.68,
-                        0.307,
-                        1
-                    ],
+                    "value": [0.86, 0.68, 0.307, 1],
                     "share": {
                         "field": "pips",
                         "knots": [
-                            [
-                                -0.000235,
-                                1
-                            ],
-                            [
-                                -0.000125,
-                                0
-                            ]
+                            [-0.000235, 1],
+                            [-0.000125, 0]
                         ],
                         "blend": "linear"
                     }
@@ -1217,170 +430,35 @@
             "width": 0.24,
             "source": "Kaplan’s dodecagon and hexagon net. Four repeats across a 24 cm panel set the side length. The plum, madder, slate, saffron and ivory inks, band proportions and variation are design choices.",
             "fields": {
-                "cells": {
-                    "stage": "field_ornament",
-                    "base": "dodecagon_hexagon_stars",
-                    "reading": "address",
-                    "size": 0.01268,
-                    "strap": {
-                        "width": 0.11,
-                        "gap": 0.019,
-                        "weave": 1,
-                        "dip": 0.72
-                    }
-                },
-                "shade": {
-                    "stage": "material_identity",
-                    "source": "element",
-                    "seed": 7
-                },
-                "crossings": {
-                    "stage": "field_ornament",
-                    "base": "dodecagon_hexagon_stars",
-                    "reading": "strap",
-                    "size": 0.01268,
-                    "strap": {
-                        "width": 0.11,
-                        "gap": 0.019,
-                        "weave": 1,
-                        "dip": 0.72
-                    }
-                },
+                "cells": { "stage": "field_ornament", "base": "dodecagon_hexagon_stars", "reading": "address", "size": 0.01268, "strap": { "width": 0.11, "gap": 0.019, "weave": 1, "dip": 0.72 } },
+                "shade": { "stage": "material_identity", "source": "element", "seed": 7 },
+                "crossings": { "stage": "field_ornament", "base": "dodecagon_hexagon_stars", "reading": "strap", "size": 0.01268, "strap": { "width": 0.11, "gap": 0.019, "weave": 1, "dip": 0.72 } },
                 "daisy": {
                     "stage": "field_shape",
                     "depth": 2,
-                    "place": {
-                        "origin": [
-                            0,
-                            0,
-                            0
-                        ]
-                    },
+                    "place": { "origin": [0, 0, 0] },
                     "figures": [
-                        {
-                            "base": "tiled",
-                            "shape": {
-                                "frame": {
-                                    "rows": {
-                                        "[0]": [
-                                            0.06,
-                                            0
-                                        ],
-                                        "[1]": [
-                                            0,
-                                            0.06
-                                        ]
-                                    }
-                                },
-                                "second": [
-                                    1,
-                                    0,
-                                    2,
-                                    0
-                                ]
-                            }
-                        },
-                        {
-                            "base": "turned",
-                            "shape": {
-                                "second": [
-                                    12,
-                                    0,
-                                    1,
-                                    0
-                                ],
-                                "frame": {
-                                    "rows": {
-                                        "[2]": [
-                                            0,
-                                            0.0072
-                                        ]
-                                    }
-                                }
-                            }
-                        },
-                        {
-                            "base": "oval",
-                            "shape": {
-                                "frame": {
-                                    "rows": {
-                                        "[2]": [
-                                            0,
-                                            -0.0072
-                                        ]
-                                    }
-                                },
-                                "first": [
-                                    0.00147,
-                                    0.0048,
-                                    2,
-                                    0
-                                ],
-                                "second": [
-                                    -0.38,
-                                    0.15,
-                                    0,
-                                    0
-                                ]
-                            }
-                        }
+                        { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.06, 0], "[1]": [0, 0.06] } }, "second": [1, 0, 2, 0] } },
+                        { "base": "turned", "shape": { "second": [12, 0, 1, 0], "frame": { "rows": { "[2]": [0, 0.0072] } } } },
+                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [0, -0.0072] } }, "first": [0.00147, 0.0048, 2, 0], "second": [-0.38, 0.15, 0, 0] } }
                     ]
                 }
             },
             "stages": [
-                {
-                    "stage": "material_paper",
-                    "base": "watercolor",
-                    "pulp": {
-                        "color": [
-                            0.105,
-                            0.062,
-                            0.085
-                        ]
-                    }
-                },
-                {
-                    "stage": "material_adjustment",
-                    "property": "element",
-                    "operation": "over",
-                    "value": {
-                        "field": "cells",
-                        "lane": "x"
-                    },
-                    "share": 1
-                },
-                {
-                    "stage": "material_adjustment",
-                    "property": "part",
-                    "operation": "over",
-                    "value": {
-                        "field": "cells",
-                        "lane": "y"
-                    },
-                    "share": 1
-                },
+                { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.105, 0.062, 0.085] } },
+                { "stage": "material_adjustment", "property": "element", "operation": "over", "value": { "field": "cells", "lane": "x" }, "share": 1 },
+                { "stage": "material_adjustment", "property": "part", "operation": "over", "value": { "field": "cells", "lane": "y" }, "share": 1 },
                 {
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.31,
-                        0.074,
-                        0.071,
-                        1
-                    ],
+                    "value": [0.31, 0.074, 0.071, 1],
                     "share": {
                         "field": "cells",
                         "lane": "z",
                         "knots": [
-                            [
-                                0,
-                                0
-                            ],
-                            [
-                                1,
-                                1
-                            ]
+                            [0, 0],
+                            [1, 1]
                         ]
                     }
                 },
@@ -1388,24 +466,13 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.23,
-                        0.29,
-                        0.38,
-                        1
-                    ],
+                    "value": [0.23, 0.29, 0.38, 1],
                     "share": {
                         "field": "cells",
                         "lane": "z",
                         "knots": [
-                            [
-                                1,
-                                0
-                            ],
-                            [
-                                2,
-                                1
-                            ]
+                            [1, 0],
+                            [2, 1]
                         ]
                     }
                 },
@@ -1413,62 +480,27 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.82,
-                        0.39,
-                        0.044,
-                        1
-                    ],
+                    "value": [0.82, 0.39, 0.044, 1],
                     "share": {
                         "field": "cells",
                         "lane": "z",
                         "knots": [
-                            [
-                                2,
-                                0
-                            ],
-                            [
-                                3,
-                                1
-                            ]
+                            [2, 0],
+                            [3, 1]
                         ]
                     }
                 },
-                {
-                    "stage": "material_adjustment",
-                    "property": "base",
-                    "operation": "product",
-                    "value": [
-                        0.77,
-                        0.68,
-                        0.81,
-                        1
-                    ],
-                    "share": {
-                        "field": "shade"
-                    }
-                },
+                { "stage": "material_adjustment", "property": "base", "operation": "product", "value": [0.77, 0.68, 0.81, 1], "share": { "field": "shade" } },
                 {
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.784,
-                        0.425,
-                        0.094,
-                        1
-                    ],
+                    "value": [0.784, 0.425, 0.094, 1],
                     "share": {
                         "field": "daisy",
                         "knots": [
-                            [
-                                0.000345,
-                                1
-                            ],
-                            [
-                                0.000455,
-                                0
-                            ]
+                            [0.000345, 1],
+                            [0.000455, 0]
                         ],
                         "blend": "linear"
                     }
@@ -1477,57 +509,18 @@
                     "stage": "material_adjustment",
                     "property": "base",
                     "operation": "over",
-                    "value": [
-                        0.073,
-                        0.184,
-                        0.173,
-                        1
-                    ],
+                    "value": [0.073, 0.184, 0.173, 1],
                     "share": {
                         "field": "daisy",
                         "knots": [
-                            [
-                                -0.000055,
-                                1
-                            ],
-                            [
-                                0.000055,
-                                0
-                            ]
+                            [-0.000055, 1],
+                            [0.000055, 0]
                         ],
                         "blend": "linear"
                     }
                 },
-                {
-                    "stage": "material_adjustment",
-                    "property": "base",
-                    "operation": "over",
-                    "value": [
-                        0.9,
-                        0.88,
-                        0.82,
-                        1
-                    ],
-                    "share": {
-                        "field": "cells",
-                        "lane": "w"
-                    }
-                },
-                {
-                    "stage": "material_adjustment",
-                    "property": "height",
-                    "operation": "sum",
-                    "value": [
-                        0.00018,
-                        0,
-                        0,
-                        0
-                    ],
-                    "share": {
-                        "field": "crossings",
-                        "lane": "y"
-                    }
-                }
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.9, 0.88, 0.82, 1], "share": { "field": "cells", "lane": "w" } },
+                { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.00018, 0, 0, 0], "share": { "field": "crossings", "lane": "y" } }
             ]
         },
         "star_dome": {

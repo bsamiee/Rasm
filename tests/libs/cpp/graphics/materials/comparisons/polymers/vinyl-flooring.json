@@ -4,25 +4,7 @@
         "reference": "Linoleum Brown_Poly Haven",
         "width": 2,
         "source": "Jute-backed sheet with wood flour and cork in oxidized linseed oil and resin. Light household dust after about eleven days.",
-        "formed": [
-            {
-                "chain": "linoleum_sheet"
-            },
-            {
-                "stage": "material_dust",
-                "base": "household",
-                "years": 0.009,
-                "up": [
-                    0,
-                    0,
-                    1
-                ],
-                "preference": {
-                    "pit": 3,
-                    "reach": 0.0017
-                }
-            }
-        ]
+        "formed": [{ "chain": "linoleum_sheet" }, { "stage": "material_dust", "base": "household", "years": 0.009, "up": [0, 0, 1], "preference": { "pit": 3, "reach": 0.0017 } }]
     },
     {
         "name": "polyhaven-old-linoleum-flooring-01",
@@ -30,217 +12,66 @@
         "width": 1.9900001287460327,
         "source": "Ochre linoleum printed with concentric discs inside square tiles, worn along the traffic lanes.",
         "formed": [
-            {
-                "stage": "material_units",
-                "base": "wall_tile",
-                "size": [
-                    0.166,
-                    0.166
-                ],
-                "joint": [
-                    0.0015,
-                    0.0015
-                ],
-                "depth": 0.0002,
-                "bond": "stack",
-                "tolerance": {
-                    "thickness": 0
-                }
-            },
-            {
-                "stage": "material_weave",
-                "base": "hessian"
-            },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.166, 0.166], "joint": [0.0015, 0.0015], "depth": 0.0002, "bond": "stack", "tolerance": { "thickness": 0 } },
+            { "stage": "material_weave", "base": "hessian" },
             {
                 "stage": "material_layer",
                 "base": "calendered",
                 "with": [
-                    {
-                        "stage": "material_mix",
-                        "base": "ochre_linoleum",
-                        "matrix": {
-                            "patch": 0.007,
-                            "mottle": 0.07
-                        }
-                    },
-                    {
-                        "stage": "material_marks",
-                        "base": "vdi_18"
-                    }
+                    { "stage": "material_mix", "base": "ochre_linoleum", "matrix": { "patch": 0.007, "mottle": 0.07 } },
+                    { "stage": "material_marks", "base": "vdi_18" }
                 ]
             },
             {
                 "stage": "material_adjustment",
                 "property": "base",
                 "operation": "over",
-                "value": [
-                    0.123,
-                    0.064,
-                    0.026,
-                    1
-                ],
+                "value": [0.123, 0.064, 0.026, 1],
                 "share": {
                     "field": "discs",
                     "knots": [
-                        [
-                            -0.046,
-                            0.33
-                        ],
-                        [
-                            -0.042,
-                            0
-                        ],
-                        [
-                            -0.011,
-                            0
-                        ],
-                        [
-                            -0.009,
-                            0.28
-                        ],
-                        [
-                            -0.006,
-                            0.31
-                        ],
-                        [
-                            -0.005,
-                            0
-                        ],
-                        [
-                            -0.002,
-                            0
-                        ],
-                        [
-                            0,
-                            0.33
-                        ],
-                        [
-                            0.002,
-                            0
-                        ]
+                        [-0.046, 0.33],
+                        [-0.042, 0],
+                        [-0.011, 0],
+                        [-0.009, 0.28],
+                        [-0.006, 0.31],
+                        [-0.005, 0],
+                        [-0.002, 0],
+                        [0, 0.33],
+                        [0.002, 0]
                     ],
                     "blend": "linear"
                 }
             },
-            {
-                "stage": "material_fading",
-                "base": "drying_oil",
-                "years": 7
-            },
+            { "stage": "material_fading", "base": "drying_oil", "years": 7 },
             {
                 "stage": "material_abrasion",
                 "base": "trodden",
                 "years": 15,
-                "passes": [
-                    {
-                        "base": "foot_traffic",
-                        "tool": {
-                            "removal": 0.000018
-                        },
-                        "roughness": 0.28
-                    }
-                ],
+                "passes": [{ "base": "foot_traffic", "tool": { "removal": 0.000018 }, "roughness": 0.28 }],
                 "load": {
                     "field": "covered",
                     "knots": [
-                        [
-                            0,
-                            0.41
-                        ],
-                        [
-                            0.53,
-                            0.87
-                        ],
-                        [
-                            1.36,
-                            0.97
-                        ],
-                        [
-                            1.99,
-                            0.36
-                        ]
+                        [0, 0.41],
+                        [0.53, 0.87],
+                        [1.36, 0.97],
+                        [1.99, 0.36]
                     ],
                     "blend": "smooth"
                 }
             },
-            {
-                "stage": "material_fractures",
-                "base": "hairlines",
-                "network": {
-                    "spacing": 0.28,
-                    "length": 0.085,
-                    "depth": 0.0013,
-                    "aperture": 0.00014,
-                    "segment": 0.016,
-                    "seed": 9
-                }
-            },
-            {
-                "stage": "material_scratches",
-                "base": "nicks"
-            },
-            {
-                "stage": "material_scratches",
-                "base": "hairlines"
-            }
+            { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.28, "length": 0.085, "depth": 0.0013, "aperture": 0.00014, "segment": 0.016, "seed": 9 } },
+            { "stage": "material_scratches", "base": "nicks" },
+            { "stage": "material_scratches", "base": "hairlines" }
         ],
         "fields": {
-            "covered": {
-                "stage": "field_ramp",
-                "start": [
-                    0,
-                    0,
-                    0
-                ],
-                "end": [
-                    1.99,
-                    0,
-                    0
-                ],
-                "past": "held"
-            },
+            "covered": { "stage": "field_ramp", "start": [0, 0, 0], "end": [1.99, 0, 0], "past": "held" },
             "discs": {
                 "stage": "field_shape",
                 "depth": 1,
                 "figures": [
-                    {
-                        "base": "tiled",
-                        "shape": {
-                            "frame": {
-                                "rows": {
-                                    "[0]": [
-                                        0.1675,
-                                        0
-                                    ],
-                                    "[1]": [
-                                        0,
-                                        0.1675
-                                    ],
-                                    "[2]": [
-                                        0.08375,
-                                        0.08375
-                                    ]
-                                }
-                            },
-                            "second": [
-                                1,
-                                0,
-                                1,
-                                0
-                            ]
-                        }
-                    },
-                    {
-                        "base": "oval",
-                        "shape": {
-                            "first": [
-                                0.053,
-                                0.053,
-                                2,
-                                0
-                            ]
-                        }
-                    }
+                    { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.1675, 0], "[1]": [0, 0.1675], "[2]": [0.08375, 0.08375] } }, "second": [1, 0, 1, 0] } },
+                    { "base": "oval", "shape": { "first": [0.053, 0.053, 2, 0] } }
                 ]
             }
         }

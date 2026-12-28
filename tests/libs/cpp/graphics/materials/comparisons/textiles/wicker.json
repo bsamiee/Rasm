@@ -8,53 +8,11 @@
                 "stage": "material_plaiting",
                 "base": "rattan",
                 "cords": {
-                    "upright": {
-                        "strand": {
-                            "color": [
-                                0.122,
-                                0.076,
-                                0.052
-                            ],
-                            "shade": 0.145,
-                            "unevenness": 0.027,
-                            "reach": 0.093,
-                            "drift": 10,
-                            "diameter": 0.00311
-                        },
-                        "compression": 0.838
-                    },
-                    "cross": {
-                        "strand": {
-                            "color": [
-                                0.09,
-                                0.048,
-                                0.028
-                            ],
-                            "shade": 0.145,
-                            "unevenness": 0.027,
-                            "reach": 0.077,
-                            "drift": 10,
-                            "diameter": 0.00311
-                        },
-                        "compression": 0.838
-                    }
+                    "upright": { "strand": { "color": [0.122, 0.076, 0.052], "shade": 0.145, "unevenness": 0.027, "reach": 0.093, "drift": 10, "diameter": 0.00311 }, "compression": 0.838 },
+                    "cross": { "strand": { "color": [0.09, 0.048, 0.028], "shade": 0.145, "unevenness": 0.027, "reach": 0.077, "drift": 10, "diameter": 0.00311 }, "compression": 0.838 }
                 },
-                "ways": {
-                    "uprights": {
-                        "pitch": 0.0076,
-                        "direction": 0.7854
-                    },
-                    "crosses": {
-                        "pitch": 0.0076,
-                        "direction": -0.7854
-                    }
-                },
-                "crossings": {
-                    "twill": {
-                        "over": 2,
-                        "under": 2
-                    }
-                }
+                "ways": { "uprights": { "pitch": 0.0076, "direction": 0.7854 }, "crosses": { "pitch": 0.0076, "direction": -0.7854 } },
+                "crossings": { "twill": { "over": 2, "under": 2 } }
             }
         ]
     },
@@ -66,50 +24,9 @@
             {
                 "stage": "material_plaiting",
                 "base": "rattan",
-                "cords": {
-                    "upright": {
-                        "strand": {
-                            "color": [
-                                0.06,
-                                0.022,
-                                0.016
-                            ],
-                            "diameter": 0.00455,
-                            "shade": 0.205,
-                            "unevenness": 0.112
-                        },
-                        "compression": 0.61
-                    },
-                    "cross": {
-                        "strand": {
-                            "color": [
-                                0.19,
-                                0.1,
-                                0.05
-                            ],
-                            "diameter": 0.0052,
-                            "shade": 0.205,
-                            "unevenness": 0.112
-                        },
-                        "compression": 0.61
-                    }
-                },
-                "ways": {
-                    "uprights": {
-                        "pitch": 0.0072,
-                        "crimp": 0.2
-                    },
-                    "crosses": {
-                        "pitch": 0.0063,
-                        "crimp": 0.8
-                    }
-                },
-                "crossings": {
-                    "twill": {
-                        "over": 1,
-                        "under": 1
-                    }
-                }
+                "cords": { "upright": { "strand": { "color": [0.06, 0.022, 0.016], "diameter": 0.00455, "shade": 0.205, "unevenness": 0.112 }, "compression": 0.61 }, "cross": { "strand": { "color": [0.19, 0.1, 0.05], "diameter": 0.0052, "shade": 0.205, "unevenness": 0.112 }, "compression": 0.61 } },
+                "ways": { "uprights": { "pitch": 0.0072, "crimp": 0.2 }, "crosses": { "pitch": 0.0063, "crimp": 0.8 } },
+                "crossings": { "twill": { "over": 1, "under": 1 } }
             }
         ]
     }

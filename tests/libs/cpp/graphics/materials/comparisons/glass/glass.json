@@ -5,63 +5,9 @@
         "width": 2.5,
         "thickness": 0.004,
         "formed": [
-            {
-                "stage": "material_units",
-                "base": "glass_blocks",
-                "size": [
-                    0.194,
-                    0.194
-                ],
-                "joint": [
-                    0.014,
-                    0.014
-                ],
-                "edge": {
-                    "corner": 0.0026,
-                    "width": 0.009,
-                    "depth": 0.005
-                },
-                "tolerance": {
-                    "shift": [
-                        0.0004,
-                        0.0004
-                    ]
-                }
-            },
-            {
-                "stage": "material_glass",
-                "base": "block_wall",
-                "sheet": {
-                    "faces": [
-                        {
-                            "base": "floated"
-                        },
-                        {
-                            "swell": {
-                                "base": "melt",
-                                "amplitude": 0.0016,
-                                "wavelength": 0.085,
-                                "finest": 0.013
-                            }
-                        }
-                    ]
-                }
-            },
-            {
-                "stage": "material_pointing",
-                "base": "block_mortar",
-                "mortar": {
-                    "matrix": {
-                        "body": {
-                            "color": [
-                                0.8,
-                                0.8,
-                                0.79
-                            ]
-                        }
-                    }
-                }
-            }
+            { "stage": "material_units", "base": "glass_blocks", "size": [0.194, 0.194], "joint": [0.014, 0.014], "edge": { "corner": 0.0026, "width": 0.009, "depth": 0.005 }, "tolerance": { "shift": [0.0004, 0.0004] } },
+            { "stage": "material_glass", "base": "block_wall", "sheet": { "faces": [{ "base": "floated" }, { "swell": { "base": "melt", "amplitude": 0.0016, "wavelength": 0.085, "finest": 0.013 } }] } },
+            { "stage": "material_pointing", "base": "block_mortar", "mortar": { "matrix": { "body": { "color": [0.8, 0.8, 0.79] } } } }
         ]
     },
     {
@@ -74,50 +20,15 @@
                 "stage": "material_glass",
                 "base": "reeded",
                 "roller": {
-                    "figure": {
-                        "pitch": [
-                            0.006818181818181818,
-                            0
-                        ],
-                        "depth": 0.00084,
-                        "fillet": 0.00019,
-                        "corners": [
-                            {},
-                            {
-                                "place": 0.096,
-                                "height": 1,
-                                "radius": 0.028
-                            },
-                            {
-                                "place": 0.904,
-                                "height": 1,
-                                "radius": 0.028
-                            }
-                        ]
-                    },
+                    "figure": { "pitch": [0.006818181818181818, 0], "depth": 0.00084, "fillet": 0.00019, "corners": [{}, { "place": 0.096, "height": 1, "radius": 0.028 }, { "place": 0.904, "height": 1, "radius": 0.028 }] },
                     "sway": {
                         "field": "bend",
                         "knots": [
-                            [
-                                -0.000016,
-                                -0.000565
-                            ],
-                            [
-                                -0.000008,
-                                -0.0004
-                            ],
-                            [
-                                0,
-                                0
-                            ],
-                            [
-                                0.000008,
-                                0.0004
-                            ],
-                            [
-                                0.000016,
-                                0.000565
-                            ]
+                            [-0.000016, -0.000565],
+                            [-0.000008, -0.0004],
+                            [0, 0],
+                            [0.000008, 0.0004],
+                            [0.000016, 0.000565]
                         ],
                         "blend": "smooth"
                     }
@@ -125,55 +36,11 @@
             }
         ],
         "fields": {
-            "across": {
-                "stage": "field_ramp",
-                "start": [
-                    0,
-                    0,
-                    0
-                ],
-                "end": [
-                    0.006818181818181818,
-                    0,
-                    0
-                ],
-                "past": "mirrored"
-            },
-            "along": {
-                "stage": "field_ramp",
-                "start": [
-                    0,
-                    0,
-                    0
-                ],
-                "end": [
-                    0,
-                    0.009375,
-                    0
-                ],
-                "past": "mirrored"
-            },
-            "ranks": {
-                "stage": "field_combination",
-                "first": "across",
-                "operation": "difference",
-                "share": 1,
-                "other": 0.003409090909090909
-            },
-            "wave": {
-                "stage": "field_combination",
-                "first": "along",
-                "operation": "difference",
-                "share": 1,
-                "other": 0.0046875
-            },
-            "bend": {
-                "stage": "field_combination",
-                "first": "ranks",
-                "operation": "product",
-                "second": "wave",
-                "share": 1
-            }
+            "across": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0.006818181818181818, 0, 0], "past": "mirrored" },
+            "along": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 0.009375, 0], "past": "mirrored" },
+            "ranks": { "stage": "field_combination", "first": "across", "operation": "difference", "share": 1, "other": 0.003409090909090909 },
+            "wave": { "stage": "field_combination", "first": "along", "operation": "difference", "share": 1, "other": 0.0046875 },
+            "bend": { "stage": "field_combination", "first": "ranks", "operation": "product", "second": "wave", "share": 1 }
         }
     },
     {
@@ -182,48 +49,8 @@
         "width": 0.3,
         "thickness": 0.008,
         "formed": [
-            {
-                "stage": "material_glass",
-                "base": "bubbled",
-                "sheet": {
-                    "faces": [
-                        {
-                            "base": "floated"
-                        },
-                        {
-                            "base": "rolled"
-                        }
-                    ],
-                    "inclusions": {
-                        "seeds": {
-                            "bodies": {
-                                "volume": 0.0018,
-                                "grading": {
-                                    "sieves": {
-                                        "[0]": {
-                                            "opening": 0.0038
-                                        },
-                                        "[1]": {
-                                            "opening": 0.00031
-                                        }
-                                    }
-                                }
-                            },
-                            "shallowest": 0,
-                            "deepest": 0.17
-                        }
-                    }
-                }
-            },
-            {
-                "stage": "material_marks",
-                "base": "gas_pores",
-                "share": 0.034,
-                "size": 0.0028,
-                "depth": 0.245,
-                "stretch": 0.59,
-                "ridge": 0.000036
-            }
+            { "stage": "material_glass", "base": "bubbled", "sheet": { "faces": [{ "base": "floated" }, { "base": "rolled" }], "inclusions": { "seeds": { "bodies": { "volume": 0.0018, "grading": { "sieves": { "[0]": { "opening": 0.0038 }, "[1]": { "opening": 0.00031 } } } }, "shallowest": 0, "deepest": 0.17 } } } },
+            { "stage": "material_marks", "base": "gas_pores", "share": 0.034, "size": 0.0028, "depth": 0.245, "stretch": 0.59, "ridge": 0.000036 }
         ]
     },
     {
@@ -235,34 +62,8 @@
             {
                 "stage": "material_glass",
                 "base": "hammered",
-                "sheet": {
-                    "faces": [
-                        {
-                            "figures": [
-                                {
-                                    "pitch": [
-                                        0.00135,
-                                        0.00135
-                                    ],
-                                    "depth": 0.00021,
-                                    "scatter": 1,
-                                    "spread": 0.5,
-                                    "rounding": 0.29
-                                }
-                            ]
-                        }
-                    ]
-                },
-                "trails": {
-                    "threads": {
-                        "base": "glass_threads",
-                        "width": 0.0022,
-                        "depth": 0.0007,
-                        "pitch": 0.075
-                    },
-                    "sway": 0.003,
-                    "reach": 0.034
-                }
+                "sheet": { "faces": [{ "figures": [{ "pitch": [0.00135, 0.00135], "depth": 0.00021, "scatter": 1, "spread": 0.5, "rounding": 0.29 }] }] },
+                "trails": { "threads": { "base": "glass_threads", "width": 0.0022, "depth": 0.0007, "pitch": 0.075 }, "sway": 0.003, "reach": 0.034 }
             }
         ]
     },
@@ -271,37 +72,7 @@
         "reference": "Hammered Cathedral Glass_13244_Poliigon",
         "width": 0.3,
         "thickness": 0.004,
-        "formed": [
-            {
-                "stage": "material_glass",
-                "base": "hammered",
-                "sheet": {
-                    "faces": [
-                        {
-                            "figures": [
-                                {
-                                    "pitch": [
-                                        0.017,
-                                        0.017
-                                    ],
-                                    "depth": -0.00115,
-                                    "scatter": 0.49,
-                                    "spread": 0.4,
-                                    "rounding": 0.36
-                                }
-                            ],
-                            "roughness": 0.05,
-                            "swell": {
-                                "base": "melt",
-                                "amplitude": 0.000082,
-                                "wavelength": 0.009,
-                                "finest": 0.0015
-                            }
-                        }
-                    ]
-                }
-            }
-        ]
+        "formed": [{ "stage": "material_glass", "base": "hammered", "sheet": { "faces": [{ "figures": [{ "pitch": [0.017, 0.017], "depth": -0.00115, "scatter": 0.49, "spread": 0.4, "rounding": 0.36 }], "roughness": 0.05, "swell": { "base": "melt", "amplitude": 0.000082, "wavelength": 0.009, "finest": 0.0015 } }] } }]
     },
     {
         "name": "scratched",
@@ -309,30 +80,9 @@
         "width": 0.3,
         "thickness": 0.006,
         "formed": [
-            {
-                "stage": "material_glass",
-                "base": "float"
-            },
-            {
-                "stage": "material_scratches",
-                "base": "wiping",
-                "strokes": {
-                    "density": 0.0032,
-                    "width": 0.000016,
-                    "depth": -0.000002
-                },
-                "filling": 0.028
-            },
-            {
-                "stage": "material_scratches",
-                "base": "keys",
-                "strokes": {
-                    "density": 0.004,
-                    "depth": -0.000032,
-                    "width": 0.000113
-                },
-                "filling": 0.086
-            }
+            { "stage": "material_glass", "base": "float" },
+            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.0032, "width": 0.000016, "depth": -0.000002 }, "filling": 0.028 },
+            { "stage": "material_scratches", "base": "keys", "strokes": { "density": 0.004, "depth": -0.000032, "width": 0.000113 }, "filling": 0.086 }
         ]
     },
     {
@@ -341,27 +91,9 @@
         "width": 0.3,
         "thickness": 0.006,
         "formed": [
-            {
-                "stage": "material_glass",
-                "base": "float"
-            },
-            {
-                "stage": "material_fingerprints",
-                "base": "hand",
-                "spacing": 0.028,
-                "share": 0.96,
-                "slide": 0.15,
-                "disorder": 1.2,
-                "unevenness": 0.26,
-                "thickness": 0.0000023
-            },
-            {
-                "stage": "material_scratches",
-                "base": "wiping",
-                "strokes": {
-                    "density": 0.05
-                }
-            }
+            { "stage": "material_glass", "base": "float" },
+            { "stage": "material_fingerprints", "base": "hand", "spacing": 0.028, "share": 0.96, "slide": 0.15, "disorder": 1.2, "unevenness": 0.26, "thickness": 0.0000023 },
+            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.05 } }
         ]
     },
     {
@@ -369,28 +101,7 @@
         "reference": "Obscure Raindrop Glass_10241_Poliigon",
         "width": 0.3,
         "thickness": 0.004,
-        "formed": [
-            {
-                "stage": "material_glass",
-                "base": "raindrop",
-                "trails": {
-                    "threads": {
-                        "pitch": 0.0059,
-                        "width": 0.00058,
-                        "depth": 0.00029
-                    },
-                    "drops": {
-                        "pitch": 0.0059,
-                        "width": 0.0024,
-                        "length": 0.0029,
-                        "depth": 0.00068,
-                        "gap": 0.0108
-                    },
-                    "sway": 0.00042,
-                    "reach": 0.012
-                }
-            }
-        ]
+        "formed": [{ "stage": "material_glass", "base": "raindrop", "trails": { "threads": { "pitch": 0.0059, "width": 0.00058, "depth": 0.00029 }, "drops": { "pitch": 0.0059, "width": 0.0024, "length": 0.0029, "depth": 0.00068, "gap": 0.0108 }, "sway": 0.00042, "reach": 0.012 } }]
     },
     {
         "name": "pyramids",
@@ -398,28 +109,7 @@
         "width": 0.3,
         "thickness": 0.006,
         "source": "Width estimated in the reference study",
-        "formed": [
-            {
-                "stage": "material_glass",
-                "base": "prismatic",
-                "roller": {
-                    "base": "pyramid",
-                    "figure": {
-                        "pitch": [
-                            0.013258,
-                            0.013258
-                        ],
-                        "turn": 0.785398,
-                        "crossing": 2,
-                        "depth": 0.00095,
-                        "fillet": 0.00038
-                    }
-                },
-                "sheet": {
-                    "matrix": "low_iron_glass"
-                }
-            }
-        ]
+        "formed": [{ "stage": "material_glass", "base": "prismatic", "roller": { "base": "pyramid", "figure": { "pitch": [0.013258, 0.013258], "turn": 0.785398, "crossing": 2, "depth": 0.00095, "fillet": 0.00038 } }, "sheet": { "matrix": "low_iron_glass" } }]
     },
     {
         "name": "teardrop",
@@ -428,106 +118,18 @@
         "thickness": 0.004,
         "source": "Width estimated in the reference study",
         "formed": [
-            {
-                "stage": "material_glass",
-                "base": "float",
-                "sheet": {
-                    "thickness": 0.004,
-                    "matrix": "low_iron_glass"
-                }
-            },
-            {
-                "stage": "material_stamping",
-                "base": "teardrop",
-                "shapes": {
-                    "rows": {
-                        "spacing": [
-                            0.01875,
-                            0.009375
-                        ],
-                        "angle": 1.5708,
-                        "stagger": 0.5
-                    },
-                    "extent": [
-                        0.0165,
-                        0.008
-                    ],
-                    "turn": 0,
-                    "alternate": [
-                        0,
-                        0
-                    ]
-                },
-                "section": "dome",
-                "gauge": 0.00073,
-                "worn": 0,
-                "traffic": 0
-            }
+            { "stage": "material_glass", "base": "float", "sheet": { "thickness": 0.004, "matrix": "low_iron_glass" } },
+            { "stage": "material_stamping", "base": "teardrop", "shapes": { "rows": { "spacing": [0.01875, 0.009375], "angle": 1.5708, "stagger": 0.5 }, "extent": [0.0165, 0.008], "turn": 0, "alternate": [0, 0] }, "section": "dome", "gauge": 0.00073, "worn": 0, "traffic": 0 }
         ]
     },
-    {
-        "name": "lines-inverted-vertical",
-        "reference": "Glass Inverted Lines - Vertical_Textures",
-        "width": 0.3,
-        "thickness": 0.008,
-        "formed": [
-            {
-                "stage": "material_glass",
-                "base": "fluted",
-                "roller": {
-                    "figure": {
-                        "pitch": [
-                            0.009375,
-                            0
-                        ],
-                        "depth": -0.0011
-                    }
-                },
-                "sheet": {
-                    "matrix": "low_iron_glass"
-                }
-            }
-        ]
-    },
+    { "name": "lines-inverted-vertical", "reference": "Glass Inverted Lines - Vertical_Textures", "width": 0.3, "thickness": 0.008, "formed": [{ "stage": "material_glass", "base": "fluted", "roller": { "figure": { "pitch": [0.009375, 0], "depth": -0.0011 } }, "sheet": { "matrix": "low_iron_glass" } }] },
     {
         "name": "lines-vertical",
         "reference": "Glass Lines - Vertical_Textures",
         "width": 0.3,
         "thickness": 0.004,
         "source": "Width estimated in the reference study",
-        "formed": [
-            {
-                "stage": "material_glass",
-                "base": "reeded",
-                "roller": {
-                    "figure": {
-                        "pitch": [
-                            0.009375,
-                            0
-                        ],
-                        "depth": 0.00062
-                    }
-                },
-                "sheet": {
-                    "matrix": "low_iron_glass"
-                }
-            }
-        ]
+        "formed": [{ "stage": "material_glass", "base": "reeded", "roller": { "figure": { "pitch": [0.009375, 0], "depth": 0.00062 } }, "sheet": { "matrix": "low_iron_glass" } }]
     },
-    {
-        "name": "frosted",
-        "reference": "Glass Frosted_Textures",
-        "width": 0.3,
-        "thickness": 0.006,
-        "source": "Width estimated in the reference study",
-        "formed": [
-            {
-                "stage": "material_glass",
-                "base": "acid_etched",
-                "sheet": {
-                    "matrix": "low_iron_glass"
-                }
-            }
-        ]
-    }
+    { "name": "frosted", "reference": "Glass Frosted_Textures", "width": 0.3, "thickness": 0.006, "source": "Width estimated in the reference study", "formed": [{ "stage": "material_glass", "base": "acid_etched", "sheet": { "matrix": "low_iron_glass" } }] }
 ]

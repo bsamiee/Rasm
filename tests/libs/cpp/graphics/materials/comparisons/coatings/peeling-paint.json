@@ -4,38 +4,15 @@
         "reference": "Peeling Painted Metal Panel Wall, White_9946_Poliigon",
         "width": 2.5,
         "formed": [
-            {
-                "stage": "material_units",
-                "base": "sheets",
-                "size": [
-                    0.62,
-                    8
-                ]
-            },
+            { "stage": "material_units", "base": "sheets", "size": [0.62, 8] },
             {
                 "stage": "material_profile",
                 "section": {
                     "corners": [
-                        {
-                            "place": 0,
-                            "height": 0,
-                            "radius": 0.004
-                        },
-                        {
-                            "place": 0.012,
-                            "height": 0.02,
-                            "radius": 0.01
-                        },
-                        {
-                            "place": 0.04,
-                            "height": 0.02,
-                            "radius": 0.012
-                        },
-                        {
-                            "place": 0.055,
-                            "height": 0,
-                            "radius": 0.004
-                        }
+                        { "place": 0, "height": 0, "radius": 0.004 },
+                        { "place": 0.012, "height": 0.02, "radius": 0.01 },
+                        { "place": 0.04, "height": 0.02, "radius": 0.012 },
+                        { "place": 0.055, "height": 0, "radius": 0.004 }
                     ],
                     "mirrored": 1
                 },
@@ -45,48 +22,10 @@
                 "buckle": 0.9,
                 "support": 2.4
             },
-            {
-                "stage": "material_stamping",
-                "base": "washers",
-                "shapes": {
-                    "rows": {
-                        "base": "pan_rows",
-                        "spacing": [
-                            2.4,
-                            0.62
-                        ],
-                        "margin": [
-                            1.2,
-                            0.521
-                        ]
-                    }
-                }
-            },
-            {
-                "stage": "material_stamping",
-                "base": "hex_heads",
-                "shapes": {
-                    "rows": {
-                        "base": "pan_rows",
-                        "spacing": [
-                            2.4,
-                            0.62
-                        ],
-                        "margin": [
-                            1.2,
-                            0.521
-                        ]
-                    }
-                }
-            },
-            {
-                "stage": "material_alloy",
-                "base": "carbon_steel"
-            },
-            {
-                "stage": "material_metal_finish",
-                "base": "roll_ground"
-            },
+            { "stage": "material_stamping", "base": "washers", "shapes": { "rows": { "base": "pan_rows", "spacing": [2.4, 0.62], "margin": [1.2, 0.521] } } },
+            { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": { "base": "pan_rows", "spacing": [2.4, 0.62], "margin": [1.2, 0.521] } } },
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground" },
             {
                 "stage": "material_protective_paint",
                 "base": "weathered_steel",
@@ -94,27 +33,12 @@
                     "coats": [
                         {
                             "name": "first",
-                            "film": {
-                                "thickness": 0.00012,
-                                "leveling": 0.002,
-                                "cling": 0.3,
-                                "roughness": 0.5,
-                                "ior": 1.5
-                            },
+                            "film": { "thickness": 0.00012, "leveling": 0.002, "cling": 0.3, "roughness": 0.5, "ior": 1.5 },
                             "pigments": {
                                 "colorants": [
-                                    {
-                                        "pigment": "titanium_white",
-                                        "share": 0.15
-                                    },
-                                    {
-                                        "pigment": "ultramarine",
-                                        "share": 0.000308
-                                    },
-                                    {
-                                        "pigment": "ivory_black",
-                                        "share": 0.00593
-                                    }
+                                    { "pigment": "titanium_white", "share": 0.15 },
+                                    { "pigment": "ultramarine", "share": 0.000308 },
+                                    { "pigment": "ivory_black", "share": 0.00593 }
                                 ],
                                 "chalking": 0.3
                             },
@@ -123,56 +47,17 @@
                         },
                         {
                             "name": "second",
-                            "film": {
-                                "thickness": 0.00025,
-                                "leveling": 0.002,
-                                "cling": 0.3,
-                                "roughness": 0.55,
-                                "ior": 1.5
-                            },
-                            "pigments": {
-                                "colorants": [
-                                    {
-                                        "name": "putty",
-                                        "pigment": {
-                                            "color": [
-                                                0.62,
-                                                0.53,
-                                                0.47
-                                            ],
-                                            "scattering": 250000
-                                        },
-                                        "share": 0.32
-                                    }
-                                ],
-                                "chalking": 0.025
-                            },
+                            "film": { "thickness": 0.00025, "leveling": 0.002, "cling": 0.3, "roughness": 0.55, "ior": 1.5 },
+                            "pigments": { "colorants": [{ "name": "putty", "pigment": { "color": [0.62, 0.53, 0.47], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
                             "strokes": "spray",
                             "seed": 72,
                             "loss": {
                                 "fronts": {
-                                    "preference": {
-                                        "reach": 0.009,
-                                        "clustering": 0.18,
-                                        "cluster": 0.8,
-                                        "seam": 3,
-                                        "pit": 1.3,
-                                        "runoff": 1.1
-                                    },
-                                    "sites": {
-                                        "spacing": 0.025,
-                                        "delay": 4.8,
-                                        "speed": 0.0022,
-                                        "speed_spread": 0.77,
-                                        "raggedness": 0.55,
-                                        "generations": 4
-                                    },
+                                    "preference": { "reach": 0.009, "clustering": 0.18, "cluster": 0.8, "seam": 3, "pit": 1.3, "runoff": 1.1 },
+                                    "sites": { "spacing": 0.025, "delay": 4.8, "speed": 0.0022, "speed_spread": 0.77, "raggedness": 0.55, "generations": 4 },
                                     "seed": 81,
                                     "scoring": 0.53,
-                                    "drift": [
-                                        0,
-                                        0.0525
-                                    ]
+                                    "drift": [0, 0.0525]
                                 },
                                 "age": 2.2,
                                 "crumbling": 0.0018
@@ -180,27 +65,7 @@
                         }
                     ],
                     "loss": {
-                        "fronts": {
-                            "preference": {
-                                "seam": 3,
-                                "reach": 0.009,
-                                "clustering": 0.18,
-                                "pit": 1.3,
-                                "runoff": 1.1
-                            },
-                            "sites": {
-                                "spacing": 0.023,
-                                "delay": 4,
-                                "speed": 0.0022,
-                                "generations": 5,
-                                "speed_spread": 0.77
-                            },
-                            "scoring": 0.53,
-                            "drift": [
-                                0,
-                                0.002625
-                            ]
-                        },
+                        "fronts": { "preference": { "seam": 3, "reach": 0.009, "clustering": 0.18, "pit": 1.3, "runoff": 1.1 }, "sites": { "spacing": 0.023, "delay": 4, "speed": 0.0022, "generations": 5, "speed_spread": 0.77 }, "scoring": 0.53, "drift": [0, 0.002625] },
                         "age": 3,
                         "border_delay": 2,
                         "holding": 2.2,
@@ -209,13 +74,8 @@
                     },
                     "undercoat": 0.32
                 },
-                "leaks": {
-                    "thickness": 0.000009,
-                    "retention": 0.0025
-                },
-                "system": {
-                    "bleed": 0.0004
-                }
+                "leaks": { "thickness": 0.000009, "retention": 0.0025 },
+                "system": { "bleed": 0.0004 }
             }
         ]
     },
@@ -223,53 +83,20 @@
         "name": "multi-coat-plaster",
         "reference": "Peeling Multi-Coat Painted Plaster, Cream_12249_Poliigon",
         "width": 2.5,
-        "fields": {
-            "course": {
-                "stage": "field_ramp",
-                "start": [
-                    0,
-                    0,
-                    0
-                ],
-                "end": [
-                    0,
-                    2.5,
-                    0
-                ],
-                "past": "held"
-            }
-        },
+        "fields": { "course": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 2.5, 0], "past": "held" } },
         "formed": [
-            {
-                "stage": "material_plaster",
-                "base": "gypsum_skim"
-            },
+            { "stage": "material_plaster", "base": "gypsum_skim" },
             {
                 "stage": "material_paint",
                 "coats": [
                     {
                         "name": "first",
-                        "film": {
-                            "thickness": 0.0002,
-                            "leveling": 0.002,
-                            "cling": 0.3,
-                            "roughness": 0.85,
-                            "ior": 1.5
-                        },
+                        "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.85, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
-                                {
-                                    "pigment": "titanium_white",
-                                    "share": 0.03
-                                },
-                                {
-                                    "pigment": "iron_oxide_red",
-                                    "share": 0.10407
-                                },
-                                {
-                                    "pigment": "ivory_black",
-                                    "share": 0.01774
-                                }
+                                { "pigment": "titanium_white", "share": 0.03 },
+                                { "pigment": "iron_oxide_red", "share": 0.10407 },
+                                { "pigment": "ivory_black", "share": 0.01774 }
                             ],
                             "chalking": 0.3
                         },
@@ -278,27 +105,12 @@
                     },
                     {
                         "name": "second",
-                        "film": {
-                            "thickness": 0.0002,
-                            "leveling": 0.002,
-                            "cling": 0.3,
-                            "roughness": 0.8,
-                            "ior": 1.5
-                        },
+                        "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
-                                {
-                                    "pigment": "titanium_white",
-                                    "share": 0.15
-                                },
-                                {
-                                    "pigment": "ivory_black",
-                                    "share": 0.0374
-                                },
-                                {
-                                    "pigment": "cobalt_turquoise",
-                                    "share": 0.00177
-                                }
+                                { "pigment": "titanium_white", "share": 0.15 },
+                                { "pigment": "ivory_black", "share": 0.0374 },
+                                { "pigment": "cobalt_turquoise", "share": 0.00177 }
                             ],
                             "chalking": 0.3
                         },
@@ -307,27 +119,12 @@
                     },
                     {
                         "name": "third",
-                        "film": {
-                            "thickness": 0.0002,
-                            "leveling": 0.002,
-                            "cling": 0.3,
-                            "roughness": 0.8,
-                            "ior": 1.5
-                        },
+                        "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
-                                {
-                                    "pigment": "titanium_white",
-                                    "share": 0.15
-                                },
-                                {
-                                    "pigment": "iron_oxide_yellow",
-                                    "share": 0.037
-                                },
-                                {
-                                    "pigment": "iron_oxide_red",
-                                    "share": 0.00337
-                                }
+                                { "pigment": "titanium_white", "share": 0.15 },
+                                { "pigment": "iron_oxide_yellow", "share": 0.037 },
+                                { "pigment": "iron_oxide_red", "share": 0.00337 }
                             ],
                             "chalking": 0.3
                         },
@@ -336,107 +133,29 @@
                     },
                     {
                         "name": "fourth",
-                        "film": {
-                            "thickness": 0.0002,
-                            "leveling": 0.002,
-                            "cling": 0.3,
-                            "roughness": 0.8,
-                            "ior": 1.5
-                        },
+                        "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
                         "pigments": {
                             "colorants": [
-                                {
-                                    "pigment": "titanium_white",
-                                    "share": 0.15
-                                },
-                                {
-                                    "pigment": "ultramarine",
-                                    "share": 0.000308
-                                },
-                                {
-                                    "pigment": "ivory_black",
-                                    "share": 0.00593
-                                }
+                                { "pigment": "titanium_white", "share": 0.15 },
+                                { "pigment": "ultramarine", "share": 0.000308 },
+                                { "pigment": "ivory_black", "share": 0.00593 }
                             ],
                             "chalking": 0.3
                         },
                         "strokes": "brush",
                         "seed": 76
                     },
-                    {
-                        "name": "fifth",
-                        "film": {
-                            "thickness": 0.0003,
-                            "leveling": 0.002,
-                            "cling": 0.3,
-                            "roughness": 0.8,
-                            "ior": 1.5
-                        },
-                        "pigments": {
-                            "colorants": [
-                                {
-                                    "name": "ochre",
-                                    "pigment": {
-                                        "color": [
-                                            0.57,
-                                            0.467,
-                                            0.385
-                                        ],
-                                        "scattering": 250000
-                                    },
-                                    "share": 0.32
-                                }
-                            ],
-                            "chalking": 0.14
-                        },
-                        "strokes": "brush",
-                        "seed": 77
-                    }
+                    { "name": "fifth", "film": { "thickness": 0.0003, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 }, "pigments": { "colorants": [{ "name": "ochre", "pigment": { "color": [0.57, 0.467, 0.385], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.14 }, "strokes": "brush", "seed": 77 }
                 ],
                 "loss": {
-                    "fronts": {
-                        "preference": {
-                            "reach": 0.009,
-                            "clustering": 0.18,
-                            "cluster": 1.1,
-                            "seam": 1.4,
-                            "pit": 1.3,
-                            "runoff": 0.35
-                        },
-                        "sites": {
-                            "spacing": 0.25,
-                            "delay": 3.5,
-                            "speed": 0.027,
-                            "speed_spread": 0.77,
-                            "raggedness": 0.6,
-                            "generations": 3
-                        },
-                        "seed": 82,
-                        "scoring": 0.53,
-                        "drift": [
-                            0,
-                            0.04725
-                        ]
-                    },
+                    "fronts": { "preference": { "reach": 0.009, "clustering": 0.18, "cluster": 1.1, "seam": 1.4, "pit": 1.3, "runoff": 0.35 }, "sites": { "spacing": 0.25, "delay": 3.5, "speed": 0.027, "speed_spread": 0.77, "raggedness": 0.6, "generations": 3 }, "seed": 82, "scoring": 0.53, "drift": [0, 0.04725] },
                     "age": {
                         "field": "course",
                         "knots": [
-                            [
-                                0,
-                                5
-                            ],
-                            [
-                                0.82,
-                                4.1
-                            ],
-                            [
-                                1.12,
-                                1.52
-                            ],
-                            [
-                                2.5,
-                                0.93
-                            ]
+                            [0, 5],
+                            [0.82, 4.1],
+                            [1.12, 1.52],
+                            [2.5, 0.93]
                         ],
                         "blend": "linear"
                     },
@@ -451,64 +170,23 @@
         "reference": "Weathered Peeling Paint Concrete Ceiling, Grey_12128_Poliigon",
         "width": 1.22,
         "formed": [
-            {
-                "chain": "bars_through_lost_cover"
-            },
+            { "chain": "bars_through_lost_cover" },
             {
                 "stage": "material_paint",
                 "coats": [
                     {
                         "name": "finish",
-                        "film": {
-                            "thickness": 0.0003,
-                            "leveling": 0.002,
-                            "cling": 0.3,
-                            "roughness": 0.8,
-                            "ior": 1.5
-                        },
-                        "pigments": {
-                            "colorants": [
-                                {
-                                    "name": "lime",
-                                    "pigment": {
-                                        "color": [
-                                            0.55,
-                                            0.53,
-                                            0.46
-                                        ],
-                                        "scattering": 250000
-                                    },
-                                    "share": 0.32
-                                }
-                            ],
-                            "chalking": 0.025
-                        },
+                        "film": { "thickness": 0.0003, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
+                        "pigments": { "colorants": [{ "name": "lime", "pigment": { "color": [0.55, 0.53, 0.46], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
                         "strokes": "spray",
                         "seed": 78,
                         "loss": {
                             "fronts": {
-                                "preference": {
-                                    "reach": 0.009,
-                                    "clustering": 0.18,
-                                    "cluster": 0.7,
-                                    "pit": 1.3,
-                                    "seam": 1.4,
-                                    "runoff": 0.35
-                                },
-                                "sites": {
-                                    "spacing": 0.26,
-                                    "delay": 2.5,
-                                    "speed": 0.036,
-                                    "speed_spread": 0.77,
-                                    "raggedness": 0.47,
-                                    "generations": 3
-                                },
+                                "preference": { "reach": 0.009, "clustering": 0.18, "cluster": 0.7, "pit": 1.3, "seam": 1.4, "runoff": 0.35 },
+                                "sites": { "spacing": 0.26, "delay": 2.5, "speed": 0.036, "speed_spread": 0.77, "raggedness": 0.47, "generations": 3 },
                                 "seed": 83,
                                 "scoring": 0.63,
-                                "drift": [
-                                    0.198,
-                                    0
-                                ]
+                                "drift": [0.198, 0]
                             },
                             "age": 1.72,
                             "crumbling": 0.0031
@@ -523,101 +201,26 @@
         "reference": "Peeling Paint Oak Wood Board, Brown_11269_Poliigon",
         "width": 2.5,
         "formed": [
-            {
-                "stage": "material_units",
-                "base": "fence",
-                "size": [
-                    5.4,
-                    0.188
-                ],
-                "joint": [
-                    0.002,
-                    0.004
-                ],
-                "depth": 0.012
-            },
-            {
-                "stage": "material_sawing",
-                "base": "plain"
-            },
-            {
-                "stage": "material_log",
-                "wood": "larch",
-                "stem": "conifer",
-                "grain": "straight",
-                "trees": 12
-            },
-            {
-                "stage": "material_tooling",
-                "base": "bandsawn"
-            },
-            {
-                "stage": "material_greying",
-                "base": "silver",
-                "checks": {
-                    "spacing": 0.024,
-                    "depth": 0.006,
-                    "aperture": 0.002
-                },
-                "years": 13,
-                "erosion": 0.00014,
-                "patch": 0.026,
-                "patch_length": 8,
-                "mildew_share": 0.24
-            },
+            { "stage": "material_units", "base": "fence", "size": [5.4, 0.188], "joint": [0.002, 0.004], "depth": 0.012 },
+            { "stage": "material_sawing", "base": "plain" },
+            { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
+            { "stage": "material_tooling", "base": "bandsawn" },
+            { "stage": "material_greying", "base": "silver", "checks": { "spacing": 0.024, "depth": 0.006, "aperture": 0.002 }, "years": 13, "erosion": 0.00014, "patch": 0.026, "patch_length": 8, "mildew_share": 0.24 },
             {
                 "stage": "material_paint",
                 "coats": [
                     {
                         "name": "finish",
-                        "film": {
-                            "thickness": 0.00025,
-                            "leveling": 0.002,
-                            "cling": 0.3,
-                            "roughness": 0.72,
-                            "ior": 1.5
-                        },
-                        "pigments": {
-                            "colorants": [
-                                {
-                                    "pigment": {
-                                        "color": [
-                                            0.68,
-                                            0.623,
-                                            0.519
-                                        ],
-                                        "scattering": 200000
-                                    },
-                                    "share": 0.3
-                                }
-                            ],
-                            "chalking": 0.3
-                        },
+                        "film": { "thickness": 0.00025, "leveling": 0.002, "cling": 0.3, "roughness": 0.72, "ior": 1.5 },
+                        "pigments": { "colorants": [{ "pigment": { "color": [0.68, 0.623, 0.519], "scattering": 200000 }, "share": 0.3 }], "chalking": 0.3 },
                         "strokes": "brush",
                         "seed": 86,
                         "loss": {
                             "fronts": {
-                                "preference": {
-                                    "reach": 0.009,
-                                    "clustering": 0.18,
-                                    "cluster": 0.24,
-                                    "seam": 1.4,
-                                    "pit": 1.3,
-                                    "runoff": 0.35
-                                },
-                                "sites": {
-                                    "spacing": 0.054,
-                                    "delay": 1.6,
-                                    "speed": 0.0047,
-                                    "speed_spread": 0.77,
-                                    "raggedness": 0.56,
-                                    "generations": 3
-                                },
+                                "preference": { "reach": 0.009, "clustering": 0.18, "cluster": 0.24, "seam": 1.4, "pit": 1.3, "runoff": 0.35 },
+                                "sites": { "spacing": 0.054, "delay": 1.6, "speed": 0.0047, "speed_spread": 0.77, "raggedness": 0.56, "generations": 3 },
                                 "seed": 84,
-                                "drift": [
-                                    0,
-                                    0.066
-                                ],
+                                "drift": [0, 0.066],
                                 "scoring": 0.95
                             },
                             "breakage": 0.15,
@@ -631,16 +234,10 @@
                             "base": "aged_paint",
                             "pattern": {
                                 "network": {
-                                    "walls": {
-                                        "amplitude": 0.000447,
-                                        "wavelength": 0.112,
-                                        "hurst": 0.9
-                                    },
+                                    "walls": { "amplitude": 0.000447, "wavelength": 0.112, "hurst": 0.9 },
                                     "spacing": 0.01,
                                     "length": 0.14,
-                                    "attitude": {
-                                        "strike": 1.5708
-                                    },
+                                    "attitude": { "strike": 1.5708 },
                                     "turn": 0.2,
                                     "spread": 0.8,
                                     "bend": 0.5,
@@ -660,37 +257,7 @@
                     }
                 ]
             },
-            {
-                "stage": "material_stamping",
-                "base": "iron_nails",
-                "section": "head",
-                "shapes": {
-                    "rows": {
-                        "spacing": [
-                            1.25,
-                            0
-                        ],
-                        "margin": [
-                            0,
-                            0.032
-                        ],
-                        "stray": 0.0018
-                    },
-                    "extent": [
-                        0.018,
-                        0.018
-                    ]
-                },
-                "gauge": 0.0021,
-                "piece": {
-                    "color": [
-                        0.074,
-                        0.041,
-                        0.025
-                    ],
-                    "roughness": 0.61
-                }
-            }
+            { "stage": "material_stamping", "base": "iron_nails", "section": "head", "shapes": { "rows": { "spacing": [1.25, 0], "margin": [0, 0.032], "stray": 0.0018 }, "extent": [0.018, 0.018] }, "gauge": 0.0021, "piece": { "color": [0.074, 0.041, 0.025], "roughness": 0.61 } }
         ]
     },
     {
@@ -698,134 +265,30 @@
         "reference": "Peeling Painted Wood Wall_10005_Poliigon",
         "width": 2.5,
         "formed": [
-            {
-                "stage": "material_units",
-                "base": "fence",
-                "size": [
-                    1.05,
-                    0.096
-                ],
-                "joint": [
-                    0.003,
-                    0.004
-                ],
-                "depth": 0.011,
-                "tolerance": {
-                    "size": [
-                        0,
-                        0.00055
-                    ],
-                    "thickness": 0.0006
-                },
-                "edge": {
-                    "width": 0.002,
-                    "depth": 0.0016
-                }
-            },
-            {
-                "stage": "material_sawing",
-                "base": "plain"
-            },
-            {
-                "stage": "material_log",
-                "wood": "larch",
-                "stem": "conifer",
-                "grain": "straight",
-                "trees": 12
-            },
-            {
-                "stage": "material_tooling",
-                "base": "bandsawn"
-            },
-            {
-                "stage": "material_greying",
-                "base": "silver"
-            },
+            { "stage": "material_units", "base": "fence", "size": [1.05, 0.096], "joint": [0.003, 0.004], "depth": 0.011, "tolerance": { "size": [0, 0.00055], "thickness": 0.0006 }, "edge": { "width": 0.002, "depth": 0.0016 } },
+            { "stage": "material_sawing", "base": "plain" },
+            { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
+            { "stage": "material_tooling", "base": "bandsawn" },
+            { "stage": "material_greying", "base": "silver" },
             {
                 "stage": "material_paint",
                 "coats": [
                     {
                         "name": "first",
-                        "film": {
-                            "thickness": 0.0002,
-                            "leveling": 0.002,
-                            "cling": 0.3,
-                            "roughness": 0.7,
-                            "ior": 1.5
-                        },
-                        "pigments": {
-                            "colorants": [
-                                {
-                                    "name": "sage",
-                                    "pigment": {
-                                        "color": [
-                                            0.103,
-                                            0.125,
-                                            0.102
-                                        ],
-                                        "scattering": 250000
-                                    },
-                                    "share": 0.32
-                                }
-                            ],
-                            "chalking": 0.025
-                        },
+                        "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.7, "ior": 1.5 },
+                        "pigments": { "colorants": [{ "name": "sage", "pigment": { "color": [0.103, 0.125, 0.102], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
                         "strokes": "brush",
                         "seed": 87
                     },
                     {
                         "name": "second",
-                        "film": {
-                            "thickness": 0.00035,
-                            "leveling": 0.002,
-                            "cling": 0.3,
-                            "roughness": 0.88,
-                            "ior": 1.5
-                        },
-                        "pigments": {
-                            "colorants": [
-                                {
-                                    "name": "umber",
-                                    "pigment": {
-                                        "color": [
-                                            0.052,
-                                            0.029,
-                                            0.022
-                                        ],
-                                        "scattering": 250000
-                                    },
-                                    "share": 0.32
-                                }
-                            ],
-                            "chalking": 0.025
-                        },
-                        "strokes": {
-                            "base": "brush",
-                            "missed": 0.0012,
-                            "compliance": 0.011,
-                            "load": 0.126,
-                            "wiping": 0.055
-                        },
+                        "film": { "thickness": 0.00035, "leveling": 0.002, "cling": 0.3, "roughness": 0.88, "ior": 1.5 },
+                        "pigments": { "colorants": [{ "name": "umber", "pigment": { "color": [0.052, 0.029, 0.022], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
+                        "strokes": { "base": "brush", "missed": 0.0012, "compliance": 0.011, "load": 0.126, "wiping": 0.055 },
                         "seed": 88,
                         "loss": {
                             "age": 2.08,
-                            "fronts": {
-                                "sites": {
-                                    "spacing": 0.29,
-                                    "delay": 25,
-                                    "speed": 0.0039,
-                                    "speed_spread": 0.8,
-                                    "raggedness": 0.37,
-                                    "generations": 3
-                                },
-                                "preference": {
-                                    "reach": 0.018,
-                                    "clustering": 0.37,
-                                    "cluster": 0.41,
-                                    "seam": 1.5
-                                },
-                                "seed": 13
-                            },
+                            "fronts": { "sites": { "spacing": 0.29, "delay": 25, "speed": 0.0039, "speed_spread": 0.8, "raggedness": 0.37, "generations": 3 }, "preference": { "reach": 0.018, "clustering": 0.37, "cluster": 0.41, "seam": 1.5 }, "seed": 13 },
                             "breakage": 0.023,
                             "scatter": 0.00045,
                             "crazing": 0.0011
@@ -834,16 +297,10 @@
                             "base": "aged_paint",
                             "pattern": {
                                 "network": {
-                                    "walls": {
-                                        "amplitude": 0.000447,
-                                        "wavelength": 0.112,
-                                        "hurst": 0.9
-                                    },
+                                    "walls": { "amplitude": 0.000447, "wavelength": 0.112, "hurst": 0.9 },
                                     "spacing": 0.03,
                                     "length": 0.09,
-                                    "attitude": {
-                                        "strike": 1.5708
-                                    },
+                                    "attitude": { "strike": 1.5708 },
                                     "turn": 0.2,
                                     "spread": 0.8,
                                     "bend": 0.5,

@@ -140,7 +140,14 @@
         "weathered": { "source": "Speeds are estimates in years", "preference": { "reach": 0.01, "clustering": 1.2, "cluster": 0.5 }, "sites": { "spacing": 0.3, "delay": 30.0, "speed": 0.005, "speed_spread": 1.5, "raggedness": 0.4, "generations": 5 }, "seed": 53 }
     },
     "material_detachment": {
-        "splintering": { "source": "Estimate for loss along exposed fibers of a painted board", "base": "weathering_off", "fronts": { "base": "weathered", "drift": [0.0, 0.036], "scoring": 0.82, "grain": 0.031, "preference": { "seam": 2.0, "pit": 0.8, "clustering": 0.18 }, "sites": { "spacing": 0.066, "speed": 0.0021, "delay": 14.0, "generations": 3 } }, "crumbling": 0.0014, "border_delay": 2.5, "clinging": 0.38 },
+        "splintering": {
+            "source": "Estimate for loss along exposed fibers of a painted board",
+            "base": "weathering_off",
+            "fronts": { "base": "weathered", "drift": [0.0, 0.036], "scoring": 0.82, "grain": 0.031, "preference": { "seam": 2.0, "pit": 0.8, "clustering": 0.18 }, "sites": { "spacing": 0.066, "speed": 0.0021, "delay": 14.0, "generations": 3 } },
+            "crumbling": 0.0014,
+            "border_delay": 2.5,
+            "clinging": 0.38
+        },
         "rubbed_off": { "source": "Brushing, rain and hands. An estimate", "fronts": "rubbed", "age": 28.0, "refuge": 1.5, "clinging": 0.4 },
         "damp_flaking": { "source": "studies/evidence/masonry/coats.md 2: 26% bare, islands of 2.3 to 16.3 mm", "fronts": "damp", "age": 30.0, "breakage": 0.5, "scatter": 0.012, "crazing": 0.06, "key": 0.8, "refuge": -0.3, "clinging": 0.3 },
         "steam_flaking": { "source": "Distance and shares as in damp_flaking, where steam meets it", "base": "damp_flaking", "fronts": "steamed", "breakage": 0.6 },

@@ -144,8 +144,7 @@ struct Cloth_sample {
     auto scattered(const Dual<2> draw) const -> Cloth_sample {
         const float spread = metal::sqrt(metal::fdim(cover * relief, height * height));
         const float delta = draw.value * spread;
-        return with<&Cloth_sample::height, &Cloth_sample::grade, &Cloth_sample::relief>(
-            *this, height + delta, grade + spread * draw.slope, relief + safe_div(delta * (2.0F * height + delta), cover));
+        return with<&Cloth_sample::height, &Cloth_sample::grade, &Cloth_sample::relief>(*this, height + delta, grade + spread * draw.slope, relief + safe_div(delta * (2.0F * height + delta), cover));
     }
 
     static auto lying(const material_fiber& fiber, const float3 color, const float3 tangent, const float3 normal, const Dual<2> height, const float packing, const uint element) -> Cloth_sample {

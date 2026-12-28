@@ -680,7 +680,15 @@ auto pressed(Plan& plan, const Shop& shop, const Exposing& from, const Sheet_vie
     const bool pooled = std::ranges::any_of(plates, [](const imaging_print_plate& plate) static { return plate.press.wash.head > 0.0F; });
     const auto impressions = plan.run({.function = "imaging_impressions", .grid = {0U, 0U, shop.groups}, .weight = weight},
         finished ? as_role(imaging_print_role_impressions, films) : films,
-        {.resources = {edges, plated ? from.tones : Resource::none, finished || std::min(picture.x, picture.y) > 0.0F ? from.tooth : Resource::none, ghosts, tracks, place, from.toner, pooled ? form : Resource::none},
+        {.resources =
+                {edges,
+                    plated ? from.tones : Resource::none,
+                    finished || std::min(picture.x, picture.y) > 0.0F ? from.tooth : Resource::none,
+                    ghosts,
+                    tracks,
+                    place,
+                    from.toner,
+                    pooled ? form : Resource::none},
             .records = {seen(shop, view), Record{shop.fields.bytes}},
             .constants = {shop.fields.form},
             .handles = shop.fields.handles(plan, imaging_print_role_followed, 1U),

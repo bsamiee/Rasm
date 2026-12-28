@@ -5,58 +5,13 @@
         "width": 0.3,
         "thickness": 0.006,
         "source": "Width estimated at the scale of the fingerprint and wiping marks on glass",
-        "fields": {
-            "stroke": {
-                "stage": "field_stroke",
-                "waypoints": "M.19 -.04Q.12 .15 .17 .34",
-                "reach": 0.09
-            }
-        },
+        "fields": { "stroke": { "stage": "field_stroke", "waypoints": "M.19 -.04Q.12 .15 .17 .34", "reach": 0.09 } },
         "formed": [
-            {
-                "stage": "material_glass",
-                "base": "float"
-            },
-            {
-                "stage": "material_dust",
-                "base": "kitchen_grease",
-                "matter": {
-                    "base": "kitchen_grease",
-                    "fresh": {
-                        "color": [
-                            0.238,
-                            0.241,
-                            0.242
-                        ]
-                    },
-                    "aged": {
-                        "color": [
-                            0.135,
-                            0.14,
-                            0.146
-                        ]
-                    }
-                }
-            },
-            {
-                "stage": "material_fingerprints",
-                "base": "hand",
-                "slide": 0.87,
-                "spacing": 0.035
-            },
-            {
-                "stage": "material_wiping",
-                "base": "cloth",
-                "path": "stroke",
-                "width": 0.082
-            },
-            {
-                "stage": "material_scratches",
-                "base": "wiping",
-                "strokes": {
-                    "density": 0.04
-                }
-            }
+            { "stage": "material_glass", "base": "float" },
+            { "stage": "material_dust", "base": "kitchen_grease", "matter": { "base": "kitchen_grease", "fresh": { "color": [0.238, 0.241, 0.242] }, "aged": { "color": [0.135, 0.14, 0.146] } } },
+            { "stage": "material_fingerprints", "base": "hand", "slide": 0.87, "spacing": 0.035 },
+            { "stage": "material_wiping", "base": "cloth", "path": "stroke", "width": 0.082 },
+            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.04 } }
         ]
     }
 ]

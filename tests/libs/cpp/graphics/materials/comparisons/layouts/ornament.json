@@ -5,264 +5,53 @@
         "width": 1,
         "source": "One metre of carved gypsum with interlaced octagons and smaller incised stars. Scale, depth and finish are estimates.",
         "fields": {
-            "stars": {
-                "stage": "field_ornament",
-                "base": "octagon_stars",
-                "size": 0.1657,
-                "strap": {
-                    "width": 0.088,
-                    "gap": 0,
-                    "weave": 0,
-                    "dip": 0
-                },
-                "place": {
-                    "origin": [
-                        0.2,
-                        0.2,
-                        0
-                    ]
-                }
-            },
+            "stars": { "stage": "field_ornament", "base": "octagon_stars", "size": 0.1657, "strap": { "width": 0.088, "gap": 0, "weave": 0, "dip": 0 }, "place": { "origin": [0.2, 0.2, 0] } },
             "arabesque": {
                 "stage": "field_stroke",
-                "period": [
-                    0.4,
-                    0.4
-                ],
+                "period": [0.4, 0.4],
                 "width": 1,
                 "reach": 0.002,
                 "waypoints": {
                     "unit": 0.001,
                     "region": "M128 23H272L377 128V272L272 377H128L23 272V128Z",
                     "leaf": "M0 0C.36 -.54 .68 -.95 1.4 -.8Q1.12 -.44 1.02 -.19Q1.54 -.44 2 0Q1.54 .44 1.02 .19Q1.12 .44 1.4 .8C.68 .95 .36 .54 0 0ZM0 0Q.45 .12 .91 0",
-                    "scroll": {
-                        "width": 3.8,
-                        "clearance": 3.458,
-                        "leaf": 39,
-                        "angle": 0.82,
-                        "turn": 8.2,
-                        "shrink": 0.74,
-                        "taper": 0.91,
-                        "axis": [
-                            1,
-                            1
-                        ],
-                        "balance": 0,
-                        "ranks": 5
-                    }
+                    "scroll": { "width": 3.8, "clearance": 3.458, "leaf": 39, "angle": 0.82, "turn": 8.2, "shrink": 0.74, "taper": 0.91, "axis": [1, 1], "balance": 0, "ranks": 5 }
                 }
             },
             "rosette": {
                 "stage": "field_shape",
                 "depth": 2,
-                "place": {
-                    "origin": [
-                        0.2,
-                        0.2,
-                        0
-                    ]
-                },
+                "place": { "origin": [0.2, 0.2, 0] },
                 "figures": [
-                    {
-                        "base": "tiled",
-                        "shape": {
-                            "frame": {
-                                "rows": {
-                                    "[0]": [
-                                        0.4,
-                                        0
-                                    ],
-                                    "[1]": [
-                                        0,
-                                        0.4
-                                    ]
-                                }
-                            },
-                            "second": [
-                                1,
-                                0,
-                                2,
-                                0
-                            ]
-                        }
-                    },
-                    {
-                        "base": "turned",
-                        "shape": {
-                            "second": [
-                                8,
-                                0,
-                                1,
-                                0
-                            ],
-                            "frame": {
-                                "rows": {
-                                    "[2]": [
-                                        0,
-                                        0.044
-                                    ]
-                                }
-                            }
-                        }
-                    },
-                    {
-                        "base": "oval",
-                        "shape": {
-                            "frame": {
-                                "rows": {
-                                    "[2]": [
-                                        0,
-                                        -0.044
-                                    ]
-                                }
-                            },
-                            "first": [
-                                0.011,
-                                0.026,
-                                2,
-                                0
-                            ],
-                            "second": [
-                                -0.38,
-                                0.15,
-                                0,
-                                0
-                            ]
-                        }
-                    }
+                    { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.4, 0], "[1]": [0, 0.4] } }, "second": [1, 0, 2, 0] } },
+                    { "base": "turned", "shape": { "second": [8, 0, 1, 0], "frame": { "rows": { "[2]": [0, 0.044] } } } },
+                    { "base": "oval", "shape": { "frame": { "rows": { "[2]": [0, -0.044] } }, "first": [0.011, 0.026, 2, 0], "second": [-0.38, 0.15, 0, 0] } }
                 ]
             },
-            "flowers": {
-                "stage": "field_combination",
-                "operation": "least",
-                "first": "arabesque",
-                "second": "rosette",
-                "share": 1
-            },
-            "compartments": {
-                "stage": "field_ornament",
-                "base": "octagon_stars",
-                "size": 0.1657,
-                "strap": {
-                    "width": 0.088,
-                    "gap": 0,
-                    "weave": 0,
-                    "dip": 0
-                },
-                "place": {
-                    "origin": [
-                        0.2,
-                        0.2,
-                        0
-                    ]
-                },
-                "reading": "piece"
-            },
-            "inside": {
-                "stage": "field_combination",
-                "first": "compartments",
-                "operation": "product",
-                "share": 1,
-                "other": -1
-            },
-            "clearance": {
-                "stage": "field_combination",
-                "first": "inside",
-                "operation": "sum",
-                "other": 0.0026,
-                "share": 1
-            },
-            "carving": {
-                "stage": "field_combination",
-                "first": "flowers",
-                "second": "clearance",
-                "operation": "greatest",
-                "share": 1
-            }
+            "flowers": { "stage": "field_combination", "operation": "least", "first": "arabesque", "second": "rosette", "share": 1 },
+            "compartments": { "stage": "field_ornament", "base": "octagon_stars", "size": 0.1657, "strap": { "width": 0.088, "gap": 0, "weave": 0, "dip": 0 }, "place": { "origin": [0.2, 0.2, 0] }, "reading": "piece" },
+            "inside": { "stage": "field_combination", "first": "compartments", "operation": "product", "share": 1, "other": -1 },
+            "clearance": { "stage": "field_combination", "first": "inside", "operation": "sum", "other": 0.0026, "share": 1 },
+            "carving": { "stage": "field_combination", "first": "flowers", "second": "clearance", "operation": "greatest", "share": 1 }
         },
         "formed": [
-            {
-                "stage": "material_plaster",
-                "base": "gypsum_skim",
-                "coats": {
-                    "undercoat": {
-                        "mix": {
-                            "matrix": {
-                                "body": {
-                                    "color": [
-                                        0.51,
-                                        0.51,
-                                        0.5
-                                    ]
-                                },
-                                "mottle": 0.007,
-                                "pitch": 0.007,
-                                "relief": 0.0001,
-                                "spots": {
-                                    "opacity": 0
-                                }
-                            }
-                        },
-                        "tool": {
-                            "darkening": 0
-                        }
-                    }
-                }
-            },
+            { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.51, 0.51, 0.5] }, "mottle": 0.007, "pitch": 0.007, "relief": 0.0001, "spots": { "opacity": 0 } } }, "tool": { "darkening": 0 } } } },
             {
                 "stage": "material_adjustment",
                 "property": "height",
                 "operation": "sum",
-                "value": [
-                    0.0027,
-                    0,
-                    0,
-                    0
-                ],
+                "value": [0.0027, 0, 0, 0],
                 "share": {
                     "field": "carving",
                     "knots": [
-                        [
-                            -0.00125,
-                            1
-                        ],
-                        [
-                            0.00125,
-                            0
-                        ]
+                        [-0.00125, 1],
+                        [0.00125, 0]
                     ],
                     "blend": "linear"
                 }
             },
-            {
-                "stage": "material_adjustment",
-                "property": "height",
-                "operation": "sum",
-                "value": [
-                    0.004,
-                    0,
-                    0,
-                    0
-                ],
-                "share": {
-                    "field": "stars"
-                }
-            },
-            {
-                "stage": "material_adjustment",
-                "property": "height",
-                "operation": "sum",
-                "value": [
-                    0.002,
-                    0,
-                    0,
-                    0
-                ],
-                "share": {
-                    "field": "stars",
-                    "lane": "y"
-                }
-            }
+            { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.004, 0, 0, 0], "share": { "field": "stars" } },
+            { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.002, 0, 0, 0], "share": { "field": "stars", "lane": "y" } }
         ]
     }
 ]

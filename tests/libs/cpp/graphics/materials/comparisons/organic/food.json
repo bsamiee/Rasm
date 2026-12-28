@@ -7,88 +7,15 @@
             {
                 "stage": "material_solid",
                 "base": "soap",
-                "matrix": {
-                    "absorption": [
-                        1,
-                        1.2,
-                        1.6
-                    ],
-                    "scattering": [
-                        4000,
-                        4000,
-                        4000
-                    ],
-                    "ior": 1.53
-                },
+                "matrix": { "absorption": [1, 1.2, 1.6], "scattering": [4000, 4000, 4000], "ior": 1.53 },
                 "zoning": {
-                    "layers": {
-                        "attitude": {
-                            "strike": 0.78,
-                            "lean": 0
-                        },
-                        "beds": {
-                            "thickness": 0.0033,
-                            "variation": 0.21,
-                            "correlation": 0.2,
-                            "extent": 25,
-                            "pinching": 0.21,
-                            "gradation": 0.42,
-                            "doublings": 2
-                        }
-                    },
-                    "content": {
-                        "grading": {
-                            "contrast": 1.3
-                        },
-                        "clouds": {
-                            "size": 0.0012,
-                            "stretch": 3,
-                            "contrast": 0.34,
-                            "hurst": 0.5
-                        }
-                    },
-                    "second": {
-                        "absorption": [
-                            55,
-                            8600,
-                            6800
-                        ],
-                        "scattering": [
-                            4000,
-                            4000,
-                            4000
-                        ],
-                        "ior": 1.53
-                    },
+                    "layers": { "attitude": { "strike": 0.78, "lean": 0 }, "beds": { "thickness": 0.0033, "variation": 0.21, "correlation": 0.2, "extent": 25, "pinching": 0.21, "gradation": 0.42, "doublings": 2 } },
+                    "content": { "grading": { "contrast": 1.3 }, "clouds": { "size": 0.0012, "stretch": 3, "contrast": 0.34, "hurst": 0.5 } },
+                    "second": { "absorption": [55, 8600, 6800], "scattering": [4000, 4000, 4000], "ior": 1.53 },
                     "share": 0.38
                 },
-                "inclusions": [
-                    {
-                        "bodies": {
-                            "volume": 0
-                        }
-                    },
-                    {
-                        "bodies": {
-                            "volume": 0
-                        }
-                    }
-                ],
-                "faces": [
-                    {
-                        "swell": {
-                            "base": "melt",
-                            "amplitude": 0.0000827,
-                            "wavelength": 0.0657
-                        },
-                        "roughness": 0.17
-                    },
-                    {
-                        "swell": {
-                            "amplitude": 0
-                        }
-                    }
-                ],
+                "inclusions": [{ "bodies": { "volume": 0 } }, { "bodies": { "volume": 0 } }],
+                "faces": [{ "swell": { "base": "melt", "amplitude": 0.0000827, "wavelength": 0.0657 }, "roughness": 0.17 }, { "swell": { "amplitude": 0 } }],
                 "thickness": 0.02
             }
         ]
@@ -101,88 +28,15 @@
             {
                 "stage": "material_solid",
                 "base": "soap",
-                "matrix": {
-                    "absorption": [
-                        1,
-                        1.2,
-                        1.6
-                    ],
-                    "scattering": [
-                        4000,
-                        4000,
-                        4000
-                    ],
-                    "ior": 1.53
-                },
+                "matrix": { "absorption": [1, 1.2, 1.6], "scattering": [4000, 4000, 4000], "ior": 1.53 },
                 "zoning": {
-                    "layers": {
-                        "attitude": {
-                            "strike": 0.78,
-                            "lean": 0
-                        },
-                        "beds": {
-                            "thickness": 0.0041,
-                            "variation": 0.21,
-                            "correlation": 0.2,
-                            "extent": 25,
-                            "pinching": 0.21,
-                            "gradation": 0.42,
-                            "doublings": 2
-                        }
-                    },
-                    "content": {
-                        "grading": {
-                            "contrast": 1.3
-                        },
-                        "clouds": {
-                            "size": 0.0012,
-                            "stretch": 3,
-                            "contrast": 1.07,
-                            "hurst": 0.5
-                        }
-                    },
-                    "second": {
-                        "absorption": [
-                            111,
-                            142,
-                            7400
-                        ],
-                        "scattering": [
-                            4000,
-                            4000,
-                            4000
-                        ],
-                        "ior": 1.53
-                    },
+                    "layers": { "attitude": { "strike": 0.78, "lean": 0 }, "beds": { "thickness": 0.0041, "variation": 0.21, "correlation": 0.2, "extent": 25, "pinching": 0.21, "gradation": 0.42, "doublings": 2 } },
+                    "content": { "grading": { "contrast": 1.3 }, "clouds": { "size": 0.0012, "stretch": 3, "contrast": 1.07, "hurst": 0.5 } },
+                    "second": { "absorption": [111, 142, 7400], "scattering": [4000, 4000, 4000], "ior": 1.53 },
                     "share": 0.31
                 },
-                "inclusions": [
-                    {
-                        "bodies": {
-                            "volume": 0
-                        }
-                    },
-                    {
-                        "bodies": {
-                            "volume": 0
-                        }
-                    }
-                ],
-                "faces": [
-                    {
-                        "swell": {
-                            "base": "melt",
-                            "amplitude": 0.0000827,
-                            "wavelength": 0.0657
-                        },
-                        "roughness": 0.17
-                    },
-                    {
-                        "swell": {
-                            "amplitude": 0
-                        }
-                    }
-                ],
+                "inclusions": [{ "bodies": { "volume": 0 } }, { "bodies": { "volume": 0 } }],
+                "faces": [{ "swell": { "base": "melt", "amplitude": 0.0000827, "wavelength": 0.0657 }, "roughness": 0.17 }, { "swell": { "amplitude": 0 } }],
                 "thickness": 0.02
             }
         ]

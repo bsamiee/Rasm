@@ -4,37 +4,10 @@
         "reference": "Random Brushed Titanium_Substance",
         "width": 0.28,
         "formed": [
-            {
-                "stage": "material_alloy",
-                "base": "titanium"
-            },
-            {
-                "stage": "material_metal_finish",
-                "base": "hand_rub",
-                "tool": {
-                    "grit": {
-                        "grooves": {
-                            "width": 0.00013,
-                            "length": 0.023,
-                            "density": 0.35,
-                            "orientation_spread": 1.55,
-                            "curvature_spread": 21
-                        }
-                    }
-                },
-                "roughness": 0.35,
-                "loss": 0.22,
-                "rebound": 0.32,
-                "mottle": 0.3,
-                "mottle_size": 0.012
-            },
-            {
-                "stage": "material_tarnish",
-                "base": "passive_titanium"
-            },
-            {
-                "chain": "handling_marks"
-            }
+            { "stage": "material_alloy", "base": "titanium" },
+            { "stage": "material_metal_finish", "base": "hand_rub", "tool": { "grit": { "grooves": { "width": 0.00013, "length": 0.023, "density": 0.35, "orientation_spread": 1.55, "curvature_spread": 21 } } }, "roughness": 0.35, "loss": 0.22, "rebound": 0.32, "mottle": 0.3, "mottle_size": 0.012 },
+            { "stage": "material_tarnish", "base": "passive_titanium" },
+            { "chain": "handling_marks" }
         ]
     },
     {
