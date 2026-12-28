@@ -54,11 +54,11 @@ public enum ImageDisplay: Sendable {
         case .tube(let tube):
             let load = try supply(of: tube, from: halo.reduced)
             let beams = try lights.map { image throws(RenderingError) in try beam(of: tube, from: image, under: load?.texture, across: target.width) }
-            let planes = [target, beams.first?.texture, halo.texture, beams.dropFirst().first?.texture, pictures.dose, load?.texture, pictures.tile]
+            let planes = [target, beams.first?.texture, halo.texture, load?.texture, beams.dropFirst().first?.texture, pictures.dose, pictures.tile]
             return halo.passes + [load?.pass].compactMap(\.self) + beams.map(\.pass) + [Pass("imaging_tube_face", bindings: Pass.bindings(planes, buffers: [.value(tube), viewed]), library: .rendering)]
         case .panel(let panel):
             let zones = try zones(of: panel, from: halo.reduced)
-            let planes = [target, picture, halo.texture, pictures.prior, pictures.dose, zones?.texture, pictures.tile, pictures.wall]
+            let planes = [target, picture, halo.texture, zones?.texture, pictures.prior, pictures.dose, pictures.wall, pictures.tile]
             return halo.passes + [zones?.pass].compactMap(\.self) + [Pass("imaging_panel_face", bindings: Pass.bindings(planes, buffers: [.value(panel), viewed]), library: .rendering)]
         }
     }
