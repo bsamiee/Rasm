@@ -37,16 +37,16 @@ public import ShadingLayout
 
     public var steps: [Step]
     public var width: Double = 0.2
-    public var rate: Double = 0
+    public var sheetsPerSecond: Double = 0
     public var redrawn: [WritableKeyPath<ImagePrint, metal_seed_parameters> & Sendable]? = nil
 
-    public var drivers: EffectDriver { rate > 0 ? .clock : [] }
+    public var drivers: EffectDriver { sheetsPerSecond > 0 ? .clock : [] }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (picture, encoding) = try textures.working(in: shading_color_encoding(primaries: .rec709, transfer: .linear), of: frame, into: &graph)
         let texel = Float(width / Double(picture.width))
         let run = Run(
-            texel: texel, size: texel * SIMD2(Float(picture.width), Float(picture.height)), draw: frame.context.period(rate), interval: frame.context.frameTiming.map { timing in Float(timing.elapsed) })
+            texel: texel, size: texel * SIMD2(Float(picture.width), Float(picture.height)), draw: frame.context.period(sheetsPerSecond), interval: frame.context.frameTiming.map { timing in Float(timing.elapsed) })
         let streams = try textures.session.resources(of: Self.self, for: steps.count, in: graph) { _ in steps.map { _ in Pass.Plan.Stream() } }
         let pages = try steps.indices.map { index throws(RenderingError) in
             let isMeasured = steps.dropFirst(index + 1).first?.readsRelief == true

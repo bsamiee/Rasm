@@ -46,7 +46,7 @@ internal import simd
     public var flight: Double = 0
     public var shutter: Double = 0
     public var twinkle: Double = 0
-    public var rate: Double = 3
+    public var twinklesPerSecond: Double = 3
     public var twinkleColor: Double = 0.3
     public var halo: Double = 0.02
     public var haloRadius: Double = 0.0018
@@ -76,7 +76,7 @@ internal import simd
     public var extinction: SIMD3<Float> = SIMD3(0.8, 1, 1.3)
     public var dimming: Double = 0
 
-    public var drivers: EffectDriver { stars.drivers.union(clusters?.places.drivers ?? []).union(drift != .zero || flight != 0 || (twinkle != 0 && rate != 0) ? .clock : []) }
+    public var drivers: EffectDriver { stars.drivers.union(clusters?.places.drivers ?? []).union(drift != .zero || flight != 0 || (twinkle != 0 && twinklesPerSecond != 0) ? .clock : []) }
 
     public var authoredColors: Set<Color> { Set(palette + [nebulaColor].compactMap(\.self)) }
 
@@ -114,7 +114,7 @@ internal import simd
         (field.streak, field.flight, field.shutter, field.crowding) = (drifted(exposure), finite(flight * exposure), Float(exposure), bounded(crowding))
         field.zenith = .init(x: 0, y: finite(view.radians), z: finite(zenith.radians))
         field.extinction = .init(x: bounded(Double(airOpacity.x)), y: bounded(Double(airOpacity.y)), z: bounded(Double(airOpacity.z)))
-        (field.twinkle, field.twinkle_rate, field.twinkle_color) = (abs(finite(twinkle)), abs(finite(rate)), bounded(twinkleColor, 0...1))
+        (field.twinkle, field.twinkle_rate, field.twinkle_color) = (abs(finite(twinkle)), abs(finite(twinklesPerSecond)), bounded(twinkleColor, 0...1))
         (field.colors, field.gas_colors, field.gas) = (UInt32(colors - 1), 1, nebula.map { stops in finite(exp2(stops)) } ?? 0)
         (field.dust, field.dimming) = (bounded(dust), bounded(dimming, 0...1))
         field.reddening = .init(x: bounded(Double(extinction.x)), y: bounded(Double(extinction.y)), z: bounded(Double(extinction.z)))

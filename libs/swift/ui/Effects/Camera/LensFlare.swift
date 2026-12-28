@@ -24,13 +24,13 @@ public import SwiftUI
     public var lamps: [Lamp] = [Lamp()]
     public var look: ImageFlare = .classic
     public var scale: EffectLength = .share(1)
-    public var shimmerRate: Float = 0
+    public var shimmersPerSecond: Double = 0
     public var seed: UInt32 = 0
 
     private var looks: [ImageFlare] { [look] + lamps.compactMap(\.look) }
 
     public var drivers: EffectDriver {
-        let moves = shimmerRate != 0 || looks.contains { look in look.elements.contains { element in element.shimmer != 0 } }
+        let moves = shimmersPerSecond != 0 || looks.contains { look in look.elements.contains { element in element.shimmer != 0 } }
         return lamps.reduce(moves ? .clock : []) { held, lamp in held.union(lamp.position.drivers) }
     }
     public var authoredColors: Set<Color> { Set(lamps.map(\.tint)) }
@@ -42,7 +42,7 @@ public import SwiftUI
         let firstRows = looks.map(\.elements.count).reductions(0, +)
         let rows = looks.flatMap(\.elements).map { element in
             var row = element.scaled(by: unit)
-            row.shimmer += shimmerRate
+            row.shimmer += Float(shimmersPerSecond)
             row.seed &+= seed
             return row
         }

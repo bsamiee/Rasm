@@ -12,22 +12,22 @@ internal import simd
 @MemberwiseInit(.public) public struct BlockGlitch: DrawnEffect {
     public var damage: Glitch = .shifted
     public var blocks: Scatter = Scatter(spacing: 0.035, size: 0.0175, density: Varying(0.18, follows: .clusters(), least: 0.2), evenness: 0.75, levels: 3, growth: 1)
-    public var rate: Double = 12
+    public var tearsPerSecond: Double = 12
     public var motion: (any MTLTexture)? = nil
 
     public static func == (left: Self, right: Self) -> Bool {
-        identical(left.damage, right.damage) && left.blocks == right.blocks && left.rate == right.rate && left.motion === right.motion
+        identical(left.damage, right.damage) && left.blocks == right.blocks && left.tearsPerSecond == right.tearsPerSecond && left.motion === right.motion
     }
 
-    public var drivers: EffectDriver { rate > 0 ? blocks.drivers.union(.clock) : blocks.drivers }
-    public var withoutFlashes: Self { with { glitch in glitch.rate = 0 } }
+    public var drivers: EffectDriver { tearsPerSecond > 0 ? blocks.drivers.union(.clock) : blocks.drivers }
+    public var withoutFlashes: Self { with { glitch in glitch.tearsPerSecond = 0 } }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let side = Float(max(frame.context.pixelLength, min(frame.bounds.width, frame.bounds.height)))
         var glitch = damage
         glitch.blocks = blocks.record(at: frame.context.time, stream: "glitch")
         glitch.blocks.spacing = max(glitch.blocks.spacing, Float(frame.context.pixelLength) / side)
-        glitch.blocks.seed.draw = frame.context.period(rate)
+        glitch.blocks.seed.draw = frame.context.period(tearsPerSecond)
         let slid = abs(glitch.tear) + abs(glitch.drift) + abs(glitch.ragged) + simd_length(glitch.split)
         let moved = side * (simd_abs(glitch.shift) * max(1, abs(glitch.follow.x), abs(glitch.follow.y), abs(glitch.follow.z)) + slid)
         return EffectDraw(
