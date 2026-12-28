@@ -29,7 +29,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
     private sealed record Parameter(Workspace Room, Property<Effect> Property, Effect Effect, Field<Effect> Field, bool Proof) : IShapeReader<Field<Effect>> {
         public Field<Effect> Read<T>() where T : notnull
             => (Property, Field) is (Property<Effect, T> member, Field<Effect, T> row) && member.Domain(Effect) is Domain<T>.Measured
-                ? row.Styled(arrangement: new Arrangement.List()).Drawn(bound => GradeTrack.Of(bound with { Name = row.Name.IfNone(bound.Name) }, proof: Proof)) with {
+                ? row.Drawn(bound => GradeTrack.Of(bound, proof: Proof)) with {
                     Member = member with { Default = Some<Func<Effect, Option<T>>>(_ => member.Read(LookLibrary.Basis(Room.BaseLook, Effect))) },
                     Actions = row.Actions + Some(member).Filter(property => Proof && property.Read(Effect).Bind(static value => Domain.Number(value)).IsSome)
                         .Map<Command<Effect>>(property => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.TestValues"),
@@ -149,8 +149,8 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                     Field<Effect, Option<float>> when effect is Effect<Bloom> && setting == s_threshold.Key => new Field<Effect, float>(s_cutoff) {
                         Help = s_threshold.Help,
                         Shown = static held => s_cutoff.Read(held).IsSome,
-                    }.Styled(arrangement: new Arrangement.List()).Drawn(bound => GradeTrack.Of(bound, proof: samples.IsSome)),
-                    Field<Effect, ShortSideLength> when effect is Effect<Bloom> && setting == s_spread.Key => new Field<Effect, float>(s_radius).Styled(arrangement: new Arrangement.List()).Drawn(bound => GradeTrack.Of(bound, proof: samples.IsSome)),
+                    }.Drawn(bound => GradeTrack.Of(bound, proof: samples.IsSome)),
+                    Field<Effect, ShortSideLength> when effect is Effect<Bloom> && setting == s_spread.Key => new Field<Effect, float>(s_radius).Drawn(bound => GradeTrack.Of(bound, proof: samples.IsSome)),
                     _ => field.Property.Open(new Parameter(workspace, field.Property, effect, field, samples.IsSome)),
                 };
                 return control.Sampled(samples) with {
@@ -177,7 +177,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
         }).Styled(control: ControlKind.Check);
 
     private static Field<Effect, float> Mix(Property<Effect, float> mix)
-        => new Field<Effect, float>(mix).Styled(arrangement: new Arrangement.List()).Drawn(static bound => GradeTrack.Of(bound));
+        => new Field<Effect, float>(mix).Drawn(static bound => GradeTrack.Of(bound));
 
     private static Command<Effect>.Run Tool(Workspace workspace, string name, PictureTool tool)
         => Row.Run<Effect>(name, _ => Workspace.Write(workspace.Document, view => view with { Tool = Some(tool), Preview = None }));
@@ -198,5 +198,5 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
     }
 
     private static Field<Effect, (double First, double Second)> Endpoints(Property<Effect, (double First, double Second)> pair)
-        => new Field<Effect, (double First, double Second)>(pair).Styled(arrangement: new Arrangement.List()).Drawn(static bound => GradeTrack.Of(bound) with { Ends = true });
+        => new Field<Effect, (double First, double Second)>(pair).Drawn(static bound => GradeTrack.Of(bound) with { Ends = true });
 }

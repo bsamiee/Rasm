@@ -240,7 +240,7 @@ internal static class GradePanel {
         Field<Workspace, T> Tone<T>(Property<Workspace, T> property, Func<Domain<T>, Scale>? scale = null, bool pictured = false) where T : notnull
             => GradeTrack.WithSamples(scale is null ? property : property with { Domain = state => new Domain<T>.Measured(scale(property.Domain(state))) },
                 pictured && workspace.Picture.Frame.IsSome)
-                .Styled(arrangement: new Arrangement.List()).Drawn(bound => GradeTrack.Of(bound, proof: pictured && workspace.Picture.Frame.IsSome));
+                .Drawn(bound => GradeTrack.Of(bound, proof: pictured && workspace.Picture.Frame.IsSome));
     }
 
     private static Form<Workspace> LookFields(Workspace workspace, Form<Workspace> form, Looks.Look.Stack active)

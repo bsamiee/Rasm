@@ -109,7 +109,7 @@ internal static class ViewportStyleEditor {
             => new Field<Workspace, T>(Prop(key, labelKey, read, write, () => new Domain<T>.Measured(scale))) {
                 Action = ResetField(changed, reset),
                 Shown = visible ?? (static _ => true),
-            }.Styled(arrangement: new Arrangement.List()).Drawn(static bound => GradeTrack.Of(bound, proof: false));
+            }.Drawn(static bound => GradeTrack.Of(bound, proof: false));
 
         Field<Workspace, Unicolour> Swatch(string key, string labelKey, Func<StyleEdits, Option<Unicolour>> read,
             Func<StyleEdits, Unicolour, StyleEdits> write, Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,

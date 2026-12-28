@@ -56,7 +56,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
     internal Option<Text> Refusal => Refused.Map(error => Form.Refusal(Subject, error));
 
     [Description("The control and its tools without a label to be seen, as a sentence or a strip of frames shows them")]
-    internal View Inline => Tools.IsEmpty ? Shown(None) : Tooled(Shown(None));
+    internal View Inline => Tools.IsEmpty ? Shown(Control, None) : Tooled(Shown(Control, None));
 
     public override View Drawn(Context context) {
         Tracks columns = Columns(context, SharedColumns, None);
@@ -64,15 +64,15 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
     }
 
     internal Seq<Seq<View>> Rows(Tracks columns, Context context) {
-        bool named = Control is Slider slider && slider.ShowsName(context);
-        bool within = named || Placement == LabelPlacement.Within;
+        Option<Slider> named = Control is Slider slider && slider.ShowsName(context) ? Some(slider) : None;
+        bool within = named.IsSome || Placement == LabelPlacement.Within;
         bool replaced = !within && Validation == ValidationPlacement.Inline && Refused.IsSome;
         View label = Quieted(Refusal.Filter(_ => replaced).IfNone(() => new Text(Highlight.Marked(Label, context.Format.Culture)) { Key = Subject.Caption() }) with {
             Role = LabelRole,
             MaxLines = 1,
             Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(Help) },
         });
-        View control = Shown(label.Key.Filter(_ => !within && !replaced));
+        View control = Shown(named.Map<View>(slider => slider with { Label = slider.Label || Some(label) }).IfNone(Control), label.Key.Filter(_ => !within && !replaced));
         Seq<Seq<View>> lines = (within, Placement == LabelPlacement.Above, Tools.IsEmpty) switch {
             (true, _, true) => [[Spanned(control, columns)]],
             (true, _, false) => [[Spanned(Tooled(control), columns)]],
@@ -81,13 +81,13 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
             (false, false, true) => [[label, control]],
             (false, false, false) => [[Spanned(Tooled(new Grid(columns, Seq(label, control))), columns)]],
         };
-        return lines + Refusal.Filter(_ => !replaced && !named).Map(note => Seq(Spanned(note, columns))).ToSeq();
+        return lines + Refusal.Filter(_ => !replaced && named.IsNone).Map(note => Seq(Spanned(note, columns))).ToSeq();
     }
 
     private View Quieted(View view) => Quiet ? view.WithState(StyleState.Muted) : view;
 
-    private View Shown(Option<Key> label)
-        => Quieted(Refused.Fold(Control, static (view, _) => view.WithState(StyleState.Refused)) with {
+    private View Shown(View control, Option<Key> label)
+        => Quieted(Refused.Fold(control, static (view, _) => view.WithState(StyleState.Refused)) with {
             Spoken = Control.Spoken with {
                 Label = Control.Spoken.Label || Some(Label),
                 Help = Control.Spoken.Help || Help,

@@ -119,13 +119,13 @@ public sealed class FormTests(RasterFixture raster) {
     [Fact]
     public void ARowLeavesItsNameAndItsRefusalToASliderThatShowsThem() {
         Error refusal = Error.New("Up to 8.00. Enter takes it");
-        Field<Gauge, double> amount = Row.Of(static (Gauge state) => state.Amount);
+        Field<Gauge, double> amount = Row.Of(static (Gauge state) => state.Amount) with { Name = "Light" };
         Form<Gauge> form = new(Held(new Gauge(3d)), new Group<Gauge>(amount));
         Seq<AccessibilityNode> Nodes(Form<Gauge> shown)
             => raster.Open(shown.Styled(new SliderStyle { Caption = CaptionPlace.Above }), s_size).Spoken[Pane].Flattened.Filter(static node => node.Role == AccessRole.Text || node.Role == AccessRole.Status);
         string Said(AccessibilityNode node) => node.Spoken.StatusText.IfNone(() => node.Text().Content.IfNone(""));
 
-        Assert.Single(Nodes(form), node => string.Equals(Said(node), amount.Member.Name, StringComparison.Ordinal));
+        Assert.Single(Nodes(form), node => string.Equals(Said(node), "Light", StringComparison.Ordinal));
         Assert.Single(Nodes(form with { State = form.State with { Refused = HashMap((amount.Member.Key, refusal)) } }), node => string.Equals(Said(node), refusal.Message, StringComparison.Ordinal));
     }
 
