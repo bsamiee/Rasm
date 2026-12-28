@@ -5,7 +5,7 @@
         "width": 1.6999999284744263,
         "formed": [
             { "stage": "material_timber", "base": "oak_honey" },
-            { "stage": "material_laminate", "base": "melamine" }
+            { "stage": "material_sheeting", "base": "melamine_overlay" }
         ]
     }
 ]
