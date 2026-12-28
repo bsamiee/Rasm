@@ -122,14 +122,6 @@
         "crack_sealant": { "color": [0.025, 0.025, 0.026], "roughness": 0.32, "ior": 1.58, "hardness": 0.05, "source": "studies/evidence/masonry/ground.md [04]: roofing tar, black binder with no stone, GDS346" },
         "thermoplastic": { "color": [0.45, 0.45, 0.43], "roughness": 0.6, "ior": 1.5, "hardness": 0.2, "source": "studies/evidence/masonry/ground.md [04]: a white line gives back 0.3 to 0.6 of the light" }
     },
-    "material_rind": {
-        "silt": { "tint": [1.2, 1.22, 1.24], "thickness": 0.0007, "loss": { "share": 0.4, "size": [0.11, 0.11], "hurst": 0.51, "seed": 6 } },
-        "bitumen": { "tint": [0.22, 0.215, 0.23], "thickness": 0.001, "loss": { "share": 0.55, "size": [0.45, 0.45], "hurst": 0.86, "seed": 31 } },
-        "spalled": { "tint": [0.94, 0.92, 0.89], "thickness": 0.009, "loss": { "share": 0.45, "size": [0.4, 0.4], "hurst": 1.0, "seed": 37 } },
-        "patina": { "tint": [1.15, 1.32, 1.5], "thickness": 0.0004, "loss": { "share": 0.68, "size": [0.18, 0.18], "hurst": 0.56, "seed": 38 } },
-        "salt_bloom": { "tint": [2.6, 2.9, 3.4], "thickness": 0.0004, "loss": { "share": 0.55, "size": [0.06, 0.06], "hurst": 0.47, "seed": 39 } },
-        "dried_film": { "tint": [4.2, 4.8, 5.2], "thickness": 0.0012, "loss": { "share": 0.95, "size": [0.07, 0.07], "hurst": 1.15, "seed": 9 }, "source": "Assumed: the last fines to settle, pale as they dry over dark clay" }
-    },
     "material_spots": {
         "craters": { "color": [0.26, 0.25, 0.24], "dark": [0.16, 0.155, 0.15], "opacity": 0.35, "size": 0.1, "share": 0.4, "relief": -0.35, "raggedness": 0.06, "grading": 0.25, "roughness": 0.95, "halvings": 6, "seed": 36 }
     },

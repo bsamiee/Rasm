@@ -48,7 +48,7 @@ inline auto material_paint::over(const Surface_state bare, const Film_laying lay
         const Dual<2> receded = behind > 0.0F && metal::isfinite(through.inside.value) ? max(through.share, shape_coverage(through.inside - behind)) : through.share;
         const Layer_loss edge = with<&Layer_loss::share, &Layer_loss::inside>(through, receded, through.inside - behind);
         const auto failing = [&] {
-            const Layer_loss own = with<&material_detachment::age>(loss, years).lost(bare, {.broken = laying.broken});
+            const Layer_loss own = with<&material_detachment::age>(loss, years).lost(bare);
             return with<&Layer_loss::share>(own.joined(edge), max(own.share, edge.share));
         };
         return metal::max(years, loss.share) > 0.0F ? failing() : edge;
@@ -58,7 +58,7 @@ inline auto material_paint::over(const Surface_state bare, const Film_laying lay
         const auto applied = [&]() -> Painted {
             const Layer_loss torn = torn_at(laid.count - 1U - index);
             const Film_laying flowed = index > 0U ? laid_over(below.sealed, coat.film) : laying;
-            const Film_laying here = with<&Film_laying::broken, &Film_laying::worn>(flowed, laying.broken, max(laying.worn - covering(index), 0.0F));
+            const Film_laying here = with<&Film_laying::worn>(flowed, max(laying.worn - covering(index), 0.0F));
             const Coating_sample laid_coat = coat.applied(
                 below.sealed,
                 here,

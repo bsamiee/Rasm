@@ -26,7 +26,7 @@ MATERIAL_STAGE(material_folding);
 MATERIAL_STAGE(material_flow);
 MATERIAL_LOSS(material_fractures);
 MATERIAL_STAGE(material_imprints, &material_imprints::breaking);
-MATERIAL_STAGE(material_rind);
+MATERIAL_LOSS(material_rind);
 MATERIAL_STAGE(material_nap);
 MATERIAL_STAGE(material_oiling);
 MATERIAL_LOSS(material_shrinkage);

@@ -326,9 +326,9 @@ inline auto material_corrosion::stained(const Surface_state held, const Dual<2> 
 [[gnu::always_inline]] static inline auto scaled(
     const material_corrosion_system& system, const Surface_state held, const Product_mixture mixture, const float years, const float first_year, const Corrosion_layers under) -> Corrosion_layers {
     const material_scaling scaling = system.scaling;
-    const Layer_loss shed = with<&material_detachment::age>(scaling.shedding, metal::min(scaling.shedding.age, years)).lost(held, Layer_hold{});
+    const Layer_loss shed = with<&material_detachment::age>(scaling.shedding, metal::min(scaling.shedding.age, years)).lost(held);
     const Dual<2> whole = under.outer.depth;
-    const Dual<2> fallen = min(shed.removed, whole) * shed.share;
+    const Dual<2> fallen = scaling.shedding.removed(shed, whole);
     const float bared = metal::saturate(safe_div(fallen.value, whole.value));
     const float since = metal::isfinite(shed.since) ? metal::max(shed.since, 0.0F) : 0.0F;
     const float again = loss_after(first_year * scaling.regrowth, system.metal, since).value;

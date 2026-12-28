@@ -1068,7 +1068,7 @@ template <typename State, typename Step>
         return Surface_piece{
             .key = piece.identity,
             .depth = cracks.wall(),
-            .middle = metal::packed_float2((placed(piece.center) - frame.stock.point) * reciprocal),
+            .middle = metal::packed_float2((center - frame.stock.point) * reciprocal),
             .spread = piece.joined ? metal::packed_float3(float3(0.0F)) : metal::packed_float3(float3(spread[0].x, spread[1].y, spread[0].y)),
             .wall = piece.wall.standing(frame.stock)
         };
