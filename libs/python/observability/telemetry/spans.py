@@ -1,31 +1,26 @@
-"""Status of a span from the result of the work it covers."""
+"""Status of a span from the faults of the work it covers."""
 
-from expression import Error
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace import Span, StatusCode
 
-from rasm.records.faults import Outcome
+from rasm.records.faults import Faults
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def record_result[T](span: Span, result: Outcome[T], /) -> Outcome[T]:
-    """Marks a span failed where its work failed.
+def record_faults(span: Span, faults: Faults, /) -> Faults:
+    """Marks a span failed by the first fault of its work, as `outcome.map_error(partial(record_faults, span))` does for an outcome.
 
-    The first fault's message is the status description and the name of its reason `error.type`. A success leaves the status unset, as OpenTelemetry asks of instrumentation.
+    The fault's message is the status description and the name of its reason `error.type`. Work that succeeded leaves the status unset, as OpenTelemetry asks of instrumentation.
 
     Returns:
-        The result as given.
+        The faults as given.
     """
-    match result:
-        case Error((first, *_)):
-            span.set_status(StatusCode.ERROR, first.message)
-            span.set_attribute(ERROR_TYPE, first.reason.name)
-        case _:
-            pass
-    return result
+    span.set_status(StatusCode.ERROR, faults[0].message)
+    span.set_attribute(ERROR_TYPE, faults[0].reason.name)
+    return faults
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["record_result"]
+__all__ = ["record_faults"]
