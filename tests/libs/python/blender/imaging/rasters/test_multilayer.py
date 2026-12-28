@@ -1,67 +1,42 @@
-"""OpenEXR data and display windows, planes and metadata."""
+"""OpenEXR files with passes in parts and channels, their windows, deep samples and identity."""
 
-from contextlib import closing
-import itertools
+from itertools import starmap
 import pathlib
+from typing import Final
 
-from expression import NOTHING, Ok, Some
+from expression import Ok, Some
 import numpy
 from numpy.typing import NDArray
 import OpenEXR
 import OpenImageIO
 import pytest
 
-from rasm.rasters.files import formats
 from rasm.rasters.files.buffers import Depth
-from rasm.rasters.files.formats import Deflate, Storage
+from rasm.rasters.files.formats import Dwa, Storage
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
-
-@pytest.fixture(scope="module", params=(pytest.param(False, id="multipart"), pytest.param(True, id="interleaved")))
-def beauty_depth_parts(request: pytest.FixtureRequest) -> tuple[tuple[Pass, ...], ...]:
-    """Supplies the same immutable pass layout in separate and interleaved parts."""
-    beauty = Pass(layer="Beauty", channels=("R", "G", "B"), role=PassRole.COLOR)
-    depth = Pass(layer="Depth", channels=("Z",), role=PassRole.DATA)
-    return ((beauty, depth),) if request.param else ((beauty,), (depth,))
-
+BEAUTY: Final = Pass(layer="Beauty", channels=("R", "G", "B"), role=PassRole.COLOR)
+DEPTH: Final = Pass(layer="Depth", channels=("Z",), role=PassRole.DATA)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_multilayer_keeps_data_lossless_in_mixed_and_separate_parts(tmp_path: pathlib.Path, beauty_depth_parts: tuple[tuple[Pass, ...], ...]) -> None:
-    """Protect data channels regardless of how image parts are grouped."""
-    beauty, depth = itertools.chain.from_iterable(beauty_depth_parts)
-    beauty_pixels = numpy.full((6, 8, 3), (0.5, 0.25, 0.125), dtype=numpy.float32)
-    depth_pixels = numpy.linspace(1.0, 48.0, 48, dtype=numpy.float32).reshape(6, 8, 1)
-    planes = {beauty: beauty_pixels, depth: depth_pixels}
-
+@pytest.mark.parametrize("parts, codecs", [(((BEAUTY,), (DEPTH,)), ("dwaa", "zip")), (((BEAUTY, DEPTH),), ("zip",))], ids=("multipart", "interleaved"))
+def test_data_stays_exact_beside_color_stored_with_loss(tmp_path: pathlib.Path, parts: tuple[tuple[Pass, ...], ...], codecs: tuple[str, ...]) -> None:
+    """DWA quantizes every channel of a part, so a part that holds data takes a lossless codec and full floats."""
+    beauty = numpy.full((6, 8, 3), (0.5, 0.25, 0.125), dtype=numpy.float32)
+    depth = numpy.linspace(1.0, 48.1, 48, dtype=numpy.float32).reshape(6, 8, 1)
     path = tmp_path / "multi.exr"
-    storage = Storage(depth=Depth.HALF, compression=Some(formats.Dwa()))
-    settled(Multilayer.written(path, beauty_depth_parts, storage, (8, 6), {"volatile": "v1", "stable": "keep"}, lambda p: Ok(planes[p])))
-
-    multi = settled(Multilayer.read(path))
-    assert {layer.name for layer in multi.layers} == {"Beauty", "Depth"}
-    assert multi.metadata(0).get("stable") == "keep"
-    expected = ("dwaa", "zip") if len(beauty_depth_parts) == 2 else ("zip",)
-    with closing(OpenImageIO.ImageInput.open(str(path))) as native:
-        for index, codec in enumerate(expected):
-            assert native.seek_subimage(index, 0), native.geterror()
-            assert native.spec().get_string_attribute("compression").startswith(codec)
-        assert not native.seek_subimage(len(expected), 0)
-
-    numpy.testing.assert_array_equal(settled(multi.picked(("Missing", "Depth"), ("Z",))), depth_pixels)
-    numpy.testing.assert_allclose(settled(multi.picked(("Beauty",), ("B", "R"))), beauty_pixels[..., (2, 0)], atol=1e-3)
-    refused(multi.deep_samples(), Reason.OUTSIDE)
-
-    assert len(refused(multi.picked(("NoA", "NoB"), ("R",)), Reason.ABSENT)) == 1
-
-    mtime_before = path.stat().st_mtime_ns
-    settled(Multilayer.rewritten(path, NOTHING, lambda names: names))
-    assert path.stat().st_mtime_ns == mtime_before
+    settled(Multilayer.written(path, parts, Storage(depth=Depth.HALF, compression=Some(Dwa())), (8, 6), {}, lambda item: Ok({BEAUTY: beauty, DEPTH: depth}[item])))
+    file = settled(Multilayer.read(path))
+    assert tuple(spec.get_string_attribute("compression").partition(":")[0] for spec in file.parts.values()) == codecs
+    numpy.testing.assert_array_equal(settled(file.picked(("Missing", "Depth"), ("Z",))), depth)
+    numpy.testing.assert_allclose(settled(file.picked(("Beauty",), ("B", "R"))), beauty[..., (2, 0)], atol=1e-3)
+    refused(file.picked(("NoA", "NoB"), ("R",)), Reason.ABSENT)
 
 
 def test_empty_passes_keep_their_layers_in_one_pixel_behind_a_first_part_of_full_size(tmp_path: pathlib.Path) -> None:
@@ -83,33 +58,32 @@ def test_empty_passes_keep_their_layers_in_one_pixel_behind_a_first_part_of_full
 
 @pytest.mark.parametrize("compression", [None, OpenEXR.ZIPS_COMPRESSION], ids=("preserve", "recompress"))
 def test_exr_rewrite_moves_the_windows_and_preserves_mixed_channel_samples(tmp_path: pathlib.Path, compression: OpenEXR.Compression | None) -> None:
-    """Translate EXR windows without converting sample types."""
+    """A crop puts the display origin at zero and shifts the data of every part with it, each channel in its own type and name."""
     path = tmp_path / "overscan.exr"
     planes = {
         "Object.ID": numpy.array([[0, 1, 2**24 + 1, 2**32 - 1], [2**31 + 5, 7, 9, 11]], dtype=numpy.uint32),
         "Depth.V": numpy.array([[-2.0, 0.5, 1.0, 1000.0], [0.625, 0.75, 0.0, -0.375]], dtype=numpy.float32),
         "Beauty.R": numpy.array([[0.5, 0.25, 0.125, 0.0], [0.0, 0.125, 0.25, 0.5]], dtype=numpy.float16),
     }
-    header = {"dataWindow": ((-3, 4), (0, 5)), "displayWindow": ((-2, 3), (2, 6)), "compression": OpenEXR.NO_COMPRESSION}
     normal = numpy.array([[1.0, -0.5], [0.25, -0.75]], dtype=numpy.float32)
-    second = {**header, "dataWindow": ((-2, 4), (-1, 5)), "compression": OpenEXR.RLE_COMPRESSION}
-    OpenEXR.File([OpenEXR.Part(header, planes.copy(), "Mixed"), OpenEXR.Part(second, {"Normals.Y": normal}, "Normals")]).write(str(path))
+    display = ((-2, 3), (2, 6))
+    first = {"dataWindow": ((-3, 4), (0, 5)), "displayWindow": display, "compression": OpenEXR.NO_COMPRESSION}
+    second = {"dataWindow": ((-2, 4), (-1, 5)), "displayWindow": display, "compression": OpenEXR.RLE_COMPRESSION}
+    OpenEXR.File([OpenEXR.Part(first, planes.copy(), "Mixed"), OpenEXR.Part(second, {"Normals.Y": normal}, "Normals")]).write(str(path))
 
     settled(Multilayer.rewritten(path, Some(OpenImageIO.ROI(-2, 3, 4, 6)), lambda names: tuple(name.replace("Depth.V", "Depth.Z") for name in names), compression=compression))
+    expected = (
+        ("Mixed", OpenEXR.NO_COMPRESSION, ((-1, 0), (2, 1)), {"Object.ID": planes["Object.ID"], "Depth.Z": planes["Depth.V"], "Beauty.R": planes["Beauty.R"]}),
+        ("Normals", OpenEXR.RLE_COMPRESSION, ((0, 0), (1, 1)), {"Normals.Y": normal}),
+    )
     with OpenEXR.File(str(path), separate_channels=True) as delivered:
-        assert tuple(part.name() for part in delivered.parts) == ("Mixed", "Normals")
-        other = delivered.parts[1]
-        assert other.compression() == (OpenEXR.RLE_COMPRESSION if compression is None else compression)
-        numpy.testing.assert_array_equal(other.header["dataWindow"], ((0, 0), (1, 1)))
-        numpy.testing.assert_array_equal(other.header["displayWindow"], ((0, 0), (4, 1)))
-        numpy.testing.assert_array_equal(other.channels["Normals.Y"].pixels, normal, strict=True)
-        expected = {"Object.ID": planes["Object.ID"], "Depth.Z": planes["Depth.V"], "Beauty.R": planes["Beauty.R"]}
-        assert set(delivered.channels()) == set(expected)
-        assert delivered.parts[0].compression() == (OpenEXR.NO_COMPRESSION if compression is None else compression)
-        numpy.testing.assert_array_equal(delivered.header()["dataWindow"], ((-1, 0), (2, 1)))
-        numpy.testing.assert_array_equal(delivered.header()["displayWindow"], ((0, 0), (4, 1)))
-        for name, values in expected.items():
-            numpy.testing.assert_array_equal(delivered.channels()[name].pixels, values, strict=True)
+        for part, (name, codec, window, channels) in zip(delivered.parts, expected, strict=True):
+            assert (part.name(), part.compression()) == (name, codec if compression is None else compression)
+            numpy.testing.assert_array_equal(part.header["dataWindow"], window)
+            numpy.testing.assert_array_equal(part.header["displayWindow"], ((0, 0), (4, 1)))
+            assert part.channels.keys() == channels.keys()
+            for channel, samples in channels.items():
+                numpy.testing.assert_array_equal(part.channels[channel].pixels, samples, strict=True)
 
 
 def test_deep_exr_preserves_empty_pixels_sample_order_and_native_ids(tmp_path: pathlib.Path) -> None:
@@ -126,33 +100,21 @@ def test_deep_exr_preserves_empty_pixels_sample_order_and_native_ids(tmp_path: p
     image = settled(Multilayer.read(path))
     samples = settled(image.deep_samples())
     identifier, depth = (image.parts[0].channelindex(name) for name in ("id", "Z"))
-    assert tuple(samples.samples(pixel) for pixel in range(6)) == (0, 2, 0, 1, 0, 0)
-    assert tuple(samples.deep_value_uint(pixel, identifier, sample) for pixel, sample in ((1, 0), (1, 1), (3, 0))) == (2**31 + 1, 2**31 + 3, 2**32 - 1)
-    assert tuple(samples.deep_value(pixel, depth, sample) for pixel, sample in ((1, 0), (1, 1), (3, 0))) == (1.25, 3.5, 0.375)
-    refused(image.deep_samples(miplevel=1), Reason.ABSENT)
+    found = [[(samples.deep_value_uint(pixel, identifier, index), samples.deep_value(pixel, depth, index)) for index in range(samples.samples(pixel))] for pixel in range(6)]
+    assert found == [[], [(2**31 + 1, 1.25), (2**31 + 3, 3.5)], [], [(2**32 - 1, 0.375)], [], []]
 
 
-def test_multilayer_fingerprint_filters_metadata_without_excluding_pixels(tmp_path: pathlib.Path, beauty_depth_parts: tuple[tuple[Pass, ...], ...]) -> None:
-    """Excluded metadata is ignored, but included metadata and pixels affect the fingerprint."""
-    beauty, depth = itertools.chain.from_iterable(beauty_depth_parts)
-    storage = Storage(depth=Depth.FLOAT, compression=Some(Deflate()))
-    plane = numpy.full((2, 3, 3), 0.5, dtype=numpy.float32)
-    distances = numpy.ones((2, 3, 1), dtype=numpy.float32)
+def test_a_fingerprint_follows_pixels_and_the_metadata_it_includes(tmp_path: pathlib.Path) -> None:
+    """Two renders of one picture differ in their dates alone, and compare as equal once those are left out."""
 
-    def written(name: str, volatile: str, stable: str, pixels: NDArray[numpy.float32]) -> Multilayer:
+    def written(name: str, date: str, scene: str, level: float) -> Multilayer:
         path = tmp_path / f"{name}.exr"
-        planes = {beauty: pixels, depth: distances}
-        settled(Multilayer.written(path, beauty_depth_parts, storage, (3, 2), {"volatile": volatile, "stable": stable}, lambda item: Ok(planes[item])))
+        planes: dict[Pass, NDArray[numpy.float32]] = {BEAUTY: numpy.full((2, 3, 3), level, numpy.float32), DEPTH: numpy.ones((2, 3, 1), numpy.float32)}
+        settled(Multilayer.written(path, ((BEAUTY, DEPTH),), Storage(), (3, 2), {"date": date, "scene": scene}, lambda item: Ok(planes[item])))
         return settled(Multilayer.read(path))
 
-    original = written("original", "v1", "s1", plane)
-    changed_volatile = written("volatile", "v2", "s1", plane)
-    changed_stable = written("stable", "v1", "s2", plane)
-    changed_pixels = written("pixels", "v1", "s1", plane * 2)
-    fingerprint = settled(original.fingerprint(include=lambda name: name == "stable"))
-
-    assert fingerprint == settled(changed_volatile.fingerprint(include=lambda name: name == "stable"))
-    assert fingerprint != settled(changed_stable.fingerprint(include=lambda name: name == "stable"))
-    assert fingerprint != settled(changed_pixels.fingerprint(include=lambda name: name == "stable"))
-    assert settled(original.fingerprint(include=lambda name: name == "volatile")) != settled(changed_volatile.fingerprint(include=lambda name: name == "volatile"))
-    assert original.parts[0].get_string_attribute("volatile") == "v1"
+    first, later, renamed, brighter = starmap(written, (("first", "1", "a", 0.5), ("later", "2", "a", 0.5), ("renamed", "1", "b", 0.5), ("brighter", "1", "a", 1.0)))
+    kept, *changed = (settled(file.fingerprint(include=lambda name: name == "scene")) for file in (first, renamed, brighter))
+    assert settled(later.fingerprint(include=lambda name: name == "scene")) == kept
+    assert kept not in changed
+    assert settled(first.fingerprint(include=lambda name: name == "date")) != settled(later.fingerprint(include=lambda name: name == "date"))

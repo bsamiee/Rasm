@@ -275,24 +275,10 @@ def typed_plane(array: "NDArray[numpy.generic[object]]") -> NDArray[Coded] | Non
 
 
 def page_density(page: tifffile.TiffPage) -> float:
-    """Computes pixel density in pixels per meter from TIFF resolution tags."""
-    raw = page.tags.valueof("XResolution")
-    match raw:
-        case None | (_, 0):
-            rate = 0.0
-        case numerator, denominator:
-            rate = float(numerator) / float(denominator)
-        case _:
-            rate = float(raw)
-    match rate, page.tags.valueof("ResolutionUnit"):
-        case value, _ if value <= 0.0:
-            return 72.0 / inch
-        case _, tifffile.RESUNIT.CENTIMETER:
-            return rate / centi
-        case _, tifffile.RESUNIT.INCH:
-            return rate / inch
-        case _:
-            return rate
+    """Returns pixels a meter across, a page without a unit counting by the inch as TIFF 6.0 states, and 72 an inch for a page without a size."""
+    sized = "XResolution" in page.tags and page.resolutionunit != tifffile.RESUNIT.NONE
+    across, _ = page.get_resolution(tifffile.RESUNIT.CENTIMETER) if sized else (0.0, 0.0)
+    return across / centi if across > 0.0 else 72.0 / inch
 
 
 def unicode_name(layer: psdtags.PsdLayer) -> str:

@@ -16,7 +16,7 @@ from rasm.rasters.color.processors import basis, GRAY, WorkingSpace
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import applied, by_rows, unassociated
 from rasm.rasters.frames import Rectangle
-from rasm.records.faults import Fault, Outcome
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Percent, Unit
 from rasm.records.structs import ArrayRecord
 
@@ -203,7 +203,7 @@ class Reach(msgspec.Struct, frozen=True, kw_only=True):
         if before.shape != after.shape or before.ndim != 3 or before.shape[0] == 0 or before.shape[1] == 0 or before.shape[2] not in {3, 4}:
             return Error(Fault.of(RasterReason.SHAPE_MISMATCH, cls, after.shape, member=f"matching nonempty RGB/RGBA shape {before.shape}"))
         if not 0.0 < quantile <= 1.0:
-            return Error(Fault.of(RasterReason.SHAPE_MISMATCH, cls, quantile, member="quantile in (0, 1]"))
+            return Error(Fault.of(Reason.OUTSIDE, cls, quantile, member="a quantile above 0 and up to 1"))
         height, width, channels = before.shape
         difference, finite = numpy.empty((height, width)), numpy.empty((height, width), numpy.bool)
 
