@@ -13,9 +13,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.sources.tags import Tag
-from rasm.rasters.frames import Quad, StMap
-from rasm.rasters.camera.panoramas import PanoramaView
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -39,10 +36,13 @@ from rasm.editors.layout.containers import grouped
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, RowContent
+from rasm.image_data.settings import ImageSettings
 from rasm.nodes.controls.images import Generated
+from rasm.rasters.camera.panoramas import PanoramaView
 from rasm.rasters.color.calibration import Colors
 from rasm.rasters.color.charts import ChartPlacement, Clipped, Finding, PublishedChart, Reversed, Skewed, Wide
 from rasm.rasters.files.images import ImageFile
+from rasm.rasters.frames import Quad, StMap
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
 from rasm.review.calibration.patches import ChartImage, Charting, Need, PlacedChart
@@ -228,10 +228,10 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     ownership=self.charting.views,
                     content=content_hash(PanoramaView, view, arrays=(plane,)),
                     name=f"{image.name} View",
-                    plane=warped,
-                    tag=Tag(space=Some(file.colorspace), view_as_render=Some(image.source != "GENERATED" and image.use_view_as_render)),
+                    pixels=warped,
+                    settings=ImageSettings(colorspace=file.colorspace, use_view_as_render=image.source != "GENERATED" and image.use_view_as_render),
                 )
-                .acquire(call.addon.manifest.id, of=Some(image))
+                .acquire(call.addon.manifest.id, source=image)
                 .bind(lambda found: found.map(shown).default_value(Ok(done)))
             )
 

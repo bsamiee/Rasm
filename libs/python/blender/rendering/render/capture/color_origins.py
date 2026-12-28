@@ -7,9 +7,9 @@ from itertools import takewhile
 import bpy
 from expression import NOTHING, Nothing, Option, option, Some
 import PyOpenColorIO
-from rasm.image_data.color.views import bare_view
 
 from rasm.datablocks.rna.structs import owning_id
+from rasm.image_data.color.management import display_view
 from rasm.nodes.interfaces.sockets import interface_sockets, socket_at
 from rasm.nodes.trees.editing import active_output
 from rasm.nodes.trees.traversal import feeds
@@ -77,7 +77,7 @@ def trace_origin(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket:
                     case bpy.types.NodeSocketBool(default_value=True):
                         return linear
                     case _:
-                        return Some(bare_view(display))
+                        return Some(display_view(display, adjusted=False))
             case _, bpy.types.CompositorNodeConvertColorSpace() as conversion:
                 target = named_space(config, conversion.to_color_space, interop_id=str(conversion.to_interop_id))
                 input_space = named_space(config, conversion.from_color_space, interop_id=str(conversion.from_interop_id)).filter(PyOpenColorIO.ColorSpace.isData)

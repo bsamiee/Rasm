@@ -12,7 +12,7 @@ from mathutils import Matrix
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.image_data.pixels.conversion import lighting
+from rasm.lighting_design.references.images import ReferenceImage
 
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached, Attachment
@@ -33,7 +33,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.lighting_design.references.images import ReferenceImage
+from rasm.image_data.images import read_image
 from rasm.lighting_design.rigs.layouts import Matched
 from rasm.lighting_design.rigs.placement import Background, PlacedCard, PlacedLight, PlacedRig, Rig
 from rasm.lights.groups import light_group
@@ -46,6 +46,8 @@ from rasm.nodes.expressions.lowering import lower_expressions
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
+from rasm.rasters.analysis.lighting import Lighting, LightingReading
+from rasm.rasters.color.processors import WorkingSpace
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.names import label
 from rasm.records.transactions import commit
@@ -107,11 +109,13 @@ def stated_rig(state: RigState, reference: bpy.types.Image | None) -> Outcome[Ri
         case Rig() as stated:
             return Ok(stated)
         case Matched() as matched:
-            return (
-                lighting(reference, PyOpenColorIO.GetCurrentConfig())
-                .bind(lambda reading: reading.to_result_with(lambda: Fault.of(Reason.ABSENT, "Matched rig", member="reference image")))
-                .bind(matched.arranged)
-            )
+            measured = option.of_optional(reference).map(lambda image: measure_lighting(image, PyOpenColorIO.GetCurrentConfig())).default_value(Ok(NOTHING))
+            return measured.bind(lambda reading: reading.to_result_with(lambda: Fault.of(Reason.ABSENT, "Matched rig", member="reference image"))).bind(matched.arranged)
+
+
+def measure_lighting(image: bpy.types.Image, config: PyOpenColorIO.Config, /, *, working: WorkingSpace | str | None = None) -> Outcome[Option[LightingReading]]:
+    """Measures the light in a picture, from which a matched rig takes its lamps, `NOTHING` where the picture holds none."""
+    return read_image(image, config, working=working).bind(lambda file: Lighting().read(config, file.rgba(), working=file.colorspace))
 
 
 # --- [PLACEMENT]

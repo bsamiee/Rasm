@@ -13,8 +13,8 @@ from expression import Error, Ok, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
-from rasm.blend_files.storage.sessions import saved
 
+from rasm.blend_files.session import save_blend
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.paths import rna
@@ -163,7 +163,7 @@ def write_job(dispatcher: Dispatcher, scene: bpy.types.Scene, active: bpy.types.
         addon = dispatcher.addon
         extension = dispatcher.render.prepares(addon, scene).bind(lambda required: Ok(True) if required else RENDER_ORIGINS[addon].finishes_animation(scene, addon))
         return extension.bind(
-            lambda required: saved(file, bpy.ops.wm.save_as_mainfile, copy=True, compress=True, relative_remap=True).bind(
+            lambda required: save_blend(file, copy=True, compress=True).bind(
                 lambda written: combined(
                     accumulated(placed.text(active.name, output) for output in Output), catch(blend_digest, exception=OSError)(written).map_error(partial(Fault.of, Reason.UNREADABLE, written))
                 ).map(partial(inventoried, extension_render=required))

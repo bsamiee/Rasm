@@ -1,0 +1,96 @@
+"""Source, color space and alpha of an image."""
+
+import os
+from typing import Final, Literal
+
+import bpy
+from expression import Ok
+import msgspec
+import PyOpenColorIO
+
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import assigned, differing
+from rasm.rasters.color.identifiers import named_space
+from rasm.rasters.color.processors import called, color_space
+from rasm.records.faults import Outcome
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_COLORSPACE: Final[RnaPath] = ("colorspace_settings", "name")
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class ImageSettings(msgspec.Struct, frozen=True, kw_only=True):
+    """How Blender reads an image, `None` leaving what it chose from the file.
+
+    `colorspace` is a name, alias, role or interop ID of the active OpenColorIO configuration. `source` states a sequence, which no path does.
+    """
+
+    colorspace: str | None = None
+    alpha_mode: Literal["STRAIGHT", "PREMUL", "CHANNEL_PACKED", "NONE"] | None = None
+    use_view_as_render: bool | None = None
+    source: Literal["SEQUENCE"] | None = None
+
+    def apply(self, image: bpy.types.Image, /) -> Outcome[None]:
+        """Writes the settings, the color space of an image not yet read last, as the others decide how it is read."""
+
+        def written(members: dict[RnaPath, Value]) -> Outcome[None]:
+            space = members.get(_COLORSPACE)
+            if space is None or has_colorspace(image):
+                return assigned(image, members)
+            settings = image.colorspace_settings
+            return assigned(image, {path: value for path, value in members.items() if path != _COLORSPACE}).bind(lambda _: bpy_call(settings, setattr, settings, "name", space))
+
+        return self._members().bind(written)
+
+    def matches(self, image: bpy.types.Image, path: str, /) -> Outcome[bool]:
+        """Whether an image reads the file at a path under these settings."""
+        match is_tiled(path), self.source, image.source:
+            case (True, None, "TILED") | (False, "SEQUENCE", "SEQUENCE") | (False, None, "FILE" | "MOVIE"):
+                same = bool(image.filepath) and path_key(path) == path_key(image.filepath, image.library) and (self.colorspace is None or has_colorspace(image))
+                return self._members().map(lambda members: not differing(image, members)) if same else Ok(value=False)
+            case _:
+                return Ok(value=False)
+
+    def _members(self) -> Outcome[dict[RnaPath, Value]]:
+        def stated(space: str | None) -> dict[RnaPath, Value]:
+            members = ((("source",), self.source), (_COLORSPACE, space), (("alpha_mode",), self.alpha_mode), (("use_view_as_render",), self.use_view_as_render))
+            return {path: value for path, value in members if value is not None}
+
+        match self.colorspace:
+            case None:
+                return Ok(stated(None))
+            case name:
+                config = called(PyOpenColorIO.GetCurrentConfig, name)
+                return config.bind(lambda active: color_space(active, name)).map(PyOpenColorIO.ColorSpace.getName).map(stated)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def is_tiled(path: str, /) -> bool:
+    """Whether a path names a tile by a placeholder."""
+    return any(token in bpy.path.basename(path) for token in ("<UDIM>", "<UVTILE>"))
+
+
+def path_key(path: str, library: bpy.types.Library | None = None, /) -> str:
+    """Returns one spelling for every path to a file."""
+    return os.path.normcase(os.path.realpath(bpy.path.abspath(path, library=library)))
+
+
+def has_colorspace(image: bpy.types.Image, /) -> bool:
+    """Whether Blender knows the color space, reading the image where it must to find out."""
+    return image.colorspace_settings.interop_id != "NONE" or image.has_data or all(image.size)
+
+
+def is_data(settings: bpy.types.ColorManagedInputColorspaceSettings, /) -> bool:
+    """Whether a color space holds data. Blender's own flag knows the data role and no other data space."""
+    return settings.is_data or named_space(PyOpenColorIO.GetCurrentConfig(), settings.name).filter(PyOpenColorIO.ColorSpace.isData).is_some()
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["ImageSettings"]

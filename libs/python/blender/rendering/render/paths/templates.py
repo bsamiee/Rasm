@@ -12,7 +12,6 @@ from typing import Annotated, ClassVar, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-from rasm.blend_files.storage.sessions import BlendFile
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
@@ -22,6 +21,7 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.forms import Update
 from rasm.addons.settings.presets import Preset
+from rasm.blend_files.session import BlendFile
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
@@ -179,7 +179,7 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
         """Returns stored render path, else composes scene settings at day for the file being saved or the session file."""
 
         def composed() -> Outcome[OutputPath]:
-            blend = saving.or_else_with(lambda: BlendFile.read().path)
+            blend = saving.or_else_with(lambda: option.of_optional(BlendFile.current().path))
             outputs = self.attached.struct(scene)
             return _root(outputs, blend).bind(lambda root: OutputPath.of(outputs, scene, root, blend, day))
 

@@ -13,9 +13,8 @@ from expression.collections import seq
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.image_data.pixels.arrays import filled
-from rasm.image_data.pixels.conversion import normalized
-from rasm.image_data.sources.files import disk_path
+from rasm.image_data.pixels import write_pixels
+from rasm.image_data.images import read_image, source_file
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
@@ -383,8 +382,8 @@ def _picture(tree: DesignTree, held: bpy.types.Image | str | None, attributes: M
             return Ok(held if attributes is None else attributes.get(held))
         case image:
             folder = _folder(tree)
-            file = disk_path(image).map(lambda path: str(path.relative_to(folder) if path.is_relative_to(folder) else path))
-            return file.to_result(None).or_else_with(lambda _: normalized(image, PyOpenColorIO.GetCurrentConfig(), working="lin_rec709").map(lambda read: read.pixels))
+            file = source_file(image).map(lambda path: str(path.relative_to(folder) if path.is_relative_to(folder) else path))
+            return file.to_result(None).or_else_with(lambda _: read_image(image, PyOpenColorIO.GetCurrentConfig(), working="lin_rec709").map(lambda read: read.pixels))
 
 
 def _image(design: Design, step: Step, slot: str, path: str, scope: ExitStack, /) -> Outcome[bpy.types.Image | str]:
@@ -394,7 +393,7 @@ def _image(design: Design, step: Step, slot: str, path: str, scope: ExitStack, /
         rows, columns = plane.shape[:2]
         made = bpy_call(slot, bpy.data.images.new, step.name or label(slot), columns, rows, alpha=plane.ndim > 2 and plane.shape[-1] > 3, float_buffer=True)
         opaque = numpy.ascontiguousarray(plane.reshape(rows, columns, -1), numpy.float32)
-        return build_id(made, lambda image: filled(image, opaque).bind(lambda _: bpy_call(image, image.pack)).map(lambda _: image), Some(scope))
+        return build_id(made, lambda image: write_pixels(image, opaque).bind(lambda _: bpy_call(image, image.pack)).map(lambda _: image), Some(scope))
     return bpy_call(file, bpy.data.images.load, str(file), check_existing=True) if path and file.is_file() else Ok(path)
 
 

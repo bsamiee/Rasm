@@ -12,7 +12,6 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import ColorSpace
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.file_browser import OpenFiles, SaveFile
@@ -32,6 +31,7 @@ from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
+from rasm.image_data.color.management import ColorspaceName
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.ports import Fixed, Socket
@@ -96,7 +96,7 @@ class Lookup(StagedEffect, frozen=True, kw_only=True):
     """LUT file applied in its declared colorspace, the operations before its first 3D table sampled on a rational lattice of the stated size, or applied by the CPU render while no size is stated."""
 
     source: FilePath
-    space: Annotated[ColorSpace, Fixed] = PyOpenColorIO.ROLE_COLOR_PICKING
+    space: Annotated[ColorspaceName, Fixed] = PyOpenColorIO.ROLE_COLOR_PICKING
     lattice: Annotated[Literal[17, 33, 65] | None, Fixed] = None
 
     @override

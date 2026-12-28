@@ -5,6 +5,7 @@ from typing import Protocol
 
 import bpy
 from expression import Ok
+from expression.collections import seq
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.units import length_scale
@@ -14,8 +15,7 @@ from rasm.materials.interchange.exports.meshes import bound_meshes
 from rasm.materials.interchange.exports.networks import ShaderNetwork
 from rasm.materials.interchange.exports.rasters import field_rasterizer
 from rasm.materials.interchange.exports.sources import material_source, MaterialExport, MaterialSource
-from rasm.records.faults import Outcome
-from rasm.textures.errors import MaterialXError
+from rasm.records.faults import Fault, Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -43,8 +43,9 @@ class SceneExportContext(Protocol):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, report: Callable[[Outcome[None]], None], engine: str = "CYCLES") -> type[bpy.types.USDHook]:
-    """Complete the exported MaterialX and Preview Surface networks before Blender saves the USD stage."""
+def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: Callable[[str, Outcome[tuple[Fault, ...]]], None], /) -> type[bpy.types.USDHook]:
+    """Completes the exported MaterialX and Preview Surface networks before Blender saves the USD stage."""
+    engine = scene.render.engine
     materials: dict[object, MaterialSource] = {}
 
     def on_material_export(context: MaterialExportContext, material: bpy.types.Material, target: object, /) -> bool:
@@ -56,24 +57,23 @@ def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, re
             case Ok():
                 return False
             case refused:
-                report(refused.map(lambda _: None))
+                report(str(path), refused.map(lambda _: ()))
                 return False
 
     def complete(context: SceneExportContext, /) -> None:
-        stage, scene = context.get_stage(), context.get_depsgraph().scene
-        meshes = bound_meshes(stage, context.get_prim_map(), renamed_uv=renamed_uv)
+        stage = context.get_stage()
+        meshes = bound_meshes(stage, context.get_prim_map(), renamed_uv=bool(settings["rename_uvmaps"]))
         rasterize = field_rasterizer(stage)
-        if scene is None:
-            raise MaterialXError(stage, "missing export scene")
         registry, meters_per_unit = sdr.Registry(), length_scale(scene.unit_settings)
         for path, source in materials.items():
             network = ShaderNetwork(registry, usd.Stage.GetPrimAtPath(stage, path))
             export = MaterialExport(network=network, source=source, meshes=meshes(path), meters_per_unit=meters_per_unit)
-            export_material(export, rasterize, engine=engine, retain_materialx=retain_materialx, universal=universal)
+            export_material(export, rasterize, engine=engine, retain_materialx=bool(settings["generate_materialx_network"]), universal=bool(settings["generate_preview_surface"]))
 
     def on_export(context: SceneExportContext, /) -> bool:
-        outcome = bpy_call(usd.Stage.GetRootLayer(context.get_stage()).identifier, complete, context)
-        report(outcome)
+        layer = usd.Stage.GetRootLayer(context.get_stage()).identifier
+        outcome = bpy_call(layer, complete, context)
+        seq.iter(lambda path: report(str(path), outcome.map(lambda _: ())))(materials or ((layer,) if outcome.is_error() else ()))
         return outcome.is_ok()
 
     name = "OpenPBRPreviewFallback"

@@ -13,7 +13,7 @@ import PyOpenColorIO
 
 from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
 from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.views import EmulationMode, view_members
+from rasm.image_data.color.management import display_view_properties, EmulationMode
 from rasm.nodes.expressions.choices import equal, where
 from rasm.nodes.expressions.placement import group_input, place_group
 from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, Scalar, Term, vector, xyz
@@ -71,7 +71,7 @@ def converted_color(key: Identifier, config: PyOpenColorIO.Config, source: str, 
 
 def convert_to_display(image: Term, view: DisplayView, /, *, invert: Term = False, emulation: EmulationMode = "AUTO", key: Option[Identifier] = NOTHING) -> Expr:
     """Applies the display transform, exposure in stops, and gamma or reverses those operations."""
-    node_members = view_members(view, emulation=emulation, tone=False)
+    node_members = display_view_properties(view, emulation=emulation, exposure=False)
 
     def scaled(source: Term, exposure: float) -> Expr:
         return vector("SCALE", source, 2.0**exposure)

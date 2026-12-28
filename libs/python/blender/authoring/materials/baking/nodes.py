@@ -13,11 +13,11 @@ from mathutils import Color
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.image_data.pixels.arrays import pixels
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.snapshots.restoration import temporary
+from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import bake_maps
 from rasm.materials.baking.passes import Bake, Closures, Displacement, ShaderField
 from rasm.materials.baking.positions import SurfaceDomain
@@ -132,7 +132,7 @@ def _baked(context: bpy.types.Context, domain: SurfaceDomain, passes: Iterable[B
     def run(scope: ExitStack, target: bpy.types.Object, /) -> Outcome[tuple[Plane, ...]]:
         def read(images: tuple[bpy.types.Image, ...], /) -> Outcome[tuple[Plane, ...]]:
             scope.callback(bpy.data.batch_remove, ids=images)
-            return completed(pixels(image).map(lambda plane: plane[::-1]) for image in images)
+            return completed(map(read_pixels, images))
 
         return bake_maps(context, target, passes, uv_map=domain.uv_map, tiles=tiles).bind(read)
 

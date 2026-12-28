@@ -11,7 +11,6 @@ import bpy
 from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
-from rasm.image_data.sources.tags import Tag
 
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -25,6 +24,7 @@ from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, or
 from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
 from rasm.compositing.operations.shapes import PROFILE, profiled
 from rasm.compositing.panels.fields import FilePath
+from rasm.image_data.settings import ImageSettings
 from rasm.nodes.controls.images import Loaded
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import switched, where
@@ -266,7 +266,11 @@ class Displacement(CompositorRecord, frozen=True, kw_only=True):
         plane = (
             Expr(
                 kind=bpy.types.CompositorNodeImage,
-                content=Some(Loaded(path=Path(self.map_source), tag=Tag(space=Some(PyOpenColorIO.ROLE_DATA)) if self.map_reading in {MapReading.OFFSETS, MapReading.COORDINATES} else Tag())),
+                content=Some(
+                    Loaded(
+                        path=Path(self.map_source), settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA) if self.map_reading in {MapReading.OFFSETS, MapReading.COORDINATES} else ImageSettings()
+                    )
+                ),
                 socket="Image",
                 socket_type=bpy.types.NodeSocketColor,
             )

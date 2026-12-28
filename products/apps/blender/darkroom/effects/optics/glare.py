@@ -11,8 +11,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import working_space
-from rasm.image_data.sources.tags import Tag
 import scipy
 
 from rasm.addons.addon import Addon
@@ -32,6 +30,8 @@ from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.editors.image_editor.viewers import image_rect
 from rasm.editors.interface.gizmos import Drag, Gizmo, GizmoGroup, GizmoShape
 from rasm.editors.rectangles import Rect
+from rasm.image_data.color.management import working_space
+from rasm.image_data.settings import ImageSettings
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.controls.ramps import Ramp, Stop
 from rasm.nodes.expressions.choices import switched, where
@@ -105,8 +105,8 @@ class Bloom(CompositorRecord, frozen=True, kw_only=True):
                 ownership=DIRT_FIELDS,
                 content=content_hash(Specks, dirt.specks, camera.shape, providers=(numpy,)),
                 name="Lens Dirt",
-                plane=lambda: Ok(Some(numpy.broadcast_to((coverage := dirt.specks.field(camera.shape))[..., None], (*coverage.shape, 3)))),
-                tag=Tag(space=Some(PyOpenColorIO.ROLE_DATA)),
+                pixels=lambda: Ok(Some(numpy.broadcast_to((coverage := dirt.specks.field(camera.shape))[..., None], (*coverage.shape, 3)))),
+                settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA),
             )
             covered = uv_mapped(image_node(field), xyz(frame.fraction["X"], frame.fraction["Y"], 1.0))
             return switched(dirt.use, clean, clean + vector("SCALE", vector("MULTIPLY", glow, covered), share * dirt.strength))
@@ -258,7 +258,7 @@ def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Rast
     def plane() -> Outcome[Option[NDArray[numpy.float32]]]:
         return pupil.kernel(config, data, camera=camera, working=working)
 
-    return Generated(ownership=KERNELS, content=content, name="Spectral Pupil", plane=plane, tag=Tag(space=Some(PyOpenColorIO.ROLE_DATA)))
+    return Generated(ownership=KERNELS, content=content, name="Spectral Pupil", pixels=plane, settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA))
 
 
 # --- [GIZMO]

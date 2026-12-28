@@ -10,7 +10,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Call, Operator
@@ -25,7 +24,7 @@ from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color import views
+from rasm.image_data.color.management import display_view, display_view_properties
 from rasm.nodes.expressions.terms import Expr, Input
 from rasm.nodes.interfaces.ports import Fixed
 from rasm.rasters.analysis.metering import pq_peak
@@ -78,7 +77,7 @@ def unformed(scene: bpy.types.Scene) -> Outcome[Snapshot]:
 
 
 def view_snapshot(view: DisplayView) -> Snapshot:
-    return Snapshot.of(bpy.types.Scene, {path: setting for path, setting in views.view_members(view).items() if path[0] == "view_settings"})
+    return Snapshot.of(bpy.types.Scene, {path: setting for path, setting in display_view_properties(view).items() if path[0] == "view_settings"})
 
 
 def store_followed(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, _node: bpy.types.CompositorNodeConvertToDisplay, view: DisplayView) -> Outcome[bool]:
@@ -110,7 +109,7 @@ def displayed_frame(addon: Addon, scene: bpy.types.Scene, plane: NDArray[numpy.f
             view.colorspace(config).to_result_with(partial(Fault.of, Reason.ABSENT, config, member=f"{view.display}/{view.view}")),
         ).map(lambda pixels, colorspace: ImageFile(pixels=pixels, colorspace=colorspace.getName()))
 
-    return formed_view(addon, scene).bind(lambda held: held.map(tagged).default_with(lambda: viewed(scene).image(config, plane, source)))
+    return formed_view(addon, scene).bind(lambda held: held.map(tagged).default_with(lambda: display_view(scene).image(config, plane, source)))
 
 
 def encoding(addon: Addon, scene: bpy.types.Scene, config: PyOpenColorIO.Config) -> Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]:
@@ -170,7 +169,7 @@ def followed_view() -> CompositorEffect[ViewTransform]:
         mix=Mix.REPLACE,
         pointwise=True,
         synonyms=("display", "formation", "view transform", "agx", "aces", "filmic", "srgb", "p3", "hdr", "ocio", "output"),
-        source=lambda scene: ViewTransform(display_view=viewed(scene)),
+        source=lambda scene: ViewTransform(display_view=display_view(scene)),
         holds=Holds(scene=unformed),
     )
     return msgspec.structs.replace(effect, registers=(Operator(form=Named, run=use_display_encoding_only), DisplayFollowing(entries=effect.entries, on_match=store_followed)))

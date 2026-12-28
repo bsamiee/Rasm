@@ -9,8 +9,6 @@ from expression import Ok, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.pixels.conversion import normalized
-from rasm.image_data.sources.tags import Tag
 
 from rasm.compositing.color.transforms import space_item
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -23,6 +21,8 @@ from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.image_data.images import read_image
+from rasm.image_data.settings import ImageSettings
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import equal, where
@@ -95,11 +95,11 @@ class Grain(CompositorRecord, frozen=True, kw_only=True):
         pattern = math("FLOOR", clocked(shell.input, GRAIN_CLOCK))
 
         def fielded(space: str) -> Outcome[Expr]:
-            tag = Tag(space=Some(space), alpha=Some("CHANNEL_PACKED"))
+            settings = ImageSettings(colorspace=space, alpha_mode="CHANNEL_PACKED")
             phase = vector("FRACTION", origin(shell.input(SEED), float(stream(Grain, FILM.key)), pattern))
 
             def developed(plane: NDArray[numpy.float32], key: ContentHash, name: str, extent: Expr, correlation: NDArray[numpy.float64]) -> Expr:
-                content = Generated(ownership=TILES, content=key, name=name, plane=lambda: Ok(Some(plane)), tag=tag)
+                content = Generated(ownership=TILES, content=key, name=name, pixels=lambda: Ok(Some(plane)), settings=settings)
                 image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(content), socket="Image", socket_type=bpy.types.NodeSocketColor)
                 shift = vector("SCALE", phase, extent)
                 scores = tiled(image, vector("MULTIPLY_ADD", shift, (1.0, 1.0, 0.0), shell.space.point), plane.shape[1] / extent, correlation)
@@ -114,7 +114,7 @@ class Grain(CompositorRecord, frozen=True, kw_only=True):
                 return (
                     TILES
                     .find(shell.addon.manifest.id, content=Some(held))
-                    .map(lambda image: normalized(image, shell.config).map(lambda file: file.pixels))
+                    .map(lambda image: read_image(image, shell.config).map(lambda file: file.pixels))
                     .default_with(lambda: read_file(Path(bpy.path.abspath(path)), shell.config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda image: _scanned_scores(image.pixels)))
                     .map(lambda values: developed(values, held, f"Grain {Path(path).name}", shell.input(span), correlated(values)))
                 )

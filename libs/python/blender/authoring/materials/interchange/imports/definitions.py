@@ -5,7 +5,7 @@ from types import MappingProxyType
 from typing import Final, Literal, Self
 
 import bpy
-from expression import NOTHING, Some
+from expression import NOTHING
 from MaterialX.PyMaterialXCore import (
     BSDF_TYPE_STRING,
     Color3,
@@ -31,11 +31,11 @@ from msgspec import Struct
 from msgspec.structs import replace
 import numpy
 import PyOpenColorIO
-from rasm.image_data.color.views import working_space
-from rasm.image_data.sources.tags import Tag
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.units import length_scale
+from rasm.image_data.color.management import working_space
+from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.imports.operations import added_shaders, FRAME_AXES, HeightField, mixed_values, native_operation, normal_map, Opinion, packed_value, PortValue, shading_frame
 from rasm.materials.surfaces.closures import bsdf, conductor_bsdf
 from rasm.materials.surfaces.inputs import product, unit_factor
@@ -110,7 +110,7 @@ class Definitions(Struct, frozen=True, kw_only=True):
         units: Length of each MaterialX distance unit in meters.
         scene_scale: Length of one Blender unit in meters.
         sockets: OpenPBR socket identifiers by MaterialX input name.
-        load: Declares the image at a path with its color space tag.
+        load: Declares the image at a path under its settings.
     """
 
     config: PyOpenColorIO.Config
@@ -120,10 +120,10 @@ class Definitions(Struct, frozen=True, kw_only=True):
     units: Mapping[str, float]
     scene_scale: float
     sockets: Mapping[str, str]
-    load: Callable[[str, Tag], Loaded]
+    load: Callable[[str, ImageSettings], Loaded]
 
     @classmethod
-    def of(cls, scene: bpy.types.Scene | None, load: Callable[[str, Tag], Loaded], /) -> Self:
+    def of(cls, scene: bpy.types.Scene | None, load: Callable[[str, ImageSettings], Loaded], /) -> Self:
         """Reads the scene's length unit with the open file's working space and OpenColorIO configuration."""
         library = data_library()
         distance = next(kind for kind in library.getUnitTypeDefs() if kind.getName() == "distance")
@@ -244,11 +244,11 @@ def sampled_image(definitions: Definitions, node: PlacedNode, /) -> PortValue:
         return border
     color, opinion = kind.startswith("color"), filename.opinion or Opinion()
     space = node.instance.source_space or opinion.space or (filename.encoding or opinion.inherited_space if color else PyOpenColorIO.ROLE_DATA)
-    tag = named_space(definitions.config, space).map(PyOpenColorIO.ColorSpace.getName) if space else NOTHING
-    if space and tag.is_none():
+    known = named_space(definitions.config, space).map(PyOpenColorIO.ColorSpace.getName) if space else NOTHING
+    if space and known.is_none():
         raise MaterialXError("unknown MaterialX color space", space)
     texture = image_texture(
-        definitions.load(path, Tag(space=tag, alpha=Some("CHANNEL_PACKED"))),
+        definitions.load(path, ImageSettings(colorspace=known.to_optional(), alpha_mode="CHANNEL_PACKED")),
         uv_frame("")[0] if coordinates.term is None else coordinates.term,
         members={"extension": ADDRESS_MODES[address_u][0], "interpolation": IMAGE_INTERPOLATION[sample]},
     )

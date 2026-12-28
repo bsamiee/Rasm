@@ -11,13 +11,13 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import pytest
-from rasm.image_data.pixels.arrays import pixels
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.evaluation.geometry import attribute_values
 from rasm.datablocks.evaluation.meshes import evaluated_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.image_data.pixels import read_pixels
 from rasm.materials import overrides
 from rasm.materials.baking.cycles import bake_maps
 from rasm.materials.baking.nodes import bake_nodes
@@ -219,7 +219,7 @@ def test_lobe_widths_and_medium_survive_the_node_conversion(receiver_uv: Receive
     placed = SurfaceFields.from_maps(stored(listing, **planes), uv_map=uv.name, name="Lobe").outputs(1.0)
     names = ("roughness", "anisotropy", "transmission_color", "transmission_scatter", "transmission_depth_m")
     bakes = tuple(Bake(image=(4, 4), source=ShaderField(value=placed[name])) for name in names)
-    width, stretch, body, scattered, reach = (settled(pixels(image))[::-1][2, 2, :3] for image in settled(bake_maps(bpy.context, receiver, bakes, uv_map=uv.name)))
+    width, stretch, body, scattered, reach = (settled(read_pixels(image))[2, 2, :3] for image in settled(bake_maps(bpy.context, receiver, bakes, uv_map=uv.name)))
     assert (width[0], stretch[0]) == pytest.approx((roughness, anisotropy), abs=2e-3)
     extinction = -numpy.log(color) / depth
     numpy.testing.assert_allclose(-numpy.log(body) / reach, extinction, rtol=1e-2)
@@ -262,7 +262,7 @@ def test_element_identity_bakes_to_one_exact_value_per_element(receiver_uv: Rece
     element = SurfaceFields.from_maps(stored(listing, element=halves), uv_map=uv.name, name="Units").element
     (image,) = settled(bake_maps(bpy.context, receiver, (Bake(image=(8, 8), source=ShaderField(value=element)),), uv_map=uv.name))
     expected = numpy.kron(elements / 2.0**32, numpy.ones((4, 4)))
-    numpy.testing.assert_allclose(settled(pixels(image))[::-1, :, 0], expected, atol=2.0**-10)
+    numpy.testing.assert_allclose(settled(read_pixels(image))[..., 0], expected, atol=2.0**-10)
 
 
 def test_texture_set_retains_one_tiled_image_and_its_editable_bindings(addon: Addon, tmp_path: Path) -> None:
@@ -306,7 +306,7 @@ def test_bake_reads_named_uv_and_restores_shared_material(scene: bpy.types.Scene
     coordinates, _ = uv_frame(uv.name)
     bake = Bake(image=target, source=ShaderField(value=coordinates))
     (result,) = settled(bake_maps(bpy.context, receiver, (bake,), uv_map=uv.name))
-    plane = settled(pixels(result))
+    plane = settled(read_pixels(result))[::-1]
     extent = numpy.asarray(target.size)
     centers = (numpy.indices(plane.shape[:2])[::-1].transpose(1, 2, 0) + 0.5) / extent
     numpy.testing.assert_allclose(plane[..., :2], centers, atol=2e-4)
@@ -334,7 +334,7 @@ def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(add
     keys = settled(InterfaceKeys.of_node(group, addon.manifest.id))
     settled(keys.socket("height_m", side="OUTPUT")).name = "Wear"
     maps = settled(bake_maps(bpy.context, receiver, {"height_m": Bake(image=(26, 13))}, uv_map=uv.name, namespace=addon.manifest.id, groups={material: group}))
-    numpy.testing.assert_allclose(settled(pixels(maps["height_m"]))[..., :3], depth)
+    numpy.testing.assert_allclose(settled(read_pixels(maps["height_m"]))[..., :3], depth)
 
 
 @pytest.fixture

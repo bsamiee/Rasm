@@ -12,7 +12,6 @@ import msgspec
 import numpy
 import OpenImageIO
 import PyOpenColorIO
-from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color.transforms import space_item
@@ -27,6 +26,7 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.image_data.settings import ImageSettings
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.terms import clamped, Expr, Input, mixed, vector
@@ -90,8 +90,8 @@ class Dither(CompositorRecord, frozen=True, kw_only=True):
                     ownership=TILE,
                     content=content_hash(Dither, Coding.BLUE_NOISE.name, providers=(OpenImageIO,)),
                     name="Blue Noise Tile",
-                    plane=lambda: Ok(Some(blue_noise_tpdf())),
-                    tag=Tag(space=Some(data)),
+                    pixels=lambda: Ok(Some(blue_noise_tpdf())),
+                    settings=ImageSettings(colorspace=data),
                 )
             )
             uv = vector("ADD", vector("DIVIDE", PixelGrid.of(source).point, dimensions(tile)), (0.0, 0.0, 1.0))

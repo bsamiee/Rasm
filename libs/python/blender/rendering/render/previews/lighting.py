@@ -6,13 +6,12 @@ from functools import partial
 import bpy
 from expression.extra.result import catch
 import msgspec
-from rasm.image_data.sources.files import loaded
-from rasm.image_data.sources.tags import Tag
 
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
+from rasm.image_data.images import load_image
 from rasm.lights.worlds.shaders import shaders
 from rasm.nodes.expressions.terms import Expr, Term
 from rasm.nodes.graphs.topology import Graph
@@ -66,7 +65,7 @@ class PreviewLighting(msgspec.Struct, frozen=True, kw_only=True):
                             .map(lambda light: light.path)
                         )
                     )
-                    .bind(lambda path: loaded(path, Tag()))
+                    .bind(load_image)
                     .bind(lambda image: graphed(Expr(kind=bpy.types.ShaderNodeTexEnvironment, members={"image": IdName.of(image)}, socket="Color", socket_type=bpy.types.NodeSocketColor), (image,)))
                 )
 

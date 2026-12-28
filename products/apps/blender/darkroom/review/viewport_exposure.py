@@ -14,7 +14,6 @@ from expression.collections import seq
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed, working_space
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
@@ -42,6 +41,7 @@ from rasm.editors.image_editor.quads import QuadEdit, QuadHandles
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.editors.theme import display_color, Metrics, Spacing
+from rasm.image_data.color.management import display_view, working_space
 from rasm.rasters.analysis.metering import Meter, neutral_levels
 from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.rasters.color.processors import luma, processor
@@ -415,7 +415,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return (
                 CHANGED[addon]
                 .fired(changed=inverses.cleared(lambda request: request.scene not in sampled))
-                .bind(lambda _: accumulated(Sampling.of(config, scene, entries, Some(viewed(scene))).map(queued) for scene, entries in active.items()))
+                .bind(lambda _: accumulated(Sampling.of(config, scene, entries, Some(display_view(scene))).map(queued) for scene, entries in active.items()))
                 .map(lambda batches: tuple(chain.from_iterable(batches)))
             )
 
@@ -425,7 +425,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def measured(self, addon: Addon, viewport: Viewport, meter: Meter) -> Outcome[Option[Option[float]]]:
         """Meters what a viewport shows before its exposure effect, absent while the compositor's color cannot be undone yet."""
-        at, scene, surface, view = viewport.at, viewport.scene, viewport.surface, viewed(viewport.scene)
+        at, scene, surface, view = viewport.at, viewport.scene, viewport.surface, display_view(viewport.scene)
         config = PyOpenColorIO.GetCurrentConfig()
         entries = self.viewport_entries(addon, scene) if viewport.composited else ()
         managed = bool(entries)

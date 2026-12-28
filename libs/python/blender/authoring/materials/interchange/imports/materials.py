@@ -88,7 +88,7 @@ def import_material(path: Path, namespace: str, /, *, material_path: str | None 
     """Create an editable MaterialX surface, using the receiving mesh's UV layers for named coordinates."""
 
     def planned(material: Node, /) -> Outcome[MaterialPlan]:
-        definitions = Definitions.of(bpy.context.scene, lambda file, tag: Loaded(path=file, tag=tag))
+        definitions = Definitions.of(bpy.context.scene, lambda file, settings: Loaded(path=file, settings=settings))
         charts = frozenset(uv_maps)
         instance = Instance(meters_per_unit=definitions.scene_scale, charts=lambda: charts)
         resolve = definitions.reader(material.getDocument(), instance)

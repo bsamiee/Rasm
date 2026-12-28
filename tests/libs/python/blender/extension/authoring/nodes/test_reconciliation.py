@@ -418,7 +418,7 @@ def test_generated_image_reuses_same_datablock_across_reconciles(addon: Addon) -
         return Ok(Some(plane))
 
     gen = Generated(
-        ownership=Ownership(kind=bpy.types.Image, key="gen_probe", persistence=Persistence.RUNTIME), content=content_hash(Generated, "probe", arrays=(plane,)), name="GenProbe", plane=make_plane
+        ownership=Ownership(kind=bpy.types.Image, key="gen_probe", persistence=Persistence.RUNTIME), content=content_hash(Generated, "probe", arrays=(plane,)), name="GenProbe", pixels=make_plane
     )
     group = NodeGroup(key="gen_group", name="Gen Group", graph=Graph(kind=bpy.types.CompositorNodeTree, nodes={"img": Node(kind=bpy.types.CompositorNodeImage, content=Some(gen))}))
 
@@ -428,7 +428,7 @@ def test_generated_image_reuses_same_datablock_across_reconciles(addon: Addon) -
     first_img = image_node.image
     assert first_img is not None
     assert first_img.packed_file is not None
-    numpy.testing.assert_array_equal(settled(read_pixels(first_img)), plane[::-1])
+    numpy.testing.assert_array_equal(settled(read_pixels(first_img)), plane)
 
     settled(install_group(group, addon.manifest.id))
     reconciled_node = owned(tree, addon.manifest.id)["img"]

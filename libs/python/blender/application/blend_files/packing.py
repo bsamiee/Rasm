@@ -1,4 +1,4 @@
-"""Packing a blend file with its external dependencies."""
+"""Copying a blend file and every file it reads into one folder."""
 
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -11,10 +11,11 @@ from blender_asset_tracer.blendfile.exceptions import BlendFileError
 from blender_asset_tracer.file_usage import Options
 from blender_asset_tracer.pack import BATPacker, BATPackReporter, FileTransferProtocol
 from blender_asset_tracer.path_rewriting_process import BackgroundProcessNotRunningError
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-from rasm.blend_files.storage.sessions import BlendFile, Pending
 
+from rasm.blend_files.jobs import FileJob
+from rasm.blend_files.session import BlendFile
 from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome, Reason
 
@@ -22,7 +23,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 
 
 class Pack(msgspec.Struct, frozen=True, kw_only=True):
-    """Packed blend file, copied files, faults for skipped files, and total/copied transfer counts."""
+    """Packed blend file, the files copied beside it, a fault for each missing file let through, and the total and copied counts."""
 
     blend: Path
     files: tuple[Path, ...]
@@ -95,19 +96,21 @@ class PackReport(BATPackReporter):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def packing(
-    target: Path | FileTransferProtocol,
-    finished: Callable[[Outcome[Pack]], Outcome[object] | None],
-    /,
-    *,
-    project: Path | None = None,
-    options: Options | None = None,
-    optional: Callable[[Path], bool] = lambda _: False,
-) -> Outcome[Pending[Pack]]:
-    """Transfers a saved blend and its dependencies, preserving paths under its Blender project."""
-    session = BlendFile.read()
+def pack(target: Path | FileTransferProtocol, /, *, project: Path | None = None, options: Options | None = None, optional: Callable[[Path], bool] = lambda _: False) -> Outcome[FileJob[Pack]]:
+    """Copies the saved session and every file it reads below a folder, rewriting each path to its copy.
 
-    def started(source: Path) -> Outcome[Pending[Pack]]:
+    Args:
+        target: Folder to pack into, or a transfer that sends the files elsewhere.
+        project: Folder whose layout the pack keeps, the active project's or else the one holding the blend.
+        options: Dependency search of Blender Asset Tracer.
+        optional: Whether a missing file may stay missing. Any other fails the pack.
+
+    Returns:
+        The job copying the files, or an `UNMET` fault for a session with unsaved changes or no file.
+    """
+    session = BlendFile.current()
+
+    def started(source: Path) -> Outcome[FileJob[Pack]]:
         failures = (AssertionError, OSError, BlendFileError, BackgroundProcessNotRunningError, RuntimeError, ValueError)
         destination, transfer = (target.absolute(), None) if isinstance(target, Path) else (None, target)
         report = PackReport()
@@ -129,11 +132,12 @@ def packing(
                 packer.abort()
                 return Error(Fault.of(Reason.UNWRITABLE, source, error))
 
-        return Ok(Pending(target=source, poll=poll, finished=finished, cancel=packer.abort))
+        return Ok(FileJob(target=source, poll=poll, cancel=packer.abort))
 
-    return session.path.filter(lambda _: not session.dirty).to_result_with(lambda: Fault.of(Reason.UNMET, "session", member="saved session file")).bind(started)
+    saved = option.of_optional(session.path).filter(lambda _: not session.is_dirty)
+    return saved.to_result_with(lambda: Fault.of(Reason.UNMET, "session", member="saved session file")).bind(started)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Pack", "packing"]
+__all__ = ["Pack", "pack"]

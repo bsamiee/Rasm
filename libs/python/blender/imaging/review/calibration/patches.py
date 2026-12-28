@@ -11,7 +11,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.pixels.conversion import editor_view
+from rasm.rasters.camera.panoramas import PanoramaView
+from rasm.rasters.frames import Homography, Quad
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import bounded_cache, Resource
@@ -27,11 +28,10 @@ from rasm.editors.drawing.geometry import Geometry
 from rasm.editors.drawing.overlays import HandlerTrigger, Overlay
 from rasm.editors.image_editor.viewers import image_editors, image_rect, image_shown, RENDER_SHOWN, shown_image
 from rasm.editors.theme import Metrics
+from rasm.image_data.color.management import image_editor_view
 from rasm.rasters.color.calibration import Colors, converted_colors
 from rasm.rasters.color.charts import ChartPlacement, PublishedChart
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.frames import Homography, Quad
-from rasm.rasters.camera.panoramas import PanoramaView
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.render.previews.queue import PreviewQueue
 from rasm.render.previews.revisions import REVISIONS
@@ -166,7 +166,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
 
             def aligned(quad: Quad) -> Outcome[Option[tuple[Geometry, Geometry]]]:
                 placement = msgspec.structs.replace(record.placement, quad=quad, panorama=None)
-                return editor_view(context, shown, config).bind(partial(computed, shown, float(chart.struct(image).opacity), placement))
+                return image_editor_view(context, shown, config).bind(partial(computed, shown, float(chart.struct(image).opacity), placement))
 
             return record.placement.viewed.map(aligned).default_value(Ok(NOTHING))
 

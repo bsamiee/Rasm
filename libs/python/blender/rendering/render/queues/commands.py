@@ -15,7 +15,6 @@ if TYPE_CHECKING:
 
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-from rasm.blend_files.storage.sessions import saved
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Startup
@@ -25,6 +24,7 @@ from rasm.addons.operators.results import Finished
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.registration.registries import CliCommand
 from rasm.addons.settings.text import TextRecord
+from rasm.blend_files.session import save_blend
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import assigned
 from rasm.editors.interface.buttons import Button
@@ -40,7 +40,7 @@ from rasm.records.transactions import commit
 from rasm.render.execution.preflight import file_audit, Preflight, preflight_scene, templated
 from rasm.render.execution.render import NativeRenderer, Renderer
 from rasm.render.files.routing import RoutingRow
-from rasm.render.queues.controls import cancel_shutdown, open_log, pack, post_test_notice, resume, stop
+from rasm.render.queues.controls import cancel_shutdown, open_log, pack_blend, post_test_notice, resume, stop
 from rasm.render.queues.plans import Dispatch, JobScope, Plan, PLAN_DECODER, ranged, scene_of
 from rasm.render.queues.preferences import Queued, QueuePreferences
 from rasm.render.queues.progress import Observed, QUEUES
@@ -107,7 +107,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             (stop, "CANCEL"),
             (open_log, "TEXT"),
             (cancel_shutdown, "QUIT"),
-            (pack, "PACKAGE"),
+            (pack_blend, "PACKAGE"),
         )
         return tuple(Operator.of(icon=icon, options=frozenset())(with_service(self.bound, step)) for step, icon in steps)
 
@@ -264,7 +264,7 @@ def launched(dispatcher: Dispatcher, plan: Plan, preferences: QueuePreferences, 
             rollback.callback(addon.log.logging_faults(arguments.released))
             rollback.callback(addon.log.logging_faults(assigned), queued, {("plan",): queued.plan})
             child = (
-                saved(capture, bpy.ops.wm.save_as_mainfile, copy=True, compress=True, relative_remap=True)
+                save_blend(capture, copy=True, compress=True)
                 .bind(lambda _: RecordFile(path=host.files.path(stem, RunFile.PLAN), decoder=PLAN_DECODER).write(plan))
                 .bind(lambda _: host.files.pruned(lambda keys: (stem, *tuple(key for key in keys if key != stem)[: preferences.kept - 1])))
                 .bind(lambda _: assigned(queued, {("plan",): stem}))

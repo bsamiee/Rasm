@@ -3,11 +3,11 @@
 from pathlib import Path
 
 import bpy
-from rasm.blend_files.storage.paths import Rebased, relinked
 
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
-from rasm.blend_files.assets.libraries import UserLibrary
+from rasm.blend_files.paths import relocate_paths
+from rasm.blend_files.registration import ExtensionLibrary
 from rasm.blender_host.plugin import BlendFile, Extension
 from rasm.testing.outcomes import settled
 
@@ -16,18 +16,19 @@ from rasm.testing.outcomes import settled
 
 def test_asset_library_registration_owns_the_native_preferences_row(extension: Extension) -> None:
     """The preferences entry lasts exactly as long as the registration."""
-    library = UserLibrary(title="Studio Assets", folder="studio_assets")
+    library = ExtensionLibrary(name="Studio Assets", folder="studio_assets")
     preferences = bpy.context.preferences
     assert preferences is not None
     rows = preferences.filepaths.asset_libraries
 
     with Registration(extension.package, (library,), log=Telemetry).opened() as scope:
         active = settled(scope)
-        expected = library.located(active)
-        assert tuple(Path(row.path) for row in rows if isinstance(row, bpy.types.PreferencesAssetLibrary) and row.name == library.title) == (expected,)
+        expected = library.library(active).folder
+        assert tuple(Path(row.path) for row in rows if isinstance(row, bpy.types.PreferencesAssetLibrary) and row.name == library.name) == (expected,)
+        assert expected is not None
         assert expected.is_dir()
 
-    assert all(row.name != library.title for row in rows)
+    assert all(row.name != library.name for row in rows)
 
 
 def test_relink_restores_relative_and_absolute_native_image_paths(blend_file: BlendFile) -> None:
@@ -42,8 +43,8 @@ def test_relink_restores_relative_and_absolute_native_image_paths(blend_file: Bl
         image.source = "FILE"
         image.filepath = path
 
-    inverse = relinked(Rebased(source=source, target=target))
+    edits = relocate_paths(source, target)
     assert tuple(image.filepath for image in (relative, absolute, elsewhere)) == ("//relocated/wood.png", str(target / "mask.png"), originals[2])
 
-    relinked(inverse)
+    edits.undo()
     assert tuple(image.filepath for image in (relative, absolute, elsewhere)) == originals

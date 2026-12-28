@@ -9,7 +9,6 @@ from typing import Final, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-from rasm.image_data.color.views import EmulationMode
 
 from rasm.addons.operators.results import Finished
 from rasm.addons.settings.presets import Preset
@@ -20,6 +19,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, values_of
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.interface.presets import PresetList
+from rasm.image_data.color.management import EmulationMode
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import Fault, Outcome, Reason

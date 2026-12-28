@@ -8,7 +8,6 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
-from rasm.image_data.color.views import bare_view, viewed
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Subscription
@@ -16,6 +15,7 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.writes import written
+from rasm.image_data.color.management import display_view
 from rasm.nodes.trees.ownership import owned
 from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import hdr, pq
@@ -81,7 +81,7 @@ class HdrWindow(Condition, frozen=True, kw_only=True):
                 case Some(DisplayView() as view):
                     return view.colorspace(config)
                 case Some(str(name)):
-                    return named_space(config, name).filter(lambda space: not space.isData()).bind(lambda _: bare_view(scene).colorspace(config))
+                    return named_space(config, name).filter(lambda space: not space.isData()).bind(lambda _: display_view(scene, adjusted=False).colorspace(config))
                 case _:
                     return NOTHING
 
@@ -103,7 +103,7 @@ class HdrWindow(Condition, frozen=True, kw_only=True):
 def followed(scene: bpy.types.Scene, nodes: Iterable[bpy.types.CompositorNodeConvertToDisplay]) -> Outcome[tuple[tuple[bpy.types.CompositorNodeConvertToDisplay, DisplayView], ...]]:
     """Writes the scene display device to each display node showing another, returning each written node with the view Blender matched."""
     display = str(scene.display_settings.display_device)
-    return accumulated(written(node, ("display_settings", "display_device"), display).map(lambda _: (node, viewed(node))) for node in nodes if node.display_settings.display_device != display)
+    return accumulated(written(node, ("display_settings", "display_device"), display).map(lambda _: (node, display_view(node))) for node in nodes if node.display_settings.display_device != display)
 
 
 def display_nodes(
@@ -128,9 +128,9 @@ def scene_view(
     """Returns the earliest formation entry's view, else the scene's view."""
     match reader:
         case None:
-            return Ok(viewed(next((node for _, node in display_nodes(addon, scene, entries=entries, node_key=node_key)), scene)))
+            return Ok(display_view(next((node for _, node in display_nodes(addon, scene, entries=entries, node_key=node_key)), scene)))
         case _:
-            return reader(addon, scene).map(lambda found: found.default_with(lambda: viewed(scene)))
+            return reader(addon, scene).map(lambda found: found.default_with(lambda: display_view(scene)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

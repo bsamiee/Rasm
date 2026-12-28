@@ -17,7 +17,6 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
@@ -29,6 +28,7 @@ from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import context_member
+from rasm.image_data.color.management import display_view
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.color.viewing import captured_scene_source, DisplayView
 from rasm.rasters.files.buffers import Depth
@@ -386,7 +386,7 @@ def _origins(addon: Addon) -> Generator[_Origins]:
 
 
 def _metadata(scene: bpy.types.Scene, layer: Option[str], config: PyOpenColorIO.Config, linear: str, consumers: tuple[Outcome[Consume], ...]) -> FrameCapture:
-    view = viewed(scene)
+    view = display_view(scene)
     enabled = (entry for entry in scene.compositor_effects if entry.enable_for_render) if scene.render.use_compositing else ()
 
     def resolved(origin: str | DisplayView) -> Option[tuple[str, Option[DisplayView]]]:

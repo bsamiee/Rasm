@@ -12,7 +12,7 @@ from expression.collections import seq
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.image_data.sources.tags import Tag
+from rasm.lighting_design.references.images import ReferenceImage
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
@@ -34,7 +34,7 @@ from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
-from rasm.lighting_design.references.images import ReferenceImage
+from rasm.image_data.settings import ImageSettings
 from rasm.lighting_design.references.presets import DISTRIBUTIONS, GELS, REFERENCES
 from rasm.lighting_design.rigs.presets import RIGS
 from rasm.lights.rig_placement import RigSetup
@@ -176,10 +176,10 @@ def referenced_image(recipe: Callable[[RigState], ReferenceImage], holder: bpy.t
             ownership=REFERENCE_IMAGE,
             content=content_hash(RigState, chosen_recipe, config.getCacheID().encode(), arrays=(numpy.asarray((setup.size, height), dtype=numpy.int64),)),
             name=f"{holder.name} Reference",
-            plane=lambda: chosen_recipe.plane(setup.size, height=height).map(Some),
-            tag=Tag(space=Some(PyOpenColorIO.ROLE_SCENE_LINEAR), view_as_render=Some(True)),
+            pixels=lambda: chosen_recipe.plane(setup.size, height=height).map(Some),
+            settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR, use_view_as_render=True),
         )
-        .acquire(addon.manifest.id, of=Some(holder))
+        .acquire(addon.manifest.id, source=holder)
         .bind(lambda image: written(setup, ("reference",), image.to_optional()))
         .bind(lambda _: REFERENCE_IMAGE.purge(addon.manifest.id))
         .map(lambda _: msgspec.structs.replace(state, recipe=chosen_recipe))

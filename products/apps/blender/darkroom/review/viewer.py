@@ -8,7 +8,6 @@ from typing import Final, TYPE_CHECKING
 import bpy
 from expression import Error, Ok, Option, Some
 from expression.collections import seq
-from rasm.image_data.color.views import NO_LOOK
 
 from rasm.addons.operators.gestures import Travel
 from rasm.addons.operators.modal import Modal
@@ -23,6 +22,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.screens.areas import AreaRef, EditorArea
+from rasm.image_data.color.management import NO_LOOK
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
 if TYPE_CHECKING:

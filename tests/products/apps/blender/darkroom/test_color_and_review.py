@@ -27,7 +27,7 @@ from rasm.datablocks.operators import call_operator
 from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.theme import Metrics
-from rasm.image_data.color.views import viewed
+from rasm.image_data.color.management import display_view
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.color.colorimetry import Rgb
@@ -137,7 +137,7 @@ def test_luts_selected_filters_pointwise_plain_blend_and_closing_respects_format
     assert tone_faults == ()
 
     without_formation = luts.closing(offered, addon, camera_scene, (exp_entry, neutral_entry), formation_kind=display_mod.view_transform.kind)
-    assert without_formation == Some(extension.vendored(viewed)(camera_scene))
+    assert without_formation == Some(extension.vendored(display_view)(camera_scene))
 
     formation_entry = place_effect(camera_scene, display_mod.view_transform)
     with_formation = luts.closing(offered, addon, camera_scene, (exp_entry, formation_entry), formation_kind=display_mod.view_transform.kind)

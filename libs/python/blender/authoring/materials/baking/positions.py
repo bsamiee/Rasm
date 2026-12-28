@@ -14,7 +14,7 @@ from mathutils import Color
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.image_data.pixels.arrays import pixels
+from rasm.image_data.pixels import read_pixels
 from scipy.sparse import coo_array
 from scipy.sparse.csgraph import connected_components
 
@@ -156,7 +156,7 @@ def surface_domain(
                 lanes += (AmbientOcclusion(distance=reach / unit, samples=samples).node(), *(stored("POINT", bend) for bend in _convexity(mesh, unit).T))
 
             def arranged(images: tuple[Plane, ...], /) -> SurfaceDomain:
-                placed, *packed = (image[::-1] for image in images)
+                placed, *packed = images
                 planes = numpy.concatenate([image[..., :3] for image in packed], axis=-1)[..., : len(lanes)]
                 numbers, owners = (numpy.rint(planes[..., lane]).astype(numpy.uint32) for lane in range(2))
                 points, covered = placed[..., :3], numbers > 0
@@ -178,7 +178,7 @@ def surface_domain(
 
             def read(images: tuple[bpy.types.Image, ...], /) -> Outcome[SurfaceDomain]:
                 scope.callback(bpy.data.batch_remove, ids=images)
-                return completed(map(pixels, images)).map(arranged)
+                return completed(map(read_pixels, images)).map(arranged)
 
             passes = (msgspec.structs.replace(target, source=ShaderField(value=rgba(*pack, *(0.0,) * (3 - len(pack))))) for pack in batched(lanes, 3))
             return bake_maps(context, surface, (msgspec.structs.replace(target, source="POSITION"), *passes), uv_map=chart).bind(read)

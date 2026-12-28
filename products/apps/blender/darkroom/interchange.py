@@ -1,6 +1,9 @@
 """Material designs in Properties, and MaterialX and USD in the menus that import and export files."""
 
 from contextlib import ExitStack
+from enum import Enum
+from functools import partial
+from itertools import chain
 from typing import Annotated, Final
 
 from bl_ui.properties_material import MATERIAL_MT_context_menu
@@ -11,8 +14,7 @@ from expression import Error
 from rasm.addons.operators.file_browser import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
-from rasm.blend_files.interchange.collections import usd_exported
-from rasm.blend_files.interchange.usd import usd_imported, UsdShading
+from rasm.blend_files.interchange.files import export_collection, import_file
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.rna.enums import enum_items
 from rasm.editors.interface.buttons import Button
@@ -32,6 +34,15 @@ from rasm.records.transactions import commit
 _USD: Final = (".usd", ".usdc", ".usda", ".usdz")
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class UsdShading(Enum):
+    """Material networks of a USD file. MaterialX comes with the Preview Surface most viewers read."""
+
+    NONE = False, False, False
+    VIEWPORT = True, False, False
+    PREVIEW = True, True, False
+    MATERIALX = True, True, True
 
 
 class StageExport(bpy.types.PropertyGroup):
@@ -69,13 +80,14 @@ def import_materialx(call: Call[MaterialDefinition]) -> Outcome[OperatorResult]:
 @Operator.of(invoke=OpenFiles(extensions=lambda _: _USD), icon="IMPORT")
 def import_usd(call: Call) -> Outcome[OperatorResult]:
     """Imports USD geometry and turns supported MaterialX shading into editable Blender nodes."""
-    scene, layer = call.context.scene, call.context.view_layer
-    if scene is None or layer is None:
-        return Error(Fault.of(Reason.ABSENT, call.context, member="scene view layer"))
-    results = tuple(usd_imported(path, call.addon, scene=scene, view_layer=layer, hook=import_hook, import_subdivision=True) for path in call.paths)
+    layer = call.context.view_layer
+    if layer is None:
+        return Error(Fault.of(Reason.ABSENT, call.context, member="view layer"))
+    hook = partial(import_hook, call.addon)
+    results = tuple(import_file(bpy.ops.wm.usd_import, path, view_layer=layer, hook=hook, import_subdivision=True) for path in call.paths)
     imported = tuple(stage for result in results for stage in result.to_option().to_list())
-    skipped = tuple(fault for stage in imported for faults in stage.fallbacks.values() for fault in faults)
-    return Finished.of(results, reports=tuple(("INFO", f"{stage.path.name} imported {len(stage.editable)} editable materials") for stage in imported)).map(
+    skipped = tuple(fault for stage in imported for faults in (*stage.translated.values(), *stage.untranslated.values()) for fault in faults)
+    return Finished.of(results, reports=tuple(("INFO", f"{stage.path.name} imported {len(stage.translated)} editable materials") for stage in imported)).map(
         lambda done: Finished(reports=done.reports, skipped=(*done.skipped, *skipped))
     )
 
@@ -84,19 +96,24 @@ def import_usd(call: Call) -> Outcome[OperatorResult]:
 def export_usd_collection(call: Call[StageExport]) -> Outcome[OperatorResult]:
     """Exports the current collection with named UVs, selected shading networks, and their texture dependencies."""
     context, form = call.context, call.properties
-    if context.scene is None or context.view_layer is None or context.collection is None:
-        return Error(Fault.of(Reason.ABSENT, context, member="collection in a scene view layer"))
-    return usd_exported(
+    if context.view_layer is None or context.collection is None:
+        return Error(Fault.of(Reason.ABSENT, context, member="collection in a view layer"))
+    materials, preview, materialx = UsdShading[form.shading].value
+    exported = export_collection(
+        bpy.ops.wm.usd_export,
         context.collection,
         call.paths[0],
-        scene=context.scene,
         view_layer=context.view_layer,
         hook=export_hook,
-        shading=UsdShading[form.shading],
+        export_materials=materials,
+        generate_preview_surface=preview,
+        generate_materialx_network=materialx,
+        rename_uvmaps=False,
         export_animation=form.export_animation,
         use_instancing=form.use_instancing,
         export_hair=form.export_hair,
-    ).map(lambda path: Finished.wrote((path,)))
+    )
+    return exported.map(lambda file: Finished(reports=Finished.wrote((file.path,)).reports, skipped=tuple(chain.from_iterable(file.translated.values()))))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

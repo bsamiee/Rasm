@@ -1,1 +1,1 @@
-"""Blend libraries, project files, assets and interchange."""
+"""Open, save, link, override, pack, publish and exchange blend files."""

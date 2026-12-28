@@ -12,7 +12,7 @@ from rasm.compositing.color.transforms import converted_color
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.image_data.color.views import ColorSpace
+from rasm.image_data.color.management import ColorspaceName
 from rasm.nodes.expressions.choices import menu
 from rasm.nodes.expressions.terms import Expr, Input
 from rasm.nodes.interfaces.menus import MenuItem
@@ -35,7 +35,7 @@ class PrimaryGrade(CompositorRecord, frozen=True, kw_only=True):
     """Balances and shapes the whole picture, on scene light, in log, or with lift, gamma and gain."""
 
     style: Annotated[Input[Style], msgspec.Meta(description="Controls the grade uses")] = Style.LINEAR
-    space: Annotated[ColorSpace, Fixed] = PyOpenColorIO.ROLE_COLOR_TIMING
+    space: Annotated[ColorspaceName, Fixed] = PyOpenColorIO.ROLE_COLOR_TIMING
     linear: Linear = Linear()
     log: Log = Log()
     lift_gamma_gain: LiftGammaGain = LiftGammaGain()

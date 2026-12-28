@@ -1,124 +1,72 @@
-"""Online, bundled and local asset acquisition."""
+"""Importing the assets Blender's asset browser lists."""
 
-from collections.abc import Callable
-from functools import partial
-from itertools import compress
+from datetime import timedelta
 from pathlib import Path
 from time import monotonic
-from typing import TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.extra.result import catch
-from rasm.blend_files.libraries.loading import blocks_loaded, inventory, LoadOptions
-from rasm.blend_files.storage.sessions import Pending
+import msgspec
 
-from rasm.addons.lifecycle.scheduler import Scheduler
+from rasm.blend_files.assets.libraries import AssetLibrary, import_block
+from rasm.blend_files.jobs import FileJob
+from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.structs import context_member
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
+from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def loading(method: "rna_enums.AssetImportMethodItems", *, relative: bool) -> LoadOptions:
-    """Returns the `BlendDataLibraries.load` flags for an asset import method."""
-    linked = method in {"LINK", "PACK"}
-    return {"link": linked, "pack": method == "PACK", "relative": linked and relative, "recursive": not linked, "clear_asset_data": not linked, "reuse_local_id": method == "APPEND_REUSE"}
+def import_asset[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: type[T], /, *, timeout: timedelta = timedelta(minutes=2)) -> Outcome[FileJob[T]]:
+    """Brings an asset into the open file by the import method it prefers, else its library's.
 
+    An asset of the open file is that data-block. An online one is downloaded first, within `timeout`, which takes a window session.
 
-def essential() -> Outcome["rna_enums.AssetImportMethodItems"]:
-    """Returns Essentials import method for packing preference."""
-    return context_member(bpy.context, bpy.types.Preferences).map(lambda preferences: "APPEND_REUSE" if preferences.experimental.no_data_block_packing else "PACK")
-
-
-def import_options(asset: bpy.types.AssetRepresentation, /) -> Outcome[LoadOptions]:
-    """Resolves preferred import settings and the owning library defaults."""
-    preferred = option.of_optional(asset.metadata).filter(lambda data: data.use_preferred_import_method).map(lambda data: data.preferred_import_method)
-
-    def keywords(library: bpy.types.AssetLibrary) -> Outcome[LoadOptions]:
-        match library.type:
-            case "ESSENTIALS" | "ONLINE_ESSENTIALS":
-                return preferred.map(Ok).default_with(essential).map(lambda method: loading(method, relative=True))
-            case _:
-                return (
-                    option
-                    .of_optional(library.user_library)
-                    .map(lambda row: loading(preferred.default_value(row.import_method), relative=row.use_relative_path))
-                    .to_result_with(lambda: Fault.of(Reason.ABSENT, asset.full_path, member="user_library"))
-                )
-
-    return option.of_optional(asset.owner_asset_library).to_result_with(lambda: Fault.of(Reason.ABSENT, asset.full_path, member="owner_asset_library")).bind(keywords)
-
-
-def asset_loaded[T: bpy.types.ID](path: Path, kind: type[T], name: str, settings: LoadOptions, /) -> Outcome[T]:
-    return blocks_loaded(path, kind, (name,), **settings).map(lambda blocks: blocks[0])
-
-
-def imported[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: type[T]) -> Outcome[T]:
-    """Returns a local asset or imports an available external asset by its native import preferences."""
-    match asset.local_id, asset.full_library_path:
-        case (block, _) if isinstance(block, kind):
-            return Ok(block)
-        case (None, path) if path:
-            location = Path(path)
-            if not asset.is_online or location.is_file():
-                return import_options(asset).bind(lambda load: asset_loaded(location, kind, asset.name, load))
-            return Error(Fault.of(Reason.UNMET, asset.full_path, member="downloaded asset"))
-        case _:
-            return Error(Fault.of(Reason.ABSENT, asset.full_path, member=asset.name))
-
-
-def acquired[T: bpy.types.ID](
-    context: bpy.types.Context, scheduler: Scheduler, asset: bpy.types.AssetRepresentation, kind: type[T], finished: Callable[[Outcome[T]], None], /, *, timeout: float = 120.0
-) -> Outcome[None]:
-    """Imports a ready asset or waits for Blender to download its dependency files and blend."""
+    Returns:
+        The job importing it, or a fault for an asset of another type or one no library here lists.
+    """
+    name, full_path, online, local = asset.name, asset.full_path, asset.is_online, asset.local_id
     path = Path(asset.full_library_path)
-    name = asset.name
 
-    def requested(load: LoadOptions) -> Outcome[Pending[T]]:
-        deadline = monotonic() + timeout
+    def requested(library: AssetLibrary) -> Outcome[FileJob[T]]:
+        job = FileJob(target=path, poll=lambda: import_block(path, kind, name, library).map(Some))
+        if not online or path.is_file():
+            return Ok(job)
+        if bpy.app.background:
+            return Error(Fault.of(Reason.UNMET, full_path, member="downloaded asset"))
+        deadline = monotonic() + timeout.total_seconds()
 
-        def poll() -> Outcome[Option[T]]:
-            match path.is_file(), monotonic() >= deadline:
-                case True, _:
-                    return asset_loaded(path, kind, name, load).map(Some)
-                case False, True:
-                    return Error(Fault.of(Reason.UNMET, path, member="completed asset download"))
-                case _:
-                    return Ok(NOTHING)
+        def downloaded() -> Outcome[Option[T]]:
+            if path.is_file():
+                return job.poll()
+            return Error(Fault.of(Reason.UNMET, path, timeout, member="completed asset download")) if monotonic() >= deadline else Ok(NOTHING)
 
-        return call_operator(bpy.ops.asset.assets_download, {}, override=Some(context.temp_override(selected_assets=[asset]))).map(lambda _: Pending(target=path, poll=poll, finished=finished))
+        override = Some(bpy.context.temp_override(selected_assets=[asset]))
+        return call_operator(bpy.ops.asset.assets_download, {}, override=override).map(lambda _: FileJob(target=path, poll=downloaded))
 
-    if asset.local_id is None and asset.is_online and asset.full_library_path and not path.is_file() and not bpy.app.background:
-        match import_options(asset).bind(requested):
-            case Ok(work):
-                return scheduler.run(work)
-            case Error() as error:
-                finished(error)
-                return error
-
-    result = imported(asset, kind)
-    finished(result)
-    return result.map(lambda _: None)
+    if isinstance(local, kind):
+        held = IdReference.of(local)
+        return Ok(FileJob(target=path, poll=lambda: held.resolve().map(Some)))
+    if local is not None or not asset.full_library_path:
+        return Error(Fault.of(Reason.ABSENT, full_path, member=name))
+    return _import_settings(asset).bind(requested)
 
 
-def bundled[T: bpy.types.ID](kind: type[T], name: str, /, *, root: Path | None = None) -> Outcome[T]:
-    """Imports the first matching asset from Blender's bundled library or a supplied root."""
-    root = Path(bpy.utils.resource_path("LOCAL")) / "datafiles" / "assets" if root is None else root
+def _import_settings(asset: bpy.types.AssetRepresentation, /) -> Outcome[AssetLibrary]:
+    def owning(library: bpy.types.AssetLibrary) -> Outcome[AssetLibrary]:
+        match library.type, library.user_library:
+            case (("ESSENTIALS" | "ONLINE_ESSENTIALS"), _):
+                return AssetLibrary.essentials()
+            case _, (bpy.types.PreferencesAssetLibrary() | bpy.types.ProjectAssetLibrary()) as row:
+                return Ok(AssetLibrary.of(row))
+            case _:
+                return Error(Fault.of(Reason.ABSENT, asset.full_path, member="user_library"))
 
-    def first(paths: list[Path]) -> Outcome[Path]:
-        return accumulated(inventory(path, kinds=(kind,), assets_only=True).map(lambda record: name in record.names(kind)) for path in paths).bind(
-            lambda matches: option.of_optional(next(compress(paths, matches), None)).to_result_with(lambda: Fault.of(Reason.ABSENT, root, member=name))
-        )
-
-    found = catch(lambda: sorted(root.rglob("*.blend")), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, root)).bind(first)
-    return combined(found, essential()).bind(lambda path, method: asset_loaded(path, kind, name, loading(method, relative=True)))
+    preferred = option.of_optional(asset.metadata).filter(lambda data: data.use_preferred_import_method).map(lambda data: data.preferred_import_method).to_optional()
+    library = option.of_optional(asset.owner_asset_library).to_result_with(lambda: Fault.of(Reason.ABSENT, asset.full_path, member="owner_asset_library")).bind(owning)
+    return library.map(lambda held: held if preferred is None else msgspec.structs.replace(held, import_method=preferred))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["acquired", "bundled", "import_options", "imported", "loading"]
+__all__ = ["import_asset"]

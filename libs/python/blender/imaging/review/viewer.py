@@ -14,10 +14,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
-from rasm.image_data.pixels.conversion import editor_view
-from rasm.image_data.sources.files import acquired
-from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
@@ -51,6 +47,9 @@ from rasm.editors.previews import PREVIEWS
 from rasm.editors.screens.areas import EditorArea
 from rasm.editors.screens.arrangements import EditorState
 from rasm.editors.theme import Color, display_color, Metrics
+from rasm.image_data.color.management import display_view, image_editor_view
+from rasm.image_data.images import load_image
+from rasm.image_data.settings import ImageSettings
 from rasm.rasters.analysis.comparison import Comparison, Metric, Severity, Threshold
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.images import ImageFile
@@ -117,7 +116,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Render history browsing and before frame selection per window manager."""
 
     icon: Icon
-    view: Callable[[Addon, bpy.types.Scene], Outcome[DisplayView]] = lambda _addon, scene: Ok(viewed(scene))
+    view: Callable[[Addon, bpy.types.Scene], Outcome[DisplayView]] = lambda _addon, scene: Ok(display_view(scene))
     gates: tuple[Threshold, ...] = (
         Threshold(metric=Metric.PSNR, advisory=35.0, refuse=30.0),
         Threshold(metric=Metric.NRMSE, advisory=0.05, refuse=0.10),
@@ -189,7 +188,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def reference(self, addon: Addon, context: bpy.types.Context, baseline: Baseline, image: bpy.types.Image, shown: CompletedRender) -> Outcome[ReferenceFrame]:
         """Resolves the before source and both display views without decoding pixels."""
         config = shown.config
-        projection = editor_view(context, image, config)
+        projection = image_editor_view(context, image, config)
         caption = self.caption(addon, context)
 
         def selected(chosen: tuple[Renders, ContentHash]) -> Outcome[tuple[CompletedRender, ContentHash, str]]:
@@ -354,17 +353,15 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def opened(found: tuple[Renders, ContentHash]) -> Outcome[bpy.types.Image]:
             renders, key = found
             space = option.of_optional(renders.origins.get(key.hex())).map(lambda origin: origin[0])
-            tag = Tag(
-                space=space,
-                view_as_render=Some(
-                    space
-                    .bind(lambda name: option.of_optional(config.getColorSpace(name)))
-                    .filter(lambda color: not color.isData())
-                    .filter(lambda color: color.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE)
-                    .is_some()
-                ),
+            settings = ImageSettings(
+                colorspace=space.to_optional(),
+                use_view_as_render=space
+                .bind(lambda name: option.of_optional(config.getColorSpace(name)))
+                .filter(lambda color: not color.isData())
+                .filter(lambda color: color.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE)
+                .is_some(),
             )
-            return self.history.stored.acquire(call.addon.manifest.id, lambda: acquired(str(self.history.frame(call.addon, key)), tag, Ok), content=Some(key))
+            return self.history.stored.acquire(call.addon.manifest.id, lambda: load_image(self.history.frame(call.addon, key), settings, check_existing=False), content=Some(key))
 
         def shown(image: bpy.types.Image) -> Outcome[OperatorResult]:
             context = call.context

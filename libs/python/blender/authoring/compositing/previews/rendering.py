@@ -13,7 +13,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
@@ -31,6 +30,7 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.previews import PreviewKey
+from rasm.image_data.color.management import display_view
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.frames import Raster, Rectangle
@@ -168,7 +168,7 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
         """Renders a tiled record over the render proxy fitted (`BROAD`) or cropped 1:1 (`FINE`), or over the preview surface without a proxy."""
         lighting = PreviewLighting()
         config = PyOpenColorIO.GetCurrentConfig()
-        view = viewed(scene)
+        view = display_view(scene)
         return combined(
             self.planned_tile(addon, scene, record, self.routed(addon, scene)),
             lighting.prepared(),

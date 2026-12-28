@@ -11,8 +11,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
-from rasm.image_data.pixels.conversion import read
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.file_browser import SaveFile
@@ -25,6 +23,9 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
+from rasm.image_data.color.management import display_view
+from rasm.image_data.images import read_image
+from rasm.rasters.camera.lenses import Optics
 from rasm.rasters.color.processors import basis, color_space, converted
 from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
 from rasm.rasters.files.buffers import Depth
@@ -32,7 +33,6 @@ from rasm.rasters.files.documents import Document, LinearRaw
 from rasm.rasters.files.formats import Compression, Format, Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.rasters.camera.lenses import Optics
 from rasm.records.faults import combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.capture.frames import CompletedRender, RenderSource
@@ -216,7 +216,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 formation = (
                     Ok(source.view)
                     if source.scene.is_some()
-                    else context_member(call.context, bpy.types.Scene).map(lambda scene: Some(viewed(scene)))
+                    else context_member(call.context, bpy.types.Scene).map(lambda scene: Some(display_view(scene)))
                     if program.is_some()
                     and source.config.getCanonicalName(file.colorspace) in source.config.getColorSpaceNames(PyOpenColorIO.SEARCH_REFERENCE_SPACE_SCENE, PyOpenColorIO.COLORSPACE_ALL)
                     else Ok(NOTHING)
@@ -230,7 +230,11 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return (
                     color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR if viewer.use_view_as_render else PyOpenColorIO.ROLE_DATA)
                     .map(PyOpenColorIO.ColorSpace.getName)
-                    .bind(lambda space: combined(read(viewer, space), captured_scene_source(config, space), Ok(Some(viewed(scene)) if viewer.use_view_as_render else NOTHING)).bind(image))
+                    .bind(
+                        lambda space: combined(
+                            read_image(viewer, config, source=space, working=space), captured_scene_source(config, space), Ok(Some(display_view(scene)) if viewer.use_view_as_render else NOTHING)
+                        ).bind(image)
+                    )
                 )
 
             return option.of_optional(scene.viewer_image).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="viewer_image")).bind(opened)

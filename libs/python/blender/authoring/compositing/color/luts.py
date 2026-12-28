@@ -8,10 +8,10 @@ from expression import Ok, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.sources.tags import Tag
 
 from rasm.compositing.color.transforms import AXES, space_item
 from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.image_data.settings import ImageSettings
 from rasm.nodes.controls.curves import Points
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.terms import Expr, math, vector, xyz
@@ -44,7 +44,7 @@ def tabled(key: Identifier, name: str, lattice: Lattice, plane: NDArray[numpy.fl
             encoded = positive / (positive + (1.0,) * 3)
 
     def sampled_table(data: str) -> Expr:
-        image = Generated(ownership=TILES, content=content_hash(Lattice, lattice, arrays=(plane,)), name=name, plane=lambda: Ok(Some(plane)), tag=Tag(space=Some(data)))
+        image = Generated(ownership=TILES, content=content_hash(Lattice, lattice, arrays=(plane,)), name=name, pixels=lambda: Ok(Some(plane)), settings=ImageSettings(colorspace=data))
         return tetrahedral(encoded, Expr(kind=bpy.types.CompositorNodeImage, content=Some(image), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(key), float(lattice.size))
 
     return space_item(config, PyOpenColorIO.ROLE_DATA).map(sampled_table)

@@ -16,7 +16,6 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed, working_space
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.snapshots.records import Snapshot
@@ -24,6 +23,7 @@ from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import EditorArea, view_rect
 from rasm.editors.theme import Metrics
+from rasm.image_data.color.management import display_view, working_space
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
@@ -97,7 +97,7 @@ def schedule_thumbnails(addon: Addon, preview: PreviewScene, signal: RedrawSigna
 
         @cache
         def scened(scene: bpy.types.Scene) -> Outcome[tuple[Snapshot, DisplayView, tuple[float, ...]]]:
-            return preview.engine(scene).map(lambda engine: (engine, viewed(scene), (scene.frame_current_final, scene.render.fps, scene.render.fps_base) if settings.frames else ()))
+            return preview.engine(scene).map(lambda engine: (engine, display_view(scene), (scene.frame_current_final, scene.render.fps, scene.render.fps_base) if settings.frames else ()))
 
         @cache
         def upstream(editor: Editor) -> Outcome[Option[ContentHash]]:

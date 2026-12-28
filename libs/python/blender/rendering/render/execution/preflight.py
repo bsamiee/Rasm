@@ -8,7 +8,6 @@ import bpy
 from expression import Error, NOTHING, Ok, option, Some
 from expression.extra.result import catch
 import msgspec
-from rasm.blend_files.storage.paths import absolute_path, external_paths
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -16,6 +15,7 @@ from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
+from rasm.blend_files.paths import absolute_path, external_files
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.ids.references import node_trees
@@ -198,7 +198,7 @@ def file_audit() -> Outcome[None]:
         """Returns absent fault naming owner and key."""
         return Error(Fault.of(Reason.ABSENT, owner, member=key))
 
-    paths = dict.fromkeys((entry.owner, entry.path) for entry in external_paths(caches=True))
+    paths = dict.fromkeys((entry.owner, entry.path) for entry in external_files(caches=True))
     nodes = tuple(node for tree in node_trees(bpy.data) for node in tree.nodes)
     return accumulated((
         *(absent(owner, str(path)) for owner, path in paths if not path.exists()),

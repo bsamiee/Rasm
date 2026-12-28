@@ -22,6 +22,7 @@ from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin
 from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.animation.curves import Animation, Keyframes, numeric_value, sample
 from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, path_from_id
 from rasm.nodes.expressions.terms import Expr, Input, math, Term
@@ -39,6 +40,7 @@ from rasm.render.view_layers.passes import PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+EXPOSURE: Final = Descriptor.of(bpy.types.ColorManagedViewSettings, ("exposure",), bpy.types.FloatProperty).prop
 LATER: Final = Socket(key="later_gain", kind=bpy.types.NodeSocketFloat, description="Product of later render-enabled exposure gains mixed by opacity", hide_in_modifier=True, default_value=1.0)
 
 # --- [TYPES] ----------------------------------------------------------------------------

@@ -10,9 +10,6 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
-from rasm.image_data.sources.files import loaded
-from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
@@ -34,6 +31,8 @@ from rasm.editors.interface.items import Content
 from rasm.editors.interface.menus import Append
 from rasm.editors.interface.panels import Panel
 from rasm.editors.interface.properties import Property
+from rasm.image_data.color.management import display_view
+from rasm.image_data.images import load_image
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile
@@ -152,7 +151,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             config = PyOpenColorIO.GetCurrentConfig()
 
             def staged(scene: bpy.types.Scene, world: Graph, depth: Format) -> Outcome[Path]:
-                view = viewed(scene)
+                view = display_view(scene)
                 return (
                     rendered(call.addon, self.preview, target, call.properties.size, lighting, world)
                     .bind(lambda readback: readback.formed(view, config))
@@ -164,7 +163,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return (
             combined(shown, NODE_PREVIEWS.read(call.addon))
             .bind(lambda shown_parts, node_previews: chosen(*shown_parts, node_previews).bind(lambda target: wrote(target, node_previews)))
-            .bind(lambda name: loaded(str(name), Tag()).map(lambda _: name) if call.properties.opened else Ok(name))
+            .bind(lambda name: load_image(name).map(lambda _: name) if call.properties.opened else Ok(name))
             .map(lambda name: Finished.wrote((name,)))
         )
 

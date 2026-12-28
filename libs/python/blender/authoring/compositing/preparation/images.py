@@ -12,8 +12,6 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.image_data.sources.files import acquired
-from rasm.image_data.sources.tags import Tag
 
 from rasm.compositing.effects.entries import COLOR_RESULT
 from rasm.compositing.effects.inputs import captured, restored
@@ -25,6 +23,8 @@ from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, written
+from rasm.image_data.images import load_image
+from rasm.image_data.settings import ImageSettings
 from rasm.nodes.expressions.placement import group_input, place_group
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
@@ -78,7 +78,7 @@ class PreparedStages:
             return (assigned(live, {("use_multiview",): True, ("views_format",): "INDIVIDUAL"}) if headed else Ok(None)).map(lambda _: live)
 
         def loaded(held: Path, space: PyOpenColorIO.ColorSpace) -> Outcome[bpy.types.Image]:
-            return acquired(str(held), Tag(space=Some(space.getName()), alpha=Some("PREMUL")), tagged, scope=Some(self.staging.scope))
+            return load_image(held, ImageSettings(colorspace=space.getName(), alpha_mode="PREMUL"), use=tagged, check_existing=False, scope=self.staging.scope)
 
         return color_space(self.staging.config, PyOpenColorIO.ROLE_DATA).bind(lambda space: emitted(path, parts).bind(lambda held: loaded(held, space))).map(recorded)
 

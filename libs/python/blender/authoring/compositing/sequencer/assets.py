@@ -5,15 +5,15 @@ from pathlib import Path
 from typing import Annotated
 
 import bpy
-from expression import Error, Ok, option
+from expression import option
 from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
-from rasm.blend_files.assets.metadata import AssetMark
-from rasm.blend_files.assets.publishing import published
+from rasm.blend_files.assets.metadata import AssetMetadata
+from rasm.blend_files.assets.publishing import publish_assets
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import written
@@ -65,28 +65,27 @@ def save_effect(call: Call[Saving]) -> Outcome[OperatorResult]:
         )
     )
 
-    def stored(mark: AssetMark, target_group: bpy.types.NodeTree, target_folder: Path) -> Outcome[OperatorResult]:
+    def stored(metadata: AssetMetadata, target_group: bpy.types.NodeTree, target_folder: Path) -> Outcome[OperatorResult]:
         addon, name = call.addon, target_group.name
-        completed: list[Path] = []
+        published: list[Path] = []
 
-        def finished(result: Outcome[Path]) -> None:
-            match result:
-                case Ok(path):
-                    completed.append(path)
-                    addon.log.logger.info("Published compositor effect", effect=name, path=str(path))
-                case Error(faults):
-                    addon.log.record(faults)
+        def finished(result: Outcome[Path]) -> Outcome[object]:
+            def recorded(path: Path) -> None:
+                published.append(path)
+                addon.log.logger.info("Published compositor effect", effect=name, path=str(path))
+
+            return result.map(recorded)
 
         return (
             written(target_group, ("allow_usage_in_scene_compositor_effect",), value=True)
-            .bind(lambda _: published(addon, target_folder, bpy.path.clean_name(name), ((target_group, mark),), kept=True, finished=finished))
-            .map(lambda path: Finished(reports=(("INFO", f"{'Saved' if completed else 'Publishing'} {name} to {path}"),)))
+            .bind(lambda _: publish_assets(target_folder, bpy.path.clean_name(name), {target_group: metadata}, namespace=addon.manifest.id, keep_marked=True))
+            .bind(lambda job: addon.scheduler.run(job.then(finished)).map(lambda _: Finished(reports=(("INFO", f"{'Saved' if published else 'Publishing'} {name} to {job.target}"),))))
         )
 
     return (
-        catch(lambda: AssetMark(key=save_effect.key, catalog=chosen.catalog), exception=msgspec.ValidationError)()
+        catch(lambda: AssetMetadata(key=save_effect.key, catalog=chosen.catalog), exception=msgspec.ValidationError)()
         .map_error(partial(Fault.of, Reason.INVALID, chosen.catalog))
-        .bind(lambda mark: combined(group, folder).bind(partial(stored, mark)))
+        .bind(lambda metadata: combined(group, folder).bind(partial(stored, metadata)))
     )
 
 

@@ -14,7 +14,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import ColorSpace
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color import tone_curves
@@ -24,6 +23,7 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.panels.viewers import READ
+from rasm.image_data.color.management import ColorspaceName
 from rasm.nodes.expressions.choices import menu
 from rasm.nodes.expressions.terms import Expr, Input
 from rasm.nodes.interfaces.menus import MenuItem
@@ -56,7 +56,7 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
 
     curve: Annotated[Input[Curve], msgspec.Meta(description="Curve each rendering channel takes")] = Curve.SIGMOID
     measure_white: Annotated[Input[bool], msgspec.Meta(description="Take scene white from the brightest part of the picture, for the curves that have one")] = False
-    space: Annotated[ColorSpace, Fixed] = PyOpenColorIO.ROLE_SCENE_LINEAR
+    space: Annotated[ColorspaceName, Fixed] = PyOpenColorIO.ROLE_SCENE_LINEAR
     sigmoid: Sigmoid = Sigmoid()
     piecewise_power: PiecewisePower = PiecewisePower()
     logarithmic: Logarithmic = Logarithmic()

@@ -11,13 +11,13 @@ from typing import ClassVar, Literal, Self
 
 import bpy
 import msgspec
-from rasm.image_data.sources.files import tiled_path
-from rasm.image_data.sources.tags import Tag
 
 from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.image_data.images import udim_path
+from rasm.image_data.settings import ImageSettings
 from rasm.materials.surfaces.closures import bsdf, bsdf_inputs, openpbr_role
 from rasm.materials.surfaces.normals import bump, displacement, shading_vector, tangent_normal, uv_frame
-from rasm.materials.texture_maps.sampling import DATA_TAG, image_texture, ImagePlane, ImageSource
+from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, ImagePlane, ImageSource
 from rasm.nodes.expressions.terms import Component, Expr, math, mixed, Term, vector, xyz
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Finite, Unit
@@ -61,7 +61,7 @@ class Textured(Case, frozen=True, kw_only=True):
         classified = {path: map_kind(path, aliases=aliases) for path in paths}
         unmatched = tuple(path for path, role in classified.items() if role.is_none())
         ordered = sorted((kind, path) for path, role in classified.items() for kind in role.to_list())
-        bindings = (tiled_path(*(path for _, path in rows)).map(lambda source: (kind, source)) for kind, rows in groupby(ordered, key=lambda pair: pair[0]))
+        bindings = (udim_path(*(path for _, path in rows)).map(lambda source: (kind, source)) for kind, rows in groupby(ordered, key=lambda pair: pair[0]))
         return accumulated(bindings).map(lambda pairs: (cls(maps=dict(pairs)), unmatched))
 
     def shader(self, *, sources: Mapping[MapKind, ImageSource] = MappingProxyType({})) -> tuple[Expr, Expr | None]:
@@ -94,8 +94,8 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
     mirror_u, mirror_v = (copysign(1.0, scale) for scale in setup.repeat)
 
     def sampled(member: MapKind, source: ImageSource, coordinates: Expr, component: Component | None, /) -> Expr:
-        tag = Tag() if member in {MapKind.BASE_COLOR, MapKind.EMISSION} else DATA_TAG
-        image = image_texture(source, coordinates, tag=tag if isinstance(source, Path | ImagePlane) else None)
+        settings = ImageSettings() if member in {MapKind.BASE_COLOR, MapKind.EMISSION} else DATA_SETTINGS
+        image = image_texture(source, coordinates, settings=settings if isinstance(source, Path | ImagePlane) else None)
         channel: Component | None = "Alpha" if member is MapKind.ALPHA and setup.opacity_channel == "Alpha" else component
         return image[channel] if channel is not None else image
 

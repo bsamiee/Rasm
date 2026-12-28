@@ -14,7 +14,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed, working_space
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.file_browser import SaveFile
@@ -34,6 +33,7 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.image_data.color.management import display_view, working_space
 from rasm.nodes.graphs.topology import member_paths
 from rasm.rasters.color.lattices import Lattice, LATTICE_SIZES, Shaper
 from rasm.rasters.color.processors import color_space, converted
@@ -204,7 +204,7 @@ def selected(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene, kinds: Op
 def closing(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene, entries: Iterable[bpy.types.SceneCompositorEffect], *, formation_kind: Identifier | None = None) -> Option[DisplayView]:
     """Returns the scene view closing `entries` when none already performs display formation."""
     has_formation = formation_kind is not None and any(rows.row(addon, entry).filter(lambda row: row.kind == formation_kind).is_some() for entry in entries)
-    return NOTHING if has_formation else Some(viewed(scene))
+    return NOTHING if has_formation else Some(display_view(scene))
 
 
 def bake_chain_lut(

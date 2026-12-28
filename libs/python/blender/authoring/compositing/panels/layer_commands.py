@@ -12,8 +12,6 @@ from expression import Ok, option, Some
 from expression.collections import Block
 from expression.extra.result import catch
 import msgspec
-from rasm.image_data.sources.files import loaded
-from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.dialogs import Popup
@@ -35,6 +33,7 @@ from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.image_data.images import load_image
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.editing import created, group_set
 from rasm.nodes.trees.ownership import owned
@@ -237,7 +236,7 @@ def add_nested_stack(stacking: LayerStackService, call: Call[Switched]) -> Outco
 
 def add_media(stacking: LayerStackService, call: Call) -> Outcome[OperatorResult]:
     """Add image or movie files."""
-    images = accumulated(loaded(str(path), Tag()) for path in call.paths)
+    images = accumulated(load_image(path) for path in call.paths)
     return images.bind(
         lambda found: insert_layers(stacking, call.context, tuple(partial(noded_layer, stacking, bpy.types.CompositorNodeImage, partial(written, path=("image",), value=image)) for image in found))
     ).map(lambda _: Finished())

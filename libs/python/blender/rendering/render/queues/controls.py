@@ -5,10 +5,10 @@ from pathlib import Path
 
 import bpy
 from expression import Error, Ok
-from rasm.blend_files.storage.packing import Pack, packing
 
 from rasm.addons.operators.operator import Call
 from rasm.addons.operators.results import Finished
+from rasm.blend_files.packing import Pack, pack
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -86,8 +86,8 @@ def cancel_shutdown(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
     return dispatcher.local_run(call.context).bind(lambda held: held[2].requested(Request.CANCEL_SHUTDOWN).map(lambda _: Finished(reports=(("INFO", "Shutdown canceled"),))))
 
 
-def pack(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
-    """Pack the saved blend file and its dependencies beside the render outputs."""
+def pack_blend(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
+    """Packs the saved blend file and its dependencies beside the render outputs."""
     moment = datetime.datetime.now(datetime.UTC).astimezone()
 
     def started(path: OutputPath) -> Outcome[Finished]:
@@ -100,7 +100,7 @@ def pack(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
 
             return packed.bind(recorded)
 
-        return packing(target, finished).bind(call.addon.scheduler.run).map(lambda _: Finished(reports=(("INFO", f"Packing into {target}"),)))
+        return pack(target).bind(lambda job: call.addon.scheduler.run(job.then(finished))).map(lambda _: Finished(reports=(("INFO", f"Packing into {target}"),)))
 
     return context_member(call.context, bpy.types.Scene).bind(lambda scene: dispatcher.routing.pathed.path(scene, moment.date())).bind(started)
 

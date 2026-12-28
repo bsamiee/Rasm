@@ -12,7 +12,7 @@ from rasm.compositing.color.transform_nodes import transform_nodes
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.image_data.color.views import ColorSpace
+from rasm.image_data.color.management import ColorspaceName
 from rasm.nodes.expressions.choices import menu
 from rasm.nodes.expressions.terms import Expr, Input
 from rasm.nodes.interfaces.menus import MenuItem
@@ -53,7 +53,7 @@ class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
 
     mode: Annotated[Input[Method], msgspec.Meta(description="ACES Reference Gamut Compression, or the limits set below")] = Method.REFERENCE
     power: Annotated[Input[float], msgspec.Meta(ge=1.0, le=HALF, description="How sharply the compression sets in", extra={"usual": (1.0, 2.5)})] = REFERENCE_POWER
-    space: Annotated[ColorSpace, Fixed] = PyOpenColorIO.ROLE_SCENE_LINEAR
+    space: Annotated[ColorspaceName, Fixed] = PyOpenColorIO.ROLE_SCENE_LINEAR
     cyan: Boundary = Boundary(limit=CYAN_LIMIT, threshold=CYAN_THRESHOLD)
     magenta: Boundary = Boundary(limit=MAGENTA_LIMIT, threshold=MAGENTA_THRESHOLD)
     yellow: Boundary = Boundary(limit=YELLOW_LIMIT, threshold=YELLOW_THRESHOLD)

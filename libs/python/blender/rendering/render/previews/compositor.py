@@ -12,8 +12,6 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.image_data.pixels.arrays import filled
-from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.entries import added_entry, Enabled
@@ -26,6 +24,8 @@ from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.image_data.pixels import write_pixels
+from rasm.image_data.settings import ImageSettings
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import Graph
@@ -135,7 +135,7 @@ def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, rele
 def build_preview_input(addon: Addon, pixels: NDArray[numpy.float32], image_owner: Ownership[bpy.types.Image], input_key: Identifier, /) -> Outcome[bpy.types.NodeTree]:
     """Returns the group reading pixels through a runtime image."""
     height, width, _ = pixels.shape
-    tag = Tag(space=Some(bpy.data.colorspace.working_space), alpha=Some("PREMUL"))
+    settings = ImageSettings(colorspace=bpy.data.colorspace.working_space, alpha_mode="PREMUL")
 
     def new_image() -> Outcome[bpy.types.Image]:
         return catch(bpy.data.images.new, exception=RuntimeError)("Preview Input", width=width, height=height, alpha=True, float_buffer=True).map_error(
@@ -147,12 +147,12 @@ def build_preview_input(addon: Addon, pixels: NDArray[numpy.float32], image_owne
         face = Interface(outputs=(Socket(key="image", name="Image", kind=bpy.types.NodeSocketColor),))
         return (
             (Ok(None) if tuple(image.size) == (width, height) else catch(image.scale, exception=RuntimeError)(width, height).map_error(partial(Fault.of, BlenderReason.REFUSED, image_owner.key)))
-            .bind(lambda _: filled(image, pixels))
+            .bind(lambda _: write_pixels(image, pixels))
             .bind(lambda _: build_group(input_key, face, {"image": source}, bpy.types.CompositorNodeTree, name=Some("Preview Input")))
             .bind(lambda group: install_group(msgspec.structs.replace(group, saved=Persistence.RUNTIME), addon.manifest.id))
         )
 
-    return image_owner.acquire(addon.manifest.id, new_image, filled=lambda image: tag.applied(image).map(lambda _: image)).bind(graphed)
+    return image_owner.acquire(addon.manifest.id, new_image, filled=lambda image: settings.apply(image).map(lambda _: image)).bind(graphed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

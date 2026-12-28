@@ -13,7 +13,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Subscription
@@ -25,6 +24,7 @@ from rasm.editors.drawing.plots import Plot
 from rasm.editors.image_editor.viewers import image_editors, RENDER_SHOWN
 from rasm.editors.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.editors.theme import Metrics
+from rasm.image_data.color.management import display_view
 from rasm.records.faults import accumulated, Outcome
 from rasm.render.capture.results import active_render_slot
 from rasm.render.previews.cache import PreviewCache
@@ -120,7 +120,7 @@ class ScopeOverlay(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
                 case ScopeKind.VECTORSCOPE:
                     return vectorscope_scope(config, metrics, pixels, working=working, anchor=self.anchor)
                 case ScopeKind.CHROMATICITY:
-                    return chromaticity_scope(config, metrics, pixels, viewed(scene), working=working, anchor=self.anchor)
+                    return chromaticity_scope(config, metrics, pixels, display_view(scene), working=working, anchor=self.anchor)
 
         def in_region(scene: bpy.types.Scene, at: EditorArea) -> Outcome[None]:
             def publish(sample: ScopeSample) -> Outcome[None]:

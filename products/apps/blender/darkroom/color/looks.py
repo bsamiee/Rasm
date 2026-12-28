@@ -11,8 +11,6 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
-from rasm.image_data.color.installation import ConfigInstall, ConfigView
-from rasm.image_data.color.views import NO_LOOK, viewed, working_space
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -40,6 +38,9 @@ from rasm.editors.layout.galleries import Gallery
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout
 from rasm.editors.layout.sections import Section
+from rasm.image_data.color.configuration import ConfigView, UserConfig
+from rasm.image_data.color.management import display_view, NO_LOOK, working_space
+from rasm.image_data.registration import ConfigCommands
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.color.film import Film
 from rasm.rasters.color.viewing import DisplayView
@@ -114,7 +115,7 @@ def _look_callbacks(addon: Addon) -> Generator[Mapping[str, PropertyCallbacks[Fo
 def _offered_looks(addon: Addon, owner: BpyStruct, _context: bpy.types.Context | None) -> tuple[IconedItem, ...]:
     def offered(scene: bpy.types.Scene) -> tuple[IconedItem, ...]:
         holder = _look_holder(addon, scene)
-        view = current_view(addon, scene).default_with(lambda _: viewed(holder))
+        view = current_view(addon, scene).default_with(lambda _: display_view(holder))
         return tuple(
             (name, label, description, effect_chain.tiles.icon(addon, scene, item_key(LOOKS.key, name), Valued(Entry(ViewTransform(display_view=_with_look(name, view))))).default_value(0), number)
             for name, label, description, _, number in _look_choices(holder.view_settings)
@@ -182,7 +183,7 @@ def install_tone_view(call: Call[ToneView]) -> Outcome[OperatorResult]:
             .bind(lambda held: effect_chain.rows.pointwise(addon, held.entry).map(lambda _: held.entry))
             .bind(lambda entry: lattice.samples().bind(partial(sampled, (entry,))))
             .map(lattice.transform)
-            .bind(lambda transform: ConfigInstall(views=(ConfigView(name=settings.view, description=settings.description, transform=partial(Ok, transform), space=space),)).written(addon))
+            .bind(lambda transform: UserConfig(views=(ConfigView(name=settings.view, description=settings.description, transform=partial(Ok, transform), space=space),)).install(addon.manifest.id))
             .map(lambda path: Finished(reports=(("INFO", f"Exported OCIO view {settings.view} into {path}"),)))
         )
 
@@ -191,8 +192,8 @@ def install_tone_view(call: Call[ToneView]) -> Outcome[OperatorResult]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-film_install: Final = ConfigInstall(
-    views=tuple(ConfigView(name=name, description=f"{name} negative printed and projected", transform=stock.transform, space=Film.space) for name, stock in STOCKS.items())
+film_install: Final = ConfigCommands(
+    config=UserConfig(views=tuple(ConfigView(name=name, description=f"{name} negative printed and projected", transform=stock.transform, space=Film.space) for name, stock in STOCKS.items()))
 )
 film_controls: Final = Layout(rows=tuple(OperatorButton(target=OperatorCall(apply_film_stock, {"stock": name}), keywords={"text": name}) for name in STOCKS), container=Some(aligned))
 LOOKS: Final = Attachment(key="looks", form=FormationLook, owner=bpy.types.Scene, callbacks=_look_callbacks)

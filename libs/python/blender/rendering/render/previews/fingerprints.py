@@ -12,7 +12,6 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.image_data.pixels.arrays import pixels
 
 from rasm.compositing.effects.inputs import inputs_of
 from rasm.datablocks.errors import BlenderReason
@@ -23,6 +22,7 @@ from rasm.datablocks.rna.structs import bpy_type, BpyStruct, definition_at, rna_
 from rasm.datablocks.rna.values import DTYPES, Value
 from rasm.datablocks.snapshots.capture import Capture
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.image_data.pixels import read_pixels
 from rasm.nodes.trees.links import endpoints
 from rasm.nodes.trees.traversal import predecessors
 from rasm.records.faults import accumulated, combined, Fault, Outcome
@@ -124,7 +124,9 @@ def content_fingerprint(
                 members = Descriptor.saved(block, lambda prop: prop != bpy.types.Image.bl_rna.properties["pixels"])
                 settings = msgspec.msgpack.encode((block.type, block.is_float))
                 packed = tuple(numpy.frombuffer(file.data, numpy.uint8) for part in block.packed_files for file in option.of_optional(part.packed_file).to_list())
-                return combined(pixels(block), Snapshot.capture(block, Some(members))).map(lambda arrays, snapshot: Some(content_hash(bpy.types.Image, snapshot, settings, arrays=(arrays, *packed))))
+                return combined(read_pixels(block), Snapshot.capture(block, Some(members))).map(
+                    lambda arrays, snapshot: Some(content_hash(bpy.types.Image, snapshot, settings, arrays=(arrays, *packed)))
+                )
 
     @cache
     def linked(link: bpy.types.NodeLink) -> Outcome[tuple[ContentHash, tuple[()]]]:

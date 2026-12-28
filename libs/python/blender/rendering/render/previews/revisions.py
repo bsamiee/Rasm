@@ -6,11 +6,11 @@ from typing import Final
 
 import bpy
 import msgspec
-from rasm.image_data.color.views import working_space
 
 from rasm.addons.lifecycle.resources import Resource
 from rasm.compositing.effects.inputs import read_value
 from rasm.datablocks.rna.values import Value
+from rasm.image_data.color.management import working_space
 from rasm.nodes.interfaces.keys import runtime_socket
 from rasm.nodes.interfaces.sockets import interface_sockets
 

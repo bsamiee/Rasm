@@ -13,8 +13,6 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
-from rasm.image_data.pixels.conversion import normalized
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
@@ -28,6 +26,8 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.image_editor.viewers import shown_image
 from rasm.editors.previews import PreviewKey, PREVIEWS
+from rasm.image_data.color.management import display_view
+from rasm.image_data.images import read_image
 from rasm.rasters.color.viewing import converted_image, DisplayView
 from rasm.rasters.files.buffers import fitted, rgba
 from rasm.rasters.files.images import ImageFile
@@ -173,7 +173,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
                 case (("RENDER_RESULT" | "COMPOSITING" | "MULTILAYER"), True):
                     return Error(Fault.of(Reason.UNMET, image, member="explicit captured file and pass source"))
                 case _:
-                    return normalized(image, config)
+                    return read_image(image, config)
 
         return (
             RenderHistory
@@ -273,7 +273,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
     def jobs(self, addon: Addon, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         """Returns stale tile requests from one history read and one scene view without copying the OCIO config."""
         previews, config = PREVIEWS[addon], PyOpenColorIO.GetCurrentConfig()
-        return combined(self.held(addon), context_member(context, bpy.types.Scene).map(viewed)).outcome.map(
+        return combined(self.held(addon), context_member(context, bpy.types.Scene).map(display_view)).outcome.map(
             lambda pair: tuple(job for entry in pair[0].history.past for job in (self.tiled(addon, entry.value, pair[1], config),) if previews.read(entry.value.hex(), job.key).is_none())
         )
 
@@ -319,7 +319,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
         """Prepares the settings a finished render is stored with, and links its slot unless another render starts there first."""
         links, slot = SLOTS[addon], slot_key(scene)
         token = slot.map(lambda key: links.setdefault(key, object())).to_optional()
-        moment, view = datetime.datetime.now(datetime.UTC), viewed(scene)
+        moment, view = datetime.datetime.now(datetime.UTC), display_view(scene)
 
         def linked(renders: Renders, key: ContentHash) -> Option[str]:
             if any(entry.value == key for entry in renders.history.past):

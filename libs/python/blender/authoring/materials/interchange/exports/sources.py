@@ -6,11 +6,10 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 import bpy
-from expression import Ok
 from msgspec import Struct
 import PyOpenColorIO
-from rasm.image_data.sources.tags import ImageTag
 
+from rasm.image_data.images import image_colorspace
 from rasm.materials.interchange.exports.meshes import BoundMeshes
 from rasm.materials.interchange.exports.networks import ShaderNetwork
 from rasm.nodes.trees.traversal import feeds, nested, SocketOccurrence, upstream
@@ -113,7 +112,9 @@ def material_source(export_texture: Callable[[bpy.types.Image], str], material: 
         rebuilt=rebuilt,
         assets=assets,
         spaces={
-            PurePosixPath(asset): PyOpenColorIO.ROLE_DATA if tag.ok.is_data else tag.ok.interop_id or tag.ok.colorspace for image, asset in assets.items() if isinstance(tag := ImageTag.of(image), Ok)
+            PurePosixPath(asset): PyOpenColorIO.ROLE_DATA if space.isData() else space.getInteropID() or space.getName()
+            for image, asset in assets.items()
+            for space in image_colorspace(image, PyOpenColorIO.GetCurrentConfig()).to_option().to_list()
         },
         displacement_method=material.displacement_method,
         unsupported=tuple(dict.fromkeys((*changed, *omitted))),

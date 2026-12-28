@@ -12,7 +12,6 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block, seq
 import msgspec
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
@@ -49,6 +48,7 @@ from rasm.editors.layout.presets import Listing
 from rasm.editors.layout.rows import Layout, realized, RowContent, RowDraw
 from rasm.editors.layout.sections import Section
 from rasm.editors.theme import CLEAR
+from rasm.image_data.color.management import display_view
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.ownership import owned
@@ -203,7 +203,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def document(self, addon: Addon, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
         """Layered document of the scene's head stack at a saved frame, formed through the stack view, else the scene's."""
         return combined(self.stacks.bound(addon), self.view(addon, scene), processors.called(PyOpenColorIO.GetCurrentConfig, frame.path)).bind(
-            lambda stacking, view, config: documents.document(stacking, config, view.default_with(lambda: viewed(scene)), scene, frame, depth)
+            lambda stacking, view, config: documents.document(stacking, config, view.default_with(lambda: display_view(scene)), scene, frame, depth)
         )
 
     # --- [CONTROLS]

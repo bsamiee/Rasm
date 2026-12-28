@@ -13,7 +13,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import working_space
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
@@ -23,6 +22,7 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.drawing.textures import uploaded
 from rasm.editors.image_editor.viewers import image_editors, mask_texture
+from rasm.image_data.color.management import working_space
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.analysis.scopes import Clipping, stop_contours, StopHistogram
 from rasm.rasters.color.processors import basis
