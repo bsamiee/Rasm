@@ -18,7 +18,7 @@ namespace Rasm.Metal.Passes;
 
 internal static class Reliefs {
     private const float Unlimited = 1e6f;
-    internal static readonly uint[] element = new[] { 0u, 1u };
+    private static readonly uint[] s_lanes = [0u, 1u];
 
     // --- [MEASURES]
 
@@ -116,7 +116,7 @@ internal static class Reliefs {
                 : role == PlaneRole.ObjectId || role == PlaneRole.MaterialId ? [.. Enumerable.Repeat(new imaging_carried_lane { turn = imaging_turn.name }, 4)]
                 : [];
 
-        static imaging_carried_lane[] Vector(imaging_turn turn) => [.. Enumerable.Repeat(new imaging_carried_lane { turn = turn, lanes = element, scale = 1f }, 2)];
+        static imaging_carried_lane[] Vector(imaging_turn turn) => [.. Enumerable.Repeat(new imaging_carried_lane { turn = turn, lanes = s_lanes, scale = 1f }, 2)];
     }
 
     private static uint Rows(Option<ReliefMesh> mesh) => (uint)mesh.Bind(static held => held.Continuations).Map(static rows => rows.Count).IfNone(0);
