@@ -152,14 +152,15 @@ def record($firsts): . as $record | (.name | bare) as $name | [properties] as $p
     | ([$properties[].name, "Default", "Presets"] | . - (. - $looks)) as $shared
     | if $shared != [] then error("\(.name) gives a look and a control the name \($shared | join(", "))") else . end
     | (meant | described | select(. != null) | "[\(.)]"),
-      "public sealed partial record \($name) {",
+      "public sealed partial record \($name)\(if $looks == [] then "" else " : INamedValues<\($name)>" end) {",
       "    public static \($name) Default { get; } = new();",
       (.presets[]? as $look | $record | [texts($firsts; $look; "") | select(.text != $first[.name]) | "\(.name) = \(.text)"]
           | "    public static \($name) \($look | look($record.name)) { get; } = \(if . == [] then "Default" else "new() { \(join(", ")) }" end);"),
       (if $looks == [] then empty else "    public static Seq<Preset<\($name)>> Presets { get; } = [",
           (.presets[] | "        new(\(.name | tojson), \(.title | tojson), \(look($record.name)))"
               + ([(select(.family != null) | "Family = \(.family | tojson)"), (select(.source != null) | "Source = \(.source | tojson)"), (select(.synonyms != null) | "Synonyms = [\(.synonyms | map(tojson) | join(", "))]")] | if . == [] then "" else " { \(join(", ")) }" end) + ","),
-          "    ];" end),
+          "    ];",
+          "    static Seq<(string Name, \($name) Value)> INamedValues<\($name)>.NamedValues => Presets.Map(static preset => (preset.Title, preset.Value));" end),
       "",
       ($properties[] | "    \([(.member | described), (.title | strings | "Display(Name = \(tojson))"), (stored_units[.member.code // "1"] | strings | "Unit(\(.))"), limits, (.member | select(optional | not) | .count | numbers | "MaxLength(\(.))")] | attributes)public \(.type) \(.name) { get; init; } = \($first[.name]);"),
       "}", "";
