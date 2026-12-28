@@ -85,8 +85,7 @@ internal static class JointEditor {
     private static Seq<MaterialPreset> Shapes => MaterialListing.Current.Record(nameof(material_joint)).ToSeq().Bind(static record => record.Presets);
 
     private static float Width(MaterialDesign design)
-        => (float)design.Steps.Bind(static step => step.Parts<material_joint_width>().Choose(path => step.Lanes($"{path}.{nameof(material_joint_width.width)}")))
-            .Choose(static lanes => lanes.Head).Filter(static width => width > 0d).Head.IfNone(Usual);
+        => (float)UnitLayout.Of(design).Last.Map(static layout => layout.Numbers.Beside).Filter(static width => width > 0d).IfNone(Usual);
 
     // --- [DRAWING]
 
@@ -106,7 +105,8 @@ internal static class JointEditor {
                 new Vector2(-Behind, joint), new Vector2(-Behind, -joint),
             ])).ToSeq(),
         ]) with {
-            BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength((Behind + Proud) * Enlarged)), new Sizing.Fixed(new StyleLength(2f * shown * Enlarged))),
+            Width = new Sizing.Fixed(new StyleLength((Behind + Proud) * Enlarged)),
+            Height = new Sizing.Fixed(new StyleLength(2f * shown * Enlarged)),
             Accessibility = new() { Role = AccessibilityRole.Group, Label = value.Name },
         };
 

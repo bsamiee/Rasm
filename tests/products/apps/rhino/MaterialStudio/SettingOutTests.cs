@@ -1,5 +1,7 @@
+using MaterialStudio.Editing;
 using MaterialStudio.Surfaces;
-using NetTopologySuite.Geometries;
+using Rasm.Materials;
+using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
@@ -16,14 +18,11 @@ public sealed class SettingOutTests(Fixtures fixtures) {
     private const double Tolerance = 0.01;
     private const double Repeat = 750d;
 
-    private static readonly LaidRepeat s_running = new(new LaidUnits(UnitsNet.Length.FromMillimeters(Repeat), toSeq(Enumerable.Range(0, 30)).Map(static index => {
-        (int course, int place) = int.DivRem(index, 3);
-        double left = 250d * place + 125d * (course % 2);
-        return new LaidUnit((uint)index + 1u, GeometryFactory.Default.CreatePolygon([
-            new(left / Repeat, 75d * course / Repeat), new((left + 240d) / Repeat, 75d * course / Repeat), new((left + 240d) / Repeat, (75d * course + 65d) / Repeat),
-            new(left / Repeat, (75d * course + 65d) / Repeat), new(left / Repeat, 75d * course / Repeat),
-        ]));
-    }).Strict(), []), Repeat);
+    private static readonly LaidBond s_bond = new(Repeat, (240d, 65d), Vector2d.Zero, (10d, 10d), 10);
+
+    private static MaterialFinish Running => new((from plain in MaterialDesign.Of("wall", new material_units { size = new(0.24f, 0.065f), joint = new(0.01f, 0.01f) })
+                                                  from laid in plain.Edit(plain.Part("wall", static (ref material_units units) => ref units.bond).Set(new MaterialPreset<material_bond>("running")))
+                                                  select laid).ThrowIfFail()) { Placed = Some(UnitsNet.Length.FromMillimeters(Repeat)) };
 
     private static Seq<Point2d> Rectangle(double left, double foot, double right, double top) => [new(left, foot), new(right, foot), new(right, top), new(left, top)];
 
@@ -33,46 +32,57 @@ public sealed class SettingOutTests(Fixtures fixtures) {
 
     private static Plane Front => new(Point3d.Origin, Vector3d.XAxis, Vector3d.ZAxis);
 
+    private static Task<(LaidBond Bond, LaidRun Run, Seq<(string Name, double Along, double Narrowest, int Bought)> Starts)> Laid(SettingOut held)
+        => RhinoHost.RunAsync(from bond in LaidBond.Read(Running, held.Units)
+                              from run in held.Laid(Running, bond)
+                              from starts in held.Starts(Running, bond)
+                              select (bond, run, starts));
+
     // --- [CUTS]
 
     [Fact]
-    public void AWallOfTenBricksCutsOnlyTheHalvesThatEndEveryOtherCourse() {
-        (Seq<CutUnit> whole, Seq<CutUnit> cut) = Run(Face(Front, Rectangle(0d, 0d, 2490d, 740d))).Cuts(s_running).Partition(static unit => unit.Whole);
+    public async Task AWallOfTenBricksCutsOnlyTheHalvesThatEndEveryOtherCourseAndBuysTwoOfThemAsOne() {
+        (LaidBond bond, LaidRun run, _) = await Laid(Run(Face(Front, Rectangle(0d, 0d, 2490d, 740d))));
 
-        Assert.Equal(5 * 10 + 5 * 9, whole.Count);
-        Assert.Equal(5 * 2, cut.Count);
-        Assert.All(cut, static unit => Assert.Equal(115d, unit.Length, Tolerance));
+        Assert.Equal((240d, 65d), (double.Round(bond.Brick.Length, 2), double.Round(bond.Brick.Height, 2)));
+        Assert.Equal((5 * 10 + 5 * 9, 5 * 2, 5 * 10 + 5 * 9 + 5), (run.Whole, run.Cuts.Count, run.Bought));
+        Assert.All(run.Cuts, static cut => Assert.Equal(115d, cut.Length, Tolerance));
     }
 
     [Fact]
-    public void AStartDraggedOffTheModuleMovesToTheNearestThatCutsNothingUnderHalfABrick() {
-        SettingOut dragged = Run(Face(Front, Rectangle(0d, 0d, 3000d, 1500d), Rectangle(1000d, 600d, 2000d, 1200d))) with { Along = 60d };
-        SettingOut eased = dragged.Eased(s_running);
+    public async Task TheFirstStartOnAWallWithAWindowCutsNothingUnderHalfABrick() {
+        (_, LaidRun dragged, var starts) = await Laid(Run(Face(Front, Rectangle(0d, 0d, 3000d, 1500d), Rectangle(1000d, 600d, 2000d, 1200d))) with { Along = 60d });
 
-        Assert.True(dragged.Least(s_running) < 60d);
-        Assert.True(eased.Least(s_running) > 110d);
-        Assert.InRange(eased.Along, 0d, 125d);
+        Assert.True(dragged.Narrowest < 60d);
+        Assert.True(starts[0].Narrowest > 110d);
+    }
+
+    [Fact]
+    public async Task ABedJointKeepsItsWidthInARepeatThatClosesOnWholeCourses() {
+        MaterialDesign wider = UnitLayout.Of(Running.Design)[0].Above.Member.Written(Running.Design, 0.012d).ThrowIfFail();
+        LaidBond read = await RhinoHost.RunAsync(LaidBond.Read(Running with { Design = wider, Placed = Some(UnitsNet.Length.FromMillimeters(s_bond.Closing(12d))) }, LengthUnit.Millimeters));
+
+        Assert.Equal((12d, 65d), (double.Round(read.Joint.Above, 2), double.Round(read.Brick.Height, 2)));
     }
 
     [Fact]
     public void TheRepeatCentersOnThePierBetweenTwoOpenings() {
         Seq<(double At, string Name)> lines = Run(Face(Front, Rectangle(0d, 0d, 4000d, 1500d), Rectangle(600d, 600d, 1400d, 1200d), Rectangle(2300d, 600d, 3100d, 1200d)))
-            .Uprights(Some(s_running));
+            .Uprights(Some(s_bond));
 
         Assert.Equal(1850d - 120d, Assert.Single(lines, static line => line.Name.StartsWith("Brick centered", StringComparison.Ordinal)).At, Tolerance);
-        Assert.Equal(1850d + 5d, Assert.Single(lines, static line => line.Name.StartsWith("Joint centered", StringComparison.Ordinal)).At, 0.5);
+        Assert.Equal(1850d + 5d, Assert.Single(lines, static line => line.Name.StartsWith("Joint centered", StringComparison.Ordinal)).At, Tolerance);
     }
 
     // --- [CORNERS]
 
     [Fact]
-    public void AStartAtTheCornerWithHalfABrickOfShiftTurnsItInHeadersAndSawsNothingThere() {
-        SettingOut held = Run(Face(Front, Rectangle(0d, 0d, 2490d, 740d)),
-            Face(new Plane(new Point3d(2490d, -2490d, 0d), Vector3d.YAxis, Vector3d.ZAxis), Rectangle(2490d, 0d, 4980d, 740d))) with { Along = 2490d, Return = 115d };
-        (Seq<CutUnit> turned, Seq<CutUnit> sawn) = held.Cuts(s_running).Filter(static unit => !unit.Whole).Partition(static unit => unit.Turns);
+    public async Task AStartAtTheCornerWithHalfABrickOfShiftTurnsItInHeadersAndSawsNothingThere() {
+        (_, LaidRun run, _) = await Laid(Run(Face(Front, Rectangle(0d, 0d, 2490d, 740d)),
+            Face(new Plane(new Point3d(2490d, -2490d, 0d), Vector3d.YAxis, Vector3d.ZAxis), Rectangle(2490d, 0d, 4980d, 740d))) with { Along = 2490d, Return = 115d });
 
-        Assert.Equal((5 + 5, 5 + 5), (turned.Count, sawn.Count));
-        Assert.All(turned + sawn, static unit => Assert.Equal(115d, unit.Length, Tolerance));
+        Assert.Equal(5 + 5, run.Cuts.Count);
+        Assert.All(run.Cuts, static cut => Assert.Equal(115d, cut.Length, Tolerance));
     }
 
     [Fact]
@@ -81,7 +91,7 @@ public sealed class SettingOutTests(Fixtures fixtures) {
         MaterialFinish finish = DesignMaterial.Definition.Default;
         (SettingOut given, SettingOut read, int materials) = await RhinoHost.RunAsync((
             from units in DocumentUnits.Read(doc)
-            from laid in LaidUnits.Read(doc, finish, UnitsNet.Length.FromMillimeters(1d)).Map(static found => found.Laid)
+            from bond in LaidBond.Read(finish, units.Length)
             from walls in IO.lift(() => {
                 using Brep solid = new Box(Plane.WorldXY, new Interval(0d, 6d), new Interval(0d, 4d), new Interval(0d, 3d)).ToBrep();
                 Guid id = doc.Objects.AddBrep(solid);
@@ -89,11 +99,11 @@ public sealed class SettingOutTests(Fixtures fixtures) {
                     .Map(face => new SurfaceTarget(id, face.ComponentIndex())).Strict();
             })
             from run in SettingOut.Read(doc, units, walls).Bind(static found => IO.lift(found.ToFin(Errors.None)))
-            let start = run.With(finish, laid) with { Along = run.Along + 0.05, Up = 0.03, Return = 0.06 }
+            let start = run.With(finish, bond) with { Along = run.Along + 0.05, Up = 0.03, Return = 0.06 }
             let row = start.On(finish, start.Walls().IfNone(new MaterialTarget.Ground()))
             from material in row.Target.Assign(doc, row.Appearance, row.Placement)
             from worn in MaterialAppearance.Read(material).Map(static held => Assert.IsType<MaterialFinish>(held))
-            from again in SettingOut.Read(doc, units, walls, Some((worn, laid))).Bind(static found => IO.lift(found.ToFin(Errors.None)))
+            from again in SettingOut.Read(doc, units, walls, Some((worn, Fin.Succ(bond)))).Bind(static found => IO.lift(found.ToFin(Errors.None)))
             select (start, again, doc.RenderMaterials.Count)).OnMainThread);
 
         double side = Quantities.As(finish.Width, given.Units);
