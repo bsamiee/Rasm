@@ -153,7 +153,7 @@ internal sealed record RepairEvent(string Strokes, string Name, Option<(string S
             name, name.EndsWith($" {RepairPlan.Strokes}", StringComparison.Ordinal) ? name[..^(RepairPlan.Strokes.Length + 1)] : name,
             design.Fields.Choose(other => from since in other.Name
                                           from record in other.Record<field_combination>()
-                                          where field.Following(since).Contains(nameof(field_stroke.width))
+                                          where field.Following(since).Exists(static path => path == nameof(field_stroke.width))
                                           select (since, (double)record.other.X)).Head))).Strict();
 
     internal static double Present(MaterialDesign design)

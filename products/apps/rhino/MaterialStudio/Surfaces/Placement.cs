@@ -204,7 +204,7 @@ internal static class Placement {
         Option<SettingOut> set = state.Bench.SettingOut.Filter(held => held.Bonds.Find((finish.Design, finish.Formed)).ForAll(static bond => bond.IsSucc));
         (Seq<ReachedSurface> covered, Seq<ReachedSurface> others) = reached.Partition(surface => set.Exists(held => held.Covers(surface)));
         return from started in set.Filter(_ => !covered.IsEmpty).Traverse(held => Started(held).Map(surface => surface with {
-            Faces = surface.Faces.Filter(face => covered.Exists(row => row.Placed.Object.Id == face.Wall && (row.Faces.IsEmpty || !face.Face.Target.Face.IsSet || row.Faces.Contains(face.Face.Target.Face)))).Strict(),
+            Faces = surface.Faces.Filter(face => covered.Exists(row => row.Placed.Object.Id == face.Wall && (row.Faces.IsEmpty || !face.Face.Target.Face.IsSet || row.Faces.Exists(part => part == face.Face.Target.Face)))).Strict(),
         })).As()
                from worn in others.MapM(surface => (LaidSurface.Worn(state.Document, state.Units, finish, surface, detail).Map(static read => Some(read))
                    | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<LaidSurface>.None))).Map(read => (Surface: surface, Read: read)))
@@ -268,7 +268,7 @@ internal static class Placement {
                 Removable = false,
                 Shown = static state => Bonded(state).IsSome,
                 Identity = Some<Func<(WallEdge Edge, Option<CutPiece> Cut), Key>>(static row => new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{row.Edge.Name} {row.Edge.Face} {row.Edge.At:R}"))),
-                Holds = static (state, row) => state.Bench.SettingOut.Exists(held => held.Met.Contains(row.Edge)),
+                Holds = static (state, row) => state.Bench.SettingOut.Exists(held => held.Met.Exists(met => met == row.Edge)),
                 Face = static (state, row) => new Item<(WallEdge Edge, Option<CutPiece> Cut)>(Titled(state, row.Edge)) {
                     Note = state.Bench.SettingOut.Filter(static held => held.Counted.IsSome).Map(_ => Marked(state, row.Edge, row.Cut)),
                 },
@@ -409,7 +409,7 @@ internal static class Placement {
     private static Widget Edged(StudioState state, SettingOut held, WallEdge edge, Option<CutPiece> cut) {
         const double Arm = 4d;
         Seq<(WallFace Face, Point3d From, Point3d To)> lines = held.Beside(edge).Bind(face => face.Lying(edge.IsLevel, edge.At).Map(line => (face, line.From, line.To))).Strict();
-        bool met = held.Met.Contains(edge);
+        bool met = held.Met.Exists(at => at == edge);
         WidgetPart line = new(lines.IsEmpty ? Seq<Primitive>(new Primitive.Geometry(held.Course(edge.At))) : lines.Map<Primitive>(static row => new Primitive.Path(row.From, row.To)).Strict()) {
             Role = WidgetRole.Edge,
             Input = new PartInput.Press(new StateEdit((_, _) => Meet(state, edge))) { Key = Some<Key>(new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{edge.Name} {edge.Face} {edge.At:R}"))) },

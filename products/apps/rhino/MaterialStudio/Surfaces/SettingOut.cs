@@ -179,7 +179,7 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
 
     internal SettingOut Meeting(LaidBond bond, WallEdge edge) {
         Seq<WallEdge> beside = Met.Filter(held => held != edge && held.IsLevel == edge.IsLevel && (edge.IsLevel || held.Face == edge.Face)).Strict();
-        return Aligned(bond, (Met.Filter(held => held.IsLevel != edge.IsLevel) + (Met.Contains(edge) ? beside : toSeq(beside.TakeLast(1)).Add(edge))).Strict());
+        return Aligned(bond, (Met.Filter(held => held.IsLevel != edge.IsLevel) + (Met.Exists(held => held == edge) ? beside : toSeq(beside.TakeLast(1)).Add(edge))).Strict());
     }
 
     private SettingOut Aligned(LaidBond bond, Seq<WallEdge> met) {

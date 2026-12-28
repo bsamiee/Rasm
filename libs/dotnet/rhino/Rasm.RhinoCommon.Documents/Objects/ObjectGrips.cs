@@ -493,7 +493,7 @@ public static unsafe class ObjectGrips {
 
     private static Fin<Option<GripReference.Installed>> FindManagedControl(RhinoDoc doc, Guid owner, GripControlPoint point)
         => Conversions.Required(doc.Objects.FindId(owner), subject: owner)
-            .Bind(held => Conversions.Rows(held.GetGrips()).Filter(grip => ManagedControls(grip).Contains(point)).Take(2).ToArray() switch {
+            .Bind(held => Conversions.Rows(held.GetGrips()).Filter(grip => ManagedControls(grip).Exists(control => control == point)).Take(2).ToArray() switch {
                 [] => Option<GripReference.Installed>.None,
                 [GripObject grip] => Installed(grip, default).Map(static found => Some(found)),
                 _ => Fault.Of(RhinoReason.Mismatched, owner),
