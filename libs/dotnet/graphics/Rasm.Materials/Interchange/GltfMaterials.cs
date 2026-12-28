@@ -304,7 +304,7 @@ internal sealed class GltfSource {
         => IO.lift(toSeq(_material.LogicalParent.LogicalTextures).Find(texture => string.Equals(FileOf(texture), file, StringComparison.Ordinal))
                 .Bind(static texture => Seq(Optional(texture.PrimaryImage), Optional(texture.FallbackImage)).Somes().Find(static image => image.Content is { IsPng: true } or { IsJpg: true } or { IsWebp: true }))
                 .ToFin(Fault.Of(ImagingReason.Unsupported, file)))
-            .Bind(image => ImageFile.Read(new(file, image.Content.Content), values: true));
+            .Bind(image => PictureFile.Read(new(file, image.Content.Content), values: true));
 
     private static MaterialExpression Picture(Texture texture, int chart, bool color) {
         string type = color ? "color4" : "vector4";

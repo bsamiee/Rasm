@@ -2,6 +2,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
@@ -129,7 +130,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
            from surface in MaterialAppearance.Read(content)
            from look in surface switch {
                PhysicalMaterial physical => physical.Textures.Find(static map => map is { Role: TextureType.PBR_BaseColor, Enabled: true }).Bind(static map => map.File).Match(
-                   Some: file => Rasm.Imaging.Files.ImageFile.Read(file.To()).Bind(picture => Measured(picture, physical.Repeat)),
+                   Some: file => PictureFile.Read(file.To()).Bind(picture => Measured(picture, physical.Repeat)),
                    None: () => IO.pure(Plain(physical.BaseColor))),
                _ => use(() => content.ToMaterial(RenderTexture.TextureGeneration.Skip)).Map(static simulation => Plain(new Color4f(simulation.DiffuseColor))).Bracket().OnMainThread,
            }

@@ -1,3 +1,4 @@
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Xunit;
 
@@ -5,7 +6,7 @@ namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class SelectionTests {
+public sealed class SelectionSetTests {
     [Fact]
     public async Task ARefusedReplacementKeepsTheSelectionAndARemovalKeepsThePersistentStateOfTheRest() {
         (Guid owner, Fin<Unit> refused, Seq<int> held, Seq<int> left) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc => {
@@ -13,10 +14,10 @@ public sealed class SelectionTests {
             return from first in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
                    let other = doc.Objects.AddPoint(new Point3d(2, 3, 5))
                    let owner = doc.Objects.AddLine(Point3d.Origin, new Point3d(2, 3, 5))
-                   from selected in new Selection([(first, ObjectSelection.Selected), (other, ObjectSelection.Persistent)], [], []).Select(doc, SelectionChange.Replaced)
-                   from refused in new Selection([], [], [(new GripReference.Indexed(owner, Guid.Empty, 0), ObjectSelection.Persistent)]).Select(doc, SelectionChange.Replaced).Try().Run().As()
+                   from selected in new SelectionSet([(first, ObjectSelection.Selected), (other, ObjectSelection.Persistent)], [], []).Select(doc, SelectionChange.Replace)
+                   from refused in new SelectionSet([], [], [(new GripReference.Indexed(owner, Guid.Empty, 0), ObjectSelection.Persistent)]).Select(doc, SelectionChange.Replace).Try().Run().As()
                    let held = States(first, other, owner)
-                   from removed in new Selection([(first, ObjectSelection.Selected)], [], []).Select(doc, SelectionChange.Removed)
+                   from removed in new SelectionSet([(first, ObjectSelection.Selected)], [], []).Select(doc, SelectionChange.Exclude)
                    select (owner, refused, held, States(first, other, owner));
         }));
 

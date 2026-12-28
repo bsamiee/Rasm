@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection.Emit;
 using Microsoft.VisualStudio.Threading;
@@ -33,13 +34,15 @@ internal sealed record CommandBody(CommandDefinition Definition, HostSession Own
             .IfFail(alternative: false);
 
     public Result Run(Command command, RhinoDoc doc, RunMode mode, Func<CommandRun, IO<Unit>> body)
-        => Owner.Run(unitIO.Bind(_ => body(new CommandRun(doc, mode, command))).ToResult()
-            | @catch(static error => error.IsExpected && !error.IsCancellation, error => Refused(doc, error)), Definition.EnglishName).IfFail(Result.Failure);
+        => Answered(doc, Definition.Allowed.Bind(_ => body(new CommandRun(doc, mode, command))).ToResult(), Result.Failure);
 
-    private IO<Result> Refused(RhinoDoc doc, Error error)
-        => from told in (error is ManyErrors many ? many.Errors : Seq(error)).IterM(each => Notice.Tell(Definition.Refusal(doc, each)))
-           from traced in IO.lift(() => Activity.Current.Failed(error))
-           select Result.Failure;
+    public bool Allows(RhinoDoc doc) => Answered(doc, Definition.Allowed.Map(static _ => true), refused: false);
+
+    private T Answered<T>(RhinoDoc doc, IO<T> work, T refused)
+        => Owner.Run(work | @catch(static error => error.IsExpected && !error.IsCancellation, error =>
+            from told in (error is ManyErrors many ? many.Errors : Seq(error)).IterM(each => Notice.Tell(Definition.Refusal(doc, each)))
+            from traced in IO.lift(() => Activity.Current.Failed(error))
+            select refused), Definition.EnglishName).IfFail(refused);
 }
 
 internal abstract class DocumentHost(CommandBody body, Func<CommandRun, IO<Unit>> run) : Command {
@@ -57,6 +60,12 @@ internal abstract class DocumentHost(CommandBody body, Func<CommandRun, IO<Unit>
 }
 
 internal abstract class SelectionHost(CommandBody body, Func<RhinoObject, bool> filter, Func<RhinoObject, Seq<ComponentIndex>> parts) : SelCommand {
+    private bool _allowed;
+
+    [Description("Rhino asks for one object after another and never runs the command itself, so its rule is asked once as it begins")]
+    internal IO<Unit> Beginning
+        => RhinoCommands.Began.Choose(args => args.CommandId == Id ? Optional(args.Document) : None).Within(doc => IO.lift(() => { _allowed = body.Allows(doc); }));
+
     public sealed override Guid Id => body.Id;
 
     public sealed override string EnglishName => body.Definition.EnglishName;
@@ -67,10 +76,10 @@ internal abstract class SelectionHost(CommandBody body, Func<RhinoObject, bool> 
 
     protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => body.Replay(replayData, base.ReplayHistory);
 
-    protected sealed override bool SelFilter(RhinoObject rhObj) => filter(rhObj);
+    protected sealed override bool SelFilter(RhinoObject rhObj) => _allowed && filter(rhObj);
 
     protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect) {
-        Seq<ComponentIndex> chosen = parts(rhObj).Choose(Conversions.Present).Strict();
+        Seq<ComponentIndex> chosen = _allowed ? parts(rhObj).Choose(Conversions.Present).Strict() : [];
         indicesToSelect.AddRange(chosen);
         return !chosen.IsEmpty;
     }

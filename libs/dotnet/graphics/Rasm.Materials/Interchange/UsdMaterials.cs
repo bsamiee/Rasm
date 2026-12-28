@@ -333,7 +333,7 @@ internal sealed class UsdNetwork {
            select read;
 
     private IO<MaterialImport> Opened(UsdPrim surface)
-        => from read in MaterialX.Read(Document(surface), path => _asset(path).Bind(data => ImageFile.Read(new(path, data), values: true)))
+        => from read in MaterialX.Read(Document(surface), path => _asset(path).Bind(data => PictureFile.Read(new(path, data), values: true)))
            from import in IO.lift(read.Head.ToFin(Fault.Of(ImagingReason.Missing, _material.Path)))
            select import;
 

@@ -94,7 +94,7 @@ internal static class SavedDesigns {
     internal static IO<string> Encoded(PixelFrame picture)
         => (from display in IO.lift(PictureRegion.Whole(picture.Size).Swatch(picture, PicturePixels).Bind(static small => small.Straight.Converted(ColorEncoding.Srgb)))
             from stream in use(static () => new MemoryStream())
-            from written in new ImageFile.Jpeg(display, JpegCodec.Default).Write(FileMetadata.Empty, stream)
+            from written in new PictureFile.Raster(display, ImageFormat.Jpeg, OutputDepth.UInt8).Write(FileMetadata.Empty, stream)
             select Convert.ToBase64String(stream.ToArray())).Bracket();
 
     internal static Fin<SKImage> Decoded(string picture)

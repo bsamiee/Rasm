@@ -168,7 +168,7 @@ internal static class CameraMotion {
                 Fault.Unless(Viewports.SpaceIn(row.Viewport).Equals(Space.Model) && pick.Point.IsValid, RhinoReason.Invalid, pick.Point).Map(_ => pick.Point)))).Ask(doc);
 
     internal static IO<T> Picking<T>(RhinoDoc doc, IO<T> pick)
-        => Workspace.PickingCamera(doc, Prompt.FromPanel(doc, pick));
+        => Workspace.PickingCamera(doc, FinishingPanel.Interface.Prompted(doc, pick));
 
     internal static IO<Unit> EditGrips(RhinoDoc doc, CameraPath.FromCurve path)
         => IO.lift(() => path.Find(doc).Bind(curve => Fault.Unless(curve.EnableEditPointGrips() || curve.EnableGrips(Guid.Empty), RhinoReason.Declined, path.CurveId)).Map(_ => {

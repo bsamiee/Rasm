@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -216,7 +217,7 @@ public closed record MaterialTarget {
             let faces = open.Filter(static row => row.Placed.Within.IsEmpty).Bind(static row => row.Faces
                 .Filter(face => row.Placed.Object.IsSubObjectSelectable(face, ignoreSelectionState: true)).Map(face => (row.Placed.Object.Id, face, ObjectSelection.Selected))).Strict()
             from selected in unless(whole.IsEmpty && faces.IsEmpty, Commits.Drawn(doc, new Redraw.AllViews(),
-                new Selection(whole.Map(static id => (id, ObjectSelection.Persistent)).Strict(), faces, []).Select(doc, SelectionChange.Replaced))).As()
+                new SelectionSet(whole.Map(static id => (id, ObjectSelection.Persistent)).Strict(), faces, []).Select(doc, SelectionChange.Replace))).As()
             select whole.Count + faces.Count).OnMainThread;
 
     // --- [PLACEMENT]

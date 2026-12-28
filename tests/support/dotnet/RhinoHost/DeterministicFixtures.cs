@@ -37,11 +37,11 @@ public static class DeterministicFixtures {
 
     public static ImmutableArray<Mesh> CreateClosedMeshBoxes(int count, int subdivisions = 4, double cellSize = 10d, double perturbation = 0.25d, int seed = 0) {
         int columns = GridColumns(count);
-        Random random = new(seed);
+        (Random sizes, Random offsets) = (new(seed), new(~seed));
         return [.. Enumerable.Range(0, count).Select(index => {
-            double size = cellSize * double.Lerp(0.6d, 1d, random.NextDouble());
+            double size = cellSize * double.Lerp(0.6d, 1d, sizes.NextDouble());
             Point3d corner = Point3d.Origin + GridOffset(index, columns, cellSize * 1.35d);
-            return Perturbed(Mesh.CreateFromBox(new BoundingBox(corner, corner + new Vector3d(size, size, size)), subdivisions, subdivisions, subdivisions), random, perturbation);
+            return Perturbed(Mesh.CreateFromBox(new BoundingBox(corner, corner + new Vector3d(size, size, size)), subdivisions, subdivisions, subdivisions), offsets, perturbation);
         })];
     }
 

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -36,7 +37,7 @@ internal closed record Work {
     public sealed record Supplied(Option<PlaneRole> Role = default) : Work;
     public sealed record Data(ImageSource Source) : Work;
     public sealed record Cached(IMTLTexture Texture) : Work;
-    public sealed record FusedChain(Picture Source, Seq<KernelRecord> Steps) : Work;
+    public sealed record FusedChain(Picture Source, Seq<KernelRecord> Steps, Option<(PixelExtent Extent, Point Origin)> Window = default) : Work;
     public sealed record Layers(Picture Backdrop, Seq<LaidPicture<Picture>> Laid) : Work;
     public sealed record Kernel(KernelRecord Record, Seq<KernelSource> Reads, Option<PixelExtent> Extent = default) : Work;
     public sealed record Run(KernelRun Stated, KernelRecord Record) : Work;
@@ -209,7 +210,8 @@ internal sealed class PictureGraph {
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashWork(GraphItem self, Work work)
         => work switch {
             Work.FusedChain chain => Walked(chain.Source).Bind(source =>
-                chain.Steps.FoldM((Digest: new XxHash128().Integer(1).Integer(source).Integer(chain.Steps.Count), Edges: Seq(source)), HashRecord).As()),
+                chain.Steps.FoldM((Digest: new XxHash128().Integer(1).Integer(source).Integer(chain.Steps.Count).Optional(chain.Window, static (written, window) =>
+                    written.Integer(window.Extent.Width).Integer(window.Extent.Height).Integer(window.Origin.X).Integer(window.Origin.Y)), Edges: Seq(source)), HashRecord).As()),
             Work.Layers layers => Walked(layers.Backdrop).Bind(backdrop =>
                 new PictureDigest(self.Identity, HashRead, Content).Appended((new XxHash128().Integer(3).Integer(backdrop), Seq(backdrop)), layers.Laid)),
             Work.Kernel kernel => HashRecord((new XxHash128().Integer(2).Integer(kernel.Reads.Count).Optional(kernel.Extent, static (written, extent) => written.Integer(extent.Width).Integer(extent.Height)), []), kernel.Record)
@@ -327,8 +329,9 @@ internal sealed class PictureGraph {
 
         Option<Work> Merged(Work outer)
             => (inner.Work, outer) switch {
-                (Work.FusedChain before, Work.FusedChain after) when before.Steps.Count + after.Steps.Count <= (int)Color_program_limit.steps && Reads(after.Source) && !after.Steps.Exists(Binds) && Told(before.Steps, after.Steps)
-                    => new Work.FusedChain(before.Source, Joined(before.Steps, after.Steps)),
+                (Work.FusedChain before, Work.FusedChain after) when before.Steps.Count + after.Steps.Count <= (int)Color_program_limit.steps && before.Window == after.Window
+                    && Reads(after.Source) && !after.Steps.Exists(Binds) && Told(before.Steps, after.Steps)
+                    => before with { Steps = Joined(before.Steps, after.Steps) },
                 (Work.Layers below, Work.Layers above) when Reads(above.Backdrop) && !Named(above.Laid).Exists(Reads) && Named(below.Laid + above.Laid).Count <= Passes.Layers.Most
                     => new Work.Layers(below.Backdrop, below.Laid + above.Laid),
                 _ => None,
@@ -404,7 +407,7 @@ internal sealed class PictureGraph {
                 PositionalOperation.Alpha { Convention: var to } when to == AlphaConvention.Straight && positional.Input is Picture.Positional { Operation: PositionalOperation.Alpha { Convention: var from } } paired
                     && from == AlphaConvention.Associated => Walked(paired.Input),
                 PositionalOperation.EdgeSource { Channel: var channel } when channel == EdgeChannel.Color => Walked(positional.Input),
-                var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, [step]))),
+                var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, [step], positional.Window))),
             },
             Picture.Filtered filtered => Lower(filtered, Filtering.Plan(filtered)),
             Picture.Warped warped => WarpMaps.Moved(warped.Input, warped.Warp, warped.Role).Bind(moved => Walked(moved)),

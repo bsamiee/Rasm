@@ -12,25 +12,6 @@ namespace Rasm.Skia.Interactions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class SelectionChange {
-    public static readonly SelectionChange Replace = new(static (_, keys) => keys);
-    public static readonly SelectionChange Include = new(static (held, keys) => held + Without(keys, held));
-    public static readonly SelectionChange Exclude = new(Without);
-    public static readonly SelectionChange Toggle = new(static (held, keys) => Without(held, keys) + Without(keys, held));
-
-    internal static SelectionChange Of(KeyModifiers modifiers)
-        => modifiers.HasFlag(KeyModifiers.Primary) ? Toggle : modifiers.HasFlag(KeyModifiers.Shift) ? Include : Replace;
-
-    [UseDelegateFromConstructor]
-    internal partial Seq<Key> Applied(Seq<Key> held, Seq<Key> keys);
-
-    private static Seq<Key> Without(Seq<Key> keys, Seq<Key> removed) {
-        HashSet<Key> gone = toHashSet(removed);
-        return keys.Filter(key => !gone.Contains(key));
-    }
-}
-
 public closed record Selection {
     public sealed record One(Option<Key> Chosen) : Selection;
 
@@ -103,7 +84,9 @@ public closed record Selection {
     public Selection Enclosed(Seq<Key> ordered, HashSet<Key> covered, KeyModifiers modifiers)
         => this switch {
             One => new One(ordered.Find(covered.Contains)),
-            Many => Changed(SelectionChange.Of(modifiers), ordered.Filter(covered.Contains).Strict()),
+            Many => Changed(
+                modifiers.HasFlag(KeyModifiers.Primary) ? SelectionChange.Toggle : modifiers.HasFlag(KeyModifiers.Shift) ? SelectionChange.Include : SelectionChange.Replace,
+                ordered.Filter(covered.Contains).Strict()),
         };
 
     internal Selection Renamed(HashMap<Key, Option<Key>> renames) {

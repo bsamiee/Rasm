@@ -1,3 +1,4 @@
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -21,45 +22,32 @@ public sealed partial class ObjectSelection {
     public static ObjectSelection Of(RhinoObject found) => Get(found.IsSelected(checkSubObjects: false));
 }
 
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class SelectionChange {
-    public static readonly SelectionChange Added = new(selects: true, clears: false);
-    public static readonly SelectionChange Removed = new(selects: false, clears: false);
-    public static readonly SelectionChange Replaced = new(selects: true, clears: true);
-
-    public bool Selects { get; }
-
-    public bool Clears { get; }
-
-    internal ObjectSelection Applied(ObjectSelection held) => Selects ? held : ObjectSelection.Unselected;
-}
-
-public sealed record Selection(
+public sealed record SelectionSet(
     Seq<(Guid Id, ObjectSelection State)> Objects, Seq<(Guid ObjectId, ComponentIndex Component, ObjectSelection State)> SubObjects,
     Seq<(GripReference Grip, ObjectSelection State)> Grips) {
-    public static Selection Empty { get; } = new([], [], []);
+    public static SelectionSet Empty { get; } = new([], [], []);
 
     internal (HashSet<Guid> Objects, HashSet<(Guid ObjectId, ComponentIndex Component)> SubObjects, HashSet<GripReference> Grips) Members
         => (toHashSet(Objects.Map(static row => row.Id)), toHashSet(SubObjects.Map(static row => (row.ObjectId, row.Component))), toHashSet(Grips.Map(static row => row.Grip)));
 
     // --- [FACTORIES]
 
-    public static Selection OfObjects(Seq<Guid> ids, ObjectSelection? state = null)
+    public static SelectionSet OfObjects(Seq<Guid> ids, ObjectSelection? state = null)
         => new(ids.Distinct().Map(id => (id, state ?? ObjectSelection.Persistent)).Strict(), [], []);
 
-    public static IO<Selection> Of(RhinoDoc doc, ObjectTarget target)
+    public static IO<SelectionSet> Of(RhinoDoc doc, ObjectTarget target)
         => target.In(doc).Map(static rows => OfObjects(rows.Filter(static row => row is not GripObject).Map(static row => row.Id)) with {
             Grips = rows.Choose(static row => row is GripObject grip ? GripReference.Of(grip).Map(static held => (held, ObjectSelection.Persistent)) : None).Strict(),
         });
 
-    public static Selection OfPlaced(Seq<PlacedObject> pieces, ObjectSelection? state = null)
+    public static SelectionSet OfPlaced(Seq<PlacedObject> pieces, ObjectSelection? state = null)
         => new(
             OfObjects(pieces.Filter(static piece => piece.Part.IsNone).Map(static piece => piece.Object.Id), state).Objects,
             pieces.Choose(piece => piece.Part.Map(part => (piece.Owner.Id, part, state ?? ObjectSelection.Persistent))).Distinct().Strict(), []);
 
     // --- [READS]
 
-    public static IO<Selection> Read(RhinoDoc doc)
+    public static IO<SelectionSet> Read(RhinoDoc doc)
         => IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
             HiddenObjects = true,
             LockedObjects = true,
@@ -73,7 +61,7 @@ public sealed record Selection(
             UseFastSelection = true,
         }))).Map(static rows => Of(rows)).OnMainThread;
 
-    public static Selection Of(Seq<RhinoObject> rows, bool subObjects = true) {
+    public static SelectionSet Of(Seq<RhinoObject> rows, bool subObjects = true) {
         Seq<RhinoObject> objects = rows.Filter(static found => found is not GripObject).Strict();
         return new(
             objects.Map(static found => (found.Id, State: ObjectSelection.Of(found))).Filter(static row => row.State.On).Strict(),
@@ -88,27 +76,31 @@ public sealed record Selection(
         => (from resolved in IO.lift(() => Resolve(doc))
             from prior in Read(doc)
             from applied in IO.lift(() => Applied(doc, change, resolved)).Ensuring(outcome => outcome.IsFail
-                ? IO.lift(() => prior.Resolve(doc).Bind(held => prior.Applied(doc, SelectionChange.Replaced, held)))
+                ? IO.lift(() => prior.Resolve(doc).Bind(held => prior.Applied(doc, SelectionChange.Replace, held)))
                 : unitIO)
             select applied).OnMainThread;
 
     private Fin<Unit> Applied(
         RhinoDoc doc, SelectionChange change, (FrozenDictionary<Guid, RhinoObject> Objects, Seq<(GripReference Reference, GripObject Grip)> Grips) resolved) {
         FrozenDictionary<GripReference, ObjectSelection> grips = Grips.DistinctBy(static row => row.Grip).ToFrozenDictionary(static row => row.Grip, static row => row.State);
-        if (change.Clears) _ = doc.Objects.UnselectAll();
+        if (change == SelectionChange.Replace) _ = doc.Objects.UnselectAll();
         return (
             Batched(Objects.Distinct().Map(row => (row.State, resolved.Objects[row.Id])), (rows, state) => doc.Objects.Select(
                 rows.Map(static row => row.Id), state.On, syncHighlight: true, state.PersistentSelect, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)),
             Batched(resolved.Grips.Map(row => (grips[row.Reference], row.Grip)), (rows, state) => doc.Objects.SelectGrips(
                 rows, state.On, syncHighlight: true, state.PersistentSelect)),
             Calls.Each(SubObjects, (row, index) => {
-                ObjectSelection wanted = change.Applied(row.State);
-                int answer = resolved.Objects[row.ObjectId].SelectSubObject(row.Component, wanted.On, syncHighlight: true, wanted.PersistentSelect);
+                RhinoObject owner = resolved.Objects[row.ObjectId];
+                ObjectSelection wanted = Wanted(row.State, () => owner.IsSubObjectSelected(row.Component));
+                int answer = owner.SelectSubObject(row.Component, wanted.On, syncHighlight: true, wanted.PersistentSelect);
                 return Fault.Unless(answer == wanted.Key || (wanted.On && answer > 0), RhinoReason.Declined, (row.ObjectId, row.Component, answer), index);
             })).Apply(static (_, _, _) => unit).As();
 
+        ObjectSelection Wanted(ObjectSelection stated, Func<bool> selected)
+            => change == SelectionChange.Exclude || (change == SelectionChange.Toggle && selected()) ? ObjectSelection.Unselected : stated;
+
         Fin<Seq<Unit>> Batched<T>(Seq<(ObjectSelection State, T Row)> rows, Func<Seq<T>, ObjectSelection, int> select) where T : RhinoObject
-            => Calls.Each(toSeq(rows.GroupBy(row => change.Applied(row.State), static row => row.Row)).Strict(), (batch, index) => {
+            => Calls.Each(toSeq(rows.GroupBy(row => Wanted(row.State, () => ObjectSelection.Of(row.Row).On), static row => row.Row)).Strict(), (batch, index) => {
                 Seq<T> wanted = toSeq(batch).Strict();
                 int count = select(wanted, batch.Key);
                 return Fault.Unless(count == wanted.Count || wanted.ForAll(row => ObjectSelection.Of(row) == batch.Key), RhinoReason.Declined, (batch.Key, Accepted: count, Expected: wanted.Count), index);
@@ -124,7 +116,7 @@ public sealed record Selection(
                select (owners, grips);
     }
 
-    public static IO<Selection> Invert(RhinoDoc doc, Option<ObjectTarget> scope = default)
+    public static IO<SelectionSet> Invert(RhinoDoc doc, Option<ObjectTarget> scope = default)
         => (from candidates in scope.IfNone(static () => new ObjectTarget.All(new ObjectEnumeratorSettings {
             NormalObjects = true,
             LockedObjects = false,
@@ -134,7 +126,7 @@ public sealed record Selection(
             IncludeMarkups = true,
         })).In(doc)
             let next = OfObjects(candidates.Filter(static found => found.IsSelected(checkSubObjects: false) is 0).Map(static found => found.Id))
-            from applied in next.Select(doc, SelectionChange.Replaced)
+            from applied in next.Select(doc, SelectionChange.Replace)
             select next).OnMainThread;
 
     // --- [REFERENCES]

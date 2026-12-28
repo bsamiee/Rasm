@@ -108,7 +108,7 @@ internal static class MaterialGallery {
         });
 
     private static bool IsPhoto(FilePath file)
-        => MaterialSampling.Suggest(file).IsNone && file.Extension.Exists(static extension => ImageFile.Extensions.Contains(extension.To())
+        => MaterialSampling.Suggest(file).IsNone && file.Extension.Exists(static extension => PictureFile.Extensions.Contains(extension.To())
             && !string.Equals(extension.To(), ImageFormat.Exr.Extension, StringComparison.OrdinalIgnoreCase));
 
     // --- [ASKING]

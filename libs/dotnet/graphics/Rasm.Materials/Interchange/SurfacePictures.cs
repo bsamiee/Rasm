@@ -85,7 +85,7 @@ internal static class MaterialPictures {
         internal IO<Unit> Write(Seq<material_property> sources, Func<material_texel, Vector4> lanes, bool color, OutputDepth depth, bool alpha, FileMetadata metadata, Stream stream) {
             PixelContent content = color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
             Func<Vector4, Vector4> encode = content.Encoding.Map(ColorEncoding.LinearSrgb.Transform).IfNone(identity);
-            return new ImageFile.Png(maps.Stream(content, sources[0], sources.Tail, (texel, _) => encode(Vector4.Clamp(lanes(texel), Vector4.Zero, Vector4.One))), depth, alpha)
+            return new PictureFile.Raster(maps.Stream(content, sources[0], sources.Tail, (texel, _) => encode(Vector4.Clamp(lanes(texel), Vector4.Zero, Vector4.One))), ImageFormat.Png, depth) { Alpha = alpha }
                 .Write(metadata with { Density = maps.Pitch.Map(static pitch => 1d / (double)pitch.Inches) }, stream);
         }
     }

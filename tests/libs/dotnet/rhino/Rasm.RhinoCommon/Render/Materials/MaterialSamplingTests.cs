@@ -54,7 +54,7 @@ public sealed class MaterialSamplingTests(Fixtures fixtures) {
             _ = Assert.IsType<PixelContent.Values>(frame.Content);
             Expect.Close([left, left, left, 1f, right, right, right, 1f], frame.Block, 1e-6f);
             FilePath path = FilePath.From(Path.Join(folder.FullName, $"{role}.png")).ThrowIfFail();
-            return use(() => File.Create(path.To())).Bind(stream => new Imaging.Files.ImageFile.Png(frame, OutputDepth.UInt16, Alpha: false).Write(FileMetadata.Empty, stream))
+            return use(() => File.Create(path.To())).Bind(stream => new PictureFile.Raster(frame, ImageFormat.Png, OutputDepth.UInt16) { Alpha = false }.Write(FileMetadata.Empty, stream))
                 .Map(_ => path).Bracket();
         }
     }

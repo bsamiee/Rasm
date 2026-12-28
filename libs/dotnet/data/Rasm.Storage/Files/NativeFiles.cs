@@ -30,14 +30,17 @@ internal static partial class NativeFiles {
     private const int InvalidArgument = 22;
     private const int NotTty = 25;
     private const int TextFileBusy = 26;
+    private const int NoSpace = 28;
     private const int ReadOnlyFs = 30;
     private const int DarwinWouldBlock = 35;
     private const int LinuxNoSys = 38;
     private const int DarwinNotSupported = 45;
+    private const int DarwinOverQuota = 69;
     private const int DarwinStale = 70;
     private const int LinuxOpNotSupported = 95;
     private const int DarwinOpNotSupported = 102;
     private const int LinuxStale = 116;
+    private const int LinuxOverQuota = 122;
     private const int AtSymlinkNoFollow = 0x0100;
     private const int AtEmptyPath = 0x1000;
     private const uint StatxBasicMask = 0x0101u;
@@ -54,8 +57,10 @@ internal static partial class NativeFiles {
     private const int WinNotSameDevice = 17;
     private const int WinSharingViolation = 32;
     private const int WinLockViolation = 33;
+    private const int WinHandleDiskFull = 39;
     private const int WinNotSupported = 50;
     private const int WinFileExists = 80;
+    private const int WinDiskFull = 112;
     private const int WinAlreadyExists = 183;
 
     private interface IFileStatus {
@@ -140,6 +145,9 @@ internal static partial class NativeFiles {
             DarwinWouldBlock or DarwinStale when OperatingSystem.IsMacOS() => StorageReason.Contended,
             LinuxWouldBlock or LinuxStale when !OperatingSystem.IsMacOS() => StorageReason.Contended,
             Exists => StorageReason.Taken,
+            NoSpace => StorageReason.Full,
+            DarwinOverQuota when OperatingSystem.IsMacOS() => StorageReason.Full,
+            LinuxOverQuota when !OperatingSystem.IsMacOS() => StorageReason.Full,
             CrossDevice => StorageReason.Invalid,
             InvalidArgument or NotTty when durability => StorageReason.Unsupported,
             InvalidArgument => StorageReason.Invalid,
@@ -157,6 +165,7 @@ internal static partial class NativeFiles {
             WinAccessDenied => StorageReason.AccessDenied,
             WinSharingViolation or WinLockViolation => StorageReason.Contended,
             WinFileExists or WinAlreadyExists => StorageReason.Taken,
+            WinHandleDiskFull or WinDiskFull => StorageReason.Full,
             WinNotSameDevice => StorageReason.Invalid,
             WinInvalidFunction or WinNotSupported => StorageReason.Unsupported,
             _ => StorageReason.Unavailable,
@@ -201,6 +210,12 @@ internal static partial class NativeFiles {
             (_, true) => Identified(DarwinHandleStatus(handle, out DarwinStat stat), stat, subject, missingAllowed: false),
             _ => Identified(StatxHandle(handle, "", AtEmptyPath, StatxBasicMask, out LinuxStatx stat), stat, subject, missingAllowed: false),
         };
+
+    [Description("Identity of the file the name leads to on the server, as a network drive answers a status by name from memory for seconds")]
+    internal static Fin<Option<(ulong VolumeId, ulong FileId)>> Reopened(FilePath path) {
+        using SafeFileHandle handle = Opened(path).Handle;
+        return handle.IsInvalid ? Option<(ulong VolumeId, ulong FileId)>.None : Identity(handle, path);
+    }
 
     private static Fin<Option<(ulong VolumeId, ulong FileId)>> Identified<TStat>(int result, TStat stat, object subject, bool missingAllowed) where TStat : struct, IFileStatus
         => (result is 0 ? 0 : Marshal.GetLastPInvokeError()) switch {
@@ -299,9 +314,14 @@ internal static partial class NativeFiles {
             }, subject, durability: true);
 
     internal static Fin<Unit> Flush(FolderPath folder) {
-        (int descriptor, int error) = Retried(() => Open(folder, OperatingSystem.IsMacOS() ? DarwinCloseOnExec : LinuxCloseOnExec));
-        using SafeFileHandle handle = new(descriptor, ownsHandle: true);
-        return Settled((descriptor, error), folder, durability: true).Bind(_ => Settled(Retried(() => Fsync(handle)), folder, durability: true));
+        (SafeFileHandle opened, (int Result, int Error) answer) = Opened(folder);
+        using SafeFileHandle handle = opened;
+        return Settled(answer, folder, durability: true).Bind(_ => Settled(Retried(() => Fsync(handle)), folder, durability: true));
+    }
+
+    private static (SafeFileHandle Handle, (int Result, int Error) Answer) Opened(string path) {
+        (int Result, int Error) answer = Retried(() => Open(path, OperatingSystem.IsMacOS() ? DarwinCloseOnExec : LinuxCloseOnExec));
+        return (new SafeFileHandle(answer.Result, ownsHandle: true), answer);
     }
 
     // --- [IMPORTS]

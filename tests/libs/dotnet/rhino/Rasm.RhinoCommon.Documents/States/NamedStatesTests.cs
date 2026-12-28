@@ -25,7 +25,7 @@ public sealed class NamedStatesTests {
             from attempt in Commits.Write(doc, Seq("Steel", "Glass", "Timber").IterM(name =>
                 from read in reached.SwapIO(names => names.Add(name))
                 from canceled in when(name is "Glass", IO.lift(source.Cancel)).As()
-                from saved in new SelectionState(name) { Members = Selection.OfObjects([replacement]) }.Save(doc)
+                from saved in new SelectionState(name) { Members = SelectionSet.OfObjects([replacement]) }.Save(doc)
                 select saved)).Scoped(Some(scope)).Try().Run().As()
             from selected in Calls.Accepted(() => doc.NamedSelections.Select("Steel") > 0)
             select (attempt, reached.Value, doc.NamedSelections.Names, original,

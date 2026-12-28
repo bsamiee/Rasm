@@ -42,7 +42,7 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
                     texels[index] = value(index % s_size.Width, index / s_size.Width);
             });
             await using FileStream stream = File.Create(Path.Join(folder, $"{name}.png"));
-            await new ImageFile.Png(picture, OutputDepth.UInt8, Alpha: false).Write(FileMetadata.Empty, stream).RunAsync(TestContext.Current.CancellationToken);
+            await new PictureFile.Raster(picture, ImageFormat.Png, OutputDepth.UInt8) { Alpha = false }.Write(FileMetadata.Empty, stream).RunAsync(TestContext.Current.CancellationToken);
         }
 
         return folder;
@@ -91,7 +91,7 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
     [InlineData("specular_roughness", 7f)]
     public async Task ATexelAttributeOutsideItsListingIsRefused(string name, params float[] lanes) {
         string path = await fixtures.PathAsync("refused.exr");
-        ImageFile.Exr file = new MaterialExr().Image(MaterialMaps.Of(MaterialValues.Empty, [PropertyPlane.Of(material_property.height, Row(Vector4.One))]).ThrowIfFail()).ThrowIfFail();
+        PictureFile.Exr file = new MaterialExr().Image(MaterialMaps.Of(MaterialValues.Empty, [PropertyPlane.Of(material_property.height, Row(Vector4.One))]).ThrowIfFail()).ThrowIfFail();
         await using (FileStream stream = File.Create(path))
             await (file with { Fields = file.Fields.SetItem("material:texel", new JsonObject { [name] = JsonSerializer.SerializeToNode(lanes) }.ToJsonString()) })
                 .Write(FileMetadata.Empty, stream).RunAsync(TestContext.Current.CancellationToken);

@@ -59,7 +59,7 @@ public sealed class SearchTests {
                 using PointCloud cloud = new();
                 cloud.AddRange(points);
                 SearchPoints source = scanned ? cloud : toSeq(points);
-                Seq<Seq<int>> rows = await RhinoHost.RunAsync(Search.Neighbors(source, toSeq(queries), new Proximity.Nearest(count)));
+                Seq<Seq<int>> rows = await RhinoHost.RunAsync(Search.Nearest(source, toSeq(queries), count));
                 Assert.Equal(queries.Length, rows.Count);
                 Assert.All(rows, (row, index) => {
                     Point3d query = queries[index];
@@ -75,9 +75,9 @@ public sealed class SearchTests {
         using PointCloud scan = empty ? new() : new([new Point3d(7, 0, 0), new Point3d(1, 0, 0)]);
         Seq<Point3d> queries = [Point3d.Origin, new Point3d(4, 0, 0), new Point3d(8, 0, 0)];
         Seq<Seq<int>> expected = empty ? [[], [], []] : [[1], [], [0]];
-        Assert.Equal(expected, await RhinoHost.RunAsync(Search.Neighbors(scan, queries, new Proximity.Radius(2d))));
+        Assert.Equal(expected, await RhinoHost.RunAsync(Search.Within(scan, queries, 2d)));
         await Assert.AllAsync([-1d, double.NaN, double.PositiveInfinity], async radius =>
-            await Expect.FailReasonAsync(Search.Neighbors(scan, queries, new Proximity.Radius(radius)), RhinoReason.OutOfRange));
+            await Expect.FailReasonAsync(Search.Within(scan, queries, radius), RhinoReason.OutOfRange));
     }
 
     [Theory]
@@ -86,7 +86,6 @@ public sealed class SearchTests {
     public async Task CancellationStopsReadingQueriesEvenWhenTheIndexIsEmpty(bool empty) {
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         Seq<Point3d> points = empty ? [] : [Point3d.Origin];
-        Proximity proximity = empty ? new Proximity.Radius(1d) : new Proximity.Nearest(1);
         ConcurrentQueue<int> read = new();
         Seq<Point3d> queries = Seq(0, 1, 2).Map(index => {
             read.Enqueue(index);
@@ -94,7 +93,7 @@ public sealed class SearchTests {
             return new Point3d(index, 0, 0);
         });
         WrappedErrorExpectedException failure = await Assert.ThrowsAsync<WrappedErrorExpectedException>(() =>
-            Search.Neighbors(points, queries, proximity).RunAsync(stop.Token).AsTask());
+            (empty ? Search.Within(points, queries, 1d) : Search.Nearest(points, queries, 1)).RunAsync(stop.Token).AsTask());
         Assert.Equal(Errors.Cancelled, failure.ToError());
         Assert.Equal([0, 1], read);
     }

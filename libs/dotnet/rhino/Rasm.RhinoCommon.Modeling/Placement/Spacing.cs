@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
@@ -76,6 +77,7 @@ public closed record Spacing {
     public sealed record Distance([property: Range(double.Epsilon, double.MaxValue)] double Step) : Spacing {
         public bool FromEnd { get; init; }
 
+        [Description("Stretches or shrinks the step to a whole number of them. Otherwise what is left over stays free at the far end")]
         public bool Fitted { get; init; }
     }
 
@@ -89,9 +91,11 @@ public closed record Spacing {
 
     public sealed record Extremes(Vector3d Direction) : Spacing;
 
-    public sealed record Discontinuities(Continuity Kind) : Spacing;
+    [Description("Where the curve breaks a kind of continuity. Without a kind, its corners, and with a ratio of radii also where its bend jumps")]
+    public sealed record Discontinuities : Spacing {
+        public Option<Continuity> Kind { get; init; }
 
-    public sealed record Kinks : Spacing {
+        [Description("Least turn that counts, in place of the document's angle tolerance")]
         public Option<double> Angle { get; init; }
 
         public Option<double> RadiusRatio { get; init; }
@@ -99,24 +103,40 @@ public closed record Spacing {
 
     public Option<Interval> Within { get; init; }
 
+    [Description("Places the spacing starts again from, so none of its steps runs across one, as the arrises of a wall under a level line")]
+    public Option<Spacing> Restarts { get; init; }
+
+    [Description("Stands halfway along each step in place of at its ends, as a tile does between two joints")]
+    public bool Centered { get; init; }
+
     // --- [STATIONS]
 
     public Fin<Seq<double>> On(Tolerances tolerances, Curve curve)
         => from span in curve.Subdomain(Within)
-           from found in Divided(tolerances, curve, span)
-           select toSeq(found.Distinct().Order()).Strict();
+           from stops in Restarts.Traverse(places => places.On(tolerances, curve)).As()
+           let ends = span.T0.Cons(stops.IfNone([]).Filter(t => span.IncludesParameter(t, strict: true))).Add(span.T1).Strict()
+           from found in Calls.Each(ends.Zip(ends.Tail), (run, _) => Divided(tolerances, curve, new Interval(run.First, run.Second))
+               .Bind(stations => Centered ? Middles(curve, new Interval(run.First, run.Second), stations) : stations))
+           select toSeq(found.Flatten().Distinct().Order()).Strict();
+
+    private static Fin<Seq<double>> Middles(Curve curve, Interval run, Seq<double> stations) {
+        Seq<double> rising = toSeq((curve.IsClosed && run == curve.Domain ? stations.Add(run.T1) : stations).Distinct().Order()).Strict();
+        return Reached(curve, rising, run.T0)
+            .Bind(reached => CurveMeasure.Length.Parameters(curve, reached.Zip(reached.Tail, static (start, end) => (start + end) / 2d).Strict(), run));
+    }
 
     private Fin<Seq<double>> Divided(Tolerances tolerances, Curve curve, Interval span) {
-        bool trim = span != curve.Domain && this is not (Stations or Discontinuities or Kinks);
+        bool trim = span != curve.Domain && this is not (Stations or Discontinuities);
         using Curve? trimmed = trim ? curve.Trim(span) : null;
         return Conversions.Required(trim ? trimmed : curve, subject: span).Bind(piece => this switch {
             Count count when count.Stations < (piece.IsClosed ? 1 : 2) => Fault.Of(RhinoReason.OutOfRange, count.Stations),
             Distance { Step: not (> 0d and < double.PositiveInfinity) } or Contour { Step: not (> 0d and < double.PositiveInfinity) } => Fault.Of(RhinoReason.OutOfRange, this),
             Count count => Conversions.Required(piece.DivideByCount(piece.IsClosed ? count.Stations : count.Stations - 1, includeEnds: true)).Map(static divided => toSeq(divided)),
-            Distance { Fitted: true, Step: var step } => Measured(piece, piece.Domain.T0, piece.Domain.T1)
-                .Bind(length => Conversions.Required(piece.DivideByCount(int.Max(1, int.CreateSaturating(double.Round(length / step))), includeEnds: true)))
-                .Map(static divided => toSeq(divided)),
-            Distance distance => Conversions.Required(piece.DivideByLength(distance.Step, includeEnds: true, distance.FromEnd)).Map(static divided => toSeq(divided)),
+            Distance { Step: var step } distance => Measured(piece, piece.Domain.T0, piece.Domain.T1).Bind(length =>
+                length < step && !distance.Fitted ? Seq(distance.FromEnd ? piece.Domain.T1 : piece.Domain.T0)
+                    : Conversions.Required(distance.Fitted
+                        ? piece.DivideByCount(int.Max(1, int.CreateSaturating(double.Round(length / step))), includeEnds: true)
+                        : piece.DivideByLength(step, includeEnds: true, distance.FromEnd)).Map(static divided => toSeq(divided))),
             Chords { Steps: [> 0d and < double.PositiveInfinity and var chord], Maximum.IsNone: true } =>
                 Conversions.Required(piece.DivideEquidistant(chord, out double[] parameters)).Map(_ => toSeq(parameters)),
             Chords chords => Walked(tolerances, piece, chords),
@@ -127,10 +147,13 @@ public closed record Spacing {
                 { IsEmpty: true } when !piece.IsPeriodic => Fault.Of(RhinoReason.Missing, extremes.Direction),
                 var found => found,
             },
-            Discontinuities discontinuities => Conversions.Known(discontinuities.Kind).Map(kind => Scanned(tolerances, piece, kind, span)),
-            Kinks kinks => Fault.Unless(kinks.Angle.ForAll(static angle => angle is >= 0d and <= double.Pi) && kinks.RadiusRatio.ForAll(static ratio => ratio is >= 0d and <= 1d),
-                    RhinoReason.OutOfRange, kinks)
-                .Map(_ => Kinked(tolerances, piece, span, kinks)),
+            Discontinuities breaks =>
+                from valid in Fault.Unless(breaks.Angle.ForAll(static angle => angle is >= 0d and <= double.Pi) && breaks.RadiusRatio.ForAll(static ratio => ratio is >= 0d and <= 1d),
+                    RhinoReason.OutOfRange, breaks)
+                from kind in Conversions.Known(breaks.Kind.IfNone(breaks.RadiusRatio.IsSome ? Continuity.C2_continuous : Continuity.C1_continuous))
+                let found = Breaks(tolerances, kind, piece.IsClosed, span, (read, t0, t1, cosAngle, curvature) =>
+                    Conversions.Present(piece.GetNextDiscontinuity(read, t0, t1, cosAngle, curvature, out double t), t))
+                select breaks is { Kind.IsSome: true, Angle.IsNone: true, RadiusRatio.IsNone: true } ? found : Kinked(tolerances, piece, found, breaks),
         });
     }
 
@@ -185,28 +208,17 @@ public closed record Spacing {
     // --- [SCANS]
 
     internal static Seq<double> Breaks(Tolerances tolerances, Continuity kind, bool closed, Interval domain, Func<Continuity, double, double, double, double, Option<double>> next) {
-        Continuity read = (closed, kind) switch {
-            (true, Continuity.C0_continuous) => Continuity.C0_locus_continuous,
-            (true, Continuity.C1_continuous) => Continuity.C1_locus_continuous,
-            (true, Continuity.C2_continuous) => Continuity.C2_locus_continuous,
-            (true, Continuity.G1_continuous) => Continuity.G1_locus_continuous,
-            (true, Continuity.G2_continuous) => Continuity.G2_locus_continuous,
-            _ => kind,
-        };
+        Continuity read = closed && kind is >= Continuity.C0_continuous and <= Continuity.G2_continuous ? kind + (Continuity.C0_locus_continuous - Continuity.C0_continuous) : kind;
         double cosAngle = Math.Cos(tolerances.Angle);
         return toSeq(LanguageExt.List.unfold(domain.T0, t0 => t0 < domain.T1
             ? next(read, t0, domain.T1, cosAngle, RhinoMath.SqrtEpsilon).Filter(t => t > t0 && t <= domain.T1).Map(static t => (t, t))
             : None)).Strict();
     }
 
-    private static Seq<double> Scanned(Tolerances tolerances, Curve curve, Continuity kind, Interval span)
-        => Breaks(tolerances, kind, curve.IsClosed, span, (read, t0, t1, cosAngle, curvature) =>
-            Conversions.Present(curve.GetNextDiscontinuity(read, t0, t1, cosAngle, curvature, out double t), t));
-
-    private static Seq<double> Kinked(Tolerances tolerances, Curve curve, Interval span, Kinks kinks) {
-        using CurveKinkDefinition definition = new(RhinoMath.ToDegrees(kinks.Angle.IfNone(tolerances.Angle)), kinks.RadiusRatio.IfNone(0d), kinkAtTangentChange: true, kinks.RadiusRatio.IsSome);
-        return Scanned(tolerances, curve, kinks.RadiusRatio.IsSome ? Continuity.C2_continuous : Continuity.C1_continuous, span)
-            .Filter(t => (Seam: curve.IsClosed && t >= curve.Domain.T1, Curvature: kinks.RadiusRatio.IsSome) switch {
+    private static Seq<double> Kinked(Tolerances tolerances, Curve curve, Seq<double> found, Discontinuities breaks) {
+        using CurveKinkDefinition definition = new(RhinoMath.ToDegrees(breaks.Angle.IfNone(tolerances.Angle)), breaks.RadiusRatio.IfNone(0d), kinkAtTangentChange: true, breaks.RadiusRatio.IsSome);
+        return found
+            .Filter(t => (Seam: curve.IsClosed && t >= curve.Domain.T1, Curvature: breaks.RadiusRatio.IsSome) switch {
                 (Seam: true, Curvature: var curvature) => definition.IsTangentKink(curve.TangentAt(t), curve.TangentAt(curve.Domain.T0))
                     || (curvature && definition.IsCurvatureKink(curve.CurvatureAt(t), curve.CurvatureAt(curve.Domain.T0))),
                 _ => definition.IsKink(curve, t),

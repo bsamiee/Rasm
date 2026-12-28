@@ -31,7 +31,7 @@ public sealed class ProjectionTests {
         using Brep brep = Assert.IsType<Brep>(surface.ToBrep());
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
         using LineCurve line = new(new Point3d(2, 3, 1), new Point3d(6, 7, 1));
-        Projection target = new(ontoMesh ? Seq(mesh) : (ProjectionTarget)Seq(brep)) { Along = new Vector3d(0d, 0d, z) };
+        Projection target = new(ontoMesh ? Seq(mesh) : (Operand)Seq(brep)) { Along = new Vector3d(0d, 0d, z) };
         _ = await Expect.FailReasonAsync(target.Points(ModelGrid.Model, []), RhinoReason.Invalid);
         _ = await Expect.FailReasonAsync(Scopes.Acquired(target.Run(ModelGrid.Model, [line])).Map(unit).Bracket(), RhinoReason.Invalid);
     }
@@ -72,7 +72,7 @@ public sealed class ProjectionTests {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
         using Brep brep = Assert.IsType<Brep>(surface.ToBrep());
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
-        Projection target = new(ontoMesh ? Seq(mesh) : (ProjectionTarget)Seq(brep)) { Along = -Vector3d.ZAxis };
+        Projection target = new(ontoMesh ? Seq(mesh) : (Operand)Seq(brep)) { Along = -Vector3d.ZAxis };
         Seq<(Point3d Point, int Source)> hits = await RhinoHost.RunAsync(target.Points(ModelGrid.Model, [new Point3d(2, 3, 9), new Point3d(20, 14, 9), new Point3d(6, 7, 18)]));
         Assert.Equal([0, 2], hits.Select(static hit => hit.Source).Order());
         Assert.All(hits, static hit => RhinoHost.PointsClose(hit.Source is 0 ? new Point3d(2, 3, 0) : new Point3d(6, 7, 0), hit.Point, ModelGrid.Model.Absolute));

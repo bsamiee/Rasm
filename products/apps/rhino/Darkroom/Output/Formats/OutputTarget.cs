@@ -85,12 +85,12 @@ internal closed record OutputTarget {
     }
 
     internal sealed record Jpeg(int Quality = 95) : OutputTarget, IDomains<Jpeg> {
-        public static Seq<DomainRule<Jpeg>> Domains { get; } = [DomainRule.Of(static (Jpeg target) => target.Quality, static _ => JpegCodec.Qualities)];
+        public static Seq<DomainRule<Jpeg>> Domains { get; } = [DomainRule.Of(static (Jpeg target) => target.Quality, static _ => ImageFormat.Qualities)];
     }
 
     internal sealed record Heic(int Quality = 95) : OutputTarget, IDomains<Heic> {
         public static Seq<DomainRule<Heic>> Domains { get; } = [
-            DomainRule.Of(static (Heic target) => target.Quality, static _ => JpegCodec.Qualities),
+            DomainRule.Of(static (Heic target) => target.Quality, static _ => ImageFormat.Qualities),
             DomainRule.Of(static (Heic target) => target.Depth, static target => target.OfferedDepths),
         ];
 
@@ -99,7 +99,7 @@ internal closed record OutputTarget {
 
     internal sealed record Avif(bool Alpha = false, int Quality = 90) : OutputTarget, IDomains<Avif> {
         public static Seq<DomainRule<Avif>> Domains { get; } = [
-            DomainRule.Of(static (Avif target) => target.Quality, static _ => JpegCodec.Qualities),
+            DomainRule.Of(static (Avif target) => target.Quality, static _ => ImageFormat.Qualities),
             DomainRule.Of(static (Avif target) => target.Depth, static target => target.OfferedDepths),
         ];
 
@@ -107,7 +107,7 @@ internal closed record OutputTarget {
     }
 
     internal sealed record GainMap(ImageFormat Container, int Quality = 90) : OutputTarget, IDomains<GainMap> {
-        public static Seq<DomainRule<GainMap>> Domains { get; } = [DomainRule.Of(static (GainMap target) => target.Quality, static _ => JpegCodec.Qualities)];
+        public static Seq<DomainRule<GainMap>> Domains { get; } = [DomainRule.Of(static (GainMap target) => target.Quality, static _ => ImageFormat.Qualities)];
     }
 
     internal sealed record Bmp(bool Alpha = false) : OutputTarget;
@@ -162,7 +162,7 @@ internal closed record OutputTarget {
     public Seq<OutputDepth> OfferedDepths
         => this switch {
             Tiff => FileFormat.Depths.Filter(static depth => depth != OutputDepth.Bit).Strict(),
-            Layered => Rasm.Imaging.Files.ImageFile.Document.Depths,
+            Layered => PictureFile.Document.Depths,
             GainMap => [OutputDepth.UInt16],
             Png or Exr or Dng or Jpeg or Heic or Avif or Bmp or Targa => FileFormat.Depths,
         };
@@ -245,7 +245,7 @@ internal closed record OutputTarget {
         });
 
     public long EstimatedBytes(PixelExtent extent, EffectChain stack, Option<Seq<RenderChannel>> channels = default) {
-        int color = (this is Layered or Png { Alpha: true } or Tiff { Alpha: true } or Exr { Alpha: true } or Avif { Alpha: true } or Bmp { Alpha: true } or Targa { Alpha: true } ? 4 : 3) * BitDepth.Bits;
+        int color = (Transparent ? 4 : 3) * BitDepth.Bits;
         Seq<LayerKey> layers = IncludedLayers(stack, channels);
         int bits = this switch {
             Exr { HasLayers: true } => layers.Sum(layer => layer switch {
@@ -283,23 +283,25 @@ internal closed record OutputTarget {
 
     private static IO<PrintResolution> Resolution(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => IO.lift(() => PrintResolution.Of(settings)));
 
+    private bool Transparent => this is Layered or Png { Alpha: true } or Tiff { Alpha: true } or Exr { Alpha: true } or Avif { Alpha: true } or Bmp { Alpha: true } or Targa { Alpha: true };
+
     private IO<Unit> Write(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, FileMetadata metadata, Stream stream) {
         return this switch {
             Exr exr => ExrDocument(print, stack, width, exr).Bind(file => file.Write(metadata, stream)),
             Layered layered => TiffDocument(print, stack, width, layered).Bind(file => file.Write(metadata, stream)),
-            Png png => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Png(pixels, png.Depth, png.Alpha)),
-            Jpeg jpeg => IO.lift(JpegCodec.Validated(jpeg.Quality, JpegColor.Ratio420)).Bind(codec => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Jpeg(pixels, codec))),
-            Bmp bmp => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Bmp(pixels, bmp.Alpha)),
-            Targa targa => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Targa(pixels, targa.Alpha, targa.RunLength)),
-            Tiff tiff => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Tiff(pixels, tiff.Depth, tiff.Alpha)),
-            Dng => IO.lift(print.Camera.Imaging).Bind(camera => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Dng(pixels, metadata.Software.IfNone(nameof(DarkroomPlugIn)), None,
+            Dng => IO.lift(print.Camera.Imaging).Bind(camera => Picture(pixels => new PictureFile.Dng(pixels, metadata.Software.IfNone(nameof(DarkroomPlugIn)), None,
                 camera.Focus.Map(static focus => focus.FocalLength), camera.Focus.Map(static focus => focus.FNumber)))),
-            GainMap map => Picture(pixels => new Rasm.Imaging.Files.ImageFile.GainMap(pixels, map.Container, map.Quality)),
-            Heic heic => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Heic(pixels, heic.Depth, heic.Quality)),
-            Avif avif => Picture(pixels => new Rasm.Imaging.Files.ImageFile.Avif(pixels, avif.Depth, avif.Alpha, avif.Quality)),
+            GainMap map => Picture(pixels => new PictureFile.GainMap(pixels, map.Container) { Quality = map.Quality }),
+            Jpeg { Quality: var quality } => Picture(pixels => Stored(pixels) with { Quality = quality }),
+            Heic { Quality: var quality } => Picture(pixels => Stored(pixels) with { Quality = quality }),
+            Avif { Quality: var quality } => Picture(pixels => Stored(pixels) with { Quality = quality }),
+            Targa { RunLength: var packed } => Picture(pixels => Stored(pixels) with { RunLength = packed }),
+            Png or Tiff or Bmp => Picture(Stored),
         };
 
-        IO<Unit> Picture(Func<PixelStream, Rasm.Imaging.Files.ImageFile> file)
+        PictureFile.Raster Stored(PixelStream pixels) => new(pixels, FileFormat, BitDepth) { Alpha = Transparent };
+
+        IO<Unit> Picture(Func<PixelStream, PictureFile> file)
             => Rendered(print, stack, width).Bind(drawn => file(drawn.Pixels).Write(metadata with { Mastered = drawn.Graded }, stream));
     }
 
@@ -385,7 +387,7 @@ internal closed record OutputTarget {
                select shown;
     }
 
-    private static IO<Rasm.Imaging.Files.ImageFile> ExrDocument(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, Exr exr) {
+    private static IO<PictureFile> ExrDocument(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, Exr exr) {
         ChannelNaming naming = exr.Reader.IfNone(LayerReader.Blender).Naming;
         Seq<LayerKey> keys = exr.IncludedLayers(stack, Some(Seq<RenderChannel>())).Strict();
         return from drawn in Drawn(print, stack.Through(EffectStage.SceneLight), width, exr.Depth, graph => Fin.Succ((keys.Map(key => ExrPicture(graph, key)).Strict(), graph.Start.Working)))
@@ -394,13 +396,13 @@ internal closed record OutputTarget {
                    : exr.HasLayers ? naming.Beauty(row.Second, exr.Alpha) : new ExrLayer<PixelStream>(None, row.Second, exr.Alpha ? ExrChannels.Rgba : ExrChannels.Rgb))
                from guides in exr.AvailableGuides(print, stack, drawn.Value)
                let extra = guides.Map(static row => row.Layer.Layer)
-               select (Rasm.Imaging.Files.ImageFile)new Rasm.Imaging.Files.ImageFile.Exr((pictures + extra).Strict(), exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome);
+               select (PictureFile)new PictureFile.Exr((pictures + extra).Strict(), exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome);
     }
 
     private static (Picture Pass, ColorEncoding Encoding) ExrPicture(EffectGraph graph, LayerKey key)
         => (key is LayerKey.Raw ? new Picture.Frame() : graph.Root.Converted(graph.Context.Encoding, graph.Start.Encoding), graph.Start.Encoding);
 
-    private static IO<Rasm.Imaging.Files.ImageFile> TiffDocument(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, Layered layered) {
+    private static IO<PictureFile> TiffDocument(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, Layered layered) {
         ImageFormation formation = stack.Formation;
         return from drawn in Drawn(print, layered.Mode == LayeredMode.MattesOnly ? EffectChain.Empty : stack, width, layered.Depth, graph => {
             ColorEncoding encoding = TiffEncoding(layered, formation, graph.Start.Display, graph.Start.Encoding);
@@ -414,8 +416,8 @@ internal closed record OutputTarget {
                from guides in layered.AvailableGuides(print, stack, drawn.Value.Start.Working)
                let sheets = TiffGuides(guides, drawn.Value.Encoding)
                from renderer in GradeEffect.Renderer
-               from file in Rasm.Imaging.Files.ImageFile.Document.From(layered.Depth, pictures + sheets, (pass, extent) => renderer.Rendered(pass, extent))
-               select (Rasm.Imaging.Files.ImageFile)file;
+               from file in PictureFile.Document.From(layered.Depth, pictures + sheets, (pass, extent) => renderer.Rendered(pass, extent))
+               select (PictureFile)file;
     }
 
     private static Seq<(LayerKey Key, Picture Pass, EffectContext Context)> TiffImages(Layered target, EffectChain stack, EffectGraph graph) {

@@ -23,7 +23,7 @@ public class TopologyGraphBenchmarks {
     [GlobalSetup]
     public void Prepare()
         => _scope = RhinoBenchHost.OpenSession(use(() => DeterministicFixtures.CreateGridMesh(Divisions, Divisions, extent: Extent)), (mesh, cancellation) => {
-            _build = TopologyGraph.Of(ModelGrid.Model, mesh, dual: true);
+            _build = TopologyGraph.Of(ModelGrid.Model, [mesh], dual: true);
             ulong expected = Digest(RhinoBenchHost.Run(_build, cancellation));
             _verify = _build.Bind(topology => IO.lift(() => DigestValidator.RequireEqual(nameof(Build), expected, Digest(topology))));
         }, Cancellation).Scope;

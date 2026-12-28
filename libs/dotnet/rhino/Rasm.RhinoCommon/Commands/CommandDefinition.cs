@@ -40,6 +40,9 @@ public sealed record CommandDefinition {
     public Option<HistoryReplay> History { get; init; }
     public Func<(int LocaleId, bool EmbeddedBrowser, bool SearchLocalHelp), Option<string>> Help { get; init; } = static _ => None;
 
+    [Description("Asked each time before the command runs. Where it fails, the command ends with that reason and one that selects takes nothing")]
+    public IO<Unit> Allowed { get; init; } = unitIO;
+
     [Description("Words the person reads when the command refuses. Rhino's language replaces a sentence the plug-in's own table translates")]
     public Func<RhinoDoc, Error, string> Refusal { get; init; } = static (_, error) => error.Message;
 
@@ -121,6 +124,7 @@ public sealed record CommandDefinition {
                     && existing.ForAll(held => StringComparer.OrdinalIgnoreCase.Equals(held, name)), RhinoReason.Taken, (name, row.Id, registered, existing), index);
             }))
             from commands in Calls.Each(planned.Map(row => IO.lift(() => row.Definition.Host(new CommandBody(row.Definition, session, row.Id)))))
+            from beginning in commands.Choose(static command => command is SelectionHost selecting ? Some(selecting.Beginning) : None).IterM(identity)
             from registered in Calls.Each(commands.Map((command, index) => IO.lift(() => planned[index].Definition.Install(owner, command, index))))
             select unit).OnMainThread).As();
 

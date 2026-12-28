@@ -317,9 +317,6 @@ public static class Prompt {
     [Description("A request made from what the document holds once it is asked")]
     public static Request<TAnswer> Opened<TAnswer>(Func<RhinoDoc, IO<Request<TAnswer>>> open) => new OpenedRequest<TAnswer>(open);
 
-    [Description("Prompts a button of a panel opens, once its click has ended and Rhino's window has the keyboard")]
-    public static IO<T> FromPanel<T>(RhinoDoc doc, IO<T> asked) => MainLoop.Turn >> IO.lift(() => RhinoApp.SetFocusToMainWindow(doc)).OnMainThread >> asked.OnMainThread;
-
     internal static nint Pointer(GetBaseClass getter) => getter is GetPoint point ? Interop.NativeNonConstPointer(point) : BorrowedPointer(getter);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "NonConstPointer")]

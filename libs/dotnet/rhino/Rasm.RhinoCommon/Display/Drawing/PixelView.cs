@@ -1,9 +1,14 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
+using CoreGraphics;
+using ObjCRuntime;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rhino.Display;
+using Rhino.Runtime;
 using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Display.Drawing;
@@ -90,4 +95,70 @@ public readonly ref struct PixelView {
                 : Try.lift(() => read(new PixelView(pixels.region.Size, stride, format,
                     new ReadOnlySpan<byte>(pixels.data, (int)pixels.length), pixels.bottom_up, pixels.region.Location))).Run())
             : Fault.Of(RhinoReason.Mismatched, (pixels.format, pixels.pixel_size));
+}
+
+public closed record FrameMask {
+    public sealed record Wires(Color Background, int Scale = 1) : FrameMask {
+        public Option<Color> Mask { get; init; }
+    }
+    public sealed record Objects(Color Mask, Color Background) : FrameMask;
+    public sealed record Specular(bool IgnoresTransparency = false) : FrameMask;
+
+    internal rhino_frame_mask NativeRequest => this switch {
+        Wires wires => new() {
+            kind = wires.Mask.IsSome ? rhino_frame_mask_kind.wires_alpha : rhino_frame_mask_kind.wires,
+            scale = wires.Scale, mask = Native.Argb(Conversions.Unset(wires.Mask)), background = Native.Argb(wires.Background),
+        },
+        Objects objects => new() {
+            kind = rhino_frame_mask_kind.objects_alpha, scale = 1, mask = Native.Argb(objects.Mask), background = Native.Argb(objects.Background),
+        },
+        Specular specular => new() { kind = rhino_frame_mask_kind.specular, scale = 1, ignores_transparency = specular.IgnoresTransparency },
+    };
+}
+
+public closed record FrameImage {
+    public sealed record Depth(bool Inverted = false) : FrameImage;
+    public sealed record Selection : FrameImage;
+    public sealed record Masked(Size Size, Option<Guid> Mode, FrameMask Content) : FrameImage;
+
+    public unsafe Fin<T> Read<T>(DisplayPipeline pipeline, Func<PixelView, T> read) {
+        (Option<Guid> mode, rhino_frame_image request) = this switch {
+            Depth depth => (None, new rhino_frame_image { kind = rhino_frame_image_kind.depth, inverts_depth = depth.Inverted }),
+            Selection => (None, new rhino_frame_image { kind = rhino_frame_image_kind.selection }),
+            Masked masked => (masked.Mode, new rhino_frame_image {
+                kind = rhino_frame_image_kind.mask, mask = masked.Content.NativeRequest, width = masked.Size.Width, height = masked.Size.Height,
+            }),
+        };
+        return Native.Sent(mode, id => PixelView.Read(this, read, rows => {
+            rhino_frame_image image = request;
+            image.mode = id;
+            return HostNative.rhino_frame_image_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &image, *rows);
+        }, pipeline));
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class BitmapImages {
+    public static IO<SKImage> Of(Bitmap bitmap)
+        => OperatingSystem.IsMacOS() ? OnMac(bitmap)
+            : (from rows in use(IO.lift(() => bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.ReadOnly,
+                    PixelFormat.Format32bppPArgb)), rows => IO.lift(() => bitmap.UnlockBits(rows)))
+               let info = new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul)
+               from image in IO.lift(() => Optional(SKImage.FromPixelCopy(info, rows.Scan0, rows.Stride)).ToFin(Fault.Of(RhinoReason.Missing, bitmap.Size)))
+               select image).Bracket();
+
+    [SupportedOSPlatform("macos")]
+    private static IO<SKImage> OnMac(Bitmap bitmap)
+        => IO.lift(() => Optional(Runtime.GetINativeObject<CGImage>(bitmap.GetHbitmap(), owns: false)).ToFin(Fault.Of(RhinoReason.Missing, bitmap.Size)).Bind(static image => {
+            using SKBitmap pixels = new(new SKImageInfo((int)image.Width, (int)image.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            using CGColorSpace? space = CGColorSpace.CreateSrgb();
+            using (CGBitmapContext context = new(pixels.GetPixels(), pixels.Width, pixels.Height, 8, pixels.RowBytes, space, CGBitmapFlags.PremultipliedFirst | CGBitmapFlags.ByteOrder32Little)) {
+                context.SetBlendMode(CGBlendMode.Copy);
+                context.DrawImage(new CGRect(0, 0, pixels.Width, pixels.Height), image);
+            }
+
+            pixels.SetImmutable();
+            return Optional(SKImage.FromBitmap(pixels)).ToFin(Fault.Of(RhinoReason.Missing, pixels.Info));
+        }));
 }

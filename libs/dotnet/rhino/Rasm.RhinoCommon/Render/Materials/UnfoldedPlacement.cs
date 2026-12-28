@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -14,131 +15,148 @@ namespace Rasm.RhinoCommon.Render.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.MeshMappingPrimitive) {
+    private sealed record WallFace(Seq<(Point3d At, Point2d Lengths)> Corners, Seq<Vector3d> Offsets) {
+        private Vector3d Normal => Vector3d.CrossProduct(Corners[1].At - Corners[0].At, Corners[2].At - Corners[0].At);
+
+        public double Area => Normal.Length;
+
+        public Point3d Center => (Corners[0].At + Corners[1].At + Corners[2].At) / 3d;
+
+        public bool Holds(double slack, double share = 0d) {
+            (Vector2d along, Vector2d up) = (Corners[1].Lengths - Corners[0].Lengths, Corners[2].Lengths - Corners[0].Lengths);
+            return along.X * up.Y - along.Y * up.X >= -slack * slack && Corners.Zip(Corners.Tail.Add(Corners[0]), static (start, end) => (Drawn: start.Lengths.DistanceTo(end.Lengths), True: start.At.DistanceTo(end.At)))
+                .ForAll(side => double.Abs(side.True - side.Drawn) <= slack + share * side.True);
+        }
+
+        public bool Rests(double slack) => Offsets.ForAll(offset => offset.Length <= slack);
+
+        public bool Stands(double slack) {
+            Vector3d normal = Normal / Area;
+            return Rests(slack) ? Holds(slack) : !Holds(slack) && Holds(slack, share: 1d / 32d)
+                && Offsets.ForAll(offset => (offset - offset * normal * normal).Length <= slack + double.Abs(offset * normal) / 4d);
+        }
+    }
+
     public Unfolding Folds { get; init; } = new();
 
     public override bool JoinsShapes => true;
 
     public override IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes)
         => (from units in DocumentUnits.Read(doc)
-            let tolerance = units.Tolerances.Absolute
             from locals in IO.lift(() => Locals(shapes))
-            from faces in shapes.MapM(row => Surfaces(row.Shape, surface => (IsRound: surface.TryGetSphere(out Sphere _, tolerance), IsFlat: surface.IsPlanar(tolerance))))
-            let rows = shapes.Zip(faces, static (row, read) => (Row: row, IsDome: read.Exists(static face => face.IsRound) && read.ForAll(static face => face.IsRound || face.IsFlat)))
-                .Map(static (row, index) => (row.Row, row.IsDome, Index: index)).Strict()
-            let domes = rows.Filter(static row => row.IsDome).Strict()
-            let walls = rows.Filter(static row => !row.IsDome).Strict()
-            from round in new MappedPlacement(TextureMappingType.SphereMapping) { Frame = Frame, Up = Up, Width = Width, Height = Height }
-                .Laid(doc, repeat, channel, domes.Map(static row => row.Row).Strict())
-            from run in walls.IsEmpty ? IO.pure(Seq<TextureMapping>()) : Unrolled(doc, units, Size(repeat, units.Length), walls.Map(static row => row.Row).Strict())
-            select toSeq((domes.Zip(round, static (row, placed) => (row.Index, Placed: placed))
-                    + walls.Zip(run, (row, mapping) => (row.Index, Placed: new TexturePlacement(channel, mapping) { Local = locals[row.Index] })))
-                .OrderBy(static row => row.Index).Select(static row => row.Placed)).Strict()).OnMainThread;
+            from walls in shapes.MapM(row => Surfaces(row.Shape, surface => (IsRound: surface.TryGetSphere(out Sphere _, units.Tolerances.Absolute), IsFlat: surface.IsPlanar(units.Tolerances.Absolute)))
+                .Bind(faces => faces.Exists(static face => face.IsRound) && faces.ForAll(static face => face.IsRound || face.IsFlat)
+                    ? IO.pure(Option<Mesh>.None) : Tessellated(doc, row.Shape, row.Motion).Map(static wall => Some(wall))))
+            from sheet in walls.Somes().Strict() switch {
+                [] => IO.pure(Option<UnfoldedMesh>.None),
+                var standing => Unfolded(units.Tolerances, standing).Map(static unrolled => Some(unrolled)),
+            }
+            let size = Size(repeat, units.Length)
+            let faces = sheet.Map(Unrolled).IfNone([])
+            let turn = Turn(sheet.Bind(unrolled => Optional(unrolled.Source.ClosestMeshPoint(Frame.Origin, 0d)).Map(found => unrolled.Frames[found.FaceIndex]))
+                .Filter(face => double.Abs(face.ZAxis * Frame.XAxis) < double.Sqrt(0.5d)).IfNone(Level), Frame.XAxis)
+            let starts = walls.Scan(0, static (start, wall) => start + wall.Map(static mesh => mesh.Faces.Count).IfNone(0)).Strict()
+            from laid in shapes.Map((row, index) => walls[index].Match(
+                Some: wall => MeshMapping(Level, Repeated(size, turn), size.X, faces.Skip(starts[index]).Take(wall.Faces.Count).Strict())
+                    .Map(mapping => new TexturePlacement(channel, mapping) { Local = locals[index] }),
+                None: () => new MappedPlacement(TextureMappingType.SphereMapping) { Frame = Frame, Up = Up, Width = Width, Height = Height }
+                    .Laid(doc, repeat, channel, [row]).Map(static dome => dome[0]))).MapM(identity)
+            select laid).OnMainThread;
 
-    private IO<Seq<TextureMapping>> Unrolled(RhinoDoc doc, DocumentUnits units, Vector2d size, Seq<(GeometryBase Shape, Transform Motion)> shapes)
-        => from parts in shapes.MapM(row => Standing(row).Bind(shape => Tessellated(doc, shape)))
-           from sheet in Unfolded(units.Tolerances, parts.Flatten().Strict())
-           let corners = Corners(sheet)
-           let nearest = Optional(sheet.Source.ClosestMeshPoint(Frame.Origin, 0d)).Map(found => sheet.Frames[found.FaceIndex])
-               .Filter(face => double.Abs(face.ZAxis * Frame.XAxis) < double.Sqrt(0.5d)).IfNone(Level)
-           let counts = parts.Map(static made => made.Sum(static part => part.Faces.Count)).Strict()
-           from mappings in counts.Zip(counts.Scan(0, static (start, count) => start + count)).Strict()
-               .MapM(run => MeshMapping(Level, Repeated(size, Turn(nearest, Frame.XAxis)), size.X, corners.Skip(run.Second).Take(run.First).Strict()))
-           select mappings;
+    private static IO<Mesh> Tessellated(RhinoDoc doc, GeometryBase shape, Transform motion)
+        => from meshing in use(Calls.Of(() => MeshingParameters.DocumentCurrentSetting(doc)))
+           from parts in MeshRequest.Tessellate(shape, MeshType.Render, Some(meshing))
+           from wall in use(static () => new Mesh())
+           from joined in IO.lift(() => {
+               wall.Append(parts);
+               _ = wall.Faces.ConvertQuadsToTriangles();
+           })
+           from moved in PlacedMesh.Moved(wall, motion)
+           select wall;
 
-    private IO<UnfoldedMesh> Unfolded(Tolerances tolerances, Seq<Mesh> parts)
+    private IO<UnfoldedMesh> Unfolded(Tolerances tolerances, Seq<Mesh> walls)
         => from joined in use(static () => new Mesh())
-           from appended in IO.lift(() => joined.Append(parts))
+           from appended in IO.lift(() => joined.Append(walls))
            from sheet in Scopes.Acquired((Folds with { Up = Up, Origin = Some(Frame.Origin), Unit = 1d }).Run(tolerances, joined))
            select sheet;
 
-    private static Seq<Seq<(Point3d At, Point2d Lengths)>> Corners(UnfoldedMesh sheet) {
-        (Point3d[] points, Point3d[] places) = (sheet.Source.Vertices.ToPoint3dArray(), sheet.Flat.Vertices.ToPoint3dArray());
-        return toSeq(sheet.Source.Faces.Zip(sheet.Flat.Faces, (face, flat) => toSeq(Enumerable.Range(0, face.IsTriangle ? 3 : 4))
-            .Map(corner => (points[face[corner]], new Point2d(places[flat[corner]]))).Strict())).Strict();
+    private static Seq<Seq<(Point3d At, Point2d Lengths)>> Unrolled(UnfoldedMesh sheet) {
+        (Point3d[] places, int[] corners) = (sheet.Flat.Vertices.ToPoint3dArray(), sheet.Flat.Faces.ToIntArray(asTriangles: true));
+        return Triangles(sheet.Source, corner => new Point2d(places[corners[corner]]));
     }
 
     // --- [RENEWAL]
 
+    [Description("Lays the faces an edit adds to a wall, as the last part of the undo step of that edit. A cut, a split and a union are heard alike")]
     public static IO<Unit> Follow(RhinoDoc doc, string label)
-        => Commits.Follow(doc, label, DocumentEvents.ObjectReplaced.In(doc).Choose(static change => Some(change.Added.Id)),
+        => Commits.Follow(doc, label, DocumentEvents.ObjectAdded.In(doc).Choose(static change => Optional(change.TheObject)
+                .Filter(static made => !made.IsInstanceDefinitionGeometry && made.HasTextureMapping()).Map(static made => made.Id)),
             ids => Renew(doc, label, ids.Filter(id => doc.Objects.FindId(id) is not null).Strict()).Map(unit));
 
+    [Description("Lays the faces these objects have gained since they were laid, in one undo step, and answers how many mappings changed. Faces that stand keep their courses, and a new one goes on from its neighbor")]
     public static IO<int> Renew(RhinoDoc doc, string label, Seq<Guid> objects)
         => (from units in DocumentUnits.Read(doc)
-            from rows in objects.Distinct().Strict().MapM(id => Renewed(doc, units, id))
+            from rows in objects.Distinct().Strict().MapM(id => Calls.Of(() => doc.Objects.FindId(id)).Bind(found => TexturePlacement.Read(found)
+                .Bind(held => held.Filter(static row => row.Mapping.MappingType is TextureMappingType.MeshMappingPrimitive).Strict().ChooseM(row => Renewed(doc, units, found.Geometry, row)))
+                .Map(renewed => renewed.Map(placed => (Owner: id, Placed: placed)).Strict())))
             let laid = rows.Flatten().Strict()
-            from saved in unless(laid.IsEmpty, Commits.Commit(doc, label, laid.IterM(row => Calls.Of(() => doc.Objects.FindId(row.Owner)).Bind(row.Placed.Assign))).Map(static _ => unit)).As()
+            from saved in unless(laid.IsEmpty, Commits.Commit(doc, label, laid.IterM(row => Calls.Of(() => doc.Objects.FindId(row.Owner)).Bind(row.Placed.Assign)))).As()
             select laid.Count).Bracket().OnMainThread;
-
-    private static IO<Seq<(Guid Owner, TexturePlacement Placed)>> Renewed(RhinoDoc doc, DocumentUnits units, Guid owner)
-        => from found in Calls.Of(() => doc.Objects.FindId(owner))
-           from held in TexturePlacement.Read(found)
-           from rows in held.Filter(static row => row.Mapping.MappingType is TextureMappingType.MeshMappingPrimitive).Strict()
-               .MapM(earlier => Renewed(doc, units, found.Geometry, earlier))
-           select rows.Somes().Map(placed => (owner, placed)).Strict();
 
     private static IO<Option<TexturePlacement>> Renewed(RhinoDoc doc, DocumentUnits units, GeometryBase shape, TexturePlacement earlier) {
         Transform repeated = earlier.Mapping.UvwTransform;
         double width = 1d / double.Hypot(repeated.M00, repeated.M01);
         double slack = 2d * units.Tolerances.Absolute + width / (1 << 16);
-        return Datum(earlier, slack).Bind(datum => datum.Match(Some: Relaid, None: static () => IO.pure(Option<TexturePlacement>.None)));
+        return earlier.Sheet.Bind(sheet => sheet.Filter(mesh => Textured(mesh).Map(static face => new WallFace(face, [])).MaxBy(static face => face.Area)?.Holds(slack) is true)
+            .Match(Some: Followed, None: static () => IO.pure(Option<TexturePlacement>.None)));
 
-        IO<Option<TexturePlacement>> Relaid(UnfoldedPlacement placement)
-            => from parts in Tessellated(doc, shape)
-               from sheet in placement.Unfolded(units.Tolerances, parts)
-               let corners = Corners(sheet)
-               from kept in Kept(earlier, corners, slack)
-               from mapping in kept.ForAll(static start => start.IsSome)
-                   ? IO.pure(Option<TextureMapping>.None)
-                   : MeshMapping(placement.Frame, repeated, width, corners.Zip(Starts(sheet, kept), static (face, start) =>
-                       face.Map(corner => (corner.At, new Point2d(start * new Point3d(corner.Lengths.X, corner.Lengths.Y, 0d)))).Strict()).Strict()).Map(static made => Some(made))
-               select mapping.Map(made => new TexturePlacement(earlier.Channel, made));
+        IO<Option<TexturePlacement>> Followed(Mesh sheet)
+            => from moved in IO.lift(Fin<Transform> () => earlier.Mapping.PrimitiveTransform.TryGetInverse(out Transform placed)
+                   ? earlier.Local.IfNone(Transform.Identity) * placed : Fault.Of(RhinoReason.Invalid, earlier.Mapping.PrimitiveTransform))
+               from standing in Calls.Accepted(() => sheet.Transform(moved))
+               from wall in Tessellated(doc, shape, Transform.Identity)
+               from faces in IO.lift(() => Held(sheet, wall))
+               from datum in IO.lift(() => {
+                   Plane level = Plane.WorldXY;
+                   bool stands = faces.ForAll(face => face.Rests(slack) && face.Holds(slack)) && wall.Vertices.ToPoint3dArray().All(at => sheet.ClosestPoint(at).DistanceTo(at) <= slack);
+                   return Conversions.Present(!stands && level.Transform(moved), new UnfoldedPlacement { Frame = level, Up = moved * Vector3d.ZAxis });
+               })
+               from renewed in datum.Traverse(placement => placement.Continued(units.Tolerances, wall, faces, slack)
+                   .Bind(laid => MeshMapping(placement.Frame, repeated, width, laid)).Map(mapping => new TexturePlacement(earlier.Channel, mapping))).As()
+               select renewed;
     }
 
-    private static IO<Option<UnfoldedPlacement>> Datum(TexturePlacement earlier, double slack)
-        => Scopes.Acquired(Calls.Maybe(() => earlier.Mapping.TryGetMappingMesh(out Mesh? held) ? held : null)).Map(sheet => sheet.Filter(mesh => HoldsLengths(mesh, slack)).Bind(_ => {
-            Transform moved = earlier.Local.IfNone(Transform.Identity);
-            Plane level = Plane.WorldXY;
-            return Conversions.Present(earlier.Mapping.PrimitiveTransform.TryGetInverse(out Transform placed) && level.Transform(moved * placed),
-                new UnfoldedPlacement { Frame = level, Up = moved * Vector3d.ZAxis });
-        }));
-
-    private static bool HoldsLengths(Mesh sheet, double slack) {
-        Point3d[] points = sheet.Vertices.ToPoint3dArray();
-        MeshFace largest = sheet.Faces.MaxBy(face => Vector3d.CrossProduct(points[face.C] - points[face.A], points[face.D] - points[face.B]).Length);
-        return Seq((From: largest.A, To: largest.B), (From: largest.B, To: largest.C), (From: largest.C, To: largest.A)).ForAll(side =>
-            double.Abs(points[side.From].DistanceTo(points[side.To]) - new Point2d(sheet.TextureCoordinates[side.From]).DistanceTo(new Point2d(sheet.TextureCoordinates[side.To]))) <= slack);
+    private static Seq<WallFace> Held(Mesh sheet, Mesh wall) {
+        const double Inset = 1d / 64d;
+        const double Span = 1d - 3d * Inset;
+        return Triangles(wall, static _ => Point2d.Origin).Map(face => {
+            Seq<(Vector3d Offset, Point2d Lengths)> read = Seq((Along: 0d, Up: 0d), (Along: Span, Up: 0d), (Along: 0d, Up: Span)).Map(share => {
+                Point3d at = face[0].At + (Inset + share.Along) * (face[1].At - face[0].At) + (Inset + share.Up) * (face[2].At - face[0].At);
+                MeshPoint found = sheet.ClosestMeshPoint(at, 0d);
+                return (found.Point - at, new Point2d(TexturePlacement.CoordinatesAt(found)));
+            }).Strict();
+            (Vector2d along, Vector2d up) = ((read[1].Lengths - read[0].Lengths) / Span, (read[2].Lengths - read[0].Lengths) / Span);
+            Point2d first = read[0].Lengths - Inset * (along + up);
+            return new WallFace([(face[0].At, first), (face[1].At, first + along), (face[2].At, first + up)], read.Map(static row => row.Offset).Strict());
+        }).Strict();
     }
 
-    private static IO<Seq<Option<Transform>>> Kept(TexturePlacement earlier, Seq<Seq<(Point3d At, Point2d Lengths)>> faces, double slack) {
-        return from lengths in IO.lift(Fin<Transform> () => earlier.Mapping.UvwTransform.TryGetInverse(out Transform inverse) switch {
-            true => inverse,
-            false => Fault.Of(RhinoReason.Invalid, earlier.Mapping.UvwTransform),
-        })
-               let inner = faces.Map(static face => Seq((Along: 0.1d, Up: 0.1d), (Along: 0.8d, Up: 0.1d), (Along: 0.1d, Up: 0.8d)).Map(share => (
-                   At: face[0].At + share.Along * (face[1].At - face[0].At) + share.Up * (face[2].At - face[0].At),
-                   Lengths: face[0].Lengths + share.Along * (face[1].Lengths - face[0].Lengths) + share.Up * (face[2].Lengths - face[0].Lengths))).Strict()).Strict()
-               from found in earlier.Evaluate(inner.Flatten().Map(static corner => (corner.At, Vector3d.Zero)).Strict())
-               let rows = inner.Zip(toSeq(found.Chunk(3)), (corners, read) => corners.Zip(toSeq(read), (corner, at) =>
-                   (Sheet: new Point3d(corner.Lengths.X, corner.Lengths.Y, 0d), Held: lengths * at.Texture)).Strict()).Strict()
-               let starts = toSeq(rows.OrderByDescending(static row => Vector3d.CrossProduct(row[1].Sheet - row[0].Sheet, row[2].Sheet - row[0].Sheet).Length))
-                   .Fold(Seq<Transform>(), (held, row) => held.Exists(start => Fits(start, row)) || !Fits(Matched(row), row) ? held : held.Add(Matched(row)))
-               select rows.Map(row => starts.Find(start => Fits(start, row))).Strict();
+    private IO<Seq<Seq<(Point3d At, Point2d Lengths)>>> Continued(Tolerances tolerances, Mesh wall, Seq<WallFace> faces, double slack)
+        => Unfolded(tolerances, [wall]).Map(sheet => {
+            Seq<Seq<(Point3d At, Point2d Lengths)>> flat = Unrolled(sheet);
+            ILookup<int, (WallFace Face, int Index)> kept = faces.Map(static (face, index) => (Face: face, Index: index)).Filter(row => row.Face.Stands(slack)).ToLookup(row => sheet.Pieces[row.Index]);
+            FrozenSet<int> stands = kept.SelectMany(static piece => piece).Select(static row => row.Index).ToFrozenSet();
+            return faces.Map((face, index) => stands.Contains(index) ? face.Corners : Joined(face.Center, index)).Strict();
 
-        bool Fits(Transform start, Seq<(Point3d Sheet, Point3d Held)> row) => row.ForAll(at => (start * at.Sheet).DistanceTo(at.Held) <= slack);
+            Seq<(Point3d At, Point2d Lengths)> Joined(Point3d center, int index) {
+                Transform start = kept.Contains(sheet.Pieces[index]) ? Across(kept[sheet.Pieces[index]].MinBy(row => row.Face.Center.DistanceToSquared(center) / row.Face.Area)) : Transform.Identity;
+                return flat[index].Map(corner => (corner.At, new Point2d(start * Raised(corner.Lengths)))).Strict();
+            }
 
-        static Transform Matched(Seq<(Point3d Sheet, Point3d Held)> row) {
-            (Vector3d sheet, Vector3d held) = (row[1].Sheet - row[0].Sheet, row[1].Held - row[0].Held);
-            return Transform.Translation(row[0].Held - Point3d.Origin)
-                * Transform.Rotation(double.Atan2(held.Y, held.X) - double.Atan2(sheet.Y, sheet.X), Vector3d.ZAxis, Point3d.Origin)
-                * Transform.Translation(Point3d.Origin - row[0].Sheet);
-        }
-    }
+            Transform Across((WallFace Face, int Index) row) => Transform.PlaneToPlane(Based(flat[row.Index]), Based(row.Face.Corners));
 
-    private static Seq<Transform> Starts(UnfoldedMesh sheet, Seq<Option<Transform>> kept) {
-        Point3d[] centers = [.. Enumerable.Range(0, sheet.Source.Faces.Count).Select(sheet.Source.Faces.GetFaceCenter)];
-        ILookup<int, (int Face, Transform Start)> held = kept.Map(static (start, face) => start.Map(at => (Face: face, Start: at))).Somes().ToLookup(row => sheet.Pieces[row.Face]);
-        return kept.Map((start, face) => start.IfNone(() =>
-            toSeq(held[sheet.Pieces[face]].OrderBy(row => centers[row.Face].DistanceToSquared(centers[face])).Take(1)).Head.Map(static row => row.Start).IfNone(Transform.Identity))).Strict();
-    }
+            static Plane Based(Seq<(Point3d At, Point2d Lengths)> face) => new(Raised(face[0].Lengths), Raised(face[1].Lengths), Raised(face[2].Lengths));
+
+            static Point3d Raised(Point2d at) => new(at.X, at.Y, 0d);
+        });
 }

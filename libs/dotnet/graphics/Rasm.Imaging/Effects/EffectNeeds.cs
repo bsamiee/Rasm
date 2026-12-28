@@ -103,12 +103,12 @@ public sealed record EffectNeeds {
 }
 
 public sealed record EffectFiles(FileCache<PixelFrame> Images, FileCache<ColorTransform> Luts, FileCache<PictureSequence> Clips) {
-    internal static FileRules Picture { get; } = new(FileChoice.Open) { Kinds = [("Image", toSeq(ImageFile.Extensions).Strict())] };
+    internal static FileRules Picture { get; } = new(FileChoice.Open) { Kinds = [("Image", toSeq(PictureFile.Extensions).Strict())] };
 
     public Func<string, IO<string>> Resolve { get; init; } = static path => IO.pure(path);
 
     public static EffectFiles Create(int capacity = 16, Option<Func<string, IO<PixelFrame>>> image = default)
-        => new(new FileCache<PixelFrame>(image.IfNone(static path => ImageFile.Read(path)), capacity), new FileCache<ColorTransform>(LutFormat.Read, capacity),
+        => new(new FileCache<PixelFrame>(image.IfNone(static path => PictureFile.Read(path)), capacity), new FileCache<ColorTransform>(LutFormat.Read, capacity),
             new FileCache<PictureSequence>(Clip.Open, capacity));
 
     public IO<Unit> Check(EffectNeeds needs) => Read(needs).Map(unit);
