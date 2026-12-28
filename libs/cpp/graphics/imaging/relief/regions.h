@@ -116,8 +116,9 @@ static_assert(__builtin_offsetof(Region, half_extent) == 36U && __builtin_offset
 [[gnu::nothrow]] MEANING("Passes that measure the distance to the edge of drawn shapes, finer than a texel. The regions of that distance are the shapes") size_t imaging_outline_plan(
     const imaging_outline* _Nonnull outline, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Passes that find the connected regions of a picture and measure each. Numbers and regions the caller holds take another stock without a new search") size_t
-imaging_regions_plan(const imaging_region_search* _Nonnull search, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]]
+MEANING("Passes that find the connected regions of a picture and measure each. Numbers and regions the caller holds take another stock without a new search") RECORD(imaging_region_role) size_t
+    imaging_regions_plan(const imaging_region_search* _Nonnull search, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

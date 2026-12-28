@@ -76,8 +76,8 @@ extern "C" {
 
 // --- [PASS_ORDER]
 
-[[gnu::nothrow]] MEANING("Divides a frame into steps its fastest wave cannot outrun, and refuses one that needs more than 4,096") size_t simulation_waves_plan(
-    const simulation_wave_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Divides a frame into steps its fastest wave cannot outrun, and refuses one that needs more than 4,096") RECORD(simulation_wave_role) size_t
+    simulation_waves_plan(const simulation_wave_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 // --- [SOLVER]
 
