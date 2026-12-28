@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from typing import Annotated, Final, override
 
 import bpy
+from MaterialX.PyMaterialXCore import Document
 
 from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
