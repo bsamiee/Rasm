@@ -16,8 +16,8 @@ public sealed class InstancesTests {
 
     [Fact]
     public async Task PlacementRejectsAForeignDefinitionWithTheSameIndexAndName() {
-        using Point original = new(new Point3d(2d, 3d, 5d));
-        using Point other = new(new Point3d(7d, 11d, 13d));
+        using Rhino.Geometry.Point original = new(new Point3d(2d, 3d, 5d));
+        using Rhino.Geometry.Point other = new(new Point3d(7d, 11d, 13d));
         (int foreignIndex, int localIndex, Guid foreignId, Guid localId, Fin<Seq<Guid>> placement, int placed) = await RhinoHost.RunAsync(
             RhinoHost.Headless(source => RhinoHost.Headless(target =>
                 from foreign in IO.lift(() => source.InstanceDefinitions[source.InstanceDefinitions.Add("Marker", "", Point3d.Origin, [original])])
@@ -33,7 +33,7 @@ public sealed class InstancesTests {
 
     [Fact]
     public async Task AnInvalidTransformAfterAValidPlacementLeavesNoInstanceBehind() {
-        using Point point = new(Point3d.Origin);
+        using Rhino.Geometry.Point point = new(Point3d.Origin);
         (Fin<Seq<Guid>> result, int count) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from index in IO.lift(() => doc.InstanceDefinitions.Add("Pin", "", Point3d.Origin, [point]))
             let definition = doc.InstanceDefinitions[index]
@@ -102,7 +102,7 @@ public sealed class InstancesTests {
 
     [Fact]
     public async Task ExplodingOneLevelPreservesNestedWorldPlacement() {
-        using Point mark = new(new Point3d(2d, 3d, 5d));
+        using Rhino.Geometry.Point mark = new(new Point3d(2d, 3d, 5d));
         Transform inner = Transform.Translation(7d, 11d, 13d);
         Transform outer = Transform.Translation(17d, 19d, 23d) * Transform.Rotation(Math.PI / 2d, Vector3d.ZAxis, Point3d.Origin);
         (Guid childId, Guid definitionId, Point3d point, bool removed) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
@@ -138,7 +138,7 @@ public sealed class InstancesTests {
 
     [Fact]
     public async Task ExplodeLeavesBothDocumentsUnchangedWhenTheInstanceIsForeign() {
-        using Point mark = new(Point3d.Origin);
+        using Rhino.Geometry.Point mark = new(Point3d.Origin);
         (Guid id, Fin<Seq<Guid>> result, bool present, int placed) = await RhinoHost.RunAsync(RhinoHost.Headless(source => RhinoHost.Headless(target =>
             from definition in IO.lift(() => source.InstanceDefinitions[source.InstanceDefinitions.Add("Marker", "", Point3d.Origin, [mark])])
             let id = source.Objects.AddInstanceObject(definition.Index, Transform.Identity)

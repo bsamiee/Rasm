@@ -40,7 +40,7 @@ public sealed class MaterialSamplingTests(Fixtures fixtures) {
         _ = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             (from textures in MaterialSampling.Publish(maps, toSeq(expected.Keys), gamma: 2.2f, Written, new TextureProjection.Mapped(Channel, Wrap), UnitsNet.Length.FromMillimeters(2))
              from material in use(MaterialTexture.Create(doc, new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType), textures))
-             from held in IO.lift(() => Assert.All(expected.ToSeq(), row => {
+             from held in IO.lift(() => Assert.All(expected.AsIterable().ToSeq(), row => {
                  RenderTexture image = Assert.IsType<RenderTexture>(material.GetTextureFromUsage(row.Value.Slot), exactMatch: false);
                  Assert.True(material.GetTextureOnFromUsage(row.Value.Slot));
                  Assert.Equal((TextureProjectionMode.MappingChannel, Channel, Wrap), (image.GetProjectionMode(), image.GetMappingChannel(), image.GetWrapType()));

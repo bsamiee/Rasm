@@ -37,7 +37,7 @@ public sealed partial class EtoPaneHostTests {
     [LibraryImport("user32")]
     private static partial nint SendMessageW(nint window, uint message, nuint wParam, nint lParam);
 
-    private static void MovePointer(Form owner, PointF at) {
+    private static void MovePointer(Eto.Forms.Form owner, PointF at) {
         const uint MouseMove = 0x0200;
         nint window = owner.NativeHandle;
         Eto.Drawing.Point pixels = Eto.Drawing.Point.Round(at * owner.LogicalPixelSize);

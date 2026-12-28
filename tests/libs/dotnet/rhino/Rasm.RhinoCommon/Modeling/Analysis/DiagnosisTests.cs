@@ -13,7 +13,8 @@ public sealed class DiagnosisTests {
             double gap = ModelGrid.Model.Absolute * (1d + (beyond ? deviation : -deviation) / 1000d);
             using PolylineCurve open = new([Point3d.Origin, new(width, 0, 0), new(width, depth, 0), new(0, depth, 0), new(0, 0, gap)]);
             Diagnosis diagnosis = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, open));
-            using Curve repaired = await RhinoHost.RunAsync(diagnosis.Repair.Run(ModelGrid.Model, open));
+            using GeometryBase copy = await RhinoHost.RunAsync(diagnosis.Repair.Run(ModelGrid.Model, open));
+            Curve repaired = Assert.IsAssignableFrom<Curve>(copy);
             Assert.Equal(!beyond, diagnosis.Defects.Exists(static defect => defect.Kind == DefectKind.OpenCurve));
             Assert.Equal((!beyond, false), (repaired.IsClosed, open.IsClosed));
             Assert.Equal(2d * (width + depth), repaired.GetLength(), 2d * ModelGrid.Model.Absolute);
@@ -69,7 +70,8 @@ public sealed class DiagnosisTests {
             Assert.Equal(DefectKind.UnusedVertices, stray.Kind);
             Assert.Equal(Enumerable.Range(used.Length, strays.Length).Select(static index => new ComponentIndex(ComponentIndexType.MeshVertex, index)),
                 stray.At.OrderBy(static at => at.Index));
-            using Mesh repaired = await RhinoHost.RunAsync(found.Repair.Run(ModelGrid.Model, mesh));
+            using GeometryBase copy = await RhinoHost.RunAsync(found.Repair.Run(ModelGrid.Model, mesh));
+            Mesh repaired = Assert.IsType<Mesh>(copy);
             Assert.Equal(used.Order(), repaired.Vertices.ToPoint3dArray().Order());
             Assert.Equal((6, used.Length + strays.Length), (repaired.Faces.Count, mesh.Vertices.Count));
         }, iter: 16);

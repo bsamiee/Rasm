@@ -99,6 +99,6 @@ public sealed class SectionTests {
         Assert.All(behind, line => Assert.True(line.Behind.IsSome));
         Assert.Equal(2.5d, behind.Choose(static line => line.Behind).Map(static span => span.T0).Min(double.PositiveInfinity), ModelGrid.Model.Absolute);
 
-        static Guid Defined(RhinoDoc doc, string name, GeometryBase part) => doc.InstanceDefinitions[doc.InstanceDefinitions.Add(name, "", Point3d.Origin, part)].Id;
+        static Guid Defined(RhinoDoc doc, string name, GeometryBase part) => doc.InstanceDefinitions[doc.InstanceDefinitions.Add(name, "", Point3d.Origin, [part])].Id;
     }
 }

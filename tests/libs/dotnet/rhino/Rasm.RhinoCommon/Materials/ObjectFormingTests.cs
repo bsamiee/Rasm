@@ -28,15 +28,15 @@ public sealed class ObjectFormingTests(Fixtures fixtures) {
                 return Seq(doc.Objects.AddBox(new Box(new BoundingBox(0, 0, 0, 4, 0.3, 3))), doc.Objects.AddBox(new Box(new BoundingBox(0, -7, 0, 3, -6.7, 2))));
             })
             from design in IO.lift(MaterialDesign.From("""{ "formed": [{ "stage": "material_rammed_earth", "base": "ochre" }] }"""))
-            from shared in new MaterialTarget.Surfaces(walls.Map(SurfaceTarget.Whole)).Assign(doc, new MaterialFinish(design) { Texels = 512 })
+            from assigned in new MaterialTarget.Surfaces(walls.Map(SurfaceTarget.Whole)).Assign(doc, new MaterialFinish(design) { Texels = 512 })
             let one = new MaterialTarget.Surfaces(SurfaceTarget.Whole(walls[0]))
             from formed in forming.Assign(doc, one)
-            from released in ObjectForming.Release(doc, one)
-            from left in Contents.Rows<FormedMaterial>(doc).Map(static rows => rows.Count)
+            from release in ObjectForming.Release(doc, one)
+            from remaining in Contents.Rows<FormedMaterial>(doc).Map(static rows => rows.Count)
             from after in Worn(doc, walls)
             from undone in Calls.Accepted(doc.Undo)
             from back in Worn(doc, walls)
-            select (shared.Id, Assert.Single(formed).Id, released, left, Seq(after, back))));
+            select (assigned.Id, Assert.Single(formed).Id, release, remaining, Seq(after, back))));
 
         Assert.Equal(((1, 0), 0), (released, left));
         Assert.Equal<Seq<Guid>>([[shared, shared], [own, shared]], worn);

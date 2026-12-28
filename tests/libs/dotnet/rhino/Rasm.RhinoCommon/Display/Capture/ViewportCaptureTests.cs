@@ -84,7 +84,7 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
             select unit));
 
         static double Variation(Vector4[,] light)
-            => Enumerable.Range(0, light.GetLength(0)).Sum(y => Enumerable.Range(1, light.GetLength(1) - 1).Sum(x => (double)float.Abs(light[y, x].Y - light[y, x - 1].Y)));
+            => (from y in Enumerable.Range(0, light.GetLength(0)) from x in Enumerable.Range(1, light.GetLength(1) - 1) select (double)float.Abs(light[y, x].Y - light[y, x - 1].Y)).Sum();
     }
 }
 #endif
