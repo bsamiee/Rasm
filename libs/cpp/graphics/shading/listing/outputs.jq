@@ -57,7 +57,7 @@ def list($member; $drawn): ($member.part | reference | if $drawn then {anyOf: [.
 def indexed: {type: "object", patternProperties: {"^\\[[0-9]+\\]$": true}, additionalProperties: false};
 
 def followed($member): {type: "object", properties: {
-    field: {type: "object", properties: {stage: {type: "string"}}},
+    field: {anyOf: [{type: "string", description: "Name of a field the look states under fields"}, {type: "object", properties: {stage: {type: "string"}}}]},
     lane: {enum: ["x", "y", "z", "w", "each", "luminance"]}, knots: answers($member), value: lanes($member), blend: {type: "string"}, measure: {type: "string"}, reach: {type: "string"}, follows: {type: "boolean"}, extent: {type: "array", items: {type: "number"}, minItems: 2, maxItems: 2}}, additionalProperties: false};
 
 def stated($book): . as $member
@@ -69,7 +69,8 @@ def stated($book): . as $member
       elif .kind == "choice" then {enum: (.cases | map(.name))} | if $member.flags then {anyOf: [., {type: "array", items: .}]} else . end
       elif .kind == "response" then {anyOf: [lanes($member), answers($member), {type: "object", properties: {knots: answers($member), blend: {type: "string"}, measure: {type: "string"}}, additionalProperties: false}]}
       elif .names != null then {anyOf: [lanes($member), {type: "string", description: (if .names == "word" then "A word other lists join it by" elif .names == "surface" then "Name of a surface" else "Name of an entry of \($member.names)" end)}]}
-      else {anyOf: [lanes($member), (($book.constants[.type] // {} | keys) | if . == [] then empty else {enum: .} end), followed($member), indexed]} end
+      else {anyOf: [lanes($member), (($book.constants[.type] // {} | keys) | if . == [] then empty else {enum: .} end), followed($member), indexed,
+          (select($member.lanes > 1 and $member.count == null) | {type: "array", items: {anyOf: [number($member), followed($member)]}, minItems: $member.lanes, maxItems: $member.lanes})]} end
     | . + ({title: $member.title, description: (if $member.meaning == "" then null else $member.meaning end)} | with_entries(select(.value != null)));
 
 def schema: . as $book
