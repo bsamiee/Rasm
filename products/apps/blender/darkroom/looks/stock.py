@@ -7,11 +7,10 @@ from typing import Final
 from expression import Error, Ok
 from msgspec.structs import replace
 
-from rasm.compositing.color import grading
 from rasm.compositing.effects.camera.glare import Bloom
 from rasm.compositing.effects.camera.lens import Vignette, VignetteFalloff
 from rasm.compositing.effects.color.exposure import Exposure
-from rasm.compositing.effects.color.primary import PrimaryGrade, Saturation, TonalZones, White, WhiteBalance
+from rasm.compositing.effects.color.primary import Contrast, Gain, Linear, PrimaryGrade, Saturation, Shift, TonalZones, White, WhiteBalance
 from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.effects.film.grain import FilmGrain
 from rasm.compositing.effects.film.halation import Halation
@@ -56,7 +55,7 @@ def balanced(temperature: float) -> WhiteBalance:
 
 def graded(contrast: float, *, offset: float = 0.0, gain: tuple[float, float, float] = (1.0, 1.0, 1.0)) -> PrimaryGrade:
     """Primary grade of scene light."""
-    return PrimaryGrade(linear=grading.Linear(offset=grading.Shift(master=offset), gain=grading.Gain(color=gain), contrast=grading.Contrast(master=contrast)))
+    return PrimaryGrade(linear=Linear(offset=Shift(master=offset), gain=Gain(color=gain), contrast=Contrast(master=contrast)))
 
 
 def shaded_corners(*, size: float, feather: float, amount: float, highlights: float) -> Vignette:

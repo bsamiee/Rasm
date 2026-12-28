@@ -21,8 +21,6 @@ from rasm.blender_host.addons import Registered
 from rasm.blender_host.compositing import PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.scenes import assign
-from rasm.compositing.color.grading import Contrast, Gain, LiftGammaGain, Linear, Log, Shift, Strength, Zone
-from rasm.compositing.color.tone_curves import Drago, Hable, Reinhard, Sigmoid
 from rasm.compositing.color.transforms import from_ycc, st2084, ycc
 from rasm.compositing.effects.camera.flares import lens_flare, LensFlare, LightSource, SourceKind
 from rasm.compositing.effects.camera.glare import Streaks, streaks
@@ -35,17 +33,32 @@ from rasm.compositing.effects.color.display import HDRPeakMapping, peak_mapping,
 from rasm.compositing.effects.color.dither import diffuse, Dither, dither, DitherMethod
 from rasm.compositing.effects.color.exposure import Exposure, exposure, gain, LATER
 from rasm.compositing.effects.color.posterize import OrderedDither, Posterize, posterize
-from rasm.compositing.effects.color.primary import primary_grade, PrimaryGrade, Saturation, saturation, Style, tonal_zones, TonalZones
-from rasm.compositing.effects.color.tone import Curve, KhronosPBRNeutral, neutral, tone_curve, ToneCurve, Tony, tony
+from rasm.compositing.effects.color.primary import (
+    Contrast,
+    Gain,
+    LiftGammaGain,
+    Linear,
+    Log,
+    primary_grade,
+    PrimaryGrade,
+    Saturation,
+    saturation,
+    Shift,
+    Strength,
+    Style,
+    tonal_zones,
+    TonalZones,
+    Zone,
+)
+from rasm.compositing.effects.color.tone import Curve, Drago, Hable, KhronosPBRNeutral, neutral, Reinhard, Sigmoid, tone_curve, ToneCurve, Tony, tony
 from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.effects.film.grain import film_grain, FilmGrain
 from rasm.compositing.effects.film.stocks import film_stock, FilmStock, STOCKS
 from rasm.compositing.effects.filters.detail import Sharpen, sharpen
 from rasm.compositing.effects.fog import Fog, fog
-from rasm.compositing.effects.halftone import Halftone, halftone
+from rasm.compositing.effects.halftone import Dot, Halftone, halftone
 from rasm.compositing.effects.warping.transform import CornerPin, Perspective, Transform, transform
 from rasm.compositing.operations.blending import Blend
-from rasm.compositing.operations.halftones import Dot
 from rasm.compositing.operations.optics import Iris
 from rasm.datablocks.animation.curves import sample
 from rasm.datablocks.ids.references import IdName
