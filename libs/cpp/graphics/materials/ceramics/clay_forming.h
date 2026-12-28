@@ -37,14 +37,14 @@ typedef struct SUBJECT(relief) material_clay_crack {
 
 typedef struct SUBJECT(form) material_forming {
     uint32_t name WORD("Name a lot finds it by");
+    float lamination PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between the layers an auger or a press left, along which a broken face steps, 0 for clay thrown or molded soft")
+        USUAL(0.0F, 0.01F);
     material_clay_mark_rows marks MEANING("Marks of the tools and the hand, in any number");
     material_spots sand MEANING("Sand of the mold or the table bonded to the face");
     material_patches bare MEANING("Places that came away without their sand");
     material_spots pores MEANING("Pits left where grains fell or burned out");
     material_roughness swell MEANING("Departure of the face from flat");
     material_clay_crack crack;
-    float lamination PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between the layers an auger or a press left, along which a broken face steps, 0 for clay thrown or molded soft")
-        USUAL(0.0F, 0.01F);
     uint32_t seed SEED("Draw of the mold");
 #ifdef __METAL_VERSION__
     auto shaped(const Surface_state held, const float skin, const float cracked = 0.0F) const -> Surface_state;
