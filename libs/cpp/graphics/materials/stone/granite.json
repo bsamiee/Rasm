@@ -95,7 +95,7 @@
             "glance": 0.6,
             "luster_roughness": 0.25
         },
-        "groundmass": { "body": { "free_path": [0.00015, 6e-5, 6e-5], "ior": 1.56, "roughness": 0.05, "hardness": 0.62 }, "spread": 0.35 }
+        "groundmass": { "body": { "color": [0.1, 0.022, 0.024], "free_path": [0.00015, 6e-5, 6e-5], "ior": 1.56, "roughness": 0.05, "hardness": 0.62 }, "spread": 0.35 }
     },
     "material_granite_phase": {
         "mica": { "growth": { "habit": "flake" }, "mineral": "mica" },
@@ -108,7 +108,7 @@
         "pyroxene": { "growth": { "habit": "anhedral", "generation": 2 }, "mineral": "pyroxene" },
         "moonstone": { "growth": { "habit": "subhedral", "generation": 1 }, "mineral": "moonstone" },
         "tigers_eye": { "growth": { "habit": "anhedral", "generation": 1 }, "mineral": "tigers_eye" },
-        "groundmass": { "growth": { "habit": "anhedral", "generation": 2 }, "mineral": "groundmass" }
+        "groundmass": { "growth": { "habit": { "base": "anhedral", "size": 0.00022, "spread": 0.35 }, "generation": 2 }, "mineral": "groundmass" }
     },
     "material_layering": {
         "gneiss": {
@@ -261,7 +261,7 @@
             "phases": [
                 { "name": "pyroxene", "base": "pyroxene", "growth": { "habit": { "base": "lath", "size": 0.001, "spread": 0.5 }, "population": { "share": 0.03 }, "generation": 0 }, "mineral": { "body": { "color": [0.012, 0.01, 0.01] } } },
                 { "name": "plagioclase", "base": "plagioclase", "growth": { "habit": { "base": "euhedral", "size": 0.0021, "spread": 0.8 }, "population": { "share": 0.22 } }, "mineral": { "body": { "color": [0.56, 0.4, 0.35] }, "core": [0.46, 0.28, 0.24] } },
-                { "name": "groundmass", "base": "groundmass", "growth": { "habit": { "size": 0.00022, "spread": 0.35 }, "population": { "share": 0.75 } }, "mineral": { "body": { "color": [0.1, 0.022, 0.024] } } }
+                { "name": "groundmass", "base": "groundmass", "growth": { "population": { "share": 0.75 } } }
             ],
             "growth": { "confluent": 1, "seed": 19 },
             "synonyms": ["porfido rosso antico", "lapis porphyrites"]
