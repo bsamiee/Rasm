@@ -5,7 +5,6 @@ using LinqToDB.DataProvider.SQLite;
 using LinqToDB.Mapping;
 using Microsoft.Data.Sqlite;
 using NodaTime;
-using Rasm.Sqlite.Search;
 using Rasm.Storage.Records;
 using Rasm.Traversals;
 using SQLitePCL;
