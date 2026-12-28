@@ -45,6 +45,7 @@ public sealed record Flakes(
     public float Additivity { get; init; }
 
     [Description("Flakes of a level one pixel holds before it takes their mean, and 0 draws every flake")]
+    [Range(0d, double.PositiveInfinity)]
     public float Crowding { get; init; } = 4f;
 
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
@@ -59,8 +60,7 @@ public sealed record Flakes(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Elements.IsEmpty ? Option<EffectResult>.None
-            : from look in Fault.Unless(Softness is >= 0f and <= 1f && Additivity is >= 0f and <= 1f && Crowding >= 0f, ImagingReason.Range, (Softness, Additivity, Crowding))
-              from outline in Outline.Map(static shape => shape with { Placement = shape.Placement with { Center = UnitPoint.Center } })
+            : from outline in Outline.Map(static shape => shape with { Placement = shape.Placement with { Center = UnitPoint.Center } })
                   .Traverse(shape => shape.Field(context.Canvas).Map(field => (Field: field, Radius: shape.Reach(context.Canvas, Vector2.Zero)))).As()
               from colors in context.Ramp(Colors)
               from placed in context.Populated(input, Elements, Clusters, Clock.At(context).Held)

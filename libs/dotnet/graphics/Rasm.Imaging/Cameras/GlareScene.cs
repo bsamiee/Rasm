@@ -69,6 +69,7 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
     [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
     [Description("Where dirt and drops lie on the front of the lens, which light up by the factor of the glare")] public Coverage Soil { get; init; } = CoverageSource.Soil.Default;
     [Description("Angle the greater side of the picture spans, by which the air and the eye scatter. That of the camera where none is stated, or 45 degrees")]
+    [Range(0d, double.Tau, MinimumIsExclusive = true)]
     public Option<Angle> Field { get; init; }
 
     private bool Spreads => Strength > 0f && (Glare.Air.Scatters || Causes.Exists(static cause => !cause.Dark));
@@ -97,8 +98,7 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         double radian = Radian(context);
-        return from seen in Fault.Unless(Field.ForAll(static angle => angle > Angle.Zero), ImagingReason.Range, Field)
-               from near in Lit(input, context, radian)
+        return from near in Lit(input, context, radian)
                from far in Spreads && context.Window.IsSome ? Afar(input, context, radian).Map(Some) : Option<(Picture Light, int Halvings)>.None
                from soil in Soiled.Traverse(held => held.Plane(input, context)).As()
                select Some<EffectResult>(context.Encoded(!Spreads ? near.Light : new Picture.Filtered(near.Light, near.Spread with {

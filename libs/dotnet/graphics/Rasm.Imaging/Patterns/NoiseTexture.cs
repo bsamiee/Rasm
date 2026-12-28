@@ -163,7 +163,7 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
     [Description("Light lost as the glow cools, from constant brightness to the fourth power of absolute temperature")]
     [Range(0d, 1d)]
     public float Cooling { get; init; }
-    public Option<float> Extinction { get; init; }
+    [Range(0d, double.PositiveInfinity)] public Option<float> Extinction { get; init; }
 
     public EffectNeeds Needs
         => Noise.Animated || (Warp is not 0f && Bend.Animated) || VortexShape.Exists(static shape => shape.Spin is not 0f) ? Clock.Needs : EffectNeeds.None;
@@ -172,13 +172,7 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
     public Option<EffectReach> Reach(EffectContext context) => Step(context.Canvas) is > 1 and var step ? new EffectReach(2 * step, step) : new EffectReach(0);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from vortex in Fault.Unless(!VortexShape.Exists(static shape => (float)shape.Radius is 0f || shape.Arms < 0), ImagingReason.Range, VortexShape)
-           from valid in Fault.Unless(
-               Contrast is >= 0f and < float.PositiveInfinity && Extinction.ForAll(static value => value is >= 0f and < float.PositiveInfinity)
-               && Cooling is >= 0f and <= 1f && Lit is >= 0f and <= 1f && Risen is >= 0f and <= 1f
-               && float.IsFinite(Warp) && float.IsFinite(Lean) && float.IsFinite(Shadow) && float.IsFinite(Level),
-               ImagingReason.Range, (Contrast, Extinction, Cooling, (Warp, Lean), (Shadow, Lit, Risen, Level)))
-           from colors in context.Ramp(Colors)
+        => from colors in context.Ramp(Colors)
            from glow in Incandescence.Traverse(emission => emission.Glow(context.Working, radiance: 4f * Cooling)).As()
            select Some<EffectResult>(new EffectResult.Layer(context.Field(new ProceduralField.DensityLayer(
                this, Clock.At(context).Held.TotalSeconds, context.Frame(Placement), context.Seeded(Seed), colors, glow, context.Encoding,

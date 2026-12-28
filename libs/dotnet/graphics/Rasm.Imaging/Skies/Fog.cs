@@ -33,8 +33,10 @@ public closed record Fog : IEffect<Fog> {
         [Range(0d, 20d)] public Varying<float> Density { get; init; } = 1f;
         [Description("Distance where fog begins")] public UnitsNet.Length Start { get; init; }
         [Description("Distance beyond the start where five percent of contrast remains at unit density")]
+        [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)]
         public UnitsNet.Length Visibility { get; init; } = UnitsNet.Length.FromMeters(300);
         [Description("Rise above the camera that reduces density by a factor of e. Below the camera it is even")]
+        [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)]
         public Option<UnitsNet.Length> ScaleHeight { get; init; }
         [Description("Direction toward the sun in world space")]
         public Vector3 Sun { get; init; } = Vector3.UnitZ;
@@ -100,11 +102,7 @@ public closed record Fog : IEffect<Fog> {
         }).Map(layer => layer.Map(EffectResult (held) => new EffectResult.Layer(context.Diffused(held, input, Diffusion))));
 
     private Fin<ProceduralField.Fog> Lying(Depth depth, Picture input, EffectContext context)
-        => from valid in Fault.Unless(depth.Visibility > UnitsNet.Length.Zero && depth.Density.Value is >= 0f and <= 20f,
-               ImagingReason.Range, (depth.Visibility, depth.Density.Value))
-           from height in Fault.Unless(depth.ScaleHeight.ForAll(static value => value > UnitsNet.Length.Zero), ImagingReason.Range, depth.ScaleHeight)
-           from sky in Fault.Unless(depth.SunGlow >= 0f && depth.Forward is > -1f and < 1f && (depth.SunGlow is 0f || depth.Sun.LengthSquared() > 0f),
-               ImagingReason.Range, (depth.SunGlow, depth.Forward, depth.Sun))
+        => from sky in Fault.Unless(depth.SunGlow is 0f || depth.Sun.LengthSquared() > 0f, ImagingReason.Range, depth.Sun)
            from camera in context.View
            from guide in context.Required(PlaneRole.Depth)
            from density in context.Varied(input, depth.Density)

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -22,26 +23,25 @@ public enum GradientKind {
 public sealed record GradientFill(
     GradientKind Kind,
     FieldPlacement Placement,
-    [property: Description("Distance across from the center where the ramp ends, half the span of a linear ramp")][property: Usual(0.1d, 1.5d)] ShortSideLength Width,
-    [property: Description("Distance down from the center where a radial or box ramp ends")] ShortSideLength Height,
+    [property: Description("Distance across from the center where the ramp ends, half the span of a linear ramp")][property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)][property: Usual(0.1d, 1.5d)] ShortSideLength Width,
+    [property: Description("Distance down from the center where a radial or box ramp ends")][property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] ShortSideLength Height,
     ColorRamp Colors) : IEffect<GradientFill> {
     public static GradientFill Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(0.5f), ShortSideLength.Create(0.5f),
         Ramps.Threshold(new Unicolour(ColourSpace.Rgb, 0.39d, 0.58d, 0.93d, 0.3d), Fraction.MinValue, Fraction.MaxValue, eased: true));
 
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from sized in Fault.Unless(Width > 0f && Height > 0f, ImagingReason.Range, (Width, Height))
-           let across = Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitX * Width).Y
-           let up = Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitY * Height).Y
-           from colors in (Kind switch {
-               GradientKind.Linear => Placement.Way(context.Canvas, Vector2.UnitX * -(float)Width, Vector2.UnitX * Width).Y,
-               GradientKind.Radial when Width == Height => Placement.Radius(context.Canvas, Vector2.Zero, Vector2.UnitX * Width).Y,
-               GradientKind.Radial => Field.Hypot(across, up),
-               GradientKind.Angular => Placement.Turn(context.Canvas, Vector2.Zero, -Vector2.UnitX),
-               GradientKind.Box => Field.Max(Field.Abs(across), Field.Abs(up)),
-           }).Through(Kind is GradientKind.Angular ? Colors.Reversed() : Colors)
-           select Some<EffectResult>(new EffectResult.Layer(context.Painted(colors)));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        Field across = Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitX * Width).Y;
+        Field up = Placement.Way(context.Canvas, Vector2.Zero, Vector2.UnitY * Height).Y;
+        return (Kind switch {
+            GradientKind.Linear => Placement.Way(context.Canvas, Vector2.UnitX * -(float)Width, Vector2.UnitX * Width).Y,
+            GradientKind.Radial when Width == Height => Placement.Radius(context.Canvas, Vector2.Zero, Vector2.UnitX * Width).Y,
+            GradientKind.Radial => Field.Hypot(across, up),
+            GradientKind.Angular => Placement.Turn(context.Canvas, Vector2.Zero, -Vector2.UnitX),
+            GradientKind.Box => Field.Max(Field.Abs(across), Field.Abs(up)),
+        }).Through(Kind is GradientKind.Angular ? Colors.Reversed() : Colors).Map(colors => Some<EffectResult>(new EffectResult.Layer(context.Painted(colors))));
+    }
 }
 
 public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unicolour BottomRight, Unicolour BottomLeft) : IEffect<CornerGradient> {
@@ -74,8 +74,8 @@ public sealed record ColorPoint(UnitPoint Position, Unicolour Color) {
 }
 
 public sealed record ColorField(Seq<ColorPoint> Points,
-    [property: Description("Strength of the Gaussian falloff per squared short side")][property: Usual(0d, 20d)] float Falloff = 5f,
-    [property: Description("Dither amplitude in 8-bit code steps")] float Grain = 0.8f,
+    [property: Description("Strength of the Gaussian falloff per squared short side")][property: Range(0d, double.PositiveInfinity)][property: Usual(0d, 20d)] float Falloff = 5f,
+    [property: Description("Dither amplitude in 8-bit code steps")][property: Range(0d, double.PositiveInfinity)] float Grain = 0.8f,
     int Seed = 0) : IEffect<ColorField> {
     public static ColorField Default { get; } = new([
         new ColorPoint(new UnitPoint(Fraction.Clamped(0.2f), Fraction.Clamped(0.2f)), new Unicolour(ColourSpace.Rgb, 0.96d, 0.62d, 0.34d, 0.32d)),
@@ -93,8 +93,7 @@ public sealed record ColorField(Seq<ColorPoint> Points,
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from values in Fault.Unless(!Points.IsEmpty && Falloff >= 0f && float.IsFinite(Falloff) && float.IsFinite(Grain) && Grain >= 0f
-                && Points.ForAll(static point => float.IsFinite(point.Drift.X) && float.IsFinite(point.Drift.Y)), ImagingReason.Range, (Falloff, Grain))
+        => from stated in Fault.Unless(!Points.IsEmpty, ImagingReason.Range, nameof(Points))
            let time = Clock.At(context).Held.TotalSeconds
            select Some(context.Layer(
                new ProceduralField.ColorFieldLayer(Points.Map(point => (point.At(time), Gamut.StandardRgb.Linear(point.Color))).Strict(), Falloff, Grain, context.Seeded(Seed)) { Window = context.Window },

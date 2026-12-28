@@ -232,7 +232,8 @@ public sealed record Patches(
     }
 }
 
-public sealed record VortexField(int Arms, Angle Twist, ShortSideLength Radius, float Tunnel, float Spin) {
+public sealed record VortexField(
+    [property: Range(0, int.MaxValue)] int Arms, Angle Twist, [property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] ShortSideLength Radius, float Tunnel, float Spin) {
     public static VortexField Default { get; } = new(1, Angle.FromRadians(2.8d), ShortSideLength.Create(0.5f), 0.6f, 1f / float.Tau);
 
     public float Turns(double time) {
