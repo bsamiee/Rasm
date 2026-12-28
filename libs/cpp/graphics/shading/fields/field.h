@@ -28,7 +28,8 @@ struct Field_site : Surface_location {
             constexpr float straight = 0x1p-12F;
             const float3 size = metal::abs(side);
             const float whole = metal::max3(size.x, size.y, size.z);
-            return metal::select(float3(0.0F), size, size == whole && size.x + size.y + size.z - whole <= straight * whole);
+            const bool along = size.x + size.y + size.z - whole <= straight * whole;
+            return metal::select(float3(0.0F), size, size == whole && bool3(along));
         };
         return metal::max(alone(sides[0]), alone(sides[1]));
     }
