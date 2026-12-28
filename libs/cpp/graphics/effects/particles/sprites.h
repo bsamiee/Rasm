@@ -5,10 +5,14 @@
 #endif
 
 #include "graphics/effects/volumes/froxels.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -24,6 +28,52 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_sprite_shape : u
     effect_sprite_shape_picture MEANING("One of the caller's pictures over the piece, its colors premultiplied"),
     effect_sprite_shape_outline MEANING("One of the caller's pictures of distance to an outline, in half axes and negative inside. Crisp at any size")
 } effect_sprite_shape;
+
+typedef struct SUBJECT(light) effect_bokeh {
+    metal_iris_parameters iris MEANING("Opening the light of what is out of focus spreads over. A circumradius of 0 leaves a plain disc");
+    float fringe PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Difference in radius between red and blue") USUAL(-0.1F, 0.1F);
+    float clipping PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the opening the barrel hides at the edge of the frame") USUAL(0.0F, 0.6F);
+    float rim PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light a bright rim adds") USUAL(0.0F, 1.0F);
+    float rim_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius that rim takes") USUAL(0.1F, 0.4F);
+#ifdef __METAL_VERSION__
+    MEANING("Light of a disc of this radius at an offset from its middle, by channel, with what it covers. The place runs from -1 to 1 over the frame")
+    [[gnu::always_inline]] auto operator()(const float2 offset, const float radius, const float ramp, const float2 place) const -> float4 {
+        const float2 oblique = clipping * radius * place;
+        const auto outlines = iris_outline(iris);
+        const auto weights = iris_weights(iris, fringe);
+        const auto opening = [&](const float size) {
+            const float4 front = weights(outlines(offset), size, ramp);
+            return clipping > 0.0F ? metal::min(front, weights(outlines(offset - oblique), size, ramp)) : front;
+        };
+        const float4 disc = opening(radius);
+        const float4 bright = rim > 0.0F ? disc + rim * metal::max(disc - opening(radius * (1.0F - rim_width)), 0.0F) : disc;
+        return float4(bright.rgb, disc.a);
+    }
+#endif
+} effect_bokeh;
+
+typedef struct SUBJECT(motion) effect_flash {
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light of an exposure that a flash gives, 0 for none. What moves is then sharp within its streak");
+    float moment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "When it fires, from the opening of the shutter to its closing");
+    float decay PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Share of the exposure in which it falls to a third, so a bright head trails off along the way. 0 for one that is over at once")
+        USUAL(0.0F, 0.5F);
+#ifdef __METAL_VERSION__
+    MEANING("Mean of what an exposure sees, from what it sees between two moments before the shutter closes, as shares of it") template <typename Seen>
+    [[gnu::always_inline]] auto operator()(const Seen seen) const -> decltype(seen(float2(0.0F, 1.0F))) {
+        constexpr uint parts = 4U;
+        const float left = 1.0F - moment;
+        const float reach = decay > 0.0F ? -expm1(-left / decay) : 0.0F;
+        const auto before = [&](const uint part) { return decay > 0.0F ? metal::max(left + decay * metal::log(1.0F - reach * float(part) / float(parts)), 0.0F) : left; };
+        const auto lit = [&] {
+            const auto even = share < 1.0F ? (1.0F - share) * seen(float2(0.0F, 1.0F)) : decltype(seen(float2(0.0F)))(0.0F);
+            return fold(Steps<parts>(reach > 0.0F ? parts : 1U), even, [&](const uint part, const auto held) {
+                return held + share / (reach > 0.0F ? float(parts) : 1.0F) * seen(float2(before(part + 1U), before(part)));
+            });
+        };
+        return share > 0.0F ? lit() : seen(float2(0.0F, 1.0F));
+    }
+#endif
+} effect_flash;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_sprite_order : uint32_t {
     effect_sprite_order_middle MEANING("Near to far by the middle of each sprite"),
@@ -64,6 +114,8 @@ typedef struct SUBJECT(form) effect_sprites {
     packed_float3 sun SUPPLIED("Unit direction from a sphere to its light: right, up and toward the eye");
     shading_camera_view view SUPPLIED("Camera the sprites were placed by, and how the depth already drawn is stored");
     effect_froxels froxels SUPPLIED("How the slices of the volumes the sprites stand in are cut");
+    effect_bokeh bokeh MEANING("What the lens makes of a sprite its blur is wider than");
+    effect_flash flash;
 } effect_sprites;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_sprites_role : uint32_t {
@@ -95,8 +147,26 @@ typedef struct effect_sprite_grid {
 } effect_sprite_grid;
 
 static_assert(sizeof(effect_sprite) == 80U && alignof(effect_sprite) == 4U && __builtin_offsetof(effect_sprite, light) == 64U);
-static_assert(sizeof(effect_sprites) == 216U && alignof(effect_sprites) == 4U && __builtin_offsetof(effect_sprites, view) == 48U);
+static_assert(sizeof(effect_bokeh) == 52U && sizeof(effect_flash) == 12U && sizeof(effect_sprites) == 280U && alignof(effect_sprites) == 4U && __builtin_offsetof(effect_sprites, view) == 48U);
 static_assert(sizeof(effect_sprite_grid) == 68U && alignof(effect_sprite_grid) == 4U);
+
+MEANING("Pixels a sprite covers in full where it is sharp") static inline float effect_sprite_area(const effect_sprite sprite) {
+    const float side = sprite.axes.x * sprite.axes.w - sprite.axes.y * sprite.axes.z;
+    const float whole = side < 0.0F ? -side : side;
+    switch (sprite.shape) {
+    case effect_sprite_shape_disc:
+        return 3.14159265F * whole * (1.0F - sprite.softness * (1.0F - sprite.softness / 3.0F));
+    case effect_sprite_shape_sphere:
+    case effect_sprite_shape_outline:
+        return 3.14159265F * whole;
+    case effect_sprite_shape_gaussian:
+        return 6.28318531F / 9.0F * whole;
+    case effect_sprite_shape_sheet:
+    case effect_sprite_shape_picture:
+        break;
+    }
+    return 4.0F * whole;
+}
 
 // --- [PRESETS]
 

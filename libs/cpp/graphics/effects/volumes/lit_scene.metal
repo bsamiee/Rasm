@@ -328,20 +328,6 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
     constant uint& volume [[buffer(5)]],
     constant packed_uint3& extent [[buffer(6)]],
     const uint index [[thread_position_in_grid]]) {
-    const auto area = [](const effect_sprite sprite) -> float {
-        switch (sprite.shape) {
-        case effect_sprite_shape_disc:
-            return M_PI_F * (1.0F - sprite.softness * (1.0F - sprite.softness / 3.0F));
-        case effect_sprite_shape_sphere:
-        case effect_sprite_shape_outline:
-            return M_PI_F;
-        case effect_sprite_shape_sheet:
-        case effect_sprite_shape_picture:
-            return 4.0F;
-        case effect_sprite_shape_gaussian:
-            return math_tau / 9.0F;
-        }
-    };
     const auto shared = [&] {
         const effect_sprite sprite = sprites[index];
         const shading_camera_view camera = frame.view.camera;
@@ -350,8 +336,7 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
         const float3 point = world_point(camera, pixel, sprite.depth);
         const float2 footprint = pixel_footprint(camera.camera, sight, pixel);
         const float width = metal::fma(footprint.y, metal::distance(sight.origin, point), footprint.x);
-        const float4 axes(sprite.axes);
-        const float3 sent = float3(sprite.light) * (area(sprite) * metal::abs(wedge(axes.xy, axes.zw)) * width * width);
+        const float3 sent = float3(sprite.light) * (effect_sprite_area(sprite) * width * width);
         const uint3 cells(extent);
         const float3 share = matter[volume].box.share(point);
         const float3 at = share * float3(cells) - 0.5F;
