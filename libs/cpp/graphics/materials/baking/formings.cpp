@@ -67,12 +67,16 @@ private:
     auto stage_at(Placed at) const -> const Stage_inputs& { return stages_[at.surface - 1U]; }
 
     auto shows(std::size_t surfaces, float spanned) const -> bool {
-        const auto joins = [=](const Stage_inputs& stage) { return stage.second != 0U && std::is_eq(stage.spanned <=> spanned); };
+        const auto joins = [=](const Stage_inputs& stage) { return stage.second && std::is_eq(stage.spanned <=> spanned); };
         return std::ranges::any_of(stages_.first(surfaces), [](const Stage_inputs& stage) static { return stage.loss != material_loss_none; })
                && (spanned <= 0.0F || std::ranges::any_of(stages_, joins));
     }
 
     static auto beside(Placed at, std::size_t surface) -> Placed { return {.surface = surface, .place = at.place, .spanned = at.spanned}; }
+
+    auto second_of(Placed at) const -> std::optional<Placed> {
+        return stage_at(at).second.transform([=](std::size_t surface) { return beside(at, surface); });
+    }
 
     auto broken(const Formed_chain& chain, Placed at) -> std::optional<Found_break> { return chain.settled && stage_at(at).loss == material_loss_broken ? std::optional{break_at(at)} : std::nullopt; }
 
@@ -84,7 +88,7 @@ private:
     auto inputs_of(const Formed_chain& chain, Placed at) -> std::vector<Placed> {
         const auto& stage = stage_at(at);
         std::vector<Placed> inputs{ground_of(chain, at)};
-        inputs.append_range(std::views::concat(std::views::single(stage.second), stage.named) | std::views::transform([=](std::size_t surface) { return beside(at, surface); }));
+        inputs.append_range(std::views::concat(stage.second, stage.named) | std::views::transform([=](std::size_t surface) { return beside(at, surface); }));
         return inputs;
     }
 
@@ -139,15 +143,16 @@ private:
         const auto& stage = stage_at(at);
         const auto known = broken(chain, at);
         const auto ground = ground_of(chain, at);
+        const auto second = second_of(at);
         show_inputs(chain, at);
         const auto level = [&](Placed input) { return stage.spanned > 0.0F && at.spanned <= 0.0F && input.surface != 0U ? evened(input, stage.spanned) : 0U; };
         Forming_step step{
             .work = Forming_work::stage,
             .node = at.surface - 1U,
             .before = state_of(chain.states, ground),
-            .second = stage.second != 0U ? state_of(chain.states, beside(at, stage.second)) : 0U,
+            .second = second.transform([&](Placed input) { return state_of(chain.states, input); }).value_or(0U),
             .level = level(ground),
-            .second_level = level(beside(at, stage.second)),
+            .second_level = second.transform(level).value_or(0U),
             .named = named(chain, at),
             .spanned = at.spanned,
             .place = at.place,
@@ -196,10 +201,9 @@ private:
         std::vector<Exposed> rows{};
         const auto read = [&](this const auto& self, Placed at, material_loss_reading reading, bool fresh) -> std::size_t {
             const auto opened = [&] {
-                const auto& stage = stage_at(at);
                 const auto& step = chain.steps[at];
                 const auto ground = ground_of(chain, at);
-                const auto second = beside(at, stage.second);
+                const auto second = second_of(at).value_or(Placed{});
                 const auto unseen = [&](Placed input) { return fresh && !chain.shown.contains(input); };
                 rows.push_back({.at = at});
                 const auto row = rows.size();
@@ -247,7 +251,7 @@ private:
             const auto ground = ground_of(chain, row.at);
             auto step = chain.steps[row.at];
             step.before = row.before != 0U ? states[row.before] : state_of(starts, ground);
-            step.second = states[row.second];
+            step.second = row.second != 0U ? states[row.second] : second_of(row.at).transform([&](Placed input) { return state_of(starts, input); }).value_or(0U);
             step.after = states[worn] = ++values_;
             step.top = std::exchange(step.kept, 0U);
             step.mark = mark;
@@ -267,7 +271,7 @@ private:
             const bool fresh = surface != 0U && under.insert(surface).second;
             std::ranges::for_each(std::views::indices(fresh ? 1 : 0), [&](int) {
                 self(stages_[surface - 1U].before);
-                self(stages_[surface - 1U].second);
+                self(stages_[surface - 1U].second.value_or(0U));
             });
         };
         visit(event);
@@ -276,7 +280,7 @@ private:
         const auto bares = [&](const auto& numbered) {
             const auto& [index, stage] = numbered;
             const auto surface = static_cast<std::size_t>(index) + 1U;
-            return std::ranges::any_of(stage.named, lies) || (surface != event && !lies(surface) && (lies(stage.before) || lies(stage.second)));
+            return std::ranges::any_of(stage.named, lies) || (surface != event && !lies(surface) && (lies(stage.before) || lies(stage.second.value_or(0U))));
         };
         return std::ranges::any_of(std::views::enumerate(stages_.first(end_)), bares) ? 0U : event;
     }

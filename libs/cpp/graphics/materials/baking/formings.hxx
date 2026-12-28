@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -14,7 +15,7 @@ namespace graphics::materials {
 
 struct Stage_inputs {
     std::size_t before{};
-    std::size_t second{};
+    std::optional<std::size_t> second{};
     material_loss loss{};
     bool meets{true};
     float spanned{};

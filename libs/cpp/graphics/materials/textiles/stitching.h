@@ -133,7 +133,7 @@ private:
 #endif
 } material_stitching;
 
-typedef struct ROLE(finish, 0.05F) material_drawn_cloth {
+typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_drawn_cloth {
     material_stitching stitching MEANING("Stitches to come, laid before the cloth so its yarns crowd toward them");
     STAGE
 } material_drawn_cloth;

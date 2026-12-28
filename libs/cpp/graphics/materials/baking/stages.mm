@@ -401,7 +401,11 @@ auto Stages::open(std::shared_ptr<const Program> stated) -> void {
         const auto loss = library.loss_of(node.stage);
         const bool meets = loss == material_loss_none || (node.stage != weathering_stage && !repeats(node));
         const auto spanned = program->spans[static_cast<std::size_t>(index)];
-        Stage_inputs made{.before = node.before, .second = node.second, .loss = loss, .meets = meets, .spanned = spanned > 2.0F * texel ? spanned : 0.0F};
+        const auto definition = catalog.record(node.stage);
+        const bool joins = definition && definition->surfaces == 2U;
+        Stage_inputs made{
+            .before = node.before, .second = joins ? std::optional<std::size_t>{node.second} : std::nullopt, .loss = loss, .meets = meets, .spanned = spanned > 2.0F * texel ? spanned : 0.0F
+        };
         std::ranges::for_each(evaluations.needed(static_cast<std::size_t>(index)), [&](std::size_t evaluation) {
             const auto& read = evaluations.plan().evaluations[evaluation];
             std::ranges::for_each(std::views::concat(std::views::single(read.before), read.surfaces),

@@ -379,8 +379,9 @@ struct Level {
     const bool stands = !flat && !metal::is_null_texture(given[imaging_erosion_role_facing]);
     const float4 found = control(imaging_erosion_role_facing, float4(0.0F, 1.0F, 0.0F, 0.0F));
     const float3 stance = flat ? safe_normalize(float3(storm.up)) * float3(-1.0F, -1.0F, 1.0F) : found.xyz;
-    const float2 finest = whole / float2(texture_extent(positions));
-    const Surface_location located = metal::is_null_texture(positions) ? Surface_location{} : surface_steps(positions, charts, uint2(float2(place.texel) * size / finest));
+    const bool meshed = !metal::is_null_texture(positions);
+    const float2 finest = meshed ? whole / float2(texture_extent(positions)) : size;
+    const Surface_location located = !meshed ? Surface_location{} : surface_steps(positions, charts, uint2(float2(place.texel) * size / finest));
     const float area = metal::length(metal::cross(located.dx, located.dy)) / (finest.x * finest.y);
     const float stretch = metal::sqrt((area > 0.0F ? area : 1.0F) * metal::abs(wedge(float2(place.right), float2(place.down))));
     stances.write(float4(borders.turned(pixel, stance.xy), stance.z, stretch), pixel);

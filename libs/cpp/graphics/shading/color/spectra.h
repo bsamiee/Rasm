@@ -19,10 +19,11 @@ enum { shading_spectral_bands = 8, shading_spectral_visible_wavelengths = 16, sh
 #include "graphics/shading/numerics/special_functions.h"
 
 #define SPECTRUM \
-    auto operator()(const Wavelengths at) const->float4; \
+    auto spectral_values(const Wavelengths at) const -> float4; \
+    auto operator()(const Wavelengths at) const->float4 { return spectral_values(at); } \
     auto operator()(const Wavelengths at) const constant->float4 { \
         const auto held = *this; \
-        return held(at); \
+        return held.spectral_values(at); \
     }
 #else
 #define SPECTRUM
@@ -859,19 +860,19 @@ static inline auto air_passed(const float4 share) -> float3 { return metal::satu
 
 // --- [EMITTERS]
 
-inline auto shading_spectrum_thermal::operator()(const Wavelengths at) const -> float4 {
+inline auto shading_spectrum_thermal::spectral_values(const Wavelengths at) const -> float4 {
     const float held = temperature;
     return each_wavelength(at, [held](const float length) { return shading_thermal_power(held, length); }) * -expm1(-optical_depth * metal::powr(photopic_wavelength / at.length, absorption_exponent));
 }
 
-inline auto shading_spectrum_daylight::operator()(const Wavelengths at) const -> float4 {
+inline auto shading_spectrum_daylight::spectral_values(const Wavelengths at) const -> float4 {
     const float held = temperature;
     return luminance * each_wavelength(at, [held](const float length) { return shading_daylight_power(held, length); });
 }
 
 // --- [LAMPS]
 
-inline auto shading_lamp::operator()(const Wavelengths at) const -> float4 {
+inline auto shading_lamp::spectral_values(const Wavelengths at) const -> float4 {
     const shading_lamp lamp = *this;
     return each_wavelength(at, [&](const float length) { return shading_lamp_power(lamp, length); });
 }
@@ -934,7 +935,7 @@ inline auto Band_spectrum::metamerism() const -> float4 {
 
 // --- [DISPERSION]
 
-inline auto shading_spectrum_dye::operator()(const Wavelengths at) const -> float4 { return -metal::log(metal::clamp(float3(color) * primary_spectra(at), FLT_MIN, 1.0F)) / depth; }
+inline auto shading_spectrum_dye::spectral_values(const Wavelengths at) const -> float4 { return -metal::log(metal::clamp(float3(color) * primary_spectra(at), FLT_MIN, 1.0F)) / depth; }
 
 static inline auto weighed(const float4 light) -> metal::float2x4 { return {light, float4(1.0F)}; }
 
@@ -977,7 +978,7 @@ static inline auto dispersed(const uint count, const Tap& tap, const shading_col
 
 // --- [REFRACTION]
 
-inline auto shading_optical_index::operator()(const Wavelengths at) const -> float4 {
+inline auto shading_optical_index::spectral_values(const Wavelengths at) const -> float4 {
     const float4 squared = at.length * at.length;
     const auto term = [&](const float strength, const float resonance) { return strength * squared / (squared - resonance); };
     const float4 terms = term(strengths.x, resonances.x) + term(strengths.y, resonances.y) + term(strengths.z, resonances.z) + term(strengths.w, resonances.w);
