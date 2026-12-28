@@ -10,7 +10,7 @@ from bl_ui.space_view3d import VIEW3D_HT_header
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
-from rasm.materials.designs.documents import DesignRows
+from rasm.materials.designs.rows import DesignRows
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
