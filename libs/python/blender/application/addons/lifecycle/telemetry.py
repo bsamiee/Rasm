@@ -179,4 +179,4 @@ class Telemetry(Log):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LogPreferences", "Telemetry"]
+__all__ = ["Telemetry"]
