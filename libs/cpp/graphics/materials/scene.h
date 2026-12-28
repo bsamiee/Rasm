@@ -103,7 +103,9 @@ typedef struct SUBJECT(form) material_shape {
     const material_surface* surfaces MEANING("Material of each slot of a mesh, the last one for any slot past them. Every other form takes the first");
     size_t surface_count;
     material_form form;
-    uint32_t cells MEANING("Cells along the longer side of the relief, 0 for one on each texel up to 1,024");
+    uint32_t cells
+        MEANING("Cells along the longer side of the grid a sphere, a cube or given positions are built of, 0 for as many as the curve needs, or one on each texel of the positions up to 1,024. "
+                "Relief is as fine as its maps on any of them, and a plane or a mesh takes none");
     packed_float2 origin PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Corner of the form on the maps");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Part of the surface the form shows, running right and down as seen from outside. 0 for the extent of the maps");
     float thickness PARAMETER(
