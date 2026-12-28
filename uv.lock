@@ -7867,7 +7867,7 @@ source = { virtual = "tests/products/cli/foundry" }
 dependencies = [
     { name = "pytest" },
     { name = "rasm-foundry" },
-    { name = "rasm-testing", extra = ["fonts"] },
+    { name = "rasm-testing", extra = ["fonts", "telemetry"] },
     { name = "rasm-typography" },
     { name = "sysexits" },
 ]

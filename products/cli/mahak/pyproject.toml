@@ -10,9 +10,8 @@ import-namespaces = ["rasm"]
 requires-python   = "==3.13.*"
 
 dependencies = [
-    # --- [CORE]
-
     "anyio",                      # Sandboxes and judges working side by side, each a child process
+    "cyclopts>=5.5.1",            # App and options of the `mahak` script
     "expression",                 # Results and options of every module
     "httpx2",                     # Questions to the models that judge
     "msgspec",                    # Kit, answer and grade records with their JSON codecs and the judges' answer schema
@@ -34,10 +33,6 @@ dependencies = [
     "rasm-visual-effects",        # Haze, rain, transitions and film of a captured clip
     "scipy",                      # Exact bounds of a share and quantiles of a small sample
     "tenacity",                   # Another try where a service that judges is busy
-
-    # --- [COMMANDS]
-
-    "cyclopts>=5.5.1",            # App and options of the `mahak` script
 ]
 
 [project.scripts]
