@@ -253,7 +253,9 @@ private:
 
     auto visit(std::size_t first, std::size_t end, const Surroundings& around) -> std::expected<void, scheduling_refusal> {
         return std::ranges::fold_left(siblings(first, end), std::expected<void, scheduling_refusal>{}, [&](std::expected<void, scheduling_refusal> held, std::size_t node) {
-            return std::move(held).and_then([&] { return visit(node, around); });
+            return std::move(held).and_then([&] { return within("nodes.count", rows_.get().nodes[node].count, 0U, end - node - 1U, static_cast<std::uint32_t>(node + 1U)); }).and_then([&] {
+                return visit(node, around);
+            });
         });
     }
 
