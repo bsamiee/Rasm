@@ -6,7 +6,17 @@
         "width": 1.22,
         "formed": [
             { "stage": "material_weave", "base": "hessian", "warp": { "yarn": { "color": [0.028, 0.021, 0.017] } }, "weft": { "yarn": { "color": [0.028, 0.021, 0.017] } } },
-            { "stage": "material_pile", "base": "berber", "yarn": { "color": [0.038, 0.03, 0.022], "shade": 0.3 }, "heather_share": 0.82, "rows": { "runs": [{ "count": 6 }, { "dye": 1, "count": 1 }, { "count": 2 }, { "dye": 1, "count": 1 }] }, "dyes": [{ "color": [0.306, 0.172, 0.032] }], "tufts": { "scatter": 0.13 } }
+            {
+                "stage": "material_pile",
+                "base": "berber",
+                "yarn": { "color": [0.024, 0.02, 0.015], "shade": 0.35, "melange": [{ "color": [0.067, 0.047, 0.025], "share": 0.28 }] },
+                "heather_share": 0.52,
+                "rows": { "runs": [{ "count": 23 }, { "dye": 1, "count": 2 }, { "count": 72 }] },
+                "dyes": [{ "color": [0.108, 0.076, 0.009] }],
+                "tufts": { "scatter": 0.29, "compression": 0.57, "spread": [1.78, 1.78] },
+                "nap": { "length": 0.0037, "hollow": 0.35 },
+                "matted": 0.31
+            }
         ]
     },
     {
