@@ -10,6 +10,7 @@
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -187,7 +188,7 @@ inline auto material_sequins::operator()(const Surface_state held) const -> Surf
         const float turned = brushed.mean(at.point.xy, metal::float2x2(at.dx.xy, at.dy.xy));
         const float filled = (4.0F - (4.0F - M_PI_F) * (1.0F - squareness)) * radius * tall * (1.0F - 0.25F * M_PI_F * hole * hole) / (rows.step * rows.pitch);
         const Dual<2> area = figure.drawn() ? figure.inside(at.point.xy, at.footprint()).pulled_back(metal::float2x2(at.dx.xy, at.dy.xy)) : Dual<2>(1.0F);
-        const Surface_state laid = held.replaced(phase_mixed(face.surface(1.0F), back.surface(1.0F), metal::saturate(turned)), area * shading::removed_share(filled), held.constituent + 1U);
+        const Surface_state laid = held.replaced(phase_mixed(face.surface(1.0F), back.surface(1.0F), metal::saturate(turned)), area * -expm1(-filled), held.constituent + 1U);
         return laid.with<&Surface_state::conductor>(Band_spectrum{});
     };
     const auto mixed = [&] {
