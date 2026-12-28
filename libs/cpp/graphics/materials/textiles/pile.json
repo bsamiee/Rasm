@@ -23,21 +23,21 @@
             "matted": 0.2
         },
         "corduroy": {
-            "source": "294 tufts per cm2, nine wales to the inch, pile of 1 to 3 mm and 12 tex weft after a cord mill and a trade glossary (hfwltd.com/journal/11, clubmartin.com/textile-glossary). Fiber diameter after Khungurn 2015, table III",
-            "yarn": { "fiber": "cotton", "color": [0.2, 0.105, 0.06], "diameter": 0.00016, "twist": 80.0, "unevenness": 0.08, "reach": 0.012, "drift": 5.3, "shade": 0.11, "wander": 0.06 },
-            "tufts": { "pitch": [0.0007, 0.00048], "scatter": 0.3, "strands": 60, "spread": [1.35, 1.35], "gathering": 0.85, "disorder": 0.16, "unevenness": 0.07, "height_spread": 0.08, "level": 0.8, "droop": 0.4, "trodden": 0.4, "crimp": 0.9, "crimp_length": 0.0006, "compression": 0.1, "stagger": 0.5 },
-            "nap": { "direction": -1.57, "lean": 0.22, "disorder": 0.12, "strokes": 0.15, "stroke_length": 0.08, "stroke_width": 0.03, "length": 0.0017, "clump": 0.0011, "hollow": 0.5, "cover": 1.0, "seed": 7 },
+            "source": "Wales 2.34 mm apart, tufts 1.12 mm apart along a wale and halfway between those of the next, the section of a wale and the colors of crown and groove read from the CC0 scan polyhaven.com/a/ribbed_corduroy. Pile of 1 to 3 mm after a cord mill (hfwltd.com/journal/11). Fiber diameter after Khungurn 2015, table III. Pile length and strands are an estimate within them",
+            "yarn": { "fiber": "cotton", "color": [0.3, 0.34, 0.26], "diameter": 0.00045, "twist": 80.0, "unevenness": 0.08, "reach": 0.012, "drift": 5.3, "shade": 0.08, "wander": 0.06 },
+            "tufts": { "pitch": [0.00468, 0.00056], "stagger": 0.5, "scatter": 0.05, "strands": 240, "spread": [0.5, 1.6], "gathering": 0.3, "bunched": 0.2, "disorder": 0.14, "unevenness": 0.05, "height_spread": 0.06, "level": 0.8, "droop": 0.3, "trodden": 0.4, "crimp": 0.9, "crimp_length": 0.0006, "compression": 0.1 },
+            "nap": { "direction": -1.57, "lean": 0.2, "disorder": 0.1, "strokes": 0.15, "stroke_length": 0.08, "stroke_width": 0.03, "length": 0.0015, "clump": 0.0011, "hollow": 0.5, "cover": 1.0, "seed": 7 },
             "hairs": { "fiber": "pile", "color": { "sections": [{ "color": [1.0, 1.0, 1.0] }] }, "paling": 0.25, "fuzz": 0.3, "lie": 0.25 },
-            "backing": [0.165, 0.085, 0.05],
+            "backing": [0.25, 0.26, 0.18],
             "weave": [0.0005, 0.00045],
             "seed": 5,
-            "wale": { "corners": [{}, { "place": 0.12 }, { "place": 0.2, "height": 0.6, "rounding": 0.05 }, { "place": 0.5, "height": 1.0, "rounding": 0.3 }, { "place": 0.8, "height": 0.6, "rounding": 0.05 }, { "place": 0.88 }], "pitch": [0.0028, 0.0], "depth": 0.0017 }
+            "wale": { "corners": [{}, { "place": 0.1 }, { "place": 0.333, "height": 1.0, "rounding": 0.06 }, { "place": 0.667, "height": 1.0, "rounding": 0.06 }, { "place": 0.9 }], "pitch": [0.00234, 0.0], "depth": 0.0015 }
         },
         "terry": {
-            "source": "Rows 1.58 mm apart, heads 1.64 mm along the row and runs of 3 to 5 loops with one turn, legs wound about each other up to 3 times, read from a flatbed scan at 1,200 dpi. 13 ends and 17 picks per cm, a loop on every third pick, pile of 5.4 to 9.0 mm in single cotton of 36.9 tex and 582 turns per meter: Sekerden 2012, tables 1 to 3 (wfs.swst.org/index.php/wfs/article/download/335/335/0)",
+            "source": "Rows 1.58 mm apart, heads 1.64 mm along the row and runs of 3 to 5 loops with one turn, read from a flatbed scan at 1,200 dpi. Legs wound into a rope of 3 to 5 turns that lies almost flat, patches of 15 to 20 mm lying one way and the next another, read from the CC0 scan polyhaven.com/a/terry_cloth. 13 ends and 17 picks per cm, a loop on every third pick, pile of 5.4 to 9.0 mm in single cotton of 36.9 tex and 582 turns per meter: Sekerden 2012, tables 1 to 3 (wfs.swst.org/index.php/wfs/article/download/335/335/0)",
             "yarn": { "fiber": "cotton", "color": [0.008, 0.11, 0.52], "diameter": 0.00028, "twist": 582.0, "unevenness": 0.08, "reach": 0.012, "drift": 5.3, "looseness": 0.35, "shade": 0.05, "wander": 0.06 },
-            "tufts": { "pitch": [0.00079, 0.00164], "stagger": 0.5, "scatter": 0.35, "strands": 1, "spread": [1.0, 1.0], "disorder": 0.35, "unevenness": 0.1, "height_spread": 0.12, "trodden": 0.3, "looped": 1.0, "reach": 0.5, "turn": 1.3, "nested": 4, "winding": 3.0, "crimp": 0.9, "crimp_length": 0.0015, "bow": 1.5 },
-            "nap": { "direction": 1.57, "lean": 1.0, "disorder": 0.4, "strokes": 0.2, "stroke_length": 0.04, "stroke_width": 0.02, "length": 0.0058, "clump": 0.0024, "hollow": 0.3, "cover": 1.0, "seed": 7 },
+            "tufts": { "pitch": [0.00079, 0.00164], "stagger": 0.5, "scatter": 0.35, "strands": 1, "spread": [1.0, 1.0], "disorder": 0.12, "unevenness": 0.06, "height_spread": 0.08, "trodden": 0.3, "looped": 1.0, "reach": 0.5, "turn": 1.3, "nested": 4, "winding": 5.0, "unwound": 0.4, "crimp": 0.9, "crimp_length": 0.0015, "bow": 1.5 },
+            "nap": { "direction": 1.57, "lean": 0.25, "disorder": 0.15, "strokes": 4.0, "stroke_length": 0.018, "stroke_width": 0.018, "length": 0.0058, "clump": 0.0024, "hollow": 0.3, "cover": 1.0, "seed": 7 },
             "hairs": "cotton",
             "backing": [0.007, 0.095, 0.45],
             "weave": [0.0015, 0.0012],
@@ -45,10 +45,10 @@
         },
         "striped_terry": {
             "base": "terry",
-            "source": "The terry above in a two-ply slub yarn, its loops dyed by the row",
+            "source": "Loops of a two-ply slub yarn dyed by the row, standing in one lie",
             "yarn": { "base": "indigo_slub", "ply_twist": -165.0, "twist": 290.0 },
-            "tufts": { "pitch": [0.0009, 0.0011], "scatter": 0.42, "reach": 0.7, "turn": 1.2 },
-            "nap": { "length": 0.0046, "lean": 0.75 },
+            "tufts": { "pitch": [0.0009, 0.0011], "scatter": 0.42, "disorder": 0.35, "unevenness": 0.1, "height_spread": 0.12, "reach": 0.7, "turn": 1.2, "winding": 3.0, "unwound": 1.0 },
+            "nap": { "length": 0.0046, "lean": 0.75, "disorder": 0.4, "strokes": 0.2, "stroke_length": 0.04, "stroke_width": 0.02 },
             "hairs": { "base": "brushed_cotton", "strands": { "orientation": -0.6 } },
             "backing": [0.018, 0.026, 0.042],
             "heather": [0.58, 0.54, 0.46],
@@ -162,7 +162,7 @@
             "source": "Gauge of 5/32 inch, pile of 3.5 to 10 mm and two-ply wool of R 520 to 620 tex after the Wool Education Trust (woolwise.com, WOOL 482/582 topic 22) and Wools of New Zealand, table 1",
             "yarn": { "fiber": { "base": "wool", "diameter": 3.4e-5, "roughness": 0.45 }, "color": [0.33, 0.27, 0.2], "melange": [{ "color": [0.42, 0.36, 0.28], "share": 0.25 }], "diameter": 0.0019, "twist": 180.0, "unevenness": 0.08, "reach": 0.006, "drift": 4.0, "looseness": 0.35, "shade": 0.07, "wander": 0.05 },
             "tufts": { "pitch": [0.00397, 0.0036], "stagger": 0.5, "scatter": 0.3, "strands": 90, "spread": [1.35, 1.35], "gathering": 0.85, "disorder": 0.25, "unevenness": 0.03, "height_spread": 0.08, "level": 0.85, "droop": 0.6, "trodden": 0.45, "crimp": 0.9, "crimp_length": 0.0022, "bow": 1.0 },
-            "nap": { "direction": -1.57, "lean": 0.3, "disorder": 0.25, "strokes": 0.25, "stroke_length": 0.25, "stroke_width": 0.09, "length": 0.0095, "clump": 0.009, "hollow": 0.55, "cover": 0.97, "seed": 7, "swaths": { "width": 0.28, "lean": 0.35, "direction": 1.5708 } },
+            "nap": { "direction": -1.57, "lean": 0.3, "disorder": 0.25, "strokes": 0.25, "stroke_length": 0.25, "stroke_width": 0.09, "length": 0.0095, "swaths": { "width": 0.28, "lean": 0.35, "direction": 1.5708 }, "clump": 0.009, "hollow": 0.55, "cover": 0.97, "seed": 7 },
             "hairs": { "base": "wool", "strands": { "density": 0.03 }, "fuzz": 0.25 },
             "backing": [0.28, 0.23, 0.17],
             "weave": [0.002, 0.002],
@@ -231,7 +231,33 @@
             "backing": [0.5, 0.43, 0.32],
             "weave": [0.0022, 0.0022],
             "heather": [0.52, 0.42, 0.27],
+            "foundation": { "knot": 0.0014, "weft": 0.0006, "warp": 0.0008, "warps": [0.55, 0.48, 0.37] },
             "seed": 5
+        },
+        "worn_rug": {
+            "base": "knotted_rug",
+            "synonyms": ["old rug", "threadbare carpet", "antique rug"],
+            "source": "Asymmetric knots on a grid of 1.45 by 0.97 mm, about 71 to the cm2, worn to rounded knobs with a dot of weft between every two and to bare warps where the wefts broke, read from the CC0 picture of a two-faced carpet, Iran, 1100s, Cleveland Museum of Art 1966.132 (clevelandart.org/art/1966.132). Its dyes, the drawing, the thickness of knots, wefts and warps and the length of the pile it lost are estimates",
+            "yarn": { "color": [0.2, 0.05, 0.035], "diameter": 0.0008, "shade": 0.12 },
+            "tufts": { "pitch": [0.00145, 0.00097], "scatter": 0.12, "strands": 36, "disorder": 0.25, "unevenness": 0.08, "height_spread": 0.12, "level": 0.5 },
+            "nap": { "disorder": 0.25, "length": 0.004, "clump": 0.0045 },
+            "carving": { "groove": 0.0, "depth": 0.0 },
+            "backing": [0.16, 0.1, 0.065],
+            "weave": [0.000725, 0.00097],
+            "heather": [0.42, 0.33, 0.2],
+            "foundation": { "knot": 0.0009, "weft": 0.0003, "warp": 0.0005 },
+            "worn": {
+                "field": { "stage": "field_noise", "wavelength": [0.11, 0.045, 0.0], "octaves": { "detail": 3.0, "roughness": 0.5, "lacunarity": 2.0 }, "seed": 23 },
+                "knots": [
+                    [-1.8, 0.0024],
+                    [-0.7, 0.0041],
+                    [1.2, 0.0045],
+                    [1.8, 0.005],
+                    [2.3, 0.0056]
+                ],
+                "blend": "linear"
+            },
+            "seed": 8
         },
         "felt": {
             "source": "Medium wool felt of 240 to 300 kg/m3 after a grade table (premierfelt.com/technology.html). Fiber after Khungurn 2015, table IV",

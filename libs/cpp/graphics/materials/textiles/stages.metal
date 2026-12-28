@@ -21,6 +21,7 @@ MATERIAL_SPACINGS(material_laid_work);
 MATERIAL_STAGE(material_netting);
 MATERIAL_SPACINGS(material_netting);
 MATERIAL_STAGE(material_pile);
+MATERIAL_SPACINGS(material_pile);
 MATERIAL_STAGE(material_pilling);
 MATERIAL_STAGE(material_plaiting);
 MATERIAL_SPACINGS(material_plaiting);
