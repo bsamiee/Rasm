@@ -28,8 +28,8 @@ set_source_files_properties(compute_harness.hpp image.hpp PROPERTIES LANGUAGE OB
 target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-test-catch2 rasm-shading)
 
 add_library(rasm-test-operations INTERFACE)
-target_sources(rasm-test-operations INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES operation.hpp)
-set_source_files_properties(operation.hpp PROPERTIES LANGUAGE OBJCXX)
+target_sources(rasm-test-operations INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES operation.hpp pictures.hpp)
+set_source_files_properties(operation.hpp pictures.hpp PROPERTIES LANGUAGE OBJCXX)
 target_link_libraries(rasm-test-operations INTERFACE rasm-test-metal rasm-graphics)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -1,43 +1,207 @@
 #pragma once
 
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifndef __METAL_VERSION__
+#include <stddef.h>
 #include <stdint.h>
+
+#ifdef __OBJC__
+#import <Metal/Metal.h>
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum : uint32_t { vector_shape_limit = 1U << 17U };
+#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/status.h"
+#include "graphics/shading/color/spaces.h"
+#include "paints.h"
+#include "paths.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) vector_fill_rule : uint16_t {
-    vector_fill_rule_non_zero = 0U,
-    vector_fill_rule_even_odd = 1U,
-    vector_fill_rule_disjoint = 2U
+    vector_fill_rule_nonzero,
+    vector_fill_rule_evenodd,
+    vector_fill_rule_nonoverlapping MEANING("The outlines never overlap, so coverage is the winding itself and no sample is taken")
 } vector_fill_rule;
 
+// --- [NODES]
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_node_kind : uint32_t { vector_node_kind_shape, vector_node_kind_group, vector_node_kind_instances } vector_node_kind;
+
+typedef struct vector_node {
+    metal_packed_float3x2 transform MEANING("Into the space of the node around it, of the drawing at the top");
+    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the finished node");
+    vector_node_kind kind;
+    Blending_mode_code blend_mode;
+    uint32_t item MEANING("Row of the record of that kind");
+    uint32_t count MEANING("Nodes inside it at any depth, which follow it. 0 for a shape");
+    uint32_t id MEANING("Name the caller gives, returned by the identity result and by a query");
+} vector_node;
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_paint_space : uint16_t {
+    vector_paint_space_path MEANING("Moves with the path and with every copy of it"),
+    vector_paint_space_copies MEANING("Stays in the space the copies around it are placed in"),
+    vector_paint_space_drawing
+} vector_paint_space;
+
 typedef struct vector_shape {
-    metal_packed_float3x2 transform;
-    packed_float4 bounds;
-    uint32_t first_curve;
-    uint32_t curve_count;
-    uint32_t stroke;
+    uint32_t path;
+    uint32_t stroke MEANING("Stroke drawn along the path, vector_none to fill it");
     uint32_t paint;
-    uint32_t mask MEANING("Earlier shape whose area and paint opacity this one shows through, itself masked by its own");
-    uint32_t over MEANING("Shape painted above this one in the same pixels, as a stroke over its fill");
+    uint32_t overprint MEANING("Inks left as they are where the paint does not mark them, one bit each");
     vector_fill_rule fill_rule;
-    uint16_t blend_mode;
-    uint32_t drawn;
+    vector_paint_space paint_space MEANING("Space the frame of the paint starts from");
 } vector_shape;
 
-static_assert(sizeof(vector_shape) == 72U && alignof(vector_shape) == 4U);
-static_assert(__builtin_offsetof(vector_shape, bounds) == 24U && __builtin_offsetof(vector_shape, first_curve) == 40U && __builtin_offsetof(vector_shape, fill_rule) == 64U);
+typedef enum __attribute__((enum_extensibility(closed))) vector_knockout : uint16_t {
+    vector_knockout_off MEANING("Each node composites with those below it"),
+    vector_knockout_on MEANING("Each node composites with what the group stands on, so a later one replaces an earlier one"),
+    vector_knockout_inherited MEANING("As in the group around it")
+} vector_knockout;
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_mask_source : uint16_t { vector_mask_source_opacity, vector_mask_source_luminosity } vector_mask_source;
+
+typedef struct vector_group {
+    uint32_t clip MEANING("Path the group shows through, in the space of the group, vector_none for none");
+    vector_fill_rule clip_rule;
+    vector_knockout knockout;
+    uint16_t isolated MEANING("1 where nodes inside blend with each other alone, and not with what the group stands on");
+    uint16_t opacity_is_shape MEANING("1 where opacity and mask count as shape, so a half transparent group replaces half of what a knockout group holds");
+    vector_mask_source mask_source;
+    uint16_t mask_inverted;
+    uint32_t mask_count MEANING("Nodes at its start, of any depth, that mask it and are not drawn themselves. 0 for no mask");
+    uint32_t first_level;
+    uint32_t level_count MEANING("Levels at even steps from 0 to 1 that the value of the mask goes through. 0 keeps the value");
+    packed_float4 mask_backdrop MEANING("Straight color in the encoding of the drawing that luminosity is read over. Black hides the group where the mask has no artwork, white shows it");
+} vector_group;
+
+typedef struct vector_placement {
+    metal_packed_float3x2 transform MEANING("Of one copy. All zeros draws nothing");
+    packed_float4 tint MEANING("Straight color and opacity multiplied into every paint");
+} vector_placement;
+
+typedef struct vector_instances {
+    uint32_t first_placement;
+    uint32_t placement_count MEANING("Copies in the order they are painted. 0 for one in place");
+    metal_packed_float3x2 step MEANING("From one copy to the next, each taken from the one before it");
+    uint32_t step_count MEANING("Copies the step makes of every placement, with the first in place. 0 for no step");
+    packed_float2 column MEANING("From one repeat of all copies to the next, without end inside the clip around it. 0 for no repeat");
+    packed_float2 row MEANING("From one row of repeats to the next");
+    float row_shift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a column by which every second row moves, 0.5 for a brick or a half drop");
+} vector_instances;
+
+static_assert(sizeof(vector_node) == 48U && alignof(vector_node) == 4U);
+static_assert(sizeof(vector_shape) == 20U && sizeof(vector_group) == 44U && sizeof(vector_placement) == 40U && sizeof(vector_instances) == 56U);
+
+#ifndef __METAL_VERSION__
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+// --- [DRAWING]
+
+typedef struct vector_drawing {
+    vector_paths paths MEANING("Outlines the shapes and clips name, which may share them");
+    const vector_node* _Nullable nodes MEANING("From the lowest to the topmost, a group before the nodes in it");
+    size_t node_count;
+    const vector_shape* _Nullable shapes;
+    size_t shape_count;
+    const vector_group* _Nullable groups;
+    size_t group_count;
+    const vector_instances* _Nullable instances;
+    size_t instances_count;
+    const vector_placement* _Nullable placements;
+    size_t placement_count;
+    const vector_stroke* _Nullable strokes;
+    size_t stroke_count;
+    const float* _Nullable dashes;
+    size_t dash_count;
+    const vector_width* _Nullable widths;
+    size_t width_count;
+    const vector_paint* _Nullable paints;
+    size_t paint_count;
+    const vector_stop* _Nullable stops;
+    size_t stop_count;
+    const vector_mesh_point* _Nullable mesh_points;
+    size_t mesh_point_count;
+    const float* _Nullable levels MEANING("Curves of masks");
+    size_t level_count;
+    METAL_OBJECT(MTLTexture) const _Nonnull* _Nullable images MEANING("Every texture a paint names, in any order");
+    size_t image_count;
+    shading_color_encoding encoding MEANING("Color space of every color and of the page");
+} vector_drawing;
+
+// --- [VIEWS]
+
+typedef struct vector_view {
+    metal_packed_float3x3 transform MEANING("Drawing to pixels of the page, perspective included, with the origin at the top left");
+    packed_float4 background MEANING("Straight color under the drawing");
+    uint32_t origin MEANING("First pixel of the page to draw")[2];
+    uint32_t extent MEANING("Pixels to draw, of any size")[2];
+    uint32_t place MEANING("Pixel of the results where the first one goes")[2];
+    uint32_t first_node;
+    uint32_t node_count MEANING("Nodes to draw, with what is inside them. 0 for all from the first");
+    uint32_t regions PARAMETER(parameter_unit_one, 2U, 512U, "Regions a pixel is divided into at most, where several edges cross it") USUAL(2U, 16U);
+    float flatness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pixels an outline may leave its curve by. 0 takes the finest step") USUAL(0x1p-11F, 0x1p-4F);
+    float spread MEANING("Pixels from an edge at which distance ends");
+    float dither PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Amplitude of the noise in a gradient. One step of the format of the result hides its steps");
+} vector_view;
+
+typedef struct vector_viewing {
+    const void* drawing MEANING("Block of vector_drawing_write");
+    const vector_view* views;
+    size_t view_count;
+    const void* _Nullable counts MEANING("Bytes of vector_picture_role_counts from the plan before, null at first");
+    uint64_t scratch MEANING("Bytes the tiles with the most nodes may take while they composite, in batches where they need more. 0 for 64 megabytes");
+    uint32_t blended MEANING("1 to state draws that blend the views over what the color result holds, for a render pass of the caller");
+    uint32_t reserved;
+} vector_viewing;
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_picture_role : uint32_t {
+    vector_picture_role_color MEANING("Premultiplied light in the encoding of the drawing"),
+    vector_picture_role_inks MEANING("Films of the first four inks"),
+    vector_picture_role_later_inks MEANING("Films of the next four"),
+    vector_picture_role_coverage MEANING("Share of each pixel the nodes cover, whatever their opacity"),
+    vector_picture_role_distance MEANING("Pixels to the nearest edge, negative inside, then the unit direction out of the shape, then coverage"),
+    vector_picture_role_multichannel_distance MEANING("Distance in three channels, for a map read larger than it was drawn"),
+    vector_picture_role_stroke MEANING("Distance along the path, half width, pressure, side"),
+    vector_picture_role_identity MEANING("Name of the topmost node"),
+    vector_picture_role_drawing MEANING("Bytes vector_drawing_write made, in a buffer"),
+    vector_picture_role_counts MEANING("What the counting passes found. Read it back and ask again with its bytes, until a plan no longer writes it"),
+    vector_picture_role_levels MEANING("This role and those after it hold what the views keep between plans. A plan makes each one the request does not hold"),
+    vector_picture_role_placed,
+    vector_picture_role_strips,
+    vector_picture_role_tiles,
+    vector_picture_role_arcs,
+    vector_picture_role_crowded,
+    vector_picture_role_lists,
+    vector_picture_role_references,
+    vector_picture_role_segments,
+    vector_picture_role_areas,
+    vector_picture_role_ramps
+} vector_picture_role;
+
+static_assert(sizeof(vector_view) == 100U && alignof(vector_view) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
-static inline auto winding_filled(const int winding, const vector_fill_rule rule) -> bool { return rule == vector_fill_rule_even_odd ? (winding & 1) != 0 : winding != 0; }
+[[gnu::nothrow]] MEANING("Prepares a drawing as one block of bytes and returns its size. previous is the block of the drawing before, and changed then receives the bounds in the drawing of all "
+                         "that differs, empty where nothing does") size_t
+    vector_drawing_write(const vector_drawing* drawing, const void* _Nullable previous, packed_float4* _Nullable changed, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("States the passes that draw the views") size_t
+    vector_picture_plan(const vector_viewing* viewing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
+
 #endif

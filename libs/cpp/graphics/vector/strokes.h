@@ -2,14 +2,12 @@
 
 #ifdef __METAL_VERSION__
 
-#include "drawings.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "paths.h"
-#include "tiles.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -436,14 +434,6 @@ struct Outline_source {
     uint first;
     float unit;
 
-    static auto of(const device vector_curve* const curves,
-        const device vector_span* const spans,
-        const device vector_span* const placed,
-        const device vector_shape& shape,
-        const device vector_placement& placement) -> Outline_source {
-        return {curves, placement.first_span == vector_none ? spans + shape.first_curve : placed + placement.first_span, shape.first_curve, placement.unit};
-    }
-
     auto place(const uint index) const -> Curve_place {
         const vector_span span = spans[index - first];
         const bool last = span.next == vector_none || span.next <= index;
@@ -622,6 +612,7 @@ template <typename Emit>
     const vector_stroke stroke,
     const device vector_width* const widths,
     const vector_piece piece,
+    const uint seed,
     const Projection projection,
     const Region region,
     const float tolerance,
@@ -659,7 +650,7 @@ template <typename Emit>
         joined.x,
         joined.y
     };
-    run_outline(stroke, curve, body, banding, branch(branch(piece.shape, index), piece.dash), shown, tolerance, emit);
+    run_outline(stroke, curve, body, banding, branch(branch(seed, index), piece.dash), shown, tolerance, emit);
     const auto join = [&] {
         const Cubic_curve following = moved(place.next);
         join_outline(stroke, Corner{curve.end, curve.direction(1.0F), following.start, following.direction(0.0F)}, banding(1.0F), continuous, shown, tolerance, emit);
