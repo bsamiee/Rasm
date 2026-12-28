@@ -11,6 +11,8 @@
 #include <span>
 
 #include "bursts.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "fields.hpp"
 #include "fills.hpp"
 #include "layers.hpp"
@@ -35,6 +37,9 @@
 #include "solids.hpp"
 #include "strokes.hpp"
 
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
+
 namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -42,7 +47,7 @@ namespace rhino::widgets {
 auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, const Resolved_style& style, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     Primitive_cache& built = reader.cache(primitive);
     const Primitive& row = reader.rows().primitives[primitive];
-    const auto engine = values::borrowed(pipeline.Engine());
+    const auto engine = borrowed(pipeline.Engine());
     const bool comparative = occlusion == Occlusion::hidden && magic_enum::enum_flags_test(style.row.get().flags, rhino_style_flags_xray);
     const auto halo = halo_of(style);
     const auto ramp = ramp_of(built, style);
@@ -119,7 +124,7 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
         const auto draw_lattice = [&] { std::ranges::for_each(ticks, [&](CRhinoDisplayEngine& held) { draw_grid(held, layer); }); };
         grid ? draw_lattice() : draw_paths();
     };
-    const auto region = !comparative ? values::borrowed(built.fill.get()) : std::nullopt;
+    const auto region = !comparative ? borrowed(built.fill.get()) : std::nullopt;
     std::ranges::for_each(region, [&](const ON_Hatch&) { built.hatch&& engine ? draw_hatch(pipeline, built, row, ramp, style, view) : draw_fill(pipeline, built, ramp, style); });
     const auto filled_marks = comparative ? std::nullopt : marks;
     std::ranges::for_each(filled_marks | std::views::transform([](const Marks& held) static { return std::span{held.cells}; }) | std::views::join, [&](const Ruler_cell& cell) {
@@ -154,7 +159,7 @@ auto draw(Scene& state,
     CRhinoDisplayPipeline& pipeline,
     std::optional<const List&> live) -> bool {
     Primitive_cache& built = reader.cache(primitive);
-    return reader.rows().primitives[primitive].shape.visit(values::Overloaded{
+    return reader.rows().primitives[primitive].shape.visit(Overloaded{
         [&](const rhino_geometry_primitive& geometry) {
             draw_geometry(state, reader, geometry, primitive, style, occlusion, view, pipeline, live);
             return true;

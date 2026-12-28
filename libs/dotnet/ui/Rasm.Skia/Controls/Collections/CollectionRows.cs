@@ -115,7 +115,7 @@ public sealed partial record CollectionView<T> where T : notnull {
     }
 
     private Seq<View> Trailing(Key key, Item<T> face, Snapshot<T> held)
-        => face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Kind = ControlKind.Gauge }).ToSeq()
+        => face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Track = ValueTrack.Ring }).ToSeq()
             + face.Value.Map(value => Form.Control(value, held).LabelledBy(key.Caption())).ToSeq()
             + (Arrangement is Arrangement.List { ExpandSelection: true } ? [] : Actioned(face.Actions, held));
 
@@ -160,8 +160,8 @@ public sealed partial record CollectionView<T> where T : notnull {
 
     private static Option<View> Edge(Progress progress)
         => progress switch {
-            Progress.Running running => running.Share.Map(static share => Readout.Track(share, None, [], PhysicalAxis.Horizontal)),
-            Progress.Failed => Some(Readout.Track(Fraction.MaxValue, None, [StyleState.Refused], PhysicalAxis.Horizontal)),
+            Progress.Running running => running.Share.Map(static share => ValueTrack.Bar.Filled(share, StyleRole.Span)),
+            Progress.Failed => Some(ValueTrack.Bar.Filled(Fraction.MaxValue, StyleRole.Span, [StyleState.Refused])),
             Progress.Waiting or Progress.Done => None,
         };
 

@@ -199,7 +199,7 @@ public sealed record Accessible : Monoid<Accessible> {
 
     private Option<string> ValidationMessage => Validation.Filter(static held => held.Invalid).Bind(static held => held.Message);
 
-    internal static Option<string> Joined(Seq<string> parts, bool distinct = false) {
+    public static Option<string> Joined(Seq<string> parts, bool distinct = false) {
         Seq<string> words = parts.Filter(static part => !string.IsNullOrWhiteSpace(part));
         return Optional(string.Join(' ', distinct ? words.AsEnumerable().Distinct(StringComparer.Ordinal) : words.AsEnumerable()).TrimOrNullify());
     }

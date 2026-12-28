@@ -1,5 +1,3 @@
-using MathNet.Numerics;
-
 namespace Rasm.Editing.Values;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -90,7 +88,7 @@ public sealed record Shares : IInterpolated<Shares> {
 
     private Share Weighed(Share row, double weight) => row with { Weight = weight, Part = weight / _total, Proportion = weight };
 
-    private double Left(Seq<double> taken) => _total - taken.Sum(identity) is var left && left > _total * Precision.SinglePrecision ? left : 0d;
+    private double Left(Seq<double> taken) => _total - taken.Sum(identity) is var left && left > _total * 1e-12d ? left : 0d;
 
     private Fin<Share> Row(int index)
         => Fault.Unless(index >= 0 && index < Rows.Count, EditingReason.Missing, index).Map(_ => Rows[index]);

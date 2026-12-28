@@ -91,17 +91,16 @@ internal static class MaterialBar {
     private static Option<View> Drawn(StudioState state, Snapshot<StudioState> snapshot, SessionView session, SolvedTheme theme) {
         bool open = session.Panel == PanelState.Docked || session.Panel == PanelState.Undocked;
         (string title, string standing) = Described(state);
-        Toolbar<StudioState> tools = new(StudioTools.All.Filter(tool => tool.Shown(state)).Map<Row<StudioState>>(tool => {
+        View tools = new Toolbar<StudioState>(StudioTools.All.Filter(tool => tool.Shown(state)).Map<Row<StudioState>>(tool => {
             bool chosen = open && session.Tool == tool.Key;
             return Row.Run<StudioState>(tool.Name, held => chosen && session.Panel == PanelState.Undocked
                 ? StudioPanel.Close(held.Document) : StudioPanel.Open(held.Document, tool.Key)) with {
                 Key = tool.Key,
                 Help = tool.Help,
-                Emphasis = chosen ? Emphasis.Primary : Emphasis.Standard,
             };
         }), snapshot) {
-            Axis = PhysicalAxis.Horizontal, Gap = Gap.Inner, Labels = LabelPresentation.Labeled, Align = UnitPoint.Leading, Pinned = open ? [session.Tool] : [],
-        };
+            Axis = PhysicalAxis.Horizontal, Chosen = open ? [session.Tool] : [],
+        }.Styled(new ToolbarStyle { Labels = LabelPresentation.Labeled, Gap = Some<StyleLength>(Gap.Inner), Align = UnitPoint.Leading });
         return Some<View>(new View.Flex(PhysicalAxis.Horizontal, [
             Cell(Material, Swatch(state), title, standing, s_material, () => new Menu<StudioState>(s_actions + Offered(s_stored, snapshot), snapshot)),
             View.Divider(PhysicalAxis.Horizontal),

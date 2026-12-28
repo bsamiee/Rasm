@@ -1,9 +1,6 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Buffers;
-using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -18,7 +15,7 @@ public closed record RenderChannel {
     public sealed record Standard(RenderWindow.StandardChannels Channel) : RenderChannel;
     public sealed record Custom(Guid ChannelId, string Name, int PixelSize) : RenderChannel;
 
-    internal static Standard Rgba { get; } = new(RenderWindow.StandardChannels.RGBA);
+    public static Standard Rgba { get; } = new(RenderWindow.StandardChannels.RGBA);
     public static Seq<Standard> Standards { get; } = toSeq(Enum.GetValues<RenderWindow.StandardChannels>())
         .Filter(static channel => channel is not RenderWindow.StandardChannels.None).Map(static channel => new Standard(channel)).Strict();
 
@@ -79,24 +76,10 @@ public closed record RenderChannel {
     internal static unsafe Fin<Memory2D<float>> Exact(Standard channel, rhino_channel_source source, Rectangle region)
         => Block<float>(channel, region, channel.PixelBytes, None, pixels => Received(source, pixels), channel);
 
-    internal static unsafe PixelFrame Read(Standard channel, rhino_channel_source source, Rectangle region, PixelContent content, PixelExtent extent) {
-        int bytes = channel.PixelBytes;
-        int lanes = bytes / sizeof(float);
-        int count = region.Width * region.Height;
-        using MemoryOwner<float>? packed = lanes is 4 ? null : MemoryOwner<float>.Allocate(count * lanes);
-        return new PixelFrame(default, extent, extent, content, packed is null ? Fill : target => {
-            Fill(packed.Span);
-            Span2D<float> samples = packed.Span.AsSpan2D(count, lanes);
-            Span2D<float> rgba = target.AsSpan2D(count, 4);
-            samples.GetColumn(0).CopyTo(rgba.GetColumn(0));
-            samples.GetColumn(lanes is 1 ? 0 : 1).CopyTo(rgba.GetColumn(1));
-            samples.GetColumn(lanes - 1).CopyTo(rgba.GetColumn(2));
-            rgba.GetColumn(3).Fill(1f);
-        });
-
-        void Fill(Span<float> samples) => ignore(Filled<float>(samples.AsSpan2D(region.Height, region.Width * lanes), region, bytes,
-            block => Received(source, block)).ToFin(channel, unit).ThrowIfFail());
-    }
+    internal static unsafe Fin<Unit> Exact(Standard channel, rhino_channel_source source, Rectangle region, Span2D<float> target)
+        => target.Height == region.Height && (long)target.Width * sizeof(float) == (long)region.Width * channel.PixelBytes
+            ? Filled<float>(target, region, channel.PixelBytes, block => Received(source, block)).ToFin(channel, unit)
+            : Fault.Of(RhinoReason.Mismatched, (channel, region, target.Width, target.Height));
 
     public static unsafe Fin<Unit> Written(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
         => from inside in RenderRegion.Within(new Size(channel.Width, channel.Height), region)
@@ -235,7 +218,8 @@ public closed record ChannelRequest {
 
     public Seq<Guid> Requested
         => this switch {
-            Automatic => [RenderChannel.Rgba.Id, GuideRole.Depth.Channel.Id, GuideRole.ObjectId.Channel.Id, GuideRole.MaterialId.Channel.Id],
+            Automatic => Seq(RenderWindow.StandardChannels.RGBA, RenderWindow.StandardChannels.DistanceFromCamera, RenderWindow.StandardChannels.ObjectIds, RenderWindow.StandardChannels.MaterialIds)
+                .Map(RenderWindow.ChannelId),
             Listed { Channels: var ids } => ids,
         };
 
@@ -287,23 +271,4 @@ public sealed record FrameChannels(Seq<Guid> Requested, HashSet<Guid> Available,
     public static FrameChannels Of(Seq<Guid> channels, Option<Guid> shown = default) => new(channels, toHashSet(channels), shown);
 
     public bool Holds(RenderChannel channel) => Available.Contains(channel.Id);
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class GuideChannels {
-    extension(GuideRole role) {
-        public RenderChannel.Standard Channel
-            => new(role.Map(
-                depth: RenderWindow.StandardChannels.DistanceFromCamera,
-                normal: RenderWindow.StandardChannels.NormalXYZ,
-                albedo: RenderWindow.StandardChannels.AlbedoRGB,
-                objectId: RenderWindow.StandardChannels.ObjectIds,
-                materialId: RenderWindow.StandardChannels.MaterialIds));
-    }
-
-    extension(EffectChain stack) {
-        public Seq<RenderChannel> Channels => stack.Needs.RequestedGuides.Map<RenderChannel>(static role => role.Channel);
-        internal bool Runs => stack.Effects.Exists(static effect => effect.Runs) || stack.Unread.Exists(static effect => effect.On && effect.Mix is not 0f);
-    }
 }

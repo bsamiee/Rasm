@@ -18,6 +18,8 @@
 
 #include "apertures.hpp"
 #include "bounds.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "fields.hpp"
 #include "fills.hpp"
 #include "geometry.hpp"
@@ -43,6 +45,9 @@
 #include "rhino/widgets/text/lettering.hpp"
 #include "solids.hpp"
 #include "strokes.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
@@ -162,7 +167,7 @@ auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry) -
     Pick_sample hit;
     const auto picked = [&hit](bool held) { return held ? std::optional{hit} : std::nullopt; };
     const bool window = context.m_pick_style == CRhinoPickContext::window_pick;
-    return geometry.visit(values::Overloaded{
+    return geometry.visit(Overloaded{
         [&](const std::shared_ptr<const ON_PointCloud>& cloud) -> std::optional<Pick_sample> {
             int index = -1;
             const bool found = context.PickPointCloud(cloud->m_P.Count(), cloud->m_P.Array(), &index, &hit.selection_depth, &hit.distance);
@@ -232,7 +237,7 @@ auto pick_form(const CRhinoPickContext& context, const Geometry& geometry, Primi
     const auto faces = [&] {
         return mesh ? mesh_hit(context, *mesh, true) : render_form(solid, built.filled, document_of(reader.evaluation().view)).and_then([&](const ON_Brep& form) {
             return pick_sequence(form.m_F, context, [&](const ON_BrepFace& face) {
-                return values::borrowed(face.Mesh(ON::render_mesh)).and_then([&](const ON_Mesh& surface) { return mesh_hit(context, surface, true); }).transform([&](Pick_sample hit) {
+                return borrowed(face.Mesh(ON::render_mesh)).and_then([&](const ON_Mesh& surface) { return mesh_hit(context, surface, true); }).transform([&](Pick_sample hit) {
                     hit.component = as<ON_Brep>(geometry) ? ON_COMPONENT_INDEX{ON_COMPONENT_INDEX::brep_face, face.m_face_index} : ON_COMPONENT_INDEX::UnsetComponentIndex;
                     return hit;
                 });
@@ -297,7 +302,7 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
     };
     const auto near = [&] { return region || boxed(built.bounds).has_value(); };
     const auto sampled = [&] {
-        return reader.rows().primitives[primitive].shape.visit(values::Overloaded{
+        return reader.rows().primitives[primitive].shape.visit(Overloaded{
             [](const Aperture_marker&) static -> std::optional<Pick_sample> { return std::nullopt; },
             [&](const rhino_geometry_primitive& row) {
                 const Geometry& geometry = reader.rows().geometries[row.geometry];
@@ -380,9 +385,7 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
 auto enclosed(const Reader& reader, const CRhinoPickContext& context) -> std::vector<ON_COMPONENT_INDEX> {
     const Rows& rows = reader.rows();
     const std::uint32_t serial = reader.evaluation().view.serial;
-    const auto viewport = values::borrowed<const CRhinoViewport>(serial != 0U                ? CRhinoViewport::FromRuntimeSerialNumber(serial)
-                                                                 : context.m_view != nullptr ? &context.m_view->ActiveViewport()
-                                                                                             : nullptr);
+    const auto viewport = borrowed<const CRhinoViewport>(serial != 0U ? CRhinoViewport::FromRuntimeSerialNumber(serial) : context.m_view != nullptr ? &context.m_view->ActiveViewport() : nullptr);
     const bool eligible = viewport || serial == 0U || !context.m_bSetClippingPlanes;
     CRhinoPickContext clipped = context;
     std::ranges::for_each(viewport, [&](const CRhinoViewport& port) { viewport::set_clipping(clipped, port); });
@@ -437,7 +440,7 @@ auto pick_point(const List& list, Evaluation& evaluation, const CRhinoViewport& 
     int far_depth = 0;
     const bool projected = inside && view.viewport && view.viewport->GetScreenPort(nullptr, nullptr, nullptr, nullptr, &near_depth, &far_depth)
                            && (supplied ? view.viewport->GetFrustumLine(pointer.x, pointer.y, original.m_pick_line) : original.m_pick_line.IsValid());
-    const auto pipeline = values::borrowed(projected ? viewport.DisplayPipeline() : nullptr);
+    const auto pipeline = borrowed(projected ? viewport.DisplayPipeline() : nullptr);
     const ON_Xform depth_space = pipeline ? pipeline->ModelTransform().Inverse() * model : model;
     const bool live_depth = pipeline && evaluation.frame && !pipeline->RequiresCompleteDraw() && depth_space.IsValid();
     const bool in_front = pipeline && pipeline->DepthMode() == DM_ALWAYS_IN_FRONT;
@@ -518,7 +521,7 @@ auto pick_point(const List& list, Evaluation& evaluation, const CRhinoViewport& 
 }
 
 auto pick_point(List& list, const CRhinoPickContext& context, const Selection& selection, Clock::time_point now) -> std::optional<Hit> {
-    return values::borrowed(context.PickType() == ON_PickType::PointPick ? context.m_view : nullptr).and_then([&](const CRhinoView& view) {
+    return borrowed(context.PickType() == ON_PickType::PointPick ? context.m_view : nullptr).and_then([&](const CRhinoView& view) {
         const CRhinoViewport& viewport = view.ActiveViewport();
         return shown_in(list, viewport, now).and_then([&](Evaluation& evaluation) { return pick_point(list, evaluation, viewport, selection, context); });
     });
@@ -561,7 +564,7 @@ auto pick(const CRhinoObject& object, List& list, const CRhinoPickContext& conte
     const auto region = [&](ON_PickType type) -> std::optional<CRhinoObjRef> {
         const bool window = type == ON_PickType::WindowPick;
         CRhinoPickContext clipped = context;
-        const auto shown = values::borrowed(context.m_view).and_then([&](const CRhinoView& view) {
+        const auto shown = borrowed(context.m_view).and_then([&](const CRhinoView& view) {
             const CRhinoViewport& port = view.ActiveViewport();
             viewport::set_clipping(clipped, port);
             return shown_in(list, port, now);

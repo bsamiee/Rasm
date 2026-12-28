@@ -10,6 +10,7 @@ using System.Text.Json.Nodes;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -43,6 +44,9 @@ public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
 
     [Description("How far the effect reads around a pixel, none when it needs the whole picture")]
     public Option<EffectReach> Reach(EffectContext context) => None;
+
+    [Description("Setting the effect around the hue of a light, none where it acts on no hue")]
+    public Option<Func<Vector3, Fin<TSelf>>> AroundHue() => None;
 
     Option<Effect> IEffect.Placed(EffectCatalog catalog, Guid id)
         => catalog.Kinds.Choose(kind => kind is EffectKind<TSelf> held && this is TSelf state ? Some<Effect>(held.First with { Id = id, State = state }) : None).Head;
@@ -263,6 +267,8 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
 
     public abstract TResult Read<TResult>(EffectReader<TResult> reader);
 
+    public abstract Option<Func<Vector3, Fin<Effect>>> AroundHue();
+
     internal abstract Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context);
 
     public static Property<Effect, TValue> Setting<T, TValue>(Expression<Func<T, TValue>> member) where T : class, IEffect<T> where TValue : notnull
@@ -295,6 +301,10 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
             : EffectNeeds.None;
 
     public override TResult Read<TResult>(EffectReader<TResult> reader) => reader.Read(this);
+
+    public override Option<Func<Vector3, Fin<Effect>>> AroundHue()
+        => State.AroundHue().Map<Func<Vector3, Fin<Effect>>>(around => light =>
+            Fault.Unless(HueRange.HasHue(light), ImagingReason.Range, light).Bind(_ => around(light)).Map(Effect (state) => this with { State = state }));
 
     internal override Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context)
         => from state in Motions.FoldM(State, (held, motion) => motion.Moved(held, context)).As()

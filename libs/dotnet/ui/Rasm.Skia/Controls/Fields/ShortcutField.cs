@@ -1,9 +1,7 @@
 using System.Globalization;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Input;
-using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
@@ -12,14 +10,13 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ShortcutField(Bound<Shortcut> Value) : View.Component {
+    public Option<string> Placeholder { get; init; }
+
     public override View Drawn(Context context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         Option<string> label = Value.Value.Map(chord => chord.Spell(context.Theme.Host.Modifiers, culture, Readout.Words));
-        return (new Flex(PhysicalAxis.Horizontal,
-            label.Map<View>(static text => new Text(text) { Role = TypeRole.Code, Style = StyleRole.Keycap }).IfNone(Bound.Blank)) {
-            Align = UnitPoint.Center,
-            Style = new(StyleRole.Field) { States = Value.Settable ? [] : [StyleState.Disabled] },
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+        return new FieldFrame(Value, label.Map<View>(static text => new Text(text) { Role = TypeRole.Code, Style = StyleRole.Keycap })
+            .IfNone(() => Value.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder })) {
             Behavior = Behavior.None with {
                 Part = Value.Settable
                     ? Some<Part>(new Part.Chord(Value with {
@@ -32,10 +29,7 @@ public sealed record ShortcutField(Bound<Shortcut> Value) : View.Component {
                     }))
                     : None,
             },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.TextBox,
-                Value = label.Map<AccessValue>(static text => new AccessValue.Text(text)),
-            },
-        }).Showing(Value);
+            Spoken = Accessible.Derived with { Role = AccessRole.TextBox, Value = label.Map<AccessValue>(static text => new AccessValue.Text(text)) },
+        }.Drawn(culture);
     }
 }

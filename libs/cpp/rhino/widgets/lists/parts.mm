@@ -15,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -24,6 +26,9 @@
 #include "rhino/widgets/motion/scalars.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 #include "rows.hpp"
+
+using data::outcomes::each;
+using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
@@ -175,7 +180,7 @@ constexpr auto words_of(const Row& row) noexcept {
 
 auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part) -> std::uint64_t {
     std::uint64_t digest = std::to_underlying(part.frame_kind);
-    const values::Overloaded word{
+    const Overloaded word{
         [](double value) static { return std::bit_cast<std::uint64_t>(value); },
         [](float value) static -> std::uint64_t { return std::bit_cast<std::uint32_t>(value); },
         [](auto value) static { return static_cast<std::uint64_t>(value); }
@@ -209,7 +214,7 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
         std::ranges::for_each(slice(rows.objects, objects), form);
         std::ranges::for_each(slice(rows.inset_geometry, detached), geometry);
     };
-    const values::Overloaded shape_of{
+    const Overloaded shape_of{
         [&](const rhino_geometry_primitive& shape) {
             add(shape.display, shape.flags, shape.lighting, shape.gloss, shape.feature_angle);
             geometry(shape.geometry);
@@ -328,8 +333,8 @@ namespace {
 auto own_primitives(Rows rows) -> std::expected<Rows, Refusal> {
     const auto unowned = static_cast<std::uint32_t>(rows.parts.size());
     rows.owners.assign(rows.primitives.size(), unowned);
-    return values::each(indices_of(rows.parts), [&](std::uint32_t part) {
-        return values::each(indices_of(rows.parts[part].primitives), [&](std::uint32_t at) {
+    return each(indices_of(rows.parts), [&](std::uint32_t part) {
+        return each(indices_of(rows.parts[part].primitives), [&](std::uint32_t at) {
             return values::require(std::exchange(rows.owners[at], part) == unowned, values::Rhino_error::invalid).transform_error(refused_in(rhino_display_pool_primitives, at));
         });
     }).and_then([&] {

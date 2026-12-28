@@ -277,12 +277,8 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
 
         IO<(DeliveryReceipt Progress, Seq<Error> Failures)> Printed((DeliveryReceipt Progress, Seq<Error> Failures) state,
             KeptGeneration frame, Seq<PlannedFile.Print> prints)
-            => (from found in Scopes.Acquired(KeptFrames.Find(doc, frame, KeptSize.Print))
-                from graded in IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, frame)))
-                from print in IO.lift(graded.Rendered)
-                from saved in prints.FoldM(state, (progress, file) => Write(progress, file.Destination, IO.lift(plan.Grade(file).Bind(grade =>
-                    file.Output.Source(print with { Time = print.Time || file.LegacyTime }, grade, file.Resolution)))))
-                select saved).Bracket()
+            => KeptFrames.Reading(doc, frame, KeptSize.Print, print => prints.FoldM(state, (progress, file) => Write(progress, file.Destination, IO.lift(plan.Grade(file).Bind(grade =>
+                    file.Output.Source(print with { Time = print.Time || file.LegacyTime }, grade, file.Resolution))))).As())
                | @catch(Recoverable, error => Failed(state, prints.Map(static file => file.Destination), error));
 
         IO<(DeliveryReceipt Progress, Seq<Error> Failures)> Failed((DeliveryReceipt Progress, Seq<Error> Failures) state, Seq<FilePath> paths, Error error)

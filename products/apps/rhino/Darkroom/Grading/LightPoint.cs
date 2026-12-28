@@ -77,7 +77,7 @@ internal static class LightPoint {
         Property.Of(static (Fog.Depth state) => state.Density.Value).Under<Effect>(
             static effect => effect is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None,
             static (effect, depth) => effect is Effect<Fog> fog ? fog with { State = depth } : Fault.Of(FinishingReason.Missing, effect.Id)),
-        DepthFog,
+        static effect => effect is Effect<Fog> { State: Fog.Depth, Plain: true },
         s_haze) with { Name = nameof(Haze) };
 
     public static Property<Workspace, Fraction> Glow { get; } = Prepared(
@@ -85,35 +85,23 @@ internal static class LightPoint {
             ? bloom with { Mix = mix, State = bloom.State with { Strength = Bloom.Default.Strength } }
             : effect with { Mix = mix })
             .Mapped(Fraction.Clamped, static mix => (float)mix) with { Domain = static _ => new Domain<Fraction>.Measured(Scale.Percent) },
-        static stack => stack.Base<Bloom>(),
+        static effect => effect is Effect<Bloom> { Plain: true },
         Basis<Bloom>() with { Mix = 0f }, editsMix: true) with { Name = nameof(Glow) };
 
     public static bool IsJudgingKey(Key key) => key.Within(Light.Key) || key.Within(Warmth.Key) || key.Within(Kelvin.Key) || key.Within(Tint.Key);
 
     internal static Property<Workspace, TValue> Base<T, TValue>(Property<Effect, TValue> setting) where T : class, IEffect<T> where TValue : notnull
-        => Prepared(setting, static stack => stack.Base<T>(), Basis<T>());
+        => Prepared(setting, static effect => effect is Effect<T> { Plain: true }, Basis<T>());
 
     private static Effect Basis<T>() where T : class, IEffect<T> => EffectCatalog.Standard.Kinds.First(static kind => kind is EffectKind<T>).First;
 
-    private static Option<Effect> DepthFog(EffectChain stack)
-        => stack.Effects.Find(static effect => effect is Effect<Fog> { State: Fog.Depth, Plain: true });
-
-    private static Property<Workspace, TValue> Prepared<TValue>(Property<Effect, TValue> setting, Func<EffectChain, Option<Effect>> first, Effect basis,
-        bool editsMix = false)
-        where TValue : notnull {
-        Option<Effect> Read(Workspace workspace) => first(workspace.Stack) || Some(basis);
-        Fin<Workspace> Apply(Workspace workspace, Effect next) {
-            Effect active = next with { On = true, Mix = next.Mix is 0f && !editsMix ? 1f : next.Mix };
-            return first(workspace.Stack).Match(
-                Some: held => workspace.Stack.Applied(new EffectEdit.Replace(active with { Id = held.Id })),
-                None: () => workspace.Stack.TryInsert(active, Enumerable.InfiniteSequence(0, 1).Select(index => index is 0 ? basis.Id : Guid.CreateVersion7()))
-                    .Map(static inserted => inserted.Stack)).Map(stack => workspace with { Stack = stack });
-        }
-
-        return setting.Under<Workspace>(Read, Apply) with {
-            Default = Some<Func<Workspace, Option<TValue>>>(workspace => setting.Read(LookLibrary.Basis(workspace.BaseLook, first(workspace.Stack).IfNone(basis)))),
+    private static Property<Workspace, TValue> Prepared<TValue>(Property<Effect, TValue> setting, Func<Effect, bool> matches, Effect basis, bool editsMix = false)
+        where TValue : notnull
+        => EffectChain.Setting(setting.Under<Effect>(static effect => Some(effect),
+                (_, next) => next with { On = true, Mix = next.Mix is 0f && !editsMix ? 1f : next.Mix }), basis, matches)
+            .Under<Workspace>(static workspace => Some(workspace.Stack), static (workspace, stack) => workspace with { Stack = stack }) with {
+            Default = Some<Func<Workspace, Option<TValue>>>(workspace => setting.Read(LookLibrary.Basis(workspace.BaseLook, workspace.Stack.Effects.Find(matches).IfNone(basis)))),
         };
-    }
 
     // --- [COMMANDS]
 

@@ -7,7 +7,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Settings;
@@ -82,17 +81,13 @@ internal sealed record LookLibrary {
 
     public static Fin<EffectChain> ForFrame(Look.Stack look, EffectChain current, GradedFrame frame)
         => from graded in look.On(current)
-           let absent = graded.Needs.Guides.Filter(guide => !frame.Channels.Exists(channel => channel == guide.Channel)).Strict()
+           let absent = toSeq(graded.Needs.Guides.AsEnumerable().Except(frame.Source.Roles)).Strict()
            from supported in Fault.Unless(absent.IsEmpty, FinishingReason.LookChannels, absent)
            select graded;
 
     // --- [READS]
 
-    private static StateReading<Seq<PresetLocation<SavedLook>>> Locations { get; } = new(
-        PlugInSettings.Stored.Read.Map(static settings => Seq<PresetLocation<SavedLook>>(
-            new PresetLocation<SavedLook>.Stock(StandardLooks.Presets), new PresetLocation<SavedLook>.Document(RenderSettingsSource.Stored), new PresetLocation<SavedLook>.User())
-            + settings.Looks.Map<PresetLocation<SavedLook>>(static folder => new PresetLocation<SavedLook>.Shared(folder)).ToSeq()),
-        PlugInSettings.Stored.State.Changed);
+    private static StateReading<Seq<PresetLocation<SavedLook>>> Locations { get; } = PlugInSettings.Locations(StandardLooks.Presets);
 
     private static PresetLibrary<SavedLook> Saved { get; } = new(nameof(Looks),
         (JsonTypeInfo<SavedLook>)EffectCatalog.Standard.Info.Options.GetTypeInfo(typeof(SavedLook)), Locations, IO.lift(static () => DarkroomPlugIn.Now), version: 2);

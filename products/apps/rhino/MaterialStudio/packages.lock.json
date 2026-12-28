@@ -87,6 +87,12 @@
           "SkiaSharp.NativeAssets.macOS": "4.159.0"
         }
       },
+      "SuperLinq": {
+        "type": "Direct",
+        "requested": "[6.5.0, )",
+        "resolved": "6.5.0",
+        "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA\u002BhOE\u002BzJkFHA=="
+      },
       "System.Drawing.Common": {
         "type": "Direct",
         "requested": "[10.0.16, )",
@@ -211,6 +217,7 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.5.0, )",
+          "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -323,7 +330,8 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
-          "Wacton.Unicolour": "[8.0.0, )"
+          "Wacton.Unicolour": "[8.0.0, )",
+          "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }
       },
       "rasm.materials.metal": {
@@ -337,6 +345,7 @@
           "NodaTime": "[3.3.7, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Editing": "[0.1.0, )",
+          "Rasm.Geometry": "[0.1.0, )",
           "Rasm.Geometry.Meshes": "[0.1.0, )",
           "Rasm.Imaging": "[0.1.0, )",
           "Rasm.Materials": "[0.1.0, )",
@@ -1236,12 +1245,6 @@
           "SkiaSharp.Resources": "4.159.0",
           "SkiaSharp.SceneGraph": "4.159.0"
         }
-      },
-      "SuperLinq": {
-        "type": "CentralTransitive",
-        "requested": "[6.5.0, )",
-        "resolved": "6.5.0",
-        "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA\u002BhOE\u002BzJkFHA=="
       },
       "Svg.Animation": {
         "type": "CentralTransitive",

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using Darkroom.Grading.Masks;
 using Darkroom.Looks;
 using Darkroom.Pictures;
@@ -9,7 +8,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
-using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Painting;
@@ -48,9 +46,6 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
         Group.Derived<MotionCurve>().Map(static group => group.Under<Motion>(static held => Some(held.Curve), static (held, curve) => held with { Curve = curve }))
         + Group.Derived<EffectClock>().Map(static group => group.Under<Motion>(static held => Some(held.Clock), static (held, clock) => held with { Clock = clock }));
 
-    private static readonly Key s_range = Property.Of(static (SelectiveColor state) => state.Range).Key;
-    private static readonly Key s_curves = Property.Of(static (HueCurveGrade state) => state.Curves).Key;
-
     private static readonly Property<Effect, float> s_cutoff = new(s_threshold.Key, s_threshold.Name,
         static held => s_threshold.Read(held).Bind(identity)) {
         Write = Some<Func<Effect, float, Fin<Effect>>>(static (held, threshold) => s_threshold.Written(held, Some(threshold))),
@@ -69,9 +64,27 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
             Row.Show<Effect>(Wording.Write(LocalText.Culture, "Picture.ApplyEffectLook"), held => EffectLooks(workspace, held))) {
             Shown = held => !workspace.Looks.Fitting(held.Kind).IsEmpty,
         });
-        Seq<Group<Effect>> derived = Group.Derived<T>().Map(group => Fields(group.Under<Effect>(
+        Seq<Group<Effect>> derived = Group.Derived<T>().Map(static group => group.Under<Effect>(
                 static held => held is Effect<T> own ? Some(own.State) : None,
-                static (held, state) => held is Effect<T> own ? own with { State = state } : Fault.Of(FinishingReason.Missing, held.Id)))).Strict();
+                static (held, state) => held is Effect<T> own ? own with { State = state } : Fault.Of(FinishingReason.Missing, held.Id)))
+            .Rewritten((Field<Effect> field) => field switch {
+                Field<Effect, float> { Member.Key: Key.Path { Segments.IsEmpty: true } } when Room.IsSome && effect is Effect<Bloom> => None,
+                Field<Effect, float> {
+                    Member.Key: Key.Named { Name: nameof(Vignette.Outline.Roundness) }
+                        or Key.Path { Segments: [.., Key.Named { Name: nameof(Vignette.Outline.Roundness) }] },
+                } when effect is Effect<Vignette> { State: Vignette.Outline { Elliptical: true } } => None,
+                Field<Effect, Option<string>> font when effect is Effect<GlyphCells> && font.Member.Key == new Key.Named(nameof(GlyphCells.Font))
+                    => Some<Field<Effect>>(font with {
+                        Member = font.Member with { Domain = static _ => new Domain<Option<string>>.Offered([None, .. GlyphFonts.Installed.Map(Some)]) },
+                        Face = static (_, face) => new Item<Option<string>>(face.IfNone(() => Wording.Write(LocalText.Culture, "Picture.Font.System"))),
+                    }),
+                Field<Effect, string> { Member.Key: Key.Path { Segments.IsEmpty: true } } when effect is Effect<GlyphCells> => None,
+                _ => Decorated(field with {
+                    Actions = settings.Filter(setting => setting.Setting == field.Property.Key && !effect.Motions.Exists(motion => motion.Setting == setting.Setting))
+                        .Map(static setting => (Command<Effect>)Row.Change<Effect>(Wording.Write(LocalText.Culture, "Picture.Animate"), held =>
+                            held with { Motions = held.Motions.Add(new Motion(setting.Setting, MotionCurve.Wander.Default)) })),
+                }),
+            });
         bool bloom = Room.IsSome && effect is Effect<Bloom>;
         Seq<Key> bloomSettings = [s_threshold.Key, s_spread.Key, .. effect.Kind.Main.Map(static property => property.Key).ToSeq()];
         Seq<Row<Effect>> rows = derived.Bind(static group => group.Rows).Strict();
@@ -81,7 +94,12 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
             : derived;
         Seq<Row<Effect>> rest = bloom ? rows.Filter(row => !row.Key.Exists(key => bloomSettings.Exists(setting => setting == key))) : [];
         Seq<Group<Effect>> advanced = rest.IsEmpty ? [] : [new Group<Effect>(rest) { Name = Wording.Write(LocalText.Culture, "Picture.Advanced"), Folded = true }];
+        Seq<Group<Effect>> hue = Room.Filter(workspace => workspace.Picture.Frame.IsSome && effect.AroundHue().IsSome).ToSeq().Map(workspace => new Group<Effect>(
+            Tool(workspace, Wording.Write(LocalText.Culture, "Picture.PickHue"), new PictureTool.HuePick(effect.Id)) with {
+                Emphasis = workspace.View.Held<PictureTool.HuePick>().Exists(pick => pick.Effect == effect.Id) ? Emphasis.Primary : Emphasis.Standard,
+            }));
         return effect.Kind.Mixes ? [
+            .. hue,
             .. groups,
             new([
                 Room.Match<Row<Effect>>(
@@ -118,35 +136,9 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
             .. comparisons,
         ] : [.. groups, .. Room.Map(workspace => new Group<Effect>(EffectRows.Remove(workspace))).ToSeq(), .. advanced, .. comparisons];
 
-        Group<Effect> Fields(Group<Effect> group)
-            => group with {
-                Rows = group.Rows.Choose(Option<Row<Effect>> (row) => row switch {
-                    Group<Effect> inner => Some<Row<Effect>>(Fields(inner)),
-                    Field<Effect, float> { Member.Key: Key.Path { Segments.IsEmpty: true } } when Room.IsSome && effect is Effect<Bloom> => None,
-                    Field<Effect, float> {
-                        Member.Key: Key.Named { Name: nameof(Vignette.Outline.Roundness) }
-                            or Key.Path { Segments: [.., Key.Named { Name: nameof(Vignette.Outline.Roundness) }] },
-                    } when effect is Effect<Vignette> { State: Vignette.Outline { Elliptical: true } } => None,
-                    Field<Effect, Option<string>> font when effect is Effect<GlyphCells> && font.Member.Key == new Key.Named(nameof(GlyphCells.Font))
-                        => Some<Row<Effect>>(font with {
-                            Member = font.Member with { Domain = static _ => new Domain<Option<string>>.Offered([None, .. GlyphFonts.Installed.Map(Some)]) },
-                            Face = static (_, face) => new Item<Option<string>>(face.IfNone(() => Wording.Write(LocalText.Culture, "Picture.Font.System"))),
-                        }),
-                    Field<Effect, string> { Member.Key: Key.Path { Segments.IsEmpty: true } } when effect is Effect<GlyphCells> => None,
-                    Field<Effect> field => Decorated(field with {
-                        Folded = field.Folded.Map(Fields),
-                        Actions = settings.Filter(setting => setting.Setting == field.Property.Key && !effect.Motions.Exists(motion => motion.Setting == setting.Setting))
-                            .Map(static setting => (Command<Effect>)Row.Change<Effect>(Wording.Write(LocalText.Culture, "Picture.Animate"), held =>
-                                held with { Motions = held.Motions.Add(new Motion(setting.Setting, MotionCurve.Wander.Default)) })),
-                    }),
-                    Command<Effect> or Display<Effect> => row,
-                }),
-            };
-
         Field<Effect> Decorated(Field<Effect> field)
             => Room.Map(workspace => {
                 Key setting = field.Property.Key;
-                bool hue = (effect is Effect<SelectiveColor> or Effect<HueIsolation> && setting == s_range) || (effect is Effect<HueCurveGrade> && setting == s_curves);
                 bool vary = EffectVariation.Of(effect, setting).Exists(static varied => varied.Applies);
                 Property<Effect, (double First, double Second)> pair = EffectVariation.EndsOf(field.Property);
                 bool Active(Effect held) => pair.Read(held).IsSome;
@@ -162,11 +154,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                     _ => field.Property.Open(new Parameter(workspace, field.Property, effect, field, samples.IsSome)),
                 };
                 return control.Sampled(samples) with {
-                    Action = hue && workspace.Picture.Frame.IsSome
-                        ? Some<(Command<Effect>, Func<Effect, bool>)>((Tool(workspace, Wording.Write(LocalText.Culture,
-                            "Picture.PickHue"), new PictureTool.HuePick(effect.Id, setting)),
-                            _ => workspace.View.Held<PictureTool.HuePick>().Exists(pick => pick.Effect == effect.Id)))
-                        : vary ? Some<(Command<Effect>, Func<Effect, bool>)>((EffectRows.Variation(workspace, setting), Active)) : None,
+                    Action = vary ? Some<(Command<Effect>, Func<Effect, bool>)>((EffectRows.Variation(workspace, setting), Active)) : None,
                 };
             }).IfNone(field);
     }
@@ -201,33 +189,14 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 coverage.Read(held).ToFin(Fault.Of(FinishingReason.Missing, coverage.Key))
                     .Bind(current => coverage.Written(held, new Coverage(current.Layers.Add(CoverageSource.Ramp.Default)))))),
             Face = (_, layer) => new Item<CoverageLayer>(StateShape.Worded(layer.Source.GetType().Name)) {
-                Body = Group.Derived<CoverageLayer>().Map(Owners),
+                Body = Group.Derived<CoverageLayer>().Rewritten((Items<CoverageLayer, Guid> owners) => owners with {
+                    Ordered = false,
+                    Face = (_, id) => new Item<Guid>(Room.Map(workspace => workspace.OwnerName(id)).IfNone(id.ToString("D"))),
+                }),
             },
         };
     }
 
-    private Group<CoverageLayer> Owners(Group<CoverageLayer> group)
-        => group with {
-            Rows = group.Rows.Map(Row<CoverageLayer> (row) => row switch {
-                Items<CoverageLayer, Guid> owners => owners with {
-                    Ordered = false,
-                    Face = (_, id) => new Item<Guid>(Room.Map(workspace => workspace.OwnerName(id)).IfNone(id.ToString("D"))),
-                },
-                Group<CoverageLayer> nested => Owners(nested),
-                Field<CoverageLayer> or Display<CoverageLayer> or Command<CoverageLayer> => row,
-            }),
-        };
-
     private static Field<Effect, (double First, double Second)> Endpoints(Property<Effect, (double First, double Second)> pair)
         => new Field<Effect, (double First, double Second)>(pair).Styled(arrangement: new Arrangement.List()).Drawn(static bound => GradeTrack.Of(bound) with { Ends = true });
-
-    public static Fin<Effect> AppliedHue(Effect effect, Vector3 linearLight)
-        => Fault.Unless(HueRange.HasHue(linearLight), ImagingReason.Range, linearLight).Bind(_ => effect switch {
-            Effect<SelectiveColor> held => held.State.Range.Around(linearLight).Map(range => (Effect)(held with { State = held.State with { Range = range } })),
-            Effect<HueIsolation> held => held.State.Range.Around(linearLight).Map(range => (Effect)(held with { State = held.State with { Range = range } })),
-            Effect<HueCurveGrade> held => HueRange.Create(Vector3.Zero, new Vector3(1f / 6f), Vector3.Zero).Around(linearLight)
-                .Bind(around => toSeq(HueCurveKind.Items).Filter(static kind => kind.Periodic).FoldM(held.State, (state, curve) => state.Pinned(curve, around)).As())
-                .Map(state => (Effect)(held with { State = state })),
-            _ => Fault.Of(FinishingReason.Missing, effect.Kind.Key),
-        });
 }

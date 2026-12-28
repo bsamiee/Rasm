@@ -156,7 +156,7 @@ internal static class MaterialGallery {
 
     private static readonly Group<StudioState> s_controls = new() {
         Name = "Change in this material",
-        Content = static (_, words) => Words(words).IsEmpty ? [] : Seq<Row<StudioState>>(MaterialForm.Steps.Under(StudioTools.Finish).Under(StudioTools.Finished)),
+        Content = static (_, words) => words.Value.Map(Search.Of).ForAll(static asked => asked.Terms.IsEmpty) ? [] : Seq<Row<StudioState>>(MaterialForm.Steps.Under(StudioTools.Finish).Under(StudioTools.Finished)),
         Shown = static state => state.Finish.IsSome,
     };
 
@@ -172,9 +172,6 @@ internal static class MaterialGallery {
     };
 
     internal static Seq<Group<StudioState>> Groups { get; } = [s_asking, s_controls, s_found, s_folders];
-
-    private static Seq<string> Words(Bound<string> asked)
-        => toSeq(asked.Value.IfNone("").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
     private static Row<StudioState> Kept(Row<StudioState> row, Bound<string> words) => row with { Terms = row.Terms + words.Value.ToSeq() };
 
@@ -216,7 +213,7 @@ internal static class MaterialGallery {
         => MainLoop.Turn >> Prompt.Of("Click a surface with the color you want", new PointRequest()
             .OnFaces(hit => hit.Object.Document?.RuntimeSerialNumber == state.Document.RuntimeSerialNumber), picked =>
                 from hit in IO.lift(picked.Face.ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
-                from material in new SurfaceTarget(hit.Object.Id, hit.Face).Material(state.Document)
+                from material in new SurfaceTarget(hit.Piece.Object.Id, hit.Face).Material(state.Document)
                 from look in new MaterialTile.Stored(MaterialEntry.Of(material)).Look(state.Document)
                 from asked in Coloring(state, look.Palette)
                 select unit).Ask(state.Document);
@@ -225,8 +222,8 @@ internal static class MaterialGallery {
 
     private static (Seq<MaterialTile> Tiles, Option<HashMap<object, (int Place, AppearanceDifference Difference)>> Ranked) Found(StudioState state, Bound<string> words, CultureInfo culture) {
         GalleryPosition place = state.Bench.Gallery;
-        Seq<Search> asked = Words(words).Map(Search.Of).Strict();
-        Seq<MaterialTile> named = Offered(state).Filter(tile => asked.ForAll(word => tile.Terms.Exists(term => word.Matches(term, culture)))).Strict();
+        Search asked = words.Value.Map(Search.Of).IfNone(Search.Everything);
+        Seq<MaterialTile> named = Offered(state).Filter(tile => asked.Matches(tile.Terms, culture)).Strict();
         Option<HashMap<object, (int Place, AppearanceDifference Difference)>> ranked = place.Query.Look(state.Gallery.Photo).ToOption().Bind(identity)
             .Map(look => state.Gallery.Looks.Ranked(look, place.Query.Likeness));
         return (ranked.Map(rows => toSeq(named.OrderBy(tile => rows.Find(tile.Content).Map(static row => row.Place).IfNone(int.MaxValue))).Strict()).IfNone(named), ranked);

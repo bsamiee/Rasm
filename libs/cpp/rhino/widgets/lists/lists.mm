@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "evaluations.hpp"
 #include "readers.hpp"
 #include "rhino/arguments.hpp"
@@ -36,6 +37,8 @@
 #include "scenes.hpp"
 #include "states.hpp"
 #include "values.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::widgets {
 
@@ -291,7 +294,7 @@ auto notify_redefinition(List& list, Clock::time_point now, bool observed) -> vo
         const bool observing = observed || magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_observe);
         const auto retire = [&](rhino_display_event_kind kind, std::optional<std::uint32_t>& part, unsigned int& serial) -> std::optional<Event> {
             const auto review = [&] -> std::optional<Event> {
-                const auto view = values::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(serial));
+                const auto view = borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(serial));
                 const auto last = std::ranges::find(list.evaluations, serial, &Evaluation::viewport);
                 const auto eligible = [&] {
                     const auto& row = list.rows->parts[*part];
@@ -436,7 +439,7 @@ auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     std::ranges::for_each(departure, [&](Departure& held) { list.departures.push_back(std::move(held)); });
     list.measurements.clear();
     const bool observed = magic_enum::enum_flags_test(prior.presence, rhino_presence_flags_observe);
-    std::ranges::for_each(values::borrowed(edit.get()), [&](Active_edit& active) { active.parts.swap(parts); });
+    std::ranges::for_each(borrowed(edit.get()), [&](Active_edit& active) { active.parts.swap(parts); });
     edit.reset();
     list.pending.reset();
     static_cast<List_snapshot&>(list) = std::move(next);

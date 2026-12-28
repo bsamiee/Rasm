@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "captures.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "drawings.h"
 #include "pipelines.h"
 #include "rhino/arguments.hpp"
@@ -78,8 +80,9 @@ struct Drawing : std::variant<Bitmap, Path> {
     using variant::variant;
 
     auto bitmap() const& [[clang::lifetimebound]] -> std::optional<const Bitmap&> {
-        return visit(
-            values::Overloaded{[](const Bitmap& image) static -> std::optional<const Bitmap&> { return image; }, [](const Path&) static -> std::optional<const Bitmap&> { return std::nullopt; }});
+        return visit(data::outcomes::Overloaded{
+            [](const Bitmap& image) static -> std::optional<const Bitmap&> { return image; }, [](const Path&) static -> std::optional<const Bitmap&> { return std::nullopt; }
+        });
     }
 };
 
@@ -111,7 +114,7 @@ struct Displays {
 
 // --- [LOOKUPS]
 
-inline auto viewport_of(unsigned int serial) -> std::optional<CRhinoViewport&> { return values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(serial)); }
+inline auto viewport_of(unsigned int serial) -> std::optional<CRhinoViewport&> { return data::outcomes::borrowed(CRhinoViewport::FromRuntimeSerialNumber(serial)); }
 
 inline auto pipeline_of(const CRhinoViewport& viewport) -> std::expected<std::reference_wrapper<CRhinoDisplayPipeline>, values::Rhino_error> {
     return values::present(viewport.DisplayPipeline(), values::Rhino_error::missing);

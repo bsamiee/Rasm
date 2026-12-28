@@ -152,6 +152,7 @@ public closed partial record Part {
         public Option<Func<string, IO<Unit>>> Submitted { get; init; }
         public Option<Func<string, Option<string>, Fin<string>>> Confirm { get; init; }
         public bool PreserveOnBlur { get; init; }
+        public Option<IO<Unit>> Closed { get; init; }
         internal Option<TextEditorState> Editor { get; init; }
         private TextLimits Limits => new() { Lines = Rules.Lines, Length = Rules.Length };
 
@@ -277,7 +278,8 @@ public closed partial record Part {
 
         private Reply CancelledEdit(HitTarget aim, TextEditorState state)
             => state.IsComposing ? Preview(aim, state, state.CancelComposition())
-                : new Reply(PreserveOnBlur && state.Dirty ? [Text.Write(EditPhase.Cancel, state.BaselineText)] : [], None) { ClearedEntering = true };
+                : new Reply((PreserveOnBlur && state.Dirty ? Seq(Text.Write(EditPhase.Cancel, state.BaselineText)) : [])
+                    + Closed.Filter(_ => state.BaselineText.Length is 0).ToSeq(), None) { ClearedEntering = true };
 
         // --- [SESSIONS]
 

@@ -52,10 +52,7 @@ internal static class EffectRows {
     })]);
 
     internal static Seq<GuideRole> MissingGuides(Workspace workspace, Seq<GuideRole> required)
-        => workspace.Picture.Frame.Map(frame => {
-            HashSet<RenderChannel> available = toHashSet(frame.Channels);
-            return required.Distinct().Filter(role => !available.Contains(role.Channel));
-        }).IfNone([]);
+        => workspace.Picture.Frame.Map(frame => toSeq(required.AsEnumerable().Except(frame.Source.Roles)).Strict()).IfNone([]);
 
     internal static Seq<GuideRole> MissingGuides(Workspace workspace, Effect effect)
         => MissingGuides(workspace, (effect with { On = true, Mix = effect.Mix is 0f ? 1f : effect.Mix }).Needs.Guides);

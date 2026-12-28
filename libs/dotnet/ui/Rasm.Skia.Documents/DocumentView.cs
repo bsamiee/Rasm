@@ -25,7 +25,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -34,7 +33,7 @@ using Rasm.Skia.Text;
 using Rasm.Typography;
 using SuperLinq;
 
-namespace Rasm.Skia.Controls.SourceCode;
+namespace Rasm.Skia.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -121,7 +120,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
     public override View Drawn(Context context) {
         Parsed parsed = Prepared;
         CultureInfo culture = context.Format.Culture;
-        StyleSheet styles = context.Enclosing.Map(static cascade => cascade.Sheet).IfNone(context.Theme.Sheet);
+        StyleSheet styles = context.Sheet;
         LineGeometry prose = LineGeometry.Measure(context, TypeRole.Body);
         LineGeometry code = LineGeometry.Measure(context, TypeRole.Code);
         StyleSheet codeFace = SourceText.Faced(StyleRole.Code, new TextFace { Direction = TextDirection.LeftToRight, Tab = TabSize });

@@ -15,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "displays.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -26,6 +28,10 @@
 #include "rhino/identities.hpp"
 #include "rhino/threads.hpp"
 #include "views.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::traverse;
 
 namespace rhino::viewport {
 
@@ -70,7 +76,7 @@ struct Settings {
     auto remember(rhino_viewport_flags field, auto& target, auto revert) -> void {
         const auto serial = target.RuntimeSerialNumber();
         changes.emplace_back(field, serial, [serial, undo = std::move(revert)] {
-            return values::borrowed(std::remove_reference_t<decltype(target)>::FromRuntimeSerialNumber(serial))
+            return borrowed(std::remove_reference_t<decltype(target)>::FromRuntimeSerialNumber(serial))
                 .transform([&](auto& host) { return values::build_from([&] { return std::invoke(undo, host); }); })
                 .value_or(values::all());
         });
@@ -87,9 +93,7 @@ struct Settings {
 namespace {
 
 auto draw_list(std::span<const rhino_object> objects) -> std::expected<ObjectArray, values::Rhino_error> {
-    return values::traverse(objects, values::object_of).and_then([](const auto& resolved) static {
-        return values::simple_array_of(resolved, [](const CRhinoObject& object) static { return &object; });
-    });
+    return traverse(objects, values::object_of).and_then([](const auto& resolved) static { return values::simple_array_of(resolved, [](const CRhinoObject& object) static { return &object; }); });
 }
 
 auto set_objects(Settings& held, CRhinoDisplayPipeline& pipeline, const rhino_viewport_settings& request) -> std::expected<void, values::Rhino_error> {
@@ -167,7 +171,7 @@ auto change_settings(Settings& held, CRhinoViewport& viewport, const rhino_viewp
         return std::unexpected{values::Rhino_error::invalid};
     };
     constexpr auto fields = magic_enum::enum_values<rhino_viewport_flags, magic_enum::as_flags<>>();
-    return values::each(fields | std::views::filter([&](auto field) { return magic_enum::enum_flags_test(request.flags, field); }), change);
+    return each(fields | std::views::filter([&](auto field) { return magic_enum::enum_flags_test(request.flags, field); }), change);
 }
 
 }

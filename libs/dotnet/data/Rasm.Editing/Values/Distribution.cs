@@ -26,9 +26,9 @@ public sealed class Distribution : IDistribution {
     public static Fin<Distribution> Of(Seq<(double Value, double Weight)> samples) {
         Seq<(double Value, double Weight)> held = toSeq(samples.Filter(static sample => double.IsFinite(sample.Value) && sample.Weight is > 0d and < double.PositiveInfinity)
             .OrderBy(static sample => sample.Value)).Strict();
-        Seq<double> before = held.Scan(0d, static (sum, sample) => sum + sample.Weight).Strict();
-        return Fault.Unless(!held.IsEmpty, EditingReason.Missing, nameof(samples)).Map(_ => new Distribution(held.Zip(before,
-            (sample, sum) => (sample.Value, held.Count > 1 ? sum / before[^2] : 0d)).Strict()));
+        Seq<double> sums = held.Scan(0d, static (sum, sample) => sum + sample.Weight).Tail.Strict();
+        return Fault.Unless(!held.IsEmpty, EditingReason.Missing, nameof(samples))
+            .Map(_ => new Distribution(held.Zip(sums, (sample, sum) => (sample.Value, sum / sums[^1])).Strict()));
     }
 
     // --- [SHARES]
@@ -42,6 +42,7 @@ public sealed class Distribution : IDistribution {
 
     public double ValueAt(double share)
         => _rows.Reached(double.Clamp(share, 0d, 1d), static row => row.Place) switch {
+            0 => Least,
             var reached when reached == _rows.Count => Most,
             var reached => Between(reached, double.Clamp(share, 0d, 1d), static row => row.Place, static row => row.Value),
         };

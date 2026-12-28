@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/overloaded.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
@@ -20,6 +21,8 @@
 #include "rhino/widgets/lists/readers.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "scalars.hpp"
+
+using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
@@ -81,7 +84,7 @@ auto station_maps(const Reader& reader, const rhino_rail& rail) -> std::vector<R
 auto curve_of(const Reader& reader, const rhino_rail& rail) -> std::shared_ptr<const ON_Curve> {
     return rail.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_through(places_of(reader, rail.places), rail.degree, rail.path_flags)}
                                    : reader.rows().geometries[rail.geometry].visit<std::shared_ptr<const ON_Curve>>(
-                                         values::Overloaded{[](const std::shared_ptr<const ON_Curve>& curve) static { return curve; }, [](const auto&) static { return nullptr; }});
+                                         Overloaded{[](const std::shared_ptr<const ON_Curve>& curve) static { return curve; }, [](const auto&) static { return nullptr; }});
 }
 
 // --- [TRACKS]

@@ -15,6 +15,8 @@
 #include <string_view>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "holds.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -27,6 +29,9 @@
 #include "rhino/identities.hpp"
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::traverse;
 
 namespace rhino::render {
 
@@ -94,7 +99,7 @@ extern "C" rhino_status rhino_content_addition_record(uint32_t document, const v
                     });
                 });
         },
-        values::borrowed(static_cast<const CRhRdkContent*>(content)));
+        borrowed(static_cast<const CRhRdkContent*>(content)));
 }
 
 extern "C" rhino_status rhino_content_refresh(const void* content) noexcept {
@@ -105,7 +110,7 @@ extern "C" rhino_status rhino_content_refresh(const void* content) noexcept {
                 edited().Changed();
             });
         },
-        values::borrowed(static_cast<const CRhRdkContent*>(content)));
+        borrowed(static_cast<const CRhRdkContent*>(content)));
 }
 
 // --- [USER_DATA]
@@ -120,7 +125,7 @@ auto key_of(const rhino_content_data_key& key) -> std::expected<Data_key, values
 
 auto with_data(const CRhRdkContent& target, const rhino_content_data_key& key, auto use) {
     return key_of(key).and_then([&](const Data_key& asked) {
-        const auto prior = values::borrowed(target.CustomUserData(asked.id));
+        const auto prior = borrowed(target.CustomUserData(asked.id));
         return values::require(!prior || prior->PlugInId() == asked.plugin, values::Rhino_error::mismatched).and_then([&] { return std::invoke(use, asked, prior); });
     });
 }
@@ -149,7 +154,7 @@ extern "C" rhino_status rhino_content_data_read(const void* content, rhino_conte
                 });
             });
         },
-        values::borrowed(static_cast<const CRhRdkContent*>(content)),
+        borrowed(static_cast<const CRhRdkContent*>(content)),
         values::receiver_of(bytes));
 }
 
@@ -170,13 +175,13 @@ extern "C" rhino_status rhino_content_data_write(const void* content, rhino_cont
                     values::elements_of(data, count));
             });
         },
-        values::borrowed(static_cast<const CRhRdkContent*>(content)));
+        borrowed(static_cast<const CRhRdkContent*>(content)));
 }
 
 // --- [SERIALIZERS]
 
 extern "C" rhino_status rhino_content_serializer_read(rhino_text extension, bool* registered) noexcept {
-    return values::boundary(values::borrowed(registered), [&extension] {
+    return values::boundary(borrowed(registered), [&extension] {
         return values::require_main_thread().and_then([&extension] { return values::terminated_text(extension); }).and_then([](const ON_wString& suffix) static {
             return values::require(!suffix.IsEmpty(), values::Rhino_error::invalid).and_then([] { return require_rdk(values::Rhino_error::declined); }).transform([&] {
                 return RhRdkContentIOPlugIns().Find(suffix) != nullptr;
@@ -233,7 +238,7 @@ extern "C" rhino_status rhino_content_selection_set(uint32_t document, rhino_con
 namespace {
 
 auto ancestry_of(const CRhinoObject& object, std::span<const std::uint32_t> serials) -> std::expected<CRhRdkObjectAncestry, values::Rhino_error> {
-    const auto ancestors = values::traverse(serials, [document = object.DocumentRuntimeSerialNumber()](std::uint32_t serial) {
+    const auto ancestors = traverse(serials, [document = object.DocumentRuntimeSerialNumber()](std::uint32_t serial) {
         return values::present(CRhinoInstanceObject::Cast(CRhinoObject::FromRuntimeSerialNumber(document, serial)), values::Rhino_error::missing).and_then([](auto found) static {
             return values::filled(found, values::Rhino_error::missing, [](const CRhinoInstanceObject& instance) static { return !instance.IsDeleted(); });
         });
@@ -241,7 +246,7 @@ auto ancestry_of(const CRhinoObject& object, std::span<const std::uint32_t> seri
     return ancestors.and_then([&object](const auto& instances) {
         const auto contains_next = [&](std::size_t index) {
             const CRhinoObject& child = index + 1U == instances.size() ? object : instances[index + 1U].get();
-            const auto definition = values::borrowed(instances[index].get().InstanceDefinition());
+            const auto definition = borrowed(instances[index].get().InstanceDefinition());
             return child.IsInstanceDefinitionGeometry() && definition && !definition->IsDeleted() && definition->IsInstanceGeometryId(child.ModelObjectId());
         };
         const bool valid = instances.empty() ? !object.IsInstanceDefinitionGeometry()
@@ -263,7 +268,7 @@ auto with_surface(const rhino_bake_surface& surface, auto operate) {
                 .and_then([&] { return values::elements_of(surface.ancestors, surface.ancestor_count); })
                 .and_then(std::bind_front(ancestry_of, std::cref(object)))
                 .and_then([&](const CRhRdkObjectAncestry& ancestry) {
-                    const auto material = values::borrowed(RhRdkContentAsMaterial(static_cast<const CRhRdkContent*>(surface.material)));
+                    const auto material = borrowed(RhRdkContentAsMaterial(static_cast<const CRhRdkContent*>(surface.material)));
                     return values::require(surface.material == nullptr || material, values::Rhino_error::mismatched).and_then([&] {
                         return std::invoke(operate, object, ancestry, material ? &*material : nullptr);
                     });
@@ -283,7 +288,7 @@ auto bake_texture(const rhino_bake_request& request, const rhino_rows& filename)
                 const auto state = canceled ? rhino_bake_state_canceled : request.asynchronous ? rhino_bake_state_submitted : rhino_bake_state_written;
                 return values::require(canceled || (baked && (state != rhino_bake_state_written || !name.IsEmpty())), values::Rhino_error::declined).and_then([&] {
                     values::Text_rows texts;
-                    return values::decode_optional(values::borrowed(state == rhino_bake_state_written ? &name : nullptr), [&texts](const ON_wString& label) {
+                    return values::decode_optional(borrowed(state == rhino_bake_state_written ? &name : nullptr), [&texts](const ON_wString& label) {
                         return texts.try_view(label);
                     }).transform([&](const auto& rows) {
                         values::deliver(filename, rows);
@@ -298,7 +303,7 @@ auto bake_texture(const rhino_bake_request& request, const rhino_rows& filename)
 
 extern "C" rhino_status rhino_texture_bake_need_read(const rhino_bake_surface* surface, uint32_t functions, rhino_uuid renderer, rhino_bake_need* need) noexcept {
     return values::boundary(
-        values::borrowed(need),
+        borrowed(need),
         [functions, engine = std::bit_cast<ON_UUID>(renderer)](const rhino_bake_surface& given) {
             return with_surface(given, [&](const CRhinoObject& object, const CRhRdkObjectAncestry& ancestry, const CRhRdkMaterial* material) -> std::expected<rhino_bake_need, values::Rhino_error> {
                 bool double_sided{};
@@ -306,17 +311,17 @@ extern "C" rhino_status rhino_texture_bake_need_read(const rhino_bake_surface* s
                 return rhino_bake_need{.needed = needed, .double_sided = double_sided};
             });
         },
-        values::borrowed(surface));
+        borrowed(surface));
 }
 
 extern "C" rhino_status rhino_texture_bake(const rhino_bake_request* request, rhino_rows filename, rhino_bake_state* state) noexcept {
-    return values::boundary(values::borrowed(state), bake_texture, values::borrowed(request), values::receiver_of(filename));
+    return values::boundary(borrowed(state), bake_texture, borrowed(request), values::receiver_of(filename));
 }
 
 // --- [ENGINES]
 
 extern "C" rhino_status rhino_universal_render_engine_read(rhino_uuid* id) noexcept {
-    return values::boundary(values::borrowed(id), [] static { return std::expected<rhino_uuid, values::Rhino_error>{std::bit_cast<rhino_uuid>(uuidUniversalRenderEngine)}; });
+    return values::boundary(borrowed(id), [] static { return std::expected<rhino_uuid, values::Rhino_error>{std::bit_cast<rhino_uuid>(uuidUniversalRenderEngine)}; });
 }
 
 }

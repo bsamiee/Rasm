@@ -38,8 +38,8 @@ public sealed record Scrubber(PlotPlane.Track Plane, Bound<float> Playhead) : Vi
                 at => [new Grip(key, along.With(Plane.Center, at))],
                 (current, targets, modifiers) => (targets.Head.Map(grip => Placed(along.Of(grip.At), Snaps(modifiers))).IfNone(current), [])) {
                 Placed = Some<Func<float, Vector2, Option<Key>, KeyModifiers, Option<(float Value, Key Key)>>>((_, at, _, modifiers) => Some((Placed(along.Of(at), Snaps(modifiers)), key))),
-                Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((current, _, steps, gear, modifiers) =>
-                    Some(domain.StepBy(current, steps, gear, display, bounds, Snaps(modifiers)))),
+                Incremented = Some<Func<float, Key, int, StepSize, KeyModifiers, Option<float>>>((current, _, steps, size, modifiers) =>
+                    Some(domain.StepBy(current, steps, size, display, bounds, Snaps(modifiers)))),
                 Endpoint = Some<Func<float, Key, int, Option<float>>>((current, _, sign) => Some(domain.EndOf(current, sign, display, bounds))),
                 Assigned = Some<Func<float, Key, double, Option<float>>>((_, _, value) => double.IsFinite(value) ? Some(Placed(value)) : None),
             }) { Fine = Fine, Detents = Detents.Map(at => along.With(Plane.Center, at)).Strict() }.Drawn(Plane, needle)

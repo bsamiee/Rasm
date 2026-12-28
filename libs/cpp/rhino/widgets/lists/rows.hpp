@@ -26,6 +26,8 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -181,7 +183,7 @@ struct Rows {
     auto component_index(std::uint64_t id) const noexcept -> std::optional<std::uint32_t> { return index_of(component_ids, id); }
 
     auto part_at(std::optional<std::uint32_t> part) const& noexcept [[clang::lifetimebound, clang::nonallocating]] -> std::optional<const rhino_part&> {
-        return values::borrowed(part && *part < parts.size() ? &parts[*part] : nullptr);
+        return data::outcomes::borrowed(part && *part < parts.size() ? &parts[*part] : nullptr);
     }
 
     auto dash_of(rhino_range range) const& noexcept [[clang::lifetimebound]] -> std::optional<std::span<const double>> {
@@ -192,7 +194,7 @@ struct Rows {
 
     auto drawing(rhino_handle handle) const& noexcept [[clang::lifetimebound]] -> std::optional<viewport::Drawing&> {
         const auto found = drawings.find(drawing_key(handle));
-        return values::borrowed(found == drawings.end() ? nullptr : found->second.get());
+        return data::outcomes::borrowed(found == drawings.end() ? nullptr : found->second.get());
     }
 
 private:
@@ -257,7 +259,7 @@ inline auto inset_clip(const Rows& rows [[clang::lifetimebound]], const rhino_in
 }
 
 inline auto drag_of(const Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::optional<const rhino_drag&> {
-    return rows.part_at(part).and_then([&rows](const rhino_part& row) { return values::borrowed(row.input.kind == rhino_input_kind_hold ? &rows.drags[row.input.drag] : nullptr); });
+    return rows.part_at(part).and_then([&rows](const rhino_part& row) { return data::outcomes::borrowed(row.input.kind == rhino_input_kind_hold ? &rows.drags[row.input.drag] : nullptr); });
 }
 
 template <typename Element>
@@ -277,8 +279,9 @@ inline auto outputs(const Rows& rows, const rhino_part& part) noexcept -> bool {
 
 template <typename Shape>
 constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) -> std::optional<const Shape&> {
-    return primitive.shape.visit(
-        values::Overloaded{[](const Shape& shape [[clang::lifetimebound]]) static { return std::optional<const Shape&>{shape}; }, [](const auto&) static { return std::optional<const Shape&>{}; }});
+    return primitive.shape.visit(data::outcomes::Overloaded{
+        [](const Shape& shape [[clang::lifetimebound]]) static { return std::optional<const Shape&>{shape}; }, [](const auto&) static { return std::optional<const Shape&>{}; }
+    });
 }
 
 template <typename... Shapes>

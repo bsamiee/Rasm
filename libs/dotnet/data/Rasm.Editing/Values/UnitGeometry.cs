@@ -49,6 +49,26 @@ public readonly record struct UnitRect(UnitPoint Low, UnitPoint High) : IInterpo
         return new(UnitPoint.Clamped(start), UnitPoint.Clamped(start + extent));
     }
 
+    public static UnitRect Fitted(Factor proportion, Vector2 pixels) {
+        float share = (float)proportion * pixels.Y / pixels.X;
+        Vector2 extent = share > 1f ? new(1f, 1f / share) : new(share, 1f);
+        return new(UnitPoint.Clamped((Vector2.One - extent) / 2f), UnitPoint.Clamped((Vector2.One + extent) / 2f));
+    }
+
+    public UnitRect Resized(UnitPoint anchor, UnitPoint pointer, Vector2 pixels, Option<Factor> proportion = default) {
+        Vector2 direction = new(anchor.X == Low.X ? 1f : -1f, anchor.Y == Low.Y ? 1f : -1f);
+        Vector2 requested = (pointer.Vector - anchor.Vector) * direction;
+        return requested.X * pixels.X >= 1f && requested.Y * pixels.Y >= 1f ? Reaching(proportion.Map(held => Fitted(held, pixels)).Map(fitted => {
+            Vector2 span = fitted.High.Vector - fitted.Low.Vector;
+            return span * float.Min(requested.X / span.X, requested.Y / span.Y);
+        }).IfNone(requested)) : this;
+
+        UnitRect Reaching(Vector2 extent) {
+            Vector2 moved = anchor.Vector + extent * direction;
+            return new(UnitPoint.Clamped(Vector2.Min(anchor.Vector, moved)), UnitPoint.Clamped(Vector2.Max(anchor.Vector, moved)));
+        }
+    }
+
     public Option<UnitRect> Toward(UnitRect to, float progress)
         => float.IsFinite(progress) ? Some(new UnitRect(Low.Interpolate(to.Low, progress), High.Interpolate(to.High, progress))) : None;
 

@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/enumerations.hpp"
@@ -37,6 +38,8 @@
 #include "rhino/widgets/styles/transitions.hpp"
 #include "rhino/widgets/text/labels.hpp"
 #include "views.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::widgets {
 
@@ -67,7 +70,7 @@ auto with_depth(CRhinoDisplayPipeline& pipeline, Occlusion pass, std::invocable 
     }};
     pipeline.SetDepthMode(pass == Occlusion::front ? DM_ALWAYS_IN_FRONT : DM_NEUTRAL);
     const auto above = [&] {
-        const auto engine = values::borrowed(pass == Occlusion::front ? pipeline.Engine() : nullptr);
+        const auto engine = borrowed(pass == Occlusion::front ? pipeline.Engine() : nullptr);
         const auto enabled = engine
                                  .transform([split = viewport::drawn_viewport_of(pipeline)](const CRhinoDisplayEngine& target) {
                                      const auto& planes = target.ClippingPlanes();
@@ -268,7 +271,7 @@ auto paint_departures(List& list, Scene& state, CRhinoDisplayPipeline& pipeline,
 auto next_redraw(const Scene& state, const List& list, const Evaluation& evaluation, const CRhinoDisplayPipeline& pipeline) -> std::optional<Redraw> {
     const Frame& frame = *evaluation.frame;
     const bool continues = !evaluation.complete && (is_animating(list, evaluation, frame.at) || !list.departures.empty());
-    const auto animated = continues ? values::borrowed(pipeline.GetRhinoView()) : std::nullopt;
+    const auto animated = continues ? borrowed(pipeline.GetRhinoView()) : std::nullopt;
     return animated.and_then([&](CRhinoView& window) {
         const auto hint = viewport::active_viewport_of(pipeline).and_then([&](const CRhinoViewport& port) { return redraw_hint(state, list, port); });
         const Animation_request next{.parent = window.RuntimeSerialNumber(), .frame = frame.serial, .hint = hint.value_or(CRhinoView::regenerate_display_hint)};
@@ -300,8 +303,8 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
                     return paint_departures(list, state, pipeline, selection, evaluation.view, frame.at);
                 };
                 const auto departed = interactive ? departures() : values::all();
-                const auto painted = paint_parts(
-                    state, list, evaluation, evaluation.view, frame.at, pipeline, indices_of(parts_of(list, selection)), selection, values::borrowed(interactive || output ? &list : nullptr));
+                const auto painted =
+                    paint_parts(state, list, evaluation, evaluation.view, frame.at, pipeline, indices_of(parts_of(list, selection)), selection, borrowed(interactive || output ? &list : nullptr));
                 const auto result = departed ? painted : departed;
                 with_depth(pipeline, Occlusion::front, [&] { draw_labels(list, evaluation, pipeline, selection, frame.at); });
                 const bool current = interactive && list.registration.active();

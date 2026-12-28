@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "evaluations.hpp"
 #include "lists.hpp"
 #include "rhino/arguments.hpp"
@@ -35,6 +36,8 @@
 #include "rows.hpp"
 #include "selections.hpp"
 
+using data::outcomes::borrowed;
+
 namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -54,7 +57,7 @@ auto redraw_views(const auto& request) -> void {
 
 auto view_hint(const CRhinoView& view, const auto& request) -> std::optional<unsigned int> {
     const auto main = request(view.Viewport());
-    return values::borrowed(CRhinoPageView::FromRuntimeSerialNumber(view.RuntimeSerialNumber()))
+    return borrowed(CRhinoPageView::FromRuntimeSerialNumber(view.RuntimeSerialNumber()))
         .and_then([&](const CRhinoPageView& page) {
             ON_SimpleArray<CRhinoDetailViewObject*> details;
             page.GetDetailViewObjects(details);
@@ -139,7 +142,7 @@ auto lock_scene(const std::weak_ptr<Scene>& display) -> std::shared_ptr<Scene> {
 
 auto access_of(const std::weak_ptr<Scene>& display, rhino_handle list) -> std::optional<List_access> {
     const auto state = lock_scene(display);
-    return values::borrowed(state.get()).and_then([&state, list](const Scene& held) {
+    return borrowed(state.get()).and_then([&state, list](const Scene& held) {
         return held.lists.find(list).transform([&state](const std::shared_ptr<List>& found) { return std::optional{List_access{.state = state, .list = found}}; }).value_or(std::nullopt);
     });
 }
@@ -182,7 +185,7 @@ auto read_view_bounds(Scene& state, rhino_handle handle, std::uint32_t document,
         [&](const std::shared_ptr<List>& list, const CRhinoViewport& view) {
             const auto pipeline = screen_pipeline_of(view).and_then([&](const CRhinoDisplayPipeline& target) {
                 const auto* const source = target.GeometrySource();
-                return values::borrowed(source == nullptr || source->RuntimeSerialNumber() == view.DocumentRuntimeSerialNumber() ? &target : nullptr);
+                return borrowed(source == nullptr || source->RuntimeSerialNumber() == view.DocumentRuntimeSerialNumber() ? &target : nullptr);
             });
             const bool visible = !std::ranges::contains(state.hosts.entries() | std::views::values, handle, &Host::list) || hosted(state, handle, view, &Host::shows);
             return values::present(visible ? pipeline : std::nullopt, values::Rhino_error::missing).and_then([&](const CRhinoDisplayPipeline& target) {

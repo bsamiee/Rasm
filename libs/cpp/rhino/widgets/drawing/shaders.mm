@@ -23,6 +23,7 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/overloaded.hpp"
 #include "passes.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/errors.h"
@@ -33,6 +34,8 @@
 #include "rhino/widgets/lists/scenes.hpp"
 #include "rhino/widgets/text/formats.hpp"
 #include "views.hpp"
+
+using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
@@ -188,7 +191,7 @@ auto Render_pass::projection() const -> std::optional<ON_Xform> { return valid(s
 
 auto Render_pass::bound(std::variant<Fragment, id<MTLFunction>> source, Occlusion occlusion, MTLBlendFactor destination) const -> std::optional<id<MTLRenderCommandEncoder>> {
     Shaders& held = *shaders;
-    const auto [vertex, fragment] = source.visit(values::Overloaded{
+    const auto [vertex, fragment] = source.visit(Overloaded{
         [&held](Fragment stage) { return std::pair{vertex_of(stage), held.fragments[std::to_underlying(stage)]}; },
         [](id<MTLFunction> function) static { return std::pair{Shaders::Vertex::surface_vertex, function}; }
     });

@@ -6,7 +6,6 @@ using MathNet.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
-using Rasm.Skia.Styling;
 
 namespace Rasm.Imaging.Effects;
 

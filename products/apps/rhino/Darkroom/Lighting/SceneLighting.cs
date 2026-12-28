@@ -91,9 +91,7 @@ internal static class SceneLighting {
         => Picking(workspace, Placed(workspace, light, "Move").Bind(shape => Reshaped(workspace, light, "Move", shape)));
 
     internal static IO<Unit> Aim(Workspace workspace, LightState light)
-        => Picking(workspace, Pointed(workspace, light, "Aim", LightProperties.Target, new PointRequest {
-            Faces = Some<Func<FaceHit, bool>>(hit => hit.Object.Id != light.Id),
-        }).Bind(shape => Reshaped(workspace, light, "Aim", shape)));
+        => Picking(workspace, Pointed(workspace, light, "Aim", LightProperties.Target, new PointRequest().OnFaces(hit => hit.Object.Id != light.Id)).Bind(shape => Reshaped(workspace, light, "Aim", shape)));
 
     internal static IO<Unit> Duplicate(Workspace workspace, LightState light)
         => Picking(workspace, from shape in Placed(workspace, light, "Duplicate")

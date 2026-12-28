@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
-using CsCheck;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -15,7 +14,6 @@ using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Sequences;
-using Rasm.Skia.Controls.SourceCode;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
@@ -66,44 +64,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         => node.Key is Key.Path { Segments: var path }
             && path.Last == Some(key) && !path.Init.Exists(segment => segment == key);
 
-    private static Bound<T> Measured<T>(T value, Scale scale) where T : notnull
-        => new(new Key.Named("bar"), "Bar", Some(value), static _ => unitIO) { Domain = new Domain<T>.Measured(scale), Settable = true };
-
-    private static Part.Drag<T> Dragged<T>(Slider<T> bar, Context context) where T : notnull => Flattened(bar, context).Choose(static view => view.Behavior.Part).OfType<Part.Drag<T>>().First();
-
-    private static T Moved<T>(Part.Drag<T> drag, T value, uint thumb, float share) where T : notnull
-        => drag.Grips.Moved(value, [new Grip(new Key.Ordinal(thumb), new Vector2(share, 0.5f))], KeyModifiers.None).Value;
-
-    // --- [BARS]
-
-    [Fact]
-    public void AValueTypedPastALimitRefusesThroughTheBoundAndLeavesTheEntryWithoutAnInlineRefusal() {
-        Atom<Seq<Edit<double>>> edits = Atom(Seq<Edit<double>>());
-        Scale scale = new Scale(new Notation.Number(2)).Within(-4d, 10d);
-        Bound<double> bound = Measured(3d, scale) with { Edited = edit => edits.SwapIO(held => held.Add(edit)).Map(static _ => unit) };
-        View.Opening opening = Flattened(new Slider<double>(bound), ui.Context).OfType<View.Opening>().First();
-        TextField entry = Assert.IsType<TextField>(opening.Opened.Value);
-        entry.Value.Edited(new Edit<string>(EditPhase.Commit, static _ => "14")).Run();
-        string limit = $"Up to {ui.Context.Format.Write(scale.Notation, 10d)}. Enter takes it";
-
-        Edit<double> refusal = Assert.Single(edits.Value);
-        Assert.Equal(EditPhase.Preview, refusal.Phase);
-        Assert.Equal(limit, refusal.Change(3d).Match(Succ: static _ => "", Fail: static error => error.Message));
-        Assert.DoesNotContain(Flattened(entry, ui.Context).OfType<View.Text>(), static text => text.Style.States.Contains(StyleState.Refused));
-    }
-
-    [Fact]
-    public void ScaleMarksTickAcrossTheBandOfTheBarAndNotItsWholeTrack() {
-        Scale scale = new Scale(new Notation.Number(1)).Within(0d, 8d) with { Landmarks = [new Landmark(2d, "2"), new Landmark(6d, "6")] };
-        AxisRange band = AxisRange.Validated(0.3f, 0.7f).ThrowIfFail();
-        Slider<double> bar = new(Measured(4d, scale)) { Band = band };
-
-        Seq<Seq<Vector2>> ticks = toSeq(Flattened(bar, ui.Context).OfType<View.Mark>())
-            .Filter(static mark => mark.Style.Role == Some(StyleRole.Grid))
-            .Choose(static mark => mark.Figure is Figure.Path { Vertices: var points } ? Some(points) : None).Strict();
-
-        Assert.Equal<Vector2>([new(0.25f, 0.3f), new(0.25f, 0.7f), new(0.75f, 0.3f), new(0.75f, 0.7f)], ticks.Flatten());
-    }
+    // --- [CAPTIONS]
 
     [Fact]
     public void AFieldRefusalReadsOnceInPlaceOfItsCaptionAndTheControlKeepsItsName() {
@@ -320,36 +281,6 @@ public sealed class ControlsTests(RasterFixture ui) {
 
     // --- [TEXT]
 
-    [Fact]
-    public void OutOfOrderDiffHunksStillAlignRowsAfterAnInsertionAndADeletion() {
-        Context context = ui.Context;
-        CodeView left = new(["anchor", "old", "middle", "removed", "tail"]) { Numbered = false };
-        CodeView right = new(["anchor", "new", "inserted", "middle", "tail"]) { Numbered = false };
-        Diff diff = new(left, right, [(3..4, 4..4), (1..2, 1..3)]);
-
-        Seq<View.List> panes = toSeq(Flattened(diff, context).OfType<View.List>());
-        Seq<string> Lines(View.List pane) => pane.Keys.Map(key => string.Concat(Texts(Flattened(pane.Element(key), context))));
-
-        Assert.Equal<(string Left, string Right)>([
-            ("anchor", "anchor"), ("old", "new"), ("", "inserted"), ("middle", "middle"), ("removed", ""), ("tail", "tail"),
-        ], Lines(panes[0]).Zip(Lines(panes[1])).Select(static pair => (pair.First, pair.Second)));
-    }
-
-    [Theory]
-    [InlineData("[Read](https://example.com/terms) and [Read](https://example.com/privacy)", new[] { "https://example.com/terms", "https://example.com/privacy" })]
-    [InlineData("<user@example.org>", new[] { "mailto:user@example.org" })]
-    public void ActivatingEachLinkFollowsItsOwnDestination(string markdown, string[] destinations) {
-        Atom<Seq<Uri>> followed = Atom(Seq<Uri>());
-        DocumentView document = new(markdown) { Followed = Some(Observe(followed)) };
-        Seq<Part.Press> links = toSeq(Flattened(document, ui.Context).OfType<View.Text>()
-            .SelectMany(static text => text.Spans).Where(static span => span.Role == Some(StyleRole.Link))
-            .SelectMany(static span => span.Part.ToSeq()).OfType<Part.Press>());
-
-        links.Iter(static link => link.Run(SKRect.Empty).Run());
-
-        Assert.Equal(destinations.Select(static destination => new Uri(destination)), followed.Value);
-    }
-
     [Theory]
     [InlineData(1d, "1 sheet for Ada")]
     [InlineData(3d, "3 sheets for Ada")]
@@ -375,100 +306,6 @@ public sealed class ControlsTests(RasterFixture ui) {
         };
 
         Assert.Equal(edges, Flattened(viewer, ui.Context).OfType<View.Mark>().Count(static mark => mark.Figure is Figure.Label));
-    }
-
-    [Fact]
-    public void AZeroSweepLeavesTheDialValueAloneWhenDragged() {
-        Dial<double> dial = new(Measured(37d, Scale.Free.Within(0d, 100d))) { Sweep = Fraction.MinValue };
-        Part.Drag<double> drag = Flattened(dial, ui.Context).Choose(static view => view.Behavior.Part).OfType<Part.Drag<double>>().First();
-
-        Assert.Equal(37d, Moved(drag, 37d, 0u, 0.125f));
-    }
-
-    [Fact]
-    public void AValueOutsideTheUsualRangeDoesNotStretchTheTrack() {
-        Context context = ui.Context;
-        Scale scale = Scale.Free.Within(-10d, 10d) with { Usual = Some((-4d, 4d)) };
-        Part.Drag<double> bar = Dragged(new Slider<double>(Measured(9d, scale)), context);
-
-        Gen.Int[0, 64].Sample(sample => Assert.Equal(sample / 8d - 4d, Moved(bar, 9d, 0u, sample / 64f), 1e-5d), threads: 1);
-    }
-
-    [Fact]
-    public void AnUnboundedTrackMovesInBothDirectionsAroundItsCurrentValue() {
-        Context context = ui.Context;
-        Gen.Int[-40, 40].Select(Gen.Int[0, 1]).Sample((power, side) => {
-            double value = double.ScaleB(side is 0 ? -1d : 1d, power);
-            Part.Drag<double> bar = Dragged(new Slider<double>(Measured(value, Scale.Free)), context);
-
-            double lower = Moved(bar, value, 0u, 0.25f);
-            double upper = Moved(bar, value, 0u, 0.75f);
-            Assert.True(double.IsFinite(lower) && lower < value && value < upper && double.IsFinite(upper));
-        }, threads: 1);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void OnlyAnUninterruptedSecondConfirmationCommitsTheLimitAfterTypedOverflow(bool cancel) {
-        Atom<Seq<Edit<double>>> changes = Atom(Seq<Edit<double>>());
-        Bound<double> gain = new(new Key.Named("gain"), "Gain", Some(1d), Observe(changes)) {
-            Domain = new Domain<double>.Measured(Scale.Free.Within(-8d, 8d)),
-            Settable = true,
-        };
-        Mount shown = ui.Open(new Slider<double>(gain), new SKSize(400f, 300f));
-        InputEvent.Perform confirm = new(InputAction.Confirm, new EventTarget.Focused());
-        Mount refused = Dispatch(shown,
-            (new InputEvent.Perform(InputAction.Next, new EventTarget.Focused()), 1, None),
-            (new InputEvent.Pressed('9'), 2, None),
-            (confirm, 3, None));
-        Assert.DoesNotContain(changes.Value, static edit => edit.Phase == EditPhase.Commit);
-        Mount next = cancel ? Dispatch(refused, (new InputEvent.Perform(InputAction.Cancel, new EventTarget.Focused()), 4, None)) : refused;
-        _ = Dispatch(next, (confirm, 5, None));
-
-        Seq<double> committed = changes.Value.Filter(static edit => edit.Phase == EditPhase.Commit).Map(static edit => edit.Change(1d).ThrowIfFail());
-        Assert.Equal<double>(cancel ? [] : [8d], committed);
-    }
-
-    [Theory]
-    [InlineData("25%", 0d)]
-    [InlineData("100%", 30d)]
-    public void TypedPercentagesAreRelativeToTheRangeInsteadOfThePreviousValue(string text, double expected) {
-        Context context = ui.Context;
-        Atom<Seq<Edit<double>>> changes = Atom(Seq<Edit<double>>());
-        Scale scale = Scale.Free.Within(-10d, 30d);
-        Bound<double> bound = new(new Key.Named("gain"), "Gain", Some(12d), Observe(changes)) {
-            Domain = new Domain<double>.Measured(scale),
-            Settable = true,
-        };
-        View.Opening opening = Assert.Single(Flattened(new Slider<double>(bound), context).OfType<View.Opening>(), static face => face.Trigger is Trigger.Typed);
-        TextField entry = Assert.IsType<TextField>(opening.Opened.Value);
-        _ = entry.Value.Write(EditPhase.Commit, text).Run();
-
-        Assert.Equal(expected, Assert.Single(changes.Value).Change(12d).ThrowIfFail(), 1e-5d);
-    }
-
-    [Theory]
-    [InlineData(new[] { 20d, 60d }, 0u, 0.83f, new[] { 60d, 60d })]
-    [InlineData(new[] { 80d, 20d }, 1u, 0.92f, new[] { 80d, 80d })]
-    [InlineData(new[] { 20d, 60d, 60d, 80d }, 1u, 0.75f, new[] { 20d, 60d, 60d, 80d })]
-    [InlineData(new[] { 80d, 60d, 60d, 20d }, 2u, 0.75f, new[] { 80d, 60d, 60d, 20d })]
-    public void AnOrderedThumbStopsAtTheNeighbourItIsDraggedTowardsInSequenceOrder(double[] values, uint thumb, float share, double[] expected) {
-        Seq<double> held = toSeq(values);
-        Part.Drag<Seq<double>> bar = Dragged(new Slider<Seq<double>>(Measured(held, Scale.Free.Within(0d, 100d))), ui.Context);
-
-        Assert.Equal(toSeq(expected), Moved(bar, held, thumb, share));
-    }
-
-    [Theory]
-    [InlineData(0d)]
-    [InlineData(-5d)]
-    [InlineData(double.NaN)]
-    [InlineData(double.PositiveInfinity)]
-    public void AnInvalidStepLeavesTheSliderContinuous(double badStep) {
-        Context context = ui.Context;
-        Slider<double> bar = new(Measured(42.5d, Scale.Free.Within(0d, 100d) with { Step = badStep }));
-        Assert.Equal(55.25d, Moved(Dragged(bar, context), 42.5d, 0u, 0.5525f), 1e-4);
     }
 
     [Fact]

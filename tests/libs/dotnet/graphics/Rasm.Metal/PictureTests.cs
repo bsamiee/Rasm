@@ -314,8 +314,10 @@ public sealed class PictureTests {
         Vector4 blue = new(0f, 0f, 1f, 1f);
         SignalLight warm = new(red, ColorTransform.Of([]));
         SignalLight cold = new(blue, ColorTransform.Of([]));
-        PositionalOperation.Contours lines = new(light, Gamut.StandardRgb, warm, cold, warm, Step: 2f, Saturation: 1f, Dim: 1f,
-            LineWidth: 1f, ZeroWidth: 2f, LineOpacity: 1f, HatchPitch: 6f, BurnOpacity: 0.5f, BurnStops: Some(2.6f));
+        PositionalOperation.Contours lines = new(light, Gamut.StandardRgb, warm, cold, Step: 2f, Saturation: 1f, Dim: 1f,
+            LineWidth: 1f, ZeroWidth: 2f, LineOpacity: 1f) {
+            Burn = Some((2.6f, new OverlayHatch(warm, 6f, 0.5f))),
+        };
         PixelFrame image = TestHost.Renderer.Rendered(new Picture.Positional(black, lines), extent).Run();
 
         Vector4[] expected = PixelSamples.Create(extent.Width, 1, p => p.X switch {

@@ -25,35 +25,22 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
     public Option<Seq<T>> Offered { get; init; }
     public Option<Func<T, Key>> Identity { get; init; }
     public Func<T, Item<T>> Face { get; init; } = static value => Item.Named(unit, value);
+    public Option<string> Placeholder { get; init; }
     public Option<Bound<string>> Query { get; init; }
     public Search Find { get; init; } = Search.Everything;
     public Option<Key> Hover { get; init; }
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     public override View Drawn(Context context) {
-        Bound held = Value switch {
-            Chosen<T>.One { Value: var one } => one,
-            Chosen<T>.Many { Values: var many } => many,
-        };
+        Bound held = Value.Bound;
         bool multiple = Value is Chosen<T>.Many;
-        Option<Func<T, Key>> identify = Identity || Item<T>.Identifier;
-        Seq<(Key Key, T Item)> offered = toSeq(Offered.IfNone(() => Value switch {
-            Chosen<T>.One { Value.Domain: Domain<T>.Offered { Items: var items } } => items,
-            Chosen<T>.One or Chosen<T>.Many => StateShape.Of<T>() switch {
-                StateShape.Choice { Items: var items } => toSeq(items.Map(static item => item.Item).OfType<T>()),
-                StateShape.Cases { Instances: var instances } => toSeq(instances.OfType<T>()),
-                StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
-            },
-        }).Distinct()
-            .Map((item, index) => (Key: identify.Map(id => id(item)).IfNone(() => DefaultKey(item, index)).Under(held.Key), Item: item))
-            .DistinctBy(static entry => entry.Key)).Strict();
-        HashMap<T, Key> keyed = Keyed.Index(offered.Map(static entry => (entry.Item, entry.Key)));
-        HashMap<Key, T> valued = Keyed.Index(offered);
-        Seq<Key> keys = offered.Map(static entry => entry.Key).Strict();
+        Choices<T> stated = Choices<T>.Of(held, Offered.IfNone(() => Value is Chosen<T>.One { Value.Domain: Domain<T>.Offered { Items: var items } }
+            ? items : Choices<T>.Stated), Face, context.Format.Culture, Identity);
+        Seq<Key> keys = stated.Keys;
         Bound<Selection> selection = Value switch {
-            Chosen<T>.One { Value: var one } => Keyed.Chosen(one, KeyOf, (_, key) => valued.Find(key)),
-            Chosen<T>.Many { Values: var many } => many.Focused(values => Some<Selection>(new Selection.Many(toSeq(values).Choose(KeyOf).Distinct())),
-                (values, chosen) => values.Filter(value => KeyOf(value).IsNone).Union(chosen.Ordered.Choose(valued.Find))),
+            Chosen<T>.One { Value: var one } => Keyed.Chosen(one, stated.KeyOf, (_, key) => stated.Find(key)),
+            Chosen<T>.Many { Values: var many } => many.Focused(values => Some<Selection>(new Selection.Many(toSeq(values).Choose(stated.KeyOf).Distinct())),
+                (values, chosen) => values.Filter(value => stated.KeyOf(value).IsNone).Union(chosen.Ordered.Choose(stated.Find))),
         };
         Part.Choose choose = new(keys, selection) {
             Toggles = multiple,
@@ -64,75 +51,73 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                     None: () => selection.Edited(new Edit<Selection>(EditPhase.Cancel, static chosen => chosen))))
                 : None,
         };
+        Choices<T> choices = stated with {
+            Hover = Hover,
+            Hovered = choose.Hovered.Map<Func<Option<T>, IO<Unit>>>(hover => value => hover(value.Bind(stated.KeyOf))),
+            Pictures = Pictures,
+        };
         HashSet<Key> selected = toHashSet(Selection.Of(selection).Ordered);
-        View drawn = Value is Chosen<T>.Many { Values: var tokens } && Kind == Some(ControlKind.Tokens)
-            ? new TokenField<T>(tokens.Focused(static set => Some(toSeq(set)), static (_, listed) => toHashSet(listed))) {
-                Offered = offered.Map(static entry => entry.Item),
-                Face = Describe,
-            }
+        return Kind == Some(ControlKind.Text) || Kind == Some(ControlKind.Tokens) ? Typed()
             : Kind.Match(
                 Some: kind => kind.SwitchPartially(
-                    (Collapsed: (Func<View>)Collapsible, Menu: (Func<View>)Menu, Linear: (Func<PhysicalAxis, View>)Linear,
-                        Face: (Func<(Key Key, T Item), int, View>)OptionFace, Choose: choose, Offered: offered, held.Name),
+                    (Collapsed: (Func<View>)Collapsed, Menu: (Func<View>)Menu, Radial: (Func<View>)Radial, Linear: (Func<PhysicalAxis, View>)Linear),
                     @default: static (state, _) => state.Collapsed(),
                     menu: static state => state.Menu(),
                     radio: static state => state.Linear(PhysicalAxis.Vertical),
-                    radial: static state => state.Choose.Drawn(member => new Plotted(PlotPlane.Polar.Unit, state.Offered.Map((entry, index) =>
-                        new Pinned(new Vector2((float)index / state.Offered.Count, 1f), member(state.Face(entry, index), entry.Key)))) {
-                        BoxSizing = BoxSizing.Content with { Aspect = PlotPlane.Polar.Unit.Aspect },
-                        Spoken = Accessible.Derived with { Label = state.Name },
-                    })),
-                None: () => Arrangement.Match(Some: Arranged, None: Collapsible));
-        return drawn.Showing(held) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
+                    radial: static state => state.Radial()),
+                None: () => Arrangement.Match(Some: Arranged, None: Collapsed)).Showing(held) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
 
-        Option<Key> KeyOf(T value) => identify.Map(id => id(value).Under(held.Key)).Filter(valued.ContainsKey) || keyed.Find(value);
-        Item<T> Describe(T item) => Face(item).In(context.Format.Culture);
-        View OptionFace((Key Key, T Item) entry, int index) {
-            View face = Faced(Describe(entry.Item));
+        View Offer((Key Key, T Item) row, int index) {
+            View face = Choices<T>.Drawn(choices.Face(row.Item), Pictures);
             return face with {
                 Spoken = face.Spoken with {
                     Role = multiple ? AccessRole.CheckBox : AccessRole.Radio,
-                    Collection = new AccessSet { PositionInSet = index + 1, SetSize = keys.Count, Selected = selected.Contains(entry.Key) },
+                    Collection = new AccessSet { PositionInSet = index + 1, SetSize = keys.Count, Selected = selected.Contains(row.Key) },
                 },
             };
         }
 
-        View Linear(PhysicalAxis axis) => offered.IsEmpty ? Empty : choose.Drawn(member => new Flex(axis, offered.Map((entry, index) => {
-            View face = OptionFace(entry, index);
+        View Linear(PhysicalAxis axis) => choices.Rows.IsEmpty ? Empty : choose.Drawn(member => new Flex(axis, choices.Rows.Map((row, index) => {
+            View face = Offer(row, index);
             return member(axis == PhysicalAxis.Horizontal ? face with {
                 Style = StyleRole.Button,
-                BoxSizing = BoxSizing.Content with { Width = new Sizing.Share(Fraction.Clamped(1f / offered.Count)) },
+                BoxSizing = BoxSizing.Content with { Width = new Sizing.Share(Fraction.Clamped(1f / keys.Count)) },
             } : new Flex(PhysicalAxis.Horizontal,
-                new Layers { Style = new(StyleRole.Checkmark) { States = face.Spoken.Collection.Exists(static set => set.Selected) ? [StyleState.Chosen] : [] } }, face) {
+                new Layers { Style = new(StyleRole.Checkmark) { States = selected.Contains(row.Key) ? [StyleState.Chosen] : [] } }, face) {
                 Align = UnitPoint.Center,
                 Spoken = face.Spoken,
-            }, entry.Key);
+            }, row.Key);
         })) {
             Gap = Gap.Row,
             Style = axis == PhysicalAxis.Horizontal ? new(StyleRole.Segment) : ElementStyle.None,
             Spoken = Accessible.Derived with { Orientation = axis, Label = held.Name },
         });
 
+        View Radial() => choose.Drawn(member => new Plotted(PlotPlane.Polar.Unit,
+            choices.Rows.Map((row, index) => new Pinned(new Vector2((float)index / keys.Count, 1f), member(Offer(row, index), row.Key)))) {
+            BoxSizing = BoxSizing.Content with { Aspect = PlotPlane.Polar.Unit.Aspect },
+            Spoken = Accessible.Derived with { Label = held.Name },
+        });
+
         View Arranged(Arrangement arrangement)
             => arrangement switch {
-                Forms.Arrangement.Form => Collapsible(),
+                Forms.Arrangement.Form => Collapsed(),
                 Forms.Arrangement.Line => Linear(PhysicalAxis.Horizontal),
                 Forms.Arrangement.Tabs or Forms.Arrangement.Icons or Forms.Arrangement.List or Forms.Arrangement.Outline
                     or Forms.Arrangement.Table or Forms.Arrangement.Frames or Forms.Arrangement.Gallery or Forms.Arrangement.Sheets
-                    or Forms.Arrangement.Sentence => Listed(arrangement, Find),
+                    or Forms.Arrangement.Sentence => Changing(arrangement, Find),
             };
 
-        Fitted Collapsible() => new(Linear(PhysicalAxis.Horizontal), Menu()) { Along = PhysicalAxis.Horizontal };
-        CollectionView<T> Listed(Arrangement arrangement, Search find)
-            => new(Bound.ReadOnly(held.Key, held.Name, offered.Map(static entry => entry.Item)), Face, value => keyed[value]) {
-                Arrangement = arrangement, Chosen = selection, ToggleOnPress = multiple, Find = find, Hover = Hover, Pictures = Pictures,
-                Hovered = choose.Hovered.Map<Func<Option<T>, IO<Unit>>>(hover => value => hover(value.Bind(keyed.Find))),
-            };
+        CollectionView<T> Changing(Arrangement arrangement, Search find) => choices.Arranged(arrangement, find) with { Chosen = selection, ToggleOnPress = multiple };
+
+        View Collapsed() => new Fitted(Linear(PhysicalAxis.Horizontal), Menu()) { Along = PhysicalAxis.Horizontal };
 
         View Menu() {
-            Seq<Item<T>> picked = held.Mixed ? [] : offered.Filter(entry => selected.Contains(entry.Key)).Map(entry => Describe(entry.Item)).Strict();
+            Seq<Item<T>> picked = held.Mixed ? [] : choices.Rows.Filter(row => selected.Contains(row.Key)).Map(row => choices.Face(row.Item)).Strict();
             Option<string> summary = picked.IsEmpty ? None : Some(context.Format.Culture.TextInfo.Listed(picked.Map(static item => item.Name)));
-            View face = picked is [var only] ? Faced(only) : summary.Map<View>(static text => new Text(text) { Role = TypeRole.Body, MaxLines = 1 }).IfNone(Bound.Blank);
+            View face = picked is [var only] ? Choices<T>.Drawn(only, Pictures)
+                : summary.Map<View>(static text => new Text(text) { Role = TypeRole.Body, MaxLines = 1 })
+                    .IfNone(() => held.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder });
             View trigger = new Flex(PhysicalAxis.Horizontal, face.Stretched(PhysicalAxis.Horizontal),
                 new Layers { Style = new(StyleRole.Chevron) { States = [StyleState.Chosen] } }) {
                 Key = new Key.Named(nameof(Menu)).Under(held.Key),
@@ -141,33 +126,43 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = held.Name, Help = held.Help, Value = summary.Map<AccessValue>(static text => new AccessValue.Text(text)) },
             };
-            return !held.Settable ? trigger : new Opening(trigger, new Lazy<View>(() => Query.Map<View>(query => new Fitted(Listed(new Arrangement.List(), Find),
-                new Flex(PhysicalAxis.Vertical, new TextField(query) { Kind = ControlKind.Search, Clears = true },
-                    Listed(new Arrangement.List(), query.Value.Map(Search.Of).Filter(static search => !search.Terms.IsEmpty).IfNone(Find))) { Gap = Gap.Row }) { Along = PhysicalAxis.Vertical })
-                .IfNone(() => Listed(new Arrangement.List(), Find)))) { Trigger = new Trigger.Press() };
+            return !held.Settable ? trigger : new Opening(trigger, () => Query.Map<View>(query => new Fitted(Popup(Find, unitIO),
+                new Flex(PhysicalAxis.Vertical, new TextField(query) { Kind = ControlKind.Search },
+                    Popup(query.Value.Map(Search.Of).Filter(static search => !search.Terms.IsEmpty).IfNone(Find), query.Write(EditPhase.Commit, ""))) { Gap = Gap.Row }) { Along = PhysicalAxis.Vertical })
+                .IfNone(() => Popup(Find, unitIO)));
         }
-    }
 
-    private static Key DefaultKey(T value, int index)
-        => value switch {
-            Key key => key,
-            string name => new Key.Named(name),
-            Enum item => new Key.Named(item.ToString()),
-            _ => new Key.Ordinal((uint)index),
-        };
+        View Popup(Search find, IO<Unit> after)
+            => Value switch {
+                Chosen<T>.One { Value: var one } => choices.Picking(find, one.Value, value => one.Write(EditPhase.Commit, value) >> after),
+                Chosen<T>.Many => Changing(new Arrangement.List(), find),
+            };
 
-    private View Faced(Item<T> item) {
-        View face = item.Picture.Map(picture => LivePicture.Pictured(picture, Pictures)).IfNone(() => new Flex(PhysicalAxis.Horizontal,
-            item.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
-            + Seq<View>(new Text(item.Name) { Role = TypeRole.Body, MaxLines = 1 })
-            + item.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()) {
-            Align = UnitPoint.Center,
-        });
-        return face with { Spoken = face.Spoken.Combine(Accessible.Derived with { Label = item.Name, Help = item.Note }) };
+        View Typed()
+            => Value switch {
+                Chosen<T>.One { Value: var one } => TextField.Projected(one, value => choices.Face(value).Name, (_, typed) => choices.Resolved(typed), previews: false) with {
+                    Icon = one.Value.Bind(value => choices.Face(value).Icon),
+                    Placeholder = Placeholder,
+                    Opens = choices.Listing(one.Value, value => one.Write(EditPhase.Commit, value)),
+                },
+                Chosen<T>.Many { Values: var many } => new TokenField<T>(many.Focused(static set => Some(toSeq(set)), static (_, listed) => toHashSet(listed))) {
+                    Offered = choices.Rows.Map(static row => row.Item),
+                    Face = Face,
+                    Placeholder = Placeholder,
+                    Pictures = Pictures,
+                },
+            };
     }
 }
 
 public closed record Chosen<T> where T : notnull {
     public sealed record One(Bound<T> Value) : Chosen<T>;
+
     public sealed record Many(Bound<HashSet<T>> Values) : Chosen<T>;
+
+    internal Bound Bound
+        => this switch {
+            One { Value: var one } => one,
+            Many { Values: var many } => many,
+        };
 }

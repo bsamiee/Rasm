@@ -1,30 +1,13 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Rasm.Editing.Fields;
-using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Traversals;
 using Rasm.Typography;
-using SkiaSharp;
 using SuperLinq;
 
-namespace Rasm.Skia.Controls.SourceCode;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-internal readonly record struct LineGeometry(float Columns, float LineHeight, float Padding) {
-    internal static LineGeometry Measure(Context context, TypeRole role, float reservedWidth = 0f, float padding = 0f) {
-        SolvedType type = context.Theme.Typed(role);
-        string sample = role == TypeRole.Code ? "0" : "0n";
-        SKSize advance = context.Theme.Host.Fonts.Layout([sample], type.Face, context.Format.Culture).Size;
-        float columns = float.IsFinite(context.Width) && context.Width > 0f && advance.Width > 0f
-            ? float.Max(1f, (context.Width - reservedWidth) * sample.Length / advance.Width) : float.PositiveInfinity;
-        return new(columns, float.Max(1f, advance.Height), padding);
-    }
-
-    internal float Height(int units) => float.Max(1f, float.Ceiling(units / Columns)) * LineHeight + Padding;
-}
+namespace Rasm.Skia.Documents;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

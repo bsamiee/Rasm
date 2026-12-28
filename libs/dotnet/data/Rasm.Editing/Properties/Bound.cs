@@ -41,7 +41,7 @@ public abstract record Bound(Key Key, string Name) {
             Settable = true,
         };
 
-    public abstract IO<Unit> Stepped(int steps, Gear gear);
+    public abstract IO<Unit> Stepped(int steps, StepSize size);
 
     public abstract Bound Rescaled(double factor);
 
@@ -104,10 +104,10 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
         }
     }
 
-    public override IO<Unit> Stepped(int steps, Gear gear)
+    public override IO<Unit> Stepped(int steps, StepSize size)
         => steps is 0 || !Settable || Domain is not Domain<T>.Measured
             ? unitIO
-            : Edited(new Edit<T>(EditPhase.Step, value => Domain.Nudged(value, steps, gear).IfNone(() => value)));
+            : Edited(new Edit<T>(EditPhase.Step, value => Domain.Nudged(value, steps, size).IfNone(() => value)));
 
     public IO<Unit> Write(EditPhase phase, T value) => Edited(Edit.To(phase, value));
 
@@ -167,10 +167,10 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
                 (_, value) => Domain<T>.Multiplied(value, 1d / times),
                 domain: Some(Domain.Rescaled(times)),
                 restored: Restored) with {
-                    CoordinateScale = scale,
-                    Presets = Presets.Choose(preset => Domain<T>.Multiplied(preset.Value, times).ToOption().Map(value => (preset.Name, value))),
-                    Actions = Actions,
-                }).IfNone(this)
+                CoordinateScale = scale,
+                Presets = Presets.Choose(preset => Domain<T>.Multiplied(preset.Value, times).ToOption().Map(value => (preset.Name, value))),
+                Actions = Actions,
+            }).IfNone(this)
             : this;
 
     public Bound<T> InBaseCoordinates() => CoordinateScale is 1d ? this : Rescaled(1d / CoordinateScale) with { CoordinateScale = 1d };
@@ -178,7 +178,8 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
     public Fin<T> FromBaseCoordinates(T value)
         => Domain.Times(CoordinateScale).Map(times => Domain<T>.Multiplied(value, times)).IfNone(() => value);
 
-    public Option<Measurement<T>> Measured(QuantityFormat fallback) => Numbers.Of<T>().Map(numbers => new Measurement<T>(this, numbers, Formatted(fallback)));
+    public Option<Measurement<T>> Measured(Option<QuantityFormat> fallback = default)
+        => Numbers.Of<T>().Map(numbers => new Measurement<T>(this, numbers, fallback.Map(Formatted).IfNone(() => Format)));
 
     public override TResult Read<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 

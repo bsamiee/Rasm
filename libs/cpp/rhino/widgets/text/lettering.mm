@@ -21,6 +21,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/document/annotation.hpp"
 #include "rhino/enumerations.hpp"
@@ -32,6 +34,10 @@
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/primitives/bounds.hpp"
 #include "rhino/widgets/styles/styles.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::traverse;
 
 namespace rhino::widgets {
 
@@ -64,7 +70,7 @@ auto strings_of(std::span<const std::uint16_t> characters, std::span<const rhino
         return values::wide_text({.units = units.data(), .count = units.size()}).transform([&strings, range](ON_wString text) { strings.emplace(range_key(range), std::move(text)); });
     };
     return values::require(std::ranges::all_of(ranges, std::bind_front(holds, characters.size())), values::Rhino_error::out_of_range)
-        .and_then([&] { return values::each(ranges, [&](rhino_range range) { return strings.contains(range_key(range)) ? std::expected<void, values::Rhino_error>{} : hold(range); }); })
+        .and_then([&] { return each(ranges, [&](rhino_range range) { return strings.contains(range_key(range)) ? std::expected<void, values::Rhino_error>{} : hold(range); }); })
         .transform([&strings] { return std::move(strings); });
 }
 
@@ -73,9 +79,9 @@ auto font_of(const Rows& rows, const rhino_font& font) -> std::expected<Font, va
         [&rows, &font](ON_Font::Weight weight, ON_Font::Style style, ON_Font::Stretch stretch) {
             const wchar_t* name = text_of(rows, font.family).Array();
             const ON_FontList& installed = ON_Font::InstalledFontList();
-            const ON_Font* const managed = values::borrowed(installed.FamilyMemberWithWeightStretchStyle(name, weight, stretch, style))
-                                               .or_else([&] { return values::borrowed(installed.FromPostScriptName(name)); })
-                                               .or_else([&] { return values::borrowed(ON_Font::Default.InstalledFamilyMemberWithWeightStretchStyle(weight, stretch, style)); })
+            const ON_Font* const managed = borrowed(installed.FamilyMemberWithWeightStretchStyle(name, weight, stretch, style))
+                                               .or_else([&] { return borrowed(installed.FromPostScriptName(name)); })
+                                               .or_else([&] { return borrowed(ON_Font::Default.InstalledFamilyMemberWithWeightStretchStyle(weight, stretch, style)); })
                                                .value_or(ON_Font::Default)
                                                .ManagedFont();
             return values::present(managed, values::Rhino_error::invalid);
@@ -99,7 +105,7 @@ auto decode_text(Rows rows, const rhino_display_list& list) -> std::expected<Row
                 .transform_error(refused_in(rhino_display_pool_characters))
                 .and_then([&rows, fonts](decltype(Rows::strings) strings) {
                     rows.strings = std::move(strings);
-                    return values::traverse(indices_of(fonts), [&rows, fonts](std::uint32_t font) { return font_of(rows, fonts[font]).transform_error(refused_in(rhino_display_pool_fonts, font)); });
+                    return traverse(indices_of(fonts), [&rows, fonts](std::uint32_t font) { return font_of(rows, fonts[font]).transform_error(refused_in(rhino_display_pool_fonts, font)); });
                 });
         })
         .transform([&rows](std::vector<Font> resolved) {
@@ -297,7 +303,7 @@ auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
         });
         anchor.glyphs.empty() ? static_cast<void>(std::ranges::for_each(underlines, underline)) : static_cast<void>(std::ranges::for_each(anchor.underlines, underline));
     };
-    std::ranges::for_each(painted(style.ink, style.opacity), [&](const ON_Color& ink) { std::ranges::for_each(values::borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
+    std::ranges::for_each(painted(style.ink, style.opacity), [&](const ON_Color& ink) { std::ranges::for_each(borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
 }
 
 // --- [COORDINATES]

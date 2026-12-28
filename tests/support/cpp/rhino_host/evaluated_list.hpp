@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/traversal.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
@@ -170,11 +171,11 @@ inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius
         .transform_error(rhino::widgets::refused_in(rhino_display_pool_parts))
         .and_then([scaled] { return rhino::values::require(scaled, rhino::values::Rhino_error::invalid).transform_error(rhino::widgets::refused_in(rhino_display_pool_styles)); })
         .and_then([&pools] {
-            return rhino::values::each(pools, [](const auto& pool) static {
+            return data::outcomes::each(pools, [](const auto& pool) static {
                 return rhino::values::require(std::in_range<std::uint32_t>(pool.second), rhino::values::Rhino_error::out_of_range).transform_error(rhino::widgets::refused_in(pool.first));
             });
         })
-        .and_then([&] { return rhino::values::traverse(rhino::widgets::indices_of(placed), part_at); })
+        .and_then([&] { return data::outcomes::traverse(rhino::widgets::indices_of(placed), part_at); })
         .and_then(rows_of)
         .and_then(rhino::widgets::prepare_list_parts)
         .transform([&view](rhino::widgets::Rows rows) {

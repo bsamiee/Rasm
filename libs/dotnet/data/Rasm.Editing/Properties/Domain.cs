@@ -211,8 +211,8 @@ public closed record Domain<T> where T : notnull {
 
     public Option<Landmark> LandmarkAt(T value) => Measure.Bind(scale => Number(value).Bind(scale.LandmarkAt));
 
-    internal Option<Fin<T>> Nudged(T value, int steps, Gear gear)
-        => Measure.Bind(scale => Number(value).Bind(number => Numbered(Some(value), scale.Nudged(number, steps, gear))));
+    internal Option<Fin<T>> Nudged(T value, int steps, StepSize size)
+        => Measure.Bind(scale => Number(value).Bind(number => Numbered(Some(value), scale.Nudged(number, steps, size))));
 
     public Seq<T> Spread(Option<T> current, int count, bool centered = false) {
         Seq<double> shares = toSeq(Enumerable.Range(0, int.Max(0, count)))

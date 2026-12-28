@@ -212,16 +212,12 @@ public static class Viewports {
         RhinoDoc doc,
         ViewportSet set,
         Func<ViewportRef, IO<T>> read,
-        Func<ViewportRef, T, IO<Unit>> write,
-        Option<Func<ViewportRef, IO<Unit>>> apply)
-        => from held in Scopes.Owned(
-               from rows in Resolve(doc, set)
-               from states in rows.MapM(row => read(row).OnMainThread.Map(state => (row.Target, State: state)))
-               select (Rows: rows, States: states))
-           let restore = held.Value.States.Map(item => With(doc, item.Target, row => write(row, item.State) >> row.Commit))
-           let saved = new DocumentHold(Commits.Drawn(doc, new Redraw.AllViews(Deferred: true), Calls.Each(restore).Map(unit)), held.Release)
-           from applied in apply.Traverse(edit => saved.OrRevert(Edited(held.Value.Rows, edit))).As()
-           select saved;
+        Func<ViewportRef, T, IO<Unit>> write)
+        => Scopes.Owned(Resolve(doc, set).Bind(rows => rows.MapM(row => read(row).OnMainThread.Map(state => (row.Target, State: state)))))
+            .Map(held => new DocumentHold(
+                Commits.Drawn(doc, new Redraw.AllViews(Deferred: true),
+                    Calls.Each(held.Value.Map(item => With(doc, item.Target, row => write(row, item.State) >> row.Commit))).Map(unit)),
+                held.Release));
 
     // --- [MODES]
 

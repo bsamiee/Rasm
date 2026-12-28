@@ -236,8 +236,9 @@ internal sealed record Workspace(
                 .Bind(static finding => finding.Objects).Distinct().Strict() switch {
                 { IsEmpty: true } => graded,
                     var missing => new PictureKind.Isolated(stack, new CoverageSource.Objects(missing), DimOutside: false, s_missing,
-                        Some(new IsolationHatch(new SignalLight(Picture.Working.Linear(s_missing), Transfer.Gamma.Srgb.Encode), 9f, 0.62f) {
-                            Geometry = HatchGeometry.Default with { Duty = Fraction.Clamped(0.2f), FilterWidth = 1f },
+                        Some(new OverlayHatch(new SignalLight(Picture.Working.Linear(s_missing), Transfer.Gamma.Srgb.Encode), 9f, 0.62f) {
+                            Duty = Fraction.Clamped(0.2f),
+                            FilterWidth = 1f,
                         })),
                 },
             _ when session.Tool == PanelInterface.Picture => View.Tool.Fold(graded, (_, tool) => tool switch {

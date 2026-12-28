@@ -41,8 +41,6 @@ internal sealed class CommandScope {
 
     internal CommandStream Stream { get; }
 
-    internal Fin<TemporalFrame> Temporal => Optional(_temporal).ToFin(Fault.Of(MetalReason.Missing, nameof(TemporalHistory)));
-
     internal CommandScope(
         MetalRenderer renderer, CommandStream buffer, Option<FrameTextures> frame, PictureGraph graph, string operation, int stages, Activity? span, Option<IProgress<double>> progress) {
         Renderer = renderer;
@@ -127,6 +125,11 @@ internal sealed class CommandScope {
         => (_frame.Bind(static textures => textures.History) || (steps > 0 ? Some(Stream.Resources.Hold(new TemporalHistory())) : None))
             .Traverse(history => history.Begin(steps, _frame.Exists(static textures => textures.Reset))).As()
             .Map(begun => begun.Iter(frame => _temporal = frame));
+
+    internal IO<(T State, bool Continues)> Step<TKey, T>(TKey key, Func<Fin<T>> create) where TKey : notnull where T : IDisposable
+        => IO.lift(() => Optional(_temporal).ToFin(Fault.Of(MetalReason.Missing, nameof(TemporalHistory)))
+            .Bind(frame => frame.Step(key, _ => create()))
+            .Map(found => (State: Stream.Resources.Hold(found.State).Value, found.Continues)));
 
     private Unit Ended(bool completed) => Optional(Interlocked.Exchange(ref _temporal, value: null)).Iter(frame => frame.Ended(completed));
 

@@ -390,7 +390,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     }
 
     private IO<PictureReading> Graded(GradedFrame proxy, EffectChain stack, Option<ScopeKind> scope, bool includeTones) {
-        return use(IO.lift(RenderPicture.AvailableGrade(proxy, stack)).Bind(grade => proxy.Run(Select, grade, proxy.Extent)), static ran => ran.Picture.Dispose())
+        return use(proxy.Run(Select, stack.Supplied(proxy.Source.Roles), proxy.Extent), static ran => ran.Picture.Dispose())
             .Map(static ran => ran.Value).Bracket();
 
         Fin<(Picture Output, Reading<PictureReading> Reading)> Select(EffectGraph graph)

@@ -396,13 +396,6 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
     }
 
     private static Option<IO<Unit>> Action(CommandState<TState> command, Snapshot<TState> snapshot)
-        => command is CommandState<TState>.Offered choices ? choices.Choices.Bind(CommandsIn)
+        => command is CommandState<TState>.Offered choices ? toSeq(choices.Choices.Bind(static row => row.Preorder()).OfType<Command<TState>>())
             .Choose(choice => CommandState.Resolve(choice, snapshot).Action).Head : command.Action;
-
-    private static Seq<Command<TState>> CommandsIn(Row<TState> row)
-        => row switch {
-            Command<TState> command => [command],
-            Group<TState> group => group.Rows.Bind(CommandsIn),
-            Field<TState> or Display<TState> => [],
-        };
 }

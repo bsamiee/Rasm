@@ -177,7 +177,7 @@ internal sealed partial class ViewportArea : IDisposable {
            let frame = SKRect.Create(view.Frame.Left + surface.Frame.Left * view.Frame.Width, view.Frame.Top + surface.Frame.Top * view.Frame.Height,
                surface.Frame.Width * view.Frame.Width, surface.Frame.Height * view.Frame.Height)
            where frame.IntersectsWith(pane)
-           from held in surface.Texture.Retain()
+           from held in surface.Picture.Retain()
            from image in MetalImages.Sampled(held.Texture, held, device, surface.ColorSpace).ToOption()
            select (image, frame);
 

@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "fills.hpp"
 #include "layers.hpp"
 #include "rhino/enumerations.hpp"
@@ -36,6 +37,8 @@
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scenes.hpp"
 #include "rhino/widgets/styles/styles.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::widgets {
 
@@ -67,7 +70,7 @@ auto nurbs_of(const ON_Curve& curve) -> std::optional<ON_NurbsCurve> {
 }
 
 auto stroke_of(std::unique_ptr<ON_Curve> curve, decltype(Stroke::heads) heads, bool inked) -> std::optional<Stroke> {
-    return values::borrowed(curve.get()).transform([&](const ON_Curve& source) {
+    return borrowed(curve.get()).transform([&](const ON_Curve& source) {
         double length = 0.0;
         const bool arrowed = heads != decltype(heads){} && !source.IsClosed() && source.GetLength(&length) && ON_IsValidPositiveNumber(length);
         return Stroke{
@@ -238,7 +241,7 @@ auto draw_curve(CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, const In
     constexpr std::size_t pen_capacity = 8U;
     const bool divided = dashed && pattern.size() > pen_capacity;
     const auto styled_pens = [&] { return divided ? dash_pens() : whole_pen(); };
-    const auto engine = values::borrowed(pipeline.Engine());
+    const auto engine = borrowed(pipeline.Engine());
     const auto pens = engine && (dashed || ink.halo || tapered) ? styled_pens() : decltype(styled_pens()){};
     auto* const handle = cache ? &*cache : nullptr;
     const auto draw_styled = [&] {
@@ -297,7 +300,7 @@ auto draw_outline(Scene& state, Stroke& stroke, const Shaft_span& shaft, const I
     const bool styled = !style.dash.lengths.empty() || !style.dash.previous.empty() || magic_enum::enum_flags_test(style.row.get().flags, rhino_style_flags_taper);
     const auto host = [&](const ON_Interval& span) {
         const bool cached = span == stroke.curve->Domain();
-        draw_span(stroke, span, [&](const ON_Curve& curve) { draw_curve(pipeline, curve, ink, style, cached ? values::borrowed(&stroke.cache) : std::nullopt); });
+        draw_span(stroke, span, [&](const ON_Curve& curve) { draw_curve(pipeline, curve, ink, style, cached ? borrowed(&stroke.cache) : std::nullopt); });
     };
     const auto unpainted = [&] -> std::optional<ON_Interval> {
         const bool haloed = ink.spread > 0.0F;

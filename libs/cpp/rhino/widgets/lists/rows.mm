@@ -20,6 +20,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -33,6 +35,10 @@
 #include "rhino/widgets/styles/styles.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 #include "rhino/widgets/text/lettering.hpp"
+
+using data::outcomes::each;
+using data::outcomes::Overloaded;
+using data::outcomes::traverse;
 
 namespace rhino::widgets {
 
@@ -166,7 +172,7 @@ auto check(const Rows& rows, const rhino_state_style& surface) -> std::expected<
         check(rows, surface.halo),
         values::require(surface.font <= rows.fonts.size(), values::Rhino_error::out_of_range),
         transition_of(surface.transition),
-        values::each(surface.corners, length),
+        each(surface.corners, length),
         length(surface.halo_width),
         check_dash(rows, surface.dash));
 }
@@ -184,7 +190,7 @@ auto check(const Rows& rows, const rhino_style& style) -> std::expected<void, va
         values::require(style.approach.t0 >= 0.0 && style.approach.t1 >= style.approach.t0 && std::isfinite(style.approach.t1) && std::isfinite(style.cover), values::Rhino_error::invalid),
         check_dash(rows, style.occluded_dash),
         transition_of(style.leave),
-        values::each(style.states, [&rows](const rhino_state_style& surface) { return check(rows, surface); }));
+        each(style.states, [&rows](const rhino_state_style& surface) { return check(rows, surface); }));
 }
 
 auto check(const Rows& rows, const rhino_gradient& gradient) -> std::expected<void, values::Rhino_error> {
@@ -260,7 +266,7 @@ auto check(const Rows& rows, const rhino_drag& drag) -> std::expected<void, valu
 auto check(const Rows& rows, const rhino_input& input) -> std::expected<void, values::Rhino_error> {
     return values::all(within(rows.joins.size(), input.joins), within(rows.scalars.size(), input.places, coordinates)).and_then([&] {
         return values::visit_enumerator(input.kind,
-            values::Overloaded{
+            Overloaded{
                 [](values::One_of<magic_enum::enum_constant<rhino_input_kind_passive>, magic_enum::enum_constant<rhino_input_kind_press>> auto) static { return values::all(); },
                 [&](magic_enum::enum_constant<rhino_input_kind_choose>) { return within(rows.components.size(), input.component); },
                 [&](magic_enum::enum_constant<rhino_input_kind_hold>) { return within(rows.drags.size(), input.drag); },
@@ -428,7 +434,7 @@ auto retain_drawing(Rows& rows, const decltype(viewport::Displays::drawings)& dr
 }
 
 auto prepare(Rows& rows, const decltype(viewport::Displays::drawings)& drawings, const Primitive& primitive) -> std::expected<void, values::Rhino_error> {
-    const values::Overloaded shape{
+    const Overloaded shape{
         [&](const rhino_image& image) { return retain_drawing(rows, drawings, image); },
         [&](const rhino_inset& inset) { return check(rows, inset).and_then([&] { return retain_drawing(rows, drawings, inset); }); },
         [&](const auto& value) { return check(rows, value); }
@@ -443,7 +449,7 @@ auto prepare(Rows& rows, const decltype(viewport::Displays::drawings)& drawings)
     const auto index = [&rows](auto& ids, const auto& value, std::uint32_t row) {
         return check(rows, value).and_then([&] { return values::require(value.id == 0U || ids.try_emplace(value.id, row).second, values::Rhino_error::invalid); });
     };
-    const values::Overloaded prepare_row{
+    const Overloaded prepare_row{
         [](double value, std::uint32_t) static { return values::require(std::isfinite(value) && (Pool != rhino_display_pool_dashes || value >= 0.0), values::Rhino_error::invalid); },
         [&](const rhino_part& value, std::uint32_t row) { return index(rows.part_ids, value, row); },
         [&](const rhino_component& value, std::uint32_t row) { return index(rows.component_ids, value, row); },
@@ -458,12 +464,11 @@ auto prepare(Rows& rows, const decltype(viewport::Displays::drawings)& drawings)
         [&](const Primitive& primitive, std::uint32_t) { return prepare(rows, drawings, primitive); },
         [&](const auto& value, std::uint32_t) { return check(rows, value); }
     };
-    const values::Overloaded each{
-        [&]<typename Row>(
-            const std::vector<Row>& pool) { return values::each(indices_of(pool), [&](std::uint32_t row) { return prepare_row(pool[row], row).transform_error(refused_in(Pool, row)); }); },
+    const Overloaded prepare_pool{
+        [&]<typename Row>(const std::vector<Row>& pool) { return each(indices_of(pool), [&](std::uint32_t row) { return prepare_row(pool[row], row).transform_error(refused_in(Pool, row)); }); },
         []<values::One_of<rhino_operation, rhino_scalar, rhino_range, ON_UUID> Row>(const std::vector<Row>&) static -> std::expected<void, Refusal> { return {}; }
     };
-    return each(rows.*Column);
+    return prepare_pool(rows.*Column);
 }
 
 }
@@ -484,7 +489,7 @@ auto decode(const rhino_primitive& raw) -> std::expected<Primitive, values::Rhin
     };
     const auto& data = raw.data;
     return values::visit_enumerator(raw.kind,
-        values::Overloaded{
+        Overloaded{
             [&](magic_enum::enum_constant<rhino_primitive_kind_geometry>) { return make(data.geometry); },
             [&](magic_enum::enum_constant<rhino_primitive_kind_point>) { return make(data.point); },
             [&](magic_enum::enum_constant<rhino_primitive_kind_sector>) { return make(data.sector); },
@@ -501,9 +506,9 @@ auto decode(const rhino_primitive& raw) -> std::expected<Primitive, values::Rhin
         });
 }
 
-constexpr values::Overloaded decode_pool{
+constexpr Overloaded decode_pool{
     [](std::span<const rhino_primitive> raw) static {
-        return values::traverse(indices_of(raw), [raw](std::uint32_t index) { return decode(raw[index]).transform_error(refused_in(rhino_display_pool_primitives, index)); });
+        return traverse(indices_of(raw), [raw](std::uint32_t index) { return decode(raw[index]).transform_error(refused_in(rhino_display_pool_primitives, index)); });
     },
     [](std::span<const rhino_uuid> ids) static -> std::expected<std::vector<ON_UUID>, Refusal> {
         return ids | std::views::transform([](const rhino_uuid& id) static { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>();
@@ -528,7 +533,7 @@ auto copy_pools(const rhino_display_list& list) -> std::expected<Rows, Refusal> 
     rows.frame = list.frame;
     rows.presence = list.presence;
     rows.alternate = list.alternate;
-    return values::each(columns, [&](const Pool_column& pool) { return pool.copy(list, rows); }).transform([&rows] { return std::move(rows); });
+    return each(columns, [&](const Pool_column& pool) { return pool.copy(list, rows); }).transform([&rows] { return std::move(rows); });
 }
 
 }
@@ -544,7 +549,7 @@ auto validate_list_rows(const decltype(viewport::Displays::drawings)& drawings, 
         .and_then([&list](Rows rows) { return decode_text(std::move(rows), list); })
         .and_then([&drawings](Rows rows) {
             rows.style_spans.reserve(rows.styles.size());
-            return check(rows).and_then([&] { return values::each(columns, [&](const Pool_column& pool) { return pool.prepare(rows, drawings); }); }).transform([&] { return std::move(rows); });
+            return check(rows).and_then([&] { return each(columns, [&](const Pool_column& pool) { return pool.prepare(rows, drawings); }); }).transform([&] { return std::move(rows); });
         });
 }
 

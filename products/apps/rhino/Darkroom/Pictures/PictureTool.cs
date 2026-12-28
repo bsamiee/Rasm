@@ -25,7 +25,7 @@ internal closed record PictureKind {
     internal sealed record Plain : PictureKind;
     internal sealed record Stops(EffectChain Stack, Unicolour Above, float BurnStops = ScopeKind.BurnStops, float Step = ScopeKind.ContourInterval) : PictureKind;
     internal sealed record Keyed(EffectChain Stack, FrameKey Key, CompareSide Against) : PictureKind;
-    internal sealed record Isolated(EffectChain Stack, Coverage Mask, bool DimOutside, Unicolour Outline, Option<IsolationHatch> Hatch = default) : PictureKind {
+    internal sealed record Isolated(EffectChain Stack, Coverage Mask, bool DimOutside, Unicolour Outline, Option<OverlayHatch> Hatch = default) : PictureKind {
         public Option<Guid> Effect { get; init; }
     }
     internal sealed record Film(EffectChain Stack, Guid Effect, DifferenceGain Gain, bool LightTheme) : PictureKind {
@@ -77,7 +77,7 @@ internal closed record PictureTool {
         internal int Occurrence { get; init; }
     }
     internal sealed record Vary(Guid Effect, Key Setting) : PictureTool;
-    internal sealed record HuePick(Guid Effect, Key Setting) : PictureTool;
+    internal sealed record HuePick(Guid Effect) : PictureTool;
     internal sealed record Changes : PictureTool;
     internal sealed record Layers : PictureTool {
         public HashSet<Key> Hidden { get; init; }

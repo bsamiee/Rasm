@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Description>Rasm.Skia.Documents links and aligned differences without a window</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="Wacton.Unicolour" />
+        <PackageReference Include="Wacton.Unicolour.Datasets" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia.Documents/Rasm.Skia.Documents.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/typography/Rasm.Typography/Rasm.Typography.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Fixtures">
+        <Compile Include="../../../../support/dotnet/Skia/*.cs" />
+    </ItemGroup>
+</Project>

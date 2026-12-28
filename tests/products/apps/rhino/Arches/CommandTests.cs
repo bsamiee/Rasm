@@ -212,6 +212,26 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             select measured));
     }
 
+    [Fact]
+    public async Task AScriptAltersTheSecondArchOfARowAloneAndOneUndoMatchesItAgain() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
+            from span in IO.lift(ArchSpan.Validated(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis))
+            from row in IO.lift(new Arch(ArchShape.First(ArchType.Semicircular), span).Rowed(new Arcade(3) { Piers = [metre] }))
+            from id in ArchObjects.Definition.Add(doc, row)
+            from selected in Calls.Accepted(() => doc.Objects.Select(id))
+            from edited in (Macro.Of(ArchPlacement.Definition, s_edit, ScriptWord.Create("OneArch"), 2d,
+                MacroStep.Of(ArchPlacement.Type, ArchType.Segmental), ScriptWord.Enter, ScriptWord.Enter) with { Scripted = true, Entry = MacroEntry.Input }).Run(doc)
+            from altered in IO.lift(() => ArchObjects.Definition.State(Live(doc, id)))
+            from alone in IO.lift(() =>
+                Assert.Equal([ArchType.Semicircular, ArchType.Segmental, ArchType.Semicircular], altered.Stood.Map(static bay => bay.Shape.Type)))
+            from undone in UndoRecords.Undo(doc)
+            from returned in IO.lift(() => ArchObjects.Definition.State(Live(doc, id)))
+            from matched in IO.lift(() => Assert.True(returned.Coincides(row, doc.ModelAbsoluteTolerance)))
+            select matched));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

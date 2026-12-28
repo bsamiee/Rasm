@@ -16,6 +16,7 @@
 #include <span>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
 #include "frames.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -28,6 +29,8 @@
 #include "rhino/widgets/interaction/monitors.hpp"
 #include "rhino/widgets/interaction/solvers.hpp"
 #include "rhino/widgets/interaction/transforms.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::input {
 
@@ -518,7 +521,7 @@ public:
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
         return values::contain(true, [&] {
-            auto available = values::borrowed(pipeline.GetRhinoVP()) | std::views::filter([this](const CRhinoViewport& port) { return eligible(port); });
+            auto available = borrowed(pipeline.GetRhinoVP()) | std::views::filter([this](const CRhinoViewport& port) { return eligible(port); });
             std::ranges::for_each(available, [&](const CRhinoViewport& port) {
                 const auto serial = port.RuntimeSerialNumber();
                 const bool active = press_ && press_->viewport == serial;
@@ -547,8 +550,7 @@ public:
     }
 
     auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint&, widgets::Clock::time_point) -> void override {
-        auto pressed =
-            values::borrowed(pipeline.GetRhinoVP()) | std::views::filter([this](const CRhinoViewport& port) { return press_ && press_->handle && port.RuntimeSerialNumber() == press_->viewport; });
+        auto pressed = borrowed(pipeline.GetRhinoVP()) | std::views::filter([this](const CRhinoViewport& port) { return press_ && press_->handle && port.RuntimeSerialNumber() == press_->viewport; });
         std::ranges::for_each(pressed, [&](const CRhinoViewport&) { feedback_.draw(pipeline); });
     }
 
@@ -632,7 +634,7 @@ public:
         const auto revised = changed ? accepted_.transform(revise) : std::nullopt;
         const auto published = revised.and_then([this](const rhino_gumball_drag& result) { return feedback_.update(result) ? std::optional{result} : std::nullopt; });
         std::ranges::for_each(published, [this](const rhino_gumball_drag& result) { accepted_->result = result; });
-        const auto stale = revised ? viewport::viewport_of(press_->viewport).and_then([](const CRhinoViewport& shown) { return values::borrowed(shown.ParentView()); }) : std::nullopt;
+        const auto stale = revised ? viewport::viewport_of(press_->viewport).and_then([](const CRhinoViewport& shown) { return borrowed(shown.ParentView()); }) : std::nullopt;
         std::ranges::for_each(stale, [](CRhinoView& view) { view.Redraw(); });
     }
 
@@ -678,7 +680,7 @@ public:
                 return viewport::viewport_of(held.viewport).and_then([&](CRhinoViewport& viewport) {
                     const bool same = viewport.ViewportId() == held.id && viewport.DocumentRuntimeSerialNumber() == document.RuntimeSerialNumber()
                                       && (answer.result != CRhinoGet::point || answer.viewport == held.viewport);
-                    return values::borrowed(same ? &viewport : nullptr);
+                    return borrowed(same ? &viewport : nullptr);
                 });
             });
             return !captured                                     ? values::require(!press_, values::Rhino_error::declined).transform([] static { return std::optional<rhino_gumball_drag>{}; })
@@ -796,7 +798,7 @@ private:
             return CRhinoGumballPopUpMenu::GetCommandLineString(label) ? std::optional{std::move(label)} : std::nullopt;
         };
         const auto admitted = [&] {
-            const auto live = viewport::viewport_of(serial).and_then([&](CRhinoViewport& shown) { return values::borrowed(shown.ViewportId() == id ? &shown : nullptr); });
+            const auto live = viewport::viewport_of(serial).and_then([&](CRhinoViewport& shown) { return borrowed(shown.ViewportId() == id ? &shown : nullptr); });
             return values::present(live, values::Rhino_error::declined).and_then(apply).transform([&] {
                 relocating_ = item == gb_menu_relocate;
                 menu_viewport_ = id;
@@ -819,10 +821,10 @@ private:
         const Hover next = hit ? Hover{.mode = hit->m_gumball_mode, .viewport = viewport.RuntimeSerialNumber(), .edge = hit->m_uvn_extraordinary_index} : Hover{};
         const Hover prior = std::exchange(hover_, next);
         const auto stale = [&](unsigned int serial) {
-            return prior != next ? viewport::viewport_of(serial).and_then([](const CRhinoViewport& shown) { return values::borrowed(shown.ParentView()); }) : std::nullopt;
+            return prior != next ? viewport::viewport_of(serial).and_then([](const CRhinoViewport& shown) { return borrowed(shown.ParentView()); }) : std::nullopt;
         };
         const auto before = stale(prior.viewport);
-        const auto after = stale(next.viewport).and_then([&](CRhinoView& view) { return values::borrowed(!before || &*before != &view ? &view : nullptr); });
+        const auto after = stale(next.viewport).and_then([&](CRhinoView& view) { return borrowed(!before || &*before != &view ? &view : nullptr); });
         std::ranges::for_each(std::views::concat(before, after), [](CRhinoView& view) { view.Redraw(); });
     }
 
@@ -852,7 +854,7 @@ public:
         values::contain([&] {
             const auto start = [&] {
                 CRhinoGumballDragger::OnMouseDown(viewport, keys, point, screen);
-                return widgets::pointer_at(viewport, point, *this, widgets::Clock::now(), values::borrowed(screen)).transform([&](const widgets::Pointer& pointer) {
+                return widgets::pointer_at(viewport, point, *this, widgets::Clock::now(), borrowed(screen)).transform([&](const widgets::Pointer& pointer) {
                     const bool snappy = CRhinoGumballAppearance::default_bSnappy;
                     auto held = capture(m_dc.BaseGumball().m_frame, m_dc.m_pick_result, viewport, pointer, snappy);
                     last_ = held.viewport;
@@ -867,22 +869,20 @@ public:
     auto OnMouseMove(CRhinoViewport& viewport, UINT, const ON_3dPoint& point, const ON_2iPoint* screen) -> void override {
         values::contain([&] {
             last_ = sampling_ ? last_ : viewport.RuntimeSerialNumber();
-            return !sampling_ && press_ && eligible(viewport) ? update(viewport, point, values::borrowed(screen), widgets::Clock::now())
+            return !sampling_ && press_ && eligible(viewport) ? update(viewport, point, borrowed(screen), widgets::Clock::now())
                                                               : std::expected<rhino_gumball_drag, values::Rhino_error>{std::unexpected{values::Rhino_error::declined}};
         });
     }
 
     auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override {
         values::contain([&] {
-            auto available = values::borrowed(pipeline.GetRhinoVP()) | std::views::filter([this](const CRhinoViewport& port) { return eligible(port); });
+            auto available = borrowed(pipeline.GetRhinoVP()) | std::views::filter([this](const CRhinoViewport& port) { return eligible(port); });
             std::ranges::for_each(available, [&](const CRhinoViewport&) {
                 CRhinoGumballDragger::DynamicDraw(pipeline, point);
                 std::ranges::for_each(press_, [&](const Press&) {
                     const auto& transform = m_dc.m_drag_settings.m_bRelocateGumball ? m_dc.PreTransform() : m_dc.TotalTransform();
                     const auto previews = transform.IsIdentity() ? std::span<const CRhinoObjRef>{} : subjects_;
-                    const auto object_of = [](const CRhinoObjRef& held) {
-                        return values::borrowed(held.GeometryComponentIndex() == ON_COMPONENT_INDEX::UnsetComponentIndex ? held.Object() : nullptr);
-                    };
+                    const auto object_of = [](const CRhinoObjRef& held) { return borrowed(held.GeometryComponentIndex() == ON_COMPONENT_INDEX::UnsetComponentIndex ? held.Object() : nullptr); };
                     std::ranges::for_each(previews | std::views::transform(object_of) | std::views::join, [&](const CRhinoObject& object) { pipeline.DrawObject(&object, &transform); });
                     feedback_.draw(pipeline);
                 });
@@ -909,7 +909,7 @@ public:
             ON_2iPoint port = screen;
             return values::require(
                 press_ && press_->viewport == last_ && shown && shown->ParentView() == View() && (port == ON_2iPoint::Unset || shown->ClientToScreenPort(port)), values::Rhino_error::declined)
-                .and_then([&] { return update(*shown, Point(), values::borrowed(screen != ON_2iPoint::Unset ? &screen : nullptr), std::invoke(time)); });
+                .and_then([&] { return update(*shown, Point(), borrowed(screen != ON_2iPoint::Unset ? &screen : nullptr), std::invoke(time)); });
         });
     }
 
@@ -1007,7 +1007,7 @@ auto Drag_options::run(CRhinoDoc& document, const CRhinoGumball& base, std::span
     std::optional<ON_wString> command;
     const auto serial = document.RuntimeSerialNumber();
     const auto shown = [&](CRhinoDisplayConduit& conduit, std::invocable auto drag) {
-        std::ranges::for_each(values::borrowed(viewport), [&](const CRhinoViewport& port) {
+        std::ranges::for_each(borrowed(viewport), [&](const CRhinoViewport& port) {
             conduit.EnableConstantBinding(false);
             conduit.Bind(port);
         });

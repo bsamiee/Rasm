@@ -278,7 +278,7 @@ internal static class ViewRows {
            from name in IO.lift(StateName.Validated(NextName(named, basis)))
            let entry = QueuedRender.Of(new RenderView.Named(name)) with { Series = series }
            let label = Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label))
-           let view = camera.Map<NamedState>(held => new NamedCameraState(name, held) { Template = Some(source) }).IfNone(() => new NamedViewState(name, source))
+           let view = new NamedViewState(name) { Source = source, Camera = camera }
            from committed in Commits.Commit(workspace.Document, label,
                from namedView in NamedStates.Apply(workspace.Document, [view])
                from id in QueuedRender.Identify(workspace.Document, entry.View)

@@ -34,13 +34,17 @@ public closed record ColorScale {
     // --- [RANGE]
 
     public ColorScale Fitted(params Seq<Interval> domains)
-        => this is Continuous { Values: var scale } held && !domains.IsEmpty
-            ? held with { Values = Around(scale, domains.Aggregate(Interval.FromUnion)) with { Usual = None } }
+        => this is Continuous { Values: { Endless: true } scale } held && !domains.IsEmpty
+            ? held with { Values = Around(scale, domains.Aggregate(Interval.FromUnion)) }
             : this;
 
     private static Scale Around(Scale scale, Interval span) {
-        double room = span.IsSingleton ? double.Max(double.Abs(span.T0) / 2d, 0.5d) : 0d;
-        return scale.Within(span.Min - room, span.Max + room);
+        (double least, double most) = scale.Signed ? (0d, double.Max(double.Abs(span.Min), double.Abs(span.Max))) : (span.Min, span.Max);
+        (bool below, bool above) = (!double.IsFinite(scale.Low.At), !double.IsFinite(scale.High.At));
+        double low = below ? double.Min(least, scale.High.At) : scale.Low.At;
+        double high = above ? double.Max(most, low) : scale.High.At;
+        double room = high > low ? 0d : double.Max(double.Abs(low) / 2d, 0.5d);
+        return scale.Within(below ? low - room : low, above ? high + room : high);
     }
 
     internal static Option<Interval> Spanned<T>(Option<Interval> held, ReadOnlySpan<T> values) where T : unmanaged, IFloatingPointIeee754<T> {

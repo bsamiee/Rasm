@@ -1,5 +1,7 @@
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -24,5 +26,22 @@ public sealed class TokenFieldTests(RasterFixture ui) {
         _ = Assert.IsType<Part.Press>(Assert.Single(dismiss.Behavior.Part.ToSeq())).Run(SKRect.Empty).Run();
 
         Assert.Equal(["oak", "ash", "elm"], Assert.Single(edits.Value).Change(names.Add("elm")).ThrowIfFail(), StringComparer.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("fine", "Fine")]
+    [InlineData("coa", "Coarse")]
+    public void AnOfferedTokenIsAddedByItsNameOrItsFirstLettersOnlyOnceConfirmed(string typed, string added) {
+        Atom<Seq<Edit<Seq<StepSize>>>> edits = Atom(Seq<Edit<Seq<StepSize>>>());
+        Seq<StepSize> held = [StepSize.Normal];
+        TokenField<StepSize> tokens = new(new Bound<Seq<StepSize>>(Pane, "Steps", Some(held), Observe(edits)) { Settable = true });
+        Part.Enter entry = Assert.Single(Flattened(tokens, ui.Context).Choose(static view => view.Behavior.Part).OfType<Part.Enter>());
+
+        _ = entry.Text.Write(EditPhase.Preview, typed).Run();
+        Assert.Empty(edits.Value);
+
+        _ = entry.Text.Write(EditPhase.Commit, entry.Validate(typed).ThrowIfFail()).Run();
+        Assert.Equal(["Normal", added], Assert.Single(edits.Value).Change(held).ThrowIfFail().Map(static item => Item.Of(item).Name), StringComparer.Ordinal);
+        Assert.True(entry.Validate("steep").IsFail);
     }
 }

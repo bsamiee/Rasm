@@ -8,6 +8,7 @@
 #include <span>
 #include <vector>
 
+#include "data/outcomes/traversal.hpp"
 #include "guides.h"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -15,6 +16,8 @@
 #include "rhino/identities.hpp"
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
+
+using data::outcomes::each;
 
 namespace rhino::input {
 
@@ -55,7 +58,7 @@ auto run(std::optional<std::int32_t> limit, const CRhinoDoc& document, const ON_
         CRhinoGetCancel getter;
         std::ranges::for_each(limit, [&](std::int32_t ceiling) { getter.SetMaxConcurrentTasks(static_cast<int>(std::min(tasks.size(), static_cast<std::size_t>(ceiling)))); });
         return values::require(getter.Run(prompt.Array(), native, &document), values::Rhino_error::declined).and_then([&] {
-            return values::each(jobs, [](const std::shared_ptr<Work>& job) static { return values::outcome_of(job->outcome()); });
+            return each(jobs, [](const std::shared_ptr<Work>& job) static { return values::outcome_of(job->outcome()); });
         });
     });
 }

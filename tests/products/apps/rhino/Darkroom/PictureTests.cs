@@ -121,7 +121,7 @@ public sealed class PictureTests(Fixtures fixtures) {
         EffectKind print = EffectSamples.Entry(Posterize.Default).Kind;
         Effect formation = Assert.Single(EffectCatalog.Standard.Initial.Effects.OfType<Effect<ImageFormation>>());
         EffectChain start = EffectChain.Validated([formation]).ThrowIfFail();
-        EffectChain preview = EffectGallery.Tried(start, light).ThrowIfFail().Stack;
+        EffectChain preview = start.TryInsert(light.First).ThrowIfFail().Stack;
         Assert.Equal(SceneExposure.Default, Assert.Single(preview.Effects.OfType<Effect<SceneExposure>>()).State);
 
         Gen.Bool.Array[1, 16].Sample(choices => {
@@ -129,9 +129,9 @@ public sealed class PictureTests(Fixtures fixtures) {
             EffectChain edited = EffectChain.Validated([held, formation]).ThrowIfFail();
             Seq<bool> clicks = [.. choices, true, false, false];
             EffectChain clicked = clicks.Fold(edited, (stack, scene) =>
-                EffectGallery.Inserted(stack, scene ? light : print).ThrowIfFail());
-            EffectChain hovered = EffectGallery.Tried(clicked, light).ThrowIfFail().Stack;
-            Assert.Equal(EffectGallery.Inserted(clicked, light).ThrowIfFail().Effects, hovered.Effects);
+                stack.TryInsert((scene ? light : print).First).ThrowIfFail().Stack);
+            EffectChain hovered = clicked.TryInsert(light.First).ThrowIfFail().Stack;
+            Assert.Equal(clicked.TryInsert(light.First).ThrowIfFail().Stack.Effects, hovered.Effects);
             Assert.Equal(clicked.Effects, hovered.Effects.Filter(effect => clicked.Find(effect.Id).IsSome));
             Assert.Equal(held, clicked.Effects[0]);
             Assert.Distinct(clicked.Effects.Map(static effect => effect.Id));
@@ -145,7 +145,7 @@ public sealed class PictureTests(Fixtures fixtures) {
     [Fact]
     public void HoveringDefocusPreviewsItsDeclaredAperture() {
         EffectKind blur = EffectSamples.Entry(Defocus.Default).Kind;
-        Effect<Defocus> preview = Assert.Single(EffectGallery.Tried(EffectChain.Empty, blur).ThrowIfFail().Stack.Effects.OfType<Effect<Defocus>>());
+        Effect<Defocus> preview = Assert.Single(EffectChain.Empty.TryInsert(blur.First).ThrowIfFail().Stack.Effects.OfType<Effect<Defocus>>());
         Property<Effect, ShortSideLength> radius = Effect.Setting(static (Defocus state) => state.Radius.Value);
 
         Assert.Equal(Defocus.Default.Radius.Value, preview.State.Radius.Value);

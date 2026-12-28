@@ -1,6 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include "rhino/arguments.hpp"
+#include "data/outcomes/borrowed.hpp"
 #include "rhino/widgets/hosts/grips.hpp"
 #include "rhino_host/headless_document.hpp"
 
@@ -27,7 +27,7 @@ TEST_CASE_METHOD(test::Headless_document, "A registered grip enabler remains usa
     const auto id = ON_CreateId();
     const auto registered = [&id] {
         const rhino::widgets::Grips state{id};
-        return rhino::values::borrowed(RhinoApp().FindGripsEnabler(id));
+        return data::outcomes::borrowed(RhinoApp().FindGripsEnabler(id));
     }();
     REQUIRE(registered.has_value());
     REQUIRE(RhinoApp().FindGripsEnabler(id) == &*registered);

@@ -15,7 +15,6 @@ using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Sequences;
-using Rasm.Skia.Controls.SourceCode;
 using Rasm.Skia.Controls.Timelines;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
@@ -35,8 +34,8 @@ namespace Rasm.Skia.Controls;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Specimen(
-    bool Switch, double Amount, (double Low, double High) Span, UnitPoint At, UnitLine Line, UnitRect Region, Gear Gear,
-    Option<double> Optional, HashSet<Gear> Gears, Unicolour Color, ColorRamp Ramp, ResponseCurve Curve, string Text,
+    bool Switch, double Amount, (double Low, double High) Span, UnitPoint At, UnitLine Line, UnitRect Region, StepSize StepSize,
+    Option<double> Optional, HashSet<StepSize> StepSizes, Unicolour Color, ColorRamp Ramp, ResponseCurve Curve, string Text,
     FileInfo File, LocalDate Date, Shortcut Chord, Seq<string> Items) {
     private static readonly Key s_root = new Key.Named(nameof(Specimen));
 
@@ -49,9 +48,9 @@ public sealed record Specimen(
             At: UnitPoint.Center,
             Line: new UnitLine(UnitPoint.Start, UnitPoint.Center),
             Region: new UnitRect(UnitPoint.Start, UnitPoint.Center),
-            Gear: Gear.Normal,
+            StepSize: StepSize.Normal,
             Optional: Some((double)Fraction.Half),
-            Gears: [Gear.Fine, Gear.Coarse],
+            StepSizes: [StepSize.Fine, StepSize.Coarse],
             Color: Colourmaps.Viridis.Map(Fraction.Half),
             Ramp: new ColorRamp.Mapped(Colourmaps.Viridis),
             Curve: ResponseCurve.Identity,
@@ -101,7 +100,6 @@ public sealed record Specimen(
             new ComparisonMode.SideBySide(), new ComparisonMode.Wipe(Held(nameof(ComparisonMode.Wipe), Fraction.Half)),
             new ComparisonMode.Difference(), new ComparisonMode.Slices(),
         ];
-        CodeView code = new(lines);
         Waits waits = new();
 
         return [
@@ -115,19 +113,23 @@ public sealed record Specimen(
             ]),
             .. Section(nameof(Fields), [
                 new TokenField<string>(tokens),
-                new PickerField<string>(Held(nameof(PickerField<>), items.Head), _ => IO.pure(items.Head)) { EmptyText = nameof(PickerField<>) },
+                new PickerField<string>(Held(nameof(PickerField<>), items.Head), _ => IO.pure(items.Head)) { Placeholder = nameof(PickerField<>) },
                 new SegmentTrack(items.Map(static (item, index) => new TrackSegment(Named(item), item, index + 1f))) { Label = nameof(SegmentTrack) },
             ], [
                 .. Editors(static held => held.Switch, static (bound, kind) => new Toggle(bound) { Kind = kind, Content = [Caption(Item.Of(kind).Name)] },
                     ControlKind.Check, ControlKind.Momentary, ControlKind.Button),
                 .. Editors(static held => held.Amount, static (bound, kind) =>
-                    kind == ControlKind.Dial ? new Dial<double>(bound) : new Slider<double>(bound) { Kind = kind },
-                    ControlKind.Dial, ControlKind.Scrub, ControlKind.Stepper, ControlKind.Meter),
+                    new Slider<double>(bound) { Kind = kind },
+                    ControlKind.Dial, ControlKind.Scrub, ControlKind.Stepper, ControlKind.Meter, ControlKind.Text),
+                .. toSeq(CaptionPlace.Items).Map(place => Show(new Slider<double>(Bind(static held => held.Amount)).Styled(new SliderStyle {
+                    Caption = place, MarksDefault = true, Band = AxisRange.Validated(0.25f, 0.75f).ToOption(),
+                }), Item.Of(place).Name)),
                 .. Editors(static held => held.Color, (bound, kind) => new ColorPicker(bound) { Kind = kind, Swatches = swatches }, ControlKind.Wheel, ControlKind.Swatches),
-                .. Editors(static held => held.Gear, static (bound, kind) => new ChoiceField<Gear>(new Chosen<Gear>.One(bound)) { Kind = kind },
-                    ControlKind.Menu, ControlKind.Radio, ControlKind.Radial),
+                .. Editors(static held => held.StepSize, static (bound, kind) => new ChoiceField<StepSize>(new Chosen<StepSize>.One(bound)) { Kind = kind },
+                    ControlKind.Menu, ControlKind.Text, ControlKind.Radio, ControlKind.Radial),
                 .. Editors(static held => held.Text, static (bound, kind) => new TextField(bound) { Kind = kind, Clears = kind == ControlKind.Search },
                     ControlKind.Paragraph, ControlKind.Search, ControlKind.Secret, ControlKind.Code),
+                Show(new TextField(Bind(static held => held.Text)) { Kind = ControlKind.Search, Collapses = true }, nameof(TextField.Collapses)),
                 .. Editors(static held => held.Reading, (bound, kind) => new Readout<double>(bound) {
                     Kind = kind,
                     Prior = state.Targets.Head.Map(static held => held.Span.Low),
@@ -139,12 +141,12 @@ public sealed record Specimen(
                     .Map(static content => content.Drawn(Caption))) { Wraps = true }, title: nameof(Content<>)),
                 Show(new View.Flex(PhysicalAxis.Horizontal, Seq<Progress>(new Progress.Waiting(), new Progress.Running(None),
                     new Progress.Running(Some((Done: 1L, Total: 2L))), new Progress.Done(), new Progress.Failed(Fault.Of(SkiaReason.Refused, nameof(Specimen))))
-                    .Bind(static progress => Seq(ControlKind.Meter, ControlKind.Gauge).Map(kind => (View)new ProgressIndicator(progress) { Kind = kind }))) {
+                    .Bind(static progress => Seq(ValueTrack.Bar, ValueTrack.Ring).Map(track => (View)new ProgressIndicator(progress) { Track = track }))) {
                     Wraps = true,
                 }, title: nameof(ProgressIndicator)),
             ]),
             .. Section(nameof(Commands), [strip, new Menu<Specimen>(rows, state)], [
-                Show(strip with { Labels = LabelPresentation.Synchronized }, Item.Of(LabelPresentation.Synchronized).Name),
+                Show(strip.Styled(new ToolbarStyle { Labels = LabelPresentation.Synchronized }), Item.Of(LabelPresentation.Synchronized).Name),
             ]),
             .. Section(nameof(Collections), [
                 new Disclosure(nameof(Disclosure), Held(nameof(Disclosure), value: true), static () => Caption(nameof(Disclosure))),
@@ -177,11 +179,6 @@ public sealed record Specimen(
                 }], Named) { Chosen = chosen },
                 Timeline.ReadOnly(Scoped(nameof(Timeline<>)), nameof(Timeline<>), PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
                     items, Named, item => new Cue.Point(samples[item].Position)) with { Chosen = chosen },
-            ]),
-            .. Section(nameof(SourceCode), [
-                code with { Chosen = Held<Selection>(nameof(CodeView), new Selection.One(lines.Head.Map(static _ => CodeView.LineKey(0)))) },
-                new Diff(code, code with { Lines = lines.Rev() }, [(System.Range.All, System.Range.All)]),
-                new DocumentView(string.Join('\n', lines.Map(static item => $"- {item}"))),
             ]),
         ];
 

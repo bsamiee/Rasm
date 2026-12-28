@@ -97,7 +97,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
         => new(new Figure.Graph(Plane.X.Domain, input => Plane.Y.Value(up.Share(level(along.AtShare(Plane.X.Fraction(input))))))) { Style = style };
 
     private Grips<Response<double>> Placed(Scale along, Scale up) {
-        Grips<Response<double>> unit = FieldGrips.Geared(Grips.Curve(along, up));
+        Grips<Response<double>> unit = FieldGrips.Latticed(Grips.Curve(along, up));
         return unit with {
             Read = response => unit.Read(response).Map(grip => grip with { At = Projected(grip.At) }),
             Moved = (response, targets, modifiers) => unit.Moved(response, targets.Map(grip => grip with { At = Unprojected(grip.At) }), modifiers),

@@ -9,9 +9,12 @@
 #include <span>
 #include <tuple>
 
+#include "data/outcomes/borrowed.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/identities.hpp"
 #include "rhino/widgets/primitives/geometry.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::widgets {
 
@@ -37,7 +40,7 @@ auto Digest::accumulate(const ON_SectionStyle& style) -> void {
         style.HatchColor(true),
         style.HatchPatternPlotWeightMillimeters(),
         style.BoundaryLinetypeIndex(),
-        values::borrowed(style.BoundaryLinetype()).transform(&ON_Linetype::ContentVersionNumber));
+        borrowed(style.BoundaryLinetype()).transform(&ON_Linetype::ContentVersionNumber));
 }
 
 auto Digest::accumulate(const ON_Layer& layer) -> void {
@@ -51,7 +54,7 @@ auto Digest::accumulate(const ON_Layer& layer) -> void {
         layer.RenderMaterialIndex(),
         layer.LinetypeIndex(),
         layer.SectionStyleIndex(),
-        values::borrowed(layer.CustomSectionStyle()));
+        borrowed(layer.CustomSectionStyle()));
 }
 
 auto Digest::accumulate(const ON_ClippingPlaneInfo& info) -> void { add(info.m_plane_equation, info.m_plane_id, info.m_bEnabled, info.DepthEnabled(), info.Depth()); }
@@ -71,7 +74,7 @@ auto Digest::accumulate(const CRhinoObject& object) -> void {
     object.GetHighlightedSubObjects(highlighted);
     object.GetSubobjectMaterialComponents(components);
     const auto material = [&object](const ON_COMPONENT_INDEX& index) -> std::tuple<ON_COMPONENT_INDEX, const CRhinoMaterial&> { return {index, object.ObjectMaterial(index)}; };
-    const auto geometry = values::borrowed(object.Geometry()).transform(Geometry::content_of);
+    const auto geometry = borrowed(object.Geometry()).transform(Geometry::content_of);
     ON_Xform dynamic;
     const CRhinoObjectAttributes& attributes = object.Attributes();
     add(object.ModelObjectId(),
@@ -92,10 +95,10 @@ auto Digest::accumulate(const CRhinoObject& object) -> void {
         object.GetDynamicTransform(dynamic) ? std::optional{dynamic} : std::nullopt,
         object.PerViewportIsVisible(viewport_),
         object.ObjectDrawColor(attributes, viewport_, false),
-        values::borrowed(object.ObjectLinetypePtr()).transform([](const CRhinoLinetype& line) static { return std::tuple{line.m_linetype_sn, line.m_display_segs_sn, line.ContentVersionNumber()}; }),
+        borrowed(object.ObjectLinetypePtr()).transform([](const CRhinoLinetype& line) static { return std::tuple{line.m_linetype_sn, line.m_display_segs_sn, line.ContentVersionNumber()}; }),
         attributes.SectionStyleIndex(),
-        values::borrowed(attributes.CustomSectionStyle()),
-        values::borrowed(object.ObjectLayerPtr()),
+        borrowed(attributes.CustomSectionStyle()),
+        borrowed(object.ObjectLayerPtr()),
         object.ObjectMaterial(),
         components | std::views::transform(material));
 }
@@ -112,8 +115,8 @@ auto Digest::accumulate(const CRhinoClippingPlaneObject& object) -> void {
         clip.Depth(),
         clip.ParticipationListsEnabled(),
         clip.ClipParticipationListsAreExclusionLists(),
-        values::borrowed(clip.ObjectClipParticipationList()),
-        values::borrowed(clip.LayerClipParticipationList()));
+        borrowed(clip.ObjectClipParticipationList()),
+        borrowed(clip.LayerClipParticipationList()));
 }
 
 auto Digest::accumulate(const CRhinoLight& entry) -> void {
@@ -155,7 +158,7 @@ auto Digest::accumulate(const CRhinoViewport& source) -> void {
     const ON_3dmWallpaperImage& wallpaper = view.m_wallpaper_image;
     const auto clipped = [document = source.DocumentRuntimeSerialNumber()](
                              const ON_ClippingPlaneInfo& info) -> std::tuple<const ON_ClippingPlaneInfo&, std::optional<const CRhinoClippingPlaneObject&>> {
-        return {info, values::borrowed(CRhinoClippingPlaneObject::Cast(CRhinoObject::FromId(document, info.m_plane_id)))};
+        return {info, borrowed(CRhinoClippingPlaneObject::Cast(CRhinoObject::FromId(document, info.m_plane_id)))};
     };
     add(source.DocumentRuntimeSerialNumber(),
         source.RuntimeSerialNumber(),
@@ -165,7 +168,7 @@ auto Digest::accumulate(const CRhinoViewport& source) -> void {
         model,
         mark,
         marked,
-        values::borrowed(source.DisplayPipeline()).transform([](const CRhinoDisplayPipeline& drawing) static { return std::tuple{drawing.RuntimeSerialNumber(), double{drawing.DpiScale()}}; }),
+        borrowed(source.DisplayPipeline()).transform([](const CRhinoDisplayPipeline& drawing) static { return std::tuple{drawing.RuntimeSerialNumber(), double{drawing.DpiScale()}}; }),
         source.FlatShade(),
         source.SelectedShade(),
         view.m_display_mode_id,

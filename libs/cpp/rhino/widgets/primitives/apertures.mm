@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "picking.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
@@ -37,6 +38,8 @@
 #include "rhino/widgets/lists/selections.hpp"
 #include "rhino/widgets/lists/states.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::widgets {
 
@@ -152,7 +155,7 @@ auto set_apertures(Scene& state,
     std::span<const rhino_display_aperture> apertures,
     std::span<const rhino_display_aperture_vertex> vertices,
     Clock::time_point now) -> std::expected<void, values::Rhino_error> {
-    const auto channel = values::borrowed(pipeline.ChannelAttrs()).transform(&CChannelAttributes::m_nActiveChannel).value_or(0U);
+    const auto channel = borrowed(pipeline.ChannelAttrs()).transform(&CChannelAttributes::m_nActiveChannel).value_or(0U);
     const bool live = !output_pass(pipeline) && !pipeline.InQuickDrawSurface() && !pipeline.IsCloned();
     return values::require(live && channel_stages.decode(channel) == stage, values::Rhino_error::declined)
         .and_then([&] { return state.lists.copy(handle); })

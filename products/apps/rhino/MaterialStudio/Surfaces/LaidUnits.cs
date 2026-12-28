@@ -90,11 +90,9 @@ internal sealed record LaidUnits(UnitsNet.Length Width, Seq<LaidUnit> Units, Seq
     // --- [READING]
 
     internal static IO<(LaidUnits Laid, MaterialMaps Maps)> Read(RhinoDoc doc, MaterialFinish finish, UnitsNet.Length detail)
-        => from design in DesignMaterial.Resolve(finish.Design, doc)
-           from library in IO.lift(design.Library)
+        => from source in finish.Maps(Some(doc))
            let texels = int.Clamp((int)BitOperations.RoundUpToPowerOf2((uint)double.Ceiling((finish.Width / detail).ToDouble())), Coarsest, Finest)
-           from maps in MaterialBake.InBackground(library.Baked(design, Some(finish.Formed), texels,
-               [material_property.element, material_property.edge_distance, material_property.coat_height]))
+           from maps in MaterialBake.InBackground(source.Read(texels, [material_property.element, material_property.edge_distance, material_property.coat_height]))
            from laid in MaterialBake.InBackground(IO.lift(() => Traced(maps, finish.Width, finish.Formed, detail)))
            select (laid, maps);
 
@@ -155,14 +153,14 @@ internal sealed record LaidUnits(UnitsNet.Length Width, Seq<LaidUnit> Units, Seq
 
     internal Seq<(Geometry Unit, Geometry Piece)> Cut(Geometry region) {
         IPreparedGeometry wall = PreparedGeometryFactory.Prepare(region);
-        return Units.Bind(unit => Repeated(unit.Face, wall)).Map(unit => (Unit: unit, Piece: wall.Covers(unit) ? unit : unit.Intersection(region)))
+        return Units.Bind(unit => Repeated(unit.Face, wall)).Map(unit => (Unit: unit, Piece: wall.Covers(unit) ? unit : Kept(unit, unit.Intersection(region))))
             .Filter(static cut => cut.Piece.Area > Sliver * cut.Unit.Area).Strict();
+
+        static Geometry Kept(Geometry unit, Geometry piece) => piece.Area >= (1d - Sliver) * unit.Area ? unit : piece;
     }
 
-    internal (int Whole, int Cut) Counted(Geometry region) {
-        (Seq<(Geometry Unit, Geometry Piece)> whole, Seq<(Geometry Unit, Geometry Piece)> cut) = Cut(region).Partition(static cut => cut.Piece.Area >= (1d - Sliver) * cut.Unit.Area);
-        return (whole.Count, cut.Count);
-    }
+    internal (int Whole, int Cut) Counted(Geometry region)
+        => Cut(region).Partition(static cut => ReferenceEquals(cut.Unit, cut.Piece)) switch { var (whole, cut) => (whole.Count, cut.Count) };
 
     internal Seq<Geometry> Lines(Geometry region, bool middles) {
         IPreparedGeometry wall = PreparedGeometryFactory.Prepare(region);

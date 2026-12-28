@@ -20,7 +20,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DateField<T>(Bound<T> Value) : View.Component where T : notnull {
-    public ControlKind Kind { get; init; } = ControlKind.Bar;
+    public ControlKind Kind { get; init; } = ControlKind.Text;
     public Option<LocalDate> Min { get; init; }
     public Option<LocalDate> Max { get; init; }
     public Option<LocalTime> MinTime { get; init; }
@@ -44,7 +44,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
         static Option<LocalDate> In(Option<LocalDate> day, CalendarSystem calendar)
             => day.Bind(held => Clock.InCalendar(held, calendar).ToOption());
 
-        View drawn = Value switch {
+        return Value switch {
             Bound<LocalDate> date => Daily(date, Min, Max),
             Bound<LocalTime> time => Clock.Times(MinTime.IsNone && MaxTime.IsNone).Dated(time, Kind, Fine,
                 basis => new CompositePatternBuilder<LocalTime> {
@@ -56,9 +56,8 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             Bound<LocalDateTime> moment => Timed(moment),
             Bound<YearMonth> month => Monthly(month),
             Bound<DateInterval> interval => Interval(interval),
-            _ => new Readout<T>(Value).Drawn(context),
+            _ => new Readout<T>(Value),
         };
-        return drawn.Showing(Value) with { BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill } };
 
         View Daily(Bound<LocalDate> date, Option<LocalDate> lower, Option<LocalDate> upper) {
             LocalDate seed = (date.Value || date.Reference || date.Default).IfNone(Clock.Epoch);
@@ -100,13 +99,12 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             CalendarSystem calendar = seed.Calendar;
             Option<YearMonth> low = In(Min, calendar).Map(static day => day.ToYearMonth());
             Option<YearMonth> high = In(Max, calendar).Map(static day => day.ToYearMonth());
-            View entry = Clock.Months.Dated(month, Kind, Fine, basis => new CompositePatternBuilder<YearMonth> {
+            View drawn = Clock.Months.Dated(month, Kind, Fine, basis => new CompositePatternBuilder<YearMonth> {
                 { YearMonthPattern.Create(Pattern.IfNone("G"), culture, basis), static _ => true },
                 { YearMonthPattern.Iso.WithTemplateValue(basis), static _ => false },
             }.Build(), low, high, seed, context,
                 held => Clock.InCalendar(held.OnDayOfMonth(1), calendar).Map(static day => day.ToYearMonth()));
-            return Kind == ControlKind.Scrub || !month.Settable ? entry
-                : new Opening(entry, () => Months(month.Value.IfNone(seed))) { Key = new Key.Named(nameof(Months)).Under(month.Key) };
+            return drawn is TextField entry ? entry with { Opens = new FieldList(() => Months(month.Value.IfNone(seed))) } : drawn;
 
             View Months(YearMonth shown) {
                 YearMonthPattern labels = YearMonthPattern.Create("MMMM", culture, shown);
@@ -114,17 +112,14 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
                 return new Flex(PhysicalAxis.Vertical,
                     new Flex(PhysicalAxis.Horizontal,
                         Year(-1), new Text(shown.Year.ToString(culture)) { Role = TypeRole.Title }.Stretched(PhysicalAxis.Horizontal), Year(1)) { Align = UnitPoint.Center },
-                    new ChoiceField<YearMonth>(new Chosen<YearMonth>.One(month)) {
-                        Arrangement = new Arrangement.List(),
-                        Offered = toSeq(Range(1, calendar.GetMonthsInYear(shown.Year))).Map(slot => new YearMonth(shown.Year, slot, calendar)).Filter(Fits),
-                        Identity = Some<Func<YearMonth, Key>>(held => new Key.Named(YearMonthPattern.Iso.Format(held))),
-                        Face = held => new Item<YearMonth>(labels.Format(held)),
-                    }) { Gap = Gap.Row };
+                    Choices<YearMonth>.Of(month, toSeq(Range(1, calendar.GetMonthsInYear(shown.Year))).Map(slot => new YearMonth(shown.Year, slot, calendar)).Filter(Fits),
+                        held => new Item<YearMonth>(labels.Format(held)), culture, Some<Func<YearMonth, Key>>(held => new Key.Named(YearMonthPattern.Iso.Format(held))))
+                        .Picking(Search.Everything, month.Value, chosen => month.Write(EditPhase.Commit, chosen))) { Gap = Gap.Row };
 
                 bool Fits(YearMonth value) => low.ForAll(first => value >= first) && high.ForAll(last => value <= last);
 
                 Option<YearMonth> Destination(YearMonth current, int sign)
-                    => Try.lift(() => Clock.Months.Shifted(current, sign, Gear.Coarse)).Run().ToOption()
+                    => Try.lift(() => Clock.Months.Shifted(current, sign, StepSize.Coarse)).Run().ToOption()
                         .Map(held => low.Fold(held, static (value, first) => value < first ? first : value))
                         .Map(held => high.Fold(held, static (value, last) => value > last ? last : value))
                         .Filter(held => Fits(held) && int.Sign(held.Year.CompareTo(current.Year)) == sign);
@@ -138,10 +133,13 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             CalendarSystem calendar = (interval.Value || interval.Reference || interval.Default).Map(static held => held.Start.Calendar).IfNone(system);
             Option<LocalDate> min = In(Min, calendar);
             Option<LocalDate> max = In(Max, calendar);
-            return new Flex(PhysicalAxis.Horizontal,
+            return (new Flex(PhysicalAxis.Horizontal,
                 Daily(Endpoint(start: true), min, interval.Value.Map(held => max.Fold(held.End, LocalDate.Min)) || max),
                 FieldGrips.Chevron(context.RightToLeft),
-                Daily(Endpoint(start: false), interval.Value.Map(held => min.Fold(held.Start, LocalDate.Max)) || min, max)) { Align = UnitPoint.Center };
+                Daily(Endpoint(start: false), interval.Value.Map(held => min.Fold(held.Start, LocalDate.Max)) || min, max)) {
+                Align = UnitPoint.Center,
+                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            }).Showing(interval);
 
             Bound<LocalDate> Endpoint(bool start) => interval.Focused(
                 held => Some(start ? held.Start : held.End), (held, day) => {
@@ -154,8 +152,8 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
 
 file sealed record Clock<TDate>(
     Func<TDate, double> Share,
-    Func<TDate, double, Gear, TDate> Positioned,
-    Func<TDate, int, Gear, TDate> Shifted) where TDate : notnull, IComparable<TDate> {
+    Func<TDate, double, StepSize, TDate> Positioned,
+    Func<TDate, int, StepSize, TDate> Shifted) where TDate : notnull, IComparable<TDate> {
     internal Option<Lens<TDate, LocalDate>> Days { get; init; }
 
     internal View Dated(Bound<TDate> bound, ControlKind kind, Option<Factor> fine, Func<TDate, IPattern<TDate>> patterns,
@@ -164,17 +162,16 @@ file sealed record Clock<TDate>(
         Option<LocalDate> maxDay = from days in Days from high in max select days.Get(high);
         IPattern<TDate> pattern = patterns((bound.Value || bound.Reference || bound.Default).IfNone(seed));
         string Display(TDate held) => pattern.Format(held);
-        View entry = TextField.Projected(bound, Display, (held, typed) => patterns(held.IfNone(seed)).Parse(QuantityFormat.DecimalDigits(typed)) switch {
+        TextField entry = TextField.Projected(bound, Display, (held, typed) => patterns(held.IfNone(seed)).Parse(QuantityFormat.DecimalDigits(typed)) switch {
             { Success: true } parsed => (normalize?.Invoke(parsed.Value) ?? parsed.Value)
                 .Bind<TDate>(value => Fits(value) ? value : Fault.Of(SkiaReason.Range, typed)),
             var failed => Fault.Of(SkiaReason.Unreadable, typed, inner: Error.New(failed.Exception)),
         });
-        return kind == ControlKind.Scrub ? Scrub() : Days
-            .Filter(_ => bound.Settable)
-            .Bind(days => bound.Value.Map<View>(held => new View.Opening(entry, () => Month(bound, days, held, minDay, maxDay, Bounded, context)) {
-                Key = new Key.Named("Calendar").Under(bound.Key),
-            }))
-            .IfNone(entry);
+        return kind == ControlKind.Scrub ? Scrub() : entry with {
+            Opens = from days in Days
+                    from held in bound.Value
+                    select new FieldList(() => Month(bound, days, held, minDay, maxDay, Bounded, context)),
+        };
 
         bool Fits(TDate candidate) => min.ForAll(low => candidate.CompareTo(low) >= 0) && max.ForAll(high => candidate.CompareTo(high) <= 0);
 
@@ -183,14 +180,14 @@ file sealed record Clock<TDate>(
 
         Option<TDate> End(TDate held, int sign)
             => (sign < 0 ? min : max).Filter(Fits)
-                || Bounded(Positioned(held, sign < 0 ? 0d : 1d, Gear.Normal));
+                || Bounded(Positioned(held, sign < 0 ? 0d : 1d, StepSize.Normal));
 
         View Scrub() => FieldGrips.Scrubbed(
             new Part.Drag<TDate>(bound, FieldGrips.Fixed<TDate>(
                 held => [new Grip(Grips.Keyed(0), FieldGrips.OnTrack(PhysicalAxis.Horizontal, Share(held)))],
-                (held, _, at, gear) => Bounded(Positioned(held, double.Clamp(at.X, 0d, 1d), gear))) with {
-                Incremented = Some<Func<TDate, Key, int, Gear, KeyModifiers, Option<TDate>>>((held, _, steps, gear, _) =>
-                    Try.lift(() => Shifted(held, steps, gear)).Run().Match(Succ: Bounded, Fail: _ => End(held, steps))),
+                (held, _, at, size) => Bounded(Positioned(held, double.Clamp(at.X, 0d, 1d), size))) with {
+                Incremented = Some<Func<TDate, Key, int, StepSize, KeyModifiers, Option<TDate>>>((held, _, steps, size, _) =>
+                    Try.lift(() => Shifted(held, steps, size)).Run().Match(Succ: Bounded, Fail: _ => End(held, steps))),
                 Endpoint = Some<Func<TDate, Key, int, Option<TDate>>>((held, _, sign) => End(held, sign)),
             }) {
                 Fine = fine,
@@ -200,7 +197,7 @@ file sealed record Clock<TDate>(
                         Value = bound.Value.Map<AccessValue>(held => new AccessValue.Text(Display(held))),
                     }).Describing(bound),
                 },
-            }, entry);
+            }, entry).Stretched(PhysicalAxis.Horizontal).Showing(bound);
     }
 
     private static Key.Named DayKey(LocalDate date) => new(LocalDatePattern.Iso.Format(date));
@@ -238,7 +235,7 @@ file sealed record Clock<TDate>(
         }
 
         Part.Choose choose = new(enabled.Map(static cell => cell.Key), Keyed.Chosen(bound, current => Some<Key>(DayKey(days.Get(current))),
-            (current, key) => byKey.Find(key).Bind(date => bounded(days.Set(date, current)))));
+            (current, key) => byKey.Find(key).Bind(date => bounded(days.Set(date, current))))) { Picks = true };
         Seq<View> headers = weekdays.Map(offset => (View)new View.Text(culture.DateTimeFormat.GetAbbreviatedDayName((DayOfWeek)(((int)first + offset) % NodaConstants.DaysPerWeek))) {
             Role = TypeRole.Note,
             Spoken = Accessible.Derived with {
@@ -297,34 +294,34 @@ file static class Clock {
 
     internal static Clock<LocalDate> Dates { get; } = new(
         static held => (double)(held.Day - 1) / (Slots(held) - 1),
-        static (held, share, gear) => {
-            int stride = gear == Gear.Coarse ? NodaConstants.DaysPerWeek : 1;
+        static (held, share, size) => {
+            int stride = size == StepSize.Coarse ? NodaConstants.DaysPerWeek : 1;
             int last = Slots(held) - 1;
             int slot = (int)double.Min(Slot(share, (double)last / stride) * stride, last);
             return new LocalDate(held.Year, held.Month, slot + 1, held.Calendar);
         },
-        static (held, units, gear) => gear == Gear.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
+        static (held, units, size) => size == StepSize.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
         Days = Some(Lens.identity<LocalDate>()),
     };
 
     internal static Clock<LocalDateTime> Moments { get; } = new(
         static held => ((held.Day - 1) * NodaConstants.HoursPerDay + (double)held.Hour) / (Slots(held.Date) * NodaConstants.HoursPerDay - 1),
-        static (held, share, gear) => {
+        static (held, share, size) => {
             int days = Slots(held.Date);
             double hour = share * (days * NodaConstants.HoursPerDay - 1d);
-            return gear == Gear.Fine
+            return size == StepSize.Fine
                 ? held.PlusHours((long)double.Round(hour, MidpointRounding.ToEven) - (held.Day - 1L) * NodaConstants.HoursPerDay - held.Hour)
-                : Dates.Positioned(held.Date, double.Clamp((hour - held.Hour) / ((days - 1d) * NodaConstants.HoursPerDay), 0d, 1d), gear).At(held.TimeOfDay);
+                : Dates.Positioned(held.Date, double.Clamp((hour - held.Hour) / ((days - 1d) * NodaConstants.HoursPerDay), 0d, 1d), size).At(held.TimeOfDay);
         },
-        static (held, units, gear) => gear == Gear.Fine ? held.PlusHours(units)
-            : gear == Gear.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
+        static (held, units, size) => size == StepSize.Fine ? held.PlusHours(units)
+            : size == StepSize.Coarse ? held.PlusMonths(units) : held.PlusDays(units)) {
         Days = Some(Lens<LocalDateTime, LocalDate>.New(static held => held.Date, static day => held => day + held.TimeOfDay)),
     };
 
     internal static Clock<YearMonth> Months { get; } = new(
         static held => (double)(held.Month - 1) / (held.Calendar.GetMonthsInYear(held.Year) - 1),
         static (held, share, _) => new YearMonth(held.Year, (int)Slot(share, held.Calendar.GetMonthsInYear(held.Year) - 1) + 1, held.Calendar),
-        static (held, units, gear) => gear == Gear.Coarse ? held.OnDayOfMonth(1).PlusYears(units).ToYearMonth() : held.PlusMonths(units));
+        static (held, units, size) => size == StepSize.Coarse ? held.OnDayOfMonth(1).PlusYears(units).ToYearMonth() : held.PlusMonths(units));
 
     internal static Fin<LocalDate> InCalendar(LocalDate day, CalendarSystem calendar)
         => day.Calendar == calendar ? day : Try.lift(() => day.WithCalendar(calendar)).Run()
@@ -354,12 +351,12 @@ file static class Clock {
 
     internal static Clock<LocalTime> Times(bool cyclic) {
         long last = LocalTime.MaxValue.NanosecondOfDay;
-        static long Unit(Gear gear) => gear == Gear.Fine ? NodaConstants.NanosecondsPerSecond
-            : gear == Gear.Coarse ? NodaConstants.NanosecondsPerHour : NodaConstants.NanosecondsPerMinute;
+        static long Unit(StepSize size) => size == StepSize.Fine ? NodaConstants.NanosecondsPerSecond
+            : size == StepSize.Coarse ? NodaConstants.NanosecondsPerHour : NodaConstants.NanosecondsPerMinute;
         return new(held => (double)held.NanosecondOfDay / last,
-            (_, share, gear) => LocalTime.FromNanosecondsSinceMidnight((long)Slot(share, last / Unit(gear)) * Unit(gear)),
-            (held, units, gear) => cyclic
-                ? held.PlusNanoseconds(units % (NodaConstants.NanosecondsPerDay / Unit(gear)) * Unit(gear))
-                : LocalTime.FromNanosecondsSinceMidnight((long)double.Clamp(held.NanosecondOfDay + units * (double)Unit(gear), 0d, last)));
+            (_, share, size) => LocalTime.FromNanosecondsSinceMidnight((long)Slot(share, last / Unit(size)) * Unit(size)),
+            (held, units, size) => cyclic
+                ? held.PlusNanoseconds(units % (NodaConstants.NanosecondsPerDay / Unit(size)) * Unit(size))
+                : LocalTime.FromNanosecondsSinceMidnight((long)double.Clamp(held.NanosecondOfDay + units * (double)Unit(size), 0d, last)));
     }
 }

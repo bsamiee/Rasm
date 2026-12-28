@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
@@ -21,10 +22,16 @@ public sealed record SelectiveColor(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => EffectResult.Graded(input, Range.Graded(GradingStyle.Linear, context.Working, (float)Shift.Revolutions, Saturation, Exposure));
+
+    public Option<Func<Vector3, Fin<SelectiveColor>>> AroundHue()
+        => Some<Func<Vector3, Fin<SelectiveColor>>>(light => Range.Around(light).Map(range => this with { Range = range }));
 }
 
 public sealed record HueIsolation(HueRange Range) : IEffect<HueIsolation> {
     public static HueIsolation Default { get; } = new(HueRange.Open);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Range.Isolated(GradingStyle.Linear, context.Working));
+
+    public Option<Func<Vector3, Fin<HueIsolation>>> AroundHue()
+        => Some<Func<Vector3, Fin<HueIsolation>>>(light => Range.Around(light).Map(range => this with { Range = range }));
 }

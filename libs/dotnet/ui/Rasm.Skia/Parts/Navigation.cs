@@ -87,7 +87,7 @@ public closed partial record Part {
 
         private Option<PlotPlane> Commanded(PlotFrame frame, PlotPlane start, Gesture.Perform perform, SKPoint center, float extent)
             => perform.Action.SwitchPartially(
-                (Navigate: this, Frame: frame, Start: start, Center: center, Extent: extent, Fine: perform.Convention.Bypasses(perform.Modifiers) ? (float)Gear.Fine.Factor : 1f),
+                (Navigate: this, Frame: frame, Start: start, Center: center, Extent: extent, Fine: perform.Convention.Bypasses(perform.Modifiers) ? (float)StepSize.Fine.Factor : 1f),
                 @default: static (held, act) => act.Toward.Filter(toward => held.Navigate.Free.Contains(toward.Along) && held.Start.Dimension(toward.Along).IsSome).Bind(toward =>
                     toward.Granularity.Distance(held.Extent * held.Fine, held.Frame.Pixels(toward.Along)).Match(
                         Some: distance => held.Navigate.Panned(held.Frame, held.Start, held.Center + (SKPoint)(toward.Along.With(Vector2.Zero, toward.Sign) * distance), held.Center),

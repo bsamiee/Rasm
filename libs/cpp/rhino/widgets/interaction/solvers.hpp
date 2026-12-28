@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "constraints.hpp"
+#include "data/outcomes/borrowed.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/widgets/lists.h"
@@ -433,7 +434,7 @@ auto interact(List& list, Clock::time_point now, Change change) -> void {
             const bool retained = current.*part == next.*part && current.*viewport == next.*viewport;
             const bool observed = moved && retained && magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_observe);
             const auto serial = next.*part ? next.*viewport : prior.*viewport;
-            return observed ? std::optional{Event::in(kind, values::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(serial)))} : std::nullopt;
+            return observed ? std::optional{Event::in(kind, data::outcomes::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(serial)))} : std::nullopt;
         };
         const auto announce = [&list](const Event& event) { notify(list, event); };
         enter(list, next, now);

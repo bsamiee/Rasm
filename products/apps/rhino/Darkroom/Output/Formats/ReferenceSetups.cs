@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using Darkroom.Grading;
 using Darkroom.Looks;
 using Rasm.Editing;
@@ -9,13 +7,12 @@ using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
-using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
 using Rhino;
@@ -25,14 +22,8 @@ namespace Darkroom.Output.Formats;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ReferenceSetups {
-    private static readonly PresetLocation<ReferenceLighting> s_stock = new PresetLocation<ReferenceLighting>.Stock(ReferencePreset.Items.Map(static preset =>
-        new Preset<ReferenceLighting>(new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(preset.Title)).AsSpan(0, 16)), PresetName.Validated(preset.Title).ThrowIfFail(), preset.Lighting)).Strict());
-
-    private static StateReading<Seq<PresetLocation<ReferenceLighting>>> Locations { get; } = new(
-        PlugInSettings.Stored.Read.Map(static settings => Seq(
-            s_stock, new PresetLocation<ReferenceLighting>.Document(RenderSettingsSource.Stored), new PresetLocation<ReferenceLighting>.User())
-            + settings.Looks.Map<PresetLocation<ReferenceLighting>>(static folder => new PresetLocation<ReferenceLighting>.Shared(folder)).ToSeq()),
-        PlugInSettings.Stored.State.Changed);
+    private static StateReading<Seq<PresetLocation<ReferenceLighting>>> Locations { get; } = PlugInSettings.Locations(ReferencePreset.Items.Map(static preset =>
+        new Preset<ReferenceLighting>(ContentKeys.Of(nameof(ReferencePreset), hash => hash.Text(preset.Title)).Id, PresetName.Validated(preset.Title).ThrowIfFail(), preset.Lighting)).Strict());
 
     private static PresetLibrary<ReferenceLighting> Saved { get; } =
         new(nameof(ReferenceSetups), ReferenceLighting.Json, Locations, IO.lift(static () => DarkroomPlugIn.Now));
@@ -52,7 +43,7 @@ internal static class ReferenceSetups {
             .Bind(name => Kept(command.Document, (string)name, said => Saved.Save(Some(command.Document), setup with { Name = name }, Some(said)))))),
         ("Delete", Choosing(run, Writable, static (command, setup) => {
             string said = Said("Undo.Reference.Deleted", (string)setup.Name);
-            return Commits.Commit(command.Document, said, Saved.Delete(Some(command.Document), setup, Some(said)), redraw: Some<Redraw>(new Redraw.Silent())).Map(static _ => unit);
+            return Saved.Delete(Some(command.Document), setup, Some(said)) >> Notice.Tell(said);
         }))));
 
     // --- [SETUPS]
@@ -79,7 +70,7 @@ internal static class ReferenceSetups {
 
     private static IO<Unit> Kept(RhinoDoc doc, string name, Func<string, IO<Preset<ReferenceLighting>>> save) {
         string said = Said("Undo.Reference.Kept", name);
-        return Commits.Commit(doc, said, save(said).Map(static _ => unit), redraw: Some<Redraw>(new Redraw.Silent())).Map(static _ => unit) >> Notice.Tell(said);
+        return save(said).Bind(_ => Notice.Tell(said));
     }
 
     // --- [CHOICES]

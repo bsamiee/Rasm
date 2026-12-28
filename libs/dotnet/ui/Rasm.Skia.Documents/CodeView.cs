@@ -6,7 +6,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
-using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -14,7 +13,7 @@ using Rasm.Skia.Text;
 using Rasm.Typography;
 using SkiaSharp;
 
-namespace Rasm.Skia.Controls.SourceCode;
+namespace Rasm.Skia.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,7 +56,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
 
     // --- [STRUCTURE]
 
-    public static Key LineKey(int line) => Grips.Keyed(int.Max(0, line));
+    public static Key LineKey(int line) => new Key.Ordinal((uint)int.Max(0, line));
 
     private Structure Structured()
         => s_structures.GetOrAdd((Lines.Count, Marks, Folds, Folds.IsEmpty ? [] : Closed.Bind(static binding => binding.Value).IfNone([]),
@@ -86,7 +85,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
         }) { Follows = Shared(PhysicalAxis.Vertical) }.Grown();
         return Wrap ? vertical : new Scroll(PhysicalAxis.Horizontal, vertical) { Follows = Shared(PhysicalAxis.Horizontal) }.Grown();
 
-        Option<Seq<Key>> Shared(PhysicalAxis axis) => follows.Map(key => Seq(key, Grips.Keyed(axis.Key)));
+        Option<Seq<Key>> Shared(PhysicalAxis axis) => follows.Map(key => Seq<Key>(key, new Key.Ordinal((uint)axis.Key)));
     }
 
     internal CodeRows Rowed(Context context, Seq<Key> keys, Option<Func<Option<int>, (Seq<View> Before, Seq<View> After)>> beside = default) {
@@ -102,7 +101,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
             Lifted = lift.Payload,
         };
         StyleSheet face = SourceText.Faced(StyleRole.Line, new TextFace { Direction = Direction, Tab = TabSize });
-        StyleSheet styles = context.Enclosing.Map(static cascade => cascade.Sheet).IfNone(context.Theme.Sheet);
+        StyleSheet styles = context.Sheet;
         List list = choose.Listed(PhysicalAxis.Vertical, key => LineOf(key).Map(Line).IfNone(static () => new Layers {
             Style = StyleRole.Gutter,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
@@ -168,13 +167,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
     // --- [NUMBERS]
 
     internal Func<Option<int>, Seq<View>> Numbering(CultureInfo culture) {
-        Func<Option<int>, View> number = Numbers(Lines.Count, culture);
+        Func<Option<int>, View> number = LineNumbers.Of(Lines.Count, culture);
         return line => Numbered ? [number(line.Map(static at => at + 1))] : [];
-    }
-
-    internal static Func<Option<int>, View> Numbers(int count, CultureInfo culture) {
-        View widest = new Text(count.ToString(culture)) { Style = ElementStyle.None with { Opacity = Fraction.MinValue } };
-        return number => new Layers(widest,
-            new Flex(PhysicalAxis.Horizontal, number.Map(at => (View)new Text(at.ToString(culture))).ToSeq()) { Align = UnitPoint.Trailing }.Grown());
     }
 }

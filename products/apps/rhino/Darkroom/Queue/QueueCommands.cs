@@ -67,7 +67,7 @@ internal static class QueueCommands {
                            ? Fin.Succ(parsed.Value) : Fault.Of(RhinoReason.Invalid, typed)).As(),
                        Some<Func<Menu, Domain<string>>>(static _ => new Domain<string>.Text(new TextRules()))),
                ],
-               Commands = Commands(doc, looks, environments),
+               Rows = [.. Commands(doc, looks, environments)],
                Changed = (menu, commit) => Changed(doc, menu, commit),
                Executed = menu => Refreshed(doc, menu.Draft),
            }.Ask(doc).Map(static chosen => Some(chosen))

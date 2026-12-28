@@ -4,7 +4,7 @@ using AngleSharp.Html.Parser;
 using AngleSharp.Html.Parser.Tokens;
 using AngleSharp.Text;
 
-namespace Rasm.Skia.Controls.SourceCode;
+namespace Rasm.Skia.Documents;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

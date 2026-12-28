@@ -23,6 +23,9 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "digests.hpp"
 #include "lenses.hpp"
 #include "rhino/arguments.hpp"
@@ -47,6 +50,11 @@
 #include "rhino/widgets/primitives/geometry.hpp"
 #include "rhino/widgets/primitives/layers.hpp"
 #include "rhino/widgets/text/candidates.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::Overloaded;
+using data::outcomes::traverse;
 
 namespace rhino::widgets {
 
@@ -114,7 +122,7 @@ public:
     }
 
     auto Draw(CRhinoDisplayPipeline& pipeline) const -> void override {
-        values::Overloaded{
+        Overloaded{
             [&](ON_Annotation& label) { pipeline.DrawAnnotation(label, pipeline.ObjectColor(), nullptr, nullptr); }, [&](const ON_Light& light) { pipeline.DrawLight(light, pipeline.ObjectColor()); }
         }(*Shape::Cast(m_geometry));
     }
@@ -205,7 +213,7 @@ auto draft_of(const Geometry& geometry, const ON_Xform& model, const ON_3dmObjec
         };
         return transform(copy) ? attach() : nullptr;
     };
-    return geometry.visit(values::Overloaded{
+    return geometry.visit(Overloaded{
         [&](const std::shared_ptr<const ON_Brep>& shape) { return draft(&CRhinoBrepObject::SetBrep, std::make_unique<ON_Brep>(*shape)); },
         [&](const std::shared_ptr<const ON_Curve>& shape) { return draft(&CRhinoCurveObject::SetCurve, std::unique_ptr<ON_Curve>{shape->DuplicateCurve()}); },
         [&](const std::shared_ptr<const ON_Surface>& shape) { return draft(&CRhinoSurfaceObject::SetSurface, std::unique_ptr<ON_Surface>{shape->DuplicateSurface()}); },
@@ -299,12 +307,12 @@ namespace {
 
 auto modes_of(std::span<const rhino_inset_layer> layers) {
     auto ids = layers | std::views::transform([](const rhino_inset_layer& layer) static { return given(layer.mode); }) | std::views::join;
-    return values::traverse(ids, [](const ON_UUID& id) static { return values::present(CRhinoDisplayAttrsMgr::FindDisplayAttrs(id), values::Rhino_error::missing); });
+    return traverse(ids, [](const ON_UUID& id) static { return values::present(CRhinoDisplayAttrsMgr::FindDisplayAttrs(id), values::Rhino_error::missing); });
 }
 
 auto sections_of(const Reader& reader, const rhino_inset& inset, const ON_Xform& model) -> std::expected<std::vector<ON_PlaneEquation>, values::Rhino_error> {
     const auto points = places_of(reader, inset.section);
-    return values::traverse(std::views::indices(points.size() / pair), [&](std::size_t index) {
+    return traverse(std::views::indices(points.size() / pair), [&](std::size_t index) {
         const auto first = static_cast<std::ptrdiff_t>(pair * index);
         ON_PlaneEquation equation = ON_PlaneEquation::CreateFromPointAndNormal(points[first], ON_3dVector{points[first + 1]});
         const ON_PlaneEquation unit = equation.IsSet() && equation.Transform(model) ? equation.UnitizedPlaneEquation() : ON_PlaneEquation::NanPlaneEquation;
@@ -341,7 +349,7 @@ auto exposure_of(const Reader& reader, const rhino_inset& inset, const Candidate
     const auto source = target && document ? selected() : active;
     const bool shared = source && active && &*source == &*active;
     const auto mode = given(inset.mode).or_else([&] { return source && !shared ? given(source->View().m_display_mode_id) : std::nullopt; });
-    const auto display = values::borrowed(mode ? CRhinoDisplayAttrsMgr::FindDisplayAttrs(*mode) : parent.DisplayAttrs());
+    const auto display = borrowed(mode ? CRhinoDisplayAttrsMgr::FindDisplayAttrs(*mode) : parent.DisplayAttrs());
     const auto layers = slice(reader.rows().inset_layers, inset.layers);
     auto sections = sections_of(reader, inset, model);
     auto modes = modes_of(layers);
@@ -350,7 +358,7 @@ auto exposure_of(const Reader& reader, const rhino_inset& inset, const Candidate
     const auto expose = [&] {
         auto authored = subjects.objects
                         | std::views::transform([&](const auto& subject) {
-                              return values::borrowed(CRhinoObject::FromId(document->RuntimeSerialNumber(), subject.item)).transform([&](const CRhinoObject& object) {
+                              return borrowed(CRhinoObject::FromId(document->RuntimeSerialNumber(), subject.item)).transform([&](const CRhinoObject& object) {
                                   return Styled{.item = std::cref(object), .layer = layer_of(subject)};
                               });
                           })
@@ -377,7 +385,7 @@ auto exposure_of(const Reader& reader, const rhino_inset& inset, const Candidate
             return aligned(ON_Plane{center, model * ON_3dVector{axes.front()}, model * ON_3dVector{axes.back()}}, 0.5 * side / (candidate.zoom * reader.evaluation().dpi), side, bounds);
         };
         const auto frame = [&] {
-            const auto painter = shared ? std::nullopt : values::borrowed(source->DisplayPipeline());
+            const auto painter = shared ? std::nullopt : borrowed(source->DisplayPipeline());
             const double dpi = painter ? dpi_of(*painter) : view.dpi;
             return framed(shared ? *view.viewport : source->VP(), center, 0.5 * side / candidate.zoom * dpi / view.dpi, side);
         };
@@ -526,7 +534,7 @@ auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, S
     };
     const auto show_geometry = [&] {
         const auto attributes = exposure.document.get().DefaultObjectAttributes();
-        return values::each(exposure.geometry, [&](const auto& row) { return styled(draft_of(row.item, exposure.model, attributes), row.layer, viewport).transform(keep); });
+        return each(exposure.geometry, [&](const auto& row) { return styled(draft_of(row.item, exposure.model, attributes), row.layer, viewport).transform(keep); });
     };
     const int side = exposure.camera.ScreenPortWidth();
     const auto store = [&](const rhino_pixels& pixels) {
@@ -544,7 +552,7 @@ auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, S
             });
     };
     return values::require(std::in_range<int>(count) && (count == 0U || shown.Reserve(count) != nullptr), values::Rhino_error::out_of_memory)
-        .and_then([&] { return values::each(exposure.objects, show_object); })
+        .and_then([&] { return each(exposure.objects, show_object); })
         .and_then([&] { return exposure.geometry.empty() ? values::all() : show_geometry(); })
         .and_then([&] { return values::document_of(exposure.document.get().RuntimeSerialNumber()); })
         .and_then(

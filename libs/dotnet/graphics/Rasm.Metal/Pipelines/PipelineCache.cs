@@ -4,6 +4,7 @@ using BitFaster.Caching.Lru;
 using CoreFoundation;
 using Foundation;
 using Metal;
+using Rasm.Metal.Frames;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -29,6 +30,13 @@ internal sealed record ComputeProgram(IMTLComputePipelineState State, FrozenDict
     public void Dispose() => State.Dispose();
 }
 
+internal readonly record struct PresentKey(PassAttachments Pass, string Vertex, string Fragment, Option<metal_pixel_alpha> Alpha, bool Blends, bool Metal4) {
+    internal Seq<(int Index, uint Value)> Constants => Alpha.ToSeq().Map(static alpha => ((int)InternalMetalTypes.present_constant_alpha, (uint)alpha)).Strict();
+
+    internal (MTLBlendFactor Source, MTLBlendFactor Destination) Factors
+        => (Alpha == Some(metal_pixel_alpha.straight) ? MTLBlendFactor.SourceAlpha : MTLBlendFactor.One, MTLBlendFactor.OneMinusSourceAlpha);
+}
+
 internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private const string RunFunction = "color_run";
     private const string StepFunction = "next_step";
@@ -40,6 +48,9 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         Scoped<(Assembly, string, Seq<(int Index, uint Value)>, Seq<string>), ComputeProgram>(PipelineCapacity);
     private readonly IScopedCache<(Assembly Library, string Entry, Seq<(int Index, uint Value)> Constants, Seq<string> Steps, MTLPixelFormat Target), IMTLRenderPipelineState> _draws =
         Scoped<(Assembly, string, Seq<(int Index, uint Value)>, Seq<string>, MTLPixelFormat), IMTLRenderPipelineState>(PipelineCapacity);
+    private readonly IScopedCache<PresentKey, IMTLRenderPipelineState> _presents = Scoped<PresentKey, IMTLRenderPipelineState>(PipelineCapacity);
+    private readonly IScopedCache<(MTLCompareFunction Compare, bool Writes), IMTLDepthStencilState> _depths =
+        Scoped<(MTLCompareFunction, bool), IMTLDepthStencilState>(2 * Enum.GetValues<MTLCompareFunction>().Length);
 
     // --- [PIPELINES]
 
@@ -67,6 +78,49 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
                         compiler => (compiler.CreateRenderPipelineState(descriptor, compilerTaskOptions: null, out NSError? error), error), key);
                 }
             })));
+
+    internal Fin<Lifetime<IMTLDepthStencilState>> DepthTest(MTLCompareFunction compare, bool writes)
+        => Cached(_depths, (Compare: compare, Writes: writes), key => {
+            using MTLDepthStencilDescriptor descriptor = new() { DepthCompareFunction = key.Compare, DepthWriteEnabled = key.Writes };
+            return Optional(device.CreateDepthStencilState(descriptor)).ToFin(Fault.Of(MetalReason.Refused, key));
+        });
+
+    internal Fin<Lifetime<IMTLRenderPipelineState>> Presenting(PresentKey present)
+        => Cached(_presents, present, key => key.Metal4 ? PresentedByMetal4(key) : PresentedByMetal3(key));
+
+    private Fin<IMTLRenderPipelineState> PresentedByMetal4(PresentKey key)
+        => Compiled(typeof(PipelineCache).Assembly, key.Fragment, key.Constants, [], (library, archive, fragment, _) => Described(library, key.Vertex).Bind(vertex => {
+            using MTL4RenderPipelineDescriptor descriptor = new() {
+                Label = key.Fragment, VertexFunctionDescriptor = vertex, FragmentFunctionDescriptor = fragment, RasterSampleCount = key.Pass.Samples,
+            };
+            key.Pass.Colors.AsIterable().Iter((format, slot) => {
+                MTL4RenderPipelineColorAttachmentDescriptor color = descriptor.ColorAttachments.GetObject((nuint)slot);
+                (color.PixelFormat, color.WriteMask) = (format, slot is 0 ? MTLColorWriteMask.All : MTLColorWriteMask.None);
+                color.BlendingState = slot is 0 && key.Blends ? MTL4BlendState.Enabled : MTL4BlendState.Disabled;
+                (color.SourceRgbBlendFactor, color.DestinationRgbBlendFactor) = key.Factors;
+                color.DestinationAlphaBlendFactor = key.Factors.Destination;
+            });
+            return archive.Built(
+                found => found.CreateRenderPipelineState(descriptor, out _),
+                compiler => (compiler.CreateRenderPipelineState(descriptor, compilerTaskOptions: null, out NSError? error), error), key);
+        }));
+
+    private Fin<IMTLRenderPipelineState> PresentedByMetal3(PresentKey key) {
+        using MTLRenderPipelineDescriptor descriptor = new() {
+            Label = key.Fragment, DepthAttachmentPixelFormat = key.Pass.Depth, StencilAttachmentPixelFormat = key.Pass.Stencil, RasterSampleCount = key.Pass.Samples,
+        };
+        key.Pass.Colors.AsIterable().Iter((format, slot) => {
+            MTLRenderPipelineColorAttachmentDescriptor color = descriptor.ColorAttachments[slot];
+            (color.PixelFormat, color.WriteMask) = (format, slot is 0 ? MTLColorWriteMask.All : MTLColorWriteMask.None);
+            color.BlendingEnabled = slot is 0 && key.Blends;
+            (color.SourceRgbBlendFactor, color.DestinationRgbBlendFactor) = key.Factors;
+            color.DestinationAlphaBlendFactor = key.Factors.Destination;
+        });
+        return WithFunction(typeof(PipelineCache).Assembly, key.Vertex, [], vertex => WithFunction(typeof(PipelineCache).Assembly, key.Fragment, key.Constants, fragment => {
+            (descriptor.VertexFunction, descriptor.FragmentFunction) = (vertex, fragment);
+            return Refused(device.CreateRenderPipelineState(descriptor, out NSError error), error, key);
+        }));
+    }
 
     internal static Fin<Lifetime<T>> Cached<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable
         => cache.ScopedTryGet(key, out Lifetime<T>? held)
@@ -150,7 +204,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         return Refused(device.CreateLibrary(data, out NSError error), error, name);
     }
 
-    internal Fin<T> WithFunction<T>(Assembly source, string name, Seq<(int Index, uint Value)> constants, Func<IMTLFunction, Fin<T>> compile)
+    private Fin<T> WithFunction<T>(Assembly source, string name, Seq<(int Index, uint Value)> constants, Func<IMTLFunction, Fin<T>> compile)
         => WithLibrary(source, library => Optional(library.CreateFunction(name)).ToFin(Fault.Of(MetalReason.Missing, name)).Bind(declared => {
             using (declared)
             using (MTLFunctionConstantValues values = Values(toSeq(declared.FunctionConstants.Values), constants))
@@ -166,6 +220,8 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     // --- [CLEANUP]
 
     public void Dispose() {
+        _presents.Clear();
+        _depths.Clear();
         _draws.Clear();
         _kernels.Clear();
         _libraries.Clear();

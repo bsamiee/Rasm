@@ -20,6 +20,8 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -35,6 +37,9 @@
 #include "rhino/widgets/motion/scalars.hpp"
 #include "solvers.hpp"
 #include "transforms.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
@@ -63,7 +68,7 @@ struct Freedom final : std::variant<std::monostate, Normal, Direction> {
 namespace {
 
 auto transform_constraint(Constraint constraint, const ON_Xform& outer) -> std::expected<Constraint, values::Rhino_error> {
-    const auto move = values::Overloaded{
+    const auto move = Overloaded{
         [&outer](values::One_of<ON_Line, ON_Arc, ON_Circle, ON_Plane, ON_Sphere> auto& shape) { return shape.Transform(outer); },
         [](values::One_of<std::monostate, Construction_plane, Target_plane> auto&) static { return true; },
         [&outer](Virtual_plane& held) { return held.plane.Transform(outer); },
@@ -102,7 +107,7 @@ auto circled(const Motion_axes& frame, const ON_3dPoint& handle) -> Constraint {
 
 auto constraint_of(const rhino_motion& motion, const Motion_start& start, const ON_3dPoint& handle) -> std::expected<Constraint, values::Rhino_error> {
     return values::visit_enumerator(motion.kind,
-        values::Overloaded{
+        Overloaded{
             [&](values::One_of<magic_enum::enum_constant<rhino_motion_kind_translate>, magic_enum::enum_constant<rhino_motion_kind_outward>> auto) -> std::expected<Constraint, values::Rhino_error> {
                 return spanned(start.frame, handle);
             },
@@ -122,13 +127,13 @@ auto constraint_of(const rhino_motion& motion, const Motion_start& start, const 
 }
 
 auto freedom_of(const Constraint& constraint) -> Freedom {
-    return constraint.visit<Freedom>(values::Overloaded{
+    return constraint.visit<Freedom>(Overloaded{
         [](const ON_Line& line) { return Direction{line.Direction()}; },
         [](const ON_Plane& plane) { return Normal{plane.zaxis}; },
         [](const std::derived_from<ON_Circle> auto& circle) { return Normal{circle.plane.zaxis}; },
         [](const Geometric& geometric) {
             ON_Plane flat;
-            return values::borrowed(ON_Curve::Cast(geometric.shape.get()))
+            return borrowed(ON_Curve::Cast(geometric.shape.get()))
                 .transform([&flat](const ON_Curve& curve) { return curve.IsPlanar(&flat) ? Freedom{Normal{flat.zaxis}} : Freedom{}; })
                 .value_or(Freedom{});
         },
@@ -139,7 +144,7 @@ auto freedom_of(const Constraint& constraint) -> Freedom {
 auto joined(const Freedom& first, const Freedom& second) -> Freedom {
     static constexpr auto spanning = [](const Normal& plane, const Direction& line) static { return line.vector.IsPerpendicularTo(plane.vector) ? Freedom{plane} : Freedom{}; };
     return std::visit<Freedom>(
-        values::Overloaded{
+        Overloaded{
             [](const Direction& left, const Direction& right) { return left.vector.IsParallelTo(right.vector) != 0 ? Freedom{left} : Freedom{Normal{ON_CrossProduct(left.vector, right.vector)}}; },
             spanning,
             [](const Direction& line, const Normal& plane) { return spanning(plane, line); },
@@ -158,7 +163,7 @@ auto shape_of(std::span<const rhino_motion> motions, std::span<const Motion_star
         return std::ranges::fold_left_first(freedoms, [](const auto& first, const auto& next) { return values::build_from(joined, first, next); })
             .value_or(Freedom{})
             .transform([&handle](const Freedom& span) {
-                return span.visit<Constraint>(values::Overloaded{
+                return span.visit<Constraint>(Overloaded{
                     [](std::monostate) { return Constraint{}; },
                     [&handle](const Normal& normal) { return ON_Plane{handle, normal.vector}; },
                     [&handle](const Direction& direction) { return ON_Line{handle, handle + direction.vector}; }
@@ -191,7 +196,7 @@ auto guide_of(const Reader& reader, std::span<const Motion_start> starts, const 
                         .snap_points = points(drag.snap_points) | std::ranges::to<std::vector>(),
                         .construction_points = points(drag.construction_points) | std::ranges::to<std::vector>(),
                         .previews = slice(rows.objects, drag.previews)
-                                    | std::views::transform([document](const ON_UUID& id) { return values::borrowed(CRhinoObject::FromId(document, id)); })
+                                    | std::views::transform([document](const ON_UUID& id) { return borrowed(CRhinoObject::FromId(document, id)); })
                                     | std::views::join
                                     | std::views::transform([](const CRhinoObject& object) { return CRhinoObjRef{&object}; })
                                     | std::ranges::to<std::vector>(),
@@ -237,7 +242,7 @@ namespace {
 
 auto apply_constraint(const Guide& guide, CRhinoGetPoint& getter) -> std::expected<void, values::Rhino_error> {
     const bool off = guide.sets(rhino_drag_flags_off_object);
-    return guide.constraint.visit<std::expected<void, values::Rhino_error>>(values::Overloaded{
+    return guide.constraint.visit<std::expected<void, values::Rhino_error>>(Overloaded{
         [](std::monostate) { return std::expected<void, values::Rhino_error>{}; },
         [&getter]<typename Shape>(const Shape& shape) { return values::require(getter.Constrain(shape), values::Rhino_error::declined); },
         [&getter, &guide](const ON_Plane& plane) { return values::require(getter.Constrain(plane, guide.elevator != 0), values::Rhino_error::declined); },
@@ -266,13 +271,13 @@ auto apply_constraint(const Guide& guide, CRhinoGetPoint& getter) -> std::expect
                     .and_then([&] { return values::require(geometric.face < held.m_F.Count(), values::Rhino_error::out_of_range); })
                     .and_then([&] { return values::require(getter.Constrain(held, geometric.wire_density, geometric.face, off), values::Rhino_error::declined); });
             };
-            return values::borrowed(ON_Curve::Cast(&geometry))
+            return borrowed(ON_Curve::Cast(&geometry))
                 .transform(plain)
-                .or_else([&] { return values::borrowed(ON_BrepFace::Cast(&geometry)).transform(face); })
-                .or_else([&] { return values::borrowed(ON_Surface::Cast(&geometry)).transform(plain); })
-                .or_else([&] { return values::borrowed(ON_Brep::Cast(&geometry)).transform(brep); })
-                .or_else([&] { return values::borrowed(ON_Mesh::Cast(&geometry)).transform(with_offset); })
-                .or_else([&] { return values::borrowed(ON_SubD::Cast(&geometry)).transform(with_offset); })
+                .or_else([&] { return borrowed(ON_BrepFace::Cast(&geometry)).transform(face); })
+                .or_else([&] { return borrowed(ON_Surface::Cast(&geometry)).transform(plain); })
+                .or_else([&] { return borrowed(ON_Brep::Cast(&geometry)).transform(brep); })
+                .or_else([&] { return borrowed(ON_Mesh::Cast(&geometry)).transform(with_offset); })
+                .or_else([&] { return borrowed(ON_SubD::Cast(&geometry)).transform(with_offset); })
                 .value_or(std::unexpected{values::Rhino_error::mismatched});
         },
         [&](Construction_plane) {
@@ -284,12 +289,12 @@ auto apply_constraint(const Guide& guide, CRhinoGetPoint& getter) -> std::expect
 }
 
 auto previewed(const Guide& guide [[clang::lifetimebound]]) {
-    return guide.previews | std::views::transform([](const CRhinoObjRef& preview) { return values::borrowed(preview.Object()); }) | std::views::join;
+    return guide.previews | std::views::transform([](const CRhinoObjRef& preview) { return borrowed(preview.Object()); }) | std::views::join;
 }
 
 auto point_aids(const Guide& guide, CRhinoGetPoint& getter) -> void {
     std::ranges::for_each(guide.base_object, [&](const CRhinoObjRef& object) { getter.SetBaseObjRef(object); });
-    const auto prohibited = guide.excluded.and_then([](const CRhinoObjRef& object) { return values::borrowed(object.Object()); }).or_else([&guide] {
+    const auto prohibited = guide.excluded.and_then([](const CRhinoObjRef& object) { return borrowed(object.Object()); }).or_else([&guide] {
         auto previews = previewed(guide);
         const auto first = previews.begin();
         return first == previews.end() ? std::nullopt : std::optional<const CRhinoObject&>{*first};
@@ -371,8 +376,8 @@ auto near_of(const ON_Line& sight, std::span<const ON_3dPoint> points, std::opti
 }
 
 auto closest_geometry(const ON_Geometry& geometry, const ON_Line& sight, std::optional<ON_3dPoint> snapped) -> std::optional<ON_3dPoint> {
-    const auto curve = values::borrowed(ON_Curve::Cast(&geometry));
-    const auto brep = values::borrowed(ON_Brep::Cast(&geometry));
+    const auto curve = borrowed(ON_Curve::Cast(&geometry));
+    const auto brep = borrowed(ON_Brep::Cast(&geometry));
     const auto nearest = [&](const ON_3dPoint& point) {
         ON_2dPoint uv{};
         ON_3dPoint projected;
@@ -380,7 +385,7 @@ auto closest_geometry(const ON_Geometry& geometry, const ON_Line& sight, std::op
             .or_else(
                 [&] { return brep.and_then([&](const ON_Brep& solid) { return RhinoBrepClosestPoint(solid, point, nullptr, &uv.x, &uv.y, &projected) ? std::optional{projected} : std::nullopt; }); })
             .or_else([&] {
-                return values::borrowed(ON_Surface::Cast(&geometry)).and_then([&](const ON_Surface& surface) {
+                return borrowed(ON_Surface::Cast(&geometry)).and_then([&](const ON_Surface& surface) {
                     return surface.GetClosestPoint(point, &uv.x, &uv.y) ? std::optional{surface.PointAt(uv.x, uv.y)} : std::nullopt;
                 });
             });
@@ -395,10 +400,10 @@ auto closest_geometry(const ON_Geometry& geometry, const ON_Line& sight, std::op
         ON_2dPoint uv{};
         const auto placed = [&] {
             const ON_Geometry* const selected = brep ? brep->BrepComponent(component) : &geometry;
-            return values::borrowed(ON_Curve::Cast(selected))
+            return borrowed(ON_Curve::Cast(selected))
                 .transform([&](const ON_Curve& edge) { return edge.PointAt(uv.x); })
-                .or_else([&] { return values::borrowed(ON_Surface::Cast(selected)).transform([&](const ON_Surface& face) { return face.PointAt(uv.x, uv.y); }); })
-                .or_else([&] { return values::borrowed(ON_Point::Cast(selected)).transform([](const ON_Point& point) static { return point.point; }); });
+                .or_else([&] { return borrowed(ON_Surface::Cast(selected)).transform([&](const ON_Surface& face) { return face.PointAt(uv.x, uv.y); }); })
+                .or_else([&] { return borrowed(ON_Point::Cast(selected)).transform([](const ON_Point& point) static { return point.point; }); });
         };
         return ON_LineCurve{sight}.GetNurbForm(path) != 0 && RhinoGetClosestPoint(path, ray_parameter, shapes, index, component, uv.x, uv.y) ? placed() : std::nullopt;
     };
@@ -409,7 +414,7 @@ auto closest_geometry(const ON_Geometry& geometry, const ON_Line& sight, std::op
 
 auto direct_constraint(const Guide& guide) -> std::expected<void, values::Rhino_error> {
     const bool fixed_distance = guide.fixed_distance().has_value();
-    const bool supported = guide.constraint.visit(values::Overloaded{
+    const bool supported = guide.constraint.visit(Overloaded{
         [&guide, fixed_distance](const Geometric& geometry) {
             return geometry.shape
                    && (ON_Curve::Cast(geometry.shape.get()) != nullptr
@@ -476,7 +481,7 @@ auto projected_point(const Guide& guide, const CRhinoViewport& viewport, const O
     };
     const ON_Viewport& view = viewport.VP();
     const ON_Plane target{view.TargetPoint(), view.CameraZ()};
-    const auto point = guide.constraint.visit<std::optional<ON_3dPoint>>(values::Overloaded{
+    const auto point = guide.constraint.visit<std::optional<ON_3dPoint>>(Overloaded{
         [&](std::monostate) {
             const ON_Plane free{guide.anchor.value_or(target.origin), target.zaxis};
             return !sphere ? snapped.or_else([&] { return plane(free); }) : plane(free);
@@ -485,7 +490,7 @@ auto projected_point(const Guide& guide, const CRhinoViewport& viewport, const O
         plane,
         round,
         curved,
-        [&](const Geometric& geometry) { return values::borrowed(geometry.shape.get()).and_then([&](const ON_Geometry& shape) { return closest_geometry(shape, sight, snapped); }); },
+        [&](const Geometric& geometry) { return borrowed(geometry.shape.get()).and_then([&](const ON_Geometry& shape) { return closest_geometry(shape, sight, snapped); }); },
         [&](Construction_plane) {
             ON_Plane drawn = viewport.ConstructionPlane().m_plane;
             const bool through = guide.sets(rhino_drag_flags_through_base) || (guide.sets(rhino_drag_flags_ortho) && aids.Planar());

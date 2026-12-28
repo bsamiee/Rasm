@@ -6,7 +6,6 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Timelines;
 using Rasm.Skia.Layout;
@@ -138,7 +137,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             Shown = Shown.Map(shown => shown with { Value = toggled }),
         }));
         Seq<View> status = layers.Choose(static layer => layer.Source.Entities switch {
-            Content<Seq<T>>.Pending pending => Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting())) { Kind = ControlKind.Gauge }),
+            Content<Seq<T>>.Pending pending => Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting())) { Track = ValueTrack.Ring }),
             Content<Seq<T>>.Failed failed => Some(failed.Drawn(static _ => Empty)),
             Content<Seq<T>>.Ready or Content<Seq<T>>.Empty => None,
         }) + (layers.ForAll(static layer => layer.Source.Entities is Content<Seq<T>>.Empty)

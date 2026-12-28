@@ -9,12 +9,12 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Controls.SourceCode;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
+using Rasm.Skia.Text;
 using Rasm.Traversals;
 using SuperLinq;
 
@@ -117,7 +117,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
             Grid = new AccessGrid { RowCount = hasFooter ? footer + 1 : footer, ColumnCount = count },
             Collection = new AccessSet { SetSize = rows.Count, MultiSelectable = Chosen.Bind(static bound => bound.Value).Exists(static selection => selection is Selection.Many) },
         };
-        Func<Option<int>, View> number = CodeView.Numbers(Numbered ? rows.Filter(static row => row.Item.IsRight).Count : 0, context.Format.Culture);
+        Func<Option<int>, View> number = LineNumbers.Of(Numbered ? rows.Filter(static row => row.Item.IsRight).Count : 0, context.Format.Culture);
         Seq<View> Gutter(Option<int> at) => Numbered ? [number(at) with {
             Style = StyleRole.Gutter,
             BoxSizing = new BoxSizing(Sizing.Content, Sizing.Fill) { Sticks = PhysicalAxis.Horizontal },

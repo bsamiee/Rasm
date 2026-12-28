@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "apertures.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 
 namespace rhino::widgets {
@@ -59,7 +60,7 @@ struct Pick_sample {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline constexpr values::Overloaded pick_rank{
+inline constexpr data::outcomes::Overloaded pick_rank{
     [](const Hit& hit) static noexcept { return std::tuple{hit.background, hit.passive, hit.priority, hit.distance, hit.depth, hit.identity}; },
     [](const Pick_sample& sample) static noexcept { return std::tuple{sample.background, sample.distance, -sample.selection_depth}; }
 };

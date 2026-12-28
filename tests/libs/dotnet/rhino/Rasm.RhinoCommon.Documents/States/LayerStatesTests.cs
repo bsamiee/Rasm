@@ -33,7 +33,7 @@ public sealed class LayerStatesTests {
             }
             from saved in NamedStates.Apply(doc, [state])
             let before = (doc.Layers[index].Color, doc.Layers[index].IsLocked)
-            from applied in NamedStates.Apply(doc, [new LayerStateRestore(name, mask)])
+            from applied in NamedStates.Apply(doc, [NamedChange.Restore(new LayerState(name) { Mask = mask })])
             select (before.Color.ToArgb(), before.IsLocked, doc.Layers[index].Color.ToArgb(), doc.Layers[index].IsLocked)));
 
         Assert.Equal((Color.Red.ToArgb(), false), (prior, priorLock));

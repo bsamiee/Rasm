@@ -187,7 +187,7 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
         RhinoDoc doc = owner.Document;
         Guid id = owner.Id;
         return DocumentEvents.AttributesChanged.In(doc).Choose(args => args.RhinoObject.Id == id
-                ? Some(Diff(args.OldAttributes, args.NewAttributes))
+                ? Optional(args.OldAttributes).Map(before => Diff(before, args.NewAttributes))
                 : None)
             + (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc)
                 + DocumentEvents.ObjectUndeleted.In(doc))
@@ -323,7 +323,7 @@ public static class UserText {
             File3dmNamedSnapshot held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
             SnapshotText held => Fault.Unless(held.Table.Contains(held.Name), RhinoReason.Missing, held.Name).Bind(_ => Bag(
                 key => held.Table.GetUserString(held.Name, key), () => held.Table.GetUserStrings(held.Name), changes => Snapshots.Edit(held.Table.Document, held.Name,
-                    new SnapshotEdit.Texts(toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(changes))))),
+                    new SnapshotEdit { Texts = toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(changes) }))),
         };
 
         Fin<Entries> Bag(Func<string, string?> get, Func<NameValueCollection> read, Func<Seq<(string Key, Option<string> Value)>, IO<Unit>> write)

@@ -49,15 +49,15 @@ public closed partial record Part {
             internal Option<Figure> Outline { get; init; }
         }
 
-        private readonly record struct DragMotion(Option<SKPoint> At, SKPoint Anchor, double Gear, (double X, double Y) Offset, Vector2 Delta) {
-            internal (double X, double Y) Travel => (Offset.X + Gear * Delta.X, Offset.Y + Gear * Delta.Y);
+        private readonly record struct DragMotion(Option<SKPoint> At, SKPoint Anchor, double Rate, (double X, double Y) Offset, Vector2 Delta) {
+            internal (double X, double Y) Travel => (Offset.X + Rate * Delta.X, Offset.Y + Rate * Delta.Y);
         }
 
         public Option<Bound<Selection>> Chosen { get; init; }
         public Option<Marquee> Marquee { get; init; }
         public Option<CursorShape> Ground { get; init; }
         public Func<Key, Vector2, View> Face { get; init; } = static (_, _) => new View.Layers { Style = StyleRole.Handle };
-        public Option<float> Gearing { get; init; }
+        public Option<float> Ratio { get; init; }
         public Option<Factor> Fine { get; init; }
         public Func<Key, Option<Vector2>> Span { get; init; } = static _ => None;
         public bool Snaps { get; init; }
@@ -174,11 +174,11 @@ public closed partial record Part {
             int fractionSign = mapped ? toward.Sign * float.Sign(InputCoordinates.Finite(toward.Along.Of(direction)))
                 : toward.Along == PhysicalAxis.Vertical ? -toward.Sign : toward.Sign;
             int valueSign = mapped ? axis.Map(track => fractionSign * MathF.Sign(track.Axis.Domain.Span)).IfNone(fractionSign) : fractionSign;
-            Gear adjusted = modifiers.Gear;
-            Gear gear = toward.Granularity == Granularity.Page && adjusted == Gear.Normal ? Gear.Coarse : adjusted;
+            StepSize adjusted = modifiers.StepSize;
+            StepSize size = toward.Granularity == Granularity.Page && adjusted == StepSize.Normal ? StepSize.Coarse : adjusted;
             return fractionSign is 0 ? None : Aimed(current, aim).Bind(grip => Stepped(current, start =>
                 toward.Granularity.Distance(Extent(aim, grip.Key), aim.Owner.Layout.Styled(StyleRole.Grid)[LengthProperty.Spacing]).Match(
-                    Some: distance => Grips.Incremented.Match(Some: move => move(start.Value, grip.Key, valueSign, gear, modifiers).Map(value => start with { Value = value }),
+                    Some: distance => Grips.Incremented.Match(Some: move => move(start.Value, grip.Key, valueSign, size, modifiers).Map(value => start with { Value = value }),
                         None: () => Some(Moved(start, [grip with { At = frame.Stepped(grip.At, along, fractionSign, distance * (float)adjusted.Factor) }], modifiers))),
                     None: () => (axis.IsSome || Grips.Incremented.IsSome ? Grips.Endpoint : None).Match(
                         Some: move => move(start.Value, grip.Key, valueSign).Map(value => start with { Value = value }),
@@ -243,7 +243,7 @@ public closed partial record Part {
             float reach = Style(aim, key)[LengthProperty.Reach];
             float extent = Extent(aim, key);
             DragState initial = Origin(current);
-            bool wraps = Travel.IsNone && Gearing.IsNone && frame.Plane.Dimensions.Exists(static axis => Periodic(axis.Axis));
+            bool wraps = Travel.IsNone && Ratio.IsNone && frame.Plane.Dimensions.Exists(static axis => Periodic(axis.Axis));
             KeyModifiers chosen = began.Convention.Normalize(began.Modifiers);
             Selection clicked = initial.Selection.Pressed(keys, key, chosen, clicked: true);
             Selection selected = initial.Selection.Pressed(keys, key, chosen, clicked: false);
@@ -316,17 +316,17 @@ public closed partial record Part {
         }
 
         private DragMotion Travelled(DragMotion previous, Gesture.Press press, PlotFrame frame, bool wraps) {
-            double gear = press.Bypasses ? Fine.Map(static fine => (double)(float)fine).IfNone(Gear.Fine.Factor) : 1d;
+            double rate = press.Bypasses ? Fine.Map(static fine => (double)(float)fine).IfNone(StepSize.Fine.Factor) : 1d;
             (SKPoint anchor, (double X, double Y) offset) = previous.At.Match(
-                Some: at => !wraps && gear == previous.Gear ? (previous.Anchor, previous.Offset) : (at, previous.Travel),
+                Some: at => !wraps && rate == previous.Rate ? (previous.Anchor, previous.Offset) : (at, previous.Travel),
                 None: () => (press.From, (0d, 0d)));
             Vector2 delta = anchor == press.At ? Vector2.Zero : InputCoordinates.Finite((Travel.Map(move => move(press.At - press.From) - move(anchor - press.From))
-                    || (from gearing in Gearing
+                    || (from ratio in Ratio
                         from inverse in frame.Matrix.Inverse
                         let relative = inverse.MapPoint(press.At) - inverse.MapPoint(anchor)
-                        select frame.Plane.Dimensions.Fold(Vector2.Zero, (held, axis) => axis.Along.With(held, axis.Along.Of(relative) * frame.Pixels(axis.Along) * gearing))))
+                        select frame.Plane.Dimensions.Fold(Vector2.Zero, (held, axis) => axis.Along.With(held, axis.Along.Of(relative) * frame.Pixels(axis.Along) * ratio))))
                 .IfNone(() => frame.Delta(anchor, press.At).IfNone(Vector2.Zero)));
-            return new(press.At, anchor, gear, offset, delta);
+            return new(press.At, anchor, rate, offset, delta);
         }
 
         private DragState Moved(DragState start, Seq<Grip> targets, KeyModifiers modifiers)
@@ -346,10 +346,10 @@ public closed partial record Part {
         private Option<DragState> Scrolled(DragState start, Grip grip, Gesture.Scroll scroll, PlotFrame frame, float notch) {
             Vector2 delta = scroll.DeviceDelta;
             KeyModifiers modifiers = scroll.Convention.Normalize(scroll.Modifiers);
-            Gear gear = modifiers.Gear;
+            StepSize size = modifiers.StepSize;
             return delta == Vector2.Zero ? Some(start) : Grips.Incremented.Match(Some: move => Steps(scroll.Along) switch {
                 0 => Some(start),
-                var steps => move(start.Value, grip.Key, steps, gear, modifiers).Map(value => start with { Value = value }),
+                var steps => move(start.Value, grip.Key, steps, size, modifiers).Map(value => start with { Value = value }),
             }, None: () => scroll.Precise ? Followed() : Notched());
 
             int Steps(PhysicalAxis source) {
@@ -361,24 +361,24 @@ public closed partial record Part {
                 Vector2 offset = frame.Plane.Dimensions is [var axis]
                     ? axis.Along.With(Vector2.Zero, (axis.Along == scroll.Along ? 1f : -1f) * scroll.Along.Of(delta)) : delta;
                 SKPoint at = frame.Point(grip.At);
-                return frame.Delta(at, at + (SKPoint)(offset * (float)gear.Factor))
+                return frame.Delta(at, at + (SKPoint)(offset * (float)size.Factor))
                     .Map(travel => Placed(frame.Plane.Constrained(grip.At + travel)));
             }
 
             Option<DragState> Notched()
                 => notch > 0f ? Some(Placed((frame.Plane.Dimensions is [var only]
                     ? Seq((only.Along, Count: Steps(scroll.Along))) : frame.Plane.Dimensions.Map(axis => (axis.Along, Count: Steps(axis.Along))))
-                    .Fold(grip.At, (moved, step) => step.Count is 0 ? moved : frame.Stepped(moved, step.Along, step.Count, notch * (float)gear.Factor)))) : None;
+                    .Fold(grip.At, (moved, step) => step.Count is 0 ? moved : frame.Stepped(moved, step.Along, step.Count, notch * (float)size.Factor)))) : None;
 
             DragState Placed(Vector2 at) => at == grip.At ? start : Moved(start, [grip with { At = at }], modifiers);
         }
 
         private Option<Reply> Incrementing(T current, HitTarget aim, PlotFrame frame, KeyModifiers modifiers, int sign) {
-            Gear gear = modifiers.Gear;
+            StepSize size = modifiers.StepSize;
             return Aimed(current, aim).Bind(grip => Stepped(current, start => Grips.Incremented.Match(
-                Some: move => move(start.Value, grip.Key, sign, gear, modifiers).Map(value => start with { Value = value }),
+                Some: move => move(start.Value, grip.Key, sign, size, modifiers).Map(value => start with { Value = value }),
                 None: () => {
-                    float distance = Extent(aim, grip.Key) * (float)gear.Factor;
+                    float distance = Extent(aim, grip.Key) * (float)size.Factor;
                     Vector2 to = frame.Plane.Dimensions is [var axis]
                         ? frame.Stepped(grip.At, axis.Along, sign * MathF.Sign(axis.Axis.Domain.Span), distance)
                         : frame.Stepped(grip.At, PhysicalAxis.Horizontal, sign, distance);

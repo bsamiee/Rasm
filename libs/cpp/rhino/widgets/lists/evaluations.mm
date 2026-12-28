@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "lists.hpp"
 #include "readers.hpp"
 #include "rhino/identities.h"
@@ -35,6 +36,8 @@
 #include "rows.hpp"
 #include "states.hpp"
 #include "values.hpp"
+
+using data::outcomes::borrowed;
 
 namespace rhino::widgets {
 
@@ -203,7 +206,7 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
         sample_values(list, evaluation, now);
         evaluation.fading = false;
         const bool accepted = advances && !evaluation.complete && now >= list.sampled_at;
-        const auto observed = values::borrowed(accepted ? &list : nullptr);
+        const auto observed = borrowed(accepted ? &list : nullptr);
         std::ranges::for_each(observed, [&](List& live) {
             live.sampled_at = now;
             std::ranges::copy(evaluation.components, (live.values | std::views::transform(&Value::current)).begin());
@@ -329,7 +332,7 @@ auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::tim
 auto prepare_bounds(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&> { return in_frame(list, pipeline, now, output_pass(pipeline), true); }
 
 auto publish(List& list, Evaluation& evaluation) -> void {
-    const auto publication = values::borrowed(evaluation.prepared && !evaluation.complete && evaluation.read_level == 0U && !evaluation.published ? &evaluation : nullptr);
+    const auto publication = borrowed(evaluation.prepared && !evaluation.complete && evaluation.read_level == 0U && !evaluation.published ? &evaluation : nullptr);
     std::ranges::for_each(publication, [&](Evaluation& shown) {
         const auto previous = list.evaluation(shown.viewport);
         std::ranges::for_each(previous, [](Evaluation& held) static { held.published.reset(); });

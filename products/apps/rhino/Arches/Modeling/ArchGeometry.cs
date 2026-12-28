@@ -58,7 +58,8 @@ internal static class ArchGeometry {
                 .Single(conditions, (At(ArchProfile.Foot), At(-ArchProfile.Foot))),
             ProfileLine.Parabola { Rise: var rise } => new CurveFit.Primitive(CurvePrimitive.ParabolaFromVertex)
                 .Run(conditions, [At(ArchProfile.Foot), At(new(0d, rise)), At(-ArchProfile.Foot)]),
-            ProfileLine.Ellipse { Rise: var rise } => new CurveForm.EllipticArc(ArchProfile.Foot.Real * span, rise * span, new Interval(0d, double.Pi)).Run(conditions, frame),
+            ProfileLine.Ellipse { Rise: var rise } => new CurveForm.Placed(new CurveShape.EllipticArc(
+                new Ellipse(Rhino.Geometry.Plane.WorldXY, ArchProfile.Foot.Real, rise), new Interval(0d, double.Pi))) { Scale = span }.Run(conditions, frame),
         };
     }
 

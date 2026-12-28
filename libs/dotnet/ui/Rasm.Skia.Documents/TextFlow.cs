@@ -6,7 +6,7 @@ using Rasm.Skia.Parts;
 using Rasm.Traversals;
 using Rasm.Typography;
 
-namespace Rasm.Skia.Controls.SourceCode;
+namespace Rasm.Skia.Documents;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

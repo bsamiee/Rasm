@@ -8,7 +8,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -251,6 +250,7 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
                 });
     }
 
+    public StyleSheet Sheet => Enclosing.Map(static cascade => cascade.Sheet).IfNone(Theme.Sheet);
     internal Option<Cascade> Enclosing { get; init; }
     internal Option<Measurement> Scope { get; init; }
     public Option<Seq<Key>> Hovered { get; init; }

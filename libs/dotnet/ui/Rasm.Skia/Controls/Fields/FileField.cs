@@ -1,12 +1,9 @@
 using System.Globalization;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -17,63 +14,43 @@ namespace Rasm.Skia.Controls.Fields;
 
 public sealed record FileField<T>(Bound<T> Value) : View.Component where T : notnull {
     public ControlKind Kind { get; init; } = ControlKind.Text;
+    public Option<string> Placeholder { get; init; }
     public Option<Func<SKRect, IO<Option<T>>>> Pick { get; init; }
-    public Option<Func<T, string>> Named { get; init; }
 
-    public override View Drawn(Context context) {
-        Option<Paths<T>> paths = Paths<T>.Derived;
-        Func<T, string> named = Named.IfNone(() => paths.Map(static held => held.Read).IfNone(static () => static value => Item.Named(unit, value).Name));
-        CultureInfo culture = Value.Formatted(context.Format).Culture;
-        FileRules rules = Value.Domain switch {
-            Domain<T>.File { Rules: var held } => held,
-            Domain<T>.Any or Domain<T>.Measured or Domain<T>.Offered or Domain<T>.Text =>
-                new FileRules(typeof(T).IsAssignableTo(typeof(DirectoryInfo)) ? FileChoice.Folder : FileChoice.Open),
-        };
-        Seq<string> allowed = rules.Choice == FileChoice.Folder
-            ? []
-            : rules.Kinds.Bind(static kind => kind.Extensions).Map(static ext => $".{ext.TrimStart('.')}").Strict();
-        Fin<T> Admitted(Paths<T> held, string candidate)
-            => Fault.Unless(candidate.Length > 0, SkiaReason.Missing, candidate)
-                .Bind(_ => Fault.Unless(allowed.IsEmpty || allowed.Exists(ext => candidate.EndsWith(ext, StringComparison.OrdinalIgnoreCase)), SkiaReason.Unfit, candidate))
-                .Bind(_ => held.Written(candidate));
+    public override View Drawn(Context context)
+        => Paths<T>.Derived.Map(paths => Framed(paths, Value.Formatted(context.Format).Culture)).IfNone(() => new Readout<T>(Value));
 
-        IO<Unit> Write(T value) => Value.Write(EditPhase.Commit, value);
-        IO<Unit> Choose(Fin<T> value) => value.Match(Succ: Write, Fail: error => Value.Edited(new Edit<T>(EditPhase.Preview, _ => error)));
-        Option<Part> picker = Pick.Map<Part>(pick => new Part.Press(frame => pick(frame).Bind(picked => picked.Map(Write).IfNone(unitIO))))
-            || paths.Map<Part>(held => new Part.Browse(rules, Value.Value.Map(held.Read), chosen => Choose(Admitted(held, chosen))));
-        View shown = paths.Match(
-            Some: Entry,
-            None: () => Value.Value.Map(value => (View)new Text(named(value)) { Role = TypeRole.Body, MaxLines = 1, Truncation = Fraction.Half }).IfNone(Bound.Blank));
-        return (new Flex(PhysicalAxis.Horizontal,
-            Seq(shown with { BoxSizing = shown.BoxSizing with { Width = Sizing.Fill } })
-            + picker.Filter(_ => Value.Settable).Map<View>(part => Buttons.Pressable([new Layers { Style = StyleRole.Overflow }], Some(part),
-                Accessible.Derived with { Label = Readout.Words.Write(culture, "Value.Browse", ("field", Value.Name)) }) with {
-                Key = new Key.Named("Browse").Under(Value.Key),
-            }).ToSeq()) {
-            Align = UnitPoint.Center,
-            Style = StyleRole.Field,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+    private View Framed(Paths<T> paths, CultureInfo culture) {
+        FileRules rules = Value.Domain is Domain<T>.File { Rules: var held } ? held
+            : new FileRules(typeof(T).IsAssignableTo(typeof(DirectoryInfo)) ? FileChoice.Folder : FileChoice.Open);
+        Seq<string> allowed = rules.Choice == FileChoice.Folder ? [] : rules.Kinds.Bind(static kind => kind.Extensions).Map(static ending => $".{ending.TrimStart('.')}").Strict();
+        Part browse = Pick.Map<Part>(pick => new Part.Press(frame => pick(frame).Bind(picked => picked.Map(Write).IfNone(unitIO))))
+            .IfNone(() => new Part.Browse(rules, Value.Value.Map(paths.Read), path => Admitted(path).Match(Succ: Write, Fail: error => Value.Edited(new Edit<T>(EditPhase.Preview, _ => error)))));
+        return TextField.Projected(Value, value => Kind == ControlKind.Path ? paths.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(paths.Read(value))), InFolder) with {
+            Placeholder = Placeholder,
+            Actions = Value.Settable ? [Buttons.Pressable([new Layers { Style = StyleRole.Overflow }], Some(browse),
+                Accessible.Derived with { Label = Readout.Words.Write(culture, "Value.Browse", ("field", Value.Name)) }) with { Key = new Key.Named(nameof(Part.Browse)).Under(Value.Key) }] : [],
             Behavior = Behavior.None with {
-                Drop = paths.Filter(_ => Value.Settable).Map(held => new Drop((transfer, _, _) => (transfer switch {
-                    Transfer.Files { Entries: [var entry, ..] } => Admitted(held, entry.FullName),
-                    Transfer.Text { Value: var text } => Admitted(held, text.Trim()),
+                Drop = Value.Settable ? Some(new Drop((transfer, _, _) => (transfer switch {
+                    Transfer.Files { Entries: [var entry, ..] } => Admitted(entry.FullName),
+                    Transfer.Text { Value: var text } => Admitted(text.Trim()),
                     Transfer.Files files => Fault.Of(SkiaReason.Missing, files),
                     Transfer.Keys or Transfer.Color => Fault.Of(SkiaReason.Unfit, transfer),
-                }).Map(Write))),
+                }).Map(Write))) : None,
             },
-            Spoken = Accessible.Derived with { Value = Value.Value.Map(value => (AccessValue)new AccessValue.Text(named(value))) },
-        }).Showing(Value);
+        };
 
-        TextField Entry(Paths<T> path) {
-            string Shown(T value) => Kind == ControlKind.Path ? path.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(path.Read(value)));
-            Fin<T> InFolder(Option<T> value, string typed) => typed switch {
-                [] => Fault.Of(SkiaReason.Missing, typed),
-                var name => Admitted(path, value.Filter(_ => Kind != ControlKind.Path)
-                    .Bind(current => Optional(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path.Read(current)))))
-                    .Map(folder => Path.Combine(folder, name)).IfNone(name)),
-            };
-            return TextField.Projected(Value, Shown, InFolder);
-        }
+        IO<Unit> Write(T value) => Value.Write(EditPhase.Commit, value);
+
+        Fin<T> Admitted(string path)
+            => Fault.Unless(path.Length > 0, SkiaReason.Missing, path)
+                .Bind(_ => Fault.Unless(allowed.IsEmpty || allowed.Exists(ending => path.EndsWith(ending, StringComparison.OrdinalIgnoreCase)), SkiaReason.Unfit, path))
+                .Bind(_ => paths.Written(path));
+
+        Fin<T> InFolder(Option<T> value, string typed)
+            => Admitted(value.Filter(_ => Kind != ControlKind.Path && typed.Length > 0)
+                .Bind(current => Optional(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(paths.Read(current)))))
+                .Map(folder => Path.Combine(folder, typed)).IfNone(typed));
     }
 }
 

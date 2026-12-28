@@ -11,10 +11,10 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Controls.SourceCode;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
+using Rasm.Skia.Text;
 using SuperLinq;
 
 namespace Rasm.Skia.Controls.Collections;

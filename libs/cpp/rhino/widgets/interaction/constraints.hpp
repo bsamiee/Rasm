@@ -15,6 +15,7 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/overloaded.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -84,7 +85,7 @@ private:
 
 auto constraint_of(const rhino_constraint& stated, std::invocable auto geometry) -> std::expected<Constraint, values::Rhino_error> {
     return values::visit_enumerator(stated.kind,
-        values::Overloaded{
+        data::outcomes::Overloaded{
             [](magic_enum::enum_constant<rhino_constraint_kind_none>) static -> std::expected<Constraint, values::Rhino_error> { return {}; },
             [&stated](magic_enum::enum_constant<rhino_constraint_kind_line>) { return values::line_of(stated.data.line); },
             [&stated](magic_enum::enum_constant<rhino_constraint_kind_arc>) { return values::arc_of(stated.data.arc); },

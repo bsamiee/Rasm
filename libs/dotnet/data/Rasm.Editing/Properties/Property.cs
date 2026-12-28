@@ -31,6 +31,8 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
 
     public abstract Option<Fin<TState>> Changed(TState state, Func<double, double> change);
 
+    public abstract Option<Func<TState, Fin<TState>>> Reset { get; }
+
     public abstract TResult Open<TResult>(IShapeReader<TResult> reader);
 
     public abstract Property<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull;
@@ -125,6 +127,9 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
                     : error,
                 None: () => write(target, at));
         });
+
+    public override Option<Func<TState, Fin<TState>>> Reset
+        => Write.Bind(_ => Default).Map<Func<TState, Fin<TState>>>(rest => state => rest(state).Match(Some: value => Written(state, value), None: () => state));
 
     public override string Said(TState state, QuantityFormat format)
         => Read(state).Map(value => {

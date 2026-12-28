@@ -15,6 +15,9 @@
 #include <span>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "holds.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -29,6 +32,10 @@
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
 #include "windows.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::Overloaded;
 
 namespace rhino::render {
 
@@ -78,7 +85,7 @@ auto view_of(const rhino_render_view& given) -> std::expected<ON_3dmView, values
 
 extern "C" rhino_status rhino_render_window_create(uint32_t document, const rhino_render_view* view, int32_t width, int32_t height, rhino_uuid* session) noexcept {
     return values::boundary(
-        values::borrowed(session),
+        borrowed(session),
         [=](const rhino_render_view& given) {
             return values::all(values::require_main_thread(), values::require(width > 0 && height > 0, values::Rhino_error::out_of_range)).and_then([&] {
                 return values::build_from(
@@ -93,7 +100,7 @@ extern "C" rhino_status rhino_render_window_create(uint32_t document, const rhin
                     view_of(given));
             });
         },
-        values::borrowed(view));
+        borrowed(view));
 }
 
 extern "C" void rhino_render_window_destroy(rhino_uuid session) noexcept {
@@ -104,9 +111,9 @@ extern "C" void rhino_render_window_destroy(rhino_uuid session) noexcept {
 extern "C" rhino_status rhino_render_window_view_read(rhino_uuid session, rhino_render_view* view) noexcept {
     return values::boundary(
         [session](rhino_render_view& target) {
-            return window_of(session).and_then([&](const IRhRdkRenderWindow& window) { return read_camera(window.View(), values::borrowed(static_cast<ON_Viewport*>(target.viewport)), target); });
+            return window_of(session).and_then([&](const IRhRdkRenderWindow& window) { return read_camera(window.View(), borrowed(static_cast<ON_Viewport*>(target.viewport)), target); });
         },
-        values::borrowed(view));
+        borrowed(view));
 }
 
 extern "C" rhino_status rhino_render_window_channel_add(rhino_uuid session, rhino_uuid channel, uint32_t pixel_size) noexcept {
@@ -130,7 +137,7 @@ extern "C" rhino_status rhino_render_window_channel_show(rhino_uuid session, rhi
 
 extern "C" rhino_status rhino_render_window_channel_shown(rhino_uuid session, rhino_uuid* channel) noexcept {
     return values::boundary(
-        values::borrowed(channel), [session] { return window_of(session).transform([](const IRhRdkRenderWindow& window) static { return std::bit_cast<rhino_uuid>(window.ShowingChannel()); }); });
+        borrowed(channel), [session] { return window_of(session).transform([](const IRhRdkRenderWindow& window) static { return std::bit_cast<rhino_uuid>(window.ShowingChannel()); }); });
 }
 
 extern "C" rhino_status rhino_render_window_finish(rhino_uuid session, rhino_render_outcome outcome) noexcept {
@@ -157,7 +164,7 @@ extern "C" rhino_status rhino_render_window_finish(rhino_uuid session, rhino_ren
 
 extern "C" rhino_status rhino_render_window_save(rhino_uuid session, const rhino_render_file* file, rhino_render_file_result* result) noexcept {
     return values::boundary(
-        values::borrowed(result),
+        borrowed(result),
         [session](const rhino_render_file& target) {
             return values::terminated_text(target.filename).and_then([&](const ON_wString& path) {
                 return values::require(!path.IsEmpty(), values::Rhino_error::invalid).and_then([session] { return window_of(session); }).and_then([&](const IRhRdkRenderWindow& window) {
@@ -166,7 +173,7 @@ extern "C" rhino_status rhino_render_window_save(rhino_uuid session, const rhino
                 });
             });
         },
-        values::borrowed(file));
+        borrowed(file));
 }
 
 // --- [CHANNELS]
@@ -203,7 +210,7 @@ auto layout(const rhino_pixels& block, ON_2iSize extent, unsigned int pixel_size
 auto transfer_pixels(values::One_of<IRhRdkRenderWindow::IChannelEx> auto& channel, const rhino_pixels& block, std::span<std::uint8_t> pixels) -> std::expected<void, values::Rhino_error> {
     return layout(block, {channel.Width(), channel.Height()}, channel.PixelSize()).and_then([&](int stride) {
         const auto order = pixel_order(channel.Id());
-        const auto exchange = values::Overloaded{
+        const auto exchange = Overloaded{
             [](const IRhRdkRenderWindow::IChannelEx& source, auto... destination) static { return source.GetValueRect(destination...); },
             [](IRhRdkRenderWindow::IChannelEx& target, auto... source) static { return target.SetValueRect(source...); }
         };
@@ -212,7 +219,7 @@ auto transfer_pixels(values::One_of<IRhRdkRenderWindow::IChannelEx> auto& channe
             const auto data = pixels.subspan(static_cast<std::size_t>(offset) * static_cast<std::size_t>(stride));
             return values::require(exchange(channel, x, top, width, rows, stride, order, data.data()), values::Rhino_error::declined);
         };
-        return block.bottom_up ? values::each(std::views::indices(height), [&](int row) { return transfer(y + row, 1, height - row - 1); }) : transfer(y, height, 0);
+        return block.bottom_up ? each(std::views::indices(height), [&](int row) { return transfer(y + row, 1, height - row - 1); }) : transfer(y, height, 0);
     });
 }
 
@@ -245,11 +252,11 @@ auto read_channel(IRhRdkRenderWindow& window, const ON_UUID& channel, const rhin
 }
 
 extern "C" rhino_status rhino_channel_read(const rhino_channel_source* source, const rhino_pixels* pixels) noexcept {
-    return values::boundary(transfer_channel<const IRhRdkRenderWindow::IChannelEx>, values::borrowed(source), values::borrowed(pixels));
+    return values::boundary(transfer_channel<const IRhRdkRenderWindow::IChannelEx>, borrowed(source), borrowed(pixels));
 }
 
 extern "C" rhino_status rhino_channel_write(const rhino_channel_source* source, const rhino_pixels* pixels) noexcept {
-    return values::boundary(transfer_channel<IRhRdkRenderWindow::IChannelEx>, values::borrowed(source), values::borrowed(pixels));
+    return values::boundary(transfer_channel<IRhRdkRenderWindow::IChannelEx>, borrowed(source), borrowed(pixels));
 }
 
 // --- [EFFECTS]
@@ -355,14 +362,14 @@ extern "C" rhino_status rhino_post_effect_parameter_write(void* collection, rhin
                                 values::Rhino_error::declined);
                         });
                     };
-                    const auto effect = values::borrowed(effects.PostEffectFromId(identifier));
+                    const auto effect = borrowed(effects.PostEffectFromId(identifier));
                     return effect ? update(*effect) : create();
                 },
                 values::enumerator_of(stage).transform([](rhino_post_effect_stage selected) static { return static_cast<ON_PostEffect::Types>(selected); }),
                 values::terminated_text(parameter.key),
                 values::terminated_text(parameter.value));
         },
-        values::borrowed(static_cast<ON_PostEffects*>(collection)));
+        borrowed(static_cast<ON_PostEffects*>(collection)));
 }
 
 extern "C" rhino_status rhino_post_effect_parameters_restore(void* current, const void* prior, const void* applied, rhino_uuid id) noexcept {
@@ -373,23 +380,23 @@ extern "C" rhino_status rhino_post_effect_parameters_restore(void* current, cons
                 values::present(before.PostEffectFromId(identifier), values::Rhino_error::missing),
                 values::present(written.PostEffectFromId(identifier), values::Rhino_error::missing));
         },
-        values::borrowed(static_cast<ON_PostEffects*>(current)),
-        values::borrowed(static_cast<const ON_PostEffects*>(prior)),
-        values::borrowed(static_cast<const ON_PostEffects*>(applied)));
+        borrowed(static_cast<ON_PostEffects*>(current)),
+        borrowed(static_cast<const ON_PostEffects*>(prior)),
+        borrowed(static_cast<const ON_PostEffects*>(applied)));
 }
 
 extern "C" rhino_status rhino_render_effects_run(rhino_uuid session, const rhino_effect_run* run, const rhino_pixels* pixels) noexcept {
     return values::boundary(
         [session](const rhino_effect_run& spec, const rhino_pixels& output) { return window_of(session).and_then([&](IRhRdkRenderWindow& window) { return run_effects(window, spec, output); }); },
-        values::borrowed(run),
-        values::borrowed(pixels));
+        borrowed(run),
+        borrowed(pixels));
 }
 
 extern "C" rhino_status rhino_post_effect_report(void* pipeline, int32_t rows, bool* proceed) noexcept {
     return values::boundary(
-        values::borrowed(proceed),
+        borrowed(proceed),
         [rows](IRhRdkPostEffectPipeline& running) { return values::require(rows >= 0, values::Rhino_error::out_of_range).transform([&] { return running.ReportProgress(rows); }); },
-        values::borrowed(static_cast<IRhRdkPostEffectPipeline*>(pipeline)));
+        borrowed(static_cast<IRhRdkPostEffectPipeline*>(pipeline)));
 }
 
 }

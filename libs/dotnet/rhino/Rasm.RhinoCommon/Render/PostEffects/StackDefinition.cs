@@ -28,9 +28,11 @@ public sealed record StackDefinition : EffectDefinition<EffectChain> {
     internal static EffectDefinition<EffectChain> Effect<TSelf>() where TSelf : IDefined<StackDefinition> {
         StackDefinition definition = TSelf.Definition;
         return definition.Gpu.IsSucc ? definition : definition with {
-            Gpu = Fin.Succ<Func<EffectChain, EffectFrame, EffectChannels<IMTLTexture>, IO<Option<IMTLCommandBuffer>>>>((stack, frame, channels) =>
-                definition.Run(frame.Document, stack).Bind(run => run.Encoded(frame, channels)).Bind(static encoded => encoded.Traverse(static buffer =>
-                    Scopes.Transfer(IO.pure(buffer), static held => MetalRenderer.Completed(held).Uninterrupted.Map(_ => held))).As())),
+            Gpu = Fin.Succ<Func<EffectChain, EffectFrame, EffectChannels<IMTLTexture>, IO<bool>>>((stack, frame, channels) => (
+                from run in definition.Run(frame.Document, stack)
+                from buffer in Scopes.Acquired(run.Encoded(frame, channels))
+                from completed in buffer.Traverse(static held => MetalRenderer.Completed(held).Uninterrupted).As()
+                select buffer.IsSome).Bracket()),
         };
     }
 }
