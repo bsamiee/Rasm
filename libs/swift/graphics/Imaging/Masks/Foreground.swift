@@ -11,9 +11,7 @@ extension imaging_foreground {
         moved motion: (picture: any MTLTexture, field: shading_motion_field)? = nil, interval: Float = 0, into results: [imaging_foreground_role: any MTLTexture], on stream: Pass.Plan.Stream? = nil,
         step: Int? = nil
     ) -> Pass.Plan {
-        let reading: [imaging_foreground_role: (any MTLTexture)?] = [
-            .picture: picture, .matte: matte, .scene: scene, .cutout: parts?.cutout, .backdrop: parts?.backdrop, .motion: motion?.picture
-        ]
+        let reading: [imaging_foreground_role: (any MTLTexture)?] = [.picture: picture, .matte: matte, .scene: scene, .cutout: parts?.cutout, .backdrop: parts?.backdrop, .motion: motion?.picture]
         var record = self
         (record.motion, record.interval) = (motion?.field ?? shading_motion_field(), interval)
         return Pass.Plan(

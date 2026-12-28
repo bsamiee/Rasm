@@ -20,8 +20,7 @@ struct SurfaceRetentionTests {
         let short = updated.settled(isMemoryShort: true)
         let updatedAgain = Self.turn(short, shown: false)
         expectNoDifference(
-            [hiddenAtFirst, shown, hidden, hiddenStill, rested, updated, short, updatedAgain],
-            [.empty, .held, .leaving(.seconds(10)), .leaving(.seconds(10)), .rested, .rested, .empty, .empty])
+            [hiddenAtFirst, shown, hidden, hiddenStill, rested, updated, short, updatedAgain], [.empty, .held, .leaving(.seconds(10)), .leaving(.seconds(10)), .rested, .rested, .empty, .empty])
         expectNoDifference([rested, updatedAgain].map { left in Self.turn(left, shown: true) }, [.held, .held])
     }
 
@@ -30,8 +29,7 @@ struct SurfaceRetentionTests {
         expectNoDifference([back, SurfaceRetention.empty].map { left in left.settled(isMemoryShort: isMemoryShort) }, [.held, .empty])
     }
 
-    @Test(arguments: [(true, nil, .held), (false, .seconds(10), .empty), (false, nil, .empty)] as [(Bool, Duration?, SurfaceRetention)])
-    func onlyABudgetWithoutShadersTakesWhatACallerKeeps(permitted: Bool, rest: Duration?, next: SurfaceRetention) {
-        expectNoDifference(Self.turn(.held, shown: false, permitted: permitted, for: rest), next)
-    }
+    @Test(arguments: [(true, nil, .held), (false, .seconds(10), .empty), (false, nil, .empty)] as [(Bool, Duration?, SurfaceRetention)]) func onlyABudgetWithoutShadersTakesWhatACallerKeeps(
+        permitted: Bool, rest: Duration?, next: SurfaceRetention
+    ) { expectNoDifference(Self.turn(.held, shown: false, permitted: permitted, for: rest), next) }
 }

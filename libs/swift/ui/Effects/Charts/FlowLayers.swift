@@ -114,9 +114,7 @@ extension FlowField {
     fileprivate func buffers(
         _ roles: [chart_flow_role], by drawing: chart_flow_drawing, reading given: [chart_flow_role: Pass.Plan.Resource?] = [:], over size: SIMD2<Int>, graph: inout PassGraph
     ) throws(RenderingError) -> [any MTLBuffer] {
-        let made = try roles.map { role throws(RenderingError) in
-            try graph.buffer(of: UInt8.self, count: drawing.size(width: Float(size.x), height: Float(size.y), of: role), label: "Chart.Flow")
-        }
+        let made = try roles.map { role throws(RenderingError) in try graph.buffer(of: UInt8.self, count: drawing.size(width: Float(size.x), height: Float(size.y), of: role), label: "Chart.Flow") }
         try graph.encode(traced(Dictionary(uniqueKeysWithValues: zip(roles, made.map { buffer in Pass.Plan.Resource.buffer(buffer) })), by: drawing, reading: given, over: size))
         return made
     }
@@ -144,9 +142,7 @@ extension StreakLayer {
 
 extension ArrowLayer {
     private var stated: chart_flow {
-        chart_flow().with { flow in
-            (flow.spacing, flow.grain, flow.steps, flow.reference) = (Float(spacing), 1, 1, shading_value_scale(from: lengths.lowerBound, to: lengths.upperBound).strongest)
-        }
+        chart_flow().with { flow in (flow.spacing, flow.grain, flow.steps, flow.reference) = (Float(spacing), 1, 1, shading_value_scale(from: lengths.lowerBound, to: lengths.upperBound).strongest) }
     }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { stated.refusals + shape.refusals + colors.scale.refusals }
@@ -163,8 +159,8 @@ extension ArrowLayer {
         }
         let speed = try column(\.length)
         let rows = ChartRows(
-            across: try column(\.at), up: try column(\.at, lane: 1), radius: .area(speed, over: lengths, radius: radius), turn: ChartChannel(try column(\.turn)),
-            color: ChartChannel(speed, on: colors))
+            across: try column(\.at), up: try column(\.at, lane: 1), radius: .area(speed, over: lengths, radius: radius), turn: ChartChannel(try column(\.turn)), color: ChartChannel(speed, on: colors)
+        )
         let sheet = ChartFrame(across: ChartAxis(from: 0, to: Double(page.area.width)), up: ChartAxis(from: Double(page.area.height), to: 0))
         return try MarkLayer(rows, shapes: [shape]).passes(on: page.holding(sheet), graph: &graph)
     }
@@ -172,9 +168,7 @@ extension ArrowLayer {
 
 extension TrailLayer {
     private var stated: (flow: chart_flow, trails: chart_trails) {
-        let flow = chart_flow().with { flow in
-            (flow.spacing, flow.grain, flow.steps, flow.seed, flow.reference) = (Float(spacing), 1, 1, seed, colors.scale.strongest)
-        }
+        let flow = chart_flow().with { flow in (flow.spacing, flow.grain, flow.steps, flow.seed, flow.reference) = (Float(spacing), 1, 1, seed, colors.scale.strongest) }
         let trails = chart_trails().with { trails in
             (trails.life, trails.tail, trails.stations) = (SIMD2(Float(life.lowerBound), Float(life.upperBound)), Float(tail), UInt32(clamping: stations))
             (trails.pace, trails.time, trails.color.scale) = (Float(speed), Float(time.truncatingRemainder(dividingBy: 0x1p16)), colors.scale)

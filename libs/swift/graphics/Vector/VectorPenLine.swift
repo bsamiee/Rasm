@@ -17,9 +17,7 @@ extension VectorPenLine {
     public static func fitted(to hand: [vector_pen_sample], by smoothing: vector_smoothing = .clean) throws(RenderingError) -> Self {
         try made { storage, size, refusal in
             withUnsafePointer(to: smoothing) { smoothing in
-                hand.withUnsafeBufferPointer { hand in
-                    unsafe hand.baseAddress.map { first in unsafe vector_paths_fit(first, hand.count, smoothing, storage, size, refusal) } ?? 0
-                }
+                hand.withUnsafeBufferPointer { hand in unsafe hand.baseAddress.map { first in unsafe vector_paths_fit(first, hand.count, smoothing, storage, size, refusal) } ?? 0 }
             }
         }[0]
     }
@@ -28,9 +26,7 @@ extension VectorPenLine {
         let arena = RecordArena()
         defer { withExtendedLifetime(arena) {} }
         return try made { storage, size, refusal in
-            unsafe withUnsafePointer(to: VectorPath.lent(paths, by: arena)) { paths in
-                withUnsafePointer(to: hand) { hand in unsafe vector_paths_draw_by_hand(paths, hand, storage, size, refusal) }
-            }
+            unsafe withUnsafePointer(to: VectorPath.lent(paths, by: arena)) { paths in withUnsafePointer(to: hand) { hand in unsafe vector_paths_draw_by_hand(paths, hand, storage, size, refusal) } }
         }
     }
 

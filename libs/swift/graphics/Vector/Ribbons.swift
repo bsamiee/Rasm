@@ -56,9 +56,7 @@ extension VectorStrokeStyle {
     }
 }
 
-extension VectorStrokeStyle: Ranged {
-    public func refusals(in _: Void) -> [RenderingError.Refusal] { record(width: 1, firstDash: 0, firstWidth: 0).refusals + profile.flatMap(\.refusals) }
-}
+extension VectorStrokeStyle: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { record(width: 1, firstDash: 0, firstWidth: 0).refusals + profile.flatMap(\.refusals) } }
 
 extension VectorRibbons {
     package func pass(
@@ -89,15 +87,15 @@ extension VectorRibbons {
         }
         let sketches: [Pass.Binding: Pass.Argument] = isSketched ? [slot(vector_ribbon_slot_sketches): .array(strokes.map { stroke in (stroke.sketch ?? .once).held })] : [:]
         let laid: [Pass.Binding: Pass.Argument] =
-            isInked ? [slot(vector_ribbon_slot_media): .array(strokes.map { stroke in (stroke.medium ?? .even).held }), slot(vector_ribbon_slot_page): .value(page), .texture(0): .texture(heights)] : [:]
+            isInked
+            ? [slot(vector_ribbon_slot_media): .array(strokes.map { stroke in (stroke.medium ?? .even).held }), slot(vector_ribbon_slot_page): .value(page), .texture(0): .texture(heights)] : [:]
         let painted: [Pass.Binding: Pass.Argument] = [
             slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes), slot(vector_ribbon_slot_paints): painted ?? .array(paints),
             slot(vector_ribbon_slot_widths): .array(widths.isEmpty ? [vector_width()] : widths)
         ]
         let shared: [Pass.Binding: Pass.Argument] = [slot(vector_ribbon_slot_ribbons): ribbons, slot(vector_ribbon_slot_strokes): .array(records), slot(vector_ribbon_slot_view): .value(view)]
         let constants = Dictionary(uniqueKeysWithValues: [
-            constant(vector_ribbon_constant_gathers, gathers), constant(vector_ribbon_constant_inked, isInked),
-            constant(vector_ribbon_constant_sketched, isSketched)
+            constant(vector_ribbon_constant_gathers, gathers), constant(vector_ribbon_constant_inked, isInked), constant(vector_ribbon_constant_sketched, isSketched)
         ])
         return .mesh(
             .mesh(

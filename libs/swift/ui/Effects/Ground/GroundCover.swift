@@ -20,9 +20,7 @@ internal import simd
     public var density: FieldPicture? = nil
     public var sunlight: FieldPicture? = nil
 
-    public func encode(
-        _ textures: EffectTextures, depth: any MTLTexture, from camera: Camera, in frame: EffectFrame, into graph: inout PassGraph
-    ) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, depth: any MTLTexture, from camera: Camera, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let plan = try plan(over: textures.destination, depth: depth, from: camera, at: frame.context.time) { picture, _ throws(RenderingError) in
             .texture(try graph.opened(picture, over: textures, in: frame))
         }
@@ -42,10 +40,8 @@ internal import simd
         let stated: [effect_ground_cover_role: FieldPicture?] = [.depth: .texture(depth), .terrain: terrain, .density: density, .sunlight: sunlight]
         let fields = try stated.compactMapValues(\.self).mapValues { stated throws(RenderingError) in try open(stated.holding(.data), picture.device) }
         let weather = storm.record()
-        return Pass.Plan(
-            size: SIMD2(picture.width, picture.height), reading: fields.mapValues(Optional.some), writing: [.picture: .texture(picture)],
-            library: .bundle(EffectLibrary.bundle)
-        ) { [plants, cover, snow, light] request, storage, bytes, refusal in
+        return Pass.Plan(size: SIMD2(picture.width, picture.height), reading: fields.mapValues(Optional.some), writing: [.picture: .texture(picture)], library: .bundle(EffectLibrary.bundle)) {
+            [plants, cover, snow, light] request, storage, bytes, refusal in
             plants.withUnsafeBufferPointer { plants in
                 var scene = unsafe effect_ground_cover_scene()
                 unsafe (scene.storm, scene.time, scene.cover, scene.snow, scene.light) = (weather, time, cover, snow, light)

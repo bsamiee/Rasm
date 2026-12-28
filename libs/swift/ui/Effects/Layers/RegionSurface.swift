@@ -60,9 +60,7 @@ public import SwiftUI
             }
         }
         let reported: (@MainActor @Sendable (SurfacePresentation<Drawing>?) -> Void)? = onPresentation.map { report in
-            { shown in
-                report(shown.map { shown in SurfacePresentation(state: shown.state.groups, time: shown.time, target: shown.target, presented: shown.presented, gpu: shown.gpu) })
-            }
+            { shown in report(shown.map { shown in SurfacePresentation(state: shown.state.groups, time: shown.time, target: shown.target, presented: shown.presented, gpu: shown.gpu) }) }
         }
         return MetalSurface(
             MetalSurfaceContent(state: Drawing(groups: groups, size: size, part: part), program: program, cadence: drivers.contains(.clock) ? .display : .demand), configuration: configuration,

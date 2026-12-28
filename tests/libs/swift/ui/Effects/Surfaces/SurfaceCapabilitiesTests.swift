@@ -29,8 +29,7 @@ struct SurfaceCapabilitiesTests {
         expectNoDifference(range.preferred, 60)
         expectNoDifference(range.minimum, 30)
 
-        expectNoDifference(
-            capabilities.fallbacks(for: configuration), [.metal4Unavailable, .standardDynamicRange, .reducedPrecisionIntermediate, .clampedFrameRate(maximumHz: 60)])
+        expectNoDifference(capabilities.fallbacks(for: configuration), [.metal4Unavailable, .standardDynamicRange, .reducedPrecisionIntermediate, .clampedFrameRate(maximumHz: 60)])
     }
 
     @Test func aDisplayThatShowsAllThatIsAskedReportsNoFallback() {

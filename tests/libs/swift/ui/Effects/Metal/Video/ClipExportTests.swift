@@ -90,8 +90,9 @@ private func heard(_ url: URL) throws -> [Float] {
 @Suite(.gpu, .temporaryFolder) struct ClipExportTests {
     // --- [FRAMES]
 
-    @Test(arguments: [(.h264, "mp4"), (.hevc10, "mp4"), (.hevc422, "mov"), (.proRes422HQ, "mov"), (.proRes4444, "mov")] as [(ClipEncoding.Codec, String)])
-    func aFileHoldsEachFrameOnceAtItsOwnTime(codec: ClipEncoding.Codec, type: String) async throws {
+    @Test(arguments: [(.h264, "mp4"), (.hevc10, "mp4"), (.hevc422, "mov"), (.proRes422HQ, "mov"), (.proRes4444, "mov")] as [(ClipEncoding.Codec, String)]) func aFileHoldsEachFrameOnceAtItsOwnTime(
+        codec: ClipEncoding.Codec, type: String
+    ) async throws {
         let queue = try ImagingQueue(device: GPU.current.device)
         let url = try TemporaryFolder.current.url.appending(path: "clip.\(type)")
         try await queue.export(to: url, as: ClipEncoding(codec: codec), over: .range(.seconds(2)..<(.seconds(2.3)), framesPerSecond: 29.97), width: width, height: height) {
@@ -116,7 +117,9 @@ private func heard(_ url: URL) throws -> [Float] {
             (.sdr, 940, ["ITU_R_709_2", "ITU_R_709_2", "ITU_R_709_2"], nil), (.displayP3, 940, ["P3_D65", "ITU_R_709_2", "ITU_R_709_2"], nil),
             (.hdr10(peak: 1_000, average: 400), 573, ["ITU_R_2020", "SMPTE_ST_2084_PQ", "ITU_R_2020"], [3, 232, 1, 144]),
             (.hlg(peak: 1_000, average: 400), 721, ["ITU_R_2020", "ITU_R_2100_HLG", "ITU_R_2020"], [3, 232, 1, 144])
-        ] as [(ClipEncoding.Range, Int, [String], [UInt8]?)]) func whiteHasTheCodeItsStandardGivesAndTheFileSaysWhich(range: ClipEncoding.Range, code: Int, tags: [String], levels: [UInt8]?) async throws
+        ] as [(ClipEncoding.Range, Int, [String], [UInt8]?)]) func whiteHasTheCodeItsStandardGivesAndTheFileSaysWhich(
+            range: ClipEncoding.Range, code: Int, tags: [String], levels: [UInt8]?
+        ) async throws
     {
         let queue = try ImagingQueue(device: GPU.current.device, colorContract: PixelContract(dynamicRange: .edr(headroom: 4)))
         let url = try TemporaryFolder.current.url.appending(path: "white.mov")
@@ -136,7 +139,8 @@ private func heard(_ url: URL) throws -> [Float] {
         let url = try TemporaryFolder.current.url.appending(path: "ramp.mov")
         let ramp = try queue.device.texture(.rgba16, width, height) { x, _ in SIMD4(Float16(x) / Float16(width - 1), Float16(x) / Float16(width - 1), Float16(x) / Float16(width - 1), 1) }
         let picture = try queue.picture(rendered: ramp)
-        try await queue.export(to: url, as: ClipEncoding(codec: codec, quality: 1), over: .still(), width: width, height: height) { frame async throws(RenderingError) in try await frame.draw(picture) }
+        try await queue.export(to: url, as: ClipEncoding(codec: codec, quality: 1), over: .still(), width: width, height: height) { frame async throws(RenderingError) in try await frame.draw(picture)
+        }
         let codes = try #require(try await Written(url).codes.first)
         #expect(Set((0..<width).map { x in codes[x, height / 2] }).count > 320)
     }

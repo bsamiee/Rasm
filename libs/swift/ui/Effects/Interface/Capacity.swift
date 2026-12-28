@@ -56,8 +56,7 @@ extension Capacity {
 
     private static func filled(_ silhouette: Path, over extent: CGRect) -> [Double] {
         let scale = CGSize(width: CGFloat(side) / extent.width, height: CGFloat(side) / extent.height)
-        let context = unsafe CGContext(
-            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(alpha: .none))
+        let context = unsafe CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(alpha: .none))
         context?.concatenate(CGAffineTransform(a: scale.width, b: 0, c: 0, d: -scale.height, tx: -extent.minX * scale.width, ty: CGFloat(side) + extent.minY * scale.height))
         context?.setFillColor(gray: 1, alpha: 1)
         context?.addPath(silhouette.cgPath)
@@ -98,7 +97,8 @@ extension effect_layer_region {
             let corners = SIMD4<Double>(radii) * Double(share)
             return Path(
                 roundedRect: frame.insetBy(dx: (1 - share) / 2 * frame.width, dy: (1 - share) / 2 * frame.height),
-                cornerRadii: RectangleCornerRadii(topLeading: corners.x, bottomLeading: corners.z, bottomTrailing: corners.w, topTrailing: corners.y), style: smoothness > 0.5 ? .continuous : .circular)
+                cornerRadii: RectangleCornerRadii(topLeading: corners.x, bottomLeading: corners.z, bottomTrailing: corners.w, topTrailing: corners.y), style: smoothness > 0.5 ? .continuous : .circular
+            )
         }
         let whole = hole > 0 ? rounded(1).subtracting(rounded(CGFloat(hole))) : rounded(1)
         return arc.y > 0 && arc.y < 1 ? whole.intersection(sector(of: frame)) : whole

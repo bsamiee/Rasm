@@ -74,7 +74,8 @@ public import SwiftUI
         let ball = effect_layer_region(place, radii: RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius), smoothness: 0)
         let fluid = OrbFluid(orb: self)
         return skin.map { material -> [any DrawnEffect] in
-            let shell = LayerBody(outline: .region(ball), surface: LayerSurface(profile: LayerProfile(dome: .points(radius)), material: material, backing: LayerBacking(thickness: 0), lighting: lighting))
+            let shell = LayerBody(
+                outline: .region(ball), surface: LayerSurface(profile: LayerProfile(dome: .points(radius)), material: material, backing: LayerBacking(thickness: 0), lighting: lighting))
             return [fluid, shell]
         } ?? [fluid]
     }

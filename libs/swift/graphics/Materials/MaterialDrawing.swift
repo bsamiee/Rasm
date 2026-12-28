@@ -45,8 +45,7 @@ extension MaterialDesign {
 
         public var cloth: Cloth? {
             switch (threading?.stated, treadling?.stated) {
-            case (let ends?, let picks?):
-                Cloth(ends: ends.count, picks: picks.count, isWarpUp: picks.flatMap { pick in ends.map { end in raised.contains(letter(column: end - 1, row: pick - 1)) } })
+            case (let ends?, let picks?): Cloth(ends: ends.count, picks: picks.count, isWarpUp: picks.flatMap { pick in ends.map { end in raised.contains(letter(column: end - 1, row: pick - 1)) } })
             case (nil, _), (_, nil): nil
             }
         }
@@ -89,7 +88,8 @@ private struct DrawingMembers: Sendable {
         String(describing: material_draft.self): Self(
             letters: place(\material_draft.letters), squares: place(\material_draft.squares), columns: place(\material_draft.columns), threading: place(\material_draft.threading),
             treadling: place(\material_draft.treadling)),
-        String(describing: material_bond_drawing.self): Self(letters: place(\material_bond_drawing.letters), squares: place(\material_bond_drawing.marks), columns: place(\material_bond_drawing.columns)),
+        String(describing: material_bond_drawing.self): Self(
+            letters: place(\material_bond_drawing.letters), squares: place(\material_bond_drawing.marks), columns: place(\material_bond_drawing.columns)),
         String(describing: material_chart.self): Self(letters: place(\material_chart.stitches), squares: place(\material_chart.squares), columns: place(\material_chart.wales))
     ]
 
@@ -109,7 +109,8 @@ extension MaterialDesign.Step {
             func member(_ control: MaterialDesign.Control) -> String { control.parameter.part.flatMap { part in design.library.stages[part]?.parameters.keys.first } ?? "" }
             func line(_ limit: Int, _ isWarp: Bool) -> MaterialDesign.Drawing.Line? {
                 control(isWarp ? members.threading : members.treadling).map { control in
-                    .init(parameter: control.parameter, numbers: control.value.rows.map { row in row.first?.value.whole ?? 0 }, limit: limit, isWarp: isWarp, isStated: control.isStated,
+                    .init(
+                        parameter: control.parameter, numbers: control.value.rows.map { row in row.first?.value.whole ?? 0 }, limit: limit, isWarp: isWarp, isStated: control.isStated,
                         member: member(control))
                 }
             }

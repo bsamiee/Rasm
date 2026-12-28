@@ -37,8 +37,8 @@ struct EffectAgreementTests {
     @Test(
         .gpu,
         arguments: [
-            [Blur(radius: 5)], [Self.dim.limited(mix: 0.5)], [Grade([.fill(PerceptualColor(gamut: .sRGB, encoded: SIMD3(repeating: 0.5)), mode: .multiply)]).limited(mix: 0.5)],
-            [Self.look], [Self.dim.limited(to: .roundedRectangle(center: .center, halfExtent: CGSize(width: 0.25, height: 0.25), radius: 0.2, feather: 0))], [Self.twirl],
+            [Blur(radius: 5)], [Self.dim.limited(mix: 0.5)], [Grade([.fill(PerceptualColor(gamut: .sRGB, encoded: SIMD3(repeating: 0.5)), mode: .multiply)]).limited(mix: 0.5)], [Self.look],
+            [Self.dim.limited(to: .roundedRectangle(center: .center, halfExtent: CGSize(width: 0.25, height: 0.25), radius: 0.2, feather: 0))], [Self.twirl],
             [Self.twirl, Self.dim.limited(to: .light(0.5...1, softness: 0.5))], [PixelSort(low: 0, high: 2, length: 8)],
             [PixelSort(low: 0, high: 2, path: .motion(.grid([SIMD4(0.6, 0.8, 1, 1)], columns: 1), field: shading_motion_field_displacement(1)), length: 8)]
         ] as [[any InlineSurfaceEffect & ComputeEffect]]) func aViewAndATextureShowTheSamePicture(_ effects: [any InlineSurfaceEffect & ComputeEffect]) async throws

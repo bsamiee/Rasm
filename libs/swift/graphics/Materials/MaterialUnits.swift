@@ -158,9 +158,7 @@ private struct UnitRoom {
     let orders: Int
 
     func holds(_ found: Self) -> Bool {
-        let pairs = [
-            (found.units, units), (found.corners, corners), (found.joints, joints), (found.zones, zones), (found.tallies, tallies), (found.orders, orders)
-        ]
+        let pairs = [(found.units, units), (found.corners, corners), (found.joints, joints), (found.zones, zones), (found.tallies, tallies), (found.orders, orders)]
         return pairs.allSatisfy { count, room in count <= room }
     }
 
@@ -178,8 +176,7 @@ private struct UnitRoom {
 
 extension UnitRoom {
     @unsafe init(_ list: material_unit_list) {
-        unsafe self.init(
-            units: list.unit_count, corners: list.corner_count, joints: list.joint_count, zones: list.zone_count, tallies: list.tally_count, orders: list.order_count)
+        unsafe self.init(units: list.unit_count, corners: list.corner_count, joints: list.joint_count, zones: list.zone_count, tallies: list.tally_count, orders: list.order_count)
     }
 }
 
@@ -196,12 +193,10 @@ extension MaterialUnits {
                 region: Int(joint.region), units: (Int(joint.units.0), Int(joint.units.1)))
         }
         zones = unsafe UnsafeBufferPointer(start: list.zones, count: list.zone_count).map { zone in
-            unsafe Zone(
-                name: MaterialName(zone.named, zone.name).map { name in given[name.number] ?? name }, number: zone.zone, index: Int(zone.place) - 1, copy: Int(zone.copy))
+            unsafe Zone(name: MaterialName(zone.named, zone.name).map { name in given[name.number] ?? name }, number: zone.zone, index: Int(zone.place) - 1, copy: Int(zone.copy))
         }
         tallies = unsafe UnsafeBufferPointer(start: list.tallies, count: list.tally_count).map { tally in
-            unsafe Tally(
-                kind: MaterialName(tally.kind, tally.kind_name), lot: MaterialName(tally.lot, tally.lot_name), whole: Int(tally.whole), cut: Int(tally.cut), area: tally.area)
+            unsafe Tally(kind: MaterialName(tally.kind, tally.kind_name), lot: MaterialName(tally.lot, tally.lot_name), whole: Int(tally.whole), cut: Int(tally.cut), area: tally.area)
         }
         orders = unsafe UnsafeBufferPointer(start: list.orders, count: list.order_count).map { order in
             unsafe Order(kind: MaterialName(order.kind, order.kind_name), lot: MaterialName(order.lot, order.lot_name), size: SIMD3(order.size), count: Int(order.count))

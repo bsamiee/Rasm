@@ -10,8 +10,10 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct LensTests {
-    @Test(arguments: [(imaging_lens_pupil(blades: 6, roundness: 0), 6), (imaging_lens_pupil(blades: 7, roundness: 0), 14), (imaging_lens_pupil(blades: 6, roundness: 0, skew: .radians(0.03), play: 0.06, seed: 3), 12)])
-    func aStarSpreadsItsWholeShareOverTheSpikesOfItsBlades(pupil: imaging_lens_pupil, spikes: Int) {
+    @Test(arguments: [
+        (imaging_lens_pupil(blades: 6, roundness: 0), 6), (imaging_lens_pupil(blades: 7, roundness: 0), 14),
+        (imaging_lens_pupil(blades: 6, roundness: 0, skew: .radians(0.03), play: 0.06, seed: 3), 12)
+    ]) func aStarSpreadsItsWholeShareOverTheSpikesOfItsBlades(pupil: imaging_lens_pupil, spikes: Int) {
         var star = Diffraction(share: 0.4)
         star.look.iris = pupil.iris
         let record = star.draw(in: EffectFrame(size: CGSize(width: 240, height: 160))).record

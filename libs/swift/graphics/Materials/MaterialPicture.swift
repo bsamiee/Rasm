@@ -15,9 +15,7 @@ struct MaterialPicture: Hashable, Sendable {
     let isMipmapped: Bool
     private let changed: Date?
 
-    init(_ picture: FieldPicture, isMipmapped: Bool) {
-        (self.picture, self.isMipmapped, changed) = (picture, isMipmapped, picture.fileURL?.changed)
-    }
+    init(_ picture: FieldPicture, isMipmapped: Bool) { (self.picture, self.isMipmapped, changed) = (picture, isMipmapped, picture.fileURL?.changed) }
 }
 
 struct UsedPicture: Sendable { weak var texture: (any MTLTexture)? }
@@ -102,7 +100,8 @@ extension FieldPicture {
 extension BitmapLayout {
     fileprivate init(stating facts: [String: Any]) {
         let depth = Depth(bits: facts[kCGImagePropertyDepth as String] as? Int ?? UInt32.bitWidth, isFloating: facts[kCGImagePropertyIsFloat as String] as? Bool ?? false)
-        self.init(depth, isGray: facts[kCGImagePropertyColorModel as String] as? String == kCGImagePropertyColorModelGray as String, isOpaque: facts[kCGImagePropertyHasAlpha as String] as? Bool != true)
+        self.init(
+            depth, isGray: facts[kCGImagePropertyColorModel as String] as? String == kCGImagePropertyColorModelGray as String, isOpaque: facts[kCGImagePropertyHasAlpha as String] as? Bool != true)
     }
 }
 

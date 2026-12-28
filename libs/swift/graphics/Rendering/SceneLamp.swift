@@ -34,12 +34,8 @@ extension shading_light_rig {
         let (own, held) = unsafe (Int(lamps.count) + Int(shading_light_rig_added_lamps), Int(cards.count))
         let stand = packed_float4x4(rows: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(back, 0), SIMD4(middle, 1)))
         var (lights, emitters, masks) = (Array(repeating: shading_light(), count: own), Array(repeating: shading_lamp(), count: own), Array(repeating: shading_light_mask(), count: held))
-        let placed = withUnsafePointer(to: self) { rig in
-            withUnsafePointer(to: daylight) { daylight in unsafe shading_rig_place(rig, daylight, stand, &lights, &emitters, &masks) }
-        }
-        let lamps = zip(lights, emitters).prefix(Int(placed.lamps)).map { light, emitter in
-            SceneLamp(light.with { light in light.emitter = 0 }, emitter: light.emitter == 0 ? nil : emitter)
-        }
+        let placed = withUnsafePointer(to: self) { rig in withUnsafePointer(to: daylight) { daylight in unsafe shading_rig_place(rig, daylight, stand, &lights, &emitters, &masks) } }
+        let lamps = zip(lights, emitters).prefix(Int(placed.lamps)).map { light, emitter in SceneLamp(light.with { light in light.emitter = 0 }, emitter: light.emitter == 0 ? nil : emitter) }
         return PlacedRig(lamps: lamps, masks: masks.map { mask in LightMask(mask) }, surroundings: placed.surroundings, illuminance: placed.illuminance)
     }
 }

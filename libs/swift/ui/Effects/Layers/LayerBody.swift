@@ -55,8 +55,8 @@ internal import ShadingLayout
         let (beside, pixel) = (beside, Float(frame.context.pixelLength))
         func drawn<Record: BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>] = [], refusal: RenderingError? = nil) -> EffectDraw {
             EffectDraw(
-                record, members: members, payload: RecordRows(bytes: rows), colors: colors, picture: beside.picture, reach: .square(max(reach.read, pixel)),
-                spread: .square(max(reach.thrown, pixel)), refusal: beside.refusal ?? refusal, refusals: refusals)
+                record, members: members, payload: RecordRows(bytes: rows), colors: colors, picture: beside.picture, reach: .square(max(reach.read, pixel)), spread: .square(max(reach.thrown, pixel)),
+                refusal: beside.refusal ?? refusal, refusals: refusals)
         }
         var draw =
             switch unsafe (finish(over: body, in: frame), surface) {
@@ -111,9 +111,9 @@ internal import ShadingLayout
         unsafe (body.front.pressing.corners, body.back.pressing.corners, body.outline.corners) = (drawing(drawn.front.ribs.corners), drawing(drawn.back.ribs.corners), drawing(drawn.profile.corners))
         let colors = rows.colors.map { color in SIMD4<Float16>(EffectDraw.stored(color, in: context, for: format)) }
         let layer = unsafe effect_layer(
-            body: body, regions: list(edge.regions), styles: list(rows.styles), lines: list(rows.lines), lamps: list(lit.lamps), knots: list(rows.knots), sides: list(edge.sides), colors: arena.list(colors),
-            tile: tile.isEmpty ? nil : UnsafeRawPointer(arena.copy(tile)).assumingMemoryBound(to: shading_surface_tile.self), knot_count: UInt32(rows.knots.count), side_count: UInt32(edge.sides.count),
-            color_count: UInt32(colors.count))
+            body: body, regions: list(edge.regions), styles: list(rows.styles), lines: list(rows.lines), lamps: list(lit.lamps), knots: list(rows.knots), sides: list(edge.sides),
+            colors: arena.list(colors), tile: tile.isEmpty ? nil : UnsafeRawPointer(arena.copy(tile)).assumingMemoryBound(to: shading_surface_tile.self), knot_count: UInt32(rows.knots.count),
+            side_count: UInt32(edge.sides.count), color_count: UInt32(colors.count))
         return unsafe (layer, rows.colors, refusals)
     }
 }
@@ -121,9 +121,7 @@ internal import ShadingLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension effect_layer {
-    @unsafe internal func reach(in size: CGSize) -> effect_layer_reach {
-        withUnsafePointer(to: self) { layer in unsafe effect_layer_reach_of(layer, Float(size.width), Float(size.height)) }
-    }
+    @unsafe internal func reach(in size: CGSize) -> effect_layer_reach { withUnsafePointer(to: self) { layer in unsafe effect_layer_reach_of(layer, Float(size.width), Float(size.height)) } }
 
     @unsafe fileprivate func laid(in size: CGSize) -> (body: effect_layer_body, rows: Data, reach: effect_layer_reach) {
         withUnsafePointer(to: self) { layer in

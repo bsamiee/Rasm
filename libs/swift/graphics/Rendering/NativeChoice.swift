@@ -42,7 +42,9 @@ extension NativeChoice {
     internal init(stated: JSONValue) throws(RenderingError) {
         switch Self(Self.cases.number(stated)) {
         case let choice?: self = choice
-        case nil: throw .refused(.init(.unknown, at: String(describing: Self.self), stating: "\(stated.text) is no \(String(describing: Self.self)), which is one of \(Self.cases.map(\.name).joined(separator: ", "))"))
+        case nil:
+            throw .refused(
+                .init(.unknown, at: String(describing: Self.self), stating: "\(stated.text) is no \(String(describing: Self.self)), which is one of \(Self.cases.map(\.name).joined(separator: ", "))"))
         }
     }
 }

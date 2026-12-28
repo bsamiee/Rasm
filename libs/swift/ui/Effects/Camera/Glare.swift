@@ -52,10 +52,9 @@ internal import SwiftUI
         let lobes = spreads.reduce(0) { held, spread in held + Int(spread.count) }
         let most = Int(imaging_glare_lobe_limit)
         let glare = imaging_glare(
-            spreads.reduce(.init(), imaging_glare_with),
-            through: air.map { air in imaging_glare_air(extinction: .init(air.extinction), distance: air.meters, asymmetry: air.asymmetry) } ?? .clear, radian: turned, above: threshold, knee: knee,
-            tint: light.w * SIMD3(light.x, light.y, light.z), dirt: dirt.follows == nil ? 0 : Float(dirt.value), opacity: 1, occlusion: veil, restraint: UInt32(clamping: restraint), from: encoding,
-            to: encoding)
+            spreads.reduce(.init(), imaging_glare_with), through: air.map { air in imaging_glare_air(extinction: .init(air.extinction), distance: air.meters, asymmetry: air.asymmetry) } ?? .clear,
+            radian: turned, above: threshold, knee: knee, tint: light.w * SIMD3(light.x, light.y, light.z), dirt: dirt.follows == nil ? 0 : Float(dirt.value), opacity: 1, occlusion: veil,
+            restraint: UInt32(clamping: restraint), from: encoding, to: encoding)
         let longest = Double(max(frame.bounds.width, frame.bounds.height))
         let reach = stated.reduce(air == nil ? 0 : longest) { held, part in max(held, part.reach ?? longest) }
         let crowded = RenderingError.Refusal(.outside(0...Double(most)), at: "causes", stating: "The causes of a glare make \(lobes) lobes, and one glare holds \(most)")
@@ -148,8 +147,7 @@ extension Glare.Cause {
             return (cause, nil, eye.refusals)
         case .lobe(let share, let core, let slope, let hole, let reach):
             let isEndless = slope > 2 && frame.points(reach) <= 0
-            let lobe = imaging_glare_lobe(
-                share: packed_float3(share), core: length(core), slope: slope, hole: Float(frame.points(hole) / side), reach: isEndless ? 0 : length(reach))
+            let lobe = imaging_glare_lobe(share: packed_float3(share), core: length(core), slope: slope, hole: Float(frame.points(hole) / side), reach: isEndless ? 0 : length(reach))
             (cause.kind, cause.lobe) = (.lobe, lobe.held)
             return (cause, isEndless ? nil : frame.points(reach), lobe.refusals)
         }

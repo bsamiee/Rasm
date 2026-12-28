@@ -104,8 +104,8 @@ extension ChartPage {
             case .round: SIMD2(Double(area.midX), Double(area.midY))
             }
         return vector_page(
-            origin: packed_float3(x: Float(corner.x), y: Float(corner.y), z: 0), across: packed_float3(x: paper.point, y: 0, z: 0), down: packed_float3(x: 0, y: paper.point, z: 0),
-            unit: paper.point, space: .drawing, tooth: paper.tooth)
+            origin: packed_float3(x: Float(corner.x), y: Float(corner.y), z: 0), across: packed_float3(x: paper.point, y: 0, z: 0), down: packed_float3(x: 0, y: paper.point, z: 0), unit: paper.point,
+            space: .drawing, tooth: paper.tooth)
     }
 }
 
@@ -134,8 +134,7 @@ extension SeriesLayer {
             return ribbon
         }
         let pieces: UInt32 = vector_ribbon_group_limit * vector_ribbon_group_pieces / layers
-        let plan = chart_buckets(
-            over: page.geometry, page: Float(page.pixel), most: min(chart_most_buckets, pieces / chart_joints_per_bucket - 1), from: page.frame.across.origin)
+        let plan = chart_buckets(over: page.geometry, page: Float(page.pixel), most: min(chart_most_buckets, pieces / chart_joints_per_bucket - 1), from: page.frame.across.origin)
         let stream = try page.session.resources(of: Self.self, for: lines.count, in: graph) { _ in Pass.Plan.Stream() }
         let made = try page.reduced(lines, over: plan, making: [.buckets, .joints, .distances, .counts, .runs], ribbons: ribbons, following: stream, graph: &graph)
         let paths = lines.indices.map { index in plan.path(of: UInt32(index)) }
@@ -143,9 +142,8 @@ extension SeriesLayer {
         let parting: [VectorRibbons.Stroke] = lines.map { line in line.stroke(widened: line.halo?.width ?? 0, isEven: true) }
         let around: [SIMD4<Float>] = halos.map { halo in halo ?? .zero }
         let drawing = VectorRibbons(
-            strokes: pens + parting, paints: (inks + around).map(page.ink),
-            joined: VectorRibbons.Joined(paths: .array(paths), joints: .buffer(made[1]), distances: .buffer(made[2])), view: page.placement.view(nearest: 0x1p-20), page: page.sheet(of: paper),
-            heights: paper.heights, gathers: gathers)
+            strokes: pens + parting, paints: (inks + around).map(page.ink), joined: VectorRibbons.Joined(paths: .array(paths), joints: .buffer(made[1]), distances: .buffer(made[2])),
+            view: page.placement.view(nearest: 0x1p-20), page: page.sheet(of: paper), heights: paper.heights, gathers: gathers)
         let parts = lines.indices.map { index in
             (
                 ribbons: Pass.Argument.buffer(made[4], offset: index * Int(plan.runs) * MemoryLayout<vector_ribbon>.stride),
@@ -177,7 +175,7 @@ extension SeriesLayer {
             }
             return row == nil ? nil : try await line.hit(at: pointer.values.x, named: index, on: pointer.renderer)
         }
-        return found.last { hit in hit != nil } ?? nil
+        return found.last { hit in hit != nil }
     }
 
     public func samples(at across: Double, on renderer: Renderer? = nil) async throws(RenderingError) -> [ChartHit?] {
@@ -233,9 +231,8 @@ extension WaveformLayer {
         }
         let turned = frame.up.scale.with { scale in (scale.lowest, scale.highest, scale.middle) = (-scale.lowest, -scale.highest, -scale.middle) }
         let bars = [(layer: peaks, up: frame.up.scale), (layer: loud, up: frame.up.scale), (layer: loud, up: turned)]
-        return try bars.map { bar throws(RenderingError) in
-            try bar.layer.passes(on: page.holding(ChartFrame(across: across, up: ChartAxis(bar.up), layout: frame.layout)), graph: &graph)
-        }.flatMap(\.self)
+        return try bars.map { bar throws(RenderingError) in try bar.layer.passes(on: page.holding(ChartFrame(across: across, up: ChartAxis(bar.up), layout: frame.layout)), graph: &graph) }.flatMap(
+            \.self)
     }
 
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {

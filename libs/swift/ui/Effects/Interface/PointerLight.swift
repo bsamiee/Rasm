@@ -8,8 +8,8 @@ extension SurfaceEffect where Self == Limited<LayerBody> {
     public static func pointerLight(
         at place: UnitPoint, reach: CGFloat = 0.6, color: EffectColor = .white, border: CGFloat = 1, fill: Float = 0.12, falloff: CGFloat = 1, presence: Double = 1, outline: LayerOutline = .rounded()
     ) -> Self {
-        LayerBody(outline: outline, surface: nil, styles: [.fill(color, opacity: fill), .stroke(RegionLine(thickness: border), color: color)])
-            .limited(to: .focal(center: place, extent: 1e-3, feather: reach, power: falloff).inverted, mix: presence)
+        LayerBody(outline: outline, surface: nil, styles: [.fill(color, opacity: fill), .stroke(RegionLine(thickness: border), color: color)]).limited(
+            to: .focal(center: place, extent: 1e-3, feather: reach, power: falloff).inverted, mix: presence)
     }
 }
 

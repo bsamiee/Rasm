@@ -183,8 +183,7 @@ extension Field { internal func image(in frame: EffectFrame) throws(RenderingErr
 
 extension MTLTexture {
     internal func planes() throws(RenderingError) -> any MTLTexture {
-        let planes: (any MTLTexture)? =
-            textureType == .type2DArray ? self : makeTextureView(pixelFormat: pixelFormat, textureType: .type2DArray, levels: 0..<mipmapLevelCount, slices: 0..<1)
+        let planes: (any MTLTexture)? = textureType == .type2DArray ? self : makeTextureView(pixelFormat: pixelFormat, textureType: .type2DArray, levels: 0..<mipmapLevelCount, slices: 0..<1)
         switch planes {
         case let planes?: return planes
         case nil: throw .unmet(.textureType(.type2DArray))
@@ -221,12 +220,9 @@ extension PassGraph {
         }
     }
 
-    internal mutating func opened(
-        _ picture: FieldPicture, as encoding: shading_color_pixel? = nil, over textures: EffectTextures, in frame: EffectFrame
-    ) throws(RenderingError) -> any MTLTexture {
+    internal mutating func opened(_ picture: FieldPicture, as encoding: shading_color_pixel? = nil, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> any MTLTexture {
         let whole =
-            try picture.source == .content
-            ? textures.content() : picture.texture(on: textures.destination.device) { made throws(RenderingError) in try standing(for: made, in: textures, of: frame) }
+            try picture.source == .content ? textures.content() : picture.texture(on: textures.destination.device) { made throws(RenderingError) in try standing(for: made, in: textures, of: frame) }
         let held = try picture.part.map { part throws(RenderingError) in try cut(whole, to: MTLRegionMake2D(Int(part.minX), Int(part.minY), Int(part.width), Int(part.height))) } ?? whole
         let given = shading_color_pixel(space: picture.source == .content ? frame.context.destination.stored(in: held.pixelFormat) : .extendedLinearSRGB)
         switch encoding {
@@ -238,13 +234,11 @@ extension PassGraph {
         }
     }
 
-    internal mutating func texture(
-        of picture: FieldPicture?, as encoding: shading_color_pixel? = nil, over textures: EffectTextures, in frame: EffectFrame
-    ) throws(RenderingError) -> (any MTLTexture)? { try picture.map { picture throws(RenderingError) in try opened(picture, as: encoding, over: textures, in: frame) } }
+    internal mutating func texture(of picture: FieldPicture?, as encoding: shading_color_pixel? = nil, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> (any MTLTexture)?
+    { try picture.map { picture throws(RenderingError) in try opened(picture, as: encoding, over: textures, in: frame) } }
 
     internal mutating func texture(
-        laying picture: FieldPicture?, as encoding: shading_color_pixel? = nil, atAnySize isFree: Bool = false, sampling: field_sampling = .linear, over textures: EffectTextures,
-        in frame: EffectFrame
+        laying picture: FieldPicture?, as encoding: shading_color_pixel? = nil, atAnySize isFree: Bool = false, sampling: field_sampling = .linear, over textures: EffectTextures, in frame: EffectFrame
     ) throws(RenderingError) -> (any MTLTexture)? {
         let light = shading_color_pixel(space: frame.context.working(for: textures.source ?? textures.destination))
         return try texture(of: picture, as: encoding ?? light, over: textures, in: frame).map { held throws(RenderingError) in

@@ -23,9 +23,7 @@ struct ParticleSystemTests {
         expectNoDifference(Self.system(.init()).animationWindows(in: frame), [])
     }
 
-    @Test func aStoreHoldsTheBurstsThatLiveAtOnce() {
-        #expect(Self.system(.init(burst: 50, start: 1), .init(burst: 50, start: 2)).most() >= 100)
-    }
+    @Test func aStoreHoldsTheBurstsThatLiveAtOnce() { #expect(Self.system(.init(burst: 50, start: 1), .init(burst: 50, start: 2)).most() >= 100) }
 
     @Test func aLifeOfLessThanNothingLeavesABurstUndrawn() {
         let system = ParticleSystem(sources: [.burst(.init(burst: 1), of: .init(life: -2 ... -1, radius: 0.001...0.001))])

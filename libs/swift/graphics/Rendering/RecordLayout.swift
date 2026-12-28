@@ -118,7 +118,9 @@ public struct RecordLayout: Equatable, Sendable {
                 return (0..<count).map { lane in (field: Field(name: name, offset: offset + lane * width, length: width, scalar: scalar, isSigned: isSigned, parameter: parameter), part: nil) }
             case .rows(let row, let width): return [(field: Field(name: name, offset: offset, length: width, scalar: .opaque, row: [row]), part: nil)]
             case .members(let members):
-                let inner = members.flatMap { member -> [(field: Field, part: Range<Int>?)] in member.content.fields(named: name.isEmpty ? member.name : "\(name).\(member.name)", at: offset + member.offset) }
+                let inner = members.flatMap { member -> [(field: Field, part: Range<Int>?)] in
+                    member.content.fields(named: name.isEmpty ? member.name : "\(name).\(member.name)", at: offset + member.offset)
+                }
                 let whole = offset..<inner.reduce(offset) { end, entry in max(end, entry.field.place.upperBound) }
                 return inner.map { entry in (field: entry.field, part: entry.part ?? whole) }
             case .array(let element, let count, let stride): return (0..<count).flatMap { index in element.fields(named: "\(name)[\(index)]", at: offset + index * stride) }
@@ -149,7 +151,7 @@ public struct RecordLayout: Equatable, Sendable {
         let placed = members.map { member -> (name: String, offset: Int, content: Content) in
             let numbers = member.scalar.map { scalar in Content.numbers(scalar, count: member.lanes, stating: member.parameter) }
             let entry: Content = numbers ?? .scalars(.opaque, width: member.stride, stating: member.parameter)
-            return (name: member.parameter.name, offset: member.offset, content: member.count == 0 ? entry : .array(entry, count: member.count, stride: member.stride))
+            return (name: member.parameter.name, offset: member.offset, content: member.isEmpty ? entry : .array(entry, count: member.count, stride: member.stride))
         }
         self.init(stride: stride, isRecord: true, Content.members(placed).fields())
     }
@@ -188,9 +190,7 @@ public struct RecordLayout: Equatable, Sendable {
     }
 
     @unsafe func hold(rows: UnsafeMutableRawBufferPointer, named name: String) -> [RenderingError.Refusal] {
-        (0..<(isRecord ? rows.count / stride : 0)).flatMap { row in
-            unsafe hold(in: UnsafeMutableRawBufferPointer(rebasing: rows[(row * stride)..<((row + 1) * stride)]), at: "\(name)[\(row)]")
-        }
+        (0..<(isRecord ? rows.count / stride : 0)).flatMap { row in unsafe hold(in: UnsafeMutableRawBufferPointer(rebasing: rows[(row * stride)..<((row + 1) * stride)]), at: "\(name)[\(row)]") }
     }
 
     @unsafe func hold(in record: UnsafeMutableRawBufferPointer, at place: @autoclosure () -> String) -> [RenderingError.Refusal] {

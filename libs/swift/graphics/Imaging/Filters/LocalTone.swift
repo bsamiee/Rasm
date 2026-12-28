@@ -26,8 +26,8 @@ extension imaging_local_tone {
         around gray: Float = 0.18, equalization: imaging_tone_equalization = .init(), haze: imaging_haze = .init(), luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
     ) {
         self.init(
-            light: .init(luminance), pivot: log2(gray), contrast: contrast, lift: lift, reach: reach, detail: detail, edge: edge, noise: noise, darkest: range.lowerBound,
-            brightest: range.upperBound, equalization: equalization, haze: haze)
+            light: .init(luminance), pivot: log2(gray), contrast: contrast, lift: lift, reach: reach, detail: detail, edge: edge, noise: noise, darkest: range.lowerBound, brightest: range.upperBound,
+            equalization: equalization, haze: haze)
     }
 
     public func plan(
@@ -50,12 +50,10 @@ extension imaging_depth_veil {
 
 extension imaging_tone_by_area {
     fileprivate static func plan(
-        _ tone: imaging_local_tone, gains: [imaging_detail_gain], area: Float, veil: Float, density: Float, measuresAir: Bool, origin: shading_kernel_origin = .init(), whole: shading_kernel_origin = .init(),
-        reading: [imaging_local_tone_role: any MTLTexture], writing: [imaging_local_tone_role: any MTLTexture]
+        _ tone: imaging_local_tone, gains: [imaging_detail_gain], area: Float, veil: Float, density: Float, measuresAir: Bool, origin: shading_kernel_origin = .init(),
+        whole: shading_kernel_origin = .init(), reading: [imaging_local_tone_role: any MTLTexture], writing: [imaging_local_tone_role: any MTLTexture]
     ) -> Pass.Plan {
-        Pass.Plan(
-            reading: reading.mapValues { texture in .texture(texture) }, writing: writing.mapValues { texture in .texture(texture) }, library: .imaging
-        ) { request, storage, size, refusal in
+        Pass.Plan(reading: reading.mapValues { texture in .texture(texture) }, writing: writing.mapValues { texture in .texture(texture) }, library: .imaging) { request, storage, size, refusal in
             gains.withUnsafeBufferPointer { gains in
                 let settings = unsafe Self(
                     tone: tone, gains: gains.baseAddress, gain_count: gains.count, area: area, veil: veil, density: density, measures_air: measuresAir ? 1 : 0, origin: origin, whole: whole)

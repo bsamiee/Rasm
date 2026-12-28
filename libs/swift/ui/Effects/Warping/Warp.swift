@@ -103,8 +103,8 @@ public struct Warp: DrawnEffect {
         let moments = exposure.shutter.seconds > 0 || exposure.shutter.readout != .zero ? imaging_warp_sampling.held(Double(exposure.moments), at: \.moments) : 1
         return imaging_warp_sampling(
             softened: .init(handle: 0), sampling: sampling, reach: 3, softness: 0, overshoot: 0.75, across: edges.across, down: edges.down, share: 1, fields: 0, feather: Float(edges.feather),
-            dispersion: fringe.dispersion, axis: fringe.axis.vector, fringe: fringe.amount, fringe_power: fringe.power, sides: sides, taps: taps, shutter: exposure.shutter,
-            moments: UInt32(moments), frames: 1, interval: 0, time: Float(frame.context.time), origin: .init(), whole: .init(), region: .init())
+            dispersion: fringe.dispersion, axis: fringe.axis.vector, fringe: fringe.amount, fringe_power: fringe.power, sides: sides, taps: taps, shutter: exposure.shutter, moments: UInt32(moments),
+            frames: 1, interval: 0, time: Float(frame.context.time), origin: .init(), whole: .init(), region: .init())
     }
 
     private func reach(of stated: imaging_warp_sampling, moments count: Int = 1, over moments: AuthoredRecord, extent: SIMD2<Float>) -> SIMD2<Float> {
@@ -133,9 +133,7 @@ public struct Warp: DrawnEffect {
         let chains = moments.map { maps in chain(maps) }
         let joined = chains.dropFirst().reduce(chains[0]) { chain, next in chain.followed(by: next) }
         let measured = moments.flatMap { maps in maps.indices.filter { index in maps[index].map.measures != nil }.map { last in chain(maps[...last]) } }
-        let farthest = measured.reduce(reach(of: sampling, moments: moments.count, over: joined, extent: extent)) { held, part in
-            simd_max(held, reach(of: sampling, over: part, extent: extent))
-        }
+        let farthest = measured.reduce(reach(of: sampling, moments: moments.count, over: joined, extent: extent)) { held, part in simd_max(held, reach(of: sampling, over: part, extent: extent)) }
         let record = AuthoredRecord(effect_warp(sampling: sampling, numbers: content == .numbers ? 1 : 0, reserved: 0), share.members(at: \.sampling.share, reach: .element))
         return maps.isEmpty
             ? .unchanged

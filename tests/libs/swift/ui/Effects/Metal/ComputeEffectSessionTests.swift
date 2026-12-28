@@ -54,7 +54,7 @@ extension ComputeEffectSession {
         #expect(ring.residency.persistentUsage.allocations == start + 1)
     }
 
-    @Test func aRequestOfAnyScopeIsAnsweredByOneFrame() async throws {
+    @Test func aRequestOfAnyScopeIsAnsweredByOneFrame() throws {
         let session = ComputeEffectSession(device: try GPU.current.device)
         session.instance("alpha").requestFrame()
         let answers = (0..<2).map { _ in session.takeFrameRequest() }

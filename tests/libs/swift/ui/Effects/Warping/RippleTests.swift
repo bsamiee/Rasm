@@ -24,9 +24,7 @@ struct RippleTests {
         #expect(strongest(after: duration + 0.1) < Double(style.threshold))
     }
 
-    @Test(arguments: [Ripple.Style(wavelength: 0), .init(threshold: 0), .init(wavelength: -4, trail: 0, threshold: -1)]) func aRippleOfNoLengthOrLimitStillEndsAndDraws(
-        _ style: Ripple.Style
-    ) throws {
+    @Test(arguments: [Ripple.Style(wavelength: 0), .init(threshold: 0), .init(wavelength: -4, trail: 0, threshold: -1)]) func aRippleOfNoLengthOrLimitStillEndsAndDraws(_ style: Ripple.Style) throws {
         let wave = Ripple.Wave(style: style, origin: CGPoint(x: 160, y: 100))
         let window = try #require(wave.lifetime(in: CGSize(width: 320, height: 200)))
         let record = wave.record(at: 0.1, over: SIMD2(320, 200))

@@ -47,9 +47,7 @@ public struct ImageTimeline: Equatable, Sendable {
 
     // --- [FILES]
 
-    func shown(_ index: Int) -> CMTime {
-        CMTime(value: Int64((mark(index) / .seconds(1) * Double(Self.ticksPerSecond)).rounded()), timescale: Self.ticksPerSecond)
-    }
+    func shown(_ index: Int) -> CMTime { CMTime(value: Int64((mark(index) / .seconds(1) * Double(Self.ticksPerSecond)).rounded()), timescale: Self.ticksPerSecond) }
 
     var drawn: Range<Duration> {
         let first = loops && span > .zero ? Duration(attoseconds: start.attoseconds % span.attoseconds) : start

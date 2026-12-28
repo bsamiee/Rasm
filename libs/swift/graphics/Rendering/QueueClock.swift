@@ -35,8 +35,7 @@ struct QueueClock: Sendable {
         while let next = try attempt() {
             switch next.turn {
             case let turn?: return turn
-            case nil:
-                do { try await Task.sleep(until: min(deadline, ContinuousClock.now + next.delay), clock: .continuous) } catch { throw .cancelled }
+            case nil: do { try await Task.sleep(until: min(deadline, ContinuousClock.now + next.delay), clock: .continuous) } catch { throw .cancelled }
             }
         }
         throw .renderTimedOut(timeout)

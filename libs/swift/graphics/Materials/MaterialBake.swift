@@ -84,7 +84,8 @@ public enum MaterialLanes: Sendable {
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_instance {
             let held = try unsafe textures.map { texture throws(RenderingError) in try unsafe texture.map(library.opaque) }
             let walls = unsafe walls.map { wall in unsafe wall.record(in: arena) }
-            let own = unsafe walls.isEmpty
+            let own =
+                unsafe walls.isEmpty
                 ? [] : [Self.node(String(describing: material_unit_object.self), at: nil, holding: arena.copy(walls), size: walls.count * MemoryLayout<material_unit_object>.stride, in: arena)]
             let nodes = unsafe own + given.map { rows in unsafe Self.node(rows.stage, at: rows.place, holding: arena.copy(rows.rows), size: rows.rows.count, in: arena) }
             var record = unsafe material_instance()
@@ -126,9 +127,7 @@ public enum MaterialLanes: Sendable {
 
     public var cost: material_cost { withExtendedLifetime(self) { unsafe library.runtime.bake_cost_read(handle) } }
 
-    @concurrent public func edit(
-        to program: MaterialProgram, as instance: Instance? = nil, in environment: MaterialProgram.Environment? = nil
-    ) async throws(RenderingError) {
+    @concurrent public func edit(to program: MaterialProgram, as instance: Instance? = nil, in environment: MaterialProgram.Environment? = nil) async throws(RenderingError) {
         try library.require(program.library)
         try await turns.withLock { () throws(RenderingError) in
             let arena = RecordArena()
@@ -162,9 +161,7 @@ public enum MaterialLanes: Sendable {
         let arena = RecordArena()
         defer { withExtendedLifetime((self, window, arena, commands)) {} }
         let record = try unsafe arena.copy(CollectionOfOne(window.record(in: library, arena: arena)))
-        try unsafe library.runtime.settled { error in
-            unsafe library.runtime.bake_write(handle, record, Unmanaged.passUnretained(commands as AnyObject).toOpaque(), 0, nil, nil, error)
-        }
+        try unsafe library.runtime.settled { error in unsafe library.runtime.bake_write(handle, record, Unmanaged.passUnretained(commands as AnyObject).toOpaque(), 0, nil, nil, error) }
     }
 
     @concurrent public func maps(
@@ -216,6 +213,6 @@ extension AsyncLock where Key == Never {
             await progress?(share)
             return share < 1 ? share : nil
         }
-        try await withLock { () async throws(RenderingError) in while let _ = try await next() {} }
+        try await withLock { () async throws(RenderingError) in while (try await next()) != nil {} }
     }
 }

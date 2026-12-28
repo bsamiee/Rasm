@@ -35,22 +35,18 @@ extension imaging_deconvolution {
     public static let standard = Self(noise: 0.003)
 
     public init(
-        noise: Float, smoothness: Float = 10, overshoot: Float = 0.5, clipping: Float = .infinity, rounds: UInt32 = 4, border: shading_texture_wrap = .clamp, shake: SIMD2<Float> = .zero, turn: Float = 0,
-        corners: Float = 0, areas: SIMD2<UInt32> = .zero
+        noise: Float, smoothness: Float = 10, overshoot: Float = 0.5, clipping: Float = .infinity, rounds: UInt32 = 4, border: shading_texture_wrap = .clamp, shake: SIMD2<Float> = .zero,
+        turn: Float = 0, corners: Float = 0, areas: SIMD2<UInt32> = .zero
     ) {
         self.init(
-            filter: .init(width: 0, height: 0, noise: noise, smoothness: smoothness), overshoot: overshoot, clipping: clipping, rounds: rounds, across: border, down: border, shake: .init(x: shake.x, y: shake.y),
-            turn: turn, corners: corners, columns: areas.x, rows: areas.y, origin: .init(), whole: .init())
+            filter: .init(width: 0, height: 0, noise: noise, smoothness: smoothness), overshoot: overshoot, clipping: clipping, rounds: rounds, across: border, down: border,
+            shake: .init(x: shake.x, y: shake.y), turn: turn, corners: corners, columns: areas.x, rows: areas.y, origin: .init(), whole: .init())
     }
 
-    public func plan(
-        of picture: any MTLTexture, blurredBy spread: (any MTLTexture)? = nil, version: UInt64? = nil, strength: (any MTLTexture)? = nil, into restored: any MTLTexture
-    ) -> Pass.Plan {
+    public func plan(of picture: any MTLTexture, blurredBy spread: (any MTLTexture)? = nil, version: UInt64? = nil, strength: (any MTLTexture)? = nil, into restored: any MTLTexture) -> Pass.Plan {
         var sized = self
         (sized.filter.width, sized.filter.height) = (UInt32(clamping: spread?.width ?? 0) / max(columns, 1), UInt32(clamping: spread?.height ?? 0) / max(rows, 1))
-        let reading: [imaging_deconvolution_role: Pass.Plan.Resource?] = [
-            .picture: .texture(picture), .spread: spread.map { .texture($0, version: version) }, .strength: strength.map { .texture($0) }
-        ]
+        let reading: [imaging_deconvolution_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .spread: spread.map { .texture($0, version: version) }, .strength: strength.map { .texture($0) }]
         return Pass.Plan(unsafe imaging_deconvolution_plan, sized, reading: reading, writing: [.restored: .texture(restored)], library: .imaging)
     }
 }
@@ -69,8 +65,7 @@ extension imaging_guided_filter {
 
 extension imaging_fringe_removal {
     public func plan(of picture: any MTLTexture, into restored: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(
-            unsafe imaging_fringe_removal_plan, self, reading: [imaging_restoration_role.picture: .texture(picture)], writing: [.restored: .texture(restored)], library: .imaging)
+        Pass.Plan(unsafe imaging_fringe_removal_plan, self, reading: [imaging_restoration_role.picture: .texture(picture)], writing: [.restored: .texture(restored)], library: .imaging)
     }
 }
 

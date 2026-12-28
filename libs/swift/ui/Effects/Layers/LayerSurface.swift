@@ -65,8 +65,8 @@ internal import SwiftUI
 
     fileprivate func record(in frame: EffectFrame) -> effect_layer_backing {
         effect_layer_backing(
-            thickness: Float(frame.points(thickness)), distance: Float(frame.points(distance)), frost: Float(frame.points(frost)), roughness: roughness, saturation: saturation,
-            brightness: brightness, opacity: opacity, legibility: legibility, contrast: contrast.ends)
+            thickness: Float(frame.points(thickness)), distance: Float(frame.points(distance)), frost: Float(frame.points(frost)), roughness: roughness, saturation: saturation, brightness: brightness,
+            opacity: opacity, legibility: legibility, contrast: contrast.ends)
     }
 }
 

@@ -54,7 +54,8 @@ public struct VectorPaint: Sendable {
     public static func radial(_ gradient: Gradient, center: SIMD2<Float>, radius: Float, focalPoint: SIMD2<Float>? = nil, focalRadius: Float = 0, tint: SIMD4<Float> = .one) -> Self {
         let scale = 1 / max(radius, .leastNormalMagnitude)
         return Self(
-            .radial(gradient, focalPoint: ((focalPoint ?? center) - center) * scale, focalRadius: focalRadius * scale), tint: tint, frame: .init(rows: (SIMD2(scale, 0), SIMD2(0, scale), -center * scale)))
+            .radial(gradient, focalPoint: ((focalPoint ?? center) - center) * scale, focalRadius: focalRadius * scale), tint: tint,
+            frame: .init(rows: (SIMD2(scale, 0), SIMD2(0, scale), -center * scale)))
     }
 
     public static func conic(_ gradient: Gradient, center: SIMD2<Float>, angle: Float = 0, sweep: Float = 1, tint: SIMD4<Float> = .one) -> Self {

@@ -97,9 +97,9 @@ public enum RadialMenuPart: Equatable, Sendable {
         case .tick: mark(tickStrength)
         case .waves(let count, let heading):
             [
-                LayerBody(surface: nil, styles: [
-                    .stroke(.waves(count, toward: heading, softness: rippleWidth, cyclesPerSecond: Double(rippleCyclesPerSecond)), color: .theme(\.primaryInk), opacity: rippleAmplitude)
-                ])
+                LayerBody(
+                    surface: nil,
+                    styles: [.stroke(.waves(count, toward: heading, softness: rippleWidth, cyclesPerSecond: Double(rippleCyclesPerSecond)), color: .theme(\.primaryInk), opacity: rippleAmplitude)])
             ]
         case .pointer: mark(pointerStrength)
         case .cover:
@@ -260,7 +260,8 @@ enum RadialIcon: Equatable {
         let size = drawn.canvasSize(for: metrics, looks: looks, pixelLength: pixelLength)
         let groups = state.groups(in: size, metrics: metrics, drawn, looks: looks, isSelected: content.isSelected, moves: motionPolicy.permitsMotion, pixelLength: pixelLength)
         ZStack {
-            RegionSurface(groups, onPresentation: onPresentation).environment(\.layoutDirection, .leftToRight).frame(width: size.width, height: size.height).allowsHitTesting(false).accessibilityHidden(true)
+            RegionSurface(groups, onPresentation: onPresentation).environment(\.layoutDirection, .leftToRight).frame(width: size.width, height: size.height).allowsHitTesting(false)
+                .accessibilityHidden(true)
             ring(content).allowsHitTesting(false).accessibilityHidden(true)
             switch content.onTap {
             case let advance?:
@@ -303,14 +304,12 @@ enum RadialIcon: Equatable {
         return ZStack {
             ForEach(content.slots.keys.sorted(), id: \.self) { slot in
                 let angle = metrics.sector(at: slot, count: state.slotCount).angle * (.pi / 180)
-                content.slots[slot].map { icon in symbol(icon, side: thickness) }?.foregroundStyle(
-                    content.isSelected && state.currentSlot == slot ? theme.colors.primary : theme.colors.secondary
-                ).offset(x: sin(angle) * radius, y: -cos(angle) * radius)
+                content.slots[slot].map { icon in symbol(icon, side: thickness) }?.foregroundStyle(content.isSelected && state.currentSlot == slot ? theme.colors.primary : theme.colors.secondary)
+                    .offset(x: sin(angle) * radius, y: -cos(angle) * radius)
             }
             content.isSelected && configuration.labels == .symbolsAndTitle
-                ? Text(content.title).font(theme.typography.caption.weight(.medium)).foregroundStyle(theme.colors.primary).lineLimit(1).minimumScaleFactor(0.7).frame(
-                    maxWidth: 2 * radius - thickness
-                ).offset(y: metrics.commitRadius + theme.spacing.xs) : nil
+                ? Text(content.title).font(theme.typography.caption.weight(.medium)).foregroundStyle(theme.colors.primary).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: 2 * radius - thickness)
+                    .offset(y: metrics.commitRadius + theme.spacing.xs) : nil
         }
     }
 
@@ -354,8 +353,8 @@ private struct RadialShape {
         let eased: CGFloat = share * share * (3 - 2 * share)
         let (frame, radius) = (CGRect(x: center.x - half, y: center.y - half, width: 2 * half, height: 2 * half), corner * half / outer)
         return effect_layer_region(
-            frame, radii: .init(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius), smoothness: 1 - eased,
-            hole: half > 0 ? radii.lowerBound / half : 0, arc: arc, rounding: rounding)
+            frame, radii: .init(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius), smoothness: 1 - eased, hole: half > 0 ? radii.lowerBound / half : 0, arc: arc,
+            rounding: rounding)
     }
 }
 

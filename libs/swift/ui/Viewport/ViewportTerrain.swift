@@ -10,20 +10,17 @@ internal import simd
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ViewportSurfaces {
-    public init(
-        over heights: any MTLTexture, version: UInt64? = nil, cell: SIMD2<Double>, rise: Float = 1, width: Int, height: Int, pixel: Float = 1, graph: inout PassGraph
-    ) throws(RenderingError) {
+    public init(over heights: any MTLTexture, version: UInt64? = nil, cell: SIMD2<Double>, rise: Float = 1, width: Int, height: Int, pixel: Float = 1, graph: inout PassGraph) throws(RenderingError) {
         let span: SIMD2<Double> = cell * SIMD2(Double(heights.width), Double(heights.height))
         let middle: SIMD3<Double> = SIMD3(span.x, -span.y, 0) / 2
         let pose = CameraPose(eye: middle + SIMD3(0, 0, span.max()), target: middle, up: SIMD3(0, 1, 0), lens: .parallel(height: span.y))
         switch pose.flatMap({ pose in Camera(pose, aspect: span.x / span.y) }) {
         case nil: throw .unmet(.parameters)
         case let camera?:
-            let planes = try [MTLPixelFormat.rgba32Float, .rgba16Float].map { format throws(RenderingError) in
-                try Self.plane(format, SIMD2(width, height), label: "Viewport.Terrain", graph: &graph)
-            }
+            let planes = try [MTLPixelFormat.rgba32Float, .rgba16Float].map { format throws(RenderingError) in try Self.plane(format, SIMD2(width, height), label: "Viewport.Terrain", graph: &graph) }
             let ground = viewport_terrain(
-                camera: try camera.view(width: width, height: height), plane: ViewportPlane.ground.record(from: camera.origin), cell: SIMD2<Float>(cell), rise: rise, steps: 1, identity: viewport_identity())
+                camera: try camera.view(width: width, height: height), plane: ViewportPlane.ground.record(from: camera.origin), cell: SIMD2<Float>(cell), rise: rise, steps: 1,
+                identity: viewport_identity())
             let (columns, rows) = (UInt32(heights.width), UInt32(heights.height))
             let writing: [viewport_terrain_role: Pass.Plan.Resource] = [.positions: .texture(planes[0]), .normals: .texture(planes[1])]
             try graph.encode(
@@ -41,7 +38,9 @@ extension ViewportSurfaces {
         in colors: ColorScale, by lights: [(toward: SIMD3<Float>, weight: Float)], ambient: Float = 0.25, strength: Float = 1, aspect: Float = 0.25, into picture: any MTLTexture,
         resolving context: EffectContext = .idle, graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
-        let shone = try lights.filter { light in light.weight > 0 }.map { light throws(RenderingError) -> (toward: SIMD3<Float>, weight: Float) in (toward: try packed_float3(light.toward).unit().vector, weight: light.weight) }
+        let shone = try lights.filter { light in light.weight > 0 }.map { light throws(RenderingError) -> (toward: SIMD3<Float>, weight: Float) in
+            (toward: try packed_float3(light.toward).unit().vector, weight: light.weight)
+        }
         let whole: Float = shone.reduce(0) { sum, light in sum + light.weight }
         let flat: Float = shone.reduce(0) { sum, light in
             let facing: Float = max(light.toward.z, 0)

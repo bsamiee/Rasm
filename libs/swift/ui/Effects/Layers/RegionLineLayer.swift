@@ -130,7 +130,7 @@ private struct RegionStrand: Equatable, Sendable {
         let play = { (keyPath: String, value: Any?, layer: CALayer) in
             let motion = CABasicAnimation(keyPath: keyPath)
             motion.byValue = value
-            self.play(value == nil ? nil : motion, on: layer, at: drawing.frameRate, since: epoch)
+            play(value == nil ? nil : motion, on: layer, at: drawing.frameRate, since: epoch)
         }
         switch course {
         case .even:

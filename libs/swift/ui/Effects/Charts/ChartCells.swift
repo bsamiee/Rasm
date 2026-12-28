@@ -33,9 +33,7 @@ private struct Tally: Sendable {
     var least = Double.infinity
     var most = -Double.infinity
 
-    static func joined(_ one: Self, _ other: Self) -> Self {
-        Self(count: one.count + other.count, sum: one.sum + other.sum, least: min(one.least, other.least), most: max(one.most, other.most))
-    }
+    static func joined(_ one: Self, _ other: Self) -> Self { Self(count: one.count + other.count, sum: one.sum + other.sum, least: min(one.least, other.least), most: max(one.most, other.most)) }
 
     func value(of statistic: chart_statistic) -> Double {
         switch statistic {
@@ -67,9 +65,7 @@ extension ChartCells {
         let (lattice, told) = (lattice(on: page.geometry), told)
         let (width, height) = (Int(lattice.columns), Int(lattice.rows))
         let table = page.table(of: [rows.joined(by: told.value, told.category.column)], beside: [told.category])
-        let binning = chart_binning(
-            rows: table.rows[0], value: told.value.measured(), category: table.channels[0], lattice: lattice, crowding: crowding, statistic: told.statistic
-        ).held
+        let binning = chart_binning(rows: table.rows[0], value: told.value.measured(), category: table.channels[0], lattice: lattice, crowding: crowding, statistic: told.statistic).held
         try RenderingError.require(max(width, height) <= Int(UInt16.max), .capacity(max(width, height), limit: Int(UInt16.max)))
         switch binning.rows.count {
         case 0: return nil
@@ -107,7 +103,7 @@ extension ChartCells {
                 }
             }
             let whole = parts.reduce(Tally(), Tally.joined)
-            return whole.count > 0 ? seen.hit(in: cell, rows: whole.count, value: whole.value(of: told.statistic), on: frame) : nil
+            return !whole.isEmpty ? seen.hit(in: cell, rows: whole.count, value: whole.value(of: told.statistic), on: frame) : nil
         case nil: return nil
         }
     }

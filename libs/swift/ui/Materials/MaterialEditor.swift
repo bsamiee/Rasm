@@ -92,7 +92,13 @@ public struct MaterialEditor: View {
                 HStack {
                     TextField(value: $meters, format: .number) { Text("Width (m)", bundle: .module) }
                     Menu(LocalizedStringResource("Widths that close the pattern", bundle: .module), systemImage: "arrow.left.and.right") {
-                        ForEach(widths, id: \.self) { width in Button { meters = width } label: { Text(width, format: .number) } }
+                        ForEach(widths, id: \.self) { width in
+                            Button {
+                                meters = width
+                            } label: {
+                                Text(width, format: .number)
+                            }
+                        }
                     }.labelStyle(.iconOnly).fixedSize().disabled(widths.isEmpty)
                 }
                 switch form {

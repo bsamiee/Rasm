@@ -22,7 +22,7 @@ public protocol ChartLayer: Equatable, Ranged<EffectFrame>, Sendable {
 extension ChartLayer {
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { [] }
 
-    public func hit(by _: ChartPointer) async throws(RenderingError) -> ChartHit? { nil }
+    public func hit(by _: ChartPointer) throws(RenderingError) -> ChartHit? { nil }
 }
 
 @MemberwiseInit(.public) public struct ChartHit: Equatable, Sendable {

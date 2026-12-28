@@ -23,9 +23,7 @@ public final class Material: Sendable {
 
     public convenience init<Record: BitwiseCopyable>(_ record: MaterialRecord<Record>) { self.init(record.stated, before: nil, second: nil, isFormed: false) }
 
-    public convenience init<Record: BitwiseCopyable>(_ record: Record, named name: String? = nil, _ members: MaterialMember<Record>...) {
-        self.init(MaterialRecord(record, named: name, members))
-    }
+    public convenience init<Record: BitwiseCopyable>(_ record: Record, named name: String? = nil, _ members: MaterialMember<Record>...) { self.init(MaterialRecord(record, named: name, members)) }
 
     public convenience init<Record: BitwiseCopyable>(_ type: Record.Type, preset: String, named name: String? = nil, _ members: MaterialMember<Record>...) {
         self.init(MaterialRecord(type, preset: preset, named: name, members))
@@ -182,7 +180,9 @@ final class MaterialStatement {
 
     func lanes(at place: String) -> Int {
         let bare = place.hasPrefix("variants.") ? place.split(separator: ".", maxSplits: 2).last.map(String.init) ?? place : place
-        let standing = (design.steps + design.fields).flatMap { step -> [(start: String, stage: String)] in [step.place, step.name].compactMap(\.self).map { start in (start: start, stage: step.stage.name) } }
+        let standing = (design.steps + design.fields).flatMap { step -> [(start: String, stage: String)] in
+            [step.place, step.name].compactMap(\.self).map { start in (start: start, stage: step.stage.name) }
+        }
         let stated: [(start: String, stage: String)] = laid.values.map { stage in (start: stage.place, stage: stage.type) }
         let stage = (stated + standing).filter { stage in bare.hasPrefix("\(stage.start).") }.max { one, other in one.start.count < other.start.count }
         return max(1, stage.flatMap { stage in design.library.parameters(along: bare.dropFirst(stage.start.count), of: stage.stage).last?.parameter.lanes } ?? 1)

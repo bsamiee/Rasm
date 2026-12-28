@@ -92,7 +92,8 @@ extension MaterialProgram {
             return max(most, (slope * slope).sum())
         }
         let extent = maps.extent * points
-        let tile = shading_surface_tile(origin: .init(), extent: packed_float2(x: extent.x, y: extent.y), columns: UInt32(side), rows: UInt32(side), lanes: UInt32(varying.count), steepest: steepest.squareRoot())
+        let tile = shading_surface_tile(
+            origin: .init(), extent: packed_float2(x: extent.x, y: extent.y), columns: UInt32(side), rows: UInt32(side), lanes: UInt32(varying.count), steepest: steepest.squareRoot())
         return MaterialTile(
             surface: farthest.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_surface_properties.self) },
             bytes: varying.isEmpty ? Data() : Self.bytes(of: tile, holding: varying.map { place, values in (UInt32(place), values) }), extent: extent)
@@ -104,7 +105,9 @@ extension MaterialProgram {
             lanes.enumerated().forEach { index, lane in (0..<cells).forEach { cell in unsafe held[cell * count + index] = Float16(lane.values[min(cell, lane.values.count - 1)]) } }
             filled = cells * count
         }
-        let parts: [Data] = [withUnsafeBytes(of: tile) { bytes in unsafe Data(bytes) }, lanes.map(\.place).withUnsafeBytes { bytes in unsafe Data(bytes) }, held.withUnsafeBytes { bytes in unsafe Data(bytes) }]
+        let parts: [Data] = [
+            withUnsafeBytes(of: tile) { bytes in unsafe Data(bytes) }, lanes.map(\.place).withUnsafeBytes { bytes in unsafe Data(bytes) }, held.withUnsafeBytes { bytes in unsafe Data(bytes) }
+        ]
         return parts.reduce(Data()) { whole, part in whole + part }
     }
 }

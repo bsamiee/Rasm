@@ -36,9 +36,7 @@ public struct TextureProfile: Equatable, Sendable {
         public var isColor: Bool
         public var depth: Depth
 
-        public init(_ suffix: String, _ lanes: [Lane], isColor: Bool = false, depth: Depth = .eight) {
-            (self.suffix, self.lanes, self.isColor, self.depth) = (suffix, lanes, isColor, depth)
-        }
+        public init(_ suffix: String, _ lanes: [Lane], isColor: Bool = false, depth: Depth = .eight) { (self.suffix, self.lanes, self.isColor, self.depth) = (suffix, lanes, isColor, depth) }
 
         var packing: [Lane] { lanes + (lanes.count == 2 ? [lanes[1]] : []) }
 

@@ -81,8 +81,8 @@ extension PixelLoupe.Lens {
         let shrunk = (1 - 1 / max(1, zoom)) / 2
         let margin = 2.5 * frame.context.pixelLength
         return Placed(
-            edge: edge.placed(movedBy: SIMD2(Float(moved.width), Float(moved.height))), center: looked, anchor: CGPoint(x: shown.midX, y: shown.midY), zoom: zoom, bezel: frame.points(bezel), marked: marked,
-            reach: CGSize(width: abs(looked.x - shown.midX) + shown.width * shrunk + margin, height: abs(looked.y - shown.midY) + shown.height * shrunk + margin),
+            edge: edge.placed(movedBy: SIMD2(Float(moved.width), Float(moved.height))), center: looked, anchor: CGPoint(x: shown.midX, y: shown.midY), zoom: zoom, bezel: frame.points(bezel),
+            marked: marked, reach: CGSize(width: abs(looked.x - shown.midX) + shown.width * shrunk + margin, height: abs(looked.y - shown.midY) + shown.height * shrunk + margin),
             spread: CGSize(width: max(0, -shown.minX, shown.maxX - size.width), height: max(0, -shown.minY, shown.maxY - size.height)))
     }
 }

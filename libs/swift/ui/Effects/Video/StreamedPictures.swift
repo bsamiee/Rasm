@@ -98,8 +98,8 @@ extension EffectTextures {
 
     internal func streamed<each Key: Hashable & Sendable, Read>(
         _ owner: Any.Type, for key: (repeat each Key), like picture: any MTLTexture, by clock: SimulationClock, showing role: imaging_codec_role? = nil,
-        reading read: (EffectFrame, inout PassGraph) throws(RenderingError) -> Read, decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, in frame: EffectFrame, into graph: inout PassGraph,
-        _ plan: (SimulationStep, any MTLTexture, Pass.Plan.Stream, Read?, (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> Pass.Plan
+        reading read: (EffectFrame, inout PassGraph) throws(RenderingError) -> Read, decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, in frame: EffectFrame,
+        into graph: inout PassGraph, _ plan: (SimulationStep, any MTLTexture, Pass.Plan.Stream, Read?, (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> Pass.Plan
     ) throws(RenderingError) -> (picture: any MTLTexture, last: SimulationStep) {
         let run = try session.evolve(
             owner, for: key, over: [picture.width, picture.height], clock: clock, to: frame.context.time, retakes: true, decidedBy: past, into: &graph,

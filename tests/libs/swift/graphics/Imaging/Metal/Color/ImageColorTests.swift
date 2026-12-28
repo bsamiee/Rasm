@@ -29,16 +29,13 @@ internal import Testing
 
     @Test func lightFollowsACEScctOnBothSidesOfItsKnee() async throws {
         try await graded(
-            [SIMD3(0, 0.0078125, 0.004), SIMD3(0.18, 1, 0.03125)], by: [.transfer(.acescct)],
-            showing: [SIMD3(0.072_905_5, 0.155_251_1, 0.115_066_5), SIMD3(0.413_588_4, 0.554_794_5, 0.269_406_4)])
+            [SIMD3(0, 0.0078125, 0.004), SIMD3(0.18, 1, 0.03125)], by: [.transfer(.acescct)], showing: [SIMD3(0.072_905_5, 0.155_251_1, 0.115_066_5), SIMD3(0.413_588_4, 0.554_794_5, 0.269_406_4)])
     }
 
-    @Test(arguments: [
-        (0.126_652_6, shading_transfer.arriLogc3, shading_primaries.arriWideGamut_3), (0.140_387_8, .sonySlog3, .sonySgamut3Cine), (0.149_795_6, .panasonicVlog, .panasonicVgamut)
-    ] as [(Float, shading_transfer, shading_primaries)])
-    func theGrayCardOfEachCameraArrivesAtOneLight(card: Float, curve: shading_transfer, primaries: shading_primaries) async throws {
-        try await graded([SIMD3(repeating: card)], by: ColorStep.camera(curve, primaries), showing: [SIMD3(repeating: 0.18)])
-    }
+    @Test(
+        arguments: [(0.126_652_6, shading_transfer.arriLogc3, shading_primaries.arriWideGamut_3), (0.140_387_8, .sonySlog3, .sonySgamut3Cine), (0.149_795_6, .panasonicVlog, .panasonicVgamut)]
+            as [(Float, shading_transfer, shading_primaries)]) func theGrayCardOfEachCameraArrivesAtOneLight(card: Float, curve: shading_transfer, primaries: shading_primaries) async throws
+    { try await graded([SIMD3(repeating: card)], by: ColorStep.camera(curve, primaries), showing: [SIMD3(repeating: 0.18)]) }
 
     @Test func codesOfSRGBGoStraightOnBelowZeroAsOtherHostsReadThem() async throws {
         let doubled = ColorStep(imaging_range(gain: 2, offset: 0, low: -.infinity, high: .infinity), in: .display)
@@ -46,8 +43,6 @@ internal import Testing
     }
 
     @Test func aSigmoidCurveKeepsMiddleGrayAndShowsBlackAtItsFloor() async throws {
-        try await graded(
-            [SIMD3(repeating: 0.18), .zero], by: [.tone(.sigmoid(contrast: 1.5, black: 0.002))],
-            showing: [SIMD3(repeating: 0.18), SIMD3(repeating: 0.002)])
+        try await graded([SIMD3(repeating: 0.18), .zero], by: [.tone(.sigmoid(contrast: 1.5, black: 0.002))], showing: [SIMD3(repeating: 0.18), SIMD3(repeating: 0.002)])
     }
 }

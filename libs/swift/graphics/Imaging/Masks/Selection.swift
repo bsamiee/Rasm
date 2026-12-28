@@ -26,8 +26,8 @@ extension Field {
     ) -> Self {
         Self(
             imaging_key(
-                source: 0, measure: measure, alpha: alpha, light: imaging_light_weights(light), stops: inStops ? 1 : 0, answer: answer, low: bounds.lowerBound, high: bounds.upperBound, softness: softness),
-            .field(self, at: \.source))
+                source: 0, measure: measure, alpha: alpha, light: imaging_light_weights(light), stops: inStops ? 1 : 0, answer: answer, low: bounds.lowerBound, high: bounds.upperBound,
+                softness: softness), .field(self, at: \.source))
     }
 
     public func keyed(
@@ -48,9 +48,11 @@ extension Field {
 // --- [PLANS]
 
 extension Field {
-    internal func chain(on canvas: imaging_canvas, over target: any MTLTexture, made: (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> (
-        record: LoweredRecord, pictures: [any MTLTexture]
-    ) { try AuthoredRecord(UInt32.zero, [.field(self, at: \.self)]).chain(on: canvas, over: target, types: .keys, made: made) }
+    internal func chain(
+        on canvas: imaging_canvas, over target: any MTLTexture, made: (any PictureSource) throws(RenderingError) -> any MTLTexture
+    ) throws(RenderingError) -> (record: LoweredRecord, pictures: [any MTLTexture]) {
+        try AuthoredRecord(UInt32.zero, [.field(self, at: \.self)]).chain(on: canvas, over: target, types: .keys, made: made)
+    }
 }
 
 extension AuthoredRecord {

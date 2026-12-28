@@ -7,8 +7,9 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EffectFlashesTests {
-    @Test(arguments: [Lightning(), BlockGlitch(), Lightning().limited(mix: 0.5)] as [any InlineSurfaceEffect])
-    func anEffectWithoutFlashesAsksForNoFramesAndKeepsItsPlace(_ source: any InlineSurfaceEffect) {
+    @Test(arguments: [Lightning(), BlockGlitch(), Lightning().limited(mix: 0.5)] as [any InlineSurfaceEffect]) func anEffectWithoutFlashesAsksForNoFramesAndKeepsItsPlace(
+        _ source: any InlineSurfaceEffect
+    ) {
         let effect = EffectChain.buildExpression(source)
         let steady = effect.withoutFlashes
         #expect(effect.drivers.contains(.clock))

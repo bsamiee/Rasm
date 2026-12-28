@@ -200,9 +200,7 @@ public actor PipelineLibrary {
         return try await compile(request.descriptor(in: library), label: request.function, linking: linked.isEmpty ? nil : linking)
     }
 
-    private nonisolated func compile(_ request: RenderRequest) async throws(RenderingError) -> any MTLRenderPipelineState {
-        try await compile(request.descriptor(in: library), label: request.label)
-    }
+    private nonisolated func compile(_ request: RenderRequest) async throws(RenderingError) -> any MTLRenderPipelineState { try await compile(request.descriptor(in: library), label: request.label) }
 
     private nonisolated func binaryFunction(_ name: String) async throws(RenderingError) -> any MTL4BinaryFunction {
         let descriptor = MTL4BinaryFunctionDescriptor()

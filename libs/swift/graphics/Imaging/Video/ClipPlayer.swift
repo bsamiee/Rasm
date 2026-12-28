@@ -32,9 +32,7 @@ public final class ClipPlayer: Sendable {
 
     public init(_ edit: ClipEdit) { self.edit = edit }
 
-    public func picture(at time: Duration) throws(RenderingError) -> (picture: ImageTexture, isExact: Bool)? {
-        try shot(.picture, at: time).map { shot, isExact in (shot.picture, isExact) }
-    }
+    public func picture(at time: Duration) throws(RenderingError) -> (picture: ImageTexture, isExact: Bool)? { try shot(.picture, at: time).map { shot, isExact in (shot.picture, isExact) } }
 
     package func shot(_ reading: ClipEdit.Reading, at time: Duration) throws(RenderingError) -> (shot: ClipEdit.Shot, isExact: Bool)? {
         let source = try edit.source(of: reading, at: time, shares: Self.shares)

@@ -99,8 +99,8 @@ private let shaders = """
         let count = Int(grid.x * grid.y)
         let counts = try device.buffer([UInt32](repeating: 0, count: count))
         let pass = Pass(
-            kernel, bindings: [.buffer(0): .buffer(counts), .buffer(1): .value(grid.x)], library: .pipeline(library),
-            grid: .threads(MTLSize(width: Int(grid.x), height: Int(grid.y), depth: 1)), cut: cut)
+            kernel, bindings: [.buffer(0): .buffer(counts), .buffer(1): .value(grid.x)], library: .pipeline(library), grid: .threads(MTLSize(width: Int(grid.x), height: Int(grid.y), depth: 1)),
+            cut: cut)
         let metrics = try await Renderer(device: device).run([pass], measurePasses: true)
         #expect((metrics.passTimings.count > 1) == isCut)
         #expect(Set(metrics.passTimings.map(\.label)) == [kernel])

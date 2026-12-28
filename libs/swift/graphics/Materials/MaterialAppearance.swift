@@ -14,9 +14,7 @@ internal import ShadingLayout
 public struct MaterialAppearance: Equatable, Sendable {
     public let record: imaging_appearance_measurement
 
-    public var colors: [imaging_appearance_color] {
-        withUnsafeBytes(of: record.colors) { bytes in unsafe Array(bytes.bindMemory(to: imaging_appearance_color.self).prefix(Int(record.color_count))) }
-    }
+    public var colors: [imaging_appearance_color] { withUnsafeBytes(of: record.colors) { bytes in unsafe Array(bytes.bindMemory(to: imaging_appearance_color.self).prefix(Int(record.color_count))) } }
 
     public static func == (one: Self, other: Self) -> Bool { identical(one.record, other.record) }
 }

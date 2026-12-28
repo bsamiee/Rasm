@@ -45,15 +45,11 @@ extension Storm {
         }
         var storm = shading_weather_storm()
         storm.count = UInt32(clamping: falling.count)
-        withUnsafeMutableBytes(of: &storm.spells) { held in
-            falling.withUnsafeBytes { stated in unsafe held.copyMemory(from: UnsafeRawBufferPointer(rebasing: stated.prefix(held.count))) }
-        }
+        withUnsafeMutableBytes(of: &storm.spells) { held in falling.withUnsafeBytes { stated in unsafe held.copyMemory(from: UnsafeRawBufferPointer(rebasing: stated.prefix(held.count))) } }
         return storm
     }
 
-    internal func sheltered(
-        by textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
-    ) throws(RenderingError) -> (depth: (any MTLTexture)?, view: shading_camera_view) {
+    internal func sheltered(by textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (depth: (any MTLTexture)?, view: shading_camera_view) {
         let depth = try graph.texture(of: shelter?.depth.holding(.data), over: textures, in: frame)
         switch (shelter, depth) {
         case (let shelter?, let depth?): return (depth, try shelter.camera.placed(width: depth.width, height: depth.height))

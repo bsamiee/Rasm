@@ -142,9 +142,7 @@ extension RenderingError {
         }
     }
 
-    @unsafe package static func settling<Report>(
-        _ call: (UnsafeMutablePointer<Report?>) -> scheduling_status, as failure: (scheduling_status, Report) -> Self
-    ) throws(Self) {
+    @unsafe package static func settling<Report>(_ call: (UnsafeMutablePointer<Report?>) -> scheduling_status, as failure: (scheduling_status, Report) -> Self) throws(Self) {
         var report: Report?
         let status = unsafe call(&report)
         let reported = unsafe report.map { report in unsafe failure(status, report) }

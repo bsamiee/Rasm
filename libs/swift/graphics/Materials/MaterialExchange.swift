@@ -87,8 +87,7 @@ struct MeasuredPicture: Sendable {
         func range(_ lane: Int) -> ClosedRange<Float> { least[lane]...max(least[lane], most[lane]) }
 
         func joined(_ other: Self) -> Self {
-            Self(
-                least: pointwiseMin(least, other.least), most: pointwiseMax(most, other.most), sum: sum + other.sum, count: count + other.count, isPartClear: isPartClear || other.isPartClear)
+            Self(least: pointwiseMin(least, other.least), most: pointwiseMax(most, other.most), sum: sum + other.sum, count: count + other.count, isPartClear: isPartClear || other.isPartClear)
         }
     }
 
@@ -120,8 +119,7 @@ struct MeasuredPicture: Sendable {
         let isHeld = SIMD4<Float>((0..<4).map { lane -> Float in (lane < 3 && picture.isColor ? isColorful : varies(lane)) ? 1 : 0 })
         let gain: SIMD4<Float> = picture.isWhole ? .one : isHeld / scale
         let start: SIMD4<Float> = 1 - isHeld - offset / scale * isHeld
-        return PictureFile(
-            name: "\(stem)_\(picture.suffix).png", lanes: varies(3) ? 4 : 3, isDeep: picture.isDeep, isColor: picture.isColor, gain: gain, offset: picture.isWhole ? .zero : start)
+        return PictureFile(name: "\(stem)_\(picture.suffix).png", lanes: varies(3) ? 4 : 3, isDeep: picture.isDeep, isColor: picture.isColor, gain: gain, offset: picture.isWhole ? .zero : start)
     }
 }
 
@@ -150,7 +148,9 @@ extension MaterialBake {
                 let surface = lower(texel.texel)
                 (texel.isCovered ? reads.indices : 0..<0).forEach { index in held[index].take(reads[index](surface)) }
             }
-        } take: { parts in bounds = parts.reduce(bounds) { held, part in zip(held, part).map { one, other in one.joined(other) } } }
+        } take: { parts in
+            bounds = parts.reduce(bounds) { held, part in zip(held, part).map { one, other in one.joined(other) } }
+        }
         return bounds
     }
 
@@ -169,8 +169,7 @@ extension MaterialBake {
 
     func texels<Part: Sendable>(
         within measure: material_measure, of wanted: UInt64 = MaterialBake.read, isWhole: Bool = false, progress: (@Sendable (Double) async -> Void)? = nil,
-        _ read: @escaping @Sendable ([(texel: material_texel, isCovered: Bool)]) -> Part,
-        take: ([Part]) async throws(RenderingError) -> Void
+        _ read: @escaping @Sendable ([(texel: material_texel, isCovered: Bool)]) -> Part, take: ([Part]) async throws(RenderingError) -> Void
     ) async throws(RenderingError) {
         let varying = measure.varying & wanted
         let (uniform, mask, isLaid) = (measure.least, isWhole ? max(varying, 1) : varying, domain.positions != nil)

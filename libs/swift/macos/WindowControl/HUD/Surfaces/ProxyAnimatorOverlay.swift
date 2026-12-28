@@ -127,9 +127,8 @@ public struct WindowProxy: View {
     }
 
     public var body: some View {
-        RegionSurface(
-            travel.groups(showing: picture, arriving: arriving, at: progress, as: mode, style, looks: looks, moves: motionPolicy.permitsMotion), onPresentation: onPresentation
-        ).environment(\.layoutDirection, .leftToRight)
+        RegionSurface(travel.groups(showing: picture, arriving: arriving, at: progress, as: mode, style, looks: looks, moves: motionPolicy.permitsMotion), onPresentation: onPresentation).environment(
+            \.layoutDirection, .leftToRight)
     }
 }
 
@@ -178,9 +177,7 @@ struct WindowMove: Identifiable, Equatable, Sendable {
         let travels = moves.map { move in move.travel(in: .zero) }
         let canvas = travels.reduce(CGRect.null) { bounds, travel in bounds.union(travel.canvas(margin: travel.margin(looks: looks, as: mode, style) + bleed)) }
         let replacesWindows = rendering == .shader || travels.contains { travel in looks.proxy(travel, mode, style).way != .moving }
-        panel = SurfacePanel(profile: .hudOverlay(), host: host) {
-            ProxyAnimationView(animation: animation, canvas: canvas, style: style, looks: looks, mode: mode, replacesWindows: replacesWindows)
-        }
+        panel = SurfacePanel(profile: .hudOverlay(), host: host) { ProxyAnimationView(animation: animation, canvas: canvas, style: style, looks: looks, mode: mode, replacesWindows: replacesWindows) }
         frame = canvas.applying(.quartzToAppKit)
     }
 
@@ -275,8 +272,7 @@ extension WindowTravel {
 
     fileprivate func grown(by margin: CGFloat) -> Self {
         let scale = CGSize(width: to.width / max(from.width, 1), height: to.height / max(from.height, 1))
-        return Self(
-            from: from.insetBy(dx: -margin, dy: -margin), to: to.insetBy(dx: -margin * scale.width, dy: -margin * scale.height), cornerRadii: cornerRadii, vanishes: vanishes)
+        return Self(from: from.insetBy(dx: -margin, dy: -margin), to: to.insetBy(dx: -margin * scale.width, dy: -margin * scale.height), cornerRadii: cornerRadii, vanishes: vanishes)
     }
 
     fileprivate func canvas(margin: CGFloat) -> CGRect {
@@ -357,9 +353,7 @@ extension WindowProxyStyle {
                 kept: travel.vanishes ? 0 : 1)
             return WindowProxyLook(transition: genie, way: .carried, layer: layer)
         case .pixelate:
-            let pixels = PictureTransition<FlatGeometry>.pixelate.with { picture in
-                picture.scene.camera.mosaic = pixelBlockSize * (1 + clampedHUDMetric(pixelBlockGrowth ?? 8)) / side
-            }
+            let pixels = PictureTransition<FlatGeometry>.pixelate.with { picture in picture.scene.camera.mosaic = pixelBlockSize * (1 + clampedHUDMetric(pixelBlockGrowth ?? 8)) / side }
             return WindowProxyLook(transition: pixels, layer: layer)
         case .dissolve:
             let grains = PictureTransition<FlatGeometry>.linearWipe.with { picture in

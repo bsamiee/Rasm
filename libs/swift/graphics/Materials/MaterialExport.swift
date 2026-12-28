@@ -50,13 +50,13 @@ extension MaterialBake {
         case .usd?: return try await writeUsd(to: url, on: vertices, from: found, progress: progress)
         case .materialX?: return try await writeMaterialX(to: url, from: found, progress: progress)
         case .properties?: return try await writeProperties(to: url, from: found, progress: progress)
-        case nil: throw .refused(RenderingError.Refusal(.unsupported, stating: "\(url.lastPathComponent) ends on \(kind), and a material is written as \(MaterialFormat.allCases.flatMap(\.extensions).formatted())"))
+        case nil:
+            throw .refused(
+                RenderingError.Refusal(.unsupported, stating: "\(url.lastPathComponent) ends on \(kind), and a material is written as \(MaterialFormat.allCases.flatMap(\.extensions).formatted())"))
         }
     }
 
-    @concurrent public func write(
-        _ profile: TextureProfile, to folder: URL, named stem: String, progress: (@Sendable (Double) async -> Void)? = nil
-    ) async throws(RenderingError) -> [URL] {
+    @concurrent public func write(_ profile: TextureProfile, to folder: URL, named stem: String, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> [URL] {
         let found = try await findings()
         let surface = TextureProfile.Surface(profile, of: found)
         let constants = found.fields(over: domain, white: surface.white) { property in surface.isStated(property, in: library) }
@@ -64,7 +64,8 @@ extension MaterialBake {
         let pictures = profile.files.map { file -> (file: PictureFile, read: @Sendable (material_texel) -> SIMD4<Float>) in
             let ranges = file.packing.enumerated().map { place, lane -> ClosedRange<Float> in
                 let known: ClosedRange<Float>? = found.limits(of: lane, isColor: file.isColor && place < 3)
-                let reached: [ClosedRange<Float>] = known.map { known in [known] } ?? surface.sources(of: lane.property).map { source in endless[source]?.range(lane.index) ?? found.range(source, lane: lane.index) }
+                let reached: [ClosedRange<Float>] =
+                    known.map { known in [known] } ?? surface.sources(of: lane.property).map { source in endless[source]?.range(lane.index) ?? found.range(source, lane: lane.index) }
                 return (reached.map(\.lowerBound).min() ?? 0)...(reached.map(\.upperBound).max() ?? 0)
             }
             return (file: file.stored(as: "\(stem)_\(file.suffix).png", in: ranges, stating: constants + found.fields(of: file, in: ranges)), read: file.reading)
@@ -80,11 +81,10 @@ extension MaterialBake {
         let varying = found.varying
         let properties = varying.isEmpty ? [.base] : varying
         let channels = properties.compactMap { property in library.properties[property] }
-        let layers = channels.map { channel in
-            OpenEXR.Layer(channel.exchange, channels: Array((channel.isColor ? ["R", "G", "B", "A"] : ["X", "Y", "Z", "W"]).prefix(channel.lanes)))
-        }
+        let layers = channels.map { channel in OpenEXR.Layer(channel.exchange, channels: Array((channel.isColor ? ["R", "G", "B", "A"] : ["X", "Y", "Z", "W"]).prefix(channel.lanes))) }
         let described = try RenderingError.bridging(as: RenderingError.unwritten) { try JSONEncoder().encode(channels.map(MaterialFindings.Description.init)) }
-        let stated: [(String, String)] = [("colorInteropID", "data"), ("material:properties", String(decoding: described, as: UTF8.self))] + found.fields(over: domain, white: nil) { property in !properties.contains(property) }
+        let stated: [(String, String)] =
+            [("colorInteropID", "data"), ("material:properties", String(decoding: described, as: UTF8.self))] + found.fields(over: domain, white: nil) { property in !properties.contains(property) }
         let file = OpenEXR(width: domain.width, height: domain.height, layers: layers, attributes: OrderedDictionary(uniqueKeysWithValues: stated))
         try await file.write(to: url, linesAtOnce: linesAtOnce) { lines async throws(RenderingError) in
             let band = try await band(lines, of: properties)
@@ -104,7 +104,7 @@ extension MaterialBake {
                 values.lazy.filter { value in simd_reduce_max(simd_abs(value)) < .greatestFiniteMagnitude }.reduce(into: MeasuredPicture.Bounds()) { held, value in held.take(value) }
             }.merging(bounds) { one, other in one.joined(other) }
         }
-        return bounds.filter { _, bounds in bounds.count > 0 }
+        return bounds.filter { _, bounds in !bounds.isEmpty }
     }
 
     func findings() async throws(RenderingError) -> MaterialFindings {
@@ -119,8 +119,8 @@ extension MaterialBake {
                 return isPart(metals[texel]) && max(abs(apart.x), abs(apart.y), abs(apart.z)) > 1 / 255
             }
             let tests: [MaterialDelivery.Condition: () -> Bool] = [
-                .mixed: { metals.indices.contains(where: isMixed) }, .partClear: { values(.transmission).contains(where: isPart) },
-                .partScattering: { values(.subsurface).contains(where: isPart) }, .covered: { zip(values(.height), values(.coat_height)).contains { body, top in body.x != top.x } }
+                .mixed: { metals.indices.contains(where: isMixed) }, .partClear: { values(.transmission).contains(where: isPart) }, .partScattering: { values(.subsurface).contains(where: isPart) },
+                .covered: { zip(values(.height), values(.coat_height)).contains { body, top in body.x != top.x } }
             ]
             let met = tests.filter { condition, holds in !seen.contains(condition) && holds() }.keys
             seen.formUnion(met)
@@ -130,13 +130,9 @@ extension MaterialBake {
 
     func bands(
         of properties: some Collection<material_property>, progress: (@Sendable (Double) async -> Void)? = nil, _ body: ([material_property: [SIMD4<Float>]]) async throws(RenderingError) -> Void
-    ) async throws(RenderingError) {
-        try await bands(over: 0..<domain.height, progress: progress) { lines async throws(RenderingError) in try await body(try await band(lines, of: properties)) }
-    }
+    ) async throws(RenderingError) { try await bands(over: 0..<domain.height, progress: progress) { lines async throws(RenderingError) in try await body(try await band(lines, of: properties)) } }
 
-    func bands(
-        over height: Range<Int>, progress: (@Sendable (Double) async -> Void)?, _ body: (Range<Int>) async throws(RenderingError) -> Void
-    ) async throws(RenderingError) {
+    func bands(over height: Range<Int>, progress: (@Sendable (Double) async -> Void)?, _ body: (Range<Int>) async throws(RenderingError) -> Void) async throws(RenderingError) {
         try await stride(from: height.lowerBound, to: height.upperBound, by: linesAtOnce).async.forEach { start async throws(RenderingError) in
             let lines = start..<min(height.upperBound, start + linesAtOnce)
             try await body(lines)
@@ -163,7 +159,9 @@ extension MTLTexture {
     func texels(slice: Int) -> [SIMD4<Float>] {
         var texels = [SIMD4<Float>](repeating: .zero, count: width * height)
         texels.withUnsafeMutableBytes { bytes in
-            unsafe bytes.baseAddress.map { first in unsafe getBytes(first, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, bytesPerImage: 0, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, slice: slice) }
+            unsafe bytes.baseAddress.map { first in
+                unsafe getBytes(first, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, bytesPerImage: 0, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, slice: slice)
+            }
         }
         return texels
     }

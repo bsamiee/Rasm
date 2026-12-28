@@ -52,12 +52,11 @@ public import SwiftUI
                 row.seed &+= seed
                 return row
             }
-            let seen = look.elements.isEmpty && look.glass.count > 0 ? imaging_lamp.sun : .disc
+            let seen = look.elements.isEmpty && !look.glass.isEmpty ? imaging_lamp.sun : .disc
             drawn.lamps = lamps.map { lamp in
                 let (place, color) = (lamp.position.point(in: size, following: frame.context.interaction), lamp.tint.sRGB(in: frame.context))
                 let light = lamp.intensity * color.w * SIMD3(color.x * seen.light.x, color.y * seen.light.y, color.z * seen.light.z)
-                var source = imaging_lamp(
-                    at: CGPoint(x: pixels * (place.x + CGFloat(corner.x)), y: pixels * (place.y + CGFloat(corner.y))), light: light, radius: unit * (lamp.radius ?? seen.radius))
+                var source = imaging_lamp(at: CGPoint(x: pixels * (place.x + CGFloat(corner.x)), y: pixels * (place.y + CGFloat(corner.y))), light: light, radius: unit * (lamp.radius ?? seen.radius))
                 source.measured = lamp.measured
                 return source
             }
@@ -92,9 +91,7 @@ public import SwiftUI
         case (true, _): return try reach(of: draws(in: frame), in: frame)
         case (false, nil): return .whole
         case (false, let survey?):
-            let reaches = try flares.map { flare throws(RenderingError) in
-                try flare.plan(size: frame.pixels, reading: .expected([.scene, .before]), halved: survey.halvings).reach
-            }
+            let reaches = try flares.map { flare throws(RenderingError) in try flare.plan(size: frame.pixels, reading: .expected([.scene, .before]), halved: survey.halvings).reach }
             return reaches.reduce(PictureWindows.Reach.none, +)
         }
     }
@@ -114,8 +111,7 @@ public import SwiftUI
             let seen = frame.held == nil ? input : scene ?? input
             let drawn: [Pass] = zip(flares, zip([input] + steps, steps + [output])).map { flare, ends in
                 .plan(
-                    flare.plan(
-                        reading: [.scene: .texture(seen), .before: .texture(ends.0)], halved: frame.held?.halvings ?? 0, from: part.origin, in: part.whole, writing: [.light: .texture(ends.1)]))
+                    flare.plan(reading: [.scene: .texture(seen), .before: .texture(ends.0)], halved: frame.held?.halvings ?? 0, from: part.origin, in: part.whole, writing: [.light: .texture(ends.1)]))
             }
             return kept + drawn
         }

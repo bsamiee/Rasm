@@ -7,7 +7,7 @@ public import Rendering
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public protocol FieldSource: Codable, Hashable, Sendable {
-    associatedtype Reading: Codable & Hashable & Sendable
+    associatedtype Reading: Codable, Hashable, Sendable
 
     var drivers: EffectDriver { get }
 
@@ -107,8 +107,7 @@ extension PassGraph {
             let whole = EffectFrame(size: frame.bounds.size, context: frame.context, budget: frame.budget)
             let field = try reading.field(of: textures, in: whole, into: &self)
             return try picture(of: field, over: textures, format: .rgba16Float, in: whole)
-        default:
-            throw .refused(.init(.missing, at: String(describing: type(of: made)), stating: "SwiftUI alone draws this picture. State it as a CGImage, a file or a texture"))
+        default: throw .refused(.init(.missing, at: String(describing: type(of: made)), stating: "SwiftUI alone draws this picture. State it as a CGImage, a file or a texture"))
         }
     }
 }

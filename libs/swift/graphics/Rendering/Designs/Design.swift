@@ -33,7 +33,9 @@ public struct Design: Equatable, Sendable {
     }
 
     public init(_ text: String, relativeTo directory: URL? = nil, holding held: [String: FieldPicture] = [:]) throws(RenderingError) {
-        let content = try RenderingError.bridging(as: { error in .refused(.init(.malformed, stating: "The design is no JSON: \(error)")) }) { try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) }
+        let content = try RenderingError.bridging(as: { error in .refused(.init(.malformed, stating: "The design is no JSON: \(error)")) }) {
+            try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        }
         try RenderingError.require(content.entries != nil, .malformed, stating: "A design is one JSON object")
         self.init(content, relativeTo: directory, holding: held)
     }
@@ -97,8 +99,7 @@ extension Design {
         switch edit {
         case .write(let place, let value): try setting(place, to: value, knowing: catalog)
         case .copy(let source, let place): try changed(at: place, knowing: catalog) { _ throws(RenderingError) in try content.setting(stated(at: source), at: place) }
-        case .move(let source, let place):
-            try changed(at: place, knowing: catalog) { _ throws(RenderingError) in try content.setting(nil, at: source)?.setting(stated(at: source), at: place) }
+        case .move(let source, let place): try changed(at: place, knowing: catalog) { _ throws(RenderingError) in try content.setting(nil, at: source)?.setting(stated(at: source), at: place) }
         case .remove(let place): try changed(at: place, knowing: catalog) { _ throws(RenderingError) in try content.setting(nil, at: place) }
         }
     }

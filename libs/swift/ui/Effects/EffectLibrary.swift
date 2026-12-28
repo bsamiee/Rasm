@@ -91,7 +91,5 @@ public enum EffectLibrary: Sendable {
         try encode(imported + passes(linear.input ?? source, linear.output ?? destination, &graph) + presented, into: &graph)
     }
 
-    internal static func encode(_ passes: [Pass], into graph: inout PassGraph, label: String? = nil) throws(RenderingError) {
-        try graph.encode(passes, bundle: bundle, label: label)
-    }
+    internal static func encode(_ passes: [Pass], into graph: inout PassGraph, label: String? = nil) throws(RenderingError) { try graph.encode(passes, bundle: bundle, label: label) }
 }

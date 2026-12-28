@@ -224,7 +224,9 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
         return Pass.Plan(
             size: SIMD2(target.width, target.height), reading: Dictionary(uniqueKeysWithValues: reading), writing: [effect_layer_sheet_role.target: .texture(target)],
             library: .bundle(EffectLibrary.bundle)
-        ) { request, storage, bytes, refusal in unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: sheet) { sheet in unsafe effect_layer_sheet_plan(sheet, request, storage, bytes, refusal) } } }
+        ) { request, storage, bytes, refusal in
+            unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: sheet) { sheet in unsafe effect_layer_sheet_plan(sheet, request, storage, bytes, refusal) } }
+        }
     }
 }
 
@@ -233,9 +235,7 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
 extension LayerStyle {
     fileprivate var fillsRegion: Bool { line == nil && style.side == effect_layer_style_side_over }
 
-    fileprivate var solid: Self {
-        with { style in style.line?.line.opacity = line.map { line in line.line.opacity.replacing(with: 1, where: line.line.opacity .> 0) } ?? .zero }
-    }
+    fileprivate var solid: Self { with { style in style.line?.line.opacity = line.map { line in line.line.opacity.replacing(with: 1, where: line.line.opacity .> 0) } ?? .zero } }
 }
 
 extension PairedTransition {

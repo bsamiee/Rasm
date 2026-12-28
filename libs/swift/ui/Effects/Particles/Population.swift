@@ -97,7 +97,7 @@ extension SurfaceEffect where Self == Population {
     public static var dust: Self {
         Self(
             Scatter(spacing: 0.034, size: 0.002, brightness: -2.6, levels: 3, growth: 0.45, rise: 0.8, parallax: 0.4, seed: 17),
-            sprite: .disc.with { sprite in (sprite.wind, sprite.softness, sprite.additivity) = (effect_population_wind(strength: 0.01, eddy: 0.2, evolution: 0), 1, 1) }, speed: 0.02, direction: .degrees(40),
-            colors: [.stated(Color(red: 1, green: 0.87, blue: 0.7))])
+            sprite: .disc.with { sprite in (sprite.wind, sprite.softness, sprite.additivity) = (effect_population_wind(strength: 0.01, eddy: 0.2, evolution: 0), 1, 1) }, speed: 0.02,
+            direction: .degrees(40), colors: [.stated(Color(red: 1, green: 0.87, blue: 0.7))])
     }
 }

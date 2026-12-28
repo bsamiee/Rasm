@@ -98,7 +98,7 @@ internal import Synchronization
     ) -> Pass.Plan {
         let reading = pictures.merging([path.standard.raster.lines > 0 ? .picture : .shown: light]) { _, light in light }
         return Pass.Plan(
-            unsafe imaging_video_plan, record(over: light, at: time, step), size: SIMD2(light.width, light.height), reading: reading.mapValues { .texture($0) },
-            writing: [.seen: .texture(picture)], stream: stream, step: step.index, library: .imaging)
+            unsafe imaging_video_plan, record(over: light, at: time, step), size: SIMD2(light.width, light.height), reading: reading.mapValues { .texture($0) }, writing: [.seen: .texture(picture)],
+            stream: stream, step: step.index, library: .imaging)
     }
 }

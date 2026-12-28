@@ -43,8 +43,7 @@ extension Stage {
         }
         let mesh = try ViewportMesh(
             positions: places.flatMap { place in corners.map { corner in place + corner } }, triangles: places.indices.flatMap { index in box.map { corner in UInt32(8 * index) + corner } },
-            colors: colors, parts: places.indices.flatMap { index in repeatElement(UInt32(index), count: 12) },
-            on: device)
+            colors: colors, parts: places.indices.flatMap { index in repeatElement(UInt32(index), count: 12) }, on: device)
         return [mesh]
     }
 
@@ -82,7 +81,9 @@ extension Stage {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Workload {
-    private static func surface(_ regime: String, _ draw: @escaping @Sendable (_ surface: ViewportSurfaces, _ stage: Stage, _ step: Int, _ graph: inout PassGraph) throws(RenderingError) -> Void) -> Self {
+    private static func surface(
+        _ regime: String, _ draw: @escaping @Sendable (_ surface: ViewportSurfaces, _ stage: Stage, _ step: Int, _ graph: inout PassGraph) throws(RenderingError) -> Void
+    ) -> Self {
         Self("ViewportSurfaces", regime) { stage in
             let surface = try await stage.surface()
             return { step, graph throws(RenderingError) in try draw(surface, stage, step, &graph) }
@@ -174,9 +175,7 @@ extension Workload {
             return try surface.sunlight(from: path, as: hours, through: scene, total: total, into: values)
         }
         daylight("8-sky-rays") { surface, scene, total, values, step throws(RenderingError) in
-            let sky = viewport_exposure.standard.with { exposure in
-                (exposure.up, exposure.reading, exposure.rays, exposure.contrast, exposure.sequence) = (up, .share, 8, 0.6, UInt32(8 * step))
-            }
+            let sky = viewport_exposure.standard.with { exposure in (exposure.up, exposure.reading, exposure.rays, exposure.contrast, exposure.sequence) = (up, .share, 8, 0.6, UInt32(8 * step)) }
             return try surface.skyExposure(as: sky, through: scene, total: total, into: values)
         }
 
@@ -247,18 +246,14 @@ extension Workload {
             "slope": (slope, ColorScale(0...(.pi), colors: heat)), "aspect": (aspect, ColorScale(0...(2 * .pi), colors: heat)), "reflected-lines": (mirrored, .reflectionLines())
         ]
         measures.map { name, row in
-            surface("measured-as-\(name)") { surface, stage, _, graph throws(RenderingError) in
-                try graph.encode(surface.colored(by: row.measure, in: row.colors, into: stage.output, graph: &graph))
-            }
+            surface("measured-as-\(name)") { surface, stage, _, graph throws(RenderingError) in try graph.encode(surface.colored(by: row.measure, in: row.colors, into: stage.output, graph: &graph)) }
         }
         let maps: KeyValuePairs<String, viewport_texture_map> = ["color": .color, "normal": .normal]
         maps.map { name, map in
             Self("ViewportSurfaces", "textured-with-\(name)") { stage in
                 let tile = try await stage.picture(.rgba16, SIMD2(256, 256)) { place in SIMD4<Float16>(SIMD4(0.5 * (Stage.normal(place) + 1), 1)) }
                 let (surface, texture) = (try await stage.surface(), viewport_texture.repeated(every: 0.5, as: map).with { texture in (texture.turn, texture.shifting) = (0.26, 0.8) })
-                return { _, graph throws(RenderingError) in
-                    try graph.encode(.plan(surface.textured(with: tile, version: 1, as: texture, graph: &graph).toned(.captured, into: stage.output)))
-                }
+                return { _, graph throws(RenderingError) in try graph.encode(.plan(surface.textured(with: tile, version: 1, as: texture, graph: &graph).toned(.captured, into: stage.output))) }
             }.shows(light: 0.1...3, detail: 1e-4...3, changed: 0.9...1)
         }
 
@@ -300,7 +295,9 @@ extension Workload {
             let depths = try await stage.depths()
             return { _, graph throws(RenderingError) in
                 try graph.encode(
-                    .plan(reconstruction_frame_history.live.plan(seeing: view, reading: [.depth: depths, .identifiers: identifiers], moved: objects, writing: [.motion: stage.output, .reactive: reactive])))
+                    .plan(
+                        reconstruction_frame_history.live.plan(
+                            seeing: view, reading: [.depth: depths, .identifiers: identifiers], moved: objects, writing: [.motion: stage.output, .reactive: reactive])))
             }
         }.shows(light: -60...60, detail: 1e-3...50, changed: 0.9...1)
     }

@@ -114,7 +114,8 @@ extension Workload {
         Self(
             drifting(512).with { system in
                 let pixel: Float = 1 / 1_080
-                system.forces.insert(.init(simulation_particle_flock(reach: 48 * pixel, heeded: 0, separation: 1.2 * pixel * pixel, alignment: 0.7, cohesion: 0.5, core: pixel, sight: .pi, others: 0)), at: 0)
+                system.forces.insert(
+                    .init(simulation_particle_flock(reach: 48 * pixel, heeded: 0, separation: 1.2 * pixel * pixel, alignment: 0.7, cohesion: 0.5, core: pixel, sight: .pi, others: 0)), at: 0)
             }, "flock-of-512"
         ).shows(light: 0.9...2, detail: 0.9...1.6, changed: 1e-5...0.98)
         Self(

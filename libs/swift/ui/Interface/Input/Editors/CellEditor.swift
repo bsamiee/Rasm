@@ -25,9 +25,7 @@ public struct CellEditor: View {
     private let paint: (([Int]) -> Void)?
     private let onEditingChanged: (Bool) -> Void
 
-    public init(
-        _ title: Text, columns: Int, marks: [Mark], side: CGFloat = 20, onEditingChanged: @escaping (Bool) -> Void = { _ in }, paint: ((_ cells: [Int]) -> Void)? = nil
-    ) {
+    public init(_ title: Text, columns: Int, marks: [Mark], side: CGFloat = 20, onEditingChanged: @escaping (Bool) -> Void = { _ in }, paint: ((_ cells: [Int]) -> Void)? = nil) {
         (self.title, self.columns, self.marks, self.side) = (title, max(1, columns), marks, side)
         (self.onEditingChanged, self.paint) = (onEditingChanged, paint)
     }
@@ -40,26 +38,24 @@ public struct CellEditor: View {
         let focus = isFocused ? held : nil
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             title.font(theme.typography.callout).foregroundStyle(.theme(isEnabled ? .primary : .disabled)).accessibilityHidden(true)
-            Canvas { context, size in draw(in: context, size: size, around: focus) }.aspectRatio(CGFloat(columns) / CGFloat(rows), contentMode: .fit).frame(maxWidth: CGFloat(columns) * side).contentShape(
-                [.interaction, .focusEffect], .rect
-            ).onGeometryChange(for: CGSize.self) { geometry in
-                geometry.size
-            } action: { measured in
-                size = measured
-            }.pointerDrag(Drag.Configuration(minimumDistance: 0), isEnabled: isEditable, onTransition: drag).focusable(isEditable).focused($isFocused).onRovingMoveCommand(perform: move).onKeyPress(
-                keys: [.space, .return]
-            ) { _ in
-                held.map(press)
-                return .handled
-            }.accessibilityElement(children: .contain).accessibilityLabel(title).accessibilityChildren {
-                ForEach(marks.enumerated(), id: \.offset) { cell, mark in
-                    Button {
-                        press(cell)
-                    } label: {
-                        Text("Row \(cell / columns + 1), column \(cell % columns + 1)", bundle: .module)
-                    }.accessibilityValue(Text(verbatim: mark.name ?? "")).accessibilityAddTraits(mark.isFilled ? .isSelected : []).disabled(!isEditable)
+            Canvas { context, size in draw(in: context, size: size, around: focus) }.aspectRatio(CGFloat(columns) / CGFloat(rows), contentMode: .fit).frame(maxWidth: CGFloat(columns) * side)
+                .contentShape([.interaction, .focusEffect], .rect).onGeometryChange(for: CGSize.self) { geometry in
+                    geometry.size
+                } action: { measured in
+                    size = measured
+                }.pointerDrag(Drag.Configuration(minimumDistance: 0), isEnabled: isEditable, onTransition: drag).focusable(isEditable).focused($isFocused).onRovingMoveCommand(perform: move)
+                .onKeyPress(keys: [.space, .return]) { _ in
+                    held.map(press)
+                    return .handled
+                }.accessibilityElement(children: .contain).accessibilityLabel(title).accessibilityChildren {
+                    ForEach(marks.enumerated(), id: \.offset) { cell, mark in
+                        Button {
+                            press(cell)
+                        } label: {
+                            Text("Row \(cell / columns + 1), column \(cell % columns + 1)", bundle: .module)
+                        }.accessibilityValue(Text(verbatim: mark.name ?? "")).accessibilityAddTraits(mark.isFilled ? .isSelected : []).disabled(!isEditable)
+                    }
                 }
-            }
         }
     }
 
@@ -99,8 +95,8 @@ public struct CellEditor: View {
     }
 
     private func cell(at place: CGPoint) -> Int {
-        let across: Int = Int((place.x / max(size.width, 1) * CGFloat(columns)).rounded(.down))
-        let down: Int = Int((place.y / max(size.height, 1) * CGFloat(rows)).rounded(.down))
+        let across = Int((place.x / max(size.width, 1) * CGFloat(columns)).rounded(.down))
+        let down = Int((place.y / max(size.height, 1) * CGFloat(rows)).rounded(.down))
         return min(max(down, 0), rows - 1) * columns + min(max(across, 0), columns - 1)
     }
 

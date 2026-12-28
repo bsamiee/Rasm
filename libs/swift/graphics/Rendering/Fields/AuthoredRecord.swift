@@ -52,9 +52,7 @@ public struct AuthoredRecord: Equatable, Sendable {
 
         internal init(offset: Int, _ content: Content, in row: Row? = nil) { (self.offset, self.content, self.row) = (offset, content, row) }
 
-        internal func moved(by start: Int) -> Self {
-            Self(offset: row == nil ? offset + start : offset, content, in: row.map { row in Row(list: row.list + start, index: row.index) })
-        }
+        internal func moved(by start: Int) -> Self { Self(offset: row == nil ? offset + start : offset, content, in: row.map { row in Row(list: row.list + start, index: row.index) }) }
 
         internal func placed(in row: Row?) -> Self { Self(offset: offset, content, in: row) }
 

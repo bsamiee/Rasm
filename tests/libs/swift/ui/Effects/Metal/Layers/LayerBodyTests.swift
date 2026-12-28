@@ -21,17 +21,15 @@ import simd
         return material
     }
 
-    private static func pane(corners: EffectLength = 0, profile: LayerProfile = LayerProfile(dome: .share(0.24)), backing: LayerBacking = LayerBacking(), material: LayerMaterial = Self.glass()) -> LayerBody {
-        LayerBody(outline: .rounded(.even(corners)), surface: LayerSurface(profile: profile, material: material, backing: backing, lighting: Self.dark))
-    }
+    private static func pane(
+        corners: EffectLength = 0, profile: LayerProfile = LayerProfile(dome: .share(0.24)), backing: LayerBacking = LayerBacking(), material: LayerMaterial = Self.glass()
+    ) -> LayerBody { LayerBody(outline: .rounded(.even(corners)), surface: LayerSurface(profile: profile, material: material, backing: backing, lighting: Self.dark)) }
 
     private static let lens = LayerProfile(rise: 10, width: .share(0.125), cornerShare: 1)
 
-    @Test(
-        arguments: [
-            Self.pane(corners: 24, material: Self.glass(dispersion: 4)), Self.pane(corners: 24, profile: Self.lens, backing: LayerBacking(thickness: 10), material: Self.glass(dispersion: 1.8))
-        ]) func refractsInteriorWhilePreservingCornersAndPremultipliedAlpha(_ body: LayerBody) async throws
-    {
+    @Test(arguments: [
+        Self.pane(corners: 24, material: Self.glass(dispersion: 4)), Self.pane(corners: 24, profile: Self.lens, backing: LayerBacking(thickness: 10), material: Self.glass(dispersion: 1.8))
+    ]) func refractsInteriorWhilePreservingCornersAndPremultipliedAlpha(_ body: LayerBody) async throws {
         let (side, radius) = (64, 24.0)
         let source = try GPU.current.device.texture(.rgba8, side, side) { x, y in ((x / 4) + (y / 4)).isMultiple(of: 2) ? SIMD4<UInt8>(110, 30, 20, 128) : SIMD4(40, 140, 220, 255) }
         let input = try source.raster(.rgba8).values
@@ -47,17 +45,17 @@ import simd
         #expect(zip(input, output).contains { before, after in abs(Int(before.w) - Int(after.w)) > 2 })
     }
 
-    @Test(arguments: [Self.pane(material: Self.glass(index: 1)), Self.pane(corners: 8, profile: Self.lens, material: Self.glass(index: 1))]) func glassAsThinAsAirMovesNothing(_ body: LayerBody) async throws {
+    @Test(arguments: [Self.pane(material: Self.glass(index: 1)), Self.pane(corners: 8, profile: Self.lens, material: Self.glass(index: 1))]) func glassAsThinAsAirMovesNothing(
+        _ body: LayerBody
+    ) async throws {
         let positions = try await body.sampledPositions(width: 128, height: 64)
         #expect(try positions.farthest() < 0.5)
     }
 
-    @Test(
-        arguments: [
-            Self.pane(corners: 8), Self.pane(corners: 8, profile: Self.lens, backing: LayerBacking(thickness: 10)),
-            Self.pane(corners: 8, profile: LayerProfile(rise: 10, width: 20), backing: LayerBacking(thickness: 10, distance: 12))
-        ]) func mirroredPixelsLookAtMirroredPlaces(_ body: LayerBody) async throws
-    {
+    @Test(arguments: [
+        Self.pane(corners: 8), Self.pane(corners: 8, profile: Self.lens, backing: LayerBacking(thickness: 10)),
+        Self.pane(corners: 8, profile: LayerProfile(rise: 10, width: 20), backing: LayerBacking(thickness: 10, distance: 12))
+    ]) func mirroredPixelsLookAtMirroredPlaces(_ body: LayerBody) async throws {
         let positions = try await body.sampledPositions(width: 128, height: 64)
         let (width, height) = (positions.width, positions.height)
         #expect(try positions.farthest() > 1)

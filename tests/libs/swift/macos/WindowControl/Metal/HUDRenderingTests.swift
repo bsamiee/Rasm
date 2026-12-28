@@ -37,7 +37,8 @@ internal import simd
         return try target.raster(.rgba16)
     }
 
-    @Test(arguments: [SIMD2(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)].enumerated().map { slot, way in (slot, way) }) func theMenuColorsTheChosenSlotAlone(slot: Int, way: SIMD2<Int>) async throws {
+    @Test(arguments: [SIMD2(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)].enumerated().map { slot, way in (slot, way) }) func theMenuColorsTheChosenSlotAlone(slot: Int, way: SIMD2<Int>) async throws
+    {
         let looks = OverlayLooks(menu: { part, _ in
             switch part {
             case .ring: [LayerBody(surface: nil, styles: [.fill(.stated(.blue))])]
@@ -138,7 +139,8 @@ internal import simd
 
     private func border(_ configuration: FocusBorderConfiguration, at time: Double = 0, isStill: Bool = false) async throws -> Raster<SIMD4<Float16>> {
         let window = WindowSnapshot(
-            id: 1, pid: 100, bundleID: "com.example.Editor", appName: "Editor", title: "Document", frame: CGRect(x: 12, y: 20, width: 40, height: 24), displayID: 1, spaceID: 1, cornerRadii: .uniform(4))
+            id: 1, pid: 100, bundleID: "com.example.Editor", appName: "Editor", title: "Document", frame: CGRect(x: 12, y: 20, width: 40, height: 24), displayID: 1, spaceID: 1,
+            cornerRadii: .uniform(4))
         let styles = configuration.standardLook(of: window).map { style in isStill ? style.still : style }
         return try await drawn(styles.map { layer in RegionGroup(frame: window.frame, layer: layer.with { layer in layer.outline = .rounded(.even(4)) }) }, at: time)
     }

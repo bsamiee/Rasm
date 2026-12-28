@@ -156,7 +156,9 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             (surfaceSize, origin) = (bounds.size, bounds.origin)
         }
         let touched = measured.surfaceInteractionDemand(active && readsPointer).onPointerSample(isEnabled: tracksHover) { sample in
-            held = sample.isInside ? SurfaceInteraction(phase: .hovered, normalizedLocation: normalized(sample.location), velocity: sample.velocity) : SurfaceInteraction(normalizedLocation: held.normalizedLocation)
+            held =
+                sample.isInside
+                ? SurfaceInteraction(phase: .hovered, normalizedLocation: normalized(sample.location), velocity: sample.velocity) : SurfaceInteraction(normalizedLocation: held.normalizedLocation)
         }.simultaneousGesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
                 interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: normalized(value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))

@@ -122,8 +122,7 @@ internal import simd
         let view = try scene.views(of: frame.pixels, in: frame).seen
         let clouded: [FieldPicture] = clouds?.textures ?? []
         let isBounded = !scene.readsContent && !(painted + clouded).contains { picture in picture.source == .content }
-        return try isBounded
-            ? plan(seen: view, at: frame.context.time, size: frame.pixels, reading: .expected(given.filter { _, isRead in isRead }.keys)) { _, _ in .expected }.reach : .whole
+        return try isBounded ? plan(seen: view, at: frame.context.time, size: frame.pixels, reading: .expected(given.filter { _, isRead in isRead }.keys)) { _, _ in .expected }.reach : .whole
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -144,9 +143,9 @@ internal import simd
             let drawn = with { sky in sky.cover = cover.map { cover in .texture(cover) } }
             let stream = try textures.session.resources(of: Self.self, for: (target.width, target.height), in: graph) { _ in TimedStream() }
             let interval = stream.interval(to: frame.context.time, in: &graph)
-            let plan = try drawn.plan(
-                seen: view, at: frame.context.time, after: interval, reading: given, writing: [.picture: .texture(target)], following: frame.held == nil ? stream.stream : nil
-            ) { picture, _ throws(RenderingError) in .texture(try graph.opened(picture, over: textures, in: frame)) }
+            let plan = try drawn.plan(seen: view, at: frame.context.time, after: interval, reading: given, writing: [.picture: .texture(target)], following: frame.held == nil ? stream.stream : nil) {
+                picture, _ throws(RenderingError) in .texture(try graph.opened(picture, over: textures, in: frame))
+            }
             try graph.encode(plan)
         }
     }
@@ -156,7 +155,7 @@ internal import simd
         writing: [effect_sky_role: Pass.Plan.Resource] = [:], encoding: shading_color_encoding = shading_color_encoding(), following stream: Pass.Plan.Stream? = nil,
         opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
-        try RenderingError.require(aurora == nil || (given[.aurora] ?? nil) != nil, .requiredInput)
+        try RenderingError.require(aurora == nil || (given[.aurora]) != nil, .requiredInput)
         let device = writing.values.firstNonNil { made in made.texture?.device }
         func held(_ picture: FieldPicture?) throws(RenderingError) -> Pass.Plan.Resource? { try picture.map { picture throws(RenderingError) in try open(picture, device) } }
         var named = SkyTextures(bound: clouds?.textures ?? [])
@@ -174,7 +173,9 @@ internal import simd
         let reading = own.merging(numbered) { _, picture in picture }.merging(given) { own, given in given ?? own }
         let most = writing.values.contains { $0.texture?.pixelFormat == .rgba16Float } ? Float(Float16.greatestFiniteMagnitude) : .infinity
         return Pass.Plan(size: size, reading: reading, writing: writing, stream: stream, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
-            withScene(seen: view, at: time, after: interval, under: above, through: veils, shadedBy: cast, encoding: encoding, most: most) { scene in unsafe effect_sky_plan(scene, request, storage, bytes, refusal) }
+            withScene(seen: view, at: time, after: interval, under: above, through: veils, shadedBy: cast, encoding: encoding, most: most) { scene in
+                unsafe effect_sky_plan(scene, request, storage, bytes, refusal)
+            }
         }
     }
 
@@ -188,8 +189,7 @@ internal import simd
 
     @safe private func withScene<Answer>(
         seen view: shading_camera_view, at time: Double, after interval: Double, under above: [SkyTextures.Followed?]?, through veils: [Fog.Bound], shadedBy cast: effect_volume_shade?,
-        encoding: shading_color_encoding, most: Float,
-        _ read: (UnsafePointer<effect_sky_scene>) -> Answer
+        encoding: shading_color_encoding, most: Float, _ read: (UnsafePointer<effect_sky_scene>) -> Answer
     ) -> Answer {
         var scene = unsafe effect_sky_scene()
         unsafe (scene.air, scene.view, scene.encoding, scene.time) = (air, view, encoding, Float(time))

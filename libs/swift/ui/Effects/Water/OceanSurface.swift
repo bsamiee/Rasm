@@ -44,15 +44,15 @@ public import SimulationLayout
         size: SIMD2<Int>, seen views: (seen: shading_camera_view, whole: shading_camera_view), foaming window: effect_water_window = effect_water_window(),
         reading: [effect_water_role: Pass.Plan.Resource?], writing: [effect_water_role: Pass.Plan.Resource] = [:]
     ) -> Pass.Plan {
-        let region = ripples.map { ripples in
-            effect_water_ripples(corner: .init(x: ripples.corner.x, y: ripples.corner.y), size: .init(x: ripples.size.x, y: ripples.size.y), highest: ripples.highest)
+        let region = ripples.map { ripples in effect_water_ripples(corner: .init(x: ripples.corner.x, y: ripples.corner.y), size: .init(x: ripples.size.x, y: ripples.size.y), highest: ripples.highest)
         }
         let (bands, surroundings) = (bands, scene.environment)
         return Pass.Plan(size: size, reading: reading, writing: writing, library: .bundle(EffectLibrary.bundle)) { [look, gathering, lamps, level, steps, samples] request, storage, bytes, refusal in
             lamps.withUnsafeBufferPointer { lamps in
                 let scene = unsafe effect_water_scene(
-                    look: look, bands: bands, window: window, ripples: region ?? effect_water_ripples(), gathering: gathering, view: views.seen, whole: views.whole, surroundings: surroundings, lamps: lamps.baseAddress,
-                    lamp_count: UInt32(clamping: lamps.count), level: level, steps: UInt32(clamping: steps), samples: UInt32(clamping: samples), encoding: shading_color_encoding())
+                    look: look, bands: bands, window: window, ripples: region ?? effect_water_ripples(), gathering: gathering, view: views.seen, whole: views.whole, surroundings: surroundings,
+                    lamps: lamps.baseAddress, lamp_count: UInt32(clamping: lamps.count), level: level, steps: UInt32(clamping: steps), samples: UInt32(clamping: samples),
+                    encoding: shading_color_encoding())
                 return withUnsafePointer(to: scene) { scene in unsafe effect_water_plan(scene, request, storage, bytes, refusal) }
             }
         }
@@ -64,8 +64,7 @@ public import SimulationLayout
             .scene: true, .depth: read.depth, .whole: read.whole, .whole_depth: read.wholeDepth, .waves: true, .ripples: ripples != nil, .sunlight: sunlight != nil, .surroundings: read.surroundings
         ]
         let isBounded = !scene.readsContent && sunlight?.source != .content && ripples?.heights.readsContent != true
-        return try isBounded
-            ? plan(size: frame.pixels, seen: scene.views(of: frame.pixels, in: frame), reading: .expected(given.filter { _, isRead in isRead }.keys)).reach : .whole
+        return try isBounded ? plan(size: frame.pixels, seen: scene.views(of: frame.pixels, in: frame), reading: .expected(given.filter { _, isRead in isRead }.keys)).reach : .whole
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -79,9 +78,7 @@ public import SimulationLayout
             ]
             let laid = try laid(of: textures, in: frame, into: &graph)
             let given = fields.mapValues { image in image.map { image in Pass.Plan.Resource.texture(image) } }.merging(laid) { _, laid in laid }
-            try graph.encode(
-                plan(
-                    size: size, seen: scene.views(of: size, in: frame), foaming: foam?.window ?? effect_water_window(), reading: given, writing: [.picture: .texture(target)]))
+            try graph.encode(plan(size: size, seen: scene.views(of: size, in: frame), foaming: foam?.window ?? effect_water_window(), reading: given, writing: [.picture: .texture(target)]))
         }
     }
 

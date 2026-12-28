@@ -72,8 +72,8 @@ internal import simd
     }
 
     public func projected(
-        _ source: any MTLTexture, into target: any MTLTexture, projection: imaging_present_projected_uniforms, depth: (any MTLTexture)? = nil, cutBy planes: [SIMD4<Float>] = [], color: ColorMapping? = nil,
-        load: MTLLoadAction = .clear
+        _ source: any MTLTexture, into target: any MTLTexture, projection: imaging_present_projected_uniforms, depth: (any MTLTexture)? = nil, cutBy planes: [SIMD4<Float>] = [],
+        color: ColorMapping? = nil, load: MTLLoadAction = .clear
     ) throws(RenderingError) -> [Pass] {
         let conversion = try colorRecord(color, from: source, to: target)
         let cuts = try Self.cuts(planes, through: projection.world_to_clip)
@@ -97,7 +97,8 @@ internal import simd
         return [
             Pass.render(into: target, load: load) {
                 .draw(
-                    .functions(vertex: "imaging_present_projected_vertex", fragment: cuts.isEmpty ? "imaging_present_fragment" : "imaging_present_sectioned_fragment", library: .imaging, blendModes: [blend]),
+                    .functions(
+                        vertex: "imaging_present_projected_vertex", fragment: cuts.isEmpty ? "imaging_present_fragment" : "imaging_present_sectioned_fragment", library: .imaging, blendModes: [blend]),
                     .primitives(.triangle, vertexCount: 6 * Int(grid.columns) * Int(grid.rows)), vertexBindings: Pass.bindings([depth ?? source], buffers: [.value(record)]),
                     fragmentBindings: fragmentBindings)
             }

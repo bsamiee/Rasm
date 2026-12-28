@@ -54,11 +54,11 @@ public struct PlotArea: View {
             case let error?: onPresentation?(.failure(error))
             case nil: ()
             }
-        }.contentShape(Rectangle()).onGeometryChange(for: CGSize.self, of: \.size) { measured in
-            size = measured.width > 0 && measured.height > 0 ? measured : size
-        }.gesture(SpatialTapGesture().onEnded { tap in Task { await answer(tap.location, to: onSelection) } }, isEnabled: onSelection != nil).onPointerSample(isEnabled: onPointing != nil) { sample in
-            pointed = sample.isInside ? sample.location : nil
-        }.task(id: Pointed(place: pointed, shown: shown, size: size)) { await answer(pointed, to: onPointing) }
+        }.contentShape(Rectangle()).onGeometryChange(for: CGSize.self, of: \.size) { measured in size = measured.width > 0 && measured.height > 0 ? measured : size }.gesture(
+            SpatialTapGesture().onEnded { tap in Task { await answer(tap.location, to: onSelection) } }, isEnabled: onSelection != nil
+        ).onPointerSample(isEnabled: onPointing != nil) { sample in pointed = sample.isInside ? sample.location : nil }.task(id: Pointed(place: pointed, shown: shown, size: size)) {
+            await answer(pointed, to: onPointing)
+        }
     }
 
     private func answer(_ place: CGPoint?, to receive: ((Result<ChartHit?, RenderingError>) -> Void)?) async {

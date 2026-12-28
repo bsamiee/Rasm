@@ -40,7 +40,9 @@ public struct AuxiliaryImage: Sendable {
         switch info[kCGImageAuxiliaryDataInfoData] as? Data {
         case let pixels?:
             (self.pixels, self.layout) = (pixels, layout.compactMapValues { value in value as? Int })
-            tags = metadata.flatMap { value in unsafe CFGetTypeID(value) == CGImageMetadataGetTypeID() ? CGImageMetadataCreateXMPData(unsafeDowncast(value, to: CGImageMetadata.self), nil) as Data? : nil }
+            tags = metadata.flatMap { value in
+                unsafe CFGetTypeID(value) == CGImageMetadataGetTypeID() ? CGImageMetadataCreateXMPData(unsafeDowncast(value, to: CGImageMetadata.self), nil) as Data? : nil
+            }
             colorSpace = space.flatMap { value in unsafe CFGetTypeID(value) == CGColorSpace.typeID ? unsafeDowncast(value, to: CGColorSpace.self) : nil }
         case nil: return nil
         }

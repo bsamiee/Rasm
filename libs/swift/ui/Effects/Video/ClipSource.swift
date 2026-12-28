@@ -26,9 +26,7 @@ public import ShadingLayout
         let asked: ClipEdit.Reading = reading == .motion ? .motion : .light
         switch SubmissionWaits.current {
         case let submission?:
-            return try edit.source(of: asked, at: time).map { source throws(RenderingError) in
-                try submission.value(for: source) { () async throws(RenderingError) in try await source.shot() }
-            }
+            return try edit.source(of: asked, at: time).map { source throws(RenderingError) in try submission.value(for: source) { () async throws(RenderingError) in try await source.shot() } }
         case nil:
             let played = try session.resources(of: ClipPlayer.self, for: edit, in: graph) { _ in ClipPlayer(edit) }.shot(asked, at: time)
             switch played?.isExact {
@@ -47,8 +45,7 @@ public import ShadingLayout
         return switch (reading, shot.map { shot in (texture: shot.picture.texture, pace: shot.pace) }) {
         case (.picture, let (texture, _)?): field(texture)
         case (.motion, let (texture, pace)?):
-            field(texture, lanes: 0..<2, scale: Float(pace) / Float(min(texture.width, texture.height)))
-                .combined(.product, with: field(texture, lanes: 2..<3).combined(.greatest, with: .value(0)))
+            field(texture, lanes: 0..<2, scale: Float(pace) / Float(min(texture.width, texture.height))).combined(.product, with: field(texture, lanes: 2..<3).combined(.greatest, with: .value(0)))
         case (.picture, nil), (.motion, nil): .value(0)
         }
     }

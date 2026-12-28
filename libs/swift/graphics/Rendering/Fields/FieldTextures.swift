@@ -29,8 +29,7 @@ private let images = Mutex(BoundedCache<ImageKey, CGImage>(capacity: 64, costLim
 
 private let uploads = Mutex(BoundedCache<UploadKey, any MTLTexture>(capacity: 64, costLimit: 256 << 20) { _, texture in (cost: texture.allocatedSize, pinned: false) })
 
-private let decoded = Mutex(
-    BoundedCache<NumbersKey, (texels: Data, width: Int, height: Int)?>(capacity: 16, costLimit: 64 << 20) { _, held in (cost: held?.texels.count ?? 0, pinned: false) })
+private let decoded = Mutex(BoundedCache<NumbersKey, (texels: Data, width: Int, height: Int)?>(capacity: 16, costLimit: 64 << 20) { _, held in (cost: held?.texels.count ?? 0, pinned: false) })
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -125,7 +125,9 @@ extension ViewportSurfaces {
         let level: SIMD3<Float> = measure.north.vector - record.axis.vector * simd_dot(measure.north.vector, record.axis.vector)
         record.north = try measure.reading == .heading ? packed_float3(level).unit() : measure.north
         (record.camera, record.lamps) = (try camera.view(of: values), UInt32(clamping: lamps.count))
-        let hiding: [SurfaceRole: Pass.Plan.Resource?] = scenes.map { scene in scene.bound(at: viewport_measure_role.scene, or: viewport_measure_role.scene_depths) }.reduce([:]) { held, next in held.merging(next) { _, next in next } }
+        let hiding: [SurfaceRole: Pass.Plan.Resource?] = scenes.map { scene in scene.bound(at: viewport_measure_role.scene, or: viewport_measure_role.scene_depths) }.reduce([:]) { held, next in
+            held.merging(next) { _, next in next }
+        }
         return Pass.Plan(reading: bound.merging(hiding) { _, scene in scene }, writing: writing([viewport_measure_role.picture: values]), library: Self.library) {
             [record] request, storage, size, refusal in
             lamps.withUnsafeBufferPointer { lamps in
@@ -135,8 +137,8 @@ extension ViewportSurfaces {
     }
 
     public func colored(
-        by measure: viewport_measure, in colors: ColorScale, lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil, into picture: any MTLTexture,
-        resolving context: EffectContext = .idle, graph: inout PassGraph
+        by measure: viewport_measure, in colors: ColorScale, lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil, into picture: any MTLTexture, resolving context: EffectContext = .idle,
+        graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         let values = try Self.plane(.rg32Float, SIMD2(picture.width, picture.height), label: "Viewport.Measure", graph: &graph)
         return [.plan(try measured(measure, into: values)), try colors.pass(values, covering: .y, lit: light, into: picture, resolving: context)]
@@ -156,8 +158,7 @@ extension ViewportSurfaces {
     public func relieved(_ relief: viewport_relief, over scene: any MTLTexture, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         var record = relief.held
         (record.camera, record.pixel) = (try camera.view(of: picture), pixel)
-        return Pass.Plan(
-            unsafe viewport_relief_plan, record, reading: reading([viewport_relief_role.color: scene]), writing: writing([viewport_relief_role.picture: picture]), library: Self.library)
+        return Pass.Plan(unsafe viewport_relief_plan, record, reading: reading([viewport_relief_role.color: scene]), writing: writing([viewport_relief_role.picture: picture]), library: Self.library)
     }
 
     // --- [VISIBILITY]
@@ -178,20 +179,19 @@ extension ViewportSurfaces {
         let arriving = try Self.plane(.rgba16Float, SIMD2(picture.width, picture.height), label: "Viewport.Bounced", graph: &graph)
         let gathered = history.plan(
             seeing: try reconstruction_frame_motion(camera, after: previous, covering: picture),
-            reading: [.light: arriving, .depth: try depths(graph: &graph), .normal: normals, .identifiers: identifiers], moved: objects, writing: [.picture: picture], seconds: seconds, following: stream)
+            reading: [.light: arriving, .depth: try depths(graph: &graph), .normal: normals, .identifiers: identifiers], moved: objects, writing: [.picture: picture], seconds: seconds,
+            following: stream)
         return [.plan(try occluded(occlusion, bouncing: light, writing: [.bounced: arriving])), .plan(gathered)]
     }
 
     public func shadowed(_ shadow: viewport_shadow = .contact, over scene: (any MTLTexture)? = nil, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         var record = shadow.held
         (record.camera, record.sun) = (try camera.view(of: picture), try shadow.sun.unit())
-        return Pass.Plan(
-            unsafe viewport_shadow_plan, record, reading: reading([viewport_shadow_role.scene: scene]), writing: writing([viewport_shadow_role.picture: picture]), library: Self.library)
+        return Pass.Plan(unsafe viewport_shadow_plan, record, reading: reading([viewport_shadow_role.scene: scene]), writing: writing([viewport_shadow_role.picture: picture]), library: Self.library)
     }
 
-    public func mirrored(
-        _ reflection: viewport_reflection = .ground, on plane: ViewportPlane? = .ground, over scene: any MTLTexture, into picture: any MTLTexture
-    ) throws(RenderingError) -> Pass.Plan {
+    public func mirrored(_ reflection: viewport_reflection = .ground, on plane: ViewportPlane? = .ground, over scene: any MTLTexture, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan
+    {
         var record = reflection.held
         record.camera = try camera.view(of: picture)
         switch plane {
@@ -236,8 +236,7 @@ extension MTLDevice {
             let color = shading_oklab_to_rgb(packed_float3(lab))
             return SIMD4<Float16>(SIMD4(simd_max(color.vector, .zero), 1))
         }
-        texels.withUnsafeBytes { bytes in
-            unsafe table.replace(region: MTLRegionMake2D(0, 0, table.width, 1), mipmapLevel: 0, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: bytes.count)
+        texels.withUnsafeBytes { bytes in unsafe table.replace(region: MTLRegionMake2D(0, 0, table.width, 1), mipmapLevel: 0, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: bytes.count)
         }
         return table
     }

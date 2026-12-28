@@ -21,9 +21,7 @@ struct CapturePlan: Sendable {
         case regions([(filter: SCContentFilter, frame: CGRect)], fallbackDisplays: [SCDisplay] = [])
     }
 
-    static let imagingQueue: ImagingQueue? = MTLCreateSystemDefaultDevice().flatMap { device in
-        Result { () throws(RenderingError) in try ImagingQueue(device: device) }[case: \.success]
-    }
+    static let imagingQueue: ImagingQueue? = MTLCreateSystemDefaultDevice().flatMap { device in Result { () throws(RenderingError) in try ImagingQueue(device: device) }[case: \.success] }
     static let imageContext = imagingQueue?.ciContext ?? CIContext(options: [.cacheIntermediates: false])
 
     let content: Content

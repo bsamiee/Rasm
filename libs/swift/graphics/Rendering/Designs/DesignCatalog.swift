@@ -20,9 +20,7 @@ public struct DesignCatalog: ExpressibleByDictionaryLiteral, Sendable {
 
     package init(opened files: [URL: Result<any Sendable, RenderingError>]) { self.init([:], files: files) }
 
-    public static func + (left: Self, right: Self) -> Self {
-        Self(left.types.merging(right.types) { first, _ in first }, files: left.files.merging(right.files) { first, _ in first })
-    }
+    public static func + (left: Self, right: Self) -> Self { Self(left.types.merging(right.types) { first, _ in first }, files: left.files.merging(right.files) { first, _ in first }) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

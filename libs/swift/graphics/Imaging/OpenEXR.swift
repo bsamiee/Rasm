@@ -42,18 +42,16 @@ internal import zlib
     public var compression: Compression = .block
 
     fileprivate var planes: [Plane] {
-        layers.enumerated().flatMap { index, layer in
-            layer.channels.enumerated().map { lane, channel in Plane(name: Plane.name(of: channel, in: layer.name), layer: index, lane: lane) }
-        }.sorted { one, other in one.name.utf8.lexicographicallyPrecedes(other.name.utf8) }
+        layers.enumerated().flatMap { index, layer in layer.channels.enumerated().map { lane, channel in Plane(name: Plane.name(of: channel, in: layer.name), layer: index, lane: lane) } }.sorted {
+            one, other in one.name.utf8.lexicographicallyPrecedes(other.name.utf8)
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension OpenEXR {
-    public func write(
-        to url: URL, linesAtOnce: Int = 256, _ values: (Range<Int>) async throws(RenderingError) -> [[SIMD4<Float>]]
-    ) async throws(RenderingError) {
+    public func write(to url: URL, linesAtOnce: Int = 256, _ values: (Range<Int>) async throws(RenderingError) -> [[SIMD4<Float>]]) async throws(RenderingError) {
         let planes = planes
         let isStated = width > 0 && height > 0 && !planes.isEmpty && layers.allSatisfy { layer in layer.channels.count <= SIMD4<Float>.scalarCount }
         try RenderingError.require(isStated && Set(planes.map(\.name)).count == planes.count, .parameters)
@@ -63,9 +61,7 @@ extension OpenEXR {
         }
     }
 
-    private func store(
-        at url: URL, _ planes: [Plane], linesAtOnce: Int, _ values: (Range<Int>) async throws(RenderingError) -> [[SIMD4<Float>]]
-    ) async throws(RenderingError) {
+    private func store(at url: URL, _ planes: [Plane], linesAtOnce: Int, _ values: (Range<Int>) async throws(RenderingError) -> [[SIMD4<Float>]]) async throws(RenderingError) {
         let (lines, header) = (compression.lines, header(of: planes))
         let table = (height + lines - 1) / lines * MemoryLayout<UInt64>.size
         let file = try RenderingError.bridging(as: RenderingError.unwritten) {

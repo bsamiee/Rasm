@@ -55,8 +55,8 @@ internal import ShadingLayout
     }
 
     private func plan(
-        of picture: any MTLTexture, holding pixels: shading_color_pixel, reading pictures: [imaging_codec_role: any MTLTexture], moving ways: [imaging_codec_role: shading_motion_field], at time: Double,
-        _ step: SimulationStep, in context: EffectContext, on stream: Pass.Plan.Stream, made: (any PictureSource) throws(RenderingError) -> any MTLTexture
+        of picture: any MTLTexture, holding pixels: shading_color_pixel, reading pictures: [imaging_codec_role: any MTLTexture], moving ways: [imaging_codec_role: shading_motion_field],
+        at time: Double, _ step: SimulationStep, in context: EffectContext, on stream: Pass.Plan.Stream, made: (any PictureSource) throws(RenderingError) -> any MTLTexture
     ) throws(RenderingError) -> Pass.Plan {
         func count(in seconds: Double) -> Double { (seconds * clock.stepsPerSecond + 1e-6).rounded(.down) }
         func since(_ moments: [Double]) -> Double? { moments.map { moment in count(in: context.looped(step.time - moment)) }.filter { count in count >= 0 }.min() }

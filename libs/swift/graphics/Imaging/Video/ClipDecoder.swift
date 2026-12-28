@@ -183,8 +183,9 @@ public actor ClipDecoder {
 
     private func drawn(_ sample: Sample, as reading: ClipEdit.Reading, eye: ImageFrame.Eye?) async throws(RenderingError) -> ImageTexture {
         let coded = sample.images[min(eye?.rawValue ?? 0, sample.images.count - 1)].withUnsafeBuffer { buffer in CIImage(cvPixelBuffer: buffer) }
-        let shown = CGAffineTransform(scaleX: size.width / coded.extent.width, y: -size.height / coded.extent.height).concatenating(CGAffineTransform(translationX: 0, y: size.height))
-            .concatenating(turn).concatenating(CGAffineTransform(scaleX: 1, y: -1))
+        let shown = CGAffineTransform(scaleX: size.width / coded.extent.width, y: -size.height / coded.extent.height).concatenating(CGAffineTransform(translationX: 0, y: size.height)).concatenating(
+            turn
+        ).concatenating(CGAffineTransform(scaleX: 1, y: -1))
         return try await drawn(coded.transformed(by: shown).fitted(longestSide: longestSide ?? .max).image, as: reading)
     }
 
@@ -215,9 +216,7 @@ public actor ClipDecoder {
     }
 
     private func opened(at index: Int) throws(RenderingError) -> Run {
-        var settings: [String: Any] = [
-            kCVPixelBufferPixelFormatTypeKey as String: encoding.pixelFormat, kCVPixelBufferMetalCompatibilityKey as String: true, AVVideoAllowWideColorKey: true
-        ]
+        var settings: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: encoding.pixelFormat, kCVPixelBufferMetalCompatibilityKey as String: true, AVVideoAllowWideColorKey: true]
         settings[AVVideoDecompressionPropertiesKey] = encoding.stereo.map { _ in [kVTDecompressionPropertyKey_RequestedMVHEVCVideoLayerIDs as String: ImageFrame.Eye.allCases.map(\.rawValue)] }
         let range = CMTimeRange(start: CMTime(timeline.time(of: index)), duration: .positiveInfinity)
         return Run(samples: try RenderingError.bridging(as: Self.refusal(of: url)) { try ClipSamples(AVAssetReaderTrackOutput(track: track, outputSettings: settings), of: asset, in: range) })
@@ -280,4 +279,3 @@ extension CMTime {
 
     var duration: Duration? { isNumeric && timescale > 0 ? Duration.seconds(1) * value / Int64(timescale) : nil }
 }
-

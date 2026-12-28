@@ -95,8 +95,7 @@ public struct PixelContract: Hashable, Sendable {
     public var prefersDisplayP3: Bool { drawableColorSpace.linear == .extendedLinearDisplayP3 }
 
     func covering(headroom: Float) -> Self {
-        headroom > dynamicRange.effectiveHeadroom
-            ? Self(drawablePixelFormat: drawablePixelFormat, colorSpace: drawableColorSpace, dynamicRange: .edr(headroom: headroom), isDeep: isDeep) : self
+        headroom > dynamicRange.effectiveHeadroom ? Self(drawablePixelFormat: drawablePixelFormat, colorSpace: drawableColorSpace, dynamicRange: .edr(headroom: headroom), isDeep: isDeep) : self
     }
 
     // --- [FORMATS]

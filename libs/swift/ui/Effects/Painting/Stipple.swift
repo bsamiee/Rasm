@@ -63,9 +63,8 @@ internal import SwiftUI
             switch drivers.contains(.clock) {
             case false: try drawn(placed, over: light, reading: read(in: frame, &graph), into: &graph)
             case true:
-                try textures.streamed(
-                    Self.self, for: (light.pixelFormat, placed.dots, placed.jitter, placed.seed), like: light, by: clock, reading: read(in:_:), in: frame, into: &graph
-                ) { step, picture, stream, read, _ in
+                try textures.streamed(Self.self, for: (light.pixelFormat, placed.dots, placed.jitter, placed.seed), like: light, by: clock, reading: read(in:_:), in: frame, into: &graph) {
+                    step, picture, stream, read, _ in
                     let read = read ?? Read(form: form.map { _ in light }, stamp: stamp.map { _ in light }, moved: light)
                     let moved = motion.map { motion in (picture: read.moved ?? light, field: motion.reading(over: light) ?? shading_motion_field()) }
                     return placed.plan(of: light, along: read.form, stamp: read.stamp, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: step.index)

@@ -97,22 +97,23 @@ public import ShadingLayout
         return (gauge.rate == 0 ? running : Double(gauge.index(at: running)) / Double(gauge.rate)) - seconds
     }
 
-    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [.plan(try plan(reading: [.scene: .texture(source)], writing: [.picture: .texture(target)]))] }
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        [.plan(try plan(reading: [.scene: .texture(source)], writing: [.picture: .texture(target)]))]
+    }
 
     public func plan(
-        size: SIMD2<Int>? = nil, reading: [imaging_film_role: Pass.Plan.Resource?], writing: [imaging_film_role: Pass.Plan.Resource] = [:], making: Set<imaging_film_role> = [], stream: Pass.Plan.Stream? = nil,
-        after before: Double = .infinity
+        size: SIMD2<Int>? = nil, reading: [imaging_film_role: Pass.Plan.Resource?], writing: [imaging_film_role: Pass.Plan.Resource] = [:], making: Set<imaging_film_role> = [],
+        stream: Pass.Plan.Stream? = nil, after before: Double = .infinity
     ) throws(RenderingError) -> Pass.Plan {
         let device = writing.values.lazy.compactMap(\.texture).first?.device ?? reading.values.lazy.compactMap { given in given?.texture }.first?.device
         let held = try pictures.mapValues { picture throws(RenderingError) in Pass.Plan.Resource?.some(.texture(try picture.texture(on: device))) }
         return Pass.Plan(size: size, reading: held.merging(reading) { _, given in given }, writing: writing, making: making, stream: stream, library: .imaging) { request, storage, bytes, refusal in
             let arena = RecordArena()
             let photograph = unsafe imaging_film_photograph(
-                process: process, gauge: gauge, print_gauge: printGauge, exposure: exposure, seconds: seconds, first: first, starting: starting, settling: settling,
-                length: UInt32(clamping: length), ending: ending, slowing: slowing, stop: arena.list([stop].compactMap(\.self)),
-                burn: arena.list([burn].compactMap(\.self)), before: before, origin: origin, straight: straight ? 1 : 0, whole: shading_kernel_origin(x: frame.x, y: frame.y), finish: finish,
-                camera: camera.record(in: arena), print: print.record(in: arena), taking: taking.record(in: arena), showing: showing.record(in: arena),
-                leaks: arena.list(leaks), leak_count: leaks.count)
+                process: process, gauge: gauge, print_gauge: printGauge, exposure: exposure, seconds: seconds, first: first, starting: starting, settling: settling, length: UInt32(clamping: length),
+                ending: ending, slowing: slowing, stop: arena.list([stop].compactMap(\.self)), burn: arena.list([burn].compactMap(\.self)), before: before, origin: origin, straight: straight ? 1 : 0,
+                whole: shading_kernel_origin(x: frame.x, y: frame.y), finish: finish, camera: camera.record(in: arena), print: print.record(in: arena), taking: taking.record(in: arena),
+                showing: showing.record(in: arena), leaks: arena.list(leaks), leak_count: leaks.count)
             return withExtendedLifetime(arena) { withUnsafePointer(to: photograph) { photograph in unsafe imaging_film_plan(photograph, request, storage, bytes, refusal) } }
         }
     }

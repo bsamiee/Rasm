@@ -46,7 +46,9 @@ public struct GPUSubmission: Sendable {
         let last = try await result.value()
         let commands = (earlier + [last]).sorted { left, right in left.gpuStartTime < right.gpuStartTime }
         let start = commands[0].gpuStartTime
-        let (end, idleTime) = commands.reduce((start, CFTimeInterval.zero)) { held, command -> (CFTimeInterval, CFTimeInterval) in (max(held.0, command.gpuEndTime), held.1 + max(0, command.gpuStartTime - held.0)) }
+        let (end, idleTime) = commands.reduce((start, CFTimeInterval.zero)) { held, command -> (CFTimeInterval, CFTimeInterval) in
+            (max(held.0, command.gpuEndTime), held.1 + max(0, command.gpuStartTime - held.0))
+        }
         return GPUCommitMetrics(id: last.id, gpuStartTime: start, gpuEndTime: end, passTimings: commands.flatMap(\.passTimings), idleTime: idleTime)
     }
 
@@ -197,9 +199,7 @@ public final class FrameRing: Sendable {
     func submit(_ request: SubmissionRequest, _ encode: (inout PassGraph) throws(RenderingError) -> Void) async throws(RenderingError) -> GPUSubmission {
         try await recoverFromFault()
         let slot = try await schedule.acquire()
-        let turn = try await Result { () async throws(RenderingError) in
-            try await clock.enter(request.pace)
-        }.mapError { error in
+        let turn = try await Result { () async throws(RenderingError) in try await clock.enter(request.pace) }.mapError { error in
             schedule.release(slot)
             return error
         }.get()

@@ -35,9 +35,7 @@ private struct Film {
 
     @discardableResult func show(_ effect: some ComputeEffect, at time: Double) async throws -> Raster<SIMD4<Float16>> { try await submit(effect, in: frame(at: time)) }
 
-    func play(_ effect: some ComputeEffect, through times: some Sequence<Double>) async throws {
-        do throws(any Error) { for time in times { try await show(effect, at: time) } }
-    }
+    func play(_ effect: some ComputeEffect, through times: some Sequence<Double>) async throws { do throws(any Error) { for time in times { try await show(effect, at: time) } } }
 
     func render(_ effect: some ComputeEffect, at time: Double, sending sent: () -> Void = {}) async throws -> Raster<SIMD4<Float16>> {
         try await session.render(frame(at: time)) { frame in

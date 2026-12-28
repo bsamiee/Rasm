@@ -11,12 +11,10 @@ let nativeDirectory = URL(filePath: Context.packageDirectory, directoryHint: .is
 let nativeInclude = "-I\(nativeDirectory.path(percentEncoded: false))"
 let disabledClangWarnings = [
     "align-mismatch", "c++98-compat-pedantic", "c23-extensions", "lifetime-safety-lifetimebound-violation", "missing-designated-field-initializers", "missing-include-dirs",
-    "objc-missing-property-synthesis", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch", "shadow-header", "switch-default", "thread-safety-negative",
-    "undefined-func-template"
+    "objc-missing-property-synthesis", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch", "shadow-header", "switch-default", "thread-safety-negative", "undefined-func-template"
 ]
 let cSettings: [CSetting] =
-    [.unsafeFlags([cDialect]), .treatAllWarnings(as: .error), .enableWarning("everything")]
-    + (disabledClangWarnings + ["c99-extensions", "declaration-after-statement"]).map { .disableWarning($0) }
+    [.unsafeFlags([cDialect]), .treatAllWarnings(as: .error), .enableWarning("everything")] + (disabledClangWarnings + ["c99-extensions", "declaration-after-statement"]).map { .disableWarning($0) }
 let cxxSettings: [CXXSetting] = [.unsafeFlags(["-std=c++2d"]), .treatAllWarnings(as: .error), .enableWarning("everything")] + disabledClangWarnings.map { .disableWarning($0) }
 let libcxx = Context.environment["LIBCXX_HEADERS"].map { headers in
     ["-nostdinc++", "-fexperimental-library", "-isystem", headers, "-imacros", "c++/v1/__config_site", "-D_LIBCPP_ASSERTION_SEMANTIC=_LIBCPP_ASSERTION_SEMANTIC_ENFORCE"]
@@ -157,10 +155,11 @@ func layouts() throws -> [Target] {
         let folder = String(map.dropLast(suffix.count))
         let path = "\(nativeRoot)/\(folder)"
         let declarations = try String(contentsOf: nativeDirectory.appending(path: map), encoding: .utf8)
-        let name = switch declarations.firstMatch(of: /\bmodule\s+(\w+)/) {
-        case .some(let module): String(module.output.1)
-        case nil: fatalError("Missing module in \(map)")
-        }
+        let name =
+            switch declarations.firstMatch(of: /\bmodule\s+(\w+)/) {
+            case .some(let module): String(module.output.1)
+            case nil: fatalError("Missing module in \(map)")
+            }
         switch name {
         case "Denoising", "MaterialsLayout", "Meshes": return .systemLibrary(name: name, path: path)
         default:
@@ -169,8 +168,7 @@ func layouts() throws -> [Target] {
             let linksFrameworks = declarations.contains(/\blink\s+framework\b/)
             let excluded = members.filter { $0.contains(/\.(?:cmake|in|jq|json|metal|sh|txt)$/) || ($0.hasSuffix(".mm") && !linksFrameworks) }
             let settings = members.contains { $0.contains(/\.[cm]$/) } ? cSettings + [.unsafeFlags([nativeInclude])] : nil
-            return .target(
-                name: name, dependencies: dependencies, path: path, exclude: excluded, publicHeadersPath: ".", cSettings: settings, cxxSettings: layoutSettings, plugins: ["PresetsPlugin"])
+            return .target(name: name, dependencies: dependencies, path: path, exclude: excluded, publicHeadersPath: ".", cSettings: settings, cxxSettings: layoutSettings, plugins: ["PresetsPlugin"])
         }
     }
 }
@@ -219,27 +217,33 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "Imaging", "libs/swift/graphics/Imaging",
-            ["Color", "Concurrency", "Containers", "Encoding", "Host", "ImagingLayout", "ParametersLayout", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"],
-            swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin", "PresetsPlugin"]), Suite(["Host", "Rendering", "PropertyBased"], metal: ["ImagingLayout", "ParametersLayout", "ReconstructionLayout", "Rendering", "ShadingLayout"])
+            [
+                "Color", "Concurrency", "Containers", "Encoding", "Host", "ImagingLayout", "ParametersLayout", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "Algorithms",
+                "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"
+            ], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin", "PresetsPlugin"]),
+        Suite(["Host", "Rendering", "PropertyBased"], metal: ["ImagingLayout", "ParametersLayout", "ReconstructionLayout", "Rendering", "ShadingLayout"])
     ),
     (
         library(
             "Materials", "libs/swift/graphics/Materials",
-            ["Concurrency", "Encoding", "Imaging", "ImagingLayout", "MaterialsLayout", "Meshes", "ParametersLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"], plugins: ["InterfaceDigestPlugin"]
-        ), nil
+            [
+                "Concurrency", "Encoding", "Imaging", "ImagingLayout", "MaterialsLayout", "Meshes", "ParametersLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "VectorLayout", "Algorithms",
+                "AsyncAlgorithms", "MemberwiseInit", "OrderedCollections"
+            ], plugins: ["InterfaceDigestPlugin"]), nil
     ),
     (
         library(
             "Rendering", "libs/swift/graphics/Rendering",
             [
-                "Concurrency", "Containers", "Denoising", "Encoding", "ParametersLayout", "SchedulingLayout", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "DequeModule", "HashTreeCollections",
-                "MemberwiseInit", "OrderedCollections", "Tagged"
+                "Concurrency", "Containers", "Denoising", "Encoding", "ParametersLayout", "SchedulingLayout", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
+                "DequeModule", "HashTreeCollections", "MemberwiseInit", "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin", "PresetsPlugin"]),
         Suite(["Concurrency", "ShadingLayout", "Tagged"], metal: ["Concurrency", "Imaging", "SchedulingLayout", "ShadingLayout", "AsyncAlgorithms"])
     ),
     (
         library(
-            "Vector", "libs/swift/graphics/Vector", ["Concurrency", "Imaging", "ImagingLayout", "ParametersLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "MemberwiseInit"],
+            "Vector", "libs/swift/graphics/Vector",
+            ["Concurrency", "Imaging", "ImagingLayout", "ParametersLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "MemberwiseInit"],
             swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin", "PresetsPlugin"]), Suite(["Rendering"], metal: ["Rendering", "VectorLayout"])
     ),
 
@@ -309,13 +313,13 @@ let exported: [(target: Target, suite: Suite?)] = [
             "WindowControl", "libs/swift/macos/WindowControl",
             [
                 "AccessibilityControl", "Applications", "Color", "Concurrency", "Containers", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Host", "Interface", "JSONRPC", "Keyboard",
-                "ParametersLayout", "Pointer", "Privacy", "Processes", "Rendering", "Search", "ShadingLayout", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Clocks",
-                "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Tagged"
+                "ParametersLayout", "Pointer", "Privacy", "Processes", "Rendering", "Search", "ShadingLayout", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths",
+                "CasePathsCore", "Clocks", "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Tagged"
             ], swift: resourceSwiftSettings),
         Suite(
             [
-                "Concurrency", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Interface", "Keyboard", "Pointer", "Processes", "Rendering", "ShadingLayout", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
-                "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
+                "Concurrency", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Interface", "Keyboard", "Pointer", "Processes", "Rendering", "ShadingLayout", "Trackpad", "WindowServer",
+                "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
             ], metal: ["Color", "Desktop", "Effects", "Interface", "Rendering", "WindowServer"])
     ),
     (
@@ -386,16 +390,17 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Canvas", "libs/swift/ui/Canvas",
             [
-                "Color", "ColorUI", "Desktop", "Effects", "Imaging", "Interface", "Pointer", "Rendering", "Vector", "VectorLayout", "Algorithms", "CasePaths", "HeapModule",
-                "MemberwiseInit", "OrderedCollections", "Tagged"
+                "Color", "ColorUI", "Desktop", "Effects", "Imaging", "Interface", "Pointer", "Rendering", "Vector", "VectorLayout", "Algorithms", "CasePaths", "HeapModule", "MemberwiseInit",
+                "OrderedCollections", "Tagged"
             ], swift: resourceSwiftSettings), Suite(["Effects", "Interface", "Pointer", "Algorithms", "OrderedCollections"], metal: [])
     ), (library("ColorUI", "libs/swift/ui/Color", ["Color"]), nil),
     (
         library(
             "Effects", "libs/swift/ui/Effects",
             [
-                "ChartsLayout", "Color", "ColorUI", "Concurrency", "Containers", "EffectsLayout", "Encoding", "Host", "Imaging", "ImagingLayout", "Interface", "ParametersLayout", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout",
-                "SimulationLayout", "Vector", "VectorLayout", "ViewportLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "MemberwiseInit"
+                "ChartsLayout", "Color", "ColorUI", "Concurrency", "Containers", "EffectsLayout", "Encoding", "Host", "Imaging", "ImagingLayout", "Interface", "ParametersLayout",
+                "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "Vector", "VectorLayout", "ViewportLayout", "Algorithms", "AsyncAlgorithms", "CasePaths",
+                "CasePathsCore", "ConcurrencyExtras", "MemberwiseInit"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin", "PresetsPlugin"]),
         Suite(
             ["Color", "EffectsLayout", "Imaging", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "SimulationLayout", "Tagged"],
@@ -415,14 +420,15 @@ let exported: [(target: Target, suite: Suite?)] = [
     ),
     (
         library(
-            "MaterialsUI", "libs/swift/ui/Materials",
-            ["Effects", "Imaging", "ImagingLayout", "Interface", "Materials", "MaterialsLayout", "Rendering", "ShadingLayout", "OrderedCollections"], swift: resourceSwiftSettings), nil
+            "MaterialsUI", "libs/swift/ui/Materials", ["Effects", "Imaging", "ImagingLayout", "Interface", "Materials", "MaterialsLayout", "Rendering", "ShadingLayout", "OrderedCollections"],
+            swift: resourceSwiftSettings), nil
     ),
     (
         library(
             "Viewport", "libs/swift/ui/Viewport",
             [
-                "Effects", "EffectsLayout", "Imaging", "ParametersLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "Vector", "VectorLayout", "ViewportLayout", "Algorithms", "MemberwiseInit"
+                "Effects", "EffectsLayout", "Imaging", "ParametersLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "Vector", "VectorLayout", "ViewportLayout", "Algorithms",
+                "MemberwiseInit"
             ]), nil
     )
 ]
@@ -469,7 +475,7 @@ let internalTargets: [Target] = [
 
 let package = Package(
     name: "Rasm", defaultLocalization: "en", platforms: [.macOS(.v27)],
-    products: (exported.map(\.target) + nativeTargets).map { .library(name: $0.name, targets: [$0.name] + ($0.type == .system ? [] : [nativeHeaders.name])) } + plugins.map { .plugin(name: $0.name, targets: [$0.name]) },
-    dependencies: catalog.map(\.dependency),
+    products: (exported.map(\.target) + nativeTargets).map { .library(name: $0.name, targets: [$0.name] + ($0.type == .system ? [] : [nativeHeaders.name])) }
+        + plugins.map { .plugin(name: $0.name, targets: [$0.name]) }, dependencies: catalog.map(\.dependency),
     targets: exported.map(\.target) + nativeTargets + [nativeHeaders] + plugins + internalTargets + suites(of: testSupport, at: "tests/support/swift/TestSupportTests", Suite([], metal: []))
         + exported.flatMap { module in module.suite.map { suites(of: module.target, $0) } ?? [] }, cLanguageStandard: .c2x, cxxLanguageStandard: .cxx2b)

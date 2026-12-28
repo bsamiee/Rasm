@@ -29,8 +29,7 @@ extension imaging_picture_repair {
         donors: [imaging_repair_donor], matching patches: imaging_patch_search? = nil, widest: Float? = nil, rounds: UInt32 = 3, stage: imaging_repair_stage = .density, black: Float = 0.002,
         sampling: shading_texture_filter = .nearest, grain: imaging_repair_grain = .init(amount: 0), origin: shading_kernel_origin = .init()
     ) {
-        let repair = imaging_repair(
-            stage: stage, black: black, sampling: sampling, donors: UInt32(clamping: donors.count), donor: (donors.first ?? .init(), donors.dropFirst().first ?? .init()))
+        let repair = imaging_repair(stage: stage, black: black, sampling: sampling, donors: UInt32(clamping: donors.count), donor: (donors.first ?? .init(), donors.dropFirst().first ?? .init()))
         self.init(repair: repair, search: patches ?? .init(within: 0), searches: patches == nil ? 0 : 1, widest: widest ?? 0, rounds: rounds, origin: origin, grain: grain)
     }
 

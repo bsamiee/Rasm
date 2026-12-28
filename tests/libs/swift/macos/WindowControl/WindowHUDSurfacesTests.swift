@@ -41,7 +41,7 @@ struct WindowHUDSurfacesTests {
             }
         }
         expectNoDifference(arcs.count, 1)
-        #expect(try abs(#require(arcs.first ?? nil) - middle) < 1e-9)
+        #expect(try abs(#require(arcs.first) - middle) < 1e-9)
     }
 
     @Test(
@@ -94,15 +94,19 @@ struct WindowHUDSurfacesTests {
 
     @Test func aWindowGrowsAndTravelsInEqualShares() { expectNoDifference(Self.move.transform(at: 0.5), CGAffineTransform(a: 0.75, b: 0, c: 0, d: 0.75, tx: -12.5, ty: 306.25)) }
 
-    @Test(arguments: [(0, CGRect(x: 50, y: 50, width: 300, height: 150)), (0.5, CGRect(x: 75, y: 375, width: 225, height: 112.5)), (1, CGRect(x: 100, y: 700, width: 150, height: 75))] as [(Double, CGRect)])
-    func aMovingWindowIsDrawnOnceOnItsWay(progress: Double, frame: CGRect) {
+    @Test(
+        arguments: [(0, CGRect(x: 50, y: 50, width: 300, height: 150)), (0.5, CGRect(x: 75, y: 375, width: 225, height: 112.5)), (1, CGRect(x: 100, y: 700, width: 150, height: 75))]
+            as [(Double, CGRect)]) func aMovingWindowIsDrawnOnceOnItsWay(progress: Double, frame: CGRect)
+    {
         let travel = Self.move.travel(in: CGRect(x: -200, y: 200, width: 1_000, height: 800))
         let groups = travel.groups(showing: nil, at: progress, as: .card, .standard, opacity: 0.75)
         expectNoDifference(groups.map(\.frame), [frame])
         expectNoDifference(groups.map(\.opacity), [0.75])
     }
 
-    @Test(arguments: [(0, 0.0, 1.0), (0.25, 0, 0.5), (0.75, 1, 0.5), (1, 1, 1)] as [(Double, Double, Double)]) func aWindowFadesFromPlaceToPlaceUnderReducedMotion(progress: Double, place: Double, opacity: Double) {
+    @Test(arguments: [(0, 0.0, 1.0), (0.25, 0, 0.5), (0.75, 1, 0.5), (1, 1, 1)] as [(Double, Double, Double)]) func aWindowFadesFromPlaceToPlaceUnderReducedMotion(
+        progress: Double, place: Double, opacity: Double
+    ) {
         let travel = Self.move.travel(in: .zero)
         let groups = travel.groups(showing: nil, at: progress, as: .genie, .standard, moves: false)
         expectNoDifference(groups.map(\.frame), [travel.frame(at: place)])

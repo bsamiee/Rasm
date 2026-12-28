@@ -95,7 +95,8 @@ public final class MaterialViewport: Sendable {
 
     @concurrent public func draw(
         _ shapes: @Sendable @autoclosure () async throws(RenderingError) -> [MaterialScene.Shape], _ framing: Framing = .views([.face]), through focus: imaging_lens_focus = imaging_lens_focus(),
-        by studio: Studio? = nil, width: Int, height: Int, quality: Quality = Quality(), isIdentified: Bool = false, after previous: @Sendable @autoclosure () -> Picture? = nil, show: @Sendable (Picture) async -> Void
+        by studio: Studio? = nil, width: Int, height: Int, quality: Quality = Quality(), isIdentified: Bool = false, after previous: @Sendable @autoclosure () -> Picture? = nil,
+        show: @Sendable (Picture) async -> Void
     ) async throws(RenderingError) {
         try await turns.withLock { () async throws(RenderingError) in
             let drawing = try await withTaskCancellationShield { () async throws(RenderingError) in

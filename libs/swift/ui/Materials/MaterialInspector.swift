@@ -93,7 +93,9 @@ private struct MaterialStepRows: View {
     let step: MaterialDesign.Step
     let editing: MaterialEditing
 
-    var body: some View { MaterialPart(title: step.name ?? step.stage.title, place: step.place, stage: step.stage, controls: step.controls, step: step, editing: editing).help(Text(verbatim: step.stage.meaning)) }
+    var body: some View {
+        MaterialPart(title: step.name ?? step.stage.title, place: step.place, stage: step.stage, controls: step.controls, step: step, editing: editing).help(Text(verbatim: step.stage.meaning))
+    }
 }
 
 private struct MaterialPart: View {
@@ -162,8 +164,8 @@ private struct MaterialDrawingRows: View {
         }.contextMenu { drawing.isStated ? restoring(drawing.restored) : nil }
         ForEach(drawing.lines) { line in
             Group {
-                Stepper(value: count(line.numbers.count) { count in drawing.counted(line, count) }, in: 0...Self.most) { Text(verbatim: "\(line.parameter.title) \(line.numbers.count)") }
-                    .help(Text(verbatim: line.parameter.meaning))
+                Stepper(value: count(line.numbers.count) { count in drawing.counted(line, count) }, in: 0...Self.most) { Text(verbatim: "\(line.parameter.title) \(line.numbers.count)") }.help(
+                    Text(verbatim: line.parameter.meaning))
                 line.numbers.isEmpty ? nil : lane(line)
             }.contextMenu { line.isStated ? restoring(drawing.restored(line)) : nil }
         }
@@ -218,7 +220,11 @@ private struct MaterialControlRow: View {
                 Toggle(isOn: isOn) { Text(verbatim: choice.title) }
             }
         case .choice(let names):
-            Picker(selection: editing.binding(names.first ?? "", at: place)) { ForEach(control.parameter.cases, id: \.name) { choice in Text(verbatim: choice.title) } } label: { Text(verbatim: title) }
+            Picker(selection: editing.binding(names.first ?? "", at: place)) {
+                ForEach(control.parameter.cases, id: \.name) { choice in Text(verbatim: choice.title) }
+            } label: {
+                Text(verbatim: title)
+            }
         case .reference(let number):
             Picker(selection: editing.binding(number, at: place)) {
                 Text(verbatim: "–").tag(0)
@@ -229,7 +235,11 @@ private struct MaterialControlRow: View {
         case .word(let word): TextField(text: editing.binding(word, at: place)) { Text(verbatim: title) }
         case .picture(let image):
             LabeledContent {
-                Button { isChoosing = true } label: { Text(verbatim: image?.url?.lastPathComponent ?? "…") }.fileImporter(isPresented: $isChoosing, allowedContentTypes: [.image]) { outcome in
+                Button {
+                    isChoosing = true
+                } label: {
+                    Text(verbatim: image?.url?.lastPathComponent ?? "…")
+                }.fileImporter(isPresented: $isChoosing, allowedContentTypes: [.image]) { outcome in
                     switch outcome {
                     case .success(let url): editing.commit(place, .write(place, url.path(percentEncoded: false)))
                     case .failure: ()
@@ -279,9 +289,7 @@ private struct MaterialControlRow: View {
         let isWhole = held.map { held in held.lanes.count > 1 } ?? false
         let ends: [Float] = [parameter.usual.lowerBound, parameter.usual.upperBound].map { end in Float(min(max(end, -1e6), 1e6)) }
         let value = Binding(get: { numbers[lane] }, set: { value in editing.change(.set(place, value), place) })
-        return MaterialFollower(
-            place: isWhole ? control.place : place, held: held, knots: [.init(0, ends[0]), .init(1, ends[1])], numbers: isWhole ? numbers : [numbers[lane]], editing: editing
-        ) {
+        return MaterialFollower(place: isWhole ? control.place : place, held: held, knots: [.init(0, ends[0]), .init(1, ends[1])], numbers: isWhole ? numbers : [numbers[lane]], editing: editing) {
             ParameterControl(parameter.listed, titled: isSingle ? parameter.title : "\(parameter.title) \(lane + 1)", value: value) { isEditing in
                 switch isEditing {
                 case true: ()

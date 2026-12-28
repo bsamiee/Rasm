@@ -74,8 +74,7 @@ internal import simd
             strap: strap, frame: packed_float3x2(rows: (SIMD2(Float(laid.a), Float(laid.b)), SIMD2(Float(laid.c), Float(laid.d)), near)), repeats: repeats, behind: behind, kinds: kinds,
             spread: spread, edge: Float(frame.points(softness)), lip: lip, lip_light: lipLight, resting: resting)
         let lit = drivers.contains(.hover) || !pulses.isEmpty ? Varying(1, follows: rings(in: frame, sized: Float(side))) : Varying(1)
-        return EffectDraw(
-            record, members: lit.members(at: \.resting, reach: .element), payload: RecordRows(bytes: rows), colors: authoredColors.map { color in color.displayP3(in: frame.context) })
+        return EffectDraw(record, members: lit.members(at: \.resting, reach: .element), payload: RecordRows(bytes: rows), colors: authoredColors.map { color in color.displayP3(in: frame.context) })
     }
 }
 
@@ -122,8 +121,7 @@ extension Ornament {
             return field_touch(place: .init(x: place.x, y: place.y, z: 0), began: Float(pulse.time - frame.context.time), ended: .infinity, strength: pulse.strength)
         }
         let spreading = unsafe field_touches(
-            touches: .init(), basis: .site, clock: 0, speed: tilesPerSecond * side, wavelength: 0, attack: attack, decay: decay, fading: 0, glow: 0,
-            facets: UInt32(clamping: facets), reserved: 0)
+            touches: .init(), basis: .site, clock: 0, speed: tilesPerSecond * side, wavelength: 0, attack: attack, decay: decay, fading: 0, glow: 0, facets: UInt32(clamping: facets), reserved: 0)
         let rings = unsafe Field(spreading, .rows(touches, at: \.touches), .field(.value(0), at: \.clock))
         return Following(rings, at: [.init(0, resting), .init(1, 1 + resting)], blend: .linear)
     }

@@ -82,7 +82,8 @@ extension FilmPhotograph: ComputeEffect {
             let results = try run(photograph, over: light, reading: given, into: picture, making: returned == nil ? [] : Self.returned, in: textures, at: frame.context.time, into: &graph)
             returned.map { returned in
                 graph.onSubmission(of: returned) {
-                    returned.pictures.withLock { pictures in pictures = Dictionary(uniqueKeysWithValues: Self.returned.compactMap { role in results[role]?.texture.map { texture in (role, texture) } }) }
+                    returned.pictures.withLock { pictures in pictures = Dictionary(uniqueKeysWithValues: Self.returned.compactMap { role in results[role]?.texture.map { texture in (role, texture) } })
+                    }
                 }
             }
         }

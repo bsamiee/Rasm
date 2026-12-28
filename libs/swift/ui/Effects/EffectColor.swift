@@ -88,7 +88,8 @@ extension EffectColor: Codable {
 
     private var statement: JSONValue {
         switch self {
-        case .stated(let color): Self.named.first { _, named in named == color }.map { name, _ -> JSONValue in .string(name) } ?? Self.stated(EffectContext.ResolvedColor(color.resolvedHDR(in: EnvironmentValues())).sRGB)
+        case .stated(let color):
+            Self.named.first { _, named in named == color }.map { name, _ -> JSONValue in .string(name) } ?? Self.stated(EffectContext.ResolvedColor(color.resolvedHDR(in: EnvironmentValues())).sRGB)
         case .light(let light): Self.stated(light)
         case .token(let token): .object(["theme": .string(Self.theme.name(at: token.offset) ?? "")])
         case .mixed(let first, let second, let share): .object(["mixed": .array([first.statement, second.statement]), "share": .stated(share)])

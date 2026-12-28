@@ -119,7 +119,7 @@ internal import simd
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        return try isStraight
+        try isStraight
             ? draw(in: frame).encode(textures, in: frame, into: &graph)
             : EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, graph throws(RenderingError) in
@@ -129,10 +129,7 @@ internal import simd
                 let record = record(scale: scale, ink: context.light(ink, in: working), paper: context.light(paper, in: working), weights: working.gamut.luminanceWeights).held
                 let own: [imaging_hatching_role: (any MTLTexture)?] = [.picture: input, .relief: try graph.texture(laying: map?.holding(.data), over: textures, in: frame)]
                 let grounds = try grounds.map { ground throws(RenderingError) in
-                    (
-                        form: try graph.texture(laying: ground.form?.holding(.data), over: textures, in: frame),
-                        area: try graph.texture(laying: ground.area?.holding(.data), over: textures, in: frame)
-                    )
+                    (form: try graph.texture(laying: ground.form?.holding(.data), over: textures, in: frame), area: try graph.texture(laying: ground.area?.holding(.data), over: textures, in: frame))
                 }
                 return try guides.passes(Self.self, for: (input.pixelFormat, layers.map(\.spacing)), of: input, into: output, by: textures, in: frame, into: &graph) {
                     step, led, drawing, stream throws(RenderingError) in
@@ -141,6 +138,7 @@ internal import simd
                     return try record.plan(of: own.compactMapValues(\.self), led: led, in: layers, over: grounds, into: drawing, on: stream, step: stream.map { _ in step.index })
                 }
             }
+        return
     }
 }
 

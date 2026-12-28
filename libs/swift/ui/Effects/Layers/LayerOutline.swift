@@ -110,14 +110,20 @@ public import Vector
         case .rounded(let corners, let inset, let smoothness, let part):
             placed([effect_layer_region((part ?? whole).insetBy(points: frame.points(inset)), radii: corners.radii(in: frame), smoothness: smoothness)])
         case .traced(let form, let range, let part, let place, let growth):
-            LayerEdge(source: .regions, regions: [effect_layer_region(place ?? whole).with { region in
-                region.part = SIMD4(Float(part.minX), Float(part.minY), Float(part.width), Float(part.height))
-                (region.range, region.growth, region.tracing) = (Float(frame.points(range)), Float(frame.points(growth)), form)
-            }])
+            LayerEdge(
+                source: .regions,
+                regions: [
+                    effect_layer_region(place ?? whole).with { region in
+                        region.part = SIMD4(Float(part.minX), Float(part.minY), Float(part.width), Float(part.height))
+                        (region.range, region.growth, region.tracing) = (Float(frame.points(range)), Float(frame.points(growth)), form)
+                    }
+                ])
         case .drops(let drops): placed(drops.regions(in: frame))
         case .beads(let beads): placed(beads.regions(in: frame))
         case .window(let columns, let rows, let bar, let wall, let inset):
-            LayerEdge(source: .regions, regions: whole.insetBy(points: frame.points(inset)).panes(columns: columns, rows: rows, bar: Float(max(frame.points(bar), 0)), wall: Float(max(frame.points(wall), 0))))
+            LayerEdge(
+                source: .regions,
+                regions: whole.insetBy(points: frame.points(inset)).panes(columns: columns, rows: rows, bar: Float(max(frame.points(bar), 0)), wall: Float(max(frame.points(wall), 0))))
         case .path(let path): path.edge(in: frame)
         }
     }
@@ -217,9 +223,7 @@ extension effect_layer_region {
 
     internal var isDrawable: Bool { (0..<4).allSatisfy { lane in rectangle[lane].isFinite } && min(rectangle.z, rectangle.w) > 0 && hole < 1 }
 
-    fileprivate func mirrored(in context: EffectContext) -> Self {
-        context.isRTL ? with { region in (region.radii, region.arc.x) = (SIMD4(radii.y, radii.x, radii.w, radii.z), -arc.x) } : self
-    }
+    fileprivate func mirrored(in context: EffectContext) -> Self { context.isRTL ? with { region in (region.radii, region.arc.x) = (SIMD4(radii.y, radii.x, radii.w, radii.z), -arc.x) } : self }
 }
 
 extension Collection<LayerEdge> {

@@ -21,8 +21,7 @@ public struct ViewportPlane: Equatable, Sendable {
         let facing = simd_normalize(normal)
         let up = simd_cross(facing, axis)
         switch simd_length_squared(up) {
-        case Double.leastNormalMagnitude...Double.greatestFiniteMagnitude where origin.sum().isFinite:
-            self.init(at: origin, across: simd_normalize(simd_cross(up, facing)), up: simd_normalize(up))
+        case Double.leastNormalMagnitude...Double.greatestFiniteMagnitude where origin.sum().isFinite: self.init(at: origin, across: simd_normalize(simd_cross(up, facing)), up: simd_normalize(up))
         default: return nil
         }
     }

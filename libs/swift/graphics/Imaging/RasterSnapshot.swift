@@ -82,8 +82,9 @@ public struct RasterSnapshot: Equatable, Sendable {
             let shown = tiles.compactMap { coordinate, tile -> CIImage? in
                 let place = CGRect(x: CGFloat(coordinate.left), y: bounds.maxY - CGFloat(coordinate.top) - side, width: side, height: side)
                 return coordinate.level == level && place.intersects(region)
-                    ? CIImage(bitmapData: tile, bytesPerRow: Self.tileDimension * bytesPerPixel, size: place.size, format: format, colorSpace: colorSpace)
-                        .transformed(by: CGAffineTransform(translationX: place.minX, y: place.minY)).cropped(to: region) : nil
+                    ? CIImage(bitmapData: tile, bytesPerRow: Self.tileDimension * bytesPerPixel, size: place.size, format: format, colorSpace: colorSpace).transformed(
+                        by: CGAffineTransform(translationX: place.minX, y: place.minY)
+                    ).cropped(to: region) : nil
             }
             return Self.composite(shown[...]).composited(over: CIImage(color: .clear).cropped(to: region))
         }

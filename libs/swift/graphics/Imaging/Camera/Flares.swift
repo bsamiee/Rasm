@@ -34,7 +34,7 @@ public import ShadingLayout
         holder.hold(&shafts)
     }
 
-    public var readsTextures: Bool { glass.count > 0 || ghosts.count > 0 || max(shafts.light.x, shafts.light.y, shafts.light.z, shafts.shade) > 0 }
+    public var readsTextures: Bool { !glass.isEmpty || !ghosts.isEmpty || max(shafts.light.x, shafts.light.y, shafts.light.z, shafts.shade) > 0 }
 
     public static func == (left: Self, right: Self) -> Bool {
         let rows = left.lamps.elementsEqual(right.lamps, by: identical) && left.elements.elementsEqual(right.elements, by: identical)

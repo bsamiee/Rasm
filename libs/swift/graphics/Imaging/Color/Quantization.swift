@@ -27,7 +27,8 @@ extension imaging_quantized {
     ) -> Pass.Plan {
         Pass.Plan(
             unsafe imaging_dither_plan, imaging_dither(rounding: self, errors: errors, mask: mask?.values ?? .init(), mask_side: mask?.side ?? 0),
-            reading: [imaging_dither_role.scene: .texture(scene), .palette: palette.map { .texture($0) }, .thresholds: thresholds.map { .texture($0) }], writing: [.picture: .texture(picture)], library: .imaging)
+            reading: [imaging_dither_role.scene: .texture(scene), .palette: palette.map { .texture($0) }, .thresholds: thresholds.map { .texture($0) }], writing: [.picture: .texture(picture)],
+            library: .imaging)
     }
 }
 

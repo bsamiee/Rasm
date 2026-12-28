@@ -101,8 +101,8 @@ extension GlyphField {
         let glyphs = letters.filter { letter in letter.appearance.shown > 0 }.map { letter in
             let (axes, seen) = (letter.transform.columns, letter.appearance)
             return vector_glyph(
-                transform: packed_float4x4(rows: (axes.0, axes.1, axes.2, axes.3)), color: letter.color, outline: letter.outline, picture: letter.picture, weight: max(0, embolden),
-                shown: seen.shown, grain: seen.grain, softness: seen.softness, shift: seen.shift, blur: seen.blur)
+                transform: packed_float4x4(rows: (axes.0, axes.1, axes.2, axes.3)), color: letter.color, outline: letter.outline, picture: letter.picture, weight: max(0, embolden), shown: seen.shown,
+                grain: seen.grain, softness: seen.softness, shift: seen.shift, blur: seen.blur)
         }
         return .render(into: target, load: load, label: "Glyphs") {
             glyphs.isEmpty
@@ -122,9 +122,7 @@ extension GlyphField {
         let flatness = outlines.lazy.map(\.cubicTolerance).min() ?? 1
         func write(into storage: UnsafeMutableRawPointer?, _ size: Int) throws(RenderingError) -> Int {
             var refusal = unsafe scheduling_refusal()
-            let written = unsafe withUnsafePointer(to: VectorPath.lent(outlines.map(\.path), by: arena)) { paths in
-                unsafe vector_glyph_set_write(paths, flatness, storage, size, &refusal)
-            }
+            let written = unsafe withUnsafePointer(to: VectorPath.lent(outlines.map(\.path), by: arena)) { paths in unsafe vector_glyph_set_write(paths, flatness, storage, size, &refusal) }
             switch written {
             case 0: throw unsafe RenderingError(refusal)
             default: return written

@@ -35,7 +35,5 @@ extension NativeRecord where Self: BitwiseCopyable {
         withUnsafeMutableBytes(of: &self) { record in unsafe record.copyBytes(from: read.bytes.prefix(record.count)) }
     }
 
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        try Self.layout.stated(bytes, of: String(describing: Self.self), by: DesignParts.of(encoder.userInfo)).encode(to: encoder)
-    }
+    public func encode(to encoder: any Encoder) throws(any Error) { try Self.layout.stated(bytes, of: String(describing: Self.self), by: DesignParts.of(encoder.userInfo)).encode(to: encoder) }
 }

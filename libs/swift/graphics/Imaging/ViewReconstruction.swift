@@ -20,9 +20,7 @@ private final class EncodedResources: Sendable {
     private let handle: reconstruction_scaler
 
     init(on device: any MTLDevice) throws(RenderingError) {
-        unsafe handle = try RenderingError.made(.device) { made throws(RenderingError) in
-            try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_create(device, made, error) }
-        }
+        unsafe handle = try RenderingError.made(.device) { made throws(RenderingError) in try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_create(device, made, error) } }
         self.device = device
     }
 
@@ -372,7 +370,9 @@ extension reconstruction_frame_motion {
 // --- [UPSCALING]
 
 extension TemporalUpscaler {
-    public func passes(_ frame: Frame, from camera: Camera, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil, moved objects: [reconstruction_object_motion] = []) throws(RenderingError) -> [Pass] {
+    public func passes(
+        _ frame: Frame, from camera: Camera, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil, moved objects: [reconstruction_object_motion] = []
+    ) throws(RenderingError) -> [Pass] {
         let (isReversed, isWhole) = (camera.order == .reversed, frame.motionScale == .one)
         try RenderingError.require(!frame.motionIncludesJitter && isWhole && frame.depthReversed == isReversed, .parameters)
         let view = try reconstruction_frame_motion(camera, after: previous, covering: frame.motion, jitter: frame.jitter)
@@ -386,8 +386,8 @@ extension TemporalUpscaler {
 
 extension reconstruction_frame_history {
     public func plan(
-        seeing view: reconstruction_frame_motion, reading pictures: [reconstruction_history_role: (any MTLTexture)?], moved objects: [reconstruction_object_motion] = [], writing results: [reconstruction_history_role: any MTLTexture] = [:],
-        making made: Set<reconstruction_history_role> = [], seconds: Float? = nil, following stream: Pass.Plan.Stream? = nil
+        seeing view: reconstruction_frame_motion, reading pictures: [reconstruction_history_role: (any MTLTexture)?], moved objects: [reconstruction_object_motion] = [],
+        writing results: [reconstruction_history_role: any MTLTexture] = [:], making made: Set<reconstruction_history_role> = [], seconds: Float? = nil, following stream: Pass.Plan.Stream? = nil
     ) -> Pass.Plan {
         let rows = objects.sorted { first, second in first.first < second.first }
         let moved: [reconstruction_history_role: Pass.Plan.Resource?] = rows.isEmpty ? [:] : [.objects: .array(rows)]

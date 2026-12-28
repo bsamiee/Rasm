@@ -77,9 +77,7 @@ public import SwiftUI
 
     private init(_ look: effect_layer_style, _ color: EffectColor) { self.init(style: look, ink: .even(color), opacity: look.color.w) }
 
-    public func callAsFunction(
-        _ color: EffectColor? = nil, radius: CGFloat? = nil, offset: CGSize? = nil, spread: CGFloat = 0, opacity: Float? = nil, mode: shading_blend_mode = .normal
-    ) -> Self {
+    public func callAsFunction(_ color: EffectColor? = nil, radius: CGFloat? = nil, offset: CGSize? = nil, spread: CGFloat = 0, opacity: Float? = nil, mode: shading_blend_mode = .normal) -> Self {
         with { look in
             (look.ink, look.opacity, look.mode) = (color.map(Ink.even) ?? ink, opacity ?? self.opacity, mode)
             (look.style.radius, look.style.spread) = (radius.map { radius in Float(radius) } ?? style.radius, Float(spread))
@@ -95,9 +93,8 @@ public import SwiftUI
         Self(.lifted.with { style in style.height = Float(height) }, color)(opacity: opacity)
     }
 
-    public static func rim(
-        _ color: EffectColor = .theme(\.primaryInk), width: CGFloat? = nil, facing angle: Angle = .degrees(-135), opacity: Float? = nil, mode: shading_blend_mode = .normal
-    ) -> Self { Self(.rim.with { style in style.facing = angle.direction }, color)(radius: width, opacity: opacity, mode: mode) }
+    public static func rim(_ color: EffectColor = .theme(\.primaryInk), width: CGFloat? = nil, facing angle: Angle = .degrees(-135), opacity: Float? = nil, mode: shading_blend_mode = .normal) -> Self
+    { Self(.rim.with { style in style.facing = angle.direction }, color)(radius: width, opacity: opacity, mode: mode) }
 
     public static func wall(_ color: EffectColor = .theme(\.surface), by offset: CGSize, foot: Float = effect_layer_style.wall.foot, radius: CGFloat? = nil, opacity: Float? = nil) -> Self {
         Self(.wall.with { style in style.foot = foot }, color)(radius: radius, offset: offset, opacity: opacity)

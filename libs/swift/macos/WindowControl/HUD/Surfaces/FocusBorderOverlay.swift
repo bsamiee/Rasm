@@ -153,7 +153,8 @@ struct FocusBorderDrawing: Equatable {
     private var appearanceObservers: [NotificationCenter.ObservationToken] = []
 
     init(
-        configuration: FocusBorderConfiguration = FocusBorderConfiguration(), looks: OverlayLooks = .standard, capabilities: Set<OverlayCapability> = OverlaySurface.capabilities, host: PanelHost = .live
+        configuration: FocusBorderConfiguration = FocusBorderConfiguration(), looks: OverlayLooks = .standard, capabilities: Set<OverlayCapability> = OverlaySurface.capabilities,
+        host: PanelHost = .live
     ) {
         self.configuration = configuration
         self.configuration.clamp()
@@ -217,9 +218,7 @@ struct FocusBorderDrawing: Equatable {
     }
 
     private func environment(accent: PerceptualColor?) -> EnvironmentValues {
-        let scales = target.map { target in
-            NSScreen.screens.filter { screen in screen.frame.applying(.quartzToAppKit).intersects(target.window.frame) }.map(\.backingScaleFactor)
-        }
+        let scales = target.map { target in NSScreen.screens.filter { screen in screen.frame.applying(.quartzToAppKit).intersects(target.window.frame) }.map(\.backingScaleFactor) }
         var environment = EnvironmentValues()
         environment.themeAccent = accent.map(AdaptiveColor.init(uniform:))
         environment.colorScheme = NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
@@ -247,8 +246,8 @@ struct FocusBorderDrawing: Equatable {
             let part = drawing.canvas.intersection(display.bounds)
             return part.isFiniteNonEmpty ? (display.id, part) : nil
         }
-        let shown = panels.show(parts.isEmpty ? [(window.displayID, drawing.canvas)] : parts, as: .hudOverlay(level: level.map { level in NSWindow.Level(rawValue: Int(level)) } ?? .floating)) { part in
-            FocusBorderSurface(drawing: drawing, part: part)
+        let shown = panels.show(parts.isEmpty ? [(window.displayID, drawing.canvas)] : parts, as: .hudOverlay(level: level.map { level in NSWindow.Level(rawValue: Int(level)) } ?? .floating)) {
+            part in FocusBorderSurface(drawing: drawing, part: part)
         }
         let numbers = shown.compactMap { panel in panel.panelWindow.flatMap { window in window.windowNumber > 0 ? window.windowNumber : nil } }
         let next = (window: window.id.rawValue, stackingOrder: Int?.some(window.stackingOrder), level: level, panels: numbers, ignoresScreenCapture: configuration.ignoresScreenCapture)
@@ -269,7 +268,8 @@ struct FocusBorderDrawing: Equatable {
 
     private func layered(_ drawing: FocusBorderDrawing, around window: WindowSnapshot, level: Int32?, in environment: EnvironmentValues, on connection: ServerConnection?) -> Surface? {
         let isLayer = configuration.prefersLayer && capabilities.contains(.layerContext) && drawing.layers.allSatisfy { layer in layer.surface == nil && layer.foil == nil && layer.flakes == nil }
-        let line = isLayer
+        let line =
+            isLayer
             ? RegionLineLayer.Drawing(
                 drawing.layers.flatMap(\.styles), in: drawing.canvas.size, along: UnevenRoundedRectangle(cornerRadii: drawing.radii), over: drawing.frame,
                 context: EffectContext(environment: environment), frameRate: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : drawing.frameRate) : nil
@@ -299,9 +299,7 @@ struct FocusBorderDrawing: Equatable {
         }
     }
 
-    private func claimed(
-        covering canvas: CGRect, on display: Display.ID, scale: CGFloat, connection: ServerConnection?
-    ) throws(WindowServerError) -> Surface {
+    private func claimed(covering canvas: CGRect, on display: Display.ID, scale: CGFloat, connection: ServerConnection?) throws(WindowServerError) -> Surface {
         let host = try OverlaySurface(frame: canvas, connectionID: connection?.sharedConnectionID, backingScale: scale, ignoreForScreenCapture: configuration.ignoresScreenCapture)
         let line = RegionLineLayer()
         host.layer.addSublayer(line.layer)
@@ -324,9 +322,8 @@ struct FocusBorderSurface: View {
                 group.layer = motionPolicy.permitsMotion ? group.layer : group.layer.still
             }
         }
-        RegionSurface(
-            groups, configuration: MetalSurfaceConfiguration(preferredFrameRateRange: CAFrameRateRange(minimum: rate.lowerBound, maximum: rate.upperBound, preferred: rate.upperBound))
-        ).environment(\.layoutDirection, .leftToRight).environment(\.themeAccent, drawing.accent.map(AdaptiveColor.init(uniform:)) ?? inheritedAccent)
+        RegionSurface(groups, configuration: MetalSurfaceConfiguration(preferredFrameRateRange: CAFrameRateRange(minimum: rate.lowerBound, maximum: rate.upperBound, preferred: rate.upperBound)))
+            .environment(\.layoutDirection, .leftToRight).environment(\.themeAccent, drawing.accent.map(AdaptiveColor.init(uniform:)) ?? inheritedAccent)
     }
 }
 

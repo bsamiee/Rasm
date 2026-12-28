@@ -265,7 +265,7 @@ extension EffectFrame {
             let turn = (context.time / seconds).rounded(.down)
             let left = seconds * (turn + 1) - context.time
             let isOver = left <= overlap + 1e-9
-            let rising: Float = Float(max(0, 1 - left / max(overlap, .leastNormalMagnitude))).eased
+            let rising = Float(max(0, 1 - left / max(overlap, .leastNormalMagnitude))).eased
             return (isOver ? [turn, turn + 1] : [turn]).map { part in
                 let shift = seconds * part - overlap
                 return (

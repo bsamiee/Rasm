@@ -57,8 +57,7 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
         renderer = SurfaceRenderer(
             SurfaceSnapshot(
                 content: content, configuration: configuration, context: context, budget: budget, activity: renderActivity, clock: nil, lead: nil,
-                playback: SurfaceLink.Playback(range: configuration.preferredFrameRateRange, latency: 1), interval: nil, extent: nil, drawn: .zero, layer: 0, isObserved: false),
-            reportingTo: events)
+                playback: SurfaceLink.Playback(range: configuration.preferredFrameRateRange, latency: 1), interval: nil, extent: nil, drawn: .zero, layer: 0, isObserved: false), reportingTo: events)
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .duringViewResize
@@ -198,9 +197,7 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
     private var snapshot: SurfaceSnapshot<State> {
         let cadence = content.cadence.resolved(in: budget)
         let headroom = unsafe shown.dynamicRangePreference == .standard ? 1 : window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1
-        let drawn = context.with { drawn in
-            (drawn.pixelLength, drawn.headroom) = (drawnSize.width > 0 ? bounds.width / drawnSize.width : drawn.pixelLength, Float(headroom))
-        }
+        let drawn = context.with { drawn in (drawn.pixelLength, drawn.headroom) = (drawnSize.width > 0 ? bounds.width / drawnSize.width : drawn.pixelLength, Float(headroom)) }
         let asked = configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget)
         let range = capabilities.map { shown in asked.limited(to: Float(shown.maximumFramesPerSecond)) } ?? asked
         let rate = Double(range.preferred ?? range.maximum)
@@ -228,7 +225,8 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
             let pixels = settings.upscaling == .spatial ? whole : drawn
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            (settings != shown || layer.device !== device ? layer : nil)?.show(settings, on: device, headroom: display.resolvedHeadroom(for: configuration.pixels, dynamicRange: settings.dynamicRangePreference ?? .standard))
+            (settings != shown || layer.device !== device ? layer : nil)?.show(
+                settings, on: device, headroom: display.resolvedHeadroom(for: configuration.pixels, dynamicRange: settings.dynamicRangePreference ?? .standard))
             (layer.frame != bounds || layer.contentsScale != scale || drawableSize != pixels ? layer : nil)?.place(in: bounds, at: scale, holding: pixels)
             CATransaction.commit()
             (capabilities, shown, drawableSize, drawnSize) = (display, settings, pixels, drawn)
@@ -308,8 +306,8 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
         let isRepeated: Bool = again && preparation?.result?.failed != nil
         switch wanted {
         case nil: preparation.take()?.work.cancel()
-        case let (_, key)? where preparation?.key == key && !isRepeated: ()
-        case let (device, key)?:
+        case (_, let key)? where preparation?.key == key && !isRepeated: ()
+        case (let device, let key)?:
             preparation?.work.cancel()
             let work = Task<Void, Never> { [weak self] in
                 let result = await Result { () async throws(RenderingError) in try await EffectLibrary.prepare(key.pipelines, device: device, format: key.format) }

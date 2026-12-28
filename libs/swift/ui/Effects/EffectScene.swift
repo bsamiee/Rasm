@@ -67,9 +67,7 @@ extension EffectScene {
         }
     }
 
-    private func surveyed(
-        _ light: (any MTLTexture)?, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
-    ) throws(RenderingError) -> (any MTLTexture)? {
+    private func surveyed(_ light: (any MTLTexture)?, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
         switch (whole, light, frame.survey) {
         case (nil, let light?, let survey?):
             let kept = try textures.standing(Self.self, [Surveyed.light: .rgba16Float], size: survey.small, in: graph)[.light]

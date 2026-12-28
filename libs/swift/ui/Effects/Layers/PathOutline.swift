@@ -52,9 +52,8 @@ public struct PathOutline: Equatable, Sendable {
             let (apart, met) = held.partitioned { other in other.bounds.intersects(part.bounds) }
             return apart + [met.reduce(part) { joined, other in (joined.bounds.union(other.bounds), joined.sides + other.sides) }]
         }
-        return parts.map { part in
-            LayerEdge(source: .regions, regions: [effect_layer_region(part.bounds).with { region in region.sides = UInt32(part.sides.count) }], sides: part.sides)
-        }.joined(source: .regions)
+        return parts.map { part in LayerEdge(source: .regions, regions: [effect_layer_region(part.bounds).with { region in region.sides = UInt32(part.sides.count) }], sides: part.sides) }.joined(
+            source: .regions)
     }
 
     private static func arcs(_ start: SIMD2<Float>, _ control: SIMD2<Float>, _ end: SIMD2<Float>, depth: Int = 6) -> [(corner: SIMD2<Float>, bulge: Float)] {

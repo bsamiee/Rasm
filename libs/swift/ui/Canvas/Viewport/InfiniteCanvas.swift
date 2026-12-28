@@ -647,7 +647,9 @@ public struct CanvasDotGrid: View {
 
     public init(viewport: CanvasViewport) { self.viewport = viewport }
 
-    public var body: some View { GeometryReader { geometry in grid(in: geometry.size).map { Color.clear.surfaceEffect($0) } }.opacity(policy.opacity).clipped().allowsHitTesting(false).accessibilityHidden(true) }
+    public var body: some View {
+        GeometryReader { geometry in grid(in: geometry.size).map { Color.clear.surfaceEffect($0) } }.opacity(policy.opacity).clipped().allowsHitTesting(false).accessibilityHidden(true)
+    }
 
     private func grid(in size: CGSize) -> Ornament? {
         let step = policy.worldStep(in: viewport)

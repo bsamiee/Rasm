@@ -32,7 +32,7 @@ extension RasterRevision {
         }
         let point = place.map { place in NormalizedPoint(x: (place.x - bounds.minX) / bounds.width, y: (place.y - bounds.minY) / bounds.height) }
         switch seen.map({ seen in (seen, point.map(seen.instanceAtPoint)?.intersection(seen.allInstances) ?? seen.allInstances) }) {
-        case let (seen, parts)? where !parts.isEmpty:
+        case (let seen, let parts)? where !parts.isEmpty:
             let mask = try RenderingError.bridging(as: refusal) { try seen.generateScaledMask(for: parts, scaledToImageFrom: handler) }
             let gray = CIFilter.colorMatrix()
             gray.inputImage = CIImage(cvPixelBuffer: mask, options: [.colorSpace: NSNull()])

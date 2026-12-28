@@ -121,8 +121,8 @@ internal import ShadingLayout
     }
 
     private func passes(
-        of step: Step, from page: Page, into next: Page, reading pictures: [imaging_print_role: any MTLTexture], writing planes: [imaging_print_role: any MTLTexture],
-        on stream: Pass.Plan.Stream, in run: Run, into graph: inout PassGraph
+        of step: Step, from page: Page, into next: Page, reading pictures: [imaging_print_role: any MTLTexture], writing planes: [imaging_print_role: any MTLTexture], on stream: Pass.Plan.Stream,
+        in run: Run, into graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         switch step {
         case .print(let print, _): return [.plan(dealt(print, in: run).plan(of: page.picture, reading: pictures, writing: planes, on: stream))]

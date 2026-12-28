@@ -25,7 +25,8 @@ extension LayerMaterial {
     public static func library(_ surface: shading_surface_properties, pointsPerMeter: CGFloat) -> Self { Self(surface: effect_layer_material(surface, Float(pointsPerMeter))) }
 
     public static func glass(
-        _ substance: shading_dielectric = shading_dielectric.n_bk7, roughness: Float = 0, passing color: SIMD3<Float> = .one, over depth: CGFloat = 8, dispersion: Float = 1, cloudiness: SIMD3<Float> = .zero
+        _ substance: shading_dielectric = shading_dielectric.n_bk7, roughness: Float = 0, passing color: SIMD3<Float> = .one, over depth: CGFloat = 8, dispersion: Float = 1,
+        cloudiness: SIMD3<Float> = .zero
     ) -> Self {
         let (index, inverseAbbe) = substance.index.indexAndInverseAbbe
         return dielectric(index: index, roughness: roughness) { surface in
@@ -80,9 +81,7 @@ extension LayerMaterial {
         stating(\.coat, SIMD4(color, share)).stating(\.coat_roughness, roughness).stating(\.coat_ior, index)
     }
 
-    public func filmed(_ micrometers: Float, share: Float = 1, index: Float = 1.333) -> Self {
-        stating(\.film_weight, share).stating(\.film_thickness, micrometers).stating(\.film_ior, index)
-    }
+    public func filmed(_ micrometers: Float, share: Float = 1, index: Float = 1.333) -> Self { stating(\.film_weight, share).stating(\.film_thickness, micrometers).stating(\.film_ior, index) }
 
     public func brushed(_ share: Float, turned angle: Angle = .zero) -> Self {
         stating(\.anisotropy, shading_surface_anisotropy_stretch(min(max(share, 0), 1)) * Angle(radians: 2 * angle.radians).direction)
@@ -96,7 +95,9 @@ extension LayerMaterial {
         return stated
     }
 
-    internal var refusal: RenderingError? { tile.isEmpty || tile.grid != nil ? nil : .refused(.init(.malformed, at: "tile", stating: "The cells of a material do not fill the tile their record states")) }
+    internal var refusal: RenderingError? {
+        tile.isEmpty || tile.grid != nil ? nil : .refused(.init(.malformed, at: "tile", stating: "The cells of a material do not fill the tile their record states"))
+    }
 
     internal var cells: Data { tile.grid == nil ? Data() : tile }
 }
@@ -117,8 +118,9 @@ extension Data {
         let unread = UInt32(MemoryLayout<shading_surface_properties>.place(of: \.reserved) / stride)
         let numbers = Swift.stride(from: size, to: size + Int(grid?.lanes ?? 0) * stride, by: stride)
         unsafe withUnsafeMutableBytes { bytes in
-            numbers.filter { place in unsafe member.contains(Int(bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) * stride) }
-                .forEach { place in unsafe bytes.storeBytes(of: unread, toByteOffset: place, as: UInt32.self) }
+            numbers.filter { place in unsafe member.contains(Int(bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) * stride) }.forEach { place in
+                unsafe bytes.storeBytes(of: unread, toByteOffset: place, as: UInt32.self)
+            }
         }
     }
 }

@@ -41,10 +41,8 @@ public import ShadingLayout
         ]
         let isBounded = !scene.readsContent && amount.follows?.field.readsContent != true
         return try isBounded
-            ? plan(
-                size: frame.pixels, raining: amount.value, seen: scene.views(of: frame.pixels, in: frame), at: frame.context.time,
-                reading: .expected(given.filter { _, isRead in isRead }.keys)
-            ).reach : .whole
+            ? plan(size: frame.pixels, raining: amount.value, seen: scene.views(of: frame.pixels, in: frame), at: frame.context.time, reading: .expected(given.filter { _, isRead in isRead }.keys))
+                .reach : .whole
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {

@@ -29,9 +29,7 @@ public struct Grade: DrawnEffect {
 
     public init(_ steps: [ColorStep]) { (self.steps, drivers, authoredColors) = (.stated(steps, drawn: Self.records(of: steps)), [], []) }
 
-    public init<Value: Hashable & Sendable>(
-        following value: Value, drivers: EffectDriver = [], colors: [EffectColor] = [], _ steps: @escaping @Sendable (Value, EffectFrame) -> [ColorStep]
-    ) {
+    public init<Value: Hashable & Sendable>(following value: Value, drivers: EffectDriver = [], colors: [EffectColor] = [], _ steps: @escaping @Sendable (Value, EffectFrame) -> [ColorStep]) {
         (self.steps, self.drivers, authoredColors) = (.following(ConcurrencyExtras.AnyHashableSendable(value), { frame in steps(value, frame) }), drivers, colors)
     }
 

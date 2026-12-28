@@ -40,8 +40,7 @@ public struct ImageColorStep: Sendable {
     public init(_ step: ColorStep) {
         let record = step.authored
         let follows = !record.members.isEmpty
-        let refused =
-            follows ? [RenderingError.Refusal(.unfit, at: step.code.function, stating: "The step follows a field, which an effect reads and a program over a texture does not")] : []
+        let refused = follows ? [RenderingError.Refusal(.unfit, at: step.code.function, stating: "The step follows a field, which an effect reads and a program over a texture does not")] : []
         (reads, refusals) = ([], record.refusals + refused)
         bytes = record.bytes + Data(count: RecordArena.aligned(record.bytes.count) - record.bytes.count)
     }
@@ -68,9 +67,7 @@ public struct ImageColorProgram: Sendable {
         (count, self.alpha) = (steps.count, (alpha, outputAlpha ?? alpha))
     }
 
-    public func plan(
-        of picture: any MTLTexture, origin: shading_kernel_origin = .init(), in whole: shading_kernel_origin = .init(), into shown: any MTLTexture
-    ) throws(RenderingError) -> Pass.Plan {
+    public func plan(of picture: any MTLTexture, origin: shading_kernel_origin = .init(), in whole: shading_kernel_origin = .init(), into shown: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         let slices = shown.textureType == .type2DArray ? shown.arrayLength : 0
         try ImageGPU.match([], shown, sampling: [picture], type: slices > 0 ? .type2DArray : .type2D)
         try RenderingError.requireDisjoint(reads, from: shown)
@@ -104,8 +101,8 @@ extension ImageColorStep {
     public static func depth(metersPerUnit scale: Float) throws(RenderingError) -> Self { try depth(shading_camera_depth(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
 
     public static func cube(
-        _ volume: any MTLTexture, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .tetrahedral, keepingTone tone: Float = 0,
-        color: Float = 0, extended: Bool = true, in space: imaging_working_space = .display
+        _ volume: any MTLTexture, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .tetrahedral, keepingTone tone: Float = 0, color: Float = 0,
+        extended: Bool = true, in space: imaging_working_space = .display
     ) throws(RenderingError) -> Self {
         try RenderingError.require(volume.textureType == .type3D && volume.height == volume.width && volume.depth == volume.width, .textureType(.type3D))
         let record = imaging_cube(size: volume.width, minimum: minimum, maximum: maximum, interpolation: interpolation, keptTone: tone, keptColor: color, isExtended: extended)

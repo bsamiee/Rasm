@@ -48,6 +48,7 @@ extension View {
     public func outlined(_ corners: LayerCorners = .theme, isIncluded: Bool = true) -> some View { modifier(OutlinedControl(corners: corners, isIncluded: isIncluded)) }
 
     public func surfaceEffect(
-        under alignment: Alignment = .center, drivers: EffectDriver = [], isEnabled: Bool = true, @ContentBuilder controls: () -> some View, @EffectChain effect: @escaping ([LayerFigure]) -> EffectChain
+        under alignment: Alignment = .center, drivers: EffectDriver = [], isEnabled: Bool = true, @ContentBuilder controls: () -> some View,
+        @EffectChain effect: @escaping ([LayerFigure]) -> EffectChain
     ) -> some View { modifier(ControlsOverEffect(alignment: alignment, drivers: drivers, isEnabled: isEnabled, controls: controls(), effect: effect)) }
 }

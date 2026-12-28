@@ -4,8 +4,8 @@ internal import MaterialsLayout
 internal import OrderedCollections
 internal import Rendering
 internal import ShadingLayout
-internal import simd
 internal import USDKit
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -147,9 +147,8 @@ extension SurfaceGraph {
         let inputs: OrderedDictionary<String, Value?> = [
             "diffuseColor": color(isSplit ? "preview_diffuse" : "preview_color"), "specularColor": color("preview_specular"), "useSpecularWorkflow": isSplit ? .integer(1) : nil,
             "metallic": isSplit ? nil : lane("preview_orm", 2), "roughness": lane("preview_orm", 1), "occlusion": lane("preview_orm", 0), "opacity": lane("preview_opacity", 0),
-            "clearcoat": lane("preview_clearcoat", 0), "clearcoatRoughness": lane("preview_clearcoat", 1), "normal": normal,
-            "displacement": isRaised ? lane("preview_height", 1) : nil, "emissiveColor": color("preview_emissive"),
-            "opacityMode": .text(mode), "ior": .number(found.range(.specular_ior, lane: 0).upperBound)
+            "clearcoat": lane("preview_clearcoat", 0), "clearcoatRoughness": lane("preview_clearcoat", 1), "normal": normal, "displacement": isRaised ? lane("preview_height", 1) : nil,
+            "emissiveColor": color("preview_emissive"), "opacityMode": .text(mode), "ior": .number(found.range(.specular_ior, lane: 0).upperBound)
         ]
         let shader = add("Preview", "UsdPreviewSurface", "surfaceshader", inputs.compactMapValues(\.self))
         (surface, displacement) = (shader.outlet("surface", "surfaceshader"), isRaised ? shader.outlet("displacement", "displacementshader") : nil)

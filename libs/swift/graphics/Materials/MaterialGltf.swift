@@ -30,9 +30,7 @@ private struct GltfSlot {
 
     static let all: [Self] = [
         .init(place: .metallicRoughness, texture: "baseColorTexture", picture: "basecolor", lanes: 0...3, color: "baseColorFactor"),
-        .init(
-            place: .metallicRoughness, texture: "metallicRoughnessTexture", picture: "orm", lanes: 1...2,
-            factors: [.init(name: "roughnessFactor", lane: 1), .init(name: "metallicFactor", lane: 2)]),
+        .init(place: .metallicRoughness, texture: "metallicRoughnessTexture", picture: "orm", lanes: 1...2, factors: [.init(name: "roughnessFactor", lane: 1), .init(name: "metallicFactor", lane: 2)]),
         .init(place: .material, texture: "occlusionTexture", picture: "orm", lanes: 0...0), .init(place: .material, texture: "normalTexture", picture: "normal", lanes: 0...2),
         .init(place: .material, texture: "emissiveTexture", picture: "emissive", lanes: 0...2, color: "emissiveFactor"),
         .init(place: .extension("specular"), texture: "specularColorTexture", picture: "specular", lanes: 0...2, color: "specularColorFactor"),
@@ -142,24 +140,17 @@ private struct GltfAsset {
         pictures["emissive"].map { picture in
             let strongest = picture.color.max()
             let color: SIMD3<Float> = picture.isColorful ? .one : picture.color / strongest
-            return [
-                .material: ["emissiveFactor": .array([color.x, color.y, color.z].map(JSONValue.init))], .extension("emissive_strength"): ["emissiveStrength": JSONValue(strongest)]
-            ]
+            return [.material: ["emissiveFactor": .array([color.x, color.y, color.z].map(JSONValue.init))], .extension("emissive_strength"): ["emissiveStrength": JSONValue(strongest)]]
         } ?? [:]
     }
 
     private var special: [GltfPlace: [String: JSONValue]] {
         let film = pictures["iridescence"].map { picture in
-            [
-                "iridescenceThicknessMinimum": JSONValue(picture.bounds.least.y), "iridescenceThicknessMaximum": JSONValue(picture.most.y),
-                "iridescenceIor": JSONValue(pictures["media"]?.mean.x ?? 1.3)
-            ]
+            ["iridescenceThicknessMinimum": JSONValue(picture.bounds.least.y), "iridescenceThicknessMaximum": JSONValue(picture.most.y), "iridescenceIor": JSONValue(pictures["media"]?.mean.x ?? 1.3)]
         }
         let grain = pictures["anisotropy"].map { picture in
             let way = SIMD2(picture.mean.x, picture.mean.y) * 2 - 1
-            return [
-                "anisotropyStrength": JSONValue(picture.isMap ? 1 : picture.most.z), "anisotropyRotation": JSONValue(picture.isMap ? 0 : atan2(way.y, way.x))
-            ]
+            return ["anisotropyStrength": JSONValue(picture.isMap ? 1 : picture.most.z), "anisotropyRotation": JSONValue(picture.isMap ? 0 : atan2(way.y, way.x))]
         }
         let held: [(String, [String: JSONValue]?)] = [("iridescence", film), ("anisotropy", grain), ("ior", ["ior": JSONValue(found.range(.specular_ior, lane: 0).upperBound)])]
         return Dictionary(uniqueKeysWithValues: held.compactMap { name, fields in fields.map { fields in (GltfPlace.extension(name), fields) } })
@@ -245,7 +236,7 @@ private struct GltfAsset {
         let wraps = [domain.across, domain.down].map { mode in JSONValue.integer(mode.names.gltf) }
         let bytes = JSONValue.integer(Int128(buffer.count))
         let whole: [String: JSONValue] = isPacked ? ["byteLength": bytes] : ["byteLength": bytes, "uri": link("\(name).bin")]
-        let buffers: [String: JSONValue] = buffer.count == 0 ? [:] : ["bufferViews": .array(buffer.views), "buffers": .array([.object(whole)])]
+        let buffers: [String: JSONValue] = buffer.isEmpty ? [:] : ["bufferViews": .array(buffer.views), "buffers": .array([.object(whole)])]
         let textures: [String: JSONValue] =
             order.isEmpty
             ? [:]
@@ -253,14 +244,12 @@ private struct GltfAsset {
                 "images": .array(pictured), "samplers": .array([.object(["wrapS": wraps[0], "wrapT": wraps[1]])]),
                 "textures": .array(order.indices.map { index in .object(["source": .integer(Int128(index)), "sampler": .integer(0)]) })
             ]
-        let root: [String: JSONValue] = [
-            "asset": .object(["version": .string("2.0")]), "materials": .array([material]), "extensionsUsed": .array(extensions.keys.sorted().map(JSONValue.string))
-        ]
+        let root: [String: JSONValue] = ["asset": .object(["version": .string("2.0")]), "materials": .array([material]), "extensionsUsed": .array(extensions.keys.sorted().map(JSONValue.string))]
         let document = [laid, buffers, textures].reduce(root) { held, next in held.merging(next) { one, _ in one } }
         let encoder = JSONEncoder()
         encoder.outputFormatting = isPacked ? [.sortedKeys, .withoutEscapingSlashes] : [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]
         let text = try RenderingError.bridging(as: RenderingError.unwritten) { try encoder.encode(JSONValue.object(document)) }
-        let binary = isPacked || buffer.count == 0 ? file : "\(name).bin"
+        let binary = isPacked || buffer.isEmpty ? file : "\(name).bin"
         let opened = try [binary: Data()].merging([file: isPacked ? Self.head(text, before: buffer.count) : text]) { _, latest in latest }
         try RenderingError.bridging(as: RenderingError.unwritten) {
             try opened.forEach { name, data in try data.write(to: folder.appending(component: name)) }
@@ -312,14 +301,14 @@ extension ExchangePicture {
             .init(suffix: "anisotropy", isWhole: true, weight: ("anisotropy", 2)) { point in
                 let turn = -0.5 * atan2(point.stretch.y, point.stretch.x)
                 return SIMD4(0.5 + 0.5 * cos(turn), 0.5 + 0.5 * sin(turn), shading_surface_roughness_elongate(point.roughness, simd_length(point.stretch)), 1)
-            },
-            .init(suffix: "diffuse_transmission", isColor: true, weight: ("diffuse_transmission", 3)) { point in SIMD4(SIMD3(point.passing), point.passed) },
+            }, .init(suffix: "diffuse_transmission", isColor: true, weight: ("diffuse_transmission", 3)) { point in SIMD4(SIMD3(point.passing), point.passed) },
             .init(suffix: "retroreflection", weight: ("retroreflection", 0)) { point in SIMD4(point.retroreflection, 0, 0, 1) }
         ]
         let read: [Self] = [
             .init(suffix: "attenuation", isWritten: false) { point in SIMD4(SIMD3(point.attenuation), point.depth) },
             .init(suffix: "media", isWritten: false) { point in SIMD4(point.film_index, point.dispersion, 0, 1) },
-            .init(suffix: "emission", isWritten: false) { point in SIMD4(SIMD3(point.emission).max(), 0, 0, 1) }, .init(suffix: "fuzz", isWritten: false) { point in SIMD4(SIMD3(point.sheen).max(), 0, 0, 1) }
+            .init(suffix: "emission", isWritten: false) { point in SIMD4(SIMD3(point.emission).max(), 0, 0, 1) },
+            .init(suffix: "fuzz", isWritten: false) { point in SIMD4(SIMD3(point.sheen).max(), 0, 0, 1) }
         ]
         return Array([body, light, coats, layers, read].joined())
     }

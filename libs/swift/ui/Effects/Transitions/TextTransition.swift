@@ -146,7 +146,7 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
             }
         }
         let played = (settled ? nil : picture).map { picture in
-            self.played(
+            played(
                 picture, over: letters.map(\.line), in: EffectFrame(size: .zero, context: EffectContext(resolving: context.environment, authoredColors: picture.authoredColors, time: Double(elapsed))))
         }
         (settled ? Array(layout) : []).forEach { line in context.draw(line) }
@@ -178,7 +178,7 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         let look = frame.budget.prefersTransitionCrossfade ? .fade : profile
         let within = 0..<Float(axis == .vertical ? frame.bounds.width : frame.bounds.height)
         let seen = lines.map { line in Line(span: line.span.clamped(to: within), slots: line.slots) }
-        let played = look.change.picture.map { picture in self.played(picture, over: seen, in: frame) }
+        let played = look.change.picture.map { picture in played(picture, over: seen, in: frame) }
         let (shader, reach) = shader(of: seen, alone: false, look: look, played: played, from: .boundingRect, pixel: Float(frame.context.pixelLength))
         return seen.isEmpty ? .disabled : .layer(shader, maxSampleOffset: reach)
     }

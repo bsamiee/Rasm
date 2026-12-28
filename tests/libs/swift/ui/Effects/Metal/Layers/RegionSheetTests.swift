@@ -19,7 +19,8 @@ import Testing
         return RegionGroup(region, layer: LayerBody(surface: nil, styles: [.stroke(RegionLine(line, thickness: thickness), color: .white)]))
     }
 
-    @Test(arguments: [(-1, -4...0), (0, -2...2), (1, 0...4)] as [(Float, ClosedRange<Float>)]) func aLineCoversItsSideOfTheOutlineAndNothingElse(side: Float, outward: ClosedRange<Float>) async throws {
+    @Test(arguments: [(-1, -4...0), (0, -2...2), (1, 0...4)] as [(Float, ClosedRange<Float>)]) func aLineCoversItsSideOfTheOutlineAndNothingElse(side: Float, outward: ClosedRange<Float>) async throws
+    {
         let image = try await RegionSheet(groups: [Self.border(side: side)]).drawn()
         let wrong = (0..<64).filter { x in
             let away = abs(Float(x) + 0.5 - 32) - 20
@@ -29,11 +30,10 @@ import Testing
         #expect(wrong == [])
     }
 
-    @Test(
-        arguments: [
-            Self.border(), Self.border(side: -1, around: effect_layer_region(Self.window.frame, radius: 16)), Self.border(.glow, thickness: 1, around: effect_layer_region(Self.window.frame, radius: 12, smoothness: 0))
-        ]) func theMiddleABorderLeavesOutIsEmpty(border: RegionGroup) async throws
-    {
+    @Test(arguments: [
+        Self.border(), Self.border(side: -1, around: effect_layer_region(Self.window.frame, radius: 16)),
+        Self.border(.glow, thickness: 1, around: effect_layer_region(Self.window.frame, radius: 12, smoothness: 0))
+    ]) func theMiddleABorderLeavesOutIsEmpty(border: RegionGroup) async throws {
         var whole = border
         whole.layer.styles.append(.fill(.clear))
         #expect(border.opening(in: .idle) > 0)
@@ -81,7 +81,8 @@ extension RegionSheet {
         let target = try device.output(.rgba16, 64, 64)
         let ticket = try await FrameRing(device: device, depth: .double).submit { graph throws(RenderingError) in
             try encode(
-                EffectTextures(destination: target, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: target, context: EffectContext(destination: .extendedLinearSRGB)), into: &graph)
+                EffectTextures(destination: target, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: target, context: EffectContext(destination: .extendedLinearSRGB)),
+                into: &graph)
         }
         _ = try await ticket.completion()
         return try target.raster(.rgba16)

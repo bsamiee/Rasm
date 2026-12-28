@@ -8,7 +8,8 @@ public import ShadingLayout
 extension imaging_stipple {
     public func plan(
         of picture: any MTLTexture, from start: (any MTLTexture)? = nil, along form: (any MTLTexture)? = nil, stamp: (any MTLTexture)? = nil,
-        moved motion: (picture: any MTLTexture, field: shading_motion_field)? = nil, interval: Float = 0, into target: any MTLTexture, sites: (any MTLTexture)? = nil, on stream: Pass.Plan.Stream? = nil, step: Int? = nil
+        moved motion: (picture: any MTLTexture, field: shading_motion_field)? = nil, interval: Float = 0, into target: any MTLTexture, sites: (any MTLTexture)? = nil,
+        on stream: Pass.Plan.Stream? = nil, step: Int? = nil
     ) -> Pass.Plan {
         let fields: [imaging_stipple_role: (any MTLTexture)?] = [.picture: picture, .start: start, .form: form, .stamp: stamp, .motion: motion?.picture]
         let written: [imaging_stipple_role: (any MTLTexture)?] = [.finished: target, .sites: sites]

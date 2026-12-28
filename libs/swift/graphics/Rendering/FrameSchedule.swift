@@ -281,9 +281,7 @@ package final class FrameSchedule: Sendable {
         _ = try await withTaskCancellationShield { () async throws(RenderingError) in try await answer.value() }
     }
 
-    package func value<Value: Sendable>(
-        _ start: (@escaping @Sendable (Result<Value, RenderingError>) -> Void) throws(RenderingError) -> Void
-    ) async throws(RenderingError) -> Value {
+    package func value<Value: Sendable>(_ start: (@escaping @Sendable (Result<Value, RenderingError>) -> Void) throws(RenderingError) -> Void) async throws(RenderingError) -> Value {
         let result = Deferred<Value, RenderingError>()
         try await run { finish throws(RenderingError) in
             try start { outcome in

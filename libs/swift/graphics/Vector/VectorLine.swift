@@ -121,8 +121,7 @@ extension VectorLine {
         }
         let extent = SIMD2(Float(target.width), Float(target.height))
         let (across, down) = (SIMD4<Float>(2 / extent.x, 0, 0, 0), SIMD4<Float>(0, -2 / extent.y, 0, 0))
-        let view = vector_ribbon_view(
-            transform: packed_float4x4(rows: (across, down, .zero, SIMD4(-1, 1, 0, 1))), extent: extent, scale: 1, nearest: 0x1p-20, moving: 0)
+        let view = vector_ribbon_view(transform: packed_float4x4(rows: (across, down, .zero, SIMD4(-1, 1, 0, 1))), extent: extent, scale: 1, nearest: 0x1p-20, moving: 0)
         let drawing = VectorRibbons(
             strokes: pens.map(\.stroke), paints: pens.map(\.color), joined: VectorRibbons.Joined(paths: .array(paths), joints: .array(joints), distances: .array(stations.map(\.distance))), view: view,
             page: page, heights: heights, gathers: pens.contains { pen in pen.color.w < 1 || pen.stroke.medium != nil })

@@ -36,9 +36,7 @@ extension DrawnEffect {
 
     public func inlinePass(in frame: EffectFrame) -> InlinePass { draw(in: frame).inline(in: frame) }
 
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try encode(draws(in: frame), textures, in: frame, into: &graph)
-    }
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(draws(in: frame), textures, in: frame, into: &graph) }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) }
 
@@ -103,8 +101,8 @@ extension EffectDraw {
         refusals: [RenderingError.Refusal] = []
     ) {
         self.init(
-            authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, time: time,
-            dithers: dithers, refusal: refusal)
+            authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, time: time, dithers: dithers,
+            refusal: refusal)
         stated = refusals
     }
 

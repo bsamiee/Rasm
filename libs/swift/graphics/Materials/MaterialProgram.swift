@@ -75,7 +75,10 @@ public import VectorLayout
     }
 
     @MemberwiseInit(.public) public struct Outline: @unsafe LibraryRecord, Sendable {
-        public enum Source: Equatable, Sendable { case mask(Mask), drawing(Drawing) }
+        public enum Source: Equatable, Sendable {
+            case mask(Mask)
+            case drawing(Drawing)
+        }
 
         @Init(label: "_") public var source: Source
         public var stock: imaging_region_stock = imaging_region_stock()
@@ -92,8 +95,7 @@ public import VectorLayout
                 let paths = unsafe vector_paths(
                     paths: arena.copy(drawing.paths), path_count: drawing.paths.count, verbs: arena.copy(drawing.verbs), verb_count: drawing.verbs.count, points: arena.copy(drawing.points),
                     point_count: drawing.points.count, weights: arena.copy(drawing.weights), weight_count: drawing.weights.count, samples: nil, sample_count: 0)
-                unsafe outline.drawing = arena.stored(
-                    material_drawing(paths: arena.copy(CollectionOfOne(paths)), units: arena.buffer(drawing.units), rule: drawing.rule, flatness: drawing.flatness))
+                unsafe outline.drawing = arena.stored(material_drawing(paths: arena.copy(CollectionOfOne(paths)), units: arena.buffer(drawing.units), rule: drawing.rule, flatness: drawing.flatness))
             }
             return unsafe outline
         }
@@ -231,9 +233,7 @@ extension MaterialProgram.Environment: Equatable {
     }
 
     public static func == (one: Self, other: Self) -> Bool {
-        let passes: [Bool] = [
-            one.cycles == other.cycles, same(one.exposure, other.exposure), same(one.weathering, other.weathering), same(one.wash, other.wash), same(one.grouping, other.grouping)
-        ]
+        let passes: [Bool] = [one.cycles == other.cycles, same(one.exposure, other.exposure), same(one.weathering, other.weathering), same(one.wash, other.wash), same(one.grouping, other.grouping)]
         return passes.allSatisfy(\.self) && one.finest == other.finest && one.supplies == other.supplies && one.outline == other.outline
     }
 }

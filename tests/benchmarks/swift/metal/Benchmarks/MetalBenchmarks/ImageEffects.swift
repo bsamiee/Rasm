@@ -24,8 +24,8 @@ private func strokes(_ count: Int) -> [imaging_warp_stroke] {
         let away = 0.42 * ((Float(index) + 0.5) / Float(count)).squareRoot()
         let way = SIMD2<Float>(cos(turn), sin(turn))
         return imaging_warp_stroke(
-            center: 0.5 + away * way, travel: SIMD2(0.03 * way.y, 0.03 * way.x), radius: 0.11, pressure: index % 3 == 0 ? 0.25 : 0,
-            turn: index % 3 == 1 ? 0.2 : 0, falloff: 2, restored: 0, frozen: 0, resting: 0, reserved: 0)
+            center: 0.5 + away * way, travel: SIMD2(0.03 * way.y, 0.03 * way.x), radius: 0.11, pressure: index % 3 == 0 ? 0.25 : 0, turn: index % 3 == 1 ? 0.2 : 0, falloff: 2, restored: 0, frozen: 0,
+            resting: 0, reserved: 0)
     }
 }
 
@@ -69,9 +69,8 @@ extension Workload {
         Self(MotionBlur(travel: 12), "line").shows(detail: 0.06...0.3)
         Self(MotionBlur(zoom: 20), "zoom").shows(detail: 0.08...0.4)
         Self(MotionBlur.spectralRainbow(12), "spectrum").shows(detail: 0.06...0.8)
-        Self("by-motion") { stage in
-            MotionBlur(motion: .init(.texture(try await stage.expansion()), field: shading_motion_field_clip_space(SIMD2(1_920, 1_080), 1), seconds: 2))
-        }.shows(detail: 0.1...0.8)
+        Self("by-motion") { stage in MotionBlur(motion: .init(.texture(try await stage.expansion()), field: shading_motion_field_clip_space(SIMD2(1_920, 1_080), 1), seconds: 2)) }.shows(
+            detail: 0.1...0.8)
         Self("16-taps") { stage in try CameraMotionBlur(depth: .texture(await stage.depths()), camera: stage.camera(), previous: stage.camera(moved: 0.05), taps: 16, discontinuity: 0.02) }.shows(
             detail: 0.04...0.9)
         Self(Glare(), "halo").shows(light: 0.93...1.02, detail: 0.8...0.96)

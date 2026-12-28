@@ -133,8 +133,7 @@ extension PictureTransition: RenderedTransition {
     }
 }
 
-private func pyramid(_ source: any MTLTexture, pixels: shading_color_pixel, footprint: Float, graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pixels: shading_color_pixel)
-{
+private func pyramid(_ source: any MTLTexture, pixels: shading_color_pixel, footprint: Float, graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pixels: shading_color_pixel) {
     let levels = Int(log2(min(max(1, footprint), Float(max(source.width, source.height)))).rounded(.up)) + 1
     let needsFilterableFormat = !source.device.supports32BitFloatFiltering && [.r32Float, .rg32Float, .rgba32Float].contains(source.pixelFormat)
     let linearize = !pixels.filtersLinearly || needsFilterableFormat

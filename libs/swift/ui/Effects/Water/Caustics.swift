@@ -46,8 +46,7 @@ internal import simd
         let contrast = Float(max(causticGain, 0))
         let focus = slope > 0 ? min(contrast / (1 + contrast) / slope, 1 + contrast) : 0
         let record = effect_caustics(
-            across: across, down: down, phase: turns + Float(offset) * SIMD4(1, 1.37, 2.83, 5.51), distance: reach, focusing: focus, turbulence: turbulence,
-            dispersion: dispersion, seed: seed)
+            across: across, down: down, phase: turns + Float(offset) * SIMD4(1, 1.37, 2.83, 5.51), distance: reach, focusing: focus, turbulence: turbulence, dispersion: dispersion, seed: seed)
         return EffectDraw(record, colors: [tint.displayP3(in: frame.context)], reach: .square(distance))
     }
 }

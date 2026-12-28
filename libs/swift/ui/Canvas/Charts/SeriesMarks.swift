@@ -92,9 +92,7 @@ public enum SeriesPlotStyle: Sendable {
 
     private var strokes: [(series: ChartData<Position>.Series, stroke: StrokeStyle)] {
         let cues = differentiatesWithoutColor && !chartStyle.seriesDashPatterns.isEmpty ? chartStyle.seriesDashPatterns : [[]]
-        return zip(data.series, cues.cycled()).map { held, cue in
-            (series: held, stroke: StrokeStyle(lineWidth: held.style.lineWidth ?? chartStyle.lineWidth, dash: (held.style.dash ?? cue).visible))
-        }
+        return zip(data.series, cues.cycled()).map { held, cue in (series: held, stroke: StrokeStyle(lineWidth: held.style.lineWidth ?? chartStyle.lineWidth, dash: (held.style.dash ?? cue).visible)) }
     }
 
     var bars: [ChartData<Position>.Bar] {
@@ -160,19 +158,18 @@ public enum SeriesPlotStyle: Sendable {
         let held: PlottableProjection<ChartData<Position>.Bar, Int> = .value(titles.series, \.observation.series)
         switch (isBanded || isSpoken, stacking, ChartData<Position>.isDated) {
         case (true, nil, _):
-            banded(filling: data.names.count > 1 ? share : 1, stacking: .unstacked).position(by: series, axis: style.isVertical ? .vertical : .horizontal, span: .ratio(share))
-                .foregroundStyle(by: series).cornerRadius(0)
+            banded(filling: data.names.count > 1 ? share : 1, stacking: .unstacked).position(by: series, axis: style.isVertical ? .vertical : .horizontal, span: .ratio(share)).foregroundStyle(
+                by: series
+            ).cornerRadius(0)
         case (true, let stacking?, _): banded(filling: share, stacking: stacking).foregroundStyle(by: series).cornerRadius(0)
         case (false, _, true):
             RectanglePlot(bars, xStart: .value(titles.position, \.startDate), xEnd: .value(titles.position, \.endDate), yStart: low, yEnd: high).foregroundStyle(by: held).cornerRadius(0)
-        case (false, _, false):
-            RectanglePlot(bars, xStart: .value(titles.position, \.start), xEnd: .value(titles.position, \.end), yStart: low, yEnd: high).foregroundStyle(by: held).cornerRadius(0)
+        case (false, _, false): RectanglePlot(bars, xStart: .value(titles.position, \.start), xEnd: .value(titles.position, \.end), yStart: low, yEnd: high).foregroundStyle(by: held).cornerRadius(0)
         }
     }
 
     private func banded(filling share: CGFloat, stacking: MarkStackingMethod) -> some VectorizedChartContent<ChartData<Position>.Observation> {
-        style.isVertical
-            ? BarPlot(data.observations, x: y, y: x, height: .ratio(share), stacking: stacking) : BarPlot(data.observations, x: x, y: y, width: .ratio(share), stacking: stacking)
+        style.isVertical ? BarPlot(data.observations, x: y, y: x, height: .ratio(share), stacking: stacking) : BarPlot(data.observations, x: x, y: y, width: .ratio(share), stacking: stacking)
     }
 
     @ChartContentBuilder private func cue(_ symbol: ChartSeriesStyle.Symbol, on bars: [ChartData<Position>.Bar]) -> some ChartContent {
@@ -182,8 +179,7 @@ public enum SeriesPlotStyle: Sendable {
         let slot: PlottableProjection<ChartData<Position>.Bar, Int> = .value(titles.series, \.slot)
         let canvas = theme.colors.canvas
         switch (style.isVertical, isBanded) {
-        case (true, _):
-            PointPlot(bars, x: middle, y: band).position(by: slot, axis: .vertical, span: span).foregroundStyle(canvas).symbol(symbol.shape).symbolSize(size).accessibilityHidden(true)
+        case (true, _): PointPlot(bars, x: middle, y: band).position(by: slot, axis: .vertical, span: span).foregroundStyle(canvas).symbol(symbol.shape).symbolSize(size).accessibilityHidden(true)
         case (false, true):
             PointPlot(bars, x: band, y: middle).position(by: slot, axis: .horizontal, span: span).foregroundStyle(canvas).symbol(symbol.shape).symbolSize(size).accessibilityHidden(true)
         case (false, false):
@@ -199,9 +195,7 @@ public enum SeriesPlotStyle: Sendable {
         AreaPlot(area ? marks.lines : [], x: x, y: y, series: run, stacking: .unstacked).foregroundStyle(by: series).interpolationMethod(interpolation).opacity(chartStyle.areaFillOpacity)
             .accessibilityHidden(true)
         LinePlot(marks.bridges, x: x, y: y, series: run).interpolationMethod(.linear).foregroundStyle(theme.colors.secondary).lineStyle(guideStroke).accessibilityHidden(true)
-        ForEach(strokes, id: \.series.id) { held, stroke in
-            LinePlot(samples[held.id] ?? [], x: x, y: y, series: run).foregroundStyle(by: series).lineStyle(stroke).interpolationMethod(interpolation)
-        }
+        ForEach(strokes, id: \.series.id) { held, stroke in LinePlot(samples[held.id] ?? [], x: x, y: y, series: run).foregroundStyle(by: series).lineStyle(stroke).interpolationMethod(interpolation) }
     }
 
     private func dots(_ points: [ChartData<Position>.Observation]) -> some ChartContent {
@@ -233,9 +227,9 @@ public enum SeriesPlotStyle: Sendable {
             }
         let ink = isDrawn ? AnyShapeStyle(theme.colors[guide.tone]) : AnyShapeStyle(.clear)
         return mark.map { mark in
-            mark.foregroundStyle(ink).lineStyle(guideStroke).offset(x: style.isVertical ? 0 : shift, y: style.isVertical ? shift : 0)
-                .annotation(position: .top, alignment: .leading) { guide.label.map { label in Text(label).font(theme.typography.caption2).foregroundStyle(theme.colors[guide.tone]) } }
-                .accessibilityHidden(guide.label == nil)
+            mark.foregroundStyle(ink).lineStyle(guideStroke).offset(x: style.isVertical ? 0 : shift, y: style.isVertical ? shift : 0).annotation(position: .top, alignment: .leading) {
+                guide.label.map { label in Text(label).font(theme.typography.caption2).foregroundStyle(theme.colors[guide.tone]) }
+            }.accessibilityHidden(guide.label == nil)
         }
     }
 
@@ -252,8 +246,7 @@ extension SeriesMarks {
             case .bars: try barLayers(on: device)
             case .line(let interpolation, let area, _, _, _):
                 try lineLayers(
-                    interpolation, area: area,
-                    scale: SIMD2(Double(size.width) / (frame.across.highest - frame.across.lowest), Double(size.height) / (frame.up.highest - frame.up.lowest)), on: device)
+                    interpolation, area: area, scale: SIMD2(Double(size.width) / (frame.across.highest - frame.across.lowest), Double(size.height) / (frame.up.highest - frame.up.lowest)), on: device)
             }
         let ruled = guides.compactMap { guide in ends(of: guide, on: frame).map { ends in (tone: guide.tone, ends: ends) } }
         let rules = try ruled.map { rule throws(RenderingError) in try line(through: [rule.ends], stroke: guideStroke, color: .stated(theme.colors[rule.tone].swiftUIColor), on: device) }
@@ -291,8 +284,7 @@ extension SeriesMarks {
         let lines = try shown.map { held throws(RenderingError) in
             try line(through: curves(held.rows, interpolation), stroke: pens[held.id] ?? StrokeStyle(lineWidth: chartStyle.lineWidth), color: held.color, on: device)
         }
-        let bands = area
-            ? shown.enumerated().map { index, held in SeriesLayer.Band(upper: index, colors: ColorScale(0...1, colors: [held.color.opacity(chartStyle.areaFillOpacity)])) } : []
+        let bands = area ? shown.enumerated().map { index, held in SeriesLayer.Band(upper: index, colors: ColorScale(0...1, colors: [held.color.opacity(chartStyle.areaFillOpacity)])) } : []
         let points = marks.points
         let ink: ChartChannel = try points.isEmpty ? .number(0) : channel(of: points.map(\.series), on: device)
         let dots = try dots(at: points.map { row in SIMD2(row.offset, row.value) }, of: points.map(\.series), color: ink, on: device)

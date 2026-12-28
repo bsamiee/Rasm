@@ -180,7 +180,8 @@ extension Retouch {
 
     // --- [FRAMES]
 
-    private func holes(of picture: any MTLTexture, by search: imaging_defects?, _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+    private func holes(of picture: any MTLTexture, by search: imaging_defects?, _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture
+    {
         switch marking {
         case let mask?: return try graph.picture(of: mask.answered, over: textures.with { held in held.source = picture }, format: .rgba8Unorm, in: frame)
         case nil:

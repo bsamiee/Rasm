@@ -46,8 +46,8 @@ extension imaging_region_search {
         var record = self
         record.continuations = UInt32(rows.count)
         return Pass.Plan(
-            unsafe imaging_regions_plan, record, size: SIMD2(values.width, values.height), reading: held.mapValues(Optional.some).merging(stated) { _, stated in stated }, writing: results, making: making,
-            stream: stream, library: .imaging)
+            unsafe imaging_regions_plan, record, size: SIMD2(values.width, values.height), reading: held.mapValues(Optional.some).merging(stated) { _, stated in stated }, writing: results,
+            making: making, stream: stream, library: .imaging)
     }
 }
 
@@ -70,8 +70,8 @@ extension imaging_padding {
         var record = self
         record.continuations = UInt32(rows.count)
         return Pass.Plan(
-            unsafe imaging_padding_plan, record, size: padded.first.map { SIMD2($0.width, $0.height) }, reading: pictures.merging([.continuations: rows.isEmpty ? nil : .array(rows)]) { held, _ in held },
-            writing: writing, library: .imaging)
+            unsafe imaging_padding_plan, record, size: padded.first.map { SIMD2($0.width, $0.height) },
+            reading: pictures.merging([.continuations: rows.isEmpty ? nil : .array(rows)]) { held, _ in held }, writing: writing, library: .imaging)
     }
 }
 
@@ -91,7 +91,7 @@ extension imaging_erosion {
         var record = self
         record.continuations = UInt32(rows.count)
         return Pass.Plan(
-            unsafe imaging_erosion_plan, record, size: SIMD2(levels.width, levels.height), reading: read.merging(stated) { _, stated in stated },
-            writing: results.mapValues { .texture($0) }, making: making, library: .imaging)
+            unsafe imaging_erosion_plan, record, size: SIMD2(levels.width, levels.height), reading: read.merging(stated) { _, stated in stated }, writing: results.mapValues { .texture($0) },
+            making: making, library: .imaging)
     }
 }

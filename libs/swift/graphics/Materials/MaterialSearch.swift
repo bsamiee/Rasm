@@ -124,7 +124,7 @@ public import Rendering
     public func design(of match: Match) throws(RenderingError) -> MaterialDesign? {
         let directory: URL? =
             switch match.origin {
-            case .entry(let index): directories.dropFirst(index).first ?? nil
+            case .entry(let index): directories.dropFirst(index).first
             case .look, .chain: nil
             }
         return try match.design.map { text throws(RenderingError) in try MaterialDesign(text, in: library, relativeTo: directory) }
@@ -152,8 +152,7 @@ extension MaterialSearch.Match {
         title = unsafe String(cString: record.title)
         design = unsafe record.text.map { text in unsafe String(cString: text) }
         source = unsafe record.source.map { text in unsafe String(cString: text) }
-        answers = unsafe UnsafeBufferPointer(start: record.answers, count: words).enumerated().compactMap { word, answer in
-            unsafe answer.kind == .none ? nil : MaterialSearch.Answer(answer, to: word)
+        answers = unsafe UnsafeBufferPointer(start: record.answers, count: words).enumerated().compactMap { word, answer in unsafe answer.kind == .none ? nil : MaterialSearch.Answer(answer, to: word)
         }
         width = unsafe record.width > 0 ? record.width : nil
         score = unsafe record.score

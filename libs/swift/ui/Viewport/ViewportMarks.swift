@@ -39,9 +39,7 @@ extension viewport_mark {
     }
 }
 
-extension viewport_marks {
-    public static let capped = drawn.with { marks in (marks.paper, marks.outline, marks.outline_width) = (.cut, SIMD4(0.1, 0.1, 0.12, 1), 2) }
-}
+extension viewport_marks { public static let capped = drawn.with { marks in (marks.paper, marks.outline, marks.outline_width) = (.cut, SIMD4(0.1, 0.1, 0.12, 1), 2) } }
 
 // --- [SURFACES]
 
@@ -80,8 +78,8 @@ extension ViewportSurfaces {
     }
 
     public static func capped(
-        _ meshes: [ViewportMesh], cut section: ViewportSection, in rows: [viewport_mark] = viewport_mark.hatch(angle: .radians(.pi / 4)), as marks: viewport_marks = .capped, behind scene: Points? = nil,
-        within tolerance: Float = 0.002, from camera: Camera, pixel: Float = 1, into ink: any MTLTexture, graph: inout PassGraph
+        _ meshes: [ViewportMesh], cut section: ViewportSection, in rows: [viewport_mark] = viewport_mark.hatch(angle: .radians(.pi / 4)), as marks: viewport_marks = .capped,
+        behind scene: Points? = nil, within tolerance: Float = 0.002, from camera: Camera, pixel: Float = 1, into ink: any MTLTexture, graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         func surfaces(showing work: viewport_batch_flags, keepsPositions: Bool = false) throws(RenderingError) -> Self {
             try Self(of: meshes, cut: section, showing: work, from: camera, width: ink.width, height: ink.height, pixel: pixel, keepsPositions: keepsPositions, graph: &graph)

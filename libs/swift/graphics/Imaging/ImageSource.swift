@@ -155,8 +155,7 @@ public enum ImageSource: Hashable, Sendable {
         let version = fileVersion
         let revision: RasterRevision
         switch self {
-        case .movie(let url, let time):
-            revision = try await withMoment(of: url, at: time, longestSide: nil, range: range, within: memory) { image throws(RenderingError) in RasterRevision(image) }
+        case .movie(let url, let time): revision = try await withMoment(of: url, at: time, longestSide: nil, range: range, within: memory) { image throws(RenderingError) in RasterRevision(image) }
         case .file, .data:
             let frame = try frame(index, of: opened())
             revision =
@@ -179,8 +178,7 @@ public enum ImageSource: Hashable, Sendable {
         }
         let isSufficient =
             !candidates.isEmpty
-            && candidates.allSatisfy { wide, high, _ in
-                min(wide, high) > 0 && max(wide, high) >= longestSide && abs(Int128(wide) * Int128(height) - Int128(high) * Int128(width)) <= max(width, height)
+            && candidates.allSatisfy { wide, high, _ in min(wide, high) > 0 && max(wide, high) >= longestSide && abs(Int128(wide) * Int128(height) - Int128(high) * Int128(width)) <= max(width, height)
             }
         func load(_ sizes: [(width: Int, height: Int, bytesPerPixel: Int)], fromImage: Bool) async throws(RenderingError) -> CGImage? {
             try await memory.holding(memory.admit(sizes)) { () throws(RenderingError) in
@@ -238,8 +236,7 @@ public enum ImageSource: Hashable, Sendable {
             try memory.admit(pixels, as: layout)
             let companions = longestSide == nil ? frame.companions : [:]
             return try await use(
-                RasterRevision(
-                    stated, metadata: CGImageSourceCopyMetadataAtIndex(frame.source, frame.index, nil), auxiliaryImages: companions, layout: layout, colorSpace: pixels.colorSpace))
+                RasterRevision(stated, metadata: CGImageSourceCopyMetadataAtIndex(frame.source, frame.index, nil), auxiliaryImages: companions, layout: layout, colorSpace: pixels.colorSpace))
         }
     }
 
@@ -344,7 +341,8 @@ public enum ImageSource: Hashable, Sendable {
             }
             try destination.finish()
         }
-        return try await isCopy ? writeFile(at: url, copy) : withImageDestination(to: url, as: type, count: indices.count, options: options, encode)
+        try await isCopy ? writeFile(at: url, copy) : withImageDestination(to: url, as: type, count: indices.count, options: options, encode)
+        return
     }
 
     @concurrent public func rewrite(to url: URL, _ edit: MetadataEdit? = nil, removingLocation: Bool = false) async throws(RenderingError) {

@@ -87,7 +87,9 @@ public import SwiftUI
         let sheet = try session.prepared(of: Self.self, for: (version, side, opening.map { opening in ObjectIdentifier(opening) }), into: &graph) { allocator throws(RenderingError) in
             opening.map { opening in allocator.track(opening) }
             return try allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Deblurring.Spread")
-        } filling: { sheet, _ throws(RenderingError) in [.plan(lens.plan(of: shapes, through: opening, into: sheet))] }
+        } filling: { sheet, _ throws(RenderingError) in
+            [.plan(lens.plan(of: shapes, through: opening, into: sheet))]
+        }
         return (sheet, opening == nil ? version : nil)
     }
 }

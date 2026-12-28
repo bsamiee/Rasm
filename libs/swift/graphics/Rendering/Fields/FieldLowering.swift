@@ -90,8 +90,7 @@ internal struct FieldShare: Hashable, Sendable {
 
     fileprivate func eased(after refusal: FieldRefusal, preparing prepare: (Field) throws(RenderingError) -> Field?) throws(RenderingError) -> Self? {
         switch (refusal.cause, refusal.field) {
-        case (.steps, let field?), (.places, let field?):
-            return try prepared[field] == nil ? prepare(field).map { picture in with { eased in eased.prepared[field] = picture } } : nil
+        case (.steps, let field?), (.places, let field?): return try prepared[field] == nil ? prepare(field).map { picture in with { eased in eased.prepared[field] = picture } } : nil
         case (.distribution, let field?):
             let share = field_measure(rawValue: refusal.reason).map { measure in FieldShare(field: field, measure: measure, extent: extent) }
             let isKnown = measurements.contains { held in held.field == field && held.measure == share?.measure }
@@ -233,7 +232,8 @@ extension AuthoredRecord {
         let measurements = unsafe conditions.measurements.compactMap { measurement in
             unsafe writer.order.contains(measurement.field)
                 ? field_measurement(
-                    field: writer.number(of: measurement.field), measure: measurement.measure, distribution: arena.copy(measurement.distribution).assumingMemoryBound(to: field_distribution.self)) : nil
+                    field: writer.number(of: measurement.field), measure: measurement.measure, distribution: arena.copy(measurement.distribution).assumingMemoryBound(to: field_distribution.self))
+                : nil
         }
         var graph = unsafe field_graph(
             fields: nodes.fields.first, field_count: nodes.fields.count, controls: own.controls, control_count: Int(own.control_count), results: arena.list(results.map(writer.number(of:))),
@@ -246,8 +246,7 @@ extension AuthoredRecord {
                 record: record, lists: arena.list(lists), list_count: lists.count, bytes: chain, capacity: Int(sized?.bytes ?? 0), pictures: slots, picture_capacity: Int(sized?.pictures ?? 0))
             let lowered = unsafe field_graph_lower(&graph, &storage)
             let field = lowered.field == 0 ? nil : writer.order[Int(lowered.field) - 1]
-            return lowered.refusal == .none
-                ? .success(lowered) : .failure(FieldRefusal(cause: lowered.refusal, field: field, reason: lowered.reason, entry: lowered.entry, part: lowered.part))
+            return lowered.refusal == .none ? .success(lowered) : .failure(FieldRefusal(cause: lowered.refusal, field: field, reason: lowered.reason, entry: lowered.entry, part: lowered.part))
         }
         return lower(into: nil, nil).flatMap { sized -> Result<LoweredRecord, FieldRefusal> in
             let chain = unsafe arena.room(Int(sized.bytes))
@@ -268,8 +267,8 @@ extension AuthoredRecord {
             switch member.content {
             case .rows(let rows, let count) where count > 0:
                 unsafe field_list(
-                    rows: record.load(fromByteOffset: member.offset, as: UnsafeMutableRawPointer.self), place: UInt32(member.offset + 1), count: UInt32(count),
-                    size: UInt32(rows.bytes.count / count), reserved: 0)
+                    rows: record.load(fromByteOffset: member.offset, as: UnsafeMutableRawPointer.self), place: UInt32(member.offset + 1), count: UInt32(count), size: UInt32(rows.bytes.count / count),
+                    reserved: 0)
             case .field, .following, .picture, .rows: nil
             }
         }

@@ -190,9 +190,7 @@ private func requireDestination(_ url: URL, as type: UTType, count: Int) throws(
     try RenderingError.require(supportedImageTypes.contains(type.identifier), .unsupported, stating: "\(url.lastPathComponent): \(type.identifier) is no format pictures are written in")
 }
 
-func withImageDestination(
-    to url: URL, as type: UTType, count: Int, options: CFDictionary? = nil, _ write: (CGImageDestination, URL) throws(RenderingError) -> Void
-) async throws(RenderingError) {
+func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFDictionary? = nil, _ write: (CGImageDestination, URL) throws(RenderingError) -> Void) async throws(RenderingError) {
     try requireDestination(url, as: type, count: count)
     try await writeFile(at: url) { file throws(RenderingError) in
         switch CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, count, options) {

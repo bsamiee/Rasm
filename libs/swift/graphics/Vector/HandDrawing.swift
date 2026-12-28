@@ -109,9 +109,7 @@ extension HandDrawing {
         let small = SIMD2<Int>(max(size.x / 4, 1), max(size.y / 4, 1))
         let (form, shade) = (try surface(size, .rgba16Float), try surface(small, .rgba32Float, storage: .shared))
         let smoothing = (layers.first?.rows.course.smoothing ?? 0) * Float(min(size.x, size.y))
-        let solved = try layers.map { layer throws(RenderingError) in
-            try layer.rows.solved(over: size, led: [.form: form]) { extent throws(RenderingError) in try surface(extent, .rgba32Float) }
-        }
+        let solved = try layers.map { layer throws(RenderingError) in try layer.rows.solved(over: size, led: [.form: form]) { extent throws(RenderingError) in try surface(extent, .rgba32Float) } }
         _ = try await ring.submit(label: "HandDrawing") { graph throws(RenderingError) in
             try graph.encode(imaging_structure(deviation: smoothing).plan(of: [.picture: photograph], into: form))
             try graph.encode(solved.map(\.pass))
@@ -119,17 +117,14 @@ extension HandDrawing {
         }.completion()
         let texels = unsafe [SIMD4<Float>](unsafeUninitializedCapacity: small.x * small.y) { texels, count in
             count = small.x * small.y
-            unsafe shade.getBytes(
-                texels.baseAddress.unsafelyUnwrapped, bytesPerRow: small.x * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, small.x, small.y), mipmapLevel: 0)
+            unsafe shade.getBytes(texels.baseAddress.unsafelyUnwrapped, bytesPerRow: small.x * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, small.x, small.y), mipmapLevel: 0)
         }
         let photographed = Shade(texels: texels, extent: small, scale: SIMD2<Float>(size) / SIMD2<Float>(small), light: light)
         return try await Array(zip(layers, solved)).concurrentMap { [self] layer, rows async throws(RenderingError) in
             let scale = SIMD2<Float>(size) / SIMD2(Float(rows.stripes.width), Float(rows.stripes.height))
             let contours = VectorContours(levels: [0], period: 1, frame: packed_float3x2(rows: (SIMD2(scale.x, 0), SIMD2(0, scale.y), .zero)))
             let drawn = try await VectorPenLine.drawn(contours.traced(in: rows.stripes, along: rows.waves, on: ring).map(\.path), by: hand)
-            return drawn.map { line in
-                VectorLine(line, width: width, color: color, medium: medium) { place in simd_smoothstep(layer.onset, layer.full, photographed.darkness(at: place)) }
-            }
+            return drawn.map { line in VectorLine(line, width: width, color: color, medium: medium) { place in simd_smoothstep(layer.onset, layer.full, photographed.darkness(at: place)) } }
         }.flatMap(\.self)
     }
 }

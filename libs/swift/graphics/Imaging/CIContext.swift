@@ -22,8 +22,8 @@ enum ImagingContextCache {
 
     private static func context(_ space: PixelColorSpace, format: CIFormat = .RGBAh) -> CIContext {
         let options: [CIContextOption: Any?] = [
-            .workingColorSpace: space.cgColorSpace, .workingFormat: format.rawValue, .cacheIntermediates: false,
-            .useSoftwareRenderer: MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) != true, .outputPremultiplied: true
+            .workingColorSpace: space.cgColorSpace, .workingFormat: format.rawValue, .cacheIntermediates: false, .useSoftwareRenderer: MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) != true,
+            .outputPremultiplied: true
         ]
         return CIContext(options: options.compactMapValues { $0 })
     }

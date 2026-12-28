@@ -76,8 +76,7 @@ public struct ColorStep: Equatable, Sendable {
     }
 
     package var refusal: RenderingError? {
-        imaging_color_step_runs(code)
-            ? nil : .refused(.init(.unfit, at: code.function, stating: "The step runs in a program over a texture, and one function draws all steps of an effect"))
+        imaging_color_step_runs(code) ? nil : .refused(.init(.unfit, at: code.function, stating: "The step runs in a program over a texture, and one function draws all steps of an effect"))
     }
 
     public func share(_ share: Double) -> Self {
@@ -129,8 +128,8 @@ extension ColorStep {
     }
 
     public static func cdl(
-        slope: SIMD3<Float> = .one, offset: SIMD3<Float> = .zero, power: SIMD3<Float> = .one, saturation: Float = 1, clamped: Bool = false, inverted: Bool = false, in space: imaging_working_space = .logarithm,
-        _ members: FieldMember<imaging_cdl>...
+        slope: SIMD3<Float> = .one, offset: SIMD3<Float> = .zero, power: SIMD3<Float> = .one, saturation: Float = 1, clamped: Bool = false, inverted: Bool = false,
+        in space: imaging_working_space = .logarithm, _ members: FieldMember<imaging_cdl>...
     ) -> Self {
         let record = imaging_cdl(inverted: inverted ? 1 : 0, clamps: clamped ? 1 : 0, slope: .init(slope), offset: .init(offset), power: .init(power), saturation: saturation, luma: .luminance)
         return Self(record, in: space, members)
@@ -185,7 +184,8 @@ extension ColorStep {
 
     public static func hueCurves(_ curves: [imaging_hue_curve_kind: [SIMD3<Float>]], style: imaging_grading_settings = .linear, _ members: FieldMember<imaging_hue_curve>...) -> Self {
         let kinds: [(kind: imaging_hue_curve_kind, period: Float?)] = [
-            (.hue_vs_hue, 1), (.hue_vs_saturation, 0), (.hue_vs_luma, 0), (.luma_vs_saturation, nil), (.saturation_vs_saturation, nil), (.luma_vs_luma, nil), (.saturation_vs_luma, nil), (.hue_effects, 0)
+            (.hue_vs_hue, 1), (.hue_vs_saturation, 0), (.hue_vs_luma, 0), (.luma_vs_saturation, nil), (.saturation_vs_saturation, nil), (.luma_vs_luma, nil), (.saturation_vs_luma, nil),
+            (.hue_effects, 0)
         ]
         let table = ColorTable(knots: kinds.map { curves[$0.kind] ?? [] }, periods: kinds.map(\.period))
         return Self(imaging_hue_curve(curves: .init(), style: style, luminance: .luminance), tables: [table], members)
@@ -246,15 +246,15 @@ extension ColorStep {
     }
 
     public static func inks(
-        _ hues: [Float: imaging_ink_change] = [:], whites: imaging_ink_change = .init(), neutrals: imaging_ink_change = .init(), blacks: imaging_ink_change = .init(), reach: Float = 3, relative: Float = 0, monochrome: Float = 0,
-        response: SIMD3<Float> = Gamut.sRGB.luminanceWeights, _ members: FieldMember<imaging_selective_color>...
+        _ hues: [Float: imaging_ink_change] = [:], whites: imaging_ink_change = .init(), neutrals: imaging_ink_change = .init(), blacks: imaging_ink_change = .init(), reach: Float = 3,
+        relative: Float = 0, monochrome: Float = 0, response: SIMD3<Float> = Gamut.sRGB.luminanceWeights, _ members: FieldMember<imaging_selective_color>...
     ) -> Self {
         let turns: [Float] = [-1, 0, 1]
         let around: [(hue: Float, change: imaging_ink_change)] = turns.flatMap { turn in hues.map { hue, change in (hue + turn, change) } }
         let curves = [\packed_float3.x, \.y, \.z].map { ink in around.map { hue, change in SIMD3<Float>(hue, change.ink[keyPath: ink] + change.black, 0) } }
         let record = imaging_selective_color(
-            families: .init(), whites: whites, neutrals: neutrals, blacks: blacks, luminance: .luminance, middle: 0.18, reach: reach, response: .init(response),
-            monochrome: monochrome, relative: relative)
+            families: .init(), whites: whites, neutrals: neutrals, blacks: blacks, luminance: .luminance, middle: 0.18, reach: reach, response: .init(response), monochrome: monochrome,
+            relative: relative)
         return Self(record, tables: [ColorTable(knots: curves, periods: [0, 0, 0])], members)
     }
 
@@ -270,9 +270,8 @@ extension ColorStep {
         Self(imaging_night_sight.moonlit.with { sight in (sight.candela, sight.share, sight.cast, sight.working) = (candela, share, cast, shading_color_gamut.rec709) }, members)
     }
 
-    public static func fill(
-        _ color: PerceptualColor, mode: shading_blend_mode = .normal, in space: BlendingSpace = .display(), seed: UInt32 = 1, _ members: FieldMember<imaging_color_fill>...
-    ) -> Self {
+    public static func fill(_ color: PerceptualColor, mode: shading_blend_mode = .normal, in space: BlendingSpace = .display(), seed: UInt32 = 1, _ members: FieldMember<imaging_color_fill>...) -> Self
+    {
         let stated = color.linear(.sRGB)
         let light = SIMD3<Float>(space == .signal ? Gamut.sRGB.encode(stated, mirrored: false) : stated)
         let record = imaging_color_fill(color: SIMD4(light * Float(color.alpha), Float(color.alpha)), blending: space.blending(mode), seed: seed)
@@ -331,7 +330,8 @@ extension ColorStep {
 
     public static func quantized(
         levels: Float = 6, into colors: [PerceptualColor] = [], mixing mixture: UInt32 = 0, amount: Float = 0.85, by pattern: imaging_dither_thresholds = .init(.sequence, period: 1),
-        thresholds: ColorTable = .empty, evenness: Float = 0, keptHue: Float = 0, curve: shading_transfer = .sRGB, in space: imaging_working_space = .display, _ members: FieldMember<imaging_quantized>...
+        thresholds: ColorTable = .empty, evenness: Float = 0, keptHue: Float = 0, curve: shading_transfer = .sRGB, in space: imaging_working_space = .display,
+        _ members: FieldMember<imaging_quantized>...
     ) -> Self {
         let record = imaging_quantized(max_code: levels - 1, amount: amount, evenness: evenness, kept_hue: keptHue, curve: curve, mixture: mixture, dither: pattern)
         return Self(record, in: space, tables: [thresholds, ColorTable([colors.map { color in color.linearRGBA(.sRGB) }])], members)
@@ -403,10 +403,10 @@ extension ColorStep: Codable {
     private static let records = Dictionary(
         uniqueKeysWithValues: ([
             imaging_affine.self, imaging_range.self, imaging_exposure_stops.self, imaging_primary.self, imaging_cdl.self, imaging_wheels.self, imaging_tone.self, imaging_rgb_curve.self,
-            imaging_hue_curve.self, imaging_selective_grade.self, imaging_color_moves.self, imaging_selective_color.self, imaging_ramp.self, imaging_cube.self,
-            imaging_channel_curve.self, imaging_night_sight.self, imaging_gamut_compression.self, imaging_gamut_fit.self, imaging_eetf.self, imaging_aces.self, imaging_transfer.self,
-            imaging_tone_curve_sigmoid.self, imaging_tone_curve_rational.self, imaging_tone_curve_segmented.self, imaging_tone_curve_logarithmic.self, imaging_tone_curve.self,
-            imaging_color_fill.self, imaging_screen_key.self, imaging_threshold_matte.self, imaging_quantized.self, imaging_channels.self, imaging_film.self, imaging_vignette.self
+            imaging_hue_curve.self, imaging_selective_grade.self, imaging_color_moves.self, imaging_selective_color.self, imaging_ramp.self, imaging_cube.self, imaging_channel_curve.self,
+            imaging_night_sight.self, imaging_gamut_compression.self, imaging_gamut_fit.self, imaging_eetf.self, imaging_aces.self, imaging_transfer.self, imaging_tone_curve_sigmoid.self,
+            imaging_tone_curve_rational.self, imaging_tone_curve_segmented.self, imaging_tone_curve_logarithmic.self, imaging_tone_curve.self, imaging_color_fill.self, imaging_screen_key.self,
+            imaging_threshold_matte.self, imaging_quantized.self, imaging_channels.self, imaging_film.self, imaging_vignette.self
         ] as [any (ColorStepRecord & BitwiseCopyable).Type]).map { record in (record.function, record) })
 
     public init(from decoder: any Decoder) throws(any Error) {
@@ -436,8 +436,8 @@ extension ColorStep: Codable {
         let moves = code == .color_moves ? Self.moves(in: body.bytes.dropFirst(start)) : []
         let (isLight, isWhole) = (space == .light, mix == 1)
         let around: [String: JSONValue?] = try [
-            "step": .string(code.function), "working_space": isLight ? nil : parts.encoded(space), "mix": isWhole ? nil : parts.encoded(mix),
-            "tables": tables.isEmpty ? nil : parts.encoded(tables), "moves": moves.isEmpty ? nil : parts.encoded(moves)
+            "step": .string(code.function), "working_space": isLight ? nil : parts.encoded(space), "mix": isWhole ? nil : parts.encoded(mix), "tables": tables.isEmpty ? nil : parts.encoded(tables),
+            "moves": moves.isEmpty ? nil : parts.encoded(moves)
         ]
         let own = try record.map { _ throws(RenderingError) in try body.stated(by: parts) } ?? [:]
         try JSONValue.object(own.merging(around.compactMapValues(\.self)) { _, around in around }).encode(to: encoder)

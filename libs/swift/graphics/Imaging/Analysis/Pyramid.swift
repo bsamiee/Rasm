@@ -74,18 +74,13 @@ public enum ImagePyramid: Sendable {
     ) throws(RenderingError) -> [Pass] {
         try RenderingError.require(levels.count <= slots, .capacity(levels.count, limit: slots))
         let holdsHalves = levels.contains { [.r16Float, .rg16Float, .rgba16Float].contains($0?.pixelFormat) }
-        let record = imaging_pyramid(
-            reduction: reduction.code, reading: reading, restraint: restraint, ceiling: holdsHalves ? Float(Float16.greatestFiniteMagnitude) : 0, region: region)
+        let record = imaging_pyramid(reduction: reduction.code, reading: reading, restraint: restraint, ceiling: holdsHalves ? Float(Float16.greatestFiniteMagnitude) : 0, region: region)
         let written = levels.enumerated().compactMap { level, texture -> (imaging_pyramid_role, Pass.Plan.Resource)? in
             let role = imaging_pyramid_role(rawValue: imaging_pyramid_role.level.rawValue + UInt32(level))
             return role.flatMap { role in texture.map { texture in (role, Pass.Plan.Resource.texture(texture)) } }
         }
         let writing = Dictionary(uniqueKeysWithValues: written)
-        return [
-            .plan(
-                Pass.Plan(
-                    unsafe imaging_pyramid_plan, record, size: SIMD2(source.width, source.height), reading: [.picture: .texture(source)], writing: writing, library: .imaging))
-        ]
+        return [.plan(Pass.Plan(unsafe imaging_pyramid_plan, record, size: SIMD2(source.width, source.height), reading: [.picture: .texture(source)], writing: writing, library: .imaging))]
     }
 
     static func level(_ level: Int, of source: any MTLTexture, reduction: PyramidReduction, format: MTLPixelFormat) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {

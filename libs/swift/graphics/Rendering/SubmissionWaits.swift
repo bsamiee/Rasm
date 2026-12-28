@@ -37,9 +37,7 @@ package final class SubmissionWaits: Sendable {
         try Self.$current.withValue(self) { Result { () throws(RenderingError) in try body() } }.get()
     }
 
-    package func arrive() async throws(RenderingError) {
-        try await state.withLock { held in exchange(&held.waits, with: []) }.async.forEach { wait async throws(RenderingError) in try await wait() }
-    }
+    package func arrive() async throws(RenderingError) { try await state.withLock { held in exchange(&held.waits, with: []) }.async.forEach { wait async throws(RenderingError) in try await wait() } }
 
     package static func retrying<Value>(_ body: (SubmissionWaits) async throws(RenderingError) -> Value) async throws(RenderingError) -> Value { try await SubmissionWaits().retrying(body) }
 

@@ -20,9 +20,7 @@ public struct ColorCube: Equatable, Sendable {
     public let interpolation: imaging_lut_interpolation
     internal let table: ColorTable
 
-    public init(
-        size: Int, samples: [SIMD3<Float>], minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .tetrahedral
-    ) throws(RenderingError) {
+    public init(size: Int, samples: [SIMD3<Float>], minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .tetrahedral) throws(RenderingError) {
         let isCube = size > 0 && samples.count / size / size == size && samples.count.isMultiple(of: size * size)
         let colors: [SIMD3<Float>] = samples + [minimum, maximum]
         try RenderingError.require(isCube && colors.allSatisfy(\.isFinite) && all(minimum .< maximum), .parameters)

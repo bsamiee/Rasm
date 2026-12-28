@@ -116,9 +116,7 @@ extension vector_end {
     public var widths: [Width] = []
     public var space: vector_width_space = .user
 
-    package var profile: [vector_width] {
-        widths.sorted { one, other in one.position < other.position }.map { width in vector_width(position: width.position, left: width.left, right: width.right) }
-    }
+    package var profile: [vector_width] { widths.sorted { one, other in one.position < other.position }.map { width in vector_width(position: width.position, left: width.left, right: width.right) } }
 
     package func record(width: Float, firstDash: Int, firstWidth: Int) -> vector_stroke {
         var record = vector_stroke()
@@ -198,9 +196,7 @@ extension VectorSegment {
         }
     }
 
-    public static func monotonicQuadratics(
-        from start: SIMD2<Float>, control: SIMD2<Float>, to end: SIMD2<Float>
-    ) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
+    public static func monotonicQuadratics(from start: SIMD2<Float>, control: SIMD2<Float>, to end: SIMD2<Float>) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
         let incoming = control - start
         let bend = incoming - (end - control)
         let ways: [(speed: Float, change: Float)] = [(incoming.x, bend.x), (incoming.y, bend.y)]

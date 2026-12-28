@@ -21,7 +21,7 @@ extension ViewportMesh {
     ) throws(RenderingError) {
         let isWhole = !triangles.isEmpty && triangles.count.isMultiple(of: 3) && triangles.allSatisfy { corner in corner < positions.count }
         let columnCounts: [(count: Int, whole: Int)] = [(normals.count, positions.count), (colors.count, positions.count), (parts.count, triangles.count / 3)]
-        let isMatched = columnCounts.allSatisfy { column in column.count == 0 || column.count == column.whole }
+        let isMatched = columnCounts.allSatisfy { column in column.isEmpty || column.count == column.whole }
         try RenderingError.require(isWhole && isMatched, .parameters)
         func column<Row: BitwiseCopyable>(_ rows: [Row], _ label: String) throws(RenderingError) -> (any MTLBuffer)? { try rows.isEmpty ? nil : device.buffer(copying: rows.span, label: label) }
         let columns = [
@@ -80,7 +80,8 @@ extension ViewportSurfaces {
             SurfaceRole(viewport_model_role.scene): .texture(try depths(graph: &graph)), SurfaceRole(viewport_model_role.nearest): nearest.map { texture in .texture(texture) }
         ]
         return try Self.plan(
-            of: meshes, cut: section, showing: .faces, seen: camera.view(of: picture), from: camera.origin, as: [layers.held], reading: reading, writing: writing([viewport_model_role.picture: picture]))
+            of: meshes, cut: section, showing: .faces, seen: camera.view(of: picture), from: camera.origin, as: [layers.held], reading: reading,
+            writing: writing([viewport_model_role.picture: picture]))
     }
 
     private static func plan(
@@ -89,11 +90,12 @@ extension ViewportSurfaces {
     ) throws(RenderingError) -> Pass.Plan {
         let record = try section.record(seen: view, from: origin)
         let batches = meshes.enumerated().map { index, mesh in
-            let available: viewport_batch_flags = switch mesh.body.fill {
-            case .none: .faces
-            case .solid: [.faces, .solids]
-            case .enclosed, .below: [.faces, .curves]
-            }
+            let available: viewport_batch_flags =
+                switch mesh.body.fill {
+                case .none: .faces
+                case .solid: [.faces, .solids]
+                case .enclosed, .below: [.faces, .curves]
+                }
             return viewport_batch(first: UInt32(index), count: 1, triangles: UInt32(mesh.triangles), work: available.intersection(work))
         }
         let reached = meshes.flatMap(\.buffers).map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: [.vertex, .fragment])) }

@@ -81,7 +81,9 @@ package final class DesignParts: Sendable {
         return try RenderingError.designing(place) { try decoder.decode(Value.self, from: JSONEncoder().encode(stated)) }
     }
 
-    package func choice<Choice: NativeChoice>(_ name: String, of stated: JSONValue) throws(RenderingError) -> Choice? { try stated[name].map { value throws(RenderingError) in try Choice(stated: value) } }
+    package func choice<Choice: NativeChoice>(_ name: String, of stated: JSONValue) throws(RenderingError) -> Choice? {
+        try stated[name].map { value throws(RenderingError) in try Choice(stated: value) }
+    }
 
     package func opened<File>(_ path: String, as _: File.Type = File.self) throws(RenderingError) -> File {
         switch try catalog.file(at: URL(naming: path, relativeTo: directory)) as? File {
@@ -94,9 +96,7 @@ package final class DesignParts: Sendable {
 
     package func know(_ catalog: DesignCatalog) { named.withLock { named in named.catalog = named.catalog + catalog } }
 
-    package func kind(of stated: JSONValue, by key: String) -> Any.Type? {
-        catalog[stated[key]?.text ?? ""] ?? stated["swift"].flatMap { type in _typeByName(type.text) }
-    }
+    package func kind(of stated: JSONValue, by key: String) -> Any.Type? { catalog[stated[key]?.text ?? ""] ?? stated["swift"].flatMap { type in _typeByName(type.text) } }
 
     package func tagged(_ value: some Encodable, by key: String) throws(RenderingError) -> JSONValue {
         let tag = catalog.tag(of: type(of: value))
@@ -173,7 +173,7 @@ package final class DesignParts: Sendable {
         let left = named.first { part in !mentioned.contains(part.name) && (mentions.contains(part.name) || added[part.section]?[part.name] != nil) }
         switch left {
         case nil: return whole
-        case let (section, name)?:
+        case (let section, let name)?:
             var entries = whole[section]?.entries ?? [:]
             let held = entries.removeValue(forKey: name)
             let alike = (added[section] ?? [:]).keys.sorted().first { other in entries[other] != nil && stem(other) == stem(name) }
@@ -193,7 +193,9 @@ package final class DesignParts: Sendable {
         return part.flatMap { part in try? part.statement(by: self) }
     }
 
-    private static func unused(_ stem: String, among taken: Set<String>) -> String { taken.contains(stem) ? (2...).lazy.map { count in "\(stem)_\(count)" }.first { name in !taken.contains(name) } ?? stem : stem }
+    private static func unused(_ stem: String, among taken: Set<String>) -> String {
+        taken.contains(stem) ? (2...).lazy.map { count in "\(stem)_\(count)" }.first { name in !taken.contains(name) } ?? stem : stem
+    }
 
     // --- [PICTURES]
 
@@ -301,9 +303,7 @@ extension URL {
 }
 
 extension RenderingError {
-    fileprivate static func designing<Value>(_ place: String, _ work: () throws(any Error) -> Value) throws(Self) -> Value {
-        do { return try work() } catch { throw Self(design: error, at: place) }
-    }
+    fileprivate static func designing<Value>(_ place: String, _ work: () throws(any Error) -> Value) throws(Self) -> Value { do { return try work() } catch { throw Self(design: error, at: place) } }
 
     private init(design error: any Error, at place: String) {
         func path(_ keys: [any CodingKey]) -> String { keys.reduce(place) { path, key in key.intValue.map { index in "\(path)[\(index)]" } ?? DesignStep.inner(key.stringValue, of: path) } }

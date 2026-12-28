@@ -41,9 +41,7 @@ internal import Synchronization
 
     public init(queue: any MTLCommandQueue, library: URL? = nil, limit: Duration = .seconds(20)) throws(RenderingError) {
         let interface = try denoising_interface.loaded(from: library)
-        unsafe filter = try RenderingError.made(.denoiser) { made throws(RenderingError) in
-            try unsafe RenderingError.settling { error in unsafe interface.filter_create(queue, made, error) }
-        }
+        unsafe filter = try RenderingError.made(.denoiser) { made throws(RenderingError) in try unsafe RenderingError.settling { error in unsafe interface.filter_create(queue, made, error) } }
         self.queue = queue
         self.interface = interface
         schedule = FrameSchedule(depth: 1, limit: limit)
@@ -89,13 +87,11 @@ internal import Synchronization
             }
         @unsafe func unretained(_ texture: any MTLTexture) -> Unmanaged<any MTLTexture> { unsafe .passUnretained(texture) }
         let record = unsafe denoising_request(
-            image: unretained(request.image), output: request.output.map(unretained), albedo: (guides?.albedo).map(unretained), normal: (guides?.normal).map(unretained),
-            cancelled: cancelled.address, share: share?.address, finished: nil, context: nil, memory: request.memory ?? 0, kind: kind, quality: request.quality, encoding: encoding,
-            guides: guides?.state ?? .noisy, input_scale: inputScale ?? 0)
+            image: unretained(request.image), output: request.output.map(unretained), albedo: (guides?.albedo).map(unretained), normal: (guides?.normal).map(unretained), cancelled: cancelled.address,
+            share: share?.address, finished: nil, context: nil, memory: request.memory ?? 0, kind: kind, quality: request.quality, encoding: encoding, guides: guides?.state ?? .noisy,
+            input_scale: inputScale ?? 0)
         defer { withExtendedLifetime((self, request, share, cancelled)) {} }
-        try withUnsafePointer(to: record) { record throws(RenderingError) in
-            try unsafe RenderingError.settling { error in unsafe interface.filter_execute(filter, record, error) }
-        }
+        try withUnsafePointer(to: record) { record throws(RenderingError) in try unsafe RenderingError.settling { error in unsafe interface.filter_execute(filter, record, error) } }
     }
 }
 

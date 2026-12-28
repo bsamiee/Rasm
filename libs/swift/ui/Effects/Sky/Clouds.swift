@@ -33,9 +33,7 @@ internal struct SkyTextures: Sendable {
         return UInt32(place + 1)
     }
 
-    mutating func followed<Record: BitwiseCopyable>(
-        _ form: Record, _ members: [FieldMember<Record>], at time: Double
-    ) throws(RenderingError) -> Followed? {
+    mutating func followed<Record: BitwiseCopyable>(_ form: Record, _ members: [FieldMember<Record>], at time: Double) throws(RenderingError) -> Followed? {
         switch members.isEmpty {
         case true: return nil
         case false:
@@ -119,9 +117,7 @@ extension Clouds.Deck: @unsafe FieldFollower {
     fileprivate var refusals: [RenderingError.Refusal] { unsafe held.record.refusals }
 
     fileprivate var drivers: EffectDriver {
-        let (followed, moves): (EffectDriver, Bool) = unsafe (
-            EffectDriver(members.map(\.part.drivers)), form.wind != .zero || form.life.growing > 0 || form.life.lasting > 0 || form.edge.boiling > 0
-        )
+        let (followed, moves): (EffectDriver, Bool) = unsafe (EffectDriver(members.map(\.part.drivers)), form.wind != .zero || form.life.growing > 0 || form.life.lasting > 0 || form.edge.boiling > 0)
         return followed.union(moves ? .clock : [])
     }
 

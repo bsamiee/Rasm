@@ -17,9 +17,7 @@ internal import SwiftUI
 
     public static func color(_ color: EffectColor) -> Self { Self(.number(0), on: ColorScale(0...1, colors: [color])) }
 
-    public static func colors(_ column: ChartColumn, of categories: [EffectColor]) -> Self {
-        Self(column, on: ColorScale(0...Float(max(categories.count - 1, 1)), colors: categories, blend: .linear))
-    }
+    public static func colors(_ column: ChartColumn, of categories: [EffectColor]) -> Self { Self(column, on: ColorScale(0...Float(max(categories.count - 1, 1)), colors: categories, blend: .linear)) }
 
     public static func area(_ column: ChartColumn, over values: ClosedRange<Float>, radius: Float) -> Self {
         var scale = ColorScale(values, colors: [.light(.zero), .light(SIMD4(repeating: radius))], blend: .linear)
@@ -133,8 +131,7 @@ extension ChartRows {
         let value = try await color.column.count == nil ? nil : color.column.number(at: row, on: renderer)
         let heading = try await acrossEnd == nil && upEnd == nil ? turn.reader(on: renderer)(row) : nil
         return place.map { low, high in
-            ChartHit(
-                row: row, across: min(low.x, high.x)...max(low.x, high.x), up: min(low.y, high.y)...max(low.y, high.y), value: value, turn: heading.map { heading in .radians(heading) })
+            ChartHit(row: row, across: min(low.x, high.x)...max(low.x, high.x), up: min(low.y, high.y)...max(low.y, high.y), value: value, turn: heading.map { heading in .radians(heading) })
         }
     }
 }

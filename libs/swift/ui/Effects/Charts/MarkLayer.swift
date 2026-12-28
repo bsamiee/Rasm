@@ -68,7 +68,7 @@ extension MarkLayer {
         ).held
         let reading: [chart_ink_role: Pass.Plan.Resource?] = [.shapes: .array(shapes.map(\.held), accesses: []), .bins: binned.map { binned in .buffer(binned.bins) }]
         let beneath: [Pass] = binned?.beneath ?? []
-        return shapes.isEmpty || table.count == 0 ? beneath : beneath + [page.drawn(unsafe chart_marks_plan, record, by: table, reading: reading)]
+        return shapes.isEmpty || table.isEmpty ? beneath : beneath + [page.drawn(unsafe chart_marks_plan, record, by: table, reading: reading)]
     }
 
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
@@ -109,7 +109,7 @@ extension BarLayer {
             ambient: cushions?.ambient ?? 1, outline: outline.sRGB(in: page.context), outline_width: outlineWidth, progress: earlier == nil ? 1 : progress, follow: follow, glow: glow
         ).held
         let reading: [chart_ink_role: Pass.Plan.Resource?] = [.cushions: cushions.map { cushions in .array(cushions.rows, accesses: []) }]
-        return table.count == 0 ? [] : [page.drawn(unsafe chart_bars_plan, record, by: table, reading: reading)]
+        return table.isEmpty ? [] : [page.drawn(unsafe chart_bars_plan, record, by: table, reading: reading)]
     }
 
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
@@ -128,9 +128,7 @@ extension BarLayer {
 // --- [PLACES] --------------------------------------------------------------------------
 
 extension chart_frame {
-    func distance(from place: CGPoint, to values: SIMD2<Float>) -> Double {
-        Double(simd_distance(SIMD2(Float(place.x), Float(place.y)), self.place(across: values.x, up: values.y)))
-    }
+    func distance(from place: CGPoint, to values: SIMD2<Float>) -> Double { Double(simd_distance(SIMD2(Float(place.x), Float(place.y)), self.place(across: values.x, up: values.y))) }
 
     func distance(from place: CGPoint, to low: SIMD2<Float>, _ high: SIMD2<Float>) -> Double {
         let shares = shares(right: Float(place.x), down: Float(place.y))

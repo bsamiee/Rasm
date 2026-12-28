@@ -75,8 +75,7 @@ internal import Synchronization
             let file = path.isEmpty ? nil : FieldPicture.file(URL(filePath: path, directoryHint: .notDirectory, relativeTo: directory).absoluteURL, holds: isColor ? .color : .data)
             return unsafe Image(place: String(cString: image.place), path: path, isColor: isColor, picture: held[path] ?? file)
         }
-        variants = unsafe UnsafeBufferPointer(start: graph.variants, count: graph.variant_count).map { variant in
-            unsafe Variant(name: String(cString: variant.name), isApproved: variant.approved != 0)
+        variants = unsafe UnsafeBufferPointer(start: graph.variants, count: graph.variant_count).map { variant in unsafe Variant(name: String(cString: variant.name), isApproved: variant.approved != 0)
         }
         (self.library, self.directory, self.held) = (library, directory, held)
         unsafe self.handle = handle
@@ -286,7 +285,7 @@ extension MaterialDesign {
                 }
                 return rows.isEmpty ? nil : Dictionary(rows) { first, _ in first }
             }.first
-            return named.map { rows in (0...(rows.keys.max() ?? 0)).map { row in rows[row] ?? nil } } ?? []
+            return named.map { rows in (0...(rows.keys.max() ?? 0)).map { row in rows[row] } } ?? []
         }
 
         @unsafe fileprivate init?(_ node: material_node, at index: Int, isField: Bool, of design: MaterialDesign) {
@@ -515,7 +514,9 @@ extension MaterialDesign {
             case .nothing, .stated: unsafe (value, count) = (nil, 0)
             case .text(let text): unsafe (value, count) = (UnsafeRawPointer(arena.text(text)), text.utf8.count)
             case .value(let stated):
-                let text = try RenderingError.bridging(as: { _ in .refused(RenderingError.Refusal(.unfit, at: place, stating: "\(place) was given a value no design can state")) }) { try JSONEncoder().encode(stated) }
+                let text = try RenderingError.bridging(as: { _ in .refused(RenderingError.Refusal(.unfit, at: place, stating: "\(place) was given a value no design can state")) }) {
+                    try JSONEncoder().encode(stated)
+                }
                 unsafe (value, count) = (UnsafeRawPointer(arena.copy(text)), text.count)
             case .numbers(let numbers): unsafe (value, count) = (UnsafeRawPointer(arena.copy(numbers)), numbers.count)
             case .design(let design): unsafe (value, count) = (unsafeBitCast(design.handle, to: UnsafeRawPointer.self), 1)
@@ -530,8 +531,7 @@ extension MaterialDesign {
 extension FieldResponse {
     fileprivate init(_ held: field_response) {
         self.init(
-            knots: unsafe UnsafeBufferPointer(start: held.knots.first, count: Int(held.knots.count)).map { knot in Knot(knot.at, knot.value) }, blend: unsafe held.blend,
-            measure: unsafe held.measure)
+            knots: unsafe UnsafeBufferPointer(start: held.knots.first, count: Int(held.knots.count)).map { knot in Knot(knot.at, knot.value) }, blend: unsafe held.blend, measure: unsafe held.measure)
     }
 }
 

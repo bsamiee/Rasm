@@ -22,7 +22,7 @@ internal import simd
         return shading_camera_pose(
             view_to_world: packed_float4x4(rows: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(-forward, 0), SIMD4(0, 0, 0, 1))),
             lens: shading_camera_lens(
-                kind: .rectilinear, width: UInt32(max(1, width)), height: UInt32(max(1, height)), center: .zero,
-                size: SIMD2(window * Float(width) / Float(max(1, height)), window), factor: 0, sweep: 0, panini: .zero, distortion: .init()))
+                kind: .rectilinear, width: UInt32(max(1, width)), height: UInt32(max(1, height)), center: .zero, size: SIMD2(window * Float(width) / Float(max(1, height)), window), factor: 0,
+                sweep: 0, panini: .zero, distortion: .init()))
     }
 }

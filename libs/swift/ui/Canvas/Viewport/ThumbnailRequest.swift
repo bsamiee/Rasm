@@ -128,9 +128,7 @@ public struct ThumbnailRequest: Hashable, Sendable {
 
     var heldPicture: DecodedPicture? { Self.pictures[self].map(shown) }
 
-    func picture() async throws(RenderingError) -> DecodedPicture {
-        shown(try await Self.pictures.prepare(self, keeping: .untilWarning) { () async throws(RenderingError) in try await decoded() })
-    }
+    func picture() async throws(RenderingError) -> DecodedPicture { shown(try await Self.pictures.prepare(self, keeping: .untilWarning) { () async throws(RenderingError) in try await decoded() }) }
 
     private func shown(_ pixels: CGImage) -> DecodedPicture {
         DecodedPicture(pixels: pixels, dynamicRange: sourceFamily.range.map { range in range.isExtended ? .high : .standard } ?? (pixels.contentHeadroom > 1 ? .high : nil))

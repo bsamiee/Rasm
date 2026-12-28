@@ -125,9 +125,7 @@ extension ClipEncoding.Range {
     }
 }
 
-extension ClipEncoding {
-    var pixelFormat: OSType { alpha == .opaque ? usesFullLevels ? codec.full ?? codec.format : codec.format : codec.isDeep ? codec.format : kCVPixelFormatType_32BGRA }
-}
+extension ClipEncoding { var pixelFormat: OSType { alpha == .opaque ? usesFullLevels ? codec.full ?? codec.format : codec.format : codec.isDeep ? codec.format : kCVPixelFormatType_32BGRA } }
 
 // --- [WRITTEN_CLIPS]
 
@@ -171,8 +169,8 @@ extension CMFormatDescription {
         let isStereo = [Extensions.Key.hasLeftStereoEyeView, .hasRightStereoEyeView].allSatisfy { key in stated(key, as: Bool.self) == true }
         let isFull = stated(.fullRangeVideo, as: Bool.self) == true && codec.full != nil
         return ClipEncoding(
-            codec: isClear && codec.withAlpha == nil ? .proRes4444 : codec, range: range, alpha: isClear ? isStraight ? .straight : .premultiplied : .opaque,
-            usesFullLevels: !isClear && isFull, stereo: isStereo ? eyes : nil)
+            codec: isClear && codec.withAlpha == nil ? .proRes4444 : codec, range: range, alpha: isClear ? isStraight ? .straight : .premultiplied : .opaque, usesFullLevels: !isClear && isFull,
+            stereo: isStereo ? eyes : nil)
     }
 }
 
@@ -186,7 +184,8 @@ extension ClipEncoding {
         let (peak, average) = (range.peak ?? .infinity, range.average ?? 0)
         let holdsStereo = isOpaque && codec.type == .hevc && codec.full != nil && VTIsStereoMVHEVCEncodeSupported()
         try RenderingError.require(
-            url.isFileURL && [.mov, .mp4, .m4v].contains(file), .unsupported, at: "type", stating: "\(url.lastPathComponent): \(file.rawValue) is no file a clip is written to. A .mov, .mp4 or .m4v is")
+            url.isFileURL && [.mov, .mp4, .m4v].contains(file), .unsupported, at: "type", stating: "\(url.lastPathComponent): \(file.rawValue) is no file a clip is written to. A .mov, .mp4 or .m4v is"
+        )
         try RenderingError.require(isOpaque || codec.withAlpha != nil, .unfit, at: "alpha", stating: "\(codec) holds no transparency. hevc, proRes4444 and proRes4444XQ do")
         try RenderingError.require(range.ceiling == nil || codec.isDeep, .unfit, at: "range", stating: "\(codec) holds 8 bits, and a high dynamic range needs 10")
         try RenderingError.require(peak > 0 && average >= 0 && average <= peak, .invalid, at: "range", stating: "The light of a clip has a peak above 0 and an average up to it")
@@ -201,8 +200,7 @@ extension ClipEncoding {
         (tags.colorPrimaries, tags.transferFunction, tags.yCbCrMatrix) = (range.primaries, range.transfer, range.matrix)
         (tags.contentLightLevelInfo, tags.masteringDisplayColorVolume) = (light?.content, light?.display)
         tags.alphaChannelMode = isOpaque ? nil : alpha == .straight ? .straightAlpha : .premultipliedAlpha
-        return Format(
-            file: file, encoding: encoding, range: range, size: CVImageSize(width: size.width, height: size.height), longestSide: max(fitted.width, fitted.height), tags: tags)
+        return Format(file: file, encoding: encoding, range: range, size: CVImageSize(width: size.width, height: size.height), longestSide: max(fitted.width, fitted.height), tags: tags)
     }
 }
 
@@ -212,7 +210,8 @@ extension ClipEncoding.Format {
         let type = isOpaque ? codec.type : codec.withAlpha ?? codec.type
         var answered: CFDictionary?
         let status = unsafe VTCopySupportedPropertyDictionaryForEncoder(
-            width: Int32(clamping: size.width), height: Int32(clamping: size.height), codecType: type.rawValue.utf8.number, encoderSpecification: nil, encoderIDOut: nil, supportedPropertiesOut: &answered)
+            width: Int32(clamping: size.width), height: Int32(clamping: size.height), codecType: type.rawValue.utf8.number, encoderSpecification: nil, encoderIDOut: nil,
+            supportedPropertiesOut: &answered)
         let supported = Set((answered as? [String: Any] ?? [:]).keys)
         try RenderingError.require(status == noErr && !supported.isEmpty, .unsupported, at: "codec", stating: "No encoder on this Mac writes \(codec) at \(size.width) × \(size.height)")
         let (share, light) = (min(max(encoding.quality, 0), 1), range.described())

@@ -132,7 +132,8 @@ public import SwiftUI
             let exposure = record.plan(
                 turning: poses, reading: read.mapValues { texture in .texture(texture) }, from: part?.origin ?? .init(), in: part?.whole ?? .init(), writing: [.picture: .texture(output)])
             return [
-                .plan(reconstruction_frame_history.live.plan(seeing: shown, reading: [.depth: seen[.depth], .identifiers: identifiers], moved: moved?.objects ?? [], writing: [.motion: motion])), .plan(exposure)
+                .plan(reconstruction_frame_history.live.plan(seeing: shown, reading: [.depth: seen[.depth], .identifiers: identifiers], moved: moved?.objects ?? [], writing: [.motion: motion])),
+                .plan(exposure)
             ]
         }
     }

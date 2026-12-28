@@ -54,8 +54,8 @@ extension Pass.Plan {
         let function: StaticString = isKept ? "appended" : "begun"
         let pass = unsafe scheduling_pass(
             function: UnsafeRawPointer(function.utf8Start).assumingMemoryBound(to: CChar.self), linked: nil, linked_count: 0, chain: nil, constants: nil, constant_count: 0,
-            arguments: sheet.list(arguments), argument_count: arguments.count, draw: nil, grid: (1, 1, 1), origin: (0, 0, 0), unit: .threads, group: (0, 0, 0), cut: [], counted: 0,
-            counted_offset: 0, weight: 0, block: 0)
+            arguments: sheet.list(arguments), argument_count: arguments.count, draw: nil, grid: (1, 1, 1), origin: (0, 0, 0), unit: .threads, group: (0, 0, 0), cut: [], counted: 0, counted_offset: 0,
+            weight: 0, block: 0)
         var plan = unsafe scheduling_plan()
         unsafe (plan.resources, plan.resource_count, plan.passes, plan.pass_count) = (sheet.list(resources), resources.count, sheet.list([pass]), 1)
         unsafe storage.storeBytes(of: plan, as: scheduling_plan.self)

@@ -27,7 +27,9 @@ extension Target {
 
 @main struct PresetsPlugin: BuildToolPlugin {
     func createBuildCommands(context: PluginContext, target: any Target) throws -> [Command] {
-        try ([target] + target.recursiveTargetDependencies).first { module in module.name == "ParametersLayout" }.map { module in try commands(from: module.directoryURL, for: target, into: context.pluginWorkDirectoryURL) } ?? []
+        try ([target] + target.recursiveTargetDependencies).first { module in module.name == "ParametersLayout" }.map { module in
+            try commands(from: module.directoryURL, for: target, into: context.pluginWorkDirectoryURL)
+        } ?? []
     }
 
     private func commands(from lender: URL, for target: any Target, into folder: URL) throws -> [Command] {
@@ -58,7 +60,8 @@ extension Target {
                     ? nil
                     : try command(
                         "Generate the looks, controls and choices of \(layout.name)", layout, "\(layout.name)Presets.swift",
-                        settings: ["LISTING_IMPORTS=\(imports.joined(separator: "\n"))", "LISTING_PROTOCOLS=\(conforms ? "NativeRecord ListedRecord NativeChoice" : "")"], documents: ([layout] + lent).flatMap { module in try module.directoryURL.files(["json"]) })
+                        settings: ["LISTING_IMPORTS=\(imports.joined(separator: "\n"))", "LISTING_PROTOCOLS=\(conforms ? "NativeRecord ListedRecord NativeChoice" : "")"],
+                        documents: ([layout] + lent).flatMap { module in try module.directoryURL.files(["json"]) })
             }
         }
         return try (target as? ClangSourceModuleTarget).map { layout in [try command("Generate the limits of \(layout.name)", layout, "limits.cpp")] } ?? presets()

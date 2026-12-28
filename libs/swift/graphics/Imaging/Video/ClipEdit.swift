@@ -263,8 +263,7 @@ extension ClipEdit {
 
     private func requirePlayable() throws(RenderingError) {
         try RenderingError.require(cuts.allSatisfy(\.speed.isPlayable), .invalid, at: "speed", stating: "The speed of a cut is no number a clip plays at")
-        try RenderingError.require(
-            length > .zero, .invalid, at: "cuts", stating: "The cuts show nothing. A cut that starts at the end of its clip, or whose speed ends at 0, states its length")
+        try RenderingError.require(length > .zero, .invalid, at: "cuts", stating: "The cuts show nothing. A cut that starts at the end of its clip, or whose speed ends at 0, states its length")
     }
 
     // --- [FACTS]
@@ -297,7 +296,8 @@ extension ClipEdit {
         let turns = [timeline.drawn.lowerBound, timeline.drawn.upperBound].map { time in length > .zero ? Int((time / length).rounded(.down)) : 0 }
         return (ending == .loop ? turns[0]...turns[1] : 0...0).flatMap { turn in
             zip(cuts, spans).map { cut, span in
-                ClipSound(cut.clip.url, start: cut.begin, speed: cut.speed, keepsPitch: cut.keepsPitch, volume: cut.volume, at: length * turn + span.lowerBound, length: span.upperBound - span.lowerBound)
+                ClipSound(
+                    cut.clip.url, start: cut.begin, speed: cut.speed, keepsPitch: cut.keepsPitch, volume: cut.volume, at: length * turn + span.lowerBound, length: span.upperBound - span.lowerBound)
             }
         }
     }
@@ -322,16 +322,14 @@ extension ImagingQueue {
         let isBare = sounds.isEmpty && draw == nil
         switch edit.whole {
         case let clip? where isUntouched && isBare && clip.url.pathExtension.lowercased() == url.pathExtension.lowercased():
-            try await writeFile(at: url) { file throws(RenderingError) in
-                try RenderingError.bridging(as: RenderingError.unwritten) { try FileManager.default.copyItem(at: clip.url, to: file) }
-            }
+            try await writeFile(at: url) { file throws(RenderingError) in try RenderingError.bridging(as: RenderingError.unwritten) { try FileManager.default.copyItem(at: clip.url, to: file) } }
         default:
             let asked = timeline ?? edit.timeline()
             var written = encoding ?? edit.encoding
             written.range = written.range ?? edit.encoding.range
             try await export(
-                to: url, as: written, over: asked, width: width ?? edit.width, height: height ?? edit.height, sounds: edit.sounds(over: asked) + sounds, headroom: edit.headroom, within: memory, pace: pace,
-                progress: progress
+                to: url, as: written, over: asked, width: width ?? edit.width, height: height ?? edit.height, sounds: edit.sounds(over: asked) + sounds, headroom: edit.headroom, within: memory,
+                pace: pace, progress: progress
             ) { frame async throws(RenderingError) in
                 switch draw {
                 case let draw?: try await draw(frame)

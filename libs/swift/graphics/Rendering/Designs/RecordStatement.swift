@@ -103,8 +103,7 @@ extension RecordLayout {
         let first = answers.first.flatMap(\.self)
         switch first?.content {
         case .rows(let rows, let count)?: return .array(try self.rows(rows, count: count, of: lanes[0], members, named: record, by: parts))
-        case .some where (first?.lanes ?? lanes.count) == lanes.count:
-            return try first?.stated(by: parts, beside: lanes.filter(\.isFigure).map { lane in lane.stated(in: bytes) }) ?? .null
+        case .some where (first?.lanes ?? lanes.count) == lanes.count: return try first?.stated(by: parts, beside: lanes.filter(\.isFigure).map { lane in lane.stated(in: bytes) }) ?? .null
         case .some, nil:
             let each = try zip(lanes, answers).map { lane, answer throws(RenderingError) -> JSONValue in
                 let number = lane.stated(in: bytes)
@@ -114,9 +113,7 @@ extension RecordLayout {
         }
     }
 
-    private func rows(
-        _ rows: RecordRows, count: Int, of list: Field, _ members: [AuthoredRecord.Member], named record: String, by parts: DesignParts
-    ) throws(RenderingError) -> [JSONValue] {
+    private func rows(_ rows: RecordRows, count: Int, of list: Field, _ members: [AuthoredRecord.Member], named record: String, by parts: DesignParts) throws(RenderingError) -> [JSONValue] {
         let (layout, stride) = (list.row.first ?? self, rows.bytes.count / max(count, 1))
         return try (0..<count).map { index throws(RenderingError) -> JSONValue in
             let own = members.filter { member in member.row == AuthoredRecord.Member.Row(list: list.offset, index: index) }.map { member in member.placed(in: nil) }
@@ -125,9 +122,7 @@ extension RecordLayout {
     }
 }
 
-extension AuthoredRecord {
-    package func stated(by parts: DesignParts) throws(RenderingError) -> [String: JSONValue] { try layout.stated(bytes, members, of: name, by: parts).entries ?? [:] }
-}
+extension AuthoredRecord { package func stated(by parts: DesignParts) throws(RenderingError) -> [String: JSONValue] { try layout.stated(bytes, members, of: name, by: parts).entries ?? [:] } }
 
 // --- [READING] -------------------------------------------------------------------------
 
@@ -138,9 +133,7 @@ private struct RecordPart {
 }
 
 extension RecordLayout {
-    internal func read(
-        _ stated: JSONValue, as record: String, by parts: DesignParts
-    ) throws(RenderingError) -> (bytes: Data, members: [AuthoredRecord.Member], refusals: [RenderingError.Refusal]) {
+    internal func read(_ stated: JSONValue, as record: String, by parts: DesignParts) throws(RenderingError) -> (bytes: Data, members: [AuthoredRecord.Member], refusals: [RenderingError.Refusal]) {
         let names = Set(fields.map(\.name))
         let leaves = stated.leaves { place, _ in names.contains(place) }.filter { place, value in names.contains(place) || value.entries == nil && value.list == nil }
         let read = try leaves.map { place, value throws(RenderingError) in try part(value, at: place, of: record, by: parts) }
@@ -160,8 +153,7 @@ extension RecordLayout {
         case (let field?, .array(let list)) where !field.row.isEmpty: return try rows(list, of: field, at: place, by: parts)
         case (let field?, _) where field.parameter?.kind == .picture: return RecordPart(members: [.init(offset: field.offset, .picture(try parts.picture(value)))])
         case (_, .string("")) where isNamed: return RecordPart()
-        case (let field?, .string) where isNamed, (let field?, .object) where isNamed && value["stage"] != nil:
-            return RecordPart(members: [.init(offset: field.offset, .field(try parts.part(value)))])
+        case (let field?, .string) where isNamed, (let field?, .object) where isNamed && value["stage"] != nil: return RecordPart(members: [.init(offset: field.offset, .field(try parts.part(value)))])
         case (.some, .array(let list)) where list.count == lanes.count && list.contains { entry in entry.entries != nil }:
             let each = try zip(lanes, list).map { lane, entry throws(RenderingError) in try figure(entry, over: [lane], at: place, by: parts) }
             return RecordPart(numbers: each.flatMap(\.numbers), members: each.flatMap(\.members), refusals: each.flatMap(\.refusals))
@@ -200,9 +192,7 @@ extension RecordLayout {
 extension AuthoredRecord: Codable {
     public init(from decoder: any Decoder) throws(any Error) { self = try DesignParts.of(decoder.userInfo).record(JSONValue(from: decoder)) }
 
-    public func encode(to encoder: any Encoder) throws(any Error) {
-        try JSONValue.object(stated(by: DesignParts.of(encoder.userInfo))).stating(["stage": .string(name)]).encode(to: encoder)
-    }
+    public func encode(to encoder: any Encoder) throws(any Error) { try JSONValue.object(stated(by: DesignParts.of(encoder.userInfo))).stating(["stage": .string(name)]).encode(to: encoder) }
 
     package init(_ stated: [String: JSONValue], as record: any ListedRecord.Type, by parts: DesignParts) throws(RenderingError) {
         let (name, layout) = (String(describing: record), record.layout)

@@ -23,8 +23,7 @@ internal import zlib
         let header = UInt32(width).stored + UInt32(height).stored + Data([isDeep ? 16 : 8, kinds[channels - 1], 0, 0, 0])
         let scale = pixelsPerMeter == 0 ? Data() : Data.chunk("pHYs", pixelsPerMeter.stored + pixelsPerMeter.stored + Data([1]))
         let texts = text.map { key, value in
-            value.utf8.allSatisfy { byte in byte < 0x80 }
-                ? Data.chunk("tEXt", Data(key.utf8) + Data([0]) + Data(value.utf8)) : Data.chunk("iTXt", Data(key.utf8) + Data(count: 5) + Data(value.utf8))
+            value.utf8.allSatisfy { byte in byte < 0x80 } ? Data.chunk("tEXt", Data(key.utf8) + Data([0]) + Data(value.utf8)) : Data.chunk("iTXt", Data(key.utf8) + Data(count: 5) + Data(value.utf8))
         }
         let parts: [Data] = [Self.signature, .chunk("IHDR", header), isColor ? .chunk("sRGB", Data([0])) : Data(), scale] + texts + [.chunk("IDAT", Data([0x78, 0x9C]))]
         return Data(joining: parts)

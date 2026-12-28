@@ -106,8 +106,7 @@ extension ViewportLines {
             segments: UInt32(edges.count), samples: UInt32(clamping: samples), joints: UInt32(clamping: jointRoom), ribbons: UInt32(clamping: ribbonRoom), crease: 0, spacing: step, margin: margin,
             bias: bias, steadied: UInt32(clamping: steadied), stations: UInt32(stations), reach: wide
         ).held
-        let topology = viewport_topology(
-            edges: buffers[1].gpuAddress, sides: 0, marks: 0, attributes: 0, first_edge: 0, first_triangle: 0, first_vertex: 0, drawn_edges: UInt32(edges.count))
+        let topology = viewport_topology(edges: buffers[1].gpuAddress, sides: 0, marks: 0, attributes: 0, first_edge: 0, first_triangle: 0, first_vertex: 0, drawn_edges: UInt32(edges.count))
         let reached = buffers.map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) }
         let reading: [SurfaceRole: Pass.Plan.Resource?] = [
             SurfaceRole(viewport_drawing_role.bodies): .array([viewport_body(positions: buffers[0].gpuAddress, at: camera.scene(origin))], accesses: reached),
@@ -137,9 +136,8 @@ extension ViewportLines {
         let drawn = VectorRibbons(
             strokes: pens.map { pen in pen.stroke(across: pixel, in: medium) }, paints: pens.map(\.color),
             joined: VectorRibbons.Joined(paths: .buffer(paths), joints: .buffer(joints), distances: .buffer(distances)),
-            view: vector_ribbon_view(
-                transform: packed_float4x4(rows: (clip.0, clip.1, clip.2, clip.3)), extent: extent, scale: extent.y / view.camera.lens.size.y, nearest: 0x1p-20, moving: 1), page: page,
-            gathers: medium != nil || pens.contains { pen in pen.color.w < 1 })
+            view: vector_ribbon_view(transform: packed_float4x4(rows: (clip.0, clip.1, clip.2, clip.3)), extent: extent, scale: extent.y / view.camera.lens.size.y, nearest: 0x1p-20, moving: 1),
+            page: page, gathers: medium != nil || pens.contains { pen in pen.color.w < 1 })
         let grid = Pass.MeshGrid.indirect(arguments: counts.buffer, offset: counts.offset + (MemoryLayout<viewport_line_counts>.offset(of: \.drawn) ?? 0))
         return [.plan(found), try drawn.pass([(ribbons: .buffer(ribbons), grid: grid)], into: picture, load: load, label: "Viewport.Ink", graph: &graph)]
     }

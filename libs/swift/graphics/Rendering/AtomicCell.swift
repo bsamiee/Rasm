@@ -42,6 +42,10 @@ extension AtomicCell where Value == UInt32 {
     @safe package static func stopping<Result>(_ work: (UnsafePointer<UInt32>) throws(RenderingError) -> Result) async throws(RenderingError) -> Result {
         try RenderingError.checkCancellation()
         let cancelled = AtomicCell(0)
-        return try await withTaskCancellationHandler { () async throws(RenderingError) in try unsafe work(UnsafePointer(cancelled.address)) } onCancel: { cancelled.value = 1 }
+        return try await withTaskCancellationHandler { () async throws(RenderingError) in
+            try unsafe work(UnsafePointer(cancelled.address))
+        } onCancel: {
+            cancelled.value = 1
+        }
     }
 }

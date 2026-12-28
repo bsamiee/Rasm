@@ -33,11 +33,11 @@ import simd
         #expect(simd_distance(tones[tones.count - 1], edge) < 1e-5)
     }
 
-    @Test(arguments: [(.rotating, true), (.aurora, false)] as [(effect_layer_line, Bool)]) func aLineWithNoiseIsNoLayer(line: effect_layer_line, isLayered: Bool) { #expect((Self.drawing(line) != nil) == isLayered) }
+    @Test(arguments: [(.rotating, true), (.aurora, false)] as [(effect_layer_line, Bool)]) func aLineWithNoiseIsNoLayer(line: effect_layer_line, isLayered: Bool) {
+        #expect((Self.drawing(line) != nil) == isLayered)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CALayer {
-    fileprivate var cone: [CGColor]? { (self as? CAGradientLayer)?.colors as? [CGColor] ?? (sublayers ?? []).lazy.compactMap(\.cone).first }
-}
+extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer)?.colors as? [CGColor] ?? (sublayers ?? []).lazy.compactMap(\.cone).first } }

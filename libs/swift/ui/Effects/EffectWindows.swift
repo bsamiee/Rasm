@@ -106,8 +106,6 @@ extension ComputeEffectSession {
             return try await draw(places[places.count - 1])
         }
         return try await windows.isWhole
-            ? drawing("Effects.Export") { graph throws(RenderingError) in
-                try graph.encode(effect, EffectTextures(source: picture?.texture, destination: output, session: self), in: whole)
-            } : parts()
+            ? drawing("Effects.Export") { graph throws(RenderingError) in try graph.encode(effect, EffectTextures(source: picture?.texture, destination: output, session: self), in: whole) } : parts()
     }
 }

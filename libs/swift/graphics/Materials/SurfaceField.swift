@@ -31,9 +31,7 @@ extension SurfaceField {
         Self(material_curvature(map: .init(), pieces: .init(), radius: radius, surface: 0), off: surface, at: \.surface)
     }
 
-    public static func facing(lean: Float = 0, heading: Float = 0, of surface: Material? = nil) -> Self {
-        Self(material_facing(lean: lean, heading: heading, surface: 0), off: surface, at: \.surface)
-    }
+    public static func facing(lean: Float = 0, heading: Float = 0, of surface: Material? = nil) -> Self { Self(material_facing(lean: lean, heading: heading, surface: 0), off: surface, at: \.surface) }
 
     public static func edge(of surface: Material? = nil) -> Self { Self(material_edge(surface: 0), off: surface, at: \.surface) }
 

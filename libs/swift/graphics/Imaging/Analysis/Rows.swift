@@ -37,7 +37,8 @@ extension imaging_stripes {
         let toned: [imaging_stripes_role: any MTLTexture] = tone.map { tone in [.tone: tone] } ?? [:]
         let reading = guides.roles(from: imaging_stripes_role.guides).merging(toned) { guide, _ in guide }
         let plan = Pass.Plan(
-            unsafe imaging_stripes_plan, self, size: size, reading: reading.mapValues { .texture($0) }, writing: [.stripes: .texture(stripes), .waves: .texture(waves)], stream: stream, library: .imaging)
+            unsafe imaging_stripes_plan, self, size: size, reading: reading.mapValues { .texture($0) }, writing: [.stripes: .texture(stripes), .waves: .texture(waves)], stream: stream,
+            library: .imaging)
         return (stripes, waves, .plan(plan))
     }
 }

@@ -119,8 +119,7 @@ internal import simd
 
     private func map(moving moves: (any MTLTexture)? = nil, in frame: EffectFrame) -> WarpMap? {
         record(in: frame, share: 1, encoding: frame.context.destination.displayEncoding).map { record in
-            WarpMap(
-                moving: moves, farthest: farthest(record.held, in: frame).pixels, measures: window, refusals: unsafe record.refusals + imaging_sort.refusals(of: hold, at: \.hold), in: frame)
+            WarpMap(moving: moves, farthest: farthest(record.held, in: frame).pixels, measures: window, refusals: unsafe record.refusals + imaging_sort.refusals(of: hold, at: \.hold), in: frame)
         }
     }
 
@@ -164,8 +163,7 @@ internal import simd
         let interval = runs.interval(to: frame.context.time, in: &graph)
         let motion = try motion(over: textures, in: frame, into: &graph)
         return record.plan(
-            of: scene, along: motion, share: share, hold: unsafe imaging_sort.held(Float(hold), at: \.hold), interval: Float(interval), from: origin, into: picture, moves: moves,
-            stream: runs.stream)
+            of: scene, along: motion, share: share, hold: unsafe imaging_sort.held(Float(hold), at: \.hold), interval: Float(interval), from: origin, into: picture, moves: moves, stream: runs.stream)
     }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) + window }

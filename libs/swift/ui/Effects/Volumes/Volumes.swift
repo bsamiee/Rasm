@@ -92,9 +92,7 @@ public import ShadingLayout
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.Volumes", into: &graph) { light, target, graph throws(RenderingError) in
             let views = try scene.views(of: SIMD2(target.width, target.height), in: frame)
             let seen = try scene.pictures(over: textures, in: frame, into: &graph)
-            let given: [effect_volume_role: Pass.Plan.Resource?] = [
-                .scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }, .whole_depth: seen.wholeDepth.map { .texture($0) }
-            ]
+            let given: [effect_volume_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }, .whole_depth: seen.wholeDepth.map { .texture($0) }]
             let plan = try plan(seen: views.seen, whole: views.whole, at: frame.context.time, reading: given, writing: [.picture: .texture(target)]) { picture, _ throws(RenderingError) in
                 .texture(try graph.opened(picture, over: textures, in: frame))
             }
@@ -103,9 +101,10 @@ public import ShadingLayout
     }
 
     public func plan(
-        seen camera: shading_camera_view, whole: shading_camera_view = shading_camera_view(), at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_volume_role: Pass.Plan.Resource?] = [:],
-        writing: [effect_volume_role: Pass.Plan.Resource] = [:], making: Set<effect_volume_role> = [], averaging accumulation: reconstruction_accumulation = reconstruction_accumulation(),
-        after previous: reconstruction_froxel_grid = reconstruction_froxel_grid(), sprites: Int = 0, following stream: Pass.Plan.Stream? = nil,
+        seen camera: shading_camera_view, whole: shading_camera_view = shading_camera_view(), at time: Double = 0, size: SIMD2<Int>? = nil,
+        reading given: [effect_volume_role: Pass.Plan.Resource?] = [:], writing: [effect_volume_role: Pass.Plan.Resource] = [:], making: Set<effect_volume_role> = [],
+        averaging accumulation: reconstruction_accumulation = reconstruction_accumulation(), after previous: reconstruction_froxel_grid = reconstruction_froxel_grid(), sprites: Int = 0,
+        following stream: Pass.Plan.Stream? = nil,
         opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
         let device = writing.values.firstNonNil { target in target.texture?.device } ?? given.values.firstNonNil { picture in picture?.texture?.device }

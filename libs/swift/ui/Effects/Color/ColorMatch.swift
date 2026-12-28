@@ -18,9 +18,7 @@ extension ColorMatch: ComputeEffect {
         let scene = try textures.content()
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.ColorMatch", into: &graph) { light, picture, graph throws(RenderingError) in
             func held(_ stated: FieldPicture?) throws(RenderingError) -> FieldPicture? { try graph.texture(of: stated, over: textures, in: frame).map { held in .texture(held) } }
-            func laid(_ share: FieldPicture?) throws(RenderingError) -> FieldPicture? {
-                try graph.texture(laying: share?.holding(.data), over: textures, in: frame).map { share in .texture(share) }
-            }
+            func laid(_ share: FieldPicture?) throws(RenderingError) -> FieldPicture? { try graph.texture(laying: share?.holding(.data), over: textures, in: frame).map { share in .texture(share) } }
             var match = self
             match.kept = try laid(kept)
             match.regions = try regions.map { region throws(RenderingError) in

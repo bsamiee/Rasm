@@ -26,8 +26,10 @@ struct VectorDrawingTests {
         #expect([rows.nodes.count, rows.paths.count, rows.points.count] == [4, 2, 8])
     }
 
-    @Test(arguments: [
-        (.line(SIMD2(4, 4), SIMD2(4, 4)), nil), (.line(SIMD2(10, 10), SIMD2(.infinity, 0)), "paths.points[1]"), (.quadratic(.zero, SIMD2(.nan, 0), SIMD2(20, 0)), "paths.points[1]"),
-        (.cubic(.zero, SIMD2(0, 80), SIMD2(80, .nan), SIMD2(80, 0)), "paths.points[2]")
-    ] as [(VectorSegment, String?)]) func aPointThatIsNoNumberIsRefusedAtItsPlace(segment: VectorSegment, place: String?) { #expect(refusedPlace(of: segment) == place) }
+    @Test(
+        arguments: [
+            (.line(SIMD2(4, 4), SIMD2(4, 4)), nil), (.line(SIMD2(10, 10), SIMD2(.infinity, 0)), "paths.points[1]"), (.quadratic(.zero, SIMD2(.nan, 0), SIMD2(20, 0)), "paths.points[1]"),
+            (.cubic(.zero, SIMD2(0, 80), SIMD2(80, .nan), SIMD2(80, 0)), "paths.points[2]")
+        ] as [(VectorSegment, String?)]) func aPointThatIsNoNumberIsRefusedAtItsPlace(segment: VectorSegment, place: String?)
+    { #expect(refusedPlace(of: segment) == place) }
 }

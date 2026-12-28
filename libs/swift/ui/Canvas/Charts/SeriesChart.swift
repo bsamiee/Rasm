@@ -149,9 +149,8 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     public var body: some View {
         switch data.extremes {
         case nil: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "chart.xyaxis.line")
-        case let extremes?: chart.accessibilityChartDescriptor(speech(over: valueRange(over: [extremes.min.value, extremes.max.value]), extremes: extremes)).task {
-                screen = screen == .paper ? .drawing : screen
-            }
+        case let extremes?:
+            chart.accessibilityChartDescriptor(speech(over: valueRange(over: [extremes.min.value, extremes.max.value]), extremes: extremes)).task { screen = screen == .paper ? .drawing : screen }
         }
     }
 
@@ -230,9 +229,8 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         case (let frames?, let place?, .success(let layers?)):
             let container = frames.container
             let margin = visibleLength == nil ? max(chartStyle.symbolSize, chartStyle.lineWidth) : 0
-            PlotArea(place.widened(by: margin, around: size), onPresentation: { frame in show(frame) }) { layers }.frame(
-                width: size.width + 2 * margin, height: size.height + 2 * margin
-            ).position(x: container.midX, y: container.midY)
+            PlotArea(place.widened(by: margin, around: size), onPresentation: { frame in show(frame) }) { layers }.frame(width: size.width + 2 * margin, height: size.height + 2 * margin).position(
+                x: container.midX, y: container.midY)
             switch screen {
             case .paper, .drawing: EmptyView()
             case .drawn: PaperContent(content: printed(marks, on: place, in: frames)).frame(width: size.width, height: size.height).position(x: container.midX, y: container.midY)
@@ -246,11 +244,10 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         let (names, axis) = (data.names.keys.elements, style.isVertical ? place.across : place.up)
         let ends = min(axis.lowest, axis.highest)...max(axis.lowest, axis.highest)
         let chart = Chart { marks }.modifier(SeriesValueScale(domain: ends, range: ends, isVertical: style.isVertical))
-        return domained(chart, padding: visibleLength == nil ? nil : 0).chartForegroundStyleScale(
-            domain: names, range: theme.chartColors(for: names, overrides: data.statedColors), type: .category
-        ).chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden).frame(width: frames.plot.width, height: frames.plot.height).offset(
-            x: frames.plot.minX - frames.container.minX, y: frames.plot.minY - frames.container.minY
-        ).frame(width: frames.container.width, height: frames.container.height, alignment: .topLeading).clipped()
+        return domained(chart, padding: visibleLength == nil ? nil : 0).chartForegroundStyleScale(domain: names, range: theme.chartColors(for: names, overrides: data.statedColors), type: .category)
+            .chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden).frame(width: frames.plot.width, height: frames.plot.height).offset(
+                x: frames.plot.minX - frames.container.minX, y: frames.plot.minY - frames.container.minY
+            ).frame(width: frames.container.width, height: frames.container.height, alignment: .topLeading).clipped()
     }
 
     private func show(_ frame: Result<Void, RenderingError>) {

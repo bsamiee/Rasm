@@ -42,9 +42,7 @@ public struct ImageFrame: Sendable {
 
     @discardableResult public func draw(_ picture: ImageTexture, fit: shading_picture_fit = .covering) async throws(RenderingError) -> GPUSubmission? { try await draw(picture.image(), fit: fit) }
 
-    @discardableResult public func draw(
-        bundle: ShaderBundle? = nil, @ListBuilder<Pass> _ passes: (Frame) throws(RenderingError) -> [Pass]
-    ) async throws(RenderingError) -> GPUSubmission? {
+    @discardableResult public func draw(bundle: ShaderBundle? = nil, @ListBuilder<Pass> _ passes: (Frame) throws(RenderingError) -> [Pass]) async throws(RenderingError) -> GPUSubmission? {
         let renderer = try Renderer.shared(for: queue.device)
         let program = try passes(renderer.frame(for: texture, at: time / .seconds(1), on: queue.ring))
         return try await renderer.submit(program, on: queue.ring, bundle: bundle, label: "Imaging.Frame", pace: pace)
@@ -153,8 +151,8 @@ extension CIImage {
             case .contained: SIMD2(repeating: scale.min())
             case .covering: SIMD2(repeating: scale.max())
             }
-        let turn = CGAffineTransform(translationX: -extent.midX, y: -extent.midY).concatenating(CGAffineTransform(scaleX: side.x, y: side.y))
-            .concatenating(CGAffineTransform(translationX: area.midX, y: area.midY))
+        let turn = CGAffineTransform(translationX: -extent.midX, y: -extent.midY).concatenating(CGAffineTransform(scaleX: side.x, y: side.y)).concatenating(
+            CGAffineTransform(translationX: area.midX, y: area.midY))
         let laid = clampedToExtent().transformed(by: turn, highQualityDownsample: side.min() < 1).cropped(to: extent.applying(turn))
         return laid.composited(over: CIImage(color: .clear)).cropped(to: area)
     }

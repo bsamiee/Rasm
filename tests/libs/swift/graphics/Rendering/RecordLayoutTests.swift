@@ -42,7 +42,7 @@ struct RecordLayoutTests {
     @Test func readsTheOffsetsTheCompilerGaveEachField() throws {
         let lens = try #require(MemoryLayout<shading_camera_pose>.offset(of: \.lens))
         let places: [(name: String, field: PartialKeyPath<shading_camera_lens>)] = [("kind", \.kind), ("height", \.height), ("sweep", \.sweep), ("distortion.fold", \.distortion.fold)]
-        let expected = places.map { name, field in MemoryLayout<shading_camera_lens>.offset(of: field).map { offset in lens + offset } }
+        let expected = places.map { _, field in MemoryLayout<shading_camera_lens>.offset(of: field).map { offset in lens + offset } }
         let fields = RecordLayout(of: shading_camera_pose.self).fields
         expectNoDifference(places.map { name, _ in fields.first { $0.name == "lens.\(name)" }?.offset }, expected)
     }

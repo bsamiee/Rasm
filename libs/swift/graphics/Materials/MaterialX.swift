@@ -23,9 +23,7 @@ extension SurfaceGraph {
     var text: String {
         let ports = [surface.map { value in Self.input("surfaceshader", value) }, displacement.map { value in Self.input("displacementshader", value) }].compactMap(\.self)
         let stated: [(String, String)] = statement.isEmpty ? [] : [("statement", statement.json)]
-        let kinds = stated.map { name, _ in
-            Self.element("attributedef", [("name", "AD_\(name)"), ("attrname", name), ("type", "string"), ("value", ""), ("elements", "surfacematerial")])
-        }
+        let kinds = stated.map { name, _ in Self.element("attributedef", [("name", "AD_\(name)"), ("attrname", name), ("type", "string"), ("value", ""), ("elements", "surfacematerial")]) }
         let rows = nodes.map { name, node in Self.element(node.category, [("name", name), ("type", node.type)], node.inputs.map { name, value in Self.input(name, value) }) }
         let material = Self.element("surfacematerial", [("name", "material_\(name.identifier)"), ("type", "material")] + stated, ports)
         let document = XMLDocument(rootElement: Self.element("materialx", [("version", "1.39"), ("colorspace", "lin_rec709")], kinds + rows + [material]))
@@ -118,7 +116,8 @@ private struct OpenPbrGraph {
                     let stated: [OrderedDictionary<String, SurfaceGraph.Value>] = [
                         graph.highlight(isBroad: isBroad), graph.substrate(isMetal: isMetal, isBroad: isBroad), ["geometry_thin_walled": .flag(isThin)]
                     ]
-                    return graph.graph.add("\(layer)_\(isThin ? "sheet" : "solid")", "open_pbr_surface", "surfaceshader", stated.reduce(shared) { held, part in held.merging(part) { _, latest in latest } })
+                    return graph.graph.add(
+                        "\(layer)_\(isThin ? "sheet" : "solid")", "open_pbr_surface", "surfaceshader", stated.reduce(shared) { held, part in held.merging(part) { _, latest in latest } })
                 }
             }
         }
@@ -260,9 +259,9 @@ extension MaterialBake {
         }
     }
 
-    func openPbr(named stem: String, from found: MaterialFindings, isSized: Bool = true) async throws(RenderingError) -> (
-        graph: SurfaceGraph, pictures: [(file: PictureFile, read: @Sendable (material_texel) -> SIMD4<Float>)], lower: @Sendable (material_texel) -> material_texel
-    ) {
+    func openPbr(
+        named stem: String, from found: MaterialFindings, isSized: Bool = true
+    ) async throws(RenderingError) -> (graph: SurfaceGraph, pictures: [(file: PictureFile, read: @Sendable (material_texel) -> SIMD4<Float>)], lower: @Sendable (material_texel) -> material_texel) {
         let isHazy = found.range(.haze, lane: 3).upperBound > 0 && found.meets(.tinted, .haze)
         let isSplit = found.meets(.mixed, .conductor) || found.range(.conductor, lane: 3).upperBound > 0 && isHazy
         let lower: @Sendable (material_texel) -> material_texel = { texel in material_open_pbr(texel, isSplit) }

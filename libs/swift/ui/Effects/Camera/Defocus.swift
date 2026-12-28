@@ -71,9 +71,7 @@ internal import ShadingLayout
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(in: frame, halved: frame.held?.halvings ?? 0, holdsFar: frame.held != nil) }
 
-    private func far(
-        beside frame: EffectFrame, halved halvings: Int, of textures: EffectTextures, in graph: borrowing PassGraph
-    ) throws(RenderingError) -> [imaging_defocus_role: any MTLTexture] {
+    private func far(beside frame: EffectFrame, halved halvings: Int, of textures: EffectTextures, in graph: borrowing PassGraph) throws(RenderingError) -> [imaging_defocus_role: any MTLTexture] {
         try textures.standing(Self.self, Self.far, size: (frame.pixels &+ ((1 << halvings) - 1)) &>> SIMD2(repeating: halvings), in: graph)
     }
 
@@ -118,9 +116,7 @@ extension Defocus: SweptEffect {
         }
     }
 
-    private func gather(
-        _ textures: EffectTextures, in frame: EffectFrame, over window: PictureWindows.Window, halved halvings: Int, into graph: inout PassGraph
-    ) throws(RenderingError) {
+    private func gather(_ textures: EffectTextures, in frame: EffectFrame, over window: PictureWindows.Window, halved halvings: Int, into graph: inout PassGraph) throws(RenderingError) {
         let far = try far(beside: frame, halved: halvings, of: textures, in: graph)
         let (record, measures) = try measured(textures, in: frame, into: &graph)
         let light = try textures.working(.linear, in: frame, into: &graph).picture

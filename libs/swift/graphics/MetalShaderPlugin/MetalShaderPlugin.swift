@@ -179,7 +179,9 @@ extension URL {
             let directory = context.package.directoryURL.canonical
             let tools = URL(filePath: #filePath, directoryHint: .notDirectory).appending(path: "../../../../..", directoryHint: .isDirectory).canonical
             let includeRoot = tools.appending(path: "libs/cpp", directoryHint: .isDirectory).canonical
-            let digestRoot = zip(directory.pathComponents, tools.pathComponents).prefix { own, lent in own == lent }.dropFirst().reduce(URL(filePath: "/", directoryHint: .isDirectory)) { folder, step in folder.appending(component: step.0, directoryHint: .isDirectory) }
+            let digestRoot = zip(directory.pathComponents, tools.pathComponents).prefix { own, lent in own == lent }.dropFirst().reduce(URL(filePath: "/", directoryHint: .isDirectory)) {
+                folder, step in folder.appending(component: step.0, directoryHint: .isDirectory)
+            }
             let search = clangSearch + inputs.flatMap(\.search) + [includeRoot].filter(\.isDirectory)
             let inputDirectories = localDirectories + (generatedShaders + generatedHeaders).map { $0.deletingLastPathComponent() }
             let headerDirectories = declaredShaders.map { $0.deletingLastPathComponent() } + modules.compactMap(\.publicHeaderDirectory) + importedMetal.map(\.metalDirectory).filter(\.isDirectory)

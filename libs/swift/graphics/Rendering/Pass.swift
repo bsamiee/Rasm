@@ -122,8 +122,7 @@ public struct Pass: Sendable {
             linkage: FunctionLinkage = FunctionLinkage(), blendModes: [PipelineBlendMode] = [], writeMasks: [MTLColorWriteMask] = []
         ) -> Self {
             let attachments = RenderRequest.Attachment.listed(blendModes, writeMasks)
-            return .request(
-                RenderRequest(.vertex(vertex), fragment: fragment, attachments: attachments, constants: constants, geometryConstants: vertexConstants, linkage: linkage), library: library)
+            return .request(RenderRequest(.vertex(vertex), fragment: fragment, attachments: attachments, constants: constants, geometryConstants: vertexConstants, linkage: linkage), library: library)
         }
 
         public static func mesh(
@@ -255,9 +254,9 @@ public struct Pass: Sendable {
         cut: scheduling_axis_flags = [], weight: Double = 1
     ) { self.init(ComputeRequest(shader, constants: constants, linkage: linkage), bindings: bindings, library: library, grid: grid, cut: cut, weight: weight) }
 
-    public init(
-        _ request: ComputeRequest, bindings: [Binding: Argument] = [:], library: Library? = nil, grid: Grid? = nil, cut: scheduling_axis_flags = [], weight: Double = 1
-    ) { self.init(.compute(.request(request, library: library), bindings, grid: grid), cut: cut, weight: weight) }
+    public init(_ request: ComputeRequest, bindings: [Binding: Argument] = [:], library: Library? = nil, grid: Grid? = nil, cut: scheduling_axis_flags = [], weight: Double = 1) {
+        self.init(.compute(.request(request, library: library), bindings, grid: grid), cut: cut, weight: weight)
+    }
 
     public init(pipeline: any MTLComputePipelineState, bindings: [Binding: Argument] = [:], grid: Grid? = nil, cut: scheduling_axis_flags = [], weight: Double = 1) {
         self.init(.compute(.compiled(pipeline), bindings, grid: grid), cut: cut, weight: weight)
@@ -276,9 +275,9 @@ public struct Pass: Sendable {
         return render(descriptor: .color(target, load: load, clear: clear, resolvingTo: resolve), label: label ?? commands.first?.shader.label ?? "Render", weight: weight, { commands })
     }
 
-    public static func render(
-        descriptor: sending MTL4RenderPassDescriptor, label: String, weight: Double = 1, @ListBuilder<RenderCommand> _ commands: () -> [RenderCommand] = { [] }
-    ) -> Self { Self(.render(Render(descriptor: descriptor, label: label), commands()), weight: weight) }
+    public static func render(descriptor: sending MTL4RenderPassDescriptor, label: String, weight: Double = 1, @ListBuilder<RenderCommand> _ commands: () -> [RenderCommand] = { [] }) -> Self {
+        Self(.render(Render(descriptor: descriptor, label: label), commands()), weight: weight)
+    }
 
     // --- [TRANSFERS]
 

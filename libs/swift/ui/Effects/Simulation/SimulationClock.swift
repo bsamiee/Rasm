@@ -140,9 +140,7 @@ internal struct SolverCourse: Sendable {
         return reached?.step.index == 0 ? 1 : min(max(0, share), 1)
     }
 
-    func isExact(at time: Double) -> Bool {
-        reached.map { state in clock.spans(time, endingAt: state.step) && clock.tick(of: state.step) >= clock.tick(reaching: time) && isWhole(state) } ?? false
-    }
+    func isExact(at time: Double) -> Bool { reached.map { state in clock.spans(time, endingAt: state.step) && clock.tick(of: state.step) >= clock.tick(reaching: time) && isWhole(state) } ?? false }
 
     func isAhead(of time: Double, by clock: SimulationClock) -> Bool { reached.map { state in !clock.spans(time, endingAt: state.step) && isWhole(state) } ?? false }
 
@@ -177,9 +175,7 @@ internal struct SolverCourse: Sendable {
         }
     }
 
-    private mutating func sought(
-        at target: Double, toward screen: Double, needed isNeeded: Bool, remembering past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)?
-    ) -> Way? {
+    private mutating func sought(at target: Double, toward screen: Double, needed isNeeded: Bool, remembering past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)?) -> Way? {
         var search = search(toward: screen, for: clock.tick(reaching: aim))
         let first = search.first ?? past.map { past in first(toward: search.goal, remembering: past) } ?? 0
         let way = resumed(to: target, from: first, in: search)

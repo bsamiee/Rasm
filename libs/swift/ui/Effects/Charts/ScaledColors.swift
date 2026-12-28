@@ -41,8 +41,8 @@ public import ShadingLayout
         let reach = UInt32(imaging_difference.held(Double(min(match.reach, affordable)), at: \.reach))
         let knots = colors.knots(in: frame.context)
         let record = unsafe effect_scaled(
-            colors: field_response(of: knots, blend: colors.blend), scale: colors.scale, lines: colors.isolines(in: frame.context) ?? chart_isolines(),
-            alignment: packed_float3x2(match.alignment), measure: measure, lane: lane, reach: reach, reserved: 0)
+            colors: field_response(of: knots, blend: colors.blend), scale: colors.scale, lines: colors.isolines(in: frame.context) ?? chart_isolines(), alignment: packed_float3x2(match.alignment),
+            measure: measure, lane: lane, reach: reach, reserved: 0)
         return unsafe EffectDraw(
             record, payload: RecordRows(knots), picture: picture, reach: .square(Float(reach + 1) * Float(frame.context.pixelLength)), spread: .zero,
             refusal: colors.scale.transfer == .ranked ? .textureInputs : nil, refusals: imaging_difference.refusals(of: Double(match.reach), at: \.reach))

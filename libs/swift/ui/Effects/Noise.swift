@@ -15,9 +15,7 @@ public import SwiftUI
     public var advection: Float = 0
     public var turn: Angle = .zero
 
-    internal var layout: shading_octaves {
-        shading_octaves(detail: detail, roughness: roughness, lacunarity: lacunarity, damping: damping, advection: advection, turn: Float(turn.radians))
-    }
+    internal var layout: shading_octaves { shading_octaves(detail: detail, roughness: roughness, lacunarity: lacunarity, damping: damping, advection: advection, turn: Float(turn.radians)) }
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct Noise: Equatable, Sendable {

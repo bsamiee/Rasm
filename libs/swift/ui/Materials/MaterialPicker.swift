@@ -44,11 +44,7 @@ public struct MaterialPicker: View {
                     search.comparesLooks ? likeness : nil
                 }
                 List(selection: chosen) {
-                    matches.map { matches in
-                        ForEach(matches) { match in
-                            row(match).onHoverIntent { isInside in pointed = isInside ? match : pointed?.id == match.id ? nil : pointed }
-                        }
-                    }
+                    matches.map { matches in ForEach(matches) { match in row(match).onHoverIntent { isInside in pointed = isInside ? match : pointed?.id == match.id ? nil : pointed } } }
                 }.overlay { matches?.isEmpty == true ? ContentUnavailableView.search(text: text) : nil }
                 refusal.map { error in MaterialFailure(error: error, isBrief: true) }
             }
@@ -63,8 +59,18 @@ public struct MaterialPicker: View {
             (photograph, isChoosing) = (nil, photograph == nil)
         } label: {
             switch photograph {
-            case let photograph?: Label { Text("Search without the photograph", bundle: .module) } icon: { MaterialSwatch(picture: photograph) }
-            case nil: Label { Text("Search by photograph", bundle: .module) } icon: { Image(systemName: "photo") }
+            case let photograph?:
+                Label {
+                    Text("Search without the photograph", bundle: .module)
+                } icon: {
+                    MaterialSwatch(picture: photograph)
+                }
+            case nil:
+                Label {
+                    Text("Search by photograph", bundle: .module)
+                } icon: {
+                    Image(systemName: "photo")
+                }
             }
         }.labelStyle(.iconOnly)
     }
@@ -115,7 +121,11 @@ private struct MaterialSwatch: View {
     let picture: URL
 
     var body: some View {
-        AsyncImage(url: picture) { image in image.resizable().scaledToFill() } placeholder: { ProgressView().controlSize(.mini) }.frame(width: side, height: side).clipShape(.rect(cornerRadius: side / 6)).accessibilityHidden(true)
+        AsyncImage(url: picture) { image in
+            image.resizable().scaledToFill()
+        } placeholder: {
+            ProgressView().controlSize(.mini)
+        }.frame(width: side, height: side).clipShape(.rect(cornerRadius: side / 6)).accessibilityHidden(true)
     }
 }
 

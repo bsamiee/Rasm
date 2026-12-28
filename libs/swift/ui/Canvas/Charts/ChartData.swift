@@ -325,9 +325,7 @@ extension ChartData {
             return place(of: observation.position, inBands: isBanded).flatMap { place in
                 let center = place - width / 2 + (Double(index) + 0.5) * slot
                 let across = (center - part / 2)...(center + part / 2)
-                return spans[observation].map { along in
-                    Bar(observation: observation, across: across, along: along, slot: stacking == nil ? observation.series : 0, origin: isBanded ? 0 : origin)
-                }
+                return spans[observation].map { along in Bar(observation: observation, across: across, along: along, slot: stacking == nil ? observation.series : 0, origin: isBanded ? 0 : origin) }
             }
         }
     }

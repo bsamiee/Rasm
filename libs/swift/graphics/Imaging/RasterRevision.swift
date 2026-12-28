@@ -69,9 +69,9 @@ public struct RasterRevision: Hashable, Sendable {
     public func edited(layout: BitmapLayout? = nil, _ change: (CIImage) throws(RenderingError) -> CIImage) throws(RenderingError) -> Self {
         let image = try change(image())
         let extent = try image.extent.finitePixelExtent().integral
-        return Self(
-            bounds: extent, colorSpace: colorSpace, layout: layout ?? BitmapLayout(self.layout.depth), tags: tags, auxiliaryImages: extent == bounds ? auxiliaryImages : [:]
-        ) { region in image.cropped(to: region) }
+        return Self(bounds: extent, colorSpace: colorSpace, layout: layout ?? BitmapLayout(self.layout.depth), tags: tags, auxiliaryImages: extent == bounds ? auxiliaryImages : [:]) { region in
+            image.cropped(to: region)
+        }
     }
 
     // --- [BITMAPS]

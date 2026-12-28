@@ -57,7 +57,9 @@ internal import simd
                     try allocator.texture(width: side, height: side, pixelFormat: .rgba16Float, label: "Starfield.Instrument"),
                     try allocator.texture(width: side / 2 + 1, height: 1, pixelFormat: .r32Float, label: "Starfield.Reach")
                 ]
-            } filling: { [star] held, _ throws(RenderingError) in [.plan(star.held.plan(into: held[0], reaching: held[1]))] }
+            } filling: { [star] held, _ throws(RenderingError) in
+                [.plan(star.held.plan(into: held[0], reaching: held[1]))]
+            }
         }
     }
 
@@ -190,8 +192,8 @@ internal import simd
         asked.spread.instrument.handle = instrument == nil ? 0 : 1
         let refusal = frame.refusal(of: asked, by: unsafe effect_star_field_fits)
         return EffectDraw(
-            field, members: members(of: field, in: frame), colors: colors, reach: .zero, reads: spread, dithers: true,
-            refusal: refusal ?? (instrument != nil && spread.isEmpty ? .textureInputs : nil), refusals: instrument?.look.refusals ?? [])
+            field, members: members(of: field, in: frame), colors: colors, reach: .zero, reads: spread, dithers: true, refusal: refusal ?? (instrument != nil && spread.isEmpty ? .textureInputs : nil),
+            refusals: instrument?.look.refusals ?? [])
     }
 
     private func placement(in size: CGSize) -> Scatter {
@@ -229,8 +231,6 @@ extension SurfaceEffect where Self == Starfield {
     }
     public static var starFlight: Self { Self(flight: 0.7, shutter: 0.08) }
     public static var nakedEye: Self { Self(stars: .magnitudes(-1.5...6.5), expectedCount: 1350, halo: 0.1, haloRadius: 0.0016, view: .degrees(60)) }
-    public static var deepField: Self {
-        Self(stars: .magnitudes(-2...8, slope: 0.34), expectedCount: 7_000, instrument: .hubble, view: .degrees(0.1))
-    }
+    public static var deepField: Self { Self(stars: .magnitudes(-2...8, slope: 0.34), expectedCount: 7_000, instrument: .hubble, view: .degrees(0.1)) }
     public static var globularCluster: Self { Self(stars: .magnitudes(0...7, slope: 0.36), expectedCount: 700, clusters: .at(.center, radius: 0.8, members: 60_000), halo: 0.08, view: .degrees(0.3)) }
 }

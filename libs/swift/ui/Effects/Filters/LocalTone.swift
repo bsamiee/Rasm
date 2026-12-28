@@ -74,8 +74,8 @@ internal import SwiftUI
             return (veil?.passes ?? []) + [
                 .plan(
                     tone.plan(
-                        of: input, gains: gains, area: unsafe imaging_tone_by_area.held(share(area), at: \.area), density: haze?.depth?.density ?? 0, measuresAir: haze?.air == nil,
-                        reading: measures, into: output))
+                        of: input, gains: gains, area: unsafe imaging_tone_by_area.held(share(area), at: \.area), density: haze?.depth?.density ?? 0, measuresAir: haze?.air == nil, reading: measures,
+                        into: output))
             ]
         }
     }

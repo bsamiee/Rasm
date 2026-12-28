@@ -18,9 +18,7 @@ public import ShadingLayout
     public var rows: Rows = .rising
     public var columns: Range<Int>? = nil
 
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.texture === rhs.texture && lhs.across == rhs.across && lhs.up == rhs.up && lhs.rows == rhs.rows && lhs.columns == rhs.columns
-    }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.texture === rhs.texture && lhs.across == rhs.across && lhs.up == rhs.up && lhs.rows == rhs.rows && lhs.columns == rhs.columns }
 }
 
 @MemberwiseInit(.public) public struct PictureLayer: ChartLayer {
@@ -90,9 +88,7 @@ extension PictureLayer {
     }
 
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
-        func read(_ lane: field_lane, of texel: SIMD4<Float>) -> Float {
-            lane == .luminance ? (texel * SIMD4(0.2126, 0.7152, 0.0722, 0)).sum() : texel[Int(lane.rawValue) & 3]
-        }
+        func read(_ lane: field_lane, of texel: SIMD4<Float>) -> Float { lane == .luminance ? (texel * SIMD4(0.2126, 0.7152, 0.0722, 0)).sum() : texel[Int(lane.rawValue) & 3] }
         return try await picture.texel(by: pointer, shaped: shape).flatMap { cell, lattice, held in
             let value = read(lane, of: held)
             return read(coverage, of: held) > 0 ? lattice.hit(in: cell, rows: 1, value: value.isNaN ? nil : Double(value), on: pointer.frame) : nil

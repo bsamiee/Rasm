@@ -106,7 +106,7 @@ struct ReflectedArguments: Sendable {
             return .textures(
                 slots.map { slot in
                     switch arguments[.texture(slot)] {
-                    case .textures(let held)?: held.first ?? nil
+                    case .textures(let held)?: held.first
                     default: nil
                     }
                 })

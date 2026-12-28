@@ -64,9 +64,8 @@ extension imaging_motion_blur {
         reach: Float = 0.06, taps: UInt32 = 24, seed: shading_random_seed = .init()
     ) { self.init(shutter: shutter, motion: motion, depth: depth, light: light, discontinuity: discontinuity, reach: reach, taps: taps, poses: 0, seed: seed) }
 
-    public func plan(
-        of scene: any MTLTexture, turning poses: [packed_float4x4] = [], reading measures: [imaging_motion_blur_role: (any MTLTexture)?] = [:], into picture: any MTLTexture
-    ) -> Pass.Plan {
+    public func plan(of scene: any MTLTexture, turning poses: [packed_float4x4] = [], reading measures: [imaging_motion_blur_role: (any MTLTexture)?] = [:], into picture: any MTLTexture) -> Pass.Plan
+    {
         let read = measures.merging([.scene: scene]) { _, light in light }
         return plan(turning: poses, reading: read.mapValues { held in held.map { texture in .texture(texture) } }, writing: [.picture: .texture(picture)])
     }

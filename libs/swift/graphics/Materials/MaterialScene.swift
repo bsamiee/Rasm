@@ -16,8 +16,7 @@ internal import Synchronization
 public enum MaterialSurface: Sendable {
     case uniform(material_texel)
     case baked(MaterialMaps)
-    case program(
-        MaterialProgram, extent: SIMD2<Float> = .zero, corner: SIMD2<Float> = .zero, texels: Int = 0, environment: MaterialProgram.Environment? = nil, instance: MaterialBake.Instance? = nil)
+    case program(MaterialProgram, extent: SIMD2<Float> = .zero, corner: SIMD2<Float> = .zero, texels: Int = 0, environment: MaterialProgram.Environment? = nil, instance: MaterialBake.Instance? = nil)
 
     fileprivate var library: MaterialLibrary? {
         switch self {
@@ -92,7 +91,8 @@ extension MaterialSurface: Equatable {
         unsafe handle = try library.runtime.made { lighting, error in unsafe library.runtime.lighting_create(library.handle, rig, lighting, error) }
     }
 
-    @unsafe private static func rig(_ lamps: [SceneLamp], in surroundings: Surroundings, library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_light_sources>? {
+    @unsafe private static func rig(_ lamps: [SceneLamp], in surroundings: Surroundings, library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_light_sources>?
+    {
         let emitters = lamps.compactMap(\.emitter)
         let places = lamps.reductions(0) { place, lamp in place + (lamp.emitter == nil ? 0 : 1) }
         func handle(_ picture: FieldPicture?) throws(RenderingError) -> shading_texture_picture {
@@ -222,9 +222,8 @@ extension MaterialSurface: Equatable {
 
         @unsafe private func stated(in arena: RecordArena) -> mesh_body {
             unsafe mesh_body(
-                positions: arena.buffer(positions), vertex_count: positions.count, triangles: arena.buffer(triangles), triangle_count: triangles.count / 3,
-                normals: normals.flatMap(arena.buffer), coordinates: coordinates.flatMap(arena.buffer), slots: slots.flatMap(arena.buffer), parts: parts.flatMap(arena.buffer),
-                frame: arena.stored(frame))
+                positions: arena.buffer(positions), vertex_count: positions.count, triangles: arena.buffer(triangles), triangle_count: triangles.count / 3, normals: normals.flatMap(arena.buffer),
+                coordinates: coordinates.flatMap(arena.buffer), slots: slots.flatMap(arena.buffer), parts: parts.flatMap(arena.buffer), frame: arena.stored(frame))
         }
     }
 
@@ -318,9 +317,9 @@ extension MaterialSurface: Equatable {
 
         @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_picture {
             try unsafe material_picture(
-                radiance: library.opaque(radiance), reflected: reflected.map(library.opaque), normals: normals.map(library.opaque), diffuse: diffuse.map(library.opaque), specular: specular.map(library.opaque), depths: depths.map(library.opaque),
-                motions: motions.map(library.opaque), roughness: roughness.map(library.opaque), reflections: reflections.map(library.opaque), changes: changes.map(library.opaque),
-                identities: identities.map(library.opaque), follows: follows.map(library.opaque))
+                radiance: library.opaque(radiance), reflected: reflected.map(library.opaque), normals: normals.map(library.opaque), diffuse: diffuse.map(library.opaque),
+                specular: specular.map(library.opaque), depths: depths.map(library.opaque), motions: motions.map(library.opaque), roughness: roughness.map(library.opaque),
+                reflections: reflections.map(library.opaque), changes: changes.map(library.opaque), identities: identities.map(library.opaque), follows: follows.map(library.opaque))
         }
     }
 

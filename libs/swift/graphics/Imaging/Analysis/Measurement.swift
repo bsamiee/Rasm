@@ -127,10 +127,8 @@ internal import simd
         making: Set<imaging_measurement_role> = [], stream: Pass.Plan.Stream? = nil
     ) -> Pass.Plan {
         let read = reading.merging([.picture: .texture(picture)]) { _, scene in scene }
-        return Pass.Plan(
-            size: SIMD2(picture.width, picture.height), reading: read.mapValues(Optional.some), writing: writing, making: making, stream: stream, library: .imaging
-        ) { request, storage, size, refusal in
-            unsafe withRecord { record in unsafe imaging_measurement_plan(record, request, storage, size, refusal) }
+        return Pass.Plan(size: SIMD2(picture.width, picture.height), reading: read.mapValues(Optional.some), writing: writing, making: making, stream: stream, library: .imaging) {
+            request, storage, size, refusal in unsafe withRecord { record in unsafe imaging_measurement_plan(record, request, storage, size, refusal) }
         }
     }
 
@@ -177,8 +175,9 @@ internal import simd
                             unsafe [ranked].compactMap(\.self).withUnsafeBufferPointer { ranked in
                                 unsafe withUnsafePointer(
                                     to: imaging_measurement(
-                                        rows: rows.baseAddress.unsafelyUnwrapped, row_count: rows.count, single: isSingleColumn ? 1 : 0, followed: followed == nil ? nil : parts.pointer(to: \.followed),
-                                        ranks: ranks == nil ? nil : ranked.baseAddress, palette: palette == nil ? nil : parts.pointer(to: \.palette), scopes: views.baseAddress, scope_count: views.count,
+                                        rows: rows.baseAddress.unsafelyUnwrapped, row_count: rows.count, single: isSingleColumn ? 1 : 0,
+                                        followed: followed == nil ? nil : parts.pointer(to: \.followed), ranks: ranks == nil ? nil : ranked.baseAddress,
+                                        palette: palette == nil ? nil : parts.pointer(to: \.palette), scopes: views.baseAddress, scope_count: views.count,
                                         tiles: tiles == nil ? nil : parts.pointer(to: \.tiles), patches: patches == nil ? nil : parts.pointer(to: \.patches),
                                         sum: sum == nil ? nil : parts.pointer(to: \.sum), alignment: alignment, samples: samples, part: part), body)
                             }

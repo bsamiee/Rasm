@@ -116,8 +116,8 @@ public struct BitmapLayout: Hashable, Sendable {
     func image(of pixels: Data, width: Int, height: Int, in space: CGColorSpace) -> CGImage? {
         CGDataProvider(data: pixels as CFData).flatMap { provider in
             unsafe CGImage(
-                width: width, height: height, bitsPerComponent: bitsPerComponent, bitsPerPixel: bytesPerPixel * UInt8.bitWidth, bytesPerRow: width * bytesPerPixel, space: space, bitmapInfo: bitmapInfo,
-                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+                width: width, height: height, bitsPerComponent: bitsPerComponent, bitsPerPixel: bytesPerPixel * UInt8.bitWidth, bytesPerRow: width * bytesPerPixel, space: space,
+                bitmapInfo: bitmapInfo, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         }
     }
 }

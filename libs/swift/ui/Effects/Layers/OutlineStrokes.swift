@@ -41,9 +41,7 @@ public import SwiftUI
     public var flickersPerSecond: Double = 24
     public var breaks: [Break] = []
 
-    public var drivers: EffectDriver {
-        EffectDriver(breaks.map(\.center.drivers)).union(outline.drivers).union(tube.flicker > 0 && flickersPerSecond != 0 ? .clock : [])
-    }
+    public var drivers: EffectDriver { EffectDriver(breaks.map(\.center.drivers)).union(outline.drivers).union(tube.flicker > 0 && flickersPerSecond != 0 ? .clock : []) }
     public var authoredColors: [EffectColor] { [gas, core, glass, bloom.color, wall?.color].compactMap(\.self) }
     public var withoutFlashes: Self { with { steady in steady.tube.flicker = 0 } }
 
@@ -54,9 +52,7 @@ public import SwiftUI
             return effect_layer_tube_break(center: SIMD2(Float(center.x), Float(center.y)), radius: Float(frame.points(gap.radius)))
         }
         let lit = { (color: EffectColor) in color.sRGB(in: context) * SIMD4(gain, gain, gain, 1) }
-        let shed = { (glow: Glow) in
-            (glow.color.sRGB(in: context).shone(by: max(glow.strength, 0)), SIMD2(Float(frame.points(glow.radius)), glow.ending))
-        }
+        let shed = { (glow: Glow) in (glow.color.sRGB(in: context).shone(by: max(glow.strength, 0)), SIMD2(Float(frame.points(glow.radius)), glow.ending)) }
         let drawn = tube.with { tube in
             (tube.gas, tube.core, tube.glass) = (lit(gas), lit(core), glass.sRGB(in: context))
             (tube.bloom, tube.bloom_reach) = shed(bloom)

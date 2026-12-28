@@ -36,7 +36,7 @@ extension Warp {
 
         public var edges: Edges { unrolling == .disc ? Edges(across: .periodic, down: .mirror, feather: feather.degrees / 360) : .mirrored }
 
-        public func maps(in frame: EffectFrame) -> [WarpMap] {
+        public func maps(in _: EffectFrame) -> [WarpMap] {
             let record = imaging_warp_polar(
                 map: .init(), center: center.vector, held: held, radius: radius, turn: Float(turn.radians), falloff: falloff, arms: arms, arm_angle: Float(armAngle.radians), swell: swell,
                 mirrors: mirrors, mirror_angle: Float(mirrorAngle.radians), zoom: zoom, power: power, spiral: spiral, repeat: repetition, unrolling: unrolling)
@@ -48,7 +48,7 @@ extension Warp {
         public var poles: [imaging_warp_pole] = []
         public var share: Varying = 1
 
-        public func maps(in frame: EffectFrame) -> [WarpMap] { poles.isEmpty ? [] : [WarpMap(poles)] }
+        public func maps(in _: EffectFrame) -> [WarpMap] { poles.isEmpty ? [] : [WarpMap(poles)] }
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Brush: WarpStep {
@@ -57,7 +57,7 @@ extension Warp {
         public var strokes: [imaging_warp_stroke] = []
         public var share: Varying = 1
 
-        public func maps(in frame: EffectFrame) -> [WarpMap] { strokes.isEmpty ? [] : [WarpMap(strokes)] }
+        public func maps(in _: EffectFrame) -> [WarpMap] { strokes.isEmpty ? [] : [WarpMap(strokes)] }
 
         public func laid(after _: Warp, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any WarpStep {
             switch strokes.count {

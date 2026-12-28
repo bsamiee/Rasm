@@ -66,8 +66,8 @@ public struct ChartColumn: Sendable {
         memory = Memory(numbers: buffer, offset: offset, size: size, present: present) { numbers, place in unsafe numbers.contents().loadUnaligned(fromByteOffset: place, as: Number.self).number }
         let bits: UInt64 = present.map { bits in bits.buffer.gpuAddress + UInt64(bits.offset) } ?? 0
         record = chart_column(
-            values: buffer.gpuAddress + UInt64(offset), present: bits, origin: .init(), number: 0, stride: UInt32(stride),
-            first: UInt32(first), capacity: UInt32(capacity), scalar: count == 0 ? .constant : Number.scalar, count: UInt32(count))
+            values: buffer.gpuAddress + UInt64(offset), present: bits, origin: .init(), number: 0, stride: UInt32(stride), first: UInt32(first), capacity: UInt32(capacity),
+            scalar: count == 0 ? .constant : Number.scalar, count: UInt32(count))
     }
 
     public init<Number: ChartNumber>(_ values: [Number], on device: any MTLDevice) throws(RenderingError) {
@@ -99,9 +99,7 @@ public struct ChartColumn: Sendable {
 }
 
 extension ChartColumn: Equatable {
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.shift == rhs.shift && lhs.firstRow == rhs.firstRow && (identical(lhs.record, rhs.record) || lhs.holdsNumbers(of: rhs))
-    }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.shift == rhs.shift && lhs.firstRow == rhs.firstRow && (identical(lhs.record, rhs.record) || lhs.holdsNumbers(of: rhs)) }
 
     private func holdsNumbers(of other: Self) -> Bool {
         var placed = other.record

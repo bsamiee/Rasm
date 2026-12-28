@@ -24,9 +24,7 @@ private func styled(_ styles: [LayerStyle]) async throws -> Raster<SIMD4<Float>>
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct LayerStyleTests {
-    @Test(arguments: [(-1, -3...0), (0, -1.5...1.5), (1, 0...3)] as [(Float, ClosedRange<Float>)]) func aStrokeCoversItsWidthFromTheOutline(
-        _ side: Float, _ band: ClosedRange<Float>
-    ) async throws {
+    @Test(arguments: [(-1, -3...0), (0, -1.5...1.5), (1, 0...3)] as [(Float, ClosedRange<Float>)]) func aStrokeCoversItsWidthFromTheOutline(_ side: Float, _ band: ClosedRange<Float>) async throws {
         var line = RegionLine(thickness: 3)
         line.line.side = side
         let drawn = try await styled([.stroke(line, color: .light(SIMD4(1, 0, 0, 1)))])

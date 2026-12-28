@@ -27,9 +27,7 @@ public enum DepthOrder: Equatable, Sendable {
 
     public var center: SIMD3<Double> { (minimum + maximum) / 2 }
 
-    public var corners: [SIMD3<Double>] {
-        isEmpty ? [] : (0..<8).map { corner in minimum.replacing(with: maximum, where: [corner & 1 != 0, corner & 2 != 0, corner & 4 != 0]) }
-    }
+    public var corners: [SIMD3<Double>] { isEmpty ? [] : (0..<8).map { corner in minimum.replacing(with: maximum, where: [corner & 1 != 0, corner & 2 != 0, corner & 4 != 0]) } }
 
     public func span(along axis: SIMD3<Double>) -> (least: Double, most: Double) {
         let middle = simd_dot(center, axis)
@@ -217,8 +215,7 @@ public struct Camera: Codable, Equatable, Sendable {
     }
 
     private init?(
-        origin: SIMD3<Double>, right: SIMD3<Double>, up: SIMD3<Double>, forward: SIMD3<Double>, eye: SIMD3<Double>, lens: shading_camera_lens, depth: shading_camera_depth,
-        visibleHeight: Double?
+        origin: SIMD3<Double>, right: SIMD3<Double>, up: SIMD3<Double>, forward: SIMD3<Double>, eye: SIMD3<Double>, lens: shading_camera_lens, depth: shading_camera_depth, visibleHeight: Double?
     ) {
         let (right, up, backward, eye) = (SIMD3<Float>(right), SIMD3<Float>(up), SIMD3<Float>(-forward), SIMD3<Float>(eye))
         let camera = Self(
@@ -261,8 +258,7 @@ public struct Camera: Codable, Equatable, Sendable {
         case _ where isSquare && start != 0:
             self.init(
                 origin: origin, right: right.axis, up: top.axis, forward: forward, eye: place(divides ? -w.w : near - z.w), lens: lens,
-                depth: shading_camera_depth(scale: Float(coding.x), offset: Float(coding.y), empty: order.test.clear, reciprocal: divides ? 1 : 0),
-                visibleHeight: divides ? nil : 2 / top.scale)
+                depth: shading_camera_depth(scale: Float(coding.x), offset: Float(coding.y), empty: order.test.clear, reciprocal: divides ? 1 : 0), visibleHeight: divides ? nil : 2 / top.scale)
         default: return nil
         }
     }
@@ -294,9 +290,9 @@ public struct Camera: Codable, Equatable, Sendable {
             let half = Double(size) / 2
             return span.least <= middle + half && span.most >= middle - half
         }
-        let depths = boxes.filter { box in
-            !box.isEmpty && meets(box, pose.right, center: lens.center.x, size: lens.size.x) && meets(box, pose.up, center: lens.center.y, size: lens.size.y)
-        }.map { box in box.span(along: pose.forward) }
+        let depths = boxes.filter { box in !box.isEmpty && meets(box, pose.right, center: lens.center.x, size: lens.size.x) && meets(box, pose.up, center: lens.center.y, size: lens.size.y) }.map {
+            box in box.span(along: pose.forward)
+        }
         let place = simd_dot(pose.target, pose.forward)
         let nearest = (depths.lazy.map(\.least).min() ?? place) - pose.lens.height
         let farthest = (depths.lazy.map(\.most).max() ?? place) + pose.lens.height

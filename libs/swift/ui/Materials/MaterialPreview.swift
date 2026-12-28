@@ -96,9 +96,7 @@ public struct MaterialPreview: View {
         by studio: Studio? = nil, quality: MaterialViewport.Quality = MaterialViewport.Quality()
     ) { self.init(.design(design), as: form, spanning: meters, seen: views, through: focus, by: studio, quality: quality) }
 
-    private init(
-        _ subject: Subject, as form: Form, spanning meters: Float?, seen views: [material_view], through focus: imaging_lens_focus, by studio: Studio?, quality: MaterialViewport.Quality
-    ) {
+    private init(_ subject: Subject, as form: Form, spanning meters: Float?, seen views: [material_view], through focus: imaging_lens_focus, by studio: Studio?, quality: MaterialViewport.Quality) {
         (self.subject, self.form, self.views, self.meters, self.focus, self.studio, self.quality) = (subject, form, views, meters, focus, studio, quality)
     }
 
@@ -112,9 +110,9 @@ public struct MaterialPreview: View {
                 case (nil, nil): ProgressView { Text("Rendering material", bundle: .module) }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 case (nil, .some): EmptyView()
                 }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect).gesture(orbit(over: geometry.size.height), isEnabled: views.count == 1).onTapGesture(count: 2) {
-                held = nil
-            }.task(id: request) {
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect).gesture(orbit(over: geometry.size.height), isEnabled: views.count == 1).onTapGesture(count: 2) { held = nil }.task(
+                id: request
+            ) {
                 switch failure {
                 case (let prior, let error)? where prior == request && error.refusesResubmission: return
                 default: await draw(request)
@@ -131,18 +129,18 @@ public struct MaterialPreview: View {
     }
 
     private func orbit(over height: CGFloat) -> some Gesture {
-        let drag = DragGesture().updating($turn) { value, turn, _ in turn = angles(value.translation, over: height) }
-            .onEnded { value in held = moved(by: angles(value.translation, over: height), magnified: 1) }
-        let pinch = MagnifyGesture().updating($magnification) { value, magnification, _ in magnification = value.magnification }
-            .onEnded { value in held = moved(by: .zero, magnified: value.magnification) }
+        let drag = DragGesture().updating($turn) { value, turn, _ in turn = angles(value.translation, over: height) }.onEnded { value in
+            held = moved(by: angles(value.translation, over: height), magnified: 1)
+        }
+        let pinch = MagnifyGesture().updating($magnification) { value, magnification, _ in magnification = value.magnification }.onEnded { value in
+            held = moved(by: .zero, magnified: value.magnification)
+        }
         return drag.simultaneously(with: pinch)
     }
 
     private func angles(_ translation: CGSize, over height: CGFloat) -> SIMD2<Double> { SIMD2(Double(translation.width), Double(translation.height)) * (.pi / Double(max(1, height))) }
 
-    private func moved(by angles: SIMD2<Double>, magnified magnification: CGFloat) -> CameraPose? {
-        pose?.orbited(by: angles, vertical: SIMD3(0, 1, 0)).dollied(by: 1 / max(magnification, 0.01))
-    }
+    private func moved(by angles: SIMD2<Double>, magnified magnification: CGFloat) -> CameraPose? { pose?.orbited(by: angles, vertical: SIMD3(0, 1, 0)).dollied(by: 1 / max(magnification, 0.01)) }
 
     private func request(filling size: CGSize) -> Request {
         let isMoving = turn != .zero || magnification != 1
@@ -163,12 +161,10 @@ public struct MaterialPreview: View {
         case false: return
         case true:
             do {
-                try await viewport.draw(
-                    [try await shape(for: request)], request.framing, through: request.focus, by: studio, width: request.width, height: request.height, quality: request.quality
-                ) { @MainActor drawn in (picture, failure) = (drawn, nil) }
-            } catch {
-                failure = error == .cancelled ? failure : (request, error)
-            }
+                try await viewport.draw([try await shape(for: request)], request.framing, through: request.focus, by: studio, width: request.width, height: request.height, quality: request.quality) {
+                    @MainActor drawn in (picture, failure) = (drawn, nil)
+                }
+            } catch { failure = error == .cancelled ? failure : (request, error) }
         }
     }
 
@@ -206,11 +202,12 @@ struct MaterialFailure: View {
             }
         switch isBrief {
         case true:
-            Label { Text(verbatim: description).textSelection(.enabled) } icon: { Image(systemName: "exclamationmark.triangle") }.padding(theme.spacing.sm).background(
-                .regularMaterial, in: .rect(cornerRadius: theme.radii.control)
-            ).padding(theme.spacing.sm)
-        case false:
-            ContentUnavailableView(LocalizedStringResource("Material preview unavailable", bundle: .module), systemImage: "exclamationmark.triangle", description: Text(verbatim: description))
+            Label {
+                Text(verbatim: description).textSelection(.enabled)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }.padding(theme.spacing.sm).background(.regularMaterial, in: .rect(cornerRadius: theme.radii.control)).padding(theme.spacing.sm)
+        case false: ContentUnavailableView(LocalizedStringResource("Material preview unavailable", bundle: .module), systemImage: "exclamationmark.triangle", description: Text(verbatim: description))
         }
     }
 }

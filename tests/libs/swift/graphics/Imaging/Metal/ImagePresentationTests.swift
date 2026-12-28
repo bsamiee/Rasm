@@ -57,9 +57,7 @@ internal import Testing
         let side = 8
         let color = SIMD4<UInt8>(0, 255, 0, 255)
         let picture = try device.texture(.rgba8, 2, 2) { _, _ in color }
-        let lens = shading_camera_lens(
-            kind: .orthographic, width: UInt32(side), height: UInt32(side), center: .zero, size: SIMD2(4, 4),
-            factor: 0, sweep: 0, panini: .zero, distortion: .init())
+        let lens = shading_camera_lens(kind: .orthographic, width: UInt32(side), height: UInt32(side), center: .zero, size: SIMD2(4, 4), factor: 0, sweep: 0, panini: .zero, distortion: .init())
         let identity = packed_float4x4(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1)))
         var projection = imaging_present_projected_uniforms()
         projection.world_to_clip = packed_float4x4(rows: (SIMD4(0.5, 0, 0, 0), SIMD4(0, 0.5, 0, 0), SIMD4(0, 0, 0.25, 0), SIMD4(0, 0, 0.5, 1)))

@@ -16,9 +16,7 @@ extension shading_light {
 }
 
 extension imaging_relighting_lamp {
-    public init(_ light: shading_light, range: Float = 0, shadowDistance: Float = 0, rim: Float = 0) {
-        self.init(light: light, range: range, shadow_distance: shadowDistance, rim: rim, reserved: 0)
-    }
+    public init(_ light: shading_light, range: Float = 0, shadowDistance: Float = 0, rim: Float = 0) { self.init(light: light, range: range, shadow_distance: shadowDistance, rim: rim, reserved: 0) }
 }
 
 extension shading_light_rig {
@@ -39,9 +37,7 @@ extension shading_light_rig {
     }
 }
 
-extension imaging_present_light {
-    public static func compared(within reach: Float = 0.4, likeness: Float = 0.08, taps: UInt32 = 96) -> Self { Self(reach: reach, likeness: likeness, taps: taps) }
-}
+extension imaging_present_light { public static func compared(within reach: Float = 0.4, likeness: Float = 0.08, taps: UInt32 = 96) -> Self { Self(reach: reach, likeness: likeness, taps: taps) } }
 
 extension imaging_relighting {
     public func plan(

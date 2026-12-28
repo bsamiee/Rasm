@@ -25,7 +25,9 @@ internal import VectorLayout
         return try output.raster(.rgba32)
     }
 
-    @Test(arguments: [-.infinity...0, 0...(.infinity), -.greatestFiniteMagnitude...(.greatestFiniteMagnitude)] as [ClosedRange<Float>]) func aSpanWithoutMeaningIsRefused(_ span: ClosedRange<Float>) async {
+    @Test(arguments: [-.infinity...0, 0...(.infinity), -.greatestFiniteMagnitude...(.greatestFiniteMagnitude)] as [ClosedRange<Float>]) func aSpanWithoutMeaningIsRefused(
+        _ span: ClosedRange<Float>
+    ) async {
         let axis = ChartAxis(from: Double(span.lowerBound), to: Double(span.upperBound))
         await #expect(throws: RenderingError.unmet(.parameters)) { try await drawn(ColorScale(0...1, colors: [.one]), on: ChartFrame(across: axis, up: Self.unit.up)) }
         await #expect(throws: RenderingError.unmet(.parameters)) { try await drawn(ColorScale(span, colors: [.one])) }

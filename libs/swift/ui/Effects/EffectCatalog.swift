@@ -39,16 +39,16 @@ extension DesignCatalog {
     private static let color: Self = ["grade": Grade.self, "gain_map": GainMap.self, "color_match": ColorMatch.self, "field_preview": FieldPreview.self, "scaled_colors": ScaledColors.self]
 
     private static let warping: Self = [
-        "warp": Warp.self, "ripple": Ripple.self, "slit_scan": SlitScan.self, "color_offset": ColorOffset.self, "emboss": Emboss.self, "pixel_sort": PixelSort.self, "warp_radial": Warp.Radial.self, "warp_poles": Warp.Poles.self, "warp_brush": Warp.Brush.self,
-        "warp_drag": Warp.Drag.self, "warp_waves": Warp.Waves.self, "warp_turbulence": Warp.Turbulence.self, "warp_edge_curl": Warp.EdgeCurl.self, "warp_lattice": Warp.Lattice.self,
-        "warp_displacement": Warp.Displacement.self, "warp_motion": Warp.Motion.self, "warp_affine": Warp.Affine.self, "warp_corner_pin": Warp.CornerPin.self, "warp_tilt": Warp.Tilt.self,
-        "warp_shake": Warp.Shake.self, "warp_panorama": Warp.Panorama.self, "warp_lens": Warp.Lens.self
+        "warp": Warp.self, "ripple": Ripple.self, "slit_scan": SlitScan.self, "color_offset": ColorOffset.self, "emboss": Emboss.self, "pixel_sort": PixelSort.self, "warp_radial": Warp.Radial.self,
+        "warp_poles": Warp.Poles.self, "warp_brush": Warp.Brush.self, "warp_drag": Warp.Drag.self, "warp_waves": Warp.Waves.self, "warp_turbulence": Warp.Turbulence.self,
+        "warp_edge_curl": Warp.EdgeCurl.self, "warp_lattice": Warp.Lattice.self, "warp_displacement": Warp.Displacement.self, "warp_motion": Warp.Motion.self, "warp_affine": Warp.Affine.self,
+        "warp_corner_pin": Warp.CornerPin.self, "warp_tilt": Warp.Tilt.self, "warp_shake": Warp.Shake.self, "warp_panorama": Warp.Panorama.self, "warp_lens": Warp.Lens.self
     ]
 
     private static let pictures: Self = [
         "worn_film": WornFilm.self, "film_photograph": FilmPhotograph.self, "played_video": PlayedVideo.self, "display_face": DisplayFace.self, "datamosh": Datamosh.self,
-        "block_glitch": BlockGlitch.self, "saved_picture": SavedPicture.self, "printed_sheet": PrintedSheet.self, "painting": Painting.self,
-        "kuwahara": Kuwahara.self, "stipple": Stipple.self, "mosaic": Mosaic.self, "glyph_mosaic": GlyphMosaic.self, "contours": Contours.self, "hatched_lines": HatchedLines.self
+        "block_glitch": BlockGlitch.self, "saved_picture": SavedPicture.self, "printed_sheet": PrintedSheet.self, "painting": Painting.self, "kuwahara": Kuwahara.self, "stipple": Stipple.self,
+        "mosaic": Mosaic.self, "glyph_mosaic": GlyphMosaic.self, "contours": Contours.self, "hatched_lines": HatchedLines.self
     ]
 
     private static let scenes: Self = [
@@ -60,9 +60,7 @@ extension DesignCatalog {
         "particle_system": ParticleSystem.self, "ribbons": Ribbons.self, "trail_agents": TrailAgents.self, "population": Population.self, "reaction": Reaction.self, "fluid": Fluid.self
     ]
 
-    private static let designs: Self = [
-        "outline": PlacedOutline.self, "swirl": Swirl.self, "solved": FieldReading.self, "clip": ClipSource.self, "waves": Waves.self, "pointer_push": PointerPush.self
-    ]
+    private static let designs: Self = ["outline": PlacedOutline.self, "swirl": Swirl.self, "solved": FieldReading.self, "clip": ClipSource.self, "waves": Waves.self, "pointer_push": PointerPush.self]
 
     private static let rows: Self = [
         "simulation_particle_shape_source": simulation_particle_shape_source.self, "simulation_particle_grid_source": simulation_particle_grid_source.self,

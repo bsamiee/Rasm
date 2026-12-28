@@ -73,8 +73,7 @@ public import SimulationLayout
     public static func == (left: Self, right: Self) -> Bool {
         (left.sources, left.bodies, left.numbers, left.around, left.tracked) == (right.sources, right.bodies, right.numbers, right.around, right.tracked)
             && (left.space, left.refinement, left.steps, left.parts, left.cycles, left.isEven) == (right.space, right.refinement, right.steps, right.parts, right.cycles, right.isEven)
-            && (left.clock, left.id, left.look, left.view) == (right.clock, right.id, right.look, right.view)
-            && (left.levels, left.elevation) == (right.levels, right.elevation)
+            && (left.clock, left.id, left.look, left.view) == (right.clock, right.id, right.look, right.view) && (left.levels, left.elevation) == (right.levels, right.elevation)
             && left.lamps == right.lamps
     }
 

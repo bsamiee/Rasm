@@ -180,9 +180,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             let (active, hasRoom) = (current.snapshot, current.hasRoom())
             let most = active.content.program.execution?.maxTicksPerTurn ?? .max
             let isTimely = deadline > CACurrentMediaTime() && active.extent == extent && current.admits(presentation)
-            let run = (hasRoom && isTimely ? current.run : nil).flatMap { run in
-                run.link.loop.turns?.admit(ObjectIdentifier(self), at: presentation, most: most) == false ? nil : run
-            }
+            let run = (hasRoom && isTimely ? current.run : nil).flatMap { run in run.link.loop.turns?.admit(ObjectIdentifier(self), at: presentation, most: most) == false ? nil : run }
             link.isPaused = !hasRoom || run != nil && current.demand.cadence != .display
             let (clock, step) = current.clock.showing(at: presentation, isRunning: !active.budget.isPaused)
             let timing = EffectContext.FrameTiming(presentationTimestamp: presentation, submissionDeadline: deadline, elapsed: step, nominalInterval: active.interval)
@@ -237,8 +235,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
         let isOnMain: Bool = draft.snapshot.content.program.execution == nil
         let task =
             isOnMain
-            ? Task<Void, Never> { @MainActor [weak self] in await self?.send(passes, of: draft, by: renderer) }
-            : Task<Void, Never> { [weak self] in await self?.send(passes, of: draft, by: renderer) }
+            ? Task<Void, Never> { @MainActor [weak self] in await self?.send(passes, of: draft, by: renderer) } : Task<Void, Never> { [weak self] in await self?.send(passes, of: draft, by: renderer) }
         held.withLock { current in exchange(&current.submission, with: task) }?.cancel()
     }
 

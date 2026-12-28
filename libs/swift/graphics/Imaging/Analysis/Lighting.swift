@@ -37,18 +37,16 @@ public struct LightReadings: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_lighting {
-    public init(in gamut: Gamut, seen view: shading_camera_view = .init(), likeness: Float = 0.06, height: Float = 0.7, elapsed: Float = 0, settling: Float = 0, region: shading_sample_region = .init()) {
-        self.init(
-            light: .init(gamut.luminanceWeights), to_xyz: shading_color_gamut(gamut).to_xyz, view: view, likeness: likeness, height: height, elapsed: elapsed, settling: settling, region: region)
+    public init(
+        in gamut: Gamut, seen view: shading_camera_view = .init(), likeness: Float = 0.06, height: Float = 0.7, elapsed: Float = 0, settling: Float = 0, region: shading_sample_region = .init()
+    ) {
+        self.init(light: .init(gamut.luminanceWeights), to_xyz: shading_color_gamut(gamut).to_xyz, view: view, likeness: likeness, height: height, elapsed: elapsed, settling: settling, region: region)
     }
 
-    public func plan(
-        of scene: any MTLTexture, reading measures: [imaging_light_role: any MTLTexture] = [:], into readings: LightReadings, following stream: Pass.Plan.Stream? = nil
-    ) -> Pass.Plan {
+    public func plan(of scene: any MTLTexture, reading measures: [imaging_light_role: any MTLTexture] = [:], into readings: LightReadings, following stream: Pass.Plan.Stream? = nil) -> Pass.Plan {
         let reading: [imaging_light_role: Pass.Plan.Resource?] = measures.merging([.scene: scene]) { _, scene in scene }.mapValues { texture in .texture(texture) }
         let writing: [imaging_light_role: Pass.Plan.Resource?] = [.readings: .texture(readings.table), .facings: readings.facings.map { .texture($0) }]
-        return Pass.Plan(
-            unsafe imaging_lighting_plan, self, size: SIMD2(scene.width, scene.height), reading: reading, writing: writing.compactMapValues(\.self), stream: stream, library: .imaging)
+        return Pass.Plan(unsafe imaging_lighting_plan, self, size: SIMD2(scene.width, scene.height), reading: reading, writing: writing.compactMapValues(\.self), stream: stream, library: .imaging)
     }
 
     public func light(

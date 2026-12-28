@@ -69,6 +69,4 @@ extension effect_foil_relief {
     }
 }
 
-extension SIMD4<Float> {
-    internal func shone(by gain: Float) -> packed_float3 { packed_float3(gain * w * SIMD3(x, y, z)) }
-}
+extension SIMD4<Float> { internal func shone(by gain: Float) -> packed_float3 { packed_float3(gain * w * SIMD3(x, y, z)) } }

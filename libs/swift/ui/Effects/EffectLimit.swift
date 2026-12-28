@@ -49,10 +49,7 @@ extension EffectLimit {
     internal func within(_ outer: Self?) -> Self {
         switch outer {
         case nil: self
-        case let outer?:
-            Self(
-                mix: mix.times(outer.mix), blend: blend == .normal ? outer.blend : blend, space: blend == .normal ? outer.space : space,
-                keepsReach: keepsReach || outer.keepsReach)
+        case let outer?: Self(mix: mix.times(outer.mix), blend: blend == .normal ? outer.blend : blend, space: blend == .normal ? outer.space : space, keepsReach: keepsReach || outer.keepsReach)
         }
     }
 }

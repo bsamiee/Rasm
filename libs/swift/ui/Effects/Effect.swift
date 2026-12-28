@@ -164,9 +164,7 @@ extension EffectGroup {
 
 extension EffectGroup where Self: SurfaceEffect { public var resolvesOverTime: Bool { parts.contains { part in (part as? any SurfaceEffect)?.resolvesOverTime == true } } }
 
-extension EffectGroup where Self: ComputeEffect {
-    public func sourceTime(at time: Double) -> Double { parts.compactMap { part in part as? any ComputeEffect }.sourceTime(at: time) }
-}
+extension EffectGroup where Self: ComputeEffect { public func sourceTime(at time: Double) -> Double { parts.compactMap { part in part as? any ComputeEffect }.sourceTime(at: time) } }
 
 extension BidirectionalCollection where Element == any ComputeEffect {
     fileprivate func sourceTime(at time: Double) -> Double { reversed().reduce(time) { time, effect in effect.sourceTime(at: time) } }

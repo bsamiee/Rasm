@@ -74,15 +74,12 @@ public import ShadingLayout
 
     public func plan(
         seen view: shading_camera_view, at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_aurora_role: Pass.Plan.Resource?] = [:],
-        writing: [effect_aurora_role: Pass.Plan.Resource] = [:],
-        encoding: shading_color_encoding = shading_color_encoding(),
+        writing: [effect_aurora_role: Pass.Plan.Resource] = [:], encoding: shading_color_encoding = shading_color_encoding(),
         opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
         let device = writing.values.lazy.compactMap(\.texture).first?.device
         let stated: [effect_aurora_role: FieldPicture?] = [.current: current?.electrons, .energy: current?.energy]
-        let own = try stated.mapValues { picture throws(RenderingError) in
-            try picture.map { picture throws(RenderingError) in try open(picture.holding(.data), device) }
-        }
+        let own = try stated.mapValues { picture throws(RenderingError) in try picture.map { picture throws(RenderingError) in try open(picture.holding(.data), device) } }
         let reading = own.merging(given) { own, given in given ?? own }
         return Pass.Plan(size: size, reading: reading, writing: writing, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
             way.map(\.held).withUnsafeBufferPointer { places in

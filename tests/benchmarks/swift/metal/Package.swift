@@ -8,8 +8,8 @@ let workspace = URL(filePath: "../../../..", directoryHint: .isDirectory, relati
 let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPathExtension() : workspace).lastPathComponent
 
 let products = [
-    "ChartsLayout", "Color", "Effects", "EffectsLayout", "Fixtures", "Imaging", "ImagingLayout", "ParametersLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "SimulationLayout", "Vector", "VectorLayout",
-    "Viewport", "ViewportLayout"
+    "ChartsLayout", "Color", "Effects", "EffectsLayout", "Fixtures", "Imaging", "ImagingLayout", "ParametersLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "SimulationLayout", "Vector",
+    "VectorLayout", "Viewport", "ViewportLayout"
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -31,9 +31,7 @@ let package = Package(
             name: "MetalBenchmarks",
             dependencies: [.product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport")]
                 + products.map { product in .product(name: product, package: workspaceIdentity) }, path: "Benchmarks/MetalBenchmarks",
-            swiftSettings: [
-                .defaults,
-                .unsafeFlags(["-Xcc", "-std=c2y", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])
-            ], linkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"]), .linkedFramework("Metal"), .linkedFramework("MetalFX"), .linkedFramework("CoreGraphics")],
+            swiftSettings: [.defaults, .unsafeFlags(["-Xcc", "-std=c2y", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])],
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"]), .linkedFramework("Metal"), .linkedFramework("MetalFX"), .linkedFramework("CoreGraphics")],
             plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
     ])

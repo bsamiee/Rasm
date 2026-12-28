@@ -31,10 +31,10 @@ internal import simd
         let start: SIMD2<Float> = isOwn ? SIMD2(corner.x, corner.y) : .zero
         let way: SIMD2<Float> = isOwn ? SIMD2(across.x, across.y) : .zero
         let (right, below): (packed_float3, packed_float3) = (packed_float3(across * repeats.x), packed_float3(down * repeats.y))
-        let open: Float = Float(max(0, shutter))
+        let open = Float(max(0, shutter))
         return field_grid(
-            origin: packed_float3(middle), across: packed_float3(steps.0), down: packed_float3(steps.1), inward: packed_float3(steps.2), extent: extent, corner: start, along: way, right: right, below: below, stretch: 1,
-            time: Float(time), shutter: open, block: 0)
+            origin: packed_float3(middle), across: packed_float3(steps.0), down: packed_float3(steps.1), inward: packed_float3(steps.2), extent: extent, corner: start, along: way, right: right,
+            below: below, stretch: 1, time: Float(time), shutter: open, block: 0)
     }
 }
 

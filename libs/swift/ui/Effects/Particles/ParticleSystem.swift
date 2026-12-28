@@ -277,7 +277,9 @@ extension ParticleSystem {
         case (false, true):
             return try textures.session.prepared(of: ParticleLook.self, for: (stills, space), into: &graph) { allocator throws(RenderingError) in
                 try Self.sheet(for: stills.map { still in max(still.width, still.height) }, by: allocator)
-            } filling: { sheet, graph throws(RenderingError) in try Self.fitted(opened(on: &graph), holding: pixels, into: sheet) }
+            } filling: { sheet, graph throws(RenderingError) in
+                try Self.fitted(opened(on: &graph), holding: pixels, into: sheet)
+            }
         case (false, false):
             let held = try opened(on: &graph)
             let sides = held.map { picture in max(picture.width, picture.height) }
@@ -294,8 +296,7 @@ extension ParticleSystem {
     }
 
     private static func fitted(_ pictures: [any MTLTexture], holding pixels: shading_color_pixel, into sheet: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let passes = try pictures.enumerated().map { slice, picture throws(RenderingError) in
-            try MipPyramid(sheet, slice: slice).passes { base in .plan(fitted(picture, holding: pixels, into: base)) }
+        let passes = try pictures.enumerated().map { slice, picture throws(RenderingError) in try MipPyramid(sheet, slice: slice).passes { base in .plan(fitted(picture, holding: pixels, into: base)) }
         }
         return passes.flatMap(\.self)
     }

@@ -34,7 +34,9 @@ internal protocol WrappedEffect: Effect {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension UnkeptEffect {
-    public init(from _: any Decoder) throws(any Error) { throw RenderingError.refused(.init(.unfit, at: String(describing: Self.self), stating: "A \(String(describing: Self.self)) is made in code alone")) }
+    public init(from _: any Decoder) throws(any Error) {
+        throw RenderingError.refused(.init(.unfit, at: String(describing: Self.self), stating: "A \(String(describing: Self.self)) is made in code alone"))
+    }
 
     public func encode(to _: any Encoder) throws(any Error) {
         throw RenderingError.refused(.init(.unfit, at: String(describing: Self.self), stating: "A \(String(describing: Self.self)) holds code or a texture of its own, so no design states it"))
@@ -68,9 +70,7 @@ extension WrappedEffect {
         }
     }
 
-    fileprivate func write(to encoder: any Encoder) throws(any Error) {
-        try statement(by: DesignParts.effects(encoder.userInfo)).encode(to: encoder)
-    }
+    fileprivate func write(to encoder: any Encoder) throws(any Error) { try statement(by: DesignParts.effects(encoder.userInfo)).encode(to: encoder) }
 }
 
 extension Limited: Codable {
@@ -137,9 +137,7 @@ extension JSONValue {
         return try Self.wrapped(driven, by: (self["limits"]?.list ?? [])[...]) { effect, limit throws(RenderingError) in try limited(effect, by: parts.decoded(from: limit, at: "limits")) }
     }
 
-    private static func wrapped(
-        _ effect: any Effect, by layers: ArraySlice<Self>, _ wrap: (any Effect, Self) throws(RenderingError) -> any Effect
-    ) throws(RenderingError) -> any Effect {
+    private static func wrapped(_ effect: any Effect, by layers: ArraySlice<Self>, _ wrap: (any Effect, Self) throws(RenderingError) -> any Effect) throws(RenderingError) -> any Effect {
         switch layers.first {
         case nil: return effect
         case let layer?: return try wrapped(wrap(effect, layer), by: layers.dropFirst(), wrap)

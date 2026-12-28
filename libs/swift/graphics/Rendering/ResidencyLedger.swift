@@ -199,9 +199,7 @@ public final class ResidencyLedger: Sendable {
         }
     }
 
-    public func detachLayer(_ layer: CAMetalLayer) {
-        state.withLock { held in held.attachedSets.elements.first { $0.value.layer?.object === layer }.map { detach($0.key, in: &held) } }
-    }
+    public func detachLayer(_ layer: CAMetalLayer) { state.withLock { held in held.attachedSets.elements.first { $0.value.layer?.object === layer }.map { detach($0.key, in: &held) } } }
 
     public func detachSet(_ residencySet: any MTLResidencySet) { state.withLock { held in detach(ObjectIdentifier(residencySet), in: &held) } }
 

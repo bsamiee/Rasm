@@ -229,8 +229,9 @@ struct ZonePreviewOverlayView: View {
 
     var body: some View {
         let (zone, timing): (CGRect, Motion.Timing) = entered == entrance.id ? (snapshot.target, .custom(configuration.curve.animation)) : (entrance.frame, .instant)
-        ZonePreviewCanvas(zone: zone, snapshot: snapshot, canvas: canvas, configuration: configuration, looks: looks).motionAnimation(timing, value: zone, fallback: .fade).id(entrance.id)
-            .onChange(of: entrance.id, initial: true) { entered = entrance.id }.environment(\.layoutDirection, .leftToRight).environment(\.themeAccent, accent ?? inheritedAccent).accessibilityHidden(true)
+        ZonePreviewCanvas(zone: zone, snapshot: snapshot, canvas: canvas, configuration: configuration, looks: looks).motionAnimation(timing, value: zone, fallback: .fade).id(entrance.id).onChange(
+            of: entrance.id, initial: true
+        ) { entered = entrance.id }.environment(\.layoutDirection, .leftToRight).environment(\.themeAccent, accent ?? inheritedAccent).accessibilityHidden(true)
     }
 }
 
@@ -290,10 +291,7 @@ extension DragDropTarget {
             case .split(let edge): edge
             }
         let (upright, level) = (Angle.radians(2 * atan2(frame.width, frame.height)), Angle.radians(2 * atan2(frame.height, frame.width)))
-        let arcs: [(Direction, (middle: Angle, width: Angle))] = [
-            (.up, (.degrees(-90), upright)), (.right, (.zero, level)), (.down, (.degrees(90), upright)),
-            (.left, (.degrees(180), level))
-        ]
+        let arcs: [(Direction, (middle: Angle, width: Angle))] = [(.up, (.degrees(-90), upright)), (.right, (.zero, level)), (.down, (.degrees(90), upright)), (.left, (.degrees(180), level))]
         let inward: CGFloat = (1 - hole) / 2
         let middle = effect_layer_region(frame.insetBy(dx: frame.width * inward, dy: frame.height * inward), radii: radii.rectangle(insetBy: inset, scaledBy: hole))
         let rim: [(edge: Direction?, isChosen: Bool, region: effect_layer_region)] = arcs.map { edge, arc in (edge, chosen == edge, effect_layer_region(frame, radii: outer, hole: hole, arc: arc)) }

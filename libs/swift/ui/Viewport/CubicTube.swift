@@ -123,7 +123,6 @@ extension ViewportMesh {
         let isPlain = tubes.allSatisfy { tube in tube.color == .one }
         let colors: [SIMD4<Float>] = zip(tubes, swept).flatMap { tube, stations in repeatElement(tube.color, count: stations.count * sides) }
         let parts: [UInt32] = faces.enumerated().flatMap { index, corners in repeatElement(UInt32(index), count: corners.count / 3) }
-        try self.init(
-            positions: rings.map(\.place), triangles: faces.flatMap(\.self), normals: rings.map(\.normal), colors: isPlain ? [] : colors, parts: parts, from: origin, on: device)
+        try self.init(positions: rings.map(\.place), triangles: faces.flatMap(\.self), normals: rings.map(\.normal), colors: isPlain ? [] : colors, parts: parts, from: origin, on: device)
     }
 }
