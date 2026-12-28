@@ -6,18 +6,18 @@ from enum import auto, StrEnum
 from functools import cache, reduce
 import math
 from pathlib import Path
-from typing import Annotated, Final, override
+from typing import Annotated, Final
 
-from cyclopts.types import PositiveFloat
 from expression import Ok
 import msgspec
+import OpenImageIO
 
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.views.frames import Card, Conditions, Frame, requested, Scale, Side
+from rasm.mahak.views.frames import Card, Conditions, Frame, Scale
 from rasm.rasters.files.clips import Clip
-from rasm.rasters.files.exif import Photograph
 from rasm.rasters.files.formats import Format
+from rasm.rasters.files.images import display_size, opened
 from rasm.rasters.files.photos import develop, SUFFIXES
 from rasm.records.faults import Outcome
 from rasm.records.fields import Finite, Name, NonNegative, Positive
@@ -162,8 +162,8 @@ class Captures(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, fo
     anchor: Anchor | None = None
 
     @property
-    def description(self) -> str:
-        """The pictures it holds, the meters they span with what each width rests on, unless somebody states it, and the views they show."""
+    def extent(self) -> str:
+        """The meters its pictures span and what each width rests on, unless somebody states it."""
 
         def known(capture: Capture, /) -> str:
             match capture:
@@ -176,24 +176,10 @@ class Captures(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, fo
                 case Capture(scale=scale):
                     return "" if scale is Scale.STATED else scale
 
-        first, count, moving = Path(self.captures[0].file).name, len(self.captures), len({capture.file for capture in self.captures if capture.index is not None})
         widths = sorted(capture.width for capture in self.captures if capture.width is not None)
+        spans = dict.fromkeys(f"{width:.3g}" for width in (*widths[:1], *widths[-1:]))
         grounds = Counter(filter(None, map(known, self.captures)))
-        return ", ".join((
-            f"clip of {moving} pictures from {first}" if moving else f"{self.provenance.route} {first}{f' and {count - 1} more' if count > 1 else ''}",
-            *(f"{' to '.join(dict.fromkeys(f'{width:.3g}' for width in (widths[0], widths[-1])))} m across" for _ in widths[:1]),
-            *(ground if held == count else f"{held} {ground}" for ground, held in grounds.items()),
-            *(f"showing {', '.join(views)}" for views in (dict.fromkeys("/".join(capture.names) for capture in self.captures if capture.view is not None),) if views),
-            *filter(None, (self.provenance.settings.get("exposures"),)),
-        ))
-
-    def lacking(self, medium: Medium | None, /) -> tuple[str, ...]:
-        """What it leaves unsaid of itself that a complete grade in a medium needs."""
-        shots, resolution = () if medium is None else tuple(view.shot for view in medium.views), self.provenance.settings.get("resolution")
-        unmeasured = any(capture.width is None or capture.scale is not Scale.STATED for capture in self.captures) and (not shots or any(shot.across is not None for shot in shots))
-        still = bool(shots) and all(shot.rate is not None for shot in shots) and len(self.captures) > 1 and all(capture.rate is None for capture in self.captures)
-        hint = f" ({resolution} if a scanner wrote it)" if resolution and self.provenance.route is Route.PICTURE else ""
-        return (*((f"measured width{hint}",) if unmeasured else ()), *(("rate, as its pictures are played in order",) if still else ()), *self.provenance.lacking)
+        return ", ".join((*(f"{' to '.join(spans)} m across" for _ in widths[:1]), *(ground if count == len(self.captures) else f"{count} {ground}" for ground, count in grounds.items())))
 
 
 class Reading(msgspec.Struct, frozen=True, kw_only=True):
@@ -216,52 +202,7 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
     motion: Mapping[str, float] = {}
 
 
-class ListedShot(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """One picture a producer is to take: the entry its manifest takes, the columns and rows to take it at and the seconds a clip lasts."""
-
-    capture: Capture
-    pixels: tuple[int, int]
-    seconds: float | None = None
-
-    @override
-    def __str__(self) -> str:
-        capture, (columns, rows) = self.capture, self.pixels
-        amounts = ((capture.width, "m across"), (capture.elevation, "degrees above the surface"), (capture.thickness, "m thick"), (self.seconds, "s"), (capture.rate, "frames a second"))
-        return f"{capture.file}: {', '.join((f'{columns} by {rows} px', *(f'{amount:g} {unit}' for amount, unit in amounts if amount is not None)))}"
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def shots(medium: Medium, /, *, thickness: PositiveFloat | None = None) -> tuple[ListedShot, ...]:
-    """Print every picture a complete grade of a medium needs, each as the entry a capture manifest takes.
-
-    Args:
-        medium: What the pictures are graded as.
-        thickness: Meters light from behind crosses in the substance, which adds its views in that light.
-
-    Returns:
-        One entry for each still and each clip, its file named for what it shows.
-    """
-
-    def listed(frame: Frame, /) -> ListedShot:
-        capture = Capture(
-            file=f"{msgspec.structs.replace(frame, index=None, time=None).match}.{'png' if frame.rate is None else 'mov'}",
-            view=frame.view,
-            light=frame.light,
-            rig=frame.lighting,
-            channel=frame.channel,
-            setting=frame.setting,
-            place=frame.place,
-            rate=frame.rate,
-            form=frame.form,
-            width=frame.width,
-            elevation=frame.elevation,
-            thickness=frame.thickness,
-        )
-        return ListedShot(capture=capture, pixels=(frame.columns, frame.rows), seconds=(frame.view.shot.seconds if frame.view is not None else 0.0) or None)
-
-    return tuple(listed(frame) for frame in requested(Side.CANDIDATE, medium.views, thickness=thickness) if frame.index in {None, 0})
 
 
 @cache
@@ -292,26 +233,38 @@ def described(capture: Capture, cache: Path, /, *, width: float | Ruler | None =
         return msgspec.structs.replace(capture, width=span, scale=scale, ruler=ruler)
 
     def moving(clip: Clip, /) -> Reading:
-        camera = clip.camera.name
+        camera = _instrument(clip.make or "", clip.model or "")
         return Reading(capture=settled(clip.size[0]), origin=Provenance(route=Route.PHOTOGRAPH if camera else Route.PICTURE, producer=camera))
 
-    def still(photo: Photograph, /) -> Reading:
-        columns, camera, density = photo.size[0], photo.camera.name, photo.density or 0.0
-        scanned = columns / density if density > SCREEN and photo.exposure_time is None else None
-        route = Route.PICTURE if not camera else Route.PHOTOGRAPH if photo.exposure_time is not None else Route.PICTURE if scanned is None else Route.SCAN
-        held = settled(columns, scanned if route is Route.SCAN else None, photo.width if route is Route.PHOTOGRAPH else None)
-        amounts = (
-            ("focal length", "{:g} mm", None if photo.focal_length is None else 1000.0 * photo.focal_length),
-            ("shutter", "{:g} s", photo.exposure_time),
-            ("aperture", "f/{:g}", photo.f_number),
-            ("sensitivity", "ISO {:g}", photo.sensitivity),
-            ("resolution", f"{density * INCH:.0f} dpi spans {{:.3g}} m", scanned),
+    def still(size: tuple[int, int], spec: OpenImageIO.ImageSpec, /) -> Reading:
+        text, number, columns = spec.get_string_attribute, spec.get_float_attribute, size[0]
+        instrument = _instrument(text("Make"), text("Model"))
+        seconds, focal, equivalent, focus = (number(name) for name in ("ExposureTime", "Exif:FocalLength", "Exif:FocalLengthIn35mmFilm", "Exif:SubjectDistance"))
+        density = number("XResolution" if spec.get_int_attribute("Orientation", 1) < 5 else "YResolution") * {"in": 1.0 / INCH, "inch": 1.0 / INCH, "cm": 100.0}.get(text("ResolutionUnit"), 0.0)
+        scanned = columns / density if density > SCREEN and not seconds else None
+        distance = focus if focal / 1000.0 < focus < 1000.0 else None
+        framed = None if distance is None or not equivalent else math.hypot(36.0, 24.0) * (distance - focal / 1000.0) / equivalent * columns / math.hypot(*size)
+        route = Route.PHOTOGRAPH if instrument and seconds else Route.SCAN if instrument and scanned is not None else Route.PICTURE
+        held = settled(columns, scanned if route is Route.SCAN else None, framed if route is Route.PHOTOGRAPH else None)
+        readings = {
+            "lens": text("Exif:LensModel"),
+            "focal length": f"{focal:g} mm" if focal else "",
+            "shutter": f"{seconds:g} s" if seconds else "",
+            "aperture": f"f/{number('FNumber'):g}" if number("FNumber") else "",
+            "sensitivity": f"ISO {number('Exif:PhotographicSensitivity'):g}" if number("Exif:PhotographicSensitivity") else "",
+            "taken": text("Exif:DateTimeOriginal"),
+            "resolution": f"{density * INCH:.0f} dpi spans {scanned:.3g} m" if scanned is not None else "",
+        }
+        origin = Provenance(
+            route=route,
+            producer=instrument or text("Software").strip(),
+            output_transform="sRGB" if number("Exif:ColorSpace") == 1.0 else text("ICCProfile:profile_description"),
+            settings={name: reading for name, reading in readings.items() if reading},
         )
-        said = {"lens": photo.lens, "taken": photo.taken, **{name: form.format(amount) for name, form, amount in amounts if amount is not None}}
         return Reading(
-            capture=msgspec.structs.replace(held, distance=held.distance or photo.focus),
-            origin=Provenance(route=route, producer=camera or photo.software, output_transform=photo.profile, settings={name: text for name, text in said.items() if text}),
-            bracket=photo.bias if photo.bracketed else None,
+            capture=held if held.distance is not None else msgspec.structs.replace(held, distance=distance),
+            origin=origin,
+            bracket=number("Exif:ExposureBiasValue") if spec.get_int_attribute("Exif:ExposureMode") == 2 else None,
         )
 
     def developed(digest: bytes, /) -> Outcome[Reading]:
@@ -327,7 +280,11 @@ def described(capture: Capture, cache: Path, /, *, width: float | Ruler | None =
         case suffix if suffix in SUFFIXES:
             return file_hash(file).bind(developed)
         case _:
-            return Photograph.read(file).map(still)
+            return display_size(file).bind(lambda size: opened(file, lambda image: Ok(still(size, image.spec()))))
+
+
+def _instrument(make: str, model: str, /) -> str:
+    return model.strip() if model.strip().casefold().startswith(make.strip().casefold()) else f"{make} {model}".strip()
 
 
 def metered(readings: tuple[Reading, ...], /) -> tuple[tuple[Reading, ...], ...]:
