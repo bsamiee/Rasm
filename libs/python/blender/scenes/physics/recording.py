@@ -19,12 +19,11 @@ from numpy.typing import NDArray
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached
 from rasm.bindings.values import Records
-from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph, SceneFrame
+from rasm.datablocks.evaluation.depsgraph import dynamic_overrides, evaluated_depsgraph, SceneFrame
 from rasm.datablocks.evaluation.geometry import evaluated_mesh
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import member_values
 from rasm.datablocks.rna.values import length_scale
-from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.links import nested
 from rasm.physics.settings import BODY, BoxSide, FluidBody, FluidDomain, FluidFuel, FluidPart, FluidRole, FluidShape, FluidSource, Medium, PART, SOURCE, SourceKind
 from rasm.physics.shapes import MeshField, Surface
@@ -161,7 +160,8 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def advance(scene: bpy.types.Scene, domain: bpy.types.Object, layer: bpy.types.ViewLayer) -> Outcome[None]:
             start, stride = self.span.start, self.stride
-            first = None if moments else min(_starts(scene, layer, self.span), default=None)
+            zones = () if moments else tuple(item for item in layer.objects if _zones(item))
+            first = None if moments else min(_starts(scene, layer, self.span, zones), default=None)
             manager = bpy.context.window_manager if first is not None else None
             with ExitStack() as restore:
                 SceneFrame.preserve(restore, scene)
@@ -169,10 +169,18 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     manager.progress_begin(0.0, 1.0)
                     restore.callback(manager.progress_end)
                 if first is not None:
-                    if stride > 1:
-                        cached = accumulated(write(item, {"use_simulation_cache": True}, scope=restore) for item in layer.objects if not item.use_simulation_cache and _zones(item))
+                    caches: dict[bpy.types.ID, dict[str, bool]] = {item: {"use_simulation_cache": True} for item in zones if stride > 1 and not item.use_simulation_cache}
+                    if caches:
+                        cached = restore.enter_context(dynamic_overrides(layer, caches))
                         if isinstance(cached, Error):
                             return cached
+                    original = scene.frame_current
+
+                    def resume() -> None:
+                        for frame in range(scene.frame_current + 1, original + 1):
+                            scene.frame_set(frame)
+
+                    restore.callback(resume)
                     for frame in range(first, start):
                         scene.frame_set(frame)
                 until = monotonic() + self.step * stride
@@ -407,7 +415,7 @@ def _zones(item: bpy.types.Object, /) -> bool:
     return any(isinstance(node, bpy.types.GeometryNodeSimulationOutput) for tree in nested(groups) for node in tree.nodes)
 
 
-def _starts(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, span: range, /) -> Iterable[int]:
+def _starts(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, span: range, zones: tuple[bpy.types.Object, ...], /) -> Iterable[int]:
     """First frames of the simulations that have to advance one whole frame at a time."""
 
     def caches() -> Iterable[bpy.types.PointCache]:
@@ -424,10 +432,10 @@ def _starts(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, span: range, /) 
                         yield from (surface.point_cache for surface in surfaces)
 
     yield from (cache.frame_start for cache in caches() if not cache.is_baked and cache.frame_start < span.stop)
+    for item in zones:
+        yield scene.frame_start
+        yield from (bake.frame_start for modifier in item.modifiers if isinstance(modifier, bpy.types.NodesModifier) for bake in modifier.bakes if bake.use_custom_simulation_frame_range)
     for item in layer.objects:
-        if _zones(item):
-            yield scene.frame_start
-            yield from (bake.frame_start for modifier in item.modifiers if isinstance(modifier, bpy.types.NodesModifier) for bake in modifier.bakes if bake.use_custom_simulation_frame_range)
         for modifier in item.modifiers:
             match modifier:
                 case bpy.types.FluidModifier(domain_settings=bpy.types.FluidDomainSettings(has_cache_baked_data=False) as domain):

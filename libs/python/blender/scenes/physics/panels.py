@@ -86,8 +86,11 @@ class _Solve(msgspec.Struct, frozen=True, eq=False):
         if isinstance(recording, Error):
             return recording
         solver = SOLVERS[self.addon].setdefault(self.box, FluidSolver())
-        folders = FOLDERS[self.addon].held
-        solved = yield from portion(threaded(solver.frames(recording.ok, self.path, *self.earlier, remember=folders.add)), start=0.1, share=0.9)
+        folders = FOLDERS[self.addon]
+        locked = folders.using(self.path)
+        if isinstance(locked, Error):
+            return locked
+        solved = yield from portion(threaded(solver.frames(recording.ok, self.path, *self.earlier, remember=folders.held.add)), start=0.1, share=0.9)
         yield 1.0
         return combined(self.scene.resolve(), self.box.resolve(), solved).bind(partial(self._shown, recording.ok))
 

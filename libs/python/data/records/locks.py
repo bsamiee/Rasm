@@ -12,7 +12,7 @@ import time
 from typing import Final
 from weakref import WeakValueDictionary
 
-from expression import Error
+from expression import Error, Ok
 from expression.extra.result import catch
 import portalocker
 
@@ -43,23 +43,33 @@ def with_lock[T](path: Path, operation: Callable[[], Outcome[T]], /, *, timeout:
     Returns:
         What the operation answers, a `LOCKED` fault when the wait ends first, or an `UNWRITABLE` fault where the drive takes no lock.
     """
-    limit, started = timeout.total_seconds(), time.monotonic()
-    with _THREAD_LOCKS_GUARD:
-        thread_lock = _THREAD_LOCKS.setdefault(os.path.abspath(path), threading.Lock())
-    if not thread_lock.acquire(timeout=min(limit, threading.TIMEOUT_MAX)):
-        return Error(Fault.of(Reason.LOCKED, path))
     with ExitStack() as scope:
-        scope.callback(thread_lock.release)
+        return hold_lock(scope, path, timeout=timeout).bind(lambda _: operation())
+
+
+def hold_lock(scope: ExitStack, path: Path, /, *, shared: bool = False, timeout: timedelta = timedelta(seconds=30)) -> Outcome[None]:
+    """Holds a file lock for a scope. Shared readers can work together while an exclusive writer waits for all of them to leave."""
+    limit, started = timeout.total_seconds(), time.monotonic()
+    flags = portalocker.LOCK_SH if shared else portalocker.LOCK_EX
+    with ExitStack() as acquired:
+        if not shared:
+            with _THREAD_LOCKS_GUARD:
+                thread_lock = _THREAD_LOCKS.setdefault(os.path.abspath(path), threading.Lock())
+            if not thread_lock.acquire(timeout=min(limit, threading.TIMEOUT_MAX)):
+                return Error(Fault.of(Reason.LOCKED, path))
+            acquired.callback(thread_lock.release)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            scope.enter_context(portalocker.Lock(path, "ab", timeout=max(0.0, limit - (time.monotonic() - started)), check_interval=0.05, opener=_opened))
+            lock = portalocker.Lock(path, "a+b" if shared else "ab", flags=flags | portalocker.LOCK_NB, timeout=max(0.0, limit - (time.monotonic() - started)), check_interval=0.05, opener=_opened)
+            acquired.enter_context(lock)
         except portalocker.AlreadyLocked:
             return Error(Fault.of(Reason.LOCKED, path))
         except portalocker.LockException as error:
             return Error(Fault.of(Reason.UNWRITABLE, path, error.__cause__ or error))
         except OSError as error:
             return Error(Fault.of(Reason.UNWRITABLE, path, error))
-        return operation()
+        scope.callback(acquired.pop_all().close)
+        return Ok(None)
 
 
 def _opened(name: str, flags: int, /) -> int:
@@ -73,4 +83,4 @@ def _opened(name: str, flags: int, /) -> int:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["with_lock"]
+__all__ = ["hold_lock", "with_lock"]

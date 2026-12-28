@@ -3,15 +3,17 @@
 from collections.abc import Generator
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
+from datetime import timedelta
 from functools import partial
-from os import getpid
+from itertools import starmap
+from os import fsdecode, fsencode, getpid
 from os.path import abspath
 from pathlib import Path, PurePosixPath
 import re
 from typing import Final
 
 import bpy
-from expression import NOTHING, Nothing, Ok, Option, Some
+from expression import Error, NOTHING, Nothing, Ok, Option, Some
 from mathutils import Matrix
 import msgspec
 
@@ -29,11 +31,13 @@ from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.trees.editing import emptied
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.physics.settings import FluidDomain, FluidFuel, SmokeLook
+from rasm.physics.settings import FluidDomain, FluidFuel, FluidRole, PART, SmokeLook
 from rasm.physics.shading import smoke_volume
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.files import atomic_write, RecordFile, remove_file, remove_folder
+from rasm.records.files import atomic_write, read_bytes, read_with, RecordFile, remove_file, remove_folder
 from rasm.records.hashes import content_hash
+from rasm.records.iterables import grouped
+from rasm.records.locks import hold_lock, with_lock
 from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -41,6 +45,7 @@ from rasm.records.transactions import commit
 _KEY: Final = "fluid_volume"
 _SOLVED: Final = re.compile(r"[0-9a-f]{32}")
 _SHOWN: Final = ".shown"
+_LOCK: Final = ".smoke.lock"
 OBJECTS: Final = Ownership(kind=bpy.types.Object, key=_KEY, persistence=Persistence.USED)
 VOLUMES: Final = Ownership(kind=bpy.types.Volume, key=_KEY, persistence=Persistence.USED)
 MATERIALS: Final = Ownership(kind=bpy.types.Material, key=_KEY, persistence=Persistence.USED)
@@ -81,6 +86,18 @@ class _Frames:
     loaded: bool = False
     held: set[Path] = field(default_factory=set)
     missing: set[Path] = field(default_factory=set)
+    readers: ExitStack = field(default_factory=ExitStack)
+    roots: set[Path] = field(default_factory=set)
+
+    def using(self, root: Path, /) -> Outcome[None]:
+        """Keeps a second Blender from reclaiming a solve while this file can still show it."""
+        if root in self.roots:
+            return Ok(None)
+        locked = hold_lock(self.readers, root / _LOCK, shared=True)
+        if locked.is_ok():
+            self.roots.add(root)
+            self.readers.callback(self.roots.discard, root)
+        return locked
 
     def opened(self, addon: Addon, path: str, /) -> Outcome[None]:
         """Retains a copy's frames before releasing those the last file never saved."""
@@ -88,27 +105,45 @@ class _Frames:
         volumes = _shown(addon)
         self.missing = {folder for folder, count in volumes.items() if not {f"{frame:04}.vdb" for frame in range(1, count + 1)}.issubset(file.name for file in folder.glob("*.vdb"))}
         former, self.held = self.held, set(volumes)
-        noted = self.saved(addon, path) if path and path == bpy.data.filepath else Ok(None)
-        return combined(noted, _released(former - self.held)).map(lambda *_: None)
+        with self.readers:
+            self.readers, self.roots = ExitStack(), set()
+            locked = accumulated(self.using(root) for root in {folder.parent for folder in volumes} if root.is_dir())
+            noted = self.saved(addon, path) if path and path == bpy.data.filepath else Ok(None)
+        if bpy.data.filepath:
+            domains = combined(DOMAIN.bound(addon), PART.bound(addon)).outcome
+            roots = {folder.parent for folder in volumes if folder.parent.name == _file(bpy.data.filepath)} | {
+                Path(abspath(bpy.path.abspath(str(folder))))
+                for settings, parts in domains.to_option().to_list()
+                for box in bpy.data.objects
+                if box.library is None and (settings.stored(box) or (parts.stored(box) and parts.struct(box).role == FluidRole.DOMAIN))
+                for folder in frames_folder(box, settings.struct(box)).to_option().to_list()
+            }
+            self.held.update(folder for root in roots for folder in root.glob("*/") if _SOLVED.fullmatch(folder.name) and not folder.is_symlink())
+        return combined(locked, noted, _released(former - self.held)).map(lambda *_: None)
 
     def saved(self, addon: Addon, path: str, /) -> Outcome[None]:
         """Leaves a note for this file alone at each solve it saved and withdraws its earlier notes."""
         shown = set(_shown(addon))
         self.held.update(shown)
-        return _noted(_file(path), shown, self.held - shown) if path else Ok(None)
+        return _noted(path, shown, self.held - shown) if path else Ok(None)
 
     def closing(self, addon: Addon, /, *, recover: bool) -> Outcome[None]:
         """Keeps unsaved volumes for Recover Last Session until Blender replaces that session."""
+
+        def released(folders: set[Path]) -> Outcome[None]:
+            self.readers.close()
+            return _released(folders)
+
         if not recover:
-            return _released(self.held)
+            return released(self.held)
         shown = set(_shown(addon))
         last = RecordFile(path=addon.folder / "smoke.json", decoder=msgspec.json.Decoder(tuple[str, ...]))
         if not shown and not last.path.exists():
-            return _released(self.held)
+            return released(self.held)
 
         def replaced(before: tuple[str, ...]) -> Outcome[None]:
             former = set(map(Path, before)) - shown
-            return _noted(_file(str(last.path)), shown, former).bind(lambda _: _released((former | self.held) - shown))
+            return _noted(str(last.path), shown, former).bind(lambda _: released((former | self.held) - shown))
 
         return last.update(lambda _: Ok(tuple(map(str, shown))), initial=()).bind(lambda change: replaced(change.before))
 
@@ -131,14 +166,37 @@ def _shown(addon: Addon, /) -> dict[Path, int]:
 
 
 def _noted(owner: str, shown: set[Path], left: set[Path], /) -> Outcome[None]:
-    note = owner + _SHOWN
-    kept = accumulated(atomic_write(path / note, b"") for path in shown if path.is_dir() and not (path / note).exists())
+    note, data = _file(owner) + _SHOWN, fsencode(abspath(owner))
+    kept = accumulated(atomic_write(path / note, data) for path in shown if path.is_dir() and read_bytes(path / note).default_value(b"") != data)
     return kept.bind(lambda _: accumulated(remove_file(path / note) for path in left)).map(lambda _: None)
 
 
 def _released(folders: set[Path], /) -> Outcome[None]:
-    """Reclaims only known solves that no saved file or recovery session still shows."""
-    return accumulated(remove_folder(path) for path in folders if _SOLVED.fullmatch(path.name) and next(path.glob(f"*{_SHOWN}"), None) is None).map(lambda _: None)
+    """Reclaims known solves once no file or session shows them. A missing drive tells nothing about its files."""
+
+    def stale(data: bytes) -> bool:
+        owner = Path(fsdecode(data))
+        match read_with(Path.stat, owner):
+            case Error((Fault(cause=FileNotFoundError()), *_)):
+                return owner.is_absolute() and owner.parent.is_dir()
+            case _:
+                return False
+
+    def cleared(path: Path) -> Outcome[object]:
+        notes = read_with(lambda folder: tuple(note for note in folder.iterdir() if note.suffix == _SHOWN), path)
+
+        def removed(found: tuple[Path, ...]) -> Outcome[object]:
+            gone = tuple(note for note in found if read_bytes(note).to_option().filter(stale).is_some())
+            return remove_folder(path) if gone == found else accumulated(map(remove_file, gone))
+
+        return notes.bind(removed)
+
+    def unused(root: Path, paths: tuple[Path, ...]) -> Outcome[None]:
+        released = with_lock(root / _LOCK, lambda: accumulated(map(cleared, paths)), timeout=timedelta())
+        return Ok(None) if isinstance(released, Error) and released.error[0].reason is Reason.LOCKED else released.map(lambda _: None)
+
+    roots = grouped((path.parent, path) for path in folders if _SOLVED.fullmatch(path.name) and path.is_dir() and not path.is_symlink())
+    return accumulated(starmap(unused, roots.items())).map(lambda _: None)
 
 
 @contextmanager
@@ -148,6 +206,7 @@ def _worked_in(addon: Addon) -> Generator[_Frames]:
     try:
         yield frames
     finally:
+        frames.readers.close()
         if frames.held and hasattr(bpy.data, "filepath"):
             addon.log.faults(_released(frames.held.difference(_shown(addon))))
 

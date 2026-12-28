@@ -97,7 +97,7 @@ class FluidSolver:
         last = len(recording.moments) - 1
 
         def driven(time: float) -> Mapping[str, object]:
-            return {"scene": _renewed(recording.moments[min(round(time / recording.step), last)])}
+            return {"scene": _meshes(recording.moments[min(round(time / recording.step), last)], msgspec.structs.replace)}
 
         settings = {_FLUID: SolverSettings(kind=_FLUID, made=recording.made, driven=driven)}
         held = self._timeline
@@ -122,7 +122,8 @@ def _library() -> Outcome[SolverLibrary]:
 def _planned(recording: Recording, folder: Path, earlier: tuple[Path, ...], identity: ContentHash, remember: Callable[[Path], None] | None, /) -> Outcome[_Plan]:
     """States what each frame is solved from, which is all that came before it, and links those an earlier folder holds."""
     first = content_hash(Recording, identity, msgspec.structs.astuple(recording.box), recording.made, recording.step, recording.quantities)
-    marks = tuple(mark.hex() for mark in accumulate(map(_marked, recording.moments), partial(content_hash, Recording), initial=first))[1:]
+    scenes = (_meshes(moment, lambda mesh: mesh.mark) for moment in recording.moments)
+    marks = tuple(mark.hex() for mark in accumulate(scenes, partial(content_hash, Recording), initial=first))[1:]
     target = folder / content_hash(Recording, marks[-1], recording.first, recording.stride).hex()
     names = {f"{number:04}.vdb": index for number, index in enumerate(recording.frames, 1)}
     needed = {marks[index] for index in names.values()}
@@ -190,28 +191,15 @@ def _stored(solvers: Mapping[str, Solver], recording: Recording, path: Path, mar
 # --- [SCENES]
 
 
-def _marked(value: object, /) -> object:
-    """States a scene by what decides it, a mesh by the hash of its triangles."""
-    match value:
-        case MeshField(mark=mark):
-            return mark
-        case Mapping():
-            return {str(name): _marked(held) for name, held in value.items()}
-        case tuple():
-            return tuple(map(_marked, value))
-        case _:
-            return value
-
-
-def _renewed(value: object, /) -> object:
-    """Copies a scene, so that what is measured of its meshes goes once the solver has taken it."""
+def _meshes(value: object, take: Callable[[MeshField], object], /) -> object:
+    """Takes each mesh as its mark for the frame hash or as a fresh field that releases its measured volume after the solver reads it."""
     match value:
         case MeshField():
-            return msgspec.structs.replace(value)
+            return take(value)
         case Mapping():
-            return {str(name): _renewed(held) for name, held in value.items()}
+            return {str(name): _meshes(held, take) for name, held in value.items()}
         case tuple():
-            return tuple(map(_renewed, value))
+            return tuple(_meshes(held, take) for held in value)
         case _:
             return value
 
