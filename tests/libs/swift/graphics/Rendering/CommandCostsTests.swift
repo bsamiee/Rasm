@@ -42,6 +42,26 @@ struct CommandCostsTests {
         expectNoDifference(commands.map(\.count), Array(repeating: most, count: Self.blurs.count / most))
     }
 
+    @Test(arguments: [1.0, 10, 100, 1_000]) func aKernelNobodyMeasuredStartsWithinItsPaceAndSoonFillsIt(_ nanoseconds: Double) {
+        let (threads, group, pace) = (4_000_000, 256, 0.008)
+        func part(of groups: Int) -> CommandCosts.Work { CommandCosts.Work(.pass("kernel"), Double(groups * group)) }
+        let commands = Array(
+            sequence(state: (costs: CommandCosts(), groups: threads / group)) { state -> TimeInterval? in
+                switch state.groups {
+                case 0: return nil
+                case let left:
+                    let groups = max((1...left).prefix { groups in state.costs.permits(part(of: groups), within: pace) }.count, 1)
+                    let seconds = part(of: groups).amount * nanoseconds * 1e-9
+                    state.costs.record([part(of: groups)], in: seconds)
+                    state.groups -= groups
+                    return seconds
+                }
+            })
+        #expect(commands[0] <= pace)
+        #expect(commands.count { seconds in seconds > pace } <= 1)
+        #expect(Double(commands.count) <= 1.05 * Double(threads) * nanoseconds * 1e-9 / pace + 8)
+    }
+
     @Test func measuresAPassAgainOnceItIsMuchLarger() {
         var gpu = SimulatedGPU()
         let (thumbnail, full) = (CommandCosts.Work(.pass("blur"), 1_000), CommandCosts.Work(.pass("blur"), photograph))
