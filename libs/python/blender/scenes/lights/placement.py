@@ -10,7 +10,6 @@ from typing import Final
 import bpy
 from bpy_extras.io_utils import axis_conversion
 from expression import Error, Ok, option, Some
-from expression.collections import seq
 from expression.extra.result import catch
 from mathutils import Matrix, Quaternion, Vector
 import msgspec
@@ -344,7 +343,7 @@ def place_sky(scene: bpy.types.Scene, sky: Background | None, center: bpy.types.
         return bpy_call(world, lambda: world.pop(key, None) if below is None else world.__setitem__(key, below)).map(lambda _: None)
 
     def show(world: bpy.types.World | None) -> Outcome[None]:
-        return write(scene, {"world": world}).map(lambda _: seq.iter(lambda undo: undo.callback(write, scene, {"world": shown}))(scope.to_list()))
+        return write(scene, {"world": world}, scope=scope).map(lambda _: None)
 
     def uncover(world: bpy.types.World) -> Outcome[None]:
         above = next((other for other, _ in RIG_WORLD.blocks(namespace) if covered(other) == world), None)
