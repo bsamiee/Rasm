@@ -1163,13 +1163,14 @@ auto packed(const ON_Xform& to_clip) -> metal_packed_float4x4 {
     return {.rows = {column({1.0, 0.0, 0.0, 0.0}), column({0.0, 1.0, 0.0, 0.0}), column({0.0, 0.0, 1.0, 0.0}), column({0.0, 0.0, 0.0, 1.0})}};
 }
 
-auto sections_of(const rhino_frame_pass& pass, const ON_Xform& world_to_clip) -> std::vector<simd_float4> {
-    const auto turned = [clip_to_world = world_to_clip.Inverse()](const rhino_frame_plane& plane) {
-        const ON_4dPoint held = ON_4dPoint{plane.x, plane.y, plane.z, plane.w} * clip_to_world;
+auto sections_of(const CRhinoDisplayPipeline& pipeline, const ON_Xform& world_to_clip) -> std::vector<simd_float4> {
+    const auto turned = [clip_to_world = world_to_clip.Inverse()](const ON_PlaneEquation& plane) {
+        const ON_4dPoint held = ON_4dPoint{plane.x, plane.y, plane.z, plane.d} * clip_to_world;
         const double most = held.MaximumCoordinate();
         return simd_float4{static_cast<float>(held.x / most), static_cast<float>(held.y / most), static_cast<float>(-2.0 * held.z / most), static_cast<float>((held.z + held.w) / most)};
     };
-    return values::elements_of(pass.clip_planes, pass.clip_plane_count).value_or(std::span<const rhino_frame_plane>{}) | std::views::transform(turned) | std::ranges::to<std::vector>();
+    const auto planes = clip_planes(pipeline);
+    return planes | std::views::transform(turned) | std::ranges::to<std::vector>();
 }
 
 auto lens_of(const rhino_picture& picture) -> shading_camera_lens {
@@ -1263,7 +1264,7 @@ auto draw_picture(const Draw_pass& target, const Reader& reader, const rhino_pic
             return submit(simd_float4{first.x, first.y, last.x, last.y}, 1U, 6U, uniforms_with({}), {});
         };
         const auto stand = [&](const ON_Xform& world_to_clip) {
-            const auto sections = sections_of(pass.metadata, world_to_clip);
+            const auto sections = sections_of(pipeline, world_to_clip);
             const auto placed = projected_uniforms(picture, world_to_clip * model, depth != nil, uniforms_with(sections));
             return submit(placed, 0U, NSUInteger{6U} * placed.columns * placed.rows, placed.presentation, sections);
         };
