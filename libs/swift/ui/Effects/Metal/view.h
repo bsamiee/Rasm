@@ -9,14 +9,22 @@
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct View_layer {
+    SwiftUI::Layer layer;
+    float2 first;
+    float2 last;
+
+    auto sample(const float2 at) const -> float4 { return metal::all(at > first && at < last) ? float4(layer.sample(at)) : float4(0.0F); }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Effect, typename... At>
-[[gnu::always_inline]] static inline auto drawn(const thread Effect& effect, const At... at) -> decltype(effect(at...)) {
-    return effect(at...);
+static inline auto swiftui_pixel_width(const float2 position) -> float {
+    const float area = metal::abs(wedge(metal::dfdx(position), metal::dfdy(position)));
+    return area > 0.0F ? metal::sqrt(area) : 1.0F;
 }
-
-static inline auto swiftui_pixel_width(const float2 position) -> float { return metal::max(metal::fast::length(metal::fwidth(position)) * M_SQRT1_2_F, 0.25F); }
 
 static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -> shading_color_encoding {
     const float midpoint = 0.5F * (gamut_conversion(rec709_gamut, display_p3_gamut)[0].r + gamut_conversion(rec709_gamut, rec2020_gamut)[0].r);
@@ -25,36 +33,42 @@ static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -
     return {widest ? shading_color_primaries_rec2020 : red.g > 0.01H ? shading_color_primaries_display_p3 : shading_color_primaries_rec709, transfer};
 }
 
-[[gnu::always_inline]] static inline auto view_site(
-    const float2 position, const half4 color, const float4 bounds, const device uchar* const payload, const device half4* const palette, const metal::texture2d<half> image) -> Site {
-    return {bounds, position, swiftui_pixel_width(position), swiftui_display_encoding(palette[0], palette[1]), image, float4(color), palette + 2, payload};
+auto view_input(Site at) -> half4;
+
+auto view_input(Layer_site<View_layer> at) -> SwiftUI::Layer;
+
+static inline auto view_content(const half4 color, const float2) -> float4 { return float4(color); }
+
+static inline auto view_content(const SwiftUI::Layer layer, const float2 position) -> float4 { return float4(layer.sample(position)); }
+
+static inline auto view_site(const Site site, const half4 color, const thread effect_placement&) -> Site { return with<&Site::color>(site, float4(color)); }
+
+[[gnu::always_inline]] static inline auto view_site(const Site site, const SwiftUI::Layer layer, const thread effect_placement& placed) -> Layer_site<View_layer> {
+    const float4 margin(placed.margin);
+    const float edge = 0.5F * site.pixel;
+    return layered(site, View_layer{layer, site.bounds.xy - margin.xy - edge, site.bounds.xy + site.bounds.zw + margin.zw + edge});
 }
-
-[[gnu::always_inline]] static inline auto view_site(
-    const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device uchar* const payload, const device half4* const palette, const metal::texture2d<half> image)
-    -> Layer_site<SwiftUI::Layer> {
-    return {view_site(position, half4(0.0H), bounds, payload, palette, image), layer};
-}
-
-static inline auto content_at(const Site at, const float2) -> float4 { return at.color; }
-
-static inline auto content_at(const Layer_site<SwiftUI::Layer> at, const float2 place) -> float4 { return at.clamped(place); }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 template <typename Effect>
 [[stitchable]] half4 effect_view(const float2 position,
-    const metal::conditional_t<metal::is_same_v<decltype(effect_site<Effect>(metal::declval<Layer_site<SwiftUI::Layer>>(), 0)), Site>, half4, SwiftUI::Layer> input,
+    const decltype(view_input(effect_site<Effect>(metal::declval<Layer_site<View_layer>>(), 0))) input,
     const float4 bounds,
     const device void* const record,
     const int size,
     const device half4* const palette,
     const int,
     const metal::texture2d<half> image,
-    const device void* const limit,
-    const int limit_size) {
-    const auto at = view_site(position, input, bounds, step_after<Effect>(record), palette, image);
-    return half4(applied<Effect>(at, record, size, image, limit, limit_size, [&](const float2 place) { return content_at(at, place); }));
+    const device void* const placement,
+    const int placement_size) {
+    const float pixel = swiftui_pixel_width(position);
+    const auto shown = [&](const effect_placement placed) __attribute__((always_inline)) {
+        const shading_color_encoding encoding = swiftui_display_encoding(palette[0], palette[1]);
+        const Site site{bounds, position, pixel, encoding, part_of(image, placed.picture), float4(0.0F), palette + 2, step_after<Effect>(record), placed.reads};
+        return applied<Effect>(view_site(site, input, placed), record, size, part_of(image, placed.mask), placed);
+    };
+    return half4(load_record<effect_placement>(placement, placement_size, [&] { return view_content(input, position); }, shown));
 }
 
 #define INSTANTIATE_NAMED_VIEW(name, ...) INSTANTIATE_STITCHABLE(name, effect_view, __VA_ARGS__)

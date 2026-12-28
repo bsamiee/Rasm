@@ -488,7 +488,7 @@ extension Limited: SurfaceEffect where Base: DrawnEffect {
 }
 
 extension Limited: InlineSurfaceEffect where Base: DrawnEffect {
-    public func inlinePass(in frame: EffectFrame) -> InlinePass { base.draw(in: frame).limited(by: limit, at: frame.context.time, in: frame.bounds.size).inline }
+    public func inlinePass(in frame: EffectFrame) -> InlinePass { base.draw(in: frame).limited(by: limit, at: frame.context.time, in: frame.bounds.size).inline(in: frame) }
 }
 
 extension Limited: FiniteSurfaceEffect where Base: DrawnEffect {

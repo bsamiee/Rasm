@@ -2,12 +2,12 @@
 
 #include <metal_stdlib>
 
+#include "callable.h"
 #include "comparison.h"
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/textures.h"
-#include "view.h"
 #include "visualization.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

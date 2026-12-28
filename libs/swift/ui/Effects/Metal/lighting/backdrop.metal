@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "callable.h"
 #include "graphics/effects/background.h"
 #include "graphics/imaging/procedural/patterns.h"
 #include "graphics/shading/color/spaces.h"
@@ -9,7 +10,6 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/layers.h"
-#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

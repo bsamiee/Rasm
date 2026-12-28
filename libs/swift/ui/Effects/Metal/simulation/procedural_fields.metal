@@ -2,6 +2,7 @@
 
 #include <metal_stdlib>
 
+#include "callable.h"
 #include "color/views.h"
 #include "graphics/effects/particles/populations.h"
 #include "graphics/effects/procedural.h"
@@ -17,7 +18,6 @@
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
-#include "view.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

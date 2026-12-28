@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "callable.h"
 #include "graphics/effects/color.h"
 #include "graphics/imaging/camera/vignetting.h"
 #include "graphics/imaging/color/channels.h"
@@ -14,7 +15,6 @@
 #include "graphics/imaging/film/emulsions.h"
 #include "graphics/imaging/filters/edges.h"
 #include "graphics/imaging/masks/keying.h"
-#include "view.h"
 #include "views.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

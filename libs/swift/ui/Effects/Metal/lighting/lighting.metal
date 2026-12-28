@@ -2,6 +2,7 @@
 
 #include <metal_stdlib>
 
+#include "callable.h"
 #include "graphics/effects/blur.h"
 #include "graphics/effects/coverage.h"
 #include "graphics/effects/light.h"
@@ -14,7 +15,6 @@
 #include "graphics/shading/filter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,8 +49,7 @@ struct Light_spread {
         const auto lit = [&] {
             const float3 spread = metal::all(shares == shares.x) ? layer(shares.x) : float3(layer(shares.x).r, layer(shares.y).g, layer(shares.z).b);
             const float3 emitted = record.join.core > 0.0F ? spread_source(at, record.source, at.site.position) : float3(0.0F);
-            const float4 tint(at.site.light(0U), float(at.site.colors[0U].a));
-            return at.site.shown(record.join(at.site.linear(at.center()), float4(shares * spread, 0.0F), emitted, tint));
+            return at.site.shown(record.join(at.site.linear(at.center()), float4(shares * spread, 0.0F), emitted, at.site.ink(0U)));
         };
         return record.join.intensity > 0.0F && record.radius > 0.0F ? lit() : at.center();
     }
@@ -116,8 +115,9 @@ struct Backlit_tile {
         const float glow = gaussian_weight(metal::max(d, 0.0F) * metal::max(d, 0.0F), record.falloff) * record.strength;
         const float bevel = metal::saturate(0.5F + 0.5F * metal::dot(edge.slope, record.facing));
         const float4 tile = float4(at.colors[1]) * shape_coverage(d, at.pixel);
-        const float4 lit = lit_space(at.encoding, tile, at.light(0U) * (float(at.colors[0].a) * (glow + outline_coverage(d, at.pixel, at.pixel) * bevel)));
-        return source_over(lit, at.color);
+        const float4 glowing = at.ink(0U);
+        const Lit_layer lit{at.linear(tile), glowing.rgb * (glowing.a * (glow + outline_coverage(d, at.pixel, at.pixel) * bevel))};
+        return source_over(at.shown(lit), at.color);
     }
 };
 

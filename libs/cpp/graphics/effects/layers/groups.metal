@@ -61,5 +61,5 @@ struct Placed_layer {
     const Site site{group.rectangle, in.point, canvas.pixel, canvas.encoding, image, float4(0.0F), colors + group.first_color, step_after<effect_layer_body>(record)};
     const auto held = [&] { return edge_of(body.outline, site, site.items<effect_layer_region>(), body.regions).contour.area(float2(site.pixel)); };
     const Placed_layer layer{picture, group.rectangle, metal::is_null_texture(picture) ? 0.0F : held()};
-    return group.opacity * stored(site, drawn(body, Layer_site<Placed_layer>{site, layer}));
+    return group.opacity * stored(site, drawn(body, layered(site, layer)));
 }
