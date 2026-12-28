@@ -26,6 +26,7 @@ internal sealed record RoleStyle {
     internal ViewStyle Cascaded { get; }
     internal SolvedType Type { get; }
     internal TextFace Face { get; }
+    internal TextPaint TextPaint { get; }
     internal MotionLevel Motion { get; }
     internal float Opacity { get; }
     internal float Overhang { get; }
@@ -75,6 +76,7 @@ internal sealed record RoleStyle {
         Lengths = enclosing.Map(static held => held.Lengths.Filter(static (length, _) => length.Inherited)).IfNone([])
             .Union(Cascaded.Lengths, Merge: static (_, _, over) => over);
         Face = enclosing.Map(static held => held.Face).IfNone(TextFace.Empty).Combine(Cascaded.Face);
+        TextPaint = enclosing.Map(static held => held.TextPaint).IfNone(TextPaint.Empty).Combine(Cascaded.TextPaint);
         Type = ((type || Cascaded.Type).Map(theme.Typed) || enclosing.Map(static held => held.Type)).IfNone(() => theme.Typed(TypeRole.Body));
         Solid = ContextColor.Fill.Colors(Cascaded).Head;
         HalfStroke = Strokes.IsEmpty ? 0f : this[LengthProperty.Stroke] / 2f;
@@ -102,7 +104,7 @@ internal sealed record RoleStyle {
         => ReferenceEquals(this, other)
             || (other is not null && _hash == other._hash && ReferenceEquals(Role, other.Role)
                 && Faded == other.Faded && Motion == other.Motion && Accent == other.Accent && Opacity.CompareTo(other.Opacity) is 0
-                && Shown == other.Shown && States == other.States && Type == other.Type && Face == other.Face
+                && Shown == other.Shown && States == other.States && Type == other.Type && Face == other.Face && TextPaint == other.TextPaint
                 && Basis == other.Basis && Background == other.Background && Colors == other.Colors && Beneath == other.Beneath
                 && Solved == other.Solved && Enclosing == other.Enclosing);
 

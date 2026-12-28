@@ -191,11 +191,11 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Placeholder, s_quiet),
         (StyleRole.Quiet, s_quiet),
         (StyleRole.Code, ViewStyle.Unpainted with { Type = TypeRole.Code }),
-        (StyleRole.OverlayCaption, ViewStyle.Unpainted with { Text = s_strong, Face = new TextFace { Background = s_ground with { Alpha = Fraction.Create(0.6f) } } }),
+        (StyleRole.OverlayCaption, ViewStyle.Unpainted with { Text = s_strong, TextPaint = new TextPaint { Background = s_ground with { Alpha = Fraction.Create(0.6f) } } }),
         (StyleRole.Keycap, s_quiet with { Fills = Solid(s_fill), Type = TypeRole.Value }),
         (StyleRole.Badge, s_chosen with { Strokes = Seq<Stroke>(), Face = s_semiBold, Type = TypeRole.Note, Shape = s_pill,
             Lengths = [(LengthProperty.Extent, new Metric.Gaps(Gap.Row, 2f)), (LengthProperty.Inset, Gap.Row)] }),
-        (StyleRole.Mark, ViewStyle.Unpainted with { Face = Marked(new ColorValue.Hue(HueRole.Warning)), States = Signals(static signal => new ViewStyle { Face = Marked(signal) }) }),
+        (StyleRole.Mark, ViewStyle.Unpainted with { TextPaint = Marked(new ColorValue.Hue(HueRole.Warning)), States = Signals(static signal => new ViewStyle { TextPaint = Marked(signal) }) }),
         (StyleRole.Emphasis, ViewStyle.Unpainted with { Face = s_italic }),
         (StyleRole.Strong, ViewStyle.Unpainted with { Face = s_semiBold }),
         (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, Face = new TextFace { Underline = UnderlineStyle.Gapped } }),
@@ -354,7 +354,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     private static ViewStyle Texted(ColorValue color) => new() { Text = color };
 
-    private static TextFace Marked(ColorValue signal) => new() { Background = signal with { Alpha = Fraction.Create(0.4f) } };
+    private static TextPaint Marked(ColorValue signal) => new() { Background = signal with { Alpha = Fraction.Create(0.4f) } };
 
     private static Seq<Stroke> Butt(ColorValue color) => [new Stroke(color) { Cap = SKStrokeCap.Butt }];
 

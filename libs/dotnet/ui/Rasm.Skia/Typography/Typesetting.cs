@@ -1,7 +1,6 @@
 using System.Globalization;
 using HarfBuzzSharp;
 using Meziantou.Framework;
-using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 using SuperLinq;
@@ -16,7 +15,7 @@ internal sealed record GlyphInk(SKColorF Color, UnderlineStyle Underline, Strike
     internal Option<SKColorF> UnderlineColor { get; init; }
 }
 
-internal sealed record Inking(GlyphInk Plain, Seq<GlyphInk> Spans, Option<float> Stroked, Option<((int Start, int End) Range, SKColorF Color)> Selection) {
+internal sealed record Inking(GlyphInk Plain, Seq<GlyphInk> Spans, Option<float> Outline, Option<((int Start, int End) Range, SKColorF Color)> Selection) {
     internal GlyphInk Of(Typeset.Run run) => run.Style.Ordinal.Bind(index => Spans.At(index)).IfNone(Plain);
 }
 
@@ -53,10 +52,9 @@ internal static class Typesetting {
     private const float DefaultFontSize = 16f;
     private const float DefaultLineHeight = 1f;
 
-    internal static TextStyle Face(Shaping shaping, TextFace face, float size, float tracking, Func<ColorValue, Option<SKColorF>>? palette = null, bool dark = false) {
+    internal static TextStyle Face(Shaping shaping, TextFace face, float size, float tracking) {
         using Shaping.Scope scope = shaping.Borrow();
         float points = face.Size.IfNone(size > 0f ? size : DefaultFontSize);
-        Func<ColorValue, Option<SKColorF>> resolve = palette ?? (static value => value.Literal.Map(static color => color.ToSKColorF()));
         TextStyle resolved = new() {
             FontFamily = face.Family.IfNone(static () => SKTypeface.Default.FamilyName),
             FallbackFamilies = face.FallbackFamilies,
@@ -71,9 +69,6 @@ internal static class Typesetting {
             Features = toSeq(face.Features.AsIterable().Select(static feature => new Feature(feature.Key, value: feature.Value))),
             Variant = face.Variant.Filter(static variant => TextRuns.Variant(variant).IsSome),
             Variations = face.Variations,
-            Palette = toSeq(face.Palette.AsIterable()).Choose(entry => resolve(entry.Value)
-                .Map(color => new SKFontPaletteOverride { Index = entry.Key, Color = (uint)(SKColor)color })).Strict(),
-            Dark = dark,
         };
         SKTypeface primary = shaping.Instance(shaping.Typeface(resolved), resolved);
         Font font = shaping.HarfBuzzFont(primary);
@@ -113,7 +108,7 @@ internal static class Typesetting {
                     inputColor, convertedColor, targetColor))).Strict();
         return (new Passage(shaping, culture, plain.Face, spans.Map(static span => (span.Text, span.Style))
             .Strict(), new ParagraphStyle { Alignment = text.Alignment, MaxLines = text.MaxLines, MaxHeight = text.MaxHeight, Truncation = text.Truncation }),
-            new Inking(plain.Ink, spans.Map(static span => span.Ink).Strict(), style.Face.Stroked | style.Type.Face.Stroked,
+            new Inking(plain.Ink, spans.Map(static span => span.Ink).Strict(), style.TextPaint.Outline,
                 from held in selection
                 let chosen = cascade.Resolve(StyleRole.Selection, [])
                 from fill in chosen.Solid
@@ -202,10 +197,15 @@ internal static class Typesetting {
 
     private static (TextStyle Face, GlyphInk Ink) Resolved(Shaping shaping, RoleStyle style) {
         TextFace face = style.Type.Face.Combine(style.Face);
-        TextStyle resolved = Face(shaping, face, style.Type.Size, style.Type.Tracking, style.Color, style.Phase.Has(StyleState.Dark)) with { Case = style.Type.Case };
+        TextStyle resolved = Face(shaping, face, style.Type.Size, style.Type.Tracking) with {
+            Case = style.Type.Case,
+            Dark = style.Phase.Has(StyleState.Dark),
+            Palette = toSeq(style.TextPaint.Palette.AsIterable()).Choose(entry => style.Color(entry.Value)
+                .Map(color => new SKFontPaletteOverride { Index = entry.Key, Color = (uint)(SKColor)color })).Strict(),
+        };
         return (resolved, new GlyphInk(Colored(style), face.Underline.IfNone(UnderlineStyle.None), face.StrikeThrough.IfNone(StrikeThroughStyle.None),
-            face.Background.Bind(style.Color),
-            face.Halo.Bind(halo => style.Color(halo.Color).Map(color => (color, halo.Width, halo.Blur)))));
+            style.TextPaint.Background.Bind(style.Color),
+            style.TextPaint.Halo.Bind(halo => style.Color(halo.Color).Map(color => (color, halo.Width, halo.Blur)))));
     }
 
     private static SKColorF Colored(RoleStyle style) => style.Color(style.Text).IfNone(SKColors.Transparent);

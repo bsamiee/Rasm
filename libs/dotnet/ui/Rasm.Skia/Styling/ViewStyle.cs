@@ -84,6 +84,7 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public Option<ColorValue> Text { get; init; }
     public Option<TypeRole> Type { get; init; }
     public TextFace Face { get; init; } = TextFace.Empty;
+    public TextPaint TextPaint { get; init; } = TextPaint.Empty;
     public Option<Seq<Shadow>> Shadows { get; init; }
     public Option<Seq<Filter>> Filters { get; init; }
     public Option<Seq<ColorValue>> Palette { get; init; }
@@ -120,6 +121,7 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
                 Text = rhs.Text | Text,
                 Type = rhs.Type | Type,
                 Face = Face.Combine(rhs.Face),
+                TextPaint = TextPaint.Combine(rhs.TextPaint),
                 Shadows = rhs.Shadows | Shadows,
                 Filters = rhs.Filters | Filters,
                 Palette = rhs.Palette | Palette,

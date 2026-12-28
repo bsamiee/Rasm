@@ -16,7 +16,7 @@ namespace Rasm.RhinoCommon.Widgets.Details;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextFace Face, Func<ColorBinding, Fin<Unicolour>> Color,
+internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextFace Face, TextPaint TextPaint, Func<ColorBinding, Fin<Unicolour>> Color,
     QuantityFormat Format, ScalarScope Scope) {
     private readonly record struct OrientedBox(Point2d Center, Vector2d Along, Vector2d Normal, double HalfWidth, double HalfHeight) {
         internal double Overlap(OrientedBox other) {
@@ -109,6 +109,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
         SolvedType type = Theme.Typed(TypeRole.Note);
         TextFace authored = TextFace.Tabular.Combine(Face).Combine(mark.Face);
         TextFace face = type.Face.Combine(authored);
+        TextPaint lettering = TextPaint.Combine(mark.TextPaint);
         float size = authored.Size.IfNone((float)mark.Size);
         return mark.Center.IsValid && double.IsFinite(mark.Angle) && size is > 0f and < float.PositiveInfinity && !string.IsNullOrWhiteSpace(text)
             ? Placed()
@@ -116,7 +117,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
 
         Option<(Pinned Pin, OrientedBox Bounds)> Placed() {
             float stem = Theme.Stem;
-            float halo = float.Max(0f, face.Halo.Map(static halo => halo.Width + halo.Blur).IfNone(stem));
+            float halo = float.Max(0f, lettering.Halo.Map(static halo => halo.Width + halo.Blur).IfNone(stem));
             TextFace measured = face with { Size = size, LetterSpacing = face.LetterSpacing.IfNone(0f) + type.Tracking * size };
             SKSize extent = LetterSize(Theme.Host.Shaping.Measure(text, measured, size, Format.Culture));
             double width = extent.Width / 2d + halo;
@@ -166,9 +167,9 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                 MaxLines = 1,
                 Style = Styled(s_lettered, ViewStyle.Unpainted with {
                     Text = new ColorValue.Fixed(ink),
-                    Face = authored with {
-                        Size = size,
-                        Halo = face.Halo | Some(new Halo(new ColorValue.Fixed(new Unicolour(paper.Configuration, ColourSpace.Rgb, paper.Rgb.Tuple, 0.75d)), stem, 0f)),
+                    Face = authored with { Size = size },
+                    TextPaint = lettering with {
+                        Halo = lettering.Halo | Some(new Halo(new ColorValue.Fixed(new Unicolour(paper.Configuration, ColourSpace.Rgb, paper.Rgb.Tuple, 0.75d)), stem, 0f)),
                     },
                 }) with { Transform = SKMatrix.CreateRotation((float)(cosine < 0d ? double.Pi - mark.Angle : -mark.Angle)).PostConcat(SKMatrix.CreateScale(scale, scale)) },
             }) { Align = UnitPoint.Center };

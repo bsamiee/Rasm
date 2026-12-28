@@ -56,6 +56,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public DetailSiting Siting { get; init; } = s_siting;
     public ColorBinding Paper { get; init; } = WidgetStyleSheet.Ground;
     public TextFace Face { get; init; } = TextFace.Empty;
+    public TextPaint TextPaint { get; init; } = TextPaint.Empty;
     public Metric CaptionGap { get; init; } = Gap.Float;
     public DetailCaption CaptionPlacement { get; init; } = DetailCaption.Above;
     public Seq<DetailCaption> CaptionPlacements { get; init; }
@@ -188,7 +189,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
            select new Func<ColorBinding, Fin<Unicolour>>(binding => RhinoTheme.Resolved(binding, read, ground, 0d));
 
     private Fin<DisplayImage.Pixels> Pictures(Arrangement layout, DetailFootprint footprint, Func<ColorBinding, Fin<Unicolour>> paint)
-        => new DetailSheet(Radius, footprint.Outline, layout.Theme, Face, paint, layout.Format, layout.Scope)
+        => new DetailSheet(Radius, footprint.Outline, layout.Theme, Face, TextPaint, paint, layout.Format, layout.Scope)
             .Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius, layout.Screen.Dpi, Dimensions)), Model.IsNone)
             .Bind(drawing => {
                 (View Drawing, SolvedTheme Theme, float Side, float Dpi) key = (drawing, layout.Theme, (float)(2d * Radius), (float)layout.Screen.Dpi);

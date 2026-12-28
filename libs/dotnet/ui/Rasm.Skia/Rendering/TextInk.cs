@@ -14,7 +14,7 @@ internal static class TextInk {
             .Match(Some: session => Drafted(canvas, pass, text, context, color, session.Selection),
                 None: () => (text.View.Traced.Bind(static figure => figure is Figure.Label label ? Some(label) : None)
                     .Map(label => Marks.Label(canvas, pass, text, context, label, color))
-                    || text.Inking.Stroked.Map(width => Outlined(canvas, pass, text, color, width)))
+                    || text.Inking.Outline.Map(width => Outlined(canvas, pass, text, color, width)))
                     .IfNone(() => Paint(canvas, text.Typeset, text.Inking, text.Origin, color, pass.Cache, pass.Resources)))).IfNone(unit);
 
     private static Unit Drafted(SKCanvas canvas, PaintPass pass, LayoutNode.Text text, PaintContext context, SKColorF color, TextSelection draft) {

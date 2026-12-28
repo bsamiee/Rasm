@@ -1,5 +1,4 @@
 using HarfBuzzSharp;
-using Rasm.Skia.Media;
 using SkiaSharp;
 
 namespace Rasm.Skia.Typography;
@@ -26,8 +25,6 @@ public enum StrikeThroughStyle {
     Solid,
 }
 
-public sealed record Halo(ColorValue Color, float Width, float Blur);
-
 public sealed record TextFace : Monoid<TextFace> {
     public static TextFace Empty { get; } = new();
 
@@ -47,10 +44,6 @@ public sealed record TextFace : Monoid<TextFace> {
     public Option<StrikeThroughStyle> StrikeThrough { get; init; }
     public Option<FontVariant> Variant { get; init; }
     public HashMap<Tag, uint> Features { get; init; }
-    public HashMap<ushort, ColorValue> Palette { get; init; }
-    public Option<ColorValue> Background { get; init; }
-    public Option<Halo> Halo { get; init; }
-    public Option<float> Stroked { get; init; }
     public Option<char> Replacement { get; init; }
     public Option<TextDirection> Direction { get; init; }
 
@@ -70,10 +63,6 @@ public sealed record TextFace : Monoid<TextFace> {
             StrikeThrough = rhs.StrikeThrough | StrikeThrough,
             Variant = rhs.Variant | Variant,
             Features = Features.Union(rhs.Features, static (_, _, stated) => stated),
-            Palette = Palette.Union(rhs.Palette, static (_, _, stated) => stated),
-            Background = rhs.Background | Background,
-            Halo = rhs.Halo | Halo,
-            Stroked = rhs.Stroked | Stroked,
             Replacement = rhs.Replacement | Replacement,
             Direction = rhs.Direction | Direction,
         };
