@@ -223,7 +223,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
             Cartesian or Track or Mapped => 1f,
         };
 
-    public string Spoken(Vector2 at, QuantityFormat format) => format.Culture.TextInfo.Listed(Dimensions.Map(held => held.Axis.Spoken(held.Along.Of(at), format)));
+    public string Spoken(Vector2 at, QuantityFormat format) => format.Listed(Dimensions.Map(held => held.Axis.Spoken(held.Along.Of(at), format)));
 
     public bool Compatible(PlotPlane other, PhysicalAxis along)
         => Dimension(along).Exists(left => other.Dimension(along).Exists(left.Compatible));

@@ -59,7 +59,7 @@ public sealed record ImageView(ItemPicture Picture) : View.Component {
         return content with {
             Spoken = content.Spoken with {
                 Role = content.Spoken.Role || Some(AccessRole.Image),
-                Label = names.IsEmpty ? content.Spoken.Label : context.Format.Culture.TextInfo.Listed(names),
+                Label = names.IsEmpty ? content.Spoken.Label : context.Format.Listed(names),
             },
         };
     }

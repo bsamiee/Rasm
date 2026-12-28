@@ -202,8 +202,9 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
         return unit.Fold(figure, Joined);
     }
 
-    public string Write(Notation notation, Seq<double> values)
-        => Culture.TextInfo.Listed(values.Map(value => Write(notation, value)));
+    public string Write(Notation notation, Seq<double> values) => Listed(values.Map(value => Write(notation, value)));
+
+    public string Listed(Seq<string> items) => string.Join($"{Culture.TextInfo.ListSeparator} ", items);
 
     public (string Figure, Option<string> Unit) Parts(Notation notation, double value) {
         Notation shown = notation with { Stored = None };

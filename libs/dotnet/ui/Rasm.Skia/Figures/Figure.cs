@@ -303,7 +303,7 @@ public closed partial record Figure : IInterpolated<Figure> {
         }
 
         public override string Spoken(PlotPlane plane, DataPoint datum, QuantityFormat format)
-            => format.Culture.TextInfo.Listed(Seq(plane.Spoken(datum.Value, format))
+            => format.Listed(Seq(plane.Spoken(datum.Value, format))
                 + Cell(datum.Index).Map(value => format.Write(Intensity.Bind(static axis => axis.Notation).IfNone(s_scalar), value)).ToSeq());
 
         private protected override Option<DataPoint> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
@@ -408,7 +408,7 @@ public closed partial record Figure : IInterpolated<Figure> {
         Seq<string> ranges = plane.Dimensions.Choose(held => held.Along.Map(horizontal: xRange, vertical: yRange)
             .Map(range => s_messages.Write(format.Culture, "Extent.Between", ("low", held.Axis.Spoken(range.From, format)), ("high", held.Axis.Spoken(range.To, format)))));
         Seq<string> parts = Seq(label, s_messages.Write(format.Culture, "Chart.Points", ("count", count))).Filter(static part => !string.IsNullOrWhiteSpace(part)) + ranges;
-        return (count, xRange, yRange, format.Culture.TextInfo.Listed(parts));
+        return (count, xRange, yRange, format.Listed(parts));
     }
 
     // --- [INTERPOLATION]

@@ -134,7 +134,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
     public override string Said(TState state, QuantityFormat format)
         => Read(state).Map(value => {
             Domain<T> domain = Domain(state);
-            return format.Culture.TextInfo.Listed([$"{Name} {domain.Written(format, value)}",
+            return format.Listed([$"{Name} {domain.Written(format, value)}",
                 .. domain.LandmarkAt(value).Map(static mark => mark.Name).Filter(static name => name.Length > 0).ToSeq()]);
         }).IfNone(Name);
 

@@ -119,7 +119,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     private static PlotPlane Viewport(PlotPlane fitted, Option<Interactions.Interaction.Navigate> navigation) => navigation.Bind(static held => held.Plane.Value).IfNone(fitted);
 
-    private string Caption(QuantityFormat format) => Title.IfNone(() => format.Culture.TextInfo.Listed(Series.Map(static held => held.Label)));
+    private string Caption(QuantityFormat format) => Title.IfNone(() => format.Listed(Series.Map(static held => held.Label)));
 
     private Option<(Axis Axis, AxisRange Range)> ColorFilter => Color.Bind(static color => color.Window.Map(range => (color.Axis, range)));
 
@@ -291,7 +291,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             guides.Filter(guide => guide.Along == held.Along && guide.Axis.IsNone).Choose(static guide => guide.Title).Head || held.Axis.Name,
             held.Axis) { Along = held.Along })
             + guides.Choose(static guide => guide.Axis.Map(axis => new AxisDescription(guide.Title || axis.Name, axis) { Along = guide.Along }));
-        Seq<string> notes = arranged.Map(held => format.Culture.TextInfo.Listed(
+        Seq<string> notes = arranged.Map(held => format.Listed(
                 Seq(held.Figure.Describe(held.Label, held.Plane.IfNone(plane), format).Description) + held.HistogramInfo.Map(Outside).IfNone([])))
             + activeProbe.Map(probe => s_messages.Write(format.Culture, "Chart.Probe", ("position", plane.Spoken(probe.Data, format)))).ToSeq();
         return new(title, axes, arranged.Map(static held => new SeriesDescription(held.Label, held.Figure))) {

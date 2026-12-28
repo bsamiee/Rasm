@@ -24,7 +24,7 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
 
     public override View Drawn(Context context) {
         bool open = Open.ForAll(static bound => bound.Value.IfNone(noneValue: false));
-        Key key = (Key || Open.Map(static bound => bound.Key) || Header.Key || Header.Title.Map(static Key (name) => new Key.Named(name))).IfNone(Slots.Handle);
+        Key key = (Key || Open.Map(static bound => bound.Key) || Header.Key || Header.Title.Map(static Key (name) => new Key.Named(name))).IfNone(View.Handle);
         Key toggleKey = new Key.Named(nameof(Open)).Under(key);
         Key bodyKey = new Key.Named(nameof(Content)).Under(key);
         bool titled = Header.Title.IsSome || Header.Summary.IsSome || Header.Icon.IsSome;

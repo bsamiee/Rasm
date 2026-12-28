@@ -260,7 +260,7 @@ file sealed record EffectOrder : Difference<EffectChain> {
     public override (Option<string> From, Option<string> To) Values(QuantityFormat format) {
         return (Listed(_before), Listed(_after));
 
-        string Listed(Seq<EffectPair> pairs) => format.Culture.TextInfo.Listed(pairs.Map(static pair => pair.After.Kind.Name));
+        string Listed(Seq<EffectPair> pairs) => format.Listed(pairs.Map(static pair => pair.After.Kind.Name));
     }
 
     public override Option<double> Share(EffectChain state)

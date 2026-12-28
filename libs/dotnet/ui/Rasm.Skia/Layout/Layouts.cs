@@ -172,7 +172,7 @@ internal static class Layouts {
             View.Flex { Views: var views } => Segments(views),
             View.Grid { Rows: var rows } => Segments(rows.Flatten()),
             View.Scroll { Content: var content } => Segments([content])
-                .Add((Slots.Handle, new View.Layers { Key = Slots.Handle, Style = StyleRole.Scrollbar }, 1)),
+                .Add((View.Handle, new View.Layers { Key = View.Handle, Style = StyleRole.Scrollbar }, 1)),
             View.Layers { Views: var views } => Segments(views),
             View.Fitted { First: var first, Others: var others } => Segments(first.Cons(others)),
             View.Opening { Owner: var owner } => Segments([owner]),

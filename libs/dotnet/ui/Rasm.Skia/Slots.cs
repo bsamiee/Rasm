@@ -1,13 +1,11 @@
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 
 namespace Rasm.Skia;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public static class Slots {
-    public static Key Handle { get; } = Named();
+internal static class Slots {
     internal static Key Edge { get; } = Named();
     internal static Key Tools { get; } = Named();
     internal static Key Notices { get; } = Named();

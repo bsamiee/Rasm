@@ -266,7 +266,7 @@ internal static class LightPoint {
             + sample.Distance.Map(distance => widget.Units.Format(distance)).ToSeq();
         Readout reading = new(new ReadoutRun.Text("■  ") { Accent = 1d, Size = Some<Scalar>(11d) },
             new ReadoutRun.Text(Stops(format, sample.Stops)) { Weight = Font.FontWeight.Semibold });
-        Readout surface = details.IsEmpty ? new() : new(new ReadoutRun.Text($"\n{string.Join($"{format.Culture.TextInfo.ListSeparator} ", details)}"));
+        Readout surface = details.IsEmpty ? new() : new(new ReadoutRun.Text($"\n{format.Listed(details)}"));
         Readout prior = workspace.Run.Running ? $"\n{Wording.Write(format.Culture, "Light.PassOld", ("view", workspace.Now.Label))}" : new Readout();
         Option<string> neutral = balance.Map(_ => Wording.Write(format.Culture, "Light.BalanceSample"));
         Readout correction = neutral.Map<Readout>(static label => $"\n{label}").IfNone(new Readout());

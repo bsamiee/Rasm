@@ -2,7 +2,6 @@ using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
@@ -110,7 +109,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
 
         View Menu() {
             Seq<Item<T>> picked = held.Mixed ? [] : choices.Rows.Filter(row => selected.Contains(row.Key)).Map(row => choices.Face(row.Item)).Strict();
-            Option<string> summary = picked.IsEmpty ? None : Some(context.Format.Culture.TextInfo.Listed(picked.Map(static item => item.Name)));
+            Option<string> summary = picked.IsEmpty ? None : Some(context.Format.Listed(picked.Map(static item => item.Name)));
             View face = picked is [var only] ? Choices<T>.Drawn(only)
                 : summary.Map<View>(static text => new Text(text) { Role = TypeRole.Body, MaxLines = 1 })
                     .IfNone(() => held.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder });

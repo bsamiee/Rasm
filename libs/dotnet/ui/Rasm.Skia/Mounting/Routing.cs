@@ -1,6 +1,5 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
-using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Figures;
@@ -352,7 +351,7 @@ internal static class Routing {
                select (entered with {
                    Pointers = entered.Pointers with { Nearest = Some(new Nearest(focus, toHashMap(read.Map(static held => (held.Series, held.Datum))))) },
                    Dispatch = entered.Dispatch.Requesting(new HostRequest.Announce(new Key.Path(focus),
-                       mount.Laid.Theme.Host.Format.Culture.TextInfo.Listed(read.Map(static held => held.Spoken)), AccessLive.Polite)),
+                       mount.Laid.Theme.Host.Format.Listed(read.Map(static held => held.Spoken)), AccessLive.Polite)),
                }).Handled;
 
         internal Mount Refocused(Option<Seq<Key>> node, Option<Seq<Key>> reveal = default) {

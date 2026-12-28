@@ -302,7 +302,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                Face = new Layers(new Layers { Style = StyleRole.Grip }) {
                    Style = ElementStyle.Styled(StyleRole.Handle, ViewStyle.Unpainted with { States = [(StyleState.Changed, ViewStyle.Unpainted)] }),
                }.Grown(),
-               Key = Slots.Handle.Under(column.Key),
+               Key = View.Handle.Under(column.Key),
                BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Icons = 1f }), Sizing.Fill),
            };
 
@@ -344,7 +344,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
     private Bound<Selection> Sorting(Context context, Seq<(Column<T> Column, ColumnLayout Layout)> shown, HashSet<Key> sortable) {
         Seq<(Key Column, ListSortDirection Direction)> sorts = Sorts;
         Selection selected = new Selection.Many(sorts.Map(static entry => entry.Column)) { Anchor = sorts.Head.Map(static entry => entry.Column) };
-        return new(new Key.Path(shown.Map(static held => held.Column.Key)), context.Format.Culture.TextInfo.Listed(shown.Map(static held => held.Column.Name)),
+        return new(new Key.Path(shown.Map(static held => held.Column.Key)), context.Format.Listed(shown.Map(static held => held.Column.Name)),
             Some(selected), edit => Sort.Filter(_ => edit.Phase == EditPhase.Commit).Map(sort => IO.lift(edit.Change(selected))
                 .Bind(next => next.Lead.ForAll(sortable.Contains) ? sort.Write(EditPhase.Commit, Ranked(sorts, next, sortable)) : unitIO)).IfNone(unitIO)) {
             Settable = Sort.Exists(static sort => sort.Settable),

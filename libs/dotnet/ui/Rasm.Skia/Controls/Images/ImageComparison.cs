@@ -123,7 +123,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
             (pictured, dividers, captions) => new Layers(pictured(None).Grown().Cons(dividers + captions)) { BoxSizing = Framed(aspect) }) with {
             Spoken = Accessible.Derived with {
                 Role = Shown is ComparisonMode.Difference ? AccessRole.Image : AccessRole.Group,
-                Label = context.Format.Culture.TextInfo.Listed(Pictures.Choose(static picture => picture.Name)),
+                Label = context.Format.Listed(Pictures.Choose(static picture => picture.Name)),
                 Orientation = Shown.Along,
             },
         };

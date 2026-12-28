@@ -115,7 +115,7 @@ public sealed record SeriesViewer<T>(Interaction.Navigate Navigation, Seq<Series
                            select (SequenceProjection.Strip(primary, StyleRole.Lane, seek) with { Guides = [new Guide(primary.Along)] })
                                .Stretched(primary.Along)).ToSeq();
         View chart = new Chart([]) {
-            Title = context.Format.Culture.TextInfo.Listed(layers.Map(static layer => layer.Source.Name)),
+            Title = context.Format.Listed(layers.Map(static layer => layer.Source.Name)),
             Plane = view,
             PlotStyle = new(StyleRole.Well),
             Color = mapped,
@@ -175,7 +175,7 @@ public sealed record SeriesViewer<T>(Interaction.Navigate Navigation, Seq<Series
                 Style = new(StyleRole.Well) { Rules = mapped.Map(static color => color.Rules).IfNone(StyleSheet.Empty) },
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.Image,
-                    Label = context.Format.Culture.TextInfo.Listed(AxisRange.Ends.Map(end =>
+                    Label = context.Format.Listed(AxisRange.Ends.Map(end =>
                         view.Spoken(view.Dimensions.Fold(Vector2.Zero, (at, held) => held.Along.With(at, end.Get(held.Axis.Domain))), context.Format))),
                 },
             };

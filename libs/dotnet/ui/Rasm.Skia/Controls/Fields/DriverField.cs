@@ -109,7 +109,7 @@ public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : V
             Spoken = (Accessible.Derived with {
                 Role = AccessRole.Handle,
                 Value = response.Knots.At(key).Map<AccessValue>(knot => new AccessValue.Text(
-                    format.Culture.TextInfo.Listed([format.Write(along.Notation, knot.At), new Domain<T>.Any().Written(format, knot.Value)]))),
+                    format.Listed([format.Write(along.Notation, knot.At), new Domain<T>.Any().Written(format, knot.Value)]))),
             }).Describing(Value),
         };
         return Value.Settable ? new Opening(marker, () => Editor(Value.Focused(

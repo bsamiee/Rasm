@@ -61,7 +61,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                     Spoken = (Accessible.Derived with {
                         Role = AccessRole.Handle,
                         Value = held.Knots.At(key).Map<AccessValue>(knot => new AccessValue.Text(
-                            format.Culture.TextInfo.Listed([format.Write(along.Notation, knot.At), format.Write(up.Notation, knot.Value)]))),
+                            format.Listed([format.Write(along.Notation, knot.At), format.Write(up.Notation, knot.Value)]))),
                     }).Describing(Value),
                 },
             }.Drawn(Plane, Behind

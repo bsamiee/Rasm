@@ -49,7 +49,7 @@ public static class CommandState {
 
     private sealed record Resolver<TState>(Snapshot<TState> State, Option<Property<TState>> Member, Seq<TState> Targets) : CommandReader<TState, CommandState<TState>> where TState : notnull {
         public override CommandState<TState> Read(Command<TState>.Change change) {
-            Key key = (change.Key || Member.Map(static member => member.Key)).IfNone(Slots.Handle);
+            Key key = (change.Key || Member.Map(static member => member.Key)).IfNone(View.Handle);
             Property<TState> owner = Member.IfNone(() => new Property<TState, Unit>(key, change.Name.IfNone(nameof(Command<>.Change)), static _ => None));
             Property<TState, Unit> preview = new(s_previewKey.Under(owner.Key), owner.Name, static _ => None);
             return (from unlocked in Unlocked(State, owner.Key, key)
@@ -77,7 +77,7 @@ public static class CommandState {
         public override Option<Seq<Row<TState>>> Read<T>(Command<TState>.Choose<T> offer) => OfferedRows(offer, State).ToOption();
     }
 
-    private static readonly Key.Path s_previewKey = new([Slots.Handle, new Key.Named(nameof(EditPhase.Preview))]);
+    private static readonly Key.Path s_previewKey = new([View.Handle, new Key.Named(nameof(EditPhase.Preview))]);
 
     internal static Snapshot<Unit> Stateless { get; } = new([unit], static (_, _) => unitIO);
 
@@ -109,7 +109,7 @@ public static class CommandState {
     internal static Fin<Seq<(T Value, Item<T> Face, Command<TState>.Change Command)>> Candidates<TState, T>(
         Command<TState>.Choose<T> offer, Snapshot<TState> state, Option<Property<TState>> member = default) where TState : notnull where T : notnull {
         Seq<TState> targets = Targets(state);
-        Key ownerKey = (member.Map(static property => property.Key) || offer.Key).IfNone(Slots.Handle);
+        Key ownerKey = (member.Map(static property => property.Key) || offer.Key).IfNone(View.Handle);
         Key offerKey = offer.Key.Map(key => key.Within(ownerKey) ? key : key.Under(ownerKey)).IfNone(ownerKey);
         Error missing = Fault.Of(SkiaReason.Missing, typeof(T));
         return from target in targets.Head.ToFin(Fault.Of(SkiaReason.Missing, typeof(TState)))

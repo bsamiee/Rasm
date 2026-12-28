@@ -123,6 +123,7 @@ public closed record View {
     private static readonly Entrance s_fade = new Entrance.Fade();
 
     public static View Empty { get; } = new Layers();
+    public static Key Handle { get; } = new Key.Slot(nameof(Handle));
 
     public Option<Key> Key { get; init; }
     public BoxSizing BoxSizing { get; init; } = BoxSizing.Content;
