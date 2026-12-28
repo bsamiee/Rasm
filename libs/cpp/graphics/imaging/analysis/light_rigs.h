@@ -55,7 +55,7 @@ ROWS(imaging_studio_card);
 
 typedef struct MEANING("Light from every side") SUBJECT(light) imaging_studio_sky {
     float level PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Light on a level card over the illuminance of the rig, 0 for no sky") USUAL(0.0F, 1.0F);
-    float horizon PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Light at the horizon over that overhead, a third under an overcast sky") USUAL(0.25F, 4.0F);
+    float horizon PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Light at the horizon over that overhead, 0.45 under an overcast sky") USUAL(0.25F, 4.0F);
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 40000.0F, "Glowing body whose color its light has, 0 for white") USUAL(2000.0F, 20000.0F);
     imaging_gel gel MEANING("Color of its light");
 } imaging_studio_sky;
@@ -70,10 +70,11 @@ typedef struct MEANING("Lamps and cards around a subject of any size") SUBJECT(l
     imaging_studio_card_rows cards;
 } imaging_studio_rig;
 
-typedef struct MEANING("Sun with the clear sky that comes with it, for a subject outdoors") SUBJECT(light) imaging_studio_day {
+typedef struct MEANING("Sun with the sky that comes with it, for a subject outdoors") SUBJECT(light) imaging_studio_day {
     float azimuth PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "The sun from the camera toward its right");
     float elevation PARAMETER(parameter_unit_radian, 0.0017453F, 1.5707964F, "The sun above the horizon. A low one is dimmer and redder") USUAL(0.0349066F, 1.5707964F);
-    float haze PARAMETER(parameter_unit_stop, -8.0F, 8.0F, "Light of the sky over that of a clear one") USUAL(0.0F, 3.0F);
+    float haze PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Optical depth of the dust and mist straight up, 0.084 on a clear day. It takes light from the sun and gives most of it to the sky")
+        USUAL(0.02F, 0.5F);
 } imaging_studio_day;
 
 typedef struct MEANING("Rig that follows a picture, which tells where its lights stood, their color and how bright they were beside each other") SUBJECT(light) imaging_rig_match {
