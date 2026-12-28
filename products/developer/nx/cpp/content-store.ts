@@ -2,7 +2,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path';
 import { FileLock, hashFile, hashObject } from '@nx/devkit/internal';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Clock, Effect, FileSystem, Hash, Number, Option, Order, Predicate, Record, Schedule, Schema, Struct } from 'effect';
+import { Array, Clock, Effect, FileSystem, Hash, Number, Option, Order, Predicate, Record, Ref, Schedule, Schema, Scope, Struct } from 'effect';
 import { UserDirectories } from 'effect/persistence';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -12,13 +12,13 @@ const RECENT_FIRST = Order.flip(Option.makeOrder(Order.Date));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Held = Schema.fromJsonString(Schema.Struct({ files: Schema.Record(Schema.String, Schema.String), text: Schema.String, failed: Schema.Boolean, blob: Schema.optionalKey(Schema.String) }));
+const CacheEntry = Schema.fromJsonString(Schema.Struct({ files: Schema.Record(Schema.String, Schema.String), text: Schema.String, failed: Schema.Boolean, blob: Schema.optionalKey(Schema.NullOr(Schema.String)) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const stripeOf = (key: string) => `${Math.abs(Hash.string(key)) % LOCK_STRIPES}`;
+const locked = <A, E, R>(folder: string, key: string, work: Effect.Effect<A, E, R>) => Effect.scoped(Effect.andThen(NxRuntime.lock(join(folder, `${Math.abs(Hash.string(key)) % LOCK_STRIPES}`)), work));
 const isRecord = (name: string) => extname(name) === '.json' && !basename(name, '.json').includes('.');
-const encodeHeld = Schema.encodeEffect(Held);
+const encodeEntry = Schema.encodeEffect(CacheEntry);
 
 const ContentStore = Effect.fnUntraced(function* (root: string, sharedPlaces?: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -30,60 +30,71 @@ const ContentStore = Effect.fnUntraced(function* (root: string, sharedPlaces?: s
     const blobs = join(store, 'blobs');
     yield* Effect.forEach([places, locks, blobLocks, blobs], (dir) => fs.makeDirectory(dir, { recursive: true }), { discard: true });
     const scratch = yield* fs.makeTempDirectoryScoped({ directory: store });
+    const temporary = Effect.map(Ref.getAndUpdate(Ref.makeUnsafe(0), Number.increment), (index) => join(scratch, `${index}`));
 
-    const free = Effect.sync(() => Array.makeBy(capacity, (index) => new FileLock(join(places, `${index}`))).find((lock) => lock.tryLock()));
-    const taken = Effect.scoped(Effect.andThen(NxRuntime.lock(join(places, 'line')), Effect.repeat(free, { until: Predicate.isNotUndefined, schedule: Schedule.spaced('50 millis') })));
-    const seat = <A, E, R>(work: Effect.Effect<A, E, R>) =>
-        Effect.scoped(
-            Effect.andThen(
-                Effect.acquireRelease(taken, (lock) => Effect.sync(() => lock?.unlock()), { interruptible: true }),
-                work,
-            ),
-        );
+    const permits = Array.makeBy(capacity, (index) => join(places, `${index}`));
+    const available = Effect.sync(() =>
+        permits
+            .values()
+            .map((path) => new FileLock(path))
+            .find((lock) => lock.tryLock()),
+    ).pipe(
+        Effect.tap((lock) => (lock === undefined ? Effect.void : Effect.addFinalizer(() => Effect.sync(() => lock.unlock())))),
+        Effect.uninterruptible,
+    );
+    const acquire = Effect.scopedWith((line) => Effect.andThen(Scope.provide(NxRuntime.lock(join(places, 'line')), line), Effect.repeat(available, { until: Predicate.isNotUndefined, schedule: Schedule.spaced('50 millis') })));
+    const withPermit = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.scoped(Effect.andThen(acquire, work));
 
     const releaseBlob = Effect.fnUntraced(function* (at: string) {
-        const meta = yield* Effect.option(NxWorkspace.decodeFile(Held, `${at}.json`));
+        const meta = yield* Effect.option(NxWorkspace.decodeFile(CacheEntry, `${at}.json`));
         const blob = Option.flatMapNullishOr(meta, Struct.get('blob'));
         yield* Option.match(blob, {
             onNone: () => Effect.void,
             onSome: (digest) => {
                 const blobPath = join(blobs, digest);
-                return NxRuntime.lock(join(blobLocks, stripeOf(digest))).pipe(
-                    Effect.andThen(
-                        fs.remove(at, { force: true }).pipe(
-                            Effect.andThen(fs.stat(blobPath)),
-                            Effect.flatMap(({ nlink }) => (Option.exists(nlink, (count) => count <= 1n) ? fs.remove(blobPath, { force: true }) : Effect.void)),
-                            Effect.ignore,
-                        ),
+                return locked(
+                    blobLocks,
+                    digest,
+                    fs.remove(at, { force: true }).pipe(
+                        Effect.andThen(fs.stat(blobPath)),
+                        Effect.flatMap(({ nlink }) => (Option.exists(nlink, (count) => count <= 1n) ? fs.remove(blobPath, { force: true }) : Effect.void)),
+                        Effect.ignore,
                     ),
-                    Effect.scoped,
                 );
             },
         });
     });
-    const recall = Effect.fnUntraced(function* (folder: string) {
+    const lookup = Effect.fnUntraced(function* (folder: string) {
         const hashes = new Map<string, string | null>();
         const records = (yield* NxWorkspace.listOptional(folder)).filter(isRecord);
-        const found = yield* Effect.findFirstFilter(records, (name) =>
-            NxWorkspace.decodeFile(Held, name, { root: folder }).pipe(
+        const found = yield* Effect.findFirstFilter(records, (name) => {
+            const at = join(folder, basename(name, '.json'));
+            return NxWorkspace.decodeFile(CacheEntry, name, { root: folder }).pipe(
                 Effect.filterOrFail(({ files }) => Record.every(files, (hash, file) => hashes.getOrInsertComputed(file, (path) => hashFile(resolve(root, path))) === hash)),
-                Effect.map((record) => ({ ...record, at: join(folder, basename(name, '.json')), reused: true })),
+                Effect.filterOrFail(({ blob }) => typeof blob !== 'string' || hashFile(at) === blob),
+                Effect.tap(({ blob }) => (blob === null ? fs.stat(at).pipe(Effect.filterOrFail(({ type }) => type === 'Directory')) : Effect.void)),
+                Effect.map((record) => ({ ...record, at, reused: true })),
                 Effect.result,
-            ),
-        );
+            );
+        });
         const now = (yield* Clock.currentTimeMillis) / 1000;
         yield* records.length > 1 ? Effect.forEach(Option.toArray(found), ({ at }) => fs.utimes(`${at}.json`, now, now), { discard: true }) : Effect.void;
         return found;
     });
-    const settled = (files: readonly string[], started: number) =>
-        Effect.forEach(files, (file) =>
-            Effect.option(fs.stat(resolve(root, file))).pipe(
-                Effect.map(Option.flatMap(Struct.get('mtime'))),
-                Effect.map(Option.filter((written) => written.getTime() < started)),
-                Effect.map(Option.flatMap(() => Option.fromNullishOr(hashFile(resolve(root, file))))),
-                Effect.map(Option.map((hash) => [file, hash] as const)),
-            ),
-        ).pipe(Effect.map(Option.all));
+    const digests = Effect.fnUntraced(function* (files: Option.Option<readonly string[]>, started: number, ended: number, generated?: Predicate.Predicate<string>) {
+        const pairs = yield* Effect.forEach(
+            yield* Effect.fromOption(files),
+            Effect.fnUntraced(function* (file) {
+                const path = resolve(root, file);
+                const digest = yield* Effect.fromNullishOr(hashFile(path));
+                const { mtime, birthtime } = yield* fs.stat(path);
+                const written = (yield* Effect.fromOption(mtime)).getTime();
+                const fresh = written <= ended && Option.exists(birthtime, (created) => created.getTime() >= started) && generated?.(yield* fs.realPath(path)) === true;
+                return yield* Effect.fromNullishOr(written < started || fresh ? ([file, digest] as const) : undefined);
+            }),
+        );
+        return Record.fromEntries(pairs);
+    }, Effect.option);
     const evict = Effect.fnUntraced(function* (folder: string, kept: string) {
         const entries = yield* NxWorkspace.listOptional(folder);
         const previous = entries.filter((name) => isRecord(name) && join(folder, name) !== `${kept}.json`);
@@ -101,82 +112,67 @@ const ContentStore = Effect.fnUntraced(function* (root: string, sharedPlaces?: s
         );
     });
     const storeOutput = Effect.fnUntraced(function* (output: string, at: string) {
-        const info = yield* fs.stat(output);
-        return yield* info.type === 'File'
-            ? Effect.gen(function* () {
-                  const digest = yield* Effect.fromNullishOr(hashFile(output)).pipe(Effect.orDie);
-                  const blobPath = join(blobs, digest);
-                  yield* NxRuntime.lock(join(blobLocks, stripeOf(digest))).pipe(
-                      Effect.andThen(
-                          Effect.gen(function* () {
-                              yield* Effect.when(
-                                  fs.rename(output, blobPath),
-                                  Effect.map(fs.exists(blobPath), (exists) => !exists),
-                              );
-                              yield* fs.remove(at, { recursive: true, force: true });
-                              yield* fs.link(blobPath, at);
-                              yield* fs.remove(output, { force: true });
-                          }),
-                      ),
-                      Effect.scoped,
-                  );
-                  return Option.some(digest);
-              })
-            : fs.remove(at, { recursive: true, force: true }).pipe(Effect.andThen(fs.rename(output, at)), Effect.as(Option.none<string>()));
+        const digest = (yield* fs.stat(output)).type === 'File' ? yield* Effect.fromNullishOr(hashFile(output)).pipe(Effect.orDie) : null;
+        yield* digest === null
+            ? fs.remove(at, { recursive: true, force: true })
+            : locked(
+                  blobLocks,
+                  digest,
+                  Effect.gen(function* () {
+                      const blob = join(blobs, digest);
+                      yield* hashFile(blob) === digest ? fs.remove(output) : fs.rename(output, blob);
+                      yield* fs.link(blob, output);
+                  }),
+              );
+        yield* fs.rename(output, at);
+        return { blob: digest };
     });
-    const sidecar = Effect.fnUntraced(function* <E, R>(at: string, name: string, make: () => Effect.Effect<{ readonly text: string; readonly failed: boolean }, E, R>) {
+    const publish = Effect.fnUntraced(function* (file: string, entry: typeof CacheEntry.Type) {
+        const staged = yield* temporary;
+        yield* fs.writeFileString(staged, yield* encodeEntry(entry));
+        yield* fs.rename(staged, file);
+    });
+    const sidecar = <E, R>(at: string, name: string, work: Effect.Effect<{ readonly text: string; readonly failed: boolean }, E, R>) => {
         const file = `${at}.${name}.json`;
-        const cached = yield* Effect.option(NxWorkspace.decodeFile(Held, file));
-        return yield* Option.match(cached, {
-            onSome: Effect.succeed,
-            onNone: Effect.fnUntraced(function* () {
-                const made = yield* make();
-                const record = { ...made, files: {} };
-                yield* !made.failed && (yield* fs.exists(`${at}.json`))
-                    ? Effect.gen(function* () {
-                          const staged = yield* fs.makeTempFileScoped({ directory: scratch });
-                          yield* fs.writeFileString(staged, yield* encodeHeld(record));
-                          yield* fs.rename(staged, file).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void));
-                      }).pipe(Effect.scoped)
-                    : Effect.void;
-                return record;
-            }),
-        });
-    });
+        const inspect = withPermit(work);
+        const save = inspect.pipe(Effect.tap((report) => (report.failed ? Effect.void : publish(file, { ...report, files: {} }))));
+        return dirname(at) === scratch ? inspect : locked(locks, file, NxWorkspace.decodeFile(CacheEntry, file).pipe(Effect.catch(() => save)));
+    };
 
     return {
         capacity,
-        seat,
+        withPermit,
         sidecar,
-        remember: Effect.fnUntraced(function* <E, R>(key: string, make: (output: string) => Effect.Effect<{ readonly started: number; readonly files: Option.Option<readonly string[]>; readonly text: string; readonly failed: boolean }, E, R>) {
+        getOrCompute: <E, R>(key: string, make: (output: string) => Effect.Effect<{ readonly files: Option.Option<readonly string[]>; readonly text: string; readonly failed: boolean }, E, R>, generated?: Predicate.Predicate<string>) => {
             const folder = join(store, key.slice(0, 2), key);
             const produce = Effect.gen(function* () {
-                const output = join(scratch, key);
-                const { files, started, ...made } = yield* make(output);
-                const read = yield* files.pipe(
-                    Option.map((paths) => settled(paths, started)),
-                    Effect.transposeOption,
-                    Effect.map(Option.flatten),
-                );
-                const kept = { ...made, files: Record.fromEntries(Option.getOrElse(read, () => Option.getOrElse(files, () => []).map((file) => [file, ''] as const))) };
+                const output = yield* temporary;
+                const [started, { files, ...made }, ended] = yield* withPermit(Effect.all([Clock.currentTimeMillis, make(output), Clock.currentTimeMillis]));
+                const read = yield* digests(files, started, ended, generated);
+                const kept = {
+                    ...made,
+                    files: Option.getOrElse(read, () =>
+                        Struct.Record(
+                            Option.getOrElse(files, () => []),
+                            '',
+                        ),
+                    ),
+                };
                 const at = Option.isNone(read) ? output : join(folder, hashObject(kept.files));
                 const keep = Effect.gen(function* () {
                     yield* fs.makeDirectory(folder, { recursive: true });
-                    const blob = (yield* fs.exists(output)) ? yield* storeOutput(output, at) : Option.none<string>();
-                    yield* fs.writeFileString(`${output}.json`, yield* encodeHeld({ ...kept, ...Record.getSomes({ blob }) }));
-                    yield* fs.rename(`${output}.json`, `${at}.json`);
+                    const artifact = (yield* fs.exists(output)) ? yield* storeOutput(output, at) : {};
+                    yield* publish(`${at}.json`, { ...kept, ...artifact });
                     yield* evict(folder, at);
                 });
                 yield* Option.isNone(read) ? Effect.void : keep;
                 return { ...kept, at, reused: false };
             });
-            const load = Effect.flatMap(recall(folder), Option.match({ onNone: () => produce, onSome: Effect.succeed }));
-            return yield* NxRuntime.lock(join(locks, stripeOf(key))).pipe(
-                Effect.andThen(load),
+            const load = Effect.flatMap(lookup(folder), Option.match({ onNone: () => produce, onSome: Effect.succeed })).pipe(
                 Effect.tap(({ at }) => (dirname(at) === folder ? fs.link(`${at}.json`, join(scratch, `${key}.${basename(at)}.json`)).pipe(Effect.catchReason('PlatformError', 'AlreadyExists', () => Effect.void)) : Effect.void)),
-                Effect.scoped,
             );
-        }),
+            return locked(locks, key, load);
+        },
     };
 });
 

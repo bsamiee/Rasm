@@ -8,7 +8,7 @@ import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { inheritProcess } from '@rasm/process/inheritance';
 import { runProcess } from '@rasm/process/run';
-import { Array, type Cause, Clock, Duration, Effect, FileSystem, Match, MutableRef, Option, Pool, Predicate, Pull, Queue, Schema, ScopedCache, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, type Cause, Duration, Effect, FileSystem, Match, MutableRef, Option, Pool, Predicate, Pull, Queue, Schema, ScopedCache, Stream, String, Struct, UndefinedOr } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { ContentStore } from '#/content-store';
 import { Includes } from '#/includes';
@@ -18,7 +18,6 @@ import { Includes } from '#/includes';
 const LEVELS = ['error', 'warning', 'notice', 'hint'] as const;
 const HEADER_END = Buffer.from('\r\n\r\n');
 const CONTENT_LENGTH = /^content-length:\s*(?<length>\d+)/imv;
-const DRIVER = [import.meta.url, import.meta.resolve('#/includes')].map((url) => hashFile(fileURLToPath(url)));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -69,13 +68,14 @@ const frames = (held: Buffer, piece: Uint8Array) => {
 
 const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
     const fs = yield* FileSystem.FileSystem;
-    const { capacity, seat, remember } = yield* ContentStore(root);
+    const { capacity, withPermit, getOrCompute } = yield* ContentStore(root);
     const { stdout } = yield* runProcess(['clangd', '--version'], { cwd: root });
     const { stdout: listed } = yield* runProcess(['git', 'ls-files', '-coz', '--exclude-standard', '--', ...Includes.extensions.map((extension) => `*.${extension}`)], { cwd: root });
     const { roots, located } = new Includes({ root });
     const workspace = new RegExp(`(?:${roots.map(RegExp.escape).join('|')})(?=[${RegExp.escape(sep + delimiter)}="']|$)`, 'gv');
     const normalized = (word: string) => word.split(workspace);
-    const identity = [DRIVER, stdout, [...Includes.environment, 'CMAKE_SYSTEM_ENVIRONMENT_ID', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'].map((name) => UndefinedOr.map(process.env[name], normalized))];
+    const driver = [import.meta.url, import.meta.resolve('#/includes')].map((url) => hashFile(fileURLToPath(url)));
+    const identity = [driver, stdout, [...Includes.environment, 'CMAKE_SYSTEM_ENVIRONMENT_ID', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'].map((name) => UndefinedOr.map(process.env[name], normalized))];
     const entries = yield* UndefinedOr.match(database, { onUndefined: () => Effect.succeed([]), onDefined: (path) => NxWorkspace.decodeFile(Commands, path, { root }) });
     const commands = Map.groupBy(entries, ({ directory, file }) => located(resolve(root, directory, file)));
     const shaders = commands.keys().filter((file) => extname(file) === '.metal');
@@ -173,21 +173,18 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
             });
             const read = diagnosed(file, config);
             const report = yield* Option.match(invocation, {
-                onNone: () => Effect.map(seat(read), (text) => ({ text, reused: false })),
+                onNone: () => Effect.map(withPermit(read), (text) => ({ text, reused: false })),
                 onSome: ({ directory, flags }) =>
-                    remember(hashObject([identity, file, configs, located(directory), flags.map(normalized)]), () =>
-                        seat(
-                            Effect.gen(function* () {
-                                const started = yield* Clock.currentTimeMillis;
-                                const text = yield* read;
-                                const paths = yield* scan(directory, flags);
-                                const files = paths.pipe(
-                                    Option.filter((dependencies) => dependencies.includes(file)),
-                                    Option.map((dependencies) => [...dependencies, ...configs]),
-                                );
-                                return { started, text, failed: text !== '', files };
-                            }),
-                        ),
+                    getOrCompute(hashObject([identity, file, configs, located(directory), flags.map(normalized)]), () =>
+                        Effect.gen(function* () {
+                            const text = yield* read;
+                            const paths = yield* scan(directory, flags);
+                            const files = paths.pipe(
+                                Option.filter((dependencies) => dependencies.includes(file)),
+                                Option.map((dependencies) => [...dependencies, ...configs]),
+                            );
+                            return { text, failed: text !== '', files };
+                        }),
                     ),
             });
             return { file, text: report.text, reused: report.reused };
