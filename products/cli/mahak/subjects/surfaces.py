@@ -16,8 +16,7 @@ from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive
 from rasm.records.files import RecordFile
 from rasm.records.iterables import grouped
-from rasm.records.names import words
-from rasm.textures.materials.texture_sets import MapKind, TextureSet
+from rasm.textures.materials.texture_sets import texture_files, TextureSet
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -161,31 +160,21 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
 
     @staticmethod
     def recognized(files: Iterable[Path], /) -> bool:
-        """Whether the names of some pictures tell the maps of one surface: its relief, or a color beside another map.
-
-        Returns:
-            True for a map set. A last letter counts only beside both a color and a normal, as `wall-n.jpg` can be its north side and `wall-d.jpg` the fourth picture of it.
-        """
-
-        def lettered(file: Path, /) -> bool:
-            return MapKind.of(file) is not None and MapKind.of(Path("_".join(word for word in words(file.stem) if len(word) > 1))) is None
-
-        told = {file: kind for file, kind in MapKind.of_files(files).items() if kind is not None}
-        roles = frozenset(told.values())
-        held = roles if {MapKind.BASE_COLOR, MapKind.NORMAL} <= roles else frozenset(kind for file, kind in told.items() if not lettered(file))
-        return not held.isdisjoint({MapKind.DISPLACEMENT, MapKind.NORMAL, MapKind.NORMAL_DX, MapKind.BUMP}) or (MapKind.BASE_COLOR in held and len(held) > 1)
+        """Whether the names of some pictures tell the maps of one surface: its relief, or a color beside another map."""
+        told = tuple(file for file in texture_files(files).default_value({}).values() if file is not None)
+        return any(file.holds("slope") or file.holds("height") for file in told) or (len(told) > 1 and any(file.holds("base_color") for file in told))
 
     @property
     def files(self) -> tuple[Path, ...]:
         """Every map once, a packed one included."""
-        return tuple(dict.fromkeys(self.textures.files.values()))
+        return tuple(self.textures.files)
 
     @property
     def description(self) -> str:
         """The maps it holds, the meters they span and the files no map was read from."""
         extent = self.provenance.settings.get("width") or ("of unknown width" if self.textures.size is None else f"{self.textures.size[0]:g} m across")
         unread = f"without {', '.join(file.name for file in self.textures.unmatched)}, which names no map" if self.textures.unmatched else ""
-        return ", ".join(filter(None, (f"maps of {', '.join(kind.name.casefold().replace('_', ' ') for kind in self.textures.files)}", extent, unread)))
+        return ", ".join(filter(None, (f"maps of {', '.join(file.suffix.replace('_', ' ') for file in self.textures.files.values())}", extent, unread)))
 
     def lacking(self, _: Medium | None, /) -> tuple[str, ...]:
         """What it leaves unsaid of itself, apart from the renderer that will draw it."""

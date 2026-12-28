@@ -1,12 +1,11 @@
 """Texture files shaded as an OpenPBR or Principled surface."""
 
 from collections.abc import Callable, Iterable, Mapping
-from functools import reduce
-from itertools import groupby
+from functools import partial, reduce
 from math import copysign
 from pathlib import Path
 from types import MappingProxyType
-from typing import ClassVar, Literal, Self
+from typing import ClassVar, Final, Literal, Self
 
 import bpy
 import msgspec
@@ -15,12 +14,17 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.image_data.images import udim_path
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.surfaces.closures import bsdf
+from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.normals import bump, displacement, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, ImagePlane, ImageSource
 from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
-from rasm.records.faults import accumulated, Outcome
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Finite, Unit
-from rasm.textures.materials.texture_sets import MapKind
+from rasm.textures.materials.texture_sets import texture_files, TextureFile, upright
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_BUMP: Final = "bump"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -28,7 +32,7 @@ from rasm.textures.materials.texture_sets import MapKind
 class Textured(msgspec.Struct, frozen=True, kw_only=True):
     """Texture files by the map each holds, and how they lie on a surface.
 
-    - `maps`: Path of each map, a `<UDIM>` path where it has tiles
+    - `maps`: Path of each file by what its channels hold, a `<UDIM>` path where it has tiles
     - `openpbr`: Shade with OpenPBR, else with Principled
     - `projection`: `FLAT` along the UV map, or `BOX` from the six sides of the object, which `projection_blend` fades into each other
     - `repeat`: Repetitions along U and V, a negative one mirrored
@@ -39,7 +43,7 @@ class Textured(msgspec.Struct, frozen=True, kw_only=True):
     """
 
     ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="textured", persistence=Persistence.USED, single=False)
-    maps: Mapping[MapKind, str] = msgspec.field(default_factory=dict)
+    maps: Mapping[TextureFile, str] = msgspec.field(default_factory=dict)
     openpbr: bool = True
     projection: Literal["FLAT", "BOX"] = "FLAT"
     projection_blend: Unit = 0.0
@@ -51,61 +55,81 @@ class Textured(msgspec.Struct, frozen=True, kw_only=True):
     normal_base: Literal["ORIGINAL", "DISPLACED"] | None = None
 
     @classmethod
-    def from_paths(cls, paths: Iterable[Path], /, *, names: Mapping[MapKind, tuple[str, ...]] = MappingProxyType({})) -> Outcome[tuple[Self, tuple[Path, ...]]]:
-        """Sorts files by the map their names tell, `names` adding words to it. Two tiles of one map stand for its whole UDIM set.
+    def from_paths(cls, paths: Iterable[Path], /, *, names: Mapping[str, tuple[str, ...]] = MappingProxyType({})) -> Outcome[tuple[Self, tuple[Path, ...]]]:
+        """Sorts files by what their names tell, `names` adding words to a kind of file. Two tiles of one kind stand for its whole UDIM set.
 
         Returns:
-            The set, and files whose names tell no map.
+            The set, and files whose names tell nothing.
         """
-        classified = MapKind.of_files(paths, names=names)
-        unmatched = tuple(path for path, kind in classified.items() if kind is None)
-        ordered = sorted((kind, path) for path, kind in classified.items() if kind is not None)
-        bindings = (udim_path(*(path for _, path in rows)).map(lambda source: (kind, source)) for kind, rows in groupby(ordered, key=lambda pair: pair[0]))
-        return accumulated(bindings).map(lambda pairs: (cls(maps=dict(pairs)), unmatched))
 
-    def outputs(self, *, sources: Mapping[MapKind, ImageSource] = MappingProxyType({})) -> dict[str, Input]:
+        def bound(told: Mapping[Path, TextureFile | None], /) -> Outcome[tuple[Self, tuple[Path, ...]]]:
+            groups = {file: tuple(path for path, held in told.items() if held == file) for file in dict.fromkeys(told.values()) if file is not None}
+            rows = accumulated(combined(upright(held[0], file), udim_path(*held)).map(lambda layout, source: (layout, source)) for file, held in groups.items())
+            return rows.map(lambda pairs: (cls(maps=dict(pairs)), tuple(path for path, file in told.items() if file is None)))
+
+        return texture_files(paths, names=names).bind(bound)
+
+    def outputs(self, *, sources: Mapping[TextureFile, ImageSource] = MappingProxyType({})) -> dict[str, Input]:
         """Builds the `surface` and what gives the mesh its `displacement`, as `install_surface` takes them, `sources` showing an image in place of a file."""
-        bindings: dict[MapKind, ImageSource] = {**{member: Path(path) for member, path in self.maps.items()}, **sources}
-        deforms = self.displacement_scale is not None and MapKind.DISPLACEMENT in bindings
+        files: dict[TextureFile, ImageSource] = {**{file: Path(path) for file, path in self.maps.items()}, **sources}
+        deforms = self.displacement_scale is not None and any(file.holds("height") and file.suffix != _BUMP for file in files)
         placed = _placed(self, self.normal_base or ("ORIGINAL" if deforms else "DISPLACED"))
-        rgba: tuple[Component, ...] = ("Red", "Green", "Blue", "Alpha")
-        packed = {role: placed(member, source, rgba[lane]) for member, source in bindings.items() for lane, role in member.lanes.items()}
-        maps = packed | {member: placed(member, source, None) for member, source in bindings.items() if not member.lanes}
-        normal = maps.get(MapKind.NORMAL) or maps.get(MapKind.NORMAL_DX)
-        height, gloss, displaced = map(maps.get, (MapKind.BUMP, MapKind.GLOSS, MapKind.DISPLACEMENT))
-        base = bindings.get(MapKind.BASE_COLOR) if self.opacity_channel == "Alpha" and MapKind.ALPHA not in maps else None
-        terms = {
-            MapKind.ROUGHNESS.input: None if gloss is None else 1.0 - gloss,
-            MapKind.ALPHA.input: None if base is None else placed(MapKind.BASE_COLOR, base, "Alpha"),
-            "emission_luminance": 1.0 if MapKind.EMISSION in maps else None,
-            "geometry_normal": normal if height is None else bump(height, normal=normal),
-            **{member.input: value for member, value in maps.items() if member.input},
-        }
+        ranked = sorted(files.items(), key=lambda row: not any(lane.inverted for lane in row[0].lanes))
+        read = {term: value for file, source in ranked for term, value in _terms(file, partial(placed, file, source)).items()}
+        height, relief, facing = read.get(_BUMP), read.get("height"), read.get("geometry_normal")
+        clear = next((placed(file, source, "Alpha") for file, source in files.items() if file.holds("base_color")), None) if self.opacity_channel == "Alpha" else None
+        weights = {weight: 1.0 for color, weight in (("emission_color", "emission_luminance"), ("fuzz_color", "fuzz_weight"), ("subsurface_color", "subsurface_weight")) if color in read}
+        shown = {term: value for term, value in read.items() if term not in {_BUMP, "height"}}
+        terms = {**weights, "geometry_opacity": clear, **shown, "geometry_normal": facing if height is None else bump(height, normal=facing)}
         return {
             "surface": bsdf(terms, kind=bpy.types.ShaderNodeBsdfOpenPBR if self.openpbr else bpy.types.ShaderNodeBsdfPrincipled),
-            "displacement": displacement(displaced, scale=self.displacement_scale, midlevel=self.midlevel) if displaced is not None and deforms else None,
+            "displacement": displacement(relief, scale=self.displacement_scale, midlevel=self.midlevel) if deforms and relief is not None else None,
         }
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Callable[[MapKind, ImageSource, Component | None], Expr]:
+def _terms(file: TextureFile, placed: Callable[[Component | None], Expr], /) -> dict[str, Expr]:
+    """Names what the channels of a file hold as OpenPBR does, with the `height` and the bumps it has no input for."""
+    rgba: tuple[Component, ...] = ("Red", "Green", "Blue", "Alpha")
+    shared = {"slope": "geometry_normal", "coat_slope": "geometry_coat_normal", "anisotropy": "specular_roughness_anisotropy"}
+
+    def named(name: str, index: int, /) -> str:
+        return name.replace("_color", "_weight") if index == 3 else _BUMP if (name, file.suffix) == ("height", _BUMP) else shared.get(name, name)
+
+    def valued(position: int, /) -> Expr:
+        value = placed(rgba[position] if len(file.lanes) > 1 else None)
+        return 1.0 - value if file.lanes[position].inverted else value
+
+    first = file.lanes[0]
+    whole = {named(first.stored[0], 0): placed(None)} if file.color or _convention(file) is not None else {}
+    apart = {named(*lane.stored): valued(position) for position, lane in enumerate(file.lanes) if not whole or lane.stored[0] != first.stored[0]}
+    return {term: value for term, value in (apart | whole).items() if term in {"height", _BUMP, *SurfaceFields.__struct_fields__}}
+
+
+def _convention(file: TextureFile, /) -> Literal["OPENGL", "DIRECTX"] | None:
+    """Way the green channel of a normal map runs, `None` for any other file."""
+    upward = next((lane for lane in file.lanes if lane.stored in {("slope", 1), ("coat_slope", 1)}), None)
+    return None if upward is None else "DIRECTX" if upward.inverted else "OPENGL"
+
+
+def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Callable[[TextureFile, ImageSource, Component | None], Expr]:
     mirror_u, mirror_v = (copysign(1.0, scale) for scale in setup.repeat)
 
-    def sampled(member: MapKind, source: ImageSource, coordinates: Expr, component: Component | None, /) -> Expr:
-        settings = ImageSettings() if member in {MapKind.BASE_COLOR, MapKind.EMISSION} else DATA_SETTINGS
+    def sampled(file: TextureFile, source: ImageSource, coordinates: Expr, component: Component | None, /) -> Expr:
+        settings = ImageSettings() if file.color else DATA_SETTINGS
         image = image_texture(source, coordinates, settings=settings if isinstance(source, Path | ImagePlane) else None)
-        channel: Component | None = "Alpha" if member is MapKind.ALPHA and setup.opacity_channel == "Alpha" else component
+        channel: Component | None = "Alpha" if len(file.lanes) == 1 and file.holds("geometry_opacity") and setup.opacity_channel == "Alpha" else component
         return image[channel] if channel is not None else image
 
     if setup.projection == "FLAT":
         uv, _ = uv_frame(setup.uv_map)
         coordinates = uv if setup.repeat == (1.0, 1.0) else vector_math("MULTIPLY", uv, (*setup.repeat, 1.0))
 
-        def flat(member: MapKind, source: ImageSource, component: Component | None, /) -> Expr:
-            color = sampled(member, source, coordinates, component)
-            if (convention := member.convention) is None:
+        def flat(file: TextureFile, source: ImageSource, component: Component | None, /) -> Expr:
+            color = sampled(file, source, coordinates, component)
+            if (convention := _convention(file)) is None:
                 return color
             encoded = color if mirror_u == mirror_v == 1.0 else vector_math("MULTIPLY_ADD", color, (mirror_u, mirror_v, 1.0), ((1.0 - mirror_u) * 0.5, (1.0 - mirror_v) * 0.5, 0.0))
             return tangent_normal(encoded, uv_map=setup.uv_map, convention=convention, base=base)
@@ -135,9 +159,9 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
     px, py, pz = position["X"], position["Y"], position["Z"]
     frames = (frame(normal["X"], py, pz, axis_y, axis_z), frame(-normal["Y"], px, pz, axis_x, axis_z), frame(-normal["Z"], py, px, axis_y, axis_x))
 
-    def box(member: MapKind, source: ImageSource, component: Component | None, /) -> Expr:
-        colors = tuple(sampled(member, source, coordinates, component) for coordinates, _, _ in frames)
-        if (convention := member.convention) is None:
+    def box(file: TextureFile, source: ImageSource, component: Component | None, /) -> Expr:
+        colors = tuple(sampled(file, source, coordinates, component) for coordinates, _, _ in frames)
+        if (convention := _convention(file)) is None:
             return mix(c / (a + b + c), mix(b / (a + b), colors[0], colors[1]), colors[2])
 
         reference = normal if base == "DISPLACED" else shading_vector(tangent_normal((0.5, 0.5, 1.0, 1.0), uv_map=setup.uv_map, base=base), vector_type="NORMAL", to="OBJECT")

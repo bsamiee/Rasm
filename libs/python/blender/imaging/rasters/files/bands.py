@@ -1,4 +1,4 @@
-"""OpenEXR files written a band of rows at a time, for images larger than memory."""
+"""Image files written a band of rows at a time, for images larger than memory."""
 
 from collections.abc import Mapping
 from contextlib import ExitStack
@@ -6,53 +6,73 @@ from functools import partial
 from mmap import mmap
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Self
+from typing import Final, Self
 
-from expression import Error, Ok, option
+from expression import Error, Ok, Some
 from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+import PyOpenColorIO
 
-from rasm.rasters.files.formats import Deflate
+from rasm.rasters.files.formats import Deflate, Storage
+from rasm.rasters.files.images import tagged_output, Tags
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, make_folder
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_LOSSLESS: Final = Storage(compression=Some(Deflate()))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class BandFile(msgspec.Struct, frozen=True, eq=False):
-    """A full-precision OpenEXR file that takes its rows in bands from the top down and appears at its path once it is whole."""
+    """An image file that takes its rows in bands from the top down and appears at its path once it is whole."""
 
     path: Path
     stage: Path
     output: OpenImageIO.ImageOutput
+    storage: Storage
 
     @classmethod
-    def open(cls, scope: ExitStack, path: Path, shape: tuple[int, int], channels: tuple[str, ...], attributes: Mapping[str, str], /) -> Outcome[Self]:
-        """Starts a file of `shape` rows and columns. What it holds goes with the scope unless it is published."""
+    def open(
+        cls,
+        scope: ExitStack,
+        path: Path,
+        shape: tuple[int, int],
+        channels: tuple[str, ...],
+        attributes: Mapping[str, str | float],
+        /,
+        *,
+        storage: Storage = _LOSSLESS,
+        colorspace: str = PyOpenColorIO.ROLE_DATA,
+        config: PyOpenColorIO.Config | None = None,
+    ) -> Outcome[Self]:
+        """Starts a file of `shape` rows and columns in the format its path names, straight pixels at full precision unless `storage` says otherwise. What it holds goes with the scope unless it is published."""
         rows, columns = shape
-        spec = OpenImageIO.ImageSpec(columns, rows, len(channels), OpenImageIO.FLOAT)
-        spec.channelnames, spec.alpha_channel = channels, -1
-        for name, text in attributes.items():
-            spec.attribute(name, text)
-        for name, kind, value in Deflate().attributes:
-            spec.attribute(name, kind, value)
 
-        def started(folder: Path, output: OpenImageIO.ImageOutput, /) -> Outcome[Self]:
-            held = cls(path, folder / path.name, output)
+        def started(folder: Path, prepared: tuple[OpenImageIO.ImageOutput, Tags], /) -> Outcome[Self]:
+            output, tags = prepared
+            spec = OpenImageIO.ImageSpec(columns, rows, len(channels), OpenImageIO.TypeDesc(storage.depth.basetype))
+            spec.channelnames, spec.alpha_channel = channels, channels.index("A") if "A" in channels else -1
+            for name, value in attributes.items():
+                spec.attribute(name, value)
+            for name, kind, value in tags:
+                spec.attribute(name, kind, value)
+            held = cls(path, folder / path.name, output, storage)
             scope.callback(output.close)
             return held._answered(done=output.open(str(held.stage), spec)).map(lambda _: held)
 
-        output = option.of_optional(OpenImageIO.ImageOutput.create("openexr")).to_result_with(lambda: Fault.of(Reason.UNWRITABLE, path, OpenImageIO.geterror()))
+        prepared = tagged_output(path, colorspace, len(channels), storage, config or PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest"), straight=True)
         hidden = catch(TemporaryDirectory, exception=OSError)
         folder = make_folder(path.parent).bind(lambda parent: hidden(dir=parent, prefix=".", ignore_cleanup_errors=True).map_error(partial(Fault.of, Reason.UNWRITABLE, path)))
-        return combined(folder.map(lambda held: Path(scope.enter_context(held))), output).bind(started)
+        return combined(folder.map(lambda held: Path(scope.enter_context(held))), prepared).bind(started)
 
     def write(self, top: int, pixels: NDArray[numpy.float32], /) -> Outcome[None]:
         """Writes a band whose first row is `top`."""
-        return self._answered(done=self.output.write_scanlines(top, top + len(pixels), 0, pixels))
+        return self._answered(done=self.output.write_scanlines(top, top + len(pixels), 0, self.storage.stored(pixels, straight=True)))
 
     def publish(self, blank: str = "", text: str = "", /) -> Outcome[Path]:
         """Closes the file and puts it at its path, `text` in place of an equally long `blank` its header held until the texels were known."""

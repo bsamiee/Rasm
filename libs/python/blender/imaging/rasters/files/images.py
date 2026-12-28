@@ -28,6 +28,7 @@ from rasm.records.files import atomic_write
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type CicpCode = tuple[int, int, int, int]
+type Tags = tuple[tuple[str, OpenImageIO.TypeDesc, object], ...]
 
 INTEROP_TO_CICP: Final[Mapping[str, CicpCode]] = MappingProxyType({
     "g22_rec709_display": (1, 4, 0, 1),
@@ -47,7 +48,7 @@ class Subimage(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     spec: OpenImageIO.ImageSpec
     pixels: Callable[[], Outcome[Buffer | OpenImageIO.ImageInput | OpenImageIO.DeepData]]
-    attributes: tuple[tuple[str, OpenImageIO.TypeDesc, object], ...] = ()
+    attributes: Tags = ()
 
 
 class DisplayPart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -179,29 +180,17 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             Path, `OUTSIDE` for an unsupported format, depth, or codec, `UNREADABLE` for profile IO, or `UNWRITABLE` for output.
         """
-        (height, width, channels), coded = self.pixels.shape, storage.depth in {Depth.UINT8, Depth.UINT16}
-        space = named_space(config, self.colorspace)
-        raw = space.filter(PyOpenColorIO.ColorSpace.isData).is_some()
-        identifier = space.map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
-        bt709_transfer = 1
+        height, width, channels = self.pixels.shape
+        raw = named_space(config, self.colorspace).filter(PyOpenColorIO.ColorSpace.isData).is_some()
 
-        def subimages(icc: Option[bytes], output: OpenImageIO.ImageOutput) -> tuple[Subimage, ...]:
-            tagged = not raw and bool(output.supports("cicp"))
+        def subimages(tags: Tags, output: OpenImageIO.ImageOutput) -> tuple[Subimage, ...]:
             preserve = self._positioned and output.supports("displaywindow") and (output.supports("negativeorigin") or min(self.header.x, self.header.y, self.header.full_x, self.header.full_y) >= 0)
             display = self.header.roi_full
             dropped = {"oiio", "iccprofile", "cicp", "colorinteropid", "chromaticities", "compression", "compressionquality"} | ({row.name for row in Format.readable()} - {output.format_name()})
             attributes = (
                 *((held.name, held.type, held.value) for held in self.header.extra_attribs if held.name.partition(":")[0].lower() not in dropped),
                 *((name, OpenImageIO.TypeString, text) for name, text in fields.items()),
-                *storage.attributes,
-                ("oiio:UnassociatedAlpha", OpenImageIO.TypeInt, int(coded or straight or raw)),
-                ("tiff:half", OpenImageIO.TypeInt, 1),
-                *(("ICCProfile", OpenImageIO.TypeDesc(f"uint8[{len(data)}]"), numpy.frombuffer(data, numpy.uint8)) for data in icc.to_list() if channels >= 3),
-                *(
-                    ("CICP", OpenImageIO.TypeDesc("int[4]"), code)
-                    for code in identifier.filter(lambda _: tagged).bind(lambda name: cicp_code(name, color_config)).filter(lambda code: code[1] != bt709_transfer).to_list()
-                ),
-                *(("colorInteropID", OpenImageIO.TypeString, name) for name in identifier.filter(lambda _: not tagged).to_list()),
+                *tags,
             )
             size = (display.width, display.height) if self._positioned and not preserve else (width, height)
             spec = OpenImageIO.ImageSpec(*size, channels, OpenImageIO.TypeDesc(storage.depth.basetype))
@@ -213,10 +202,10 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             values = Ok(self.pixels) if preserve else self.display_pixels()
             return (Subimage(spec=spec, attributes=attributes, pixels=lambda: values.map(lambda held: storage.stored(held, alpha_channel=self.alpha_channel, straight=straight or raw))),)
 
-        def encode(output: OpenImageIO.ImageOutput, icc: Option[bytes]) -> Outcome[pathlib.Path]:
-            return atomic_write(path, lambda stage: encode_subimages(path, stage, output, subimages(icc, output)))
+        def encode(output: OpenImageIO.ImageOutput, tags: Tags) -> Outcome[pathlib.Path]:
+            return atomic_write(path, lambda stage: encode_subimages(path, stage, output, subimages(tags, output)))
 
-        return combined(Format.output(path).bind(lambda pair: pair[0].stored(storage).map(lambda _: pair[1])), Ok(NOTHING) if raw else profile(config, self.colorspace)).bind(encode)
+        return tagged_output(path, self.colorspace, channels, storage, config, color_config=color_config, straight=straight).bind(lambda held: encode(*held))
 
     def display_pixels(self) -> Outcome[NDArray[numpy.float32]]:
         """Places the data window on the display canvas, filling uncovered pixels with zero."""
@@ -595,6 +584,34 @@ def write_codes(path: pathlib.Path, codes: NDArray[numpy.uint8 | numpy.uint16], 
 
 
 # --- [COLOR_TAGS]
+
+
+def tagged_output(
+    path: pathlib.Path, colorspace: str, channels: int, storage: Storage, config: PyOpenColorIO.Config, /, *, color_config: OpenImageIO.ColorConfig | None = None, straight: bool = False
+) -> Outcome[tuple[OpenImageIO.ImageOutput, Tags]]:
+    """Prepares the writer a path names, with the tags that tell how a file of some depth, compression and colorspace holds its pixels.
+
+    Returns:
+        Writer and tags, `OUTSIDE` for an unsupported format, depth, or codec, or `UNREADABLE` for the profile of the colorspace.
+    """
+    space = named_space(config, colorspace)
+    raw = space.filter(PyOpenColorIO.ColorSpace.isData).is_some()
+    identifier = space.map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
+    coded, bt709_transfer = storage.depth in {Depth.UINT8, Depth.UINT16}, 1
+
+    def tags(output: OpenImageIO.ImageOutput, icc: Option[bytes]) -> tuple[OpenImageIO.ImageOutput, Tags]:
+        tagged = not raw and bool(output.supports("cicp"))
+        codes = identifier.filter(lambda _: tagged).bind(lambda name: cicp_code(name, color_config)).filter(lambda code: code[1] != bt709_transfer)
+        return output, (
+            *storage.attributes,
+            ("oiio:UnassociatedAlpha", OpenImageIO.TypeInt, int(coded or straight or raw)),
+            ("tiff:half", OpenImageIO.TypeInt, 1),
+            *(("ICCProfile", OpenImageIO.TypeDesc(f"uint8[{len(data)}]"), numpy.frombuffer(data, numpy.uint8)) for data in icc.to_list() if channels >= 3),
+            *(("CICP", OpenImageIO.TypeDesc("int[4]"), code) for code in codes.to_list()),
+            *(("colorInteropID", OpenImageIO.TypeString, name) for name in identifier.filter(lambda _: not tagged).to_list()),
+        )
+
+    return combined(Format.output(path).bind(lambda pair: pair[0].stored(storage).map(lambda _: pair[1])), Ok(NOTHING) if raw else profile(config, colorspace)).map(tags)
 
 
 def cicp_code(interop_id: str, color_config: OpenImageIO.ColorConfig | None) -> Option[CicpCode]:
