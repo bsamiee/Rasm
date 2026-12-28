@@ -88,7 +88,7 @@ class Rig(Case, frozen=True, kw_only=True):
 
     @staticmethod
     def of(stated: StatedRig, /) -> "Rig":
-        """Returns a rig in the form every host saves, with its lamps for the slope and the rim of its picture. A room it states by its light is an even sky."""
+        """Returns a rig in the form every host saves, with its lamps for the slope and the rim of its picture. A room is an even sky of its mean light."""
         (level, _), sky, room = stated.open, stated.sky, stated.room
         match room, sky.kind:
             case _, "clear" if level:
@@ -96,8 +96,8 @@ class Rig(Case, frozen=True, kw_only=True):
                 around: Sky | None = msgspec.structs.replace(held, sun=held.sun.turned(0.0, side=stated.side), stops=math.log2(level), color=_level_color(sky.temperature, sky.gel.color))
             case _, _ if level:
                 around = OvercastSky(horizon=sky.horizon, stops=math.log2(level), color=_level_color(0.0, sky.gel.color), temperature=sky.temperature or None)
-            case StatedRoom(sky=light), _ if any(light):
-                around = OvercastSky(horizon=1.0, stops=math.log2(float(numpy.asarray(light) @ BT709_RGB_TO_XYZ[1])), color=_level_color(0.0, light))
+            case StatedRoom(mean=light), _ if light.any():
+                around = OvercastSky(horizon=1.0, stops=math.log2(float(light @ BT709_RGB_TO_XYZ[1])), color=_level_color(0.0, light))
             case _:
                 around = None
         return _standing(stated, (*stated.lit, *stated.beside), around)

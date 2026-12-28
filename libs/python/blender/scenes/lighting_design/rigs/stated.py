@@ -112,17 +112,36 @@ class StatedSky(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields
         return ClearSky(sun=_way(self.azimuth, self.elevation), haze=self.haze, altitude=self.altitude)
 
 
-class StatedRoom(msgspec.Struct, frozen=True, kw_only=True):
-    """Surroundings of a rig without a sky, `ground` the share of the light from above that comes from below."""
+class StatedRoom(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, omit_defaults=True):
+    """Surroundings of a rig without a sky, in light a white card shows as 1: that from above, of which `ground` is the share from below, a glow along the horizon and an upright strip."""
 
     sky: Rgb
     ground: Unit
+    horizon: Rgb = (0.0, 0.0, 0.0)
+    horizon_height: Finite = 0.0
+    softbox: Rgb = (0.0, 0.0, 0.0)
+    softbox_side: Finite = 0.0
+    horizon_width: NonNegative = 0.0
+    softbox_width: NonNegative = 0.0
+    gradation: NonNegative = 0.0
+
+    @property
+    def mean(self) -> NDArray[numpy.float64]:
+        """Light it shows on average over every direction, by primary."""
+
+        def band(center: float, width: float) -> float:
+            return width * (1.0 - (math.exp((center - 1.0) / width) + math.exp((-1.0 - center) / width)) / 2.0) if width else 0.0
+
+        above = 0.5 + (self.gradation - 1.0) * 0.238149 if self.gradation else 0.5
+        raised = 0.5 + 0.075 / (math.pi * max(math.sqrt(max(1.0 - self.softbox_side**2, 0.0)), 0.45))
+        shares = above + self.ground / 2.0, band(self.horizon_height, self.horizon_width), raised * band(self.softbox_side, self.softbox_width)
+        return numpy.asarray(numpy.asarray(shares) @ (self.sky, self.horizon, self.softbox), dtype=numpy.float64)
 
 
 class StatedRig(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, omit_defaults=True):
     """Lamps, cards and a sky around a target of any size, and what a picture of their light shows beside them. What it leaves out gives no light.
 
-    A card that faces a lamp of 0 stops takes `illuminance` lux, and at 0 the rig is exposed for a card that faces the sun of its day, or for a level one where the sky gives more. A room a native listing names, as text, is known to that listing alone.
+    A card that faces a lamp of 0 stops takes `illuminance` lux, and at 0 the rig is exposed for a card that faces the sun of its day, or for a level one where the sky gives more.
     A photograph it follows has its colors multiplied by `tint`, its lamps stay white by `keeps_color`, and its fill stays at its own stops by `keeps_fill`.
     """
 
@@ -130,7 +149,7 @@ class StatedRig(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields
     sky: StatedSky
     illuminance: NonNegative = 0.0
     mirrored: Literal[0, 1] = 0
-    room: StatedRoom | str | None = None
+    room: StatedRoom | None = None
     lamps: tuple[StatedLamp, ...] = ()
     cards: tuple[StatedCard, ...] = ()
     gradient: tuple[Finite, Finite] = (0.0, 0.0)
