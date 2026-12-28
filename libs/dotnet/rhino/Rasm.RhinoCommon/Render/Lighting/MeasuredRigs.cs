@@ -15,8 +15,6 @@ namespace Rasm.RhinoCommon.Render.Lighting;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class MeasuredRigs {
-    private static readonly double s_solarWidth = double.DegreesToRadians(0.533d);
-
     extension(RigMatch match) {
         public IO<Seq<RigLight>> Arranged(FilePath photograph)
             => from pixels in ImageFile.Read(photograph.To())
@@ -29,17 +27,15 @@ public static class MeasuredRigs {
 
         public Fin<Seq<RigLight>> Arranged(MeasuredLighting reading) {
             (double turn, double rise) = (90d * reading.Direction.X, 90d * reading.Direction.Y);
-            double hardness = reading.Hardness;
-            Angle width = Angle.FromRadians(Quantities.Exact(double.Max(s_solarWidth, 2d * double.Atan2(match.Softness * float.Max(0f, reading.Ratio), hardness))));
             RigEmitter panel = new RigEmitter.RectangularLight();
             Seq<Fin<RigLight>> lamps = [
-                match.Lit(nameof(RigMatch.Key), match.Key, turn, rise, width, 0d, reading.KeyColor),
+                match.Lit(nameof(RigMatch.Key), match.Key, turn, rise, match.Size, 0d, reading.KeyColor),
                 match.Lit(nameof(RigMatch.Fill), panel, -turn, 0d, match.FillSize, match.Fill.IfNone(-reading.Ratio), reading.FillColor),
-                .. match.Rim.Filter(_ => reading.Backlit).Map(stops => match.Lit(nameof(RigMatch.Rim), panel, double.Ieee754Remainder(turn + 180d, 360d), rise, width, stops, reading.KeyColor)).ToSeq(),
-                .. reading.Clusters.Skip(1).Map((entry, index) => match.Lit($"Accent{index + 1}", panel, 90d * (2d * entry.Position.X - 1d), 90d * (1d - 2d * entry.Position.Y), width,
+                .. match.Rim.Filter(_ => reading.Backlit).Map(stops => match.Lit(nameof(RigMatch.Rim), panel, double.Ieee754Remainder(turn + 180d, 360d), rise, match.RimSize, stops, reading.KeyColor)).ToSeq(),
+                .. reading.Clusters.Skip(1).Map((entry, index) => match.Lit($"Accent{index + 1}", panel, 90d * (2d * entry.Position.X - 1d), 90d * (1d - 2d * entry.Position.Y), match.RimSize,
                     float.Log2(Peak(entry.Color) / Peak(reading.KeyColor)), entry.Color)),
             ];
-            return (hardness > 0d ? lamps.Take(match.Lamps) + match.Sky(reading).ToSeq() : [match.Lit(nameof(RigMatch.Ambient), new RigEmitter.AmbientLight(), 0d, 0d, Angle.Zero, 0d, reading.KeyColor)])
+            return (reading.Hardness > 0f ? lamps.Take(match.Lamps) + match.Sky(reading).ToSeq() : [match.Lit(nameof(RigMatch.Ambient), new RigEmitter.AmbientLight(), 0d, 0d, Angle.Zero, 0d, reading.KeyColor)])
                 .Traverse(static lamp => lamp).As();
         }
 
