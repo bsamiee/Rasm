@@ -132,7 +132,7 @@ def unrolled($record): def lists($prefix): .parameters[] | "\($prefix)\(.path)" 
 def texts($firsts; $look; $prefix): def changed($look; $prefix): $firsts[.name] as $first
         | [texts($firsts; $look; $prefix) | select(.text != $first[.name]) | "\(.name) = \(.text)"];
     def part($look; $prefix; $place): .shape.type as $type | $records[.member.part] as $part | ($part | changed($look; $prefix)) as $changes
-        | (($look.bases // {})[$place] | strings | ltrimstr("\($part.name)_") | . as $name | first($part.presets[]? | select(.name == $name))) // null
+        | (($look.bases // {})[$place] | strings | . as $name | first($part.presets[]? | select(.name == $name))) // null
         | if $changes == [] then "new()" elif . != null and (. as $base | $part | changed($base; "")) == $changes then "\($type).\(look($part.name))" else "new() { \($changes | join(", ")) }" end;
     def chosen: .shape as $union | "\($prefix)\(.member.path)" as $at | ($look.values[$at][0]? // 0) as $value | first(.member.cases[] | select(.value == $value) | .name) as $case
         | first($union.cases[] | select(.when.case == $case)) // null

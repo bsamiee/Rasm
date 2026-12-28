@@ -120,7 +120,7 @@ def told: {name, title, family, source, synonyms, appearance} | present;
 def written($book; $record; $path; $around): . as $look | ($around + [.held]) as $around
     | def fielded: {stage} + (.stage as $stage | .look | [written($book; $stage; ""; $around)] | pairs);
       def group($group; $key): {$group, $key, value: .};
-      (.base | values | group("bases"; $path)),
+      (.base | values | short($record) | group("bases"; $path)),
       if .constant != null then constant_lanes($book; $record; .constant; $path) else
         $book.fields[$record] | to_entries[] | .value as $member | .key as $name | ($path | joined_path($name)) as $at | $look.held[$name] as $value | $value
         | if $member.kind == "word" and $name == "name" then $look.name | values | [word] | group("values"; $at)
