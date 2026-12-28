@@ -111,7 +111,7 @@ internal static class VariationTool {
 
     internal static Widget Drawn(WidgetState<Workspace> workspace, GradedFrame frame, Key setting, Effect effect) {
         Rectangle3d sheet = frame.Camera.Sheet;
-        return (from varied in EffectVariation.Of(effect, setting).Filter(static held => held.By.Exists(static by => by is VariationSource.Area))
+        return (from varied in EffectVariation.Of(effect, setting).Filter(static held => held.By.Exists(static source => source is VariationSource.Area))
                 from layer in workspace.Under(setting.Under(PanelInterface.KeyOf(effect.Id)),
                     state => state.Stack.Find(effect.Id).Bind(held => EffectVariation.Of(held, setting)).Bind(static held => held.Layers.Head),
                     (state, next) => state.Edited(effect.Id, current => Varied(current, setting).Bind(held => held.WithLayers(next.Cons(held.Layers.Skip(1))))))
