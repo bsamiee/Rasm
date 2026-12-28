@@ -194,7 +194,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         });
 
         return new Flex(PhysicalAxis.Vertical, [
-            .. plane.Map(axes => Positioned(model, PlotPlane.Cartesian.Unit, axes, model.Ground(initial, axes))).ToSeq(),
+            .. plane.Map<View>(axes => Plane(model, ControlKind.Pad, axes, model.Ground(initial, axes))).ToSeq(),
             .. rows,
             .. color.IsInRgbGamut ? [] : Seq<View>(Mapping(color, culture)),
             .. Alpha ? Seq<View>(Channel(nameof(Alpha), Readout.Words.Write(culture, "Color.Alpha"), Scale.Percent, static held => held.Alpha.A,
@@ -205,40 +205,31 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         ]) { Gap = Gap.Row, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
     }
 
-    private View Positioned(ColorChannels model, PlotPlane plane, (int X, int Y, bool FlipY) axes, Seq<Paint> ground) {
+    private Pad<UnitPoint> Plane(ColorChannels model, ControlKind kind, (int X, int Y, bool FlipY) axes, Seq<Paint> ground) {
         Scale x = model.Layout.Channels[axes.X].Scale;
         Scale y = model.Layout.Channels[axes.Y].Scale;
-        Vector2 Point((double, double, double) coord) {
-            Fraction height = y.Share(ColorChannels.At(coord, axes.Y));
-            return new Vector2(x.Share(ColorChannels.At(coord, axes.X)), axes.FlipY ? height.Complement : height);
-        }
-
-        Grips<Unicolour> grips = Grips.Of<Unicolour>(
-            held => Grips.Numbered([Point(model.Read(held))]),
-            (held, grip, _) => {
-                (double, double, double) current = model.Read(held);
-                Vector2 shown = Point(current);
-                Vector2 at = plane.Constrained(grip.At);
-                (double, double, double) across = at.X == shown.X ? current : ColorChannels.With(current, axes.X, x.AtShare(at.X));
-                return at == shown ? held
-                    : model.Make(at.Y == shown.Y ? across : ColorChannels.With(across, axes.Y, y.AtShare(axes.FlipY ? 1d - at.Y : at.Y)), held.Alpha.A);
-            }).OnLattice(plane is PlotPlane.Polar ? 24f : 20f);
-        return new Interaction.Drag<Unicolour>(Value, grips) {
+        return new(Value.Focused(held => Some(Point(model.Read(held))), (held, at) => {
+            (double, double, double) current = model.Read(held);
+            UnitPoint shown = Point(current);
+            (double, double, double) across = at.X == shown.X ? current : ColorChannels.With(current, axes.X, x.AtShare((float)at.X));
+            return at == shown ? held
+                : model.Make(at.Y == shown.Y ? across : ColorChannels.With(across, axes.Y, y.AtShare((float)(axes.FlipY ? at.Y.Complement : at.Y))), held.Alpha.A);
+        }) with { Key = new Key.Named(nameof(Plane)).Under(Value.Key) }) {
+            Kind = kind,
+            Behind = [Patched(ground)],
             Fine = Fine,
             Snaps = Snaps,
-            Detents = plane is PlotPlane.Polar ? [Vector2.Zero] : [],
-            Face = (_, _) => new Layers {
-                Accessibility = new AccessibilityProperties {
-                    Role = AccessibilityRole.Handle,
-                    Value = Value.Value.Map(held => ColorText.Written(held, model.Space)),
-                }.Describing(Value),
-            },
-        }.Drawn(plane, Patched(ground)) with {
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
+            Detents = Some<Seq<Vector2>>(kind == ControlKind.Sphere ? [Vector2.Zero] : []),
+            SpokenValue = Value.Value.Map(held => ColorText.Written(held, model.Space)),
         };
+
+        UnitPoint Point((double, double, double) color) {
+            Fraction height = y.Share(ColorChannels.At(color, axes.Y));
+            return new UnitPoint(x.Share(ColorChannels.At(color, axes.X)), axes.FlipY ? height.Complement : height);
+        }
     }
 
-    private View Wheel(Unicolour color) {
+    private Pad<UnitPoint> Wheel(Unicolour color) {
         ColourSpace active = ActiveSpace(color);
         ColourSpace space = active switch {
             ColourSpace.Hsl or ColourSpace.Okhsv or ColourSpace.Okhsl or ColourSpace.Oklch or ColourSpace.Oklrch or ColourSpace.Lchab or ColourSpace.Lchuv => active,
@@ -247,7 +238,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         ColorChannels model = new(space, color);
         (double, double, double) coord = model.Read(color);
         Unicolour neutral = model.Make(ColorChannels.With(coord, 1, 0d), 1d);
-        return Positioned(model, PlotPlane.Polar.Unit, (model.Hue, 1, false), [
+        return Plane(model, ControlKind.Sphere, (model.Hue, 1, false), [
             new Paint.Gradient(model.Hues(coord), new GradientShape.Sweep(UnitPoint.Center, 0f) { Span = (float)-ColorChannels.Turn }),
             new Paint.Gradient(Ramp(ColourSpace.Rgb, neutral, neutral.WithAlpha(0d)), new GradientShape.Radial(UnitPoint.Center)) {
                 UnitTransform = Matrix3x2.CreateScale(float.Sqrt(0.5f), UnitPoint.Center.Vector),

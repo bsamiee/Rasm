@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Rasm.Editing;
@@ -154,6 +155,44 @@ public static class EditingViews {
                        LargeStep = measured.Reach(number, StepSize.Coarse),
                    },
                }.Describing(measured.Value);
+    }
+
+    extension<T>(Bound<T> value) where T : notnull {
+        [Description("A track of stops with its tools beside it, as a ramp or a response has")]
+        internal View Tracked(View track, Seq<View> tools)
+            => new View.Flex(PhysicalAxis.Horizontal, track.Grown().Cons(tools)) {
+                Gap = Gap.Row,
+                Style = StyleRole.Field,
+                Width = Sizing.Fill,
+                Accessibility = new() { Role = AccessibilityRole.Group },
+            }.Showing(value);
+
+        [Description("A stop on a track, which opens the editor of what it holds")]
+        internal View Stopped<TStop>(Key key, View marker, Func<T, Key, Option<TStop>> read, Func<T, Key, TStop, T> write, Func<Bound<TStop>, View> editor) where TStop : notnull {
+            View stop = marker with { Style = StyleRole.Stop };
+            return !value.Settable ? stop : new View.Opening(stop, () => editor(value.Focused(held => read(held, key), (held, next) => write(held, key, next)) with {
+                Key = key.Under(value.Key),
+            })) { Trigger = new Trigger.Secondary() };
+        }
+    }
+
+    extension<T>(Bound<Response<T>> response) where T : notnull {
+        internal ChoiceField<ResponseBlend> Blending(Seq<ResponseBlend> offered, CultureInfo culture)
+            => new(response.Focused(static held => Some(held.Blend), static (held, blend) => held with { Blend = blend }, new Domain<ResponseBlend>.Offered(offered)) with {
+                Key = new Key.Named(nameof(Response<>.Blend)).Under(response.Key),
+                Name = Readout.Words.Write(culture, "Curve.Blend"),
+            });
+    }
+
+    extension<T>(Interaction.Drag<T> drag) where T : notnull {
+        [Description("Reads aloud what a grip holds, in place of where it stands")]
+        internal Interaction.Drag<T> Speaking(Func<Key, Option<string>> value)
+            => drag with {
+                Face = (key, at) => {
+                    View face = drag.Face(key, at);
+                    return face with { Accessibility = new AccessibilityProperties { Value = value(key) }.Describing(drag.Value).Combine(face.Accessibility) };
+                },
+            };
     }
 
     internal static string Numbered(Bound bound, CultureInfo culture, int index, int count)

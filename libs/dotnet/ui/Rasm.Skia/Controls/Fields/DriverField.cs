@@ -84,38 +84,16 @@ public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : V
     public override View Build(BuildContext context) {
         QuantityFormat format = Value.Formatted(context.Format);
         Scale along = Along.Over(Value.Value.Map(static held => held.Knots.Map(static knot => knot.At)).IfNone([]));
-        View track = Value.Value.Map(held => new Interaction.Drag<Response<T>>(Value, Grips.Knots<T>(PhysicalAxis.Horizontal, along)) {
-            Chosen = Chosen,
-            Face = (key, _) => Stopped(held, key, along, format),
-        }.Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), Painted(held, along))).IfNone(Bound.Blank).Grown();
-        Seq<View> tools = Value.Settable && ResponseBlend.Of<T>().Count > 1
-            ? Seq<View>(new ChoiceField<ResponseBlend>(Value.Focused(static held => Some(held.Blend), static (held, blend) => held with { Blend = blend },
-                new Domain<ResponseBlend>.Offered(ResponseBlend.Of<T>())) with {
-                Key = new Key.Named(nameof(Response<T>.Blend)).Under(Value.Key),
-                Name = Readout.Words.Write(format.Culture, "Curve.Blend"),
-            }) { Kind = ControlKind.Menu }) + Tools
-            : Tools;
-        return new Flex(PhysicalAxis.Horizontal, track.Cons(tools)) {
-            Gap = Gap.Row,
-            Style = StyleRole.Field,
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Accessibility = new() { Role = AccessibilityRole.Group },
-        }.Showing(Value);
-    }
-
-    private View Stopped(Response<T> response, Key key, Scale along, QuantityFormat format) {
-        View marker = new Layers {
-            Style = StyleRole.Stop,
-            Accessibility = new AccessibilityProperties {
-                Role = AccessibilityRole.Handle,
-                Value = response.Knots.At(key).Map(knot => format.Listed([format.Write(along.Notation, knot.At), new Domain<T>.Any().Written(format, knot.Value)])),
-            }.Describing(Value),
-        };
-        return Value.Settable ? new Opening(marker, () => Editor(Value.Focused(
-            held => held.Knots.At(key).Map(static knot => knot.Value),
-            (held, value) => held with { Knots = held.Knots.Map((knot, index) => Grips.Keyed(index) == key ? knot with { Value = value } : knot) }) with {
-            Key = key.Under(Value.Key),
-        })) { Trigger = new Trigger.Secondary() } : marker;
+        View track = Value.Value.Map(held => {
+            Interaction.Drag<Response<T>> drag = new Interaction.Drag<Response<T>>(Value, Grips.Knots<T>(PhysicalAxis.Horizontal, along)) { Chosen = Chosen }
+                .Speaking(key => held.Knots.At(key).Map(knot => format.Listed([format.Write(along.Notation, knot.At), new Domain<T>.Any().Written(format, knot.Value)])));
+            return (drag with {
+                Face = (key, at) => Value.Stopped(key, drag.Face(key, at), static (response, stop) => response.Knots.At(stop).Map(static knot => knot.Value),
+                    static (response, stop, value) => response with { Knots = response.Knots.Map((knot, index) => Grips.Keyed(index) == stop ? knot with { Value = value } : knot) }, Editor),
+            }).Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), Painted(held, along));
+        }).IfNone(Bound.Blank);
+        Seq<ResponseBlend> blends = ResponseBlend.Of<T>();
+        return Value.Tracked(track, (Value.Settable && blends.Count > 1 ? Seq<View>(Value.Blending(blends, format.Culture) with { Kind = ControlKind.Menu }) : []) + Tools);
     }
 
     private View Painted(Response<T> response, Scale along)

@@ -195,13 +195,7 @@ file sealed record Clock<TDate>(
                 }),
             }) {
                 Fine = fine,
-                Face = (_, _) => new View.Layers {
-                    Accessibility = new AccessibilityProperties {
-                        Role = AccessibilityRole.Slider,
-                        Value = bound.Value.Map(Display),
-                    }.Describing(bound),
-                },
-            }, entry).Stretched(PhysicalAxis.Horizontal).Showing(bound);
+            }.Speaking(_ => bound.Value.Map(Display)), entry).Stretched(PhysicalAxis.Horizontal).Showing(bound);
     }
 
     private static Key.Named DayKey(LocalDate date) => new(LocalDatePattern.Iso.Format(date));
