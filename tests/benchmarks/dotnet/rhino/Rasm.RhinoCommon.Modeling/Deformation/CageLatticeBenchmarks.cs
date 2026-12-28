@@ -1,6 +1,7 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Modeling.Deformation;
+using Rasm.RhinoCommon.Modeling.Placement;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Deformation;
 
@@ -8,6 +9,7 @@ namespace Rasm.RhinoCommon.Modeling.Benchmarks.Deformation;
 
 [BenchmarkCategory("Deformation")]
 public class CageLatticeBenchmarks {
+    private static readonly Transform s_lean = new(1d) { M02 = 0.5 };
     private static readonly Vector3d s_pull = new(3d, -2d, 5d);
 
     private RhinoBenchHost.Scope? _scope;
@@ -26,7 +28,11 @@ public class CageLatticeBenchmarks {
     [GlobalSetup]
     public void Prepare()
         => _scope = RhinoBenchHost.OpenSession(
-            IO.lift(() => CageLattice.Around(new Box(Plane.WorldXY, new BoundingBox(-1d, -1d, -1d, 1d, 1d, 1d)), (3, PointsPerAxis), (3, PointsPerAxis), (3, PointsPerAxis))),
+            IO.lift(() =>
+                from rest in CageLattice.Around(new Box(Plane.WorldXY, new BoundingBox(-1d, -1d, -1d, 1d, 1d, 1d)), (3, PointsPerAxis), (3, PointsPerAxis), (3, PointsPerAxis))
+                from lean in s_lean.ToAffine()
+                from leaning in CageLattice.Validated(rest.ToParameters, rest.Net.Transformed(lean))
+                select leaning),
             (lattice, cancellation) => {
                 Seq<Point3d> points = toSeq(new DeterministicLcg(325u).Generate(Points, static (rng, _) => rng.NextTriple(-1d, 1d, static (x, y, z) => new Point3d(x, y, z))).Items).Strict();
                 _drag = IO.lift(() => lattice.Edited(((1, 1, 1), s_pull)).Bind(dragged => dragged.At(points)));
@@ -42,10 +48,10 @@ public class CageLatticeBenchmarks {
 
     private static ulong Digest(Seq<Point3d> moved, Seq<Point3d> points) {
         DigestValidator.Require(nameof(Drag), moved.Count == points.Count && moved.Zip(points).ForAll(static pair => {
-            Vector3d by = pair.First - pair.Second;
+            Vector3d by = pair.First - s_lean * pair.Second;
             double share = by * s_pull / s_pull.SquareLength;
             return share is >= -1e-9 and <= 1d && (by - share * s_pull).Length <= ModelGrid.Model.Absolute;
-        }) && moved.Zip(points).Exists(static pair => pair.First.DistanceTo(pair.Second) > ModelGrid.Model.Absolute));
+        }) && moved.Zip(points).Exists(static pair => pair.First.DistanceTo(s_lean * pair.Second) > ModelGrid.Model.Absolute));
         return DigestValidator.HashSpan(moved.AsSpan());
     }
 }
