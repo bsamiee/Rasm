@@ -29,8 +29,8 @@ typedef enum material_laying : uint32_t {
 typedef struct material_division_unit {
     packed_float2 span PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Lengths and heights of a unit it takes along the axis");
     uint32_t count PARAMETER(parameter_unit_one, 0, 4096, "Times it is laid in a row, 0 for once");
-    uint32_t kind PARAMETER(parameter_unit_one, 0, 65535, "Entry of the kinds");
-    uint32_t inside PARAMETER(parameter_unit_one, 0, 65535, "Division its inside follows, 0 for one whole unit");
+    uint32_t kind ENTRY("kinds", "Kind of unit it is, as stretcher, header or closer");
+    uint32_t inside ENTRY("divisions", "Division its inside follows, none for one whole unit");
     material_laying laid;
     uint32_t quarters PARAMETER(parameter_unit_one, 0, 3, "Quarter turns of the piece in its place");
 } material_division_unit;
@@ -42,7 +42,7 @@ typedef struct material_division {
     material_axis axis;
     packed_float2 shift PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Lengths and heights the row starts at, where nothing is laid first");
     packed_float2 advance PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Further shift with each course or place of the division around it");
-    uint32_t joint PARAMETER(parameter_unit_one, 0, 65535, "Entry of the joints between its units");
+    uint32_t joint ENTRY("joints", "Joint between its units, as bed or perpend");
 #ifdef __METAL_VERSION__
     auto lane() const -> int {
         switch (axis) {
@@ -62,8 +62,25 @@ typedef struct material_division {
 
 MATERIAL_ROWS(material_division);
 
+typedef struct material_unit_kind {
+    float projection PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Distance its face stands proud of the wall line, set back below 0") USUAL(-0.02F, 0.03F);
+} material_unit_kind;
+
+MATERIAL_ROWS(material_unit_kind);
+
+typedef struct material_joint_width {
+    float width PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between two units") USUAL(0.0F, 0.02F);
+    float least PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Narrowest it may become where a row has to end on a line");
+    float most PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Widest it may become there");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of the gap where nothing fills it") USUAL(0.002F, 0.05F);
+} material_joint_width;
+
+MATERIAL_ROWS(material_joint_width);
+
 typedef struct material_bond {
-    material_division_rows divisions MEANING("The first divides the whole wall, and units name the ones inside them");
+    material_unit_kind_rows kinds MEANING("Kinds of unit the divisions name");
+    material_joint_width_rows joints MEANING("Joints the divisions name");
+    material_division_rows divisions MEANING("The first divides the whole wall, and units name the ones inside them. None leaves one undivided piece");
 #ifdef __METAL_VERSION__
     auto windings(const float2 pitch) const -> uint;
     auto at(const float3 point, const struct Unit_box wall, const float2 pitch, const float2 period) const -> struct Unit_place;
@@ -148,8 +165,9 @@ inline auto material_bond::at(const float3 point, const Unit_box wall, const flo
         bool whole;
     };
 
+    const auto divided = [&](const uint division) { return division > 0U && division <= divisions.count && divisions.first[division - 1U].units.count > 0U; };
     const auto entered = [&](const uint level, const Walk walk) {
-        const material_division row = divisions.first[walk.division];
+        const material_division row = divisions.first[walk.division - 1U];
         const int lane = row.lane();
         const float low = walk.held.box.low[lane];
         const float high = walk.held.box.high[lane];
@@ -188,9 +206,9 @@ inline auto material_bond::at(const float3 point, const Unit_box wall, const flo
         next.kind = unit.kind;
         next.quarters = unit.quarters;
         next.joints[lane] = row.joint;
-        return Walk{next, unit.inside, place, unit.inside == 0U || unit.inside >= divisions.count};
+        return Walk{next, unit.inside, place, !divided(unit.inside)};
     };
-    const Walk start{{wall, cell_root(0U)}, 0U, 0, false};
+    const Walk start{{wall, cell_root(0U)}, 1U, 0, !divided(1U)};
     return fold(Steps<material_bond_depth>(), start, entered, [](const Walk walk) { return !walk.whole; }).held;
 }
 
