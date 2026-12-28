@@ -75,8 +75,8 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
     material_guide adhesion PARAMETER(parameter_unit_one,
         0.0F,
         10.0F,
-        "Strength of the mortar over that of the units, read once for a whole unit. A crack goes round a unit the weaker its mortar is, and cuts straight through from 1, as where it follows nothing")
-        USUAL(0.1F, 1.0F);
+        "Strength of the mortar over that of the units, read once for a whole unit, in the joints it points. A crack goes round a unit the weaker its mortar is, and cuts straight through from 1, as "
+        "where it follows nothing") USUAL(0.1F, 1.0F);
     uint32_t named WORD("Joint it points, as the beds or those of an arch, every joint where none is stated");
     uint32_t ribbon PARAMETER(parameter_unit_one, 0, 1, "1 where its mortar lies on the line alone, over a joint that is filled already, as the white ribbon of tuck pointing");
     uint32_t seed SEED("Draw of the hand that pointed it");
@@ -171,8 +171,10 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
     const auto told = [&]() __attribute__((always_inline)) {
         const float own = strength(held.unit.center, held.unit.half_extent, held.unit.along);
         const float other = held.unit.neighbor.element != 0U ? strength(held.unit.neighbor_center, held.unit.neighbor_half_extent, held.unit.neighbor_along) : own;
-        return wall.with<&Surface_state::unit, &Surface_state::pieces>(
-            with<&Surface_unit::adhesion>(wall.unit, metal::packed_float2(own, other)), own < 1.0F ? held.pieces.parted(held.unit.piece(held.edge)) : wall.pieces);
+        const bool4 filled = uint4(held.unit.joints) == named || bool4(named == 0U);
+        const float4 strengths = metal::select(float4(held.unit.adhesion), float4(float2(own), float2(other)), filled);
+        const Surface_unit bound = with<&Surface_unit::adhesion>(wall.unit, metal::packed_float4(strengths));
+        return wall.with<&Surface_state::unit, &Surface_state::pieces>(bound, bound.parts() && !held.unit.parts() ? held.pieces.parted(held.unit.piece(held.edge)) : wall.pieces);
     };
     return adhesion.stated() && held.unit.own.element != 0U ? told() : wall;
 }
@@ -263,8 +265,9 @@ inline auto material_pointing::batched(const Surface_state& held) const -> float
         const Surface_state strip = mixed(bed.with<&Surface_state::constituent>(held.constituent + 1U), {.pressed = tooling, .openness = 1.0F, .standing = 0.0F});
         return cover.value > 0.0F ? covered(held, strip, cover).with<&Surface_state::edge, &Surface_state::gap_depth>(held.edge, held.gap_depth) : held;
     };
-    const bool points = metal::isfinite(held.bed.value) && (named == 0U || named == held.unit.joint) && !runs_through(held);
-    return !points ? held : ribbon != 0U ? ribboned() : bonded(held, filled || beside ? worked() : held.with<&Surface_state::gap_depth>(0.0F));
+    const bool jointed = metal::isfinite(held.bed.value) && !runs_through(held);
+    const bool points = named == 0U || named == held.unit.joint;
+    return !jointed ? held : ribbon != 0U ? points ? ribboned() : held : bonded(held, !points ? held : filled || beside ? worked() : held.with<&Surface_state::gap_depth>(0.0F));
 }
 
 #endif

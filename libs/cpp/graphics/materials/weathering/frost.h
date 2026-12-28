@@ -159,7 +159,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
     constexpr float most_scales = 4.0F;
     const float scaled = metal::min(M_LN2_F * frosts * metal::min(years, held.age) / endurance, most_scales);
     const bool pointed = held.unit.own.element != 0U && held.edge.value < 0.0F;
-    const float mortar = held.gap_depth != 0.0F ? 0.0F : held.unit.adhesion[0];
+    const float mortar = held.gap_depth != 0.0F ? 0.0F : held.unit.mortar();
     const float drained = pointed ? metal::saturate(1.0F - mortar) * bordering(held, -held.edge, draining).value : 0.0F;
     const float soaked = metal::saturate(safe_div(held.moisture.value * (1.0F - drained) - critical, 1.0F - critical));
     const float inward = metal::max(metal::min(-held.edge.value, held.boundary_distance), 0.0F);

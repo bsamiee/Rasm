@@ -260,7 +260,7 @@ struct Fracture_ground {
         : stock(at), pieces(held.pieces), worn(held.surroundings.worn.value), edge(held.edge), gap(held.gap), unit(laid) {}
 
     [[gnu::always_inline]] static auto on(const Surface_state& held, const Surface_unit laid, const float worn) -> Fracture_ground {
-        const bool apart = held.unit.own.element != 0U && held.gap_depth != 0.0F;
+        const bool apart = held.unit.own.element != 0U && held.gap_depth != 0.0F && !held.unit.parts();
         return with<&Fracture_ground::pieces, &Fracture_ground::worn>(Fracture_ground{held, held.site, laid}, apart ? held.pieces.parted(held.unit.piece(held.edge)) : held.pieces, worn);
     }
 };
@@ -353,12 +353,16 @@ struct Fracture_frame {
         float3 place MEANING("Middle of a laid unit, in the axes of the set");
         float3 half_length;
         float3 half_height;
-        float adhesion MEANING("Strength of the mortar around it over its own");
+        float2 adhesion MEANING("Strength of the mortar along it and at its ends, over its own");
 
         auto split(const float offside, const float3 across) const -> bool {
             const float2 reach = metal::abs(float2(metal::dot(half_length, across), metal::dot(half_height, across)));
-            const float run = 2.0F * metal::length(half_length) * metal::length(half_height) / metal::max3(reach.x, reach.y, FLT_MIN);
-            return adhesion * (run + 2.0F * (reach.x + reach.y - metal::abs(offside))) > run;
+            const float2 lengths(metal::length(half_length), metal::length(half_height));
+            const float2 facing = reach * reach / metal::max(lengths * lengths, FLT_MIN);
+            const float endwise = safe_div(facing.x, facing.x + facing.y);
+            const float run = 2.0F * lengths.x * lengths.y / metal::max3(reach.x, reach.y, FLT_MIN);
+            const float sideways = 2.0F * (reach.x + reach.y - metal::abs(offside));
+            return metal::dot(adhesion, metal::mix(float2(run, sideways), float2(sideways, run), endwise)) > run;
         }
     };
 
@@ -777,10 +781,10 @@ struct Filled {
     const Piece resumed = stopped && !fringed && set.divides() && met.shaped() ? remaining() : Piece{};
 
     const Surface_unit& laid = ground.unit;
-    const float2 adhesion(laid.adhesion);
+    const float4 adhesion(laid.adhesion);
     const bool beside = laid.neighbor.element != 0U;
-    const bool rounds = (set.sheets > 0U || set.divides()) && laid.own.element != 0U && metal::min(adhesion.x, beside ? adhesion.y : adhesion.x) < 1.0F;
-    const auto unit_at = [&](const float3 center, const float3 half_extent, const float3 along, const float strength) {
+    const bool rounds = (set.sheets > 0U || set.divides()) && laid.own.element != 0U && (metal::any(adhesion.xy < 1.0F) || (beside && metal::any(adhesion.zw < 1.0F)));
+    const auto unit_at = [&](const float3 center, const float3 half_extent, const float3 along, const float2 strength) {
         const float2 period = stock.period().xy;
         const float2 away = float2(center.x, -center.y) - stock.point.xy;
         const float3 middle(stock.point.xy + away - period * metal::rint(safe_div(away, period)), stock.point.z);
@@ -794,8 +798,8 @@ struct Filled {
             across * (set.walls.active() ? middle + swayed() : middle) + aside, across * (lengthwise * half_extent.x), across * (float3(-lengthwise.y, lengthwise.x, 0.0F) * half_extent.y), strength
         };
     };
-    const Unit own = rounds ? unit_at(float3(laid.center), float3(laid.half_extent), float3(laid.along), adhesion.x) : Unit{};
-    const Unit other = rounds && beside ? unit_at(float3(laid.neighbor_center), float3(laid.neighbor_half_extent), float3(laid.neighbor_along), adhesion.y) : own;
+    const Unit own = rounds ? unit_at(float3(laid.center), float3(laid.half_extent), float3(laid.along), adhesion.xy) : Unit{};
+    const Unit other = rounds && beside ? unit_at(float3(laid.neighbor_center), float3(laid.neighbor_half_extent), float3(laid.neighbor_along), adhesion.zw) : own;
     const Dual<2> joint = rounds ? 0.5F * (ground.gap - max(ground.edge, 0.0F) - ground.edge) : Dual<2>();
 
     const float3 straight = across * (stock.point + strayed.value()) + aside;

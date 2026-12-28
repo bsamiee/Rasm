@@ -342,6 +342,7 @@ private:
         float turn = 0.0F;
         float mirrored = 1.0F;
         metal::packed_int3 address{0, 0, 0};
+        metal::packed_uint2 joints MEANING("Joints that part it from the units beside and above it, on the wall"){0U, 0U};
         uint quarters = 0U;
         uint side = 0U;
         uint sawn = 0U;
@@ -462,6 +463,7 @@ public:
             .depth = units.breadth > 0.0F ? units.breadth : INFINITY,
             .course = grid.pitch.y,
             .address = int3(unit.address),
+            .joints = uint2(outline.side),
             .quarters = unit.quarters,
             .side = outline.side,
             .sawn = uint(clipped || outline.sawn),
@@ -537,6 +539,8 @@ public:
             return max(min(min(inward(float2(1.0F, 0.0F)), inward(float2(0.0F, 1.0F))), min(back, whole.z - back)), 0.0F);
         };
         const bool opened = found.behind > finest_relief;
+        const uint2 beside(row_at(units.bond.joints, found.joints[0]).name, row_at(units.bond.joints, found.joints[1]).name);
+        const bool lying = metal::abs(unseated[0].x) >= metal::abs(unseated[0].y);
         const auto set_out = [&] {
             const auto past = [&](const int lane) {
                 const Dual<2> place = ruled.along(float3(int3(0, 1, 2) == lanes[lane]));
@@ -561,6 +565,7 @@ public:
                         : metal::all(float3(found.sides) > 0.0F) && metal::all(metal::isfinite(shown)) ? side_made(float3(found.sides), shown)
                                                                                                        : facing,
                 .joint = row_at(units.bond.joints, found.side).name,
+                .joints = metal::packed_uint4((lying ? beside.yx : beside).xyxy),
                 .broken = opened ? Dual<2>(1.0F) : Dual<2>(),
                 .break_depth = opened ? cut_open() : Dual<2>(),
                 .opening = -gone
@@ -612,14 +617,23 @@ public:
         const float behind = farther ? high[through] - piece_high[through] : piece_low[through] - low[through];
         const float4 ruled_at(seen(metal::select(float3(-INFINITY), float3(unit.nominal.low), uint3(unit.low_joints) != 0U)),
             seen(metal::select(float3(INFINITY), float3(unit.nominal.high), uint3(unit.high_joints) != 0U)));
-        return with<&Unit_contact::laid, &Unit_contact::depth, &Unit_contact::behind, &Unit_contact::sides, &Unit_contact::course, &Unit_contact::turn, &Unit_contact::turned, &Unit_contact::set_out>(
-            contact(home, frame, laid.middle, trim, boxed),
+        const auto parting = [&](const int lane) { return unit.low_joints[lane] != 0U ? unit.low_joints[lane] : unit.high_joints[lane]; };
+        return with<&Unit_contact::laid,
+            &Unit_contact::depth,
+            &Unit_contact::behind,
+            &Unit_contact::sides,
+            &Unit_contact::course,
+            &Unit_contact::turn,
+            &Unit_contact::joints,
+            &Unit_contact::turned,
+            &Unit_contact::set_out>(contact(home, frame, laid.middle, trim, boxed),
             laid,
             high.z - low.z,
             behind,
             metal::packed_float3(units.sides(unit.size)),
             high.y - low.y + 2.0F * (unit.nominal.high[1] - unit.piece.high[1]),
             kind.turn,
+            metal::packed_uint2(parting(0), parting(1)),
             unit.turned,
             metal::packed_float4(ruled_at));
     }
@@ -1018,8 +1032,10 @@ template <typename Distort>
                 const float gap_depth = stated > 0.0F ? stated : depth;
                 const float thickness = breadth > 0.0F && gap_depth >= breadth ? breadth : held.surface.thickness;
                 const Surface_unit own = with<&Surface_unit::opening>(unit.laid, breadth > 0.0F && gap_depth > breadth ? min(opening, -outline) : opening);
-                const Surface_unit beside_own = with<&Surface_unit::neighbor, &Surface_unit::neighbor_center, &Surface_unit::neighbor_half_extent, &Surface_unit::neighbor_along>(
-                    own, neighbor.laid.own, neighbor.laid.center, neighbor.laid.half_extent, neighbor.laid.along);
+                const metal::packed_uint4 joints(uint4(uint4(own.joints).xy, uint4(neighbor.laid.joints).xy));
+                const Surface_unit beside_own =
+                    with<&Surface_unit::neighbor, &Surface_unit::neighbor_center, &Surface_unit::neighbor_half_extent, &Surface_unit::neighbor_along, &Surface_unit::joints>(
+                        own, neighbor.laid.own, neighbor.laid.center, neighbor.laid.half_extent, neighbor.laid.along, joints);
                 const auto chips = with<&material_chipping::share>(edge.chips, metal::min(edge.chips.share / metal::max(soundness, FLT_MIN), 0.9F));
                 const Chipped chip = chips.lost(corner.distance(), unit_coverage(outline), unit.stock, own.own.element);
                 return broken_off(held.with<&Surface_state::surface,

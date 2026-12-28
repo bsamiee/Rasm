@@ -300,13 +300,18 @@ struct Surface_unit {
     uint sawn MEANING("1 where the nearest side was cut after the unit was made, 0 where it was molded") = 0U;
     uint face MEANING("Side of the unit in view, as it was made and whichever way it lies: 0 its long face, 1 an end, 2 a bed") = 0U;
     uint joint MEANING("Division that parts it from the unit beside, so a bed, a perpend, a ring and a panel edge can be pointed apart") = 0U;
-    metal::packed_float2 adhesion
-        MEANING("Strength of the mortar around the unit and around its neighbor, over that of the units. A crack goes round a unit the weaker it is, and cuts straight through from 1"){1.0F, 1.0F};
+    metal::packed_uint4 joints MEANING("Divisions that part it from the units along its length and from those at its ends, then the same of its neighbor, 0 where none is named"){0U, 0U, 0U, 0U};
+    metal::packed_float4 adhesion MEANING("Strength of the mortar along the unit and at its ends, then the same of its neighbor, over that of the units. A crack goes round a unit the weaker it is, "
+                                          "and cuts straight through from 1"){1.0F, 1.0F, 1.0F, 1.0F};
     Differential broken MEANING("Share of the texel broken or cut open. Where sawn is 1 too, a saw left it flat"){};
     Differential break_depth MEANING("Meters from there to the nearest side the unit was made with"){};
     Dual<2> opening MEANING("Distance to the nearest opening through the layout, below 0 inside it") = INFINITY;
 
     auto piece(Dual<2> edge) const -> Surface_piece;
+
+    MEANING("Strength of the mortar in the nearest joint") auto mortar() const -> float { return joint == joints[1] && joint != joints[0] ? adhesion[1] : adhesion[0]; }
+
+    MEANING("Whether a crack goes round it, so whoever pointed it has parted it from the units beside it") auto parts() const -> bool { return metal::min(adhesion[0], adhesion[1]) < 1.0F; }
 };
 
 struct Surface_state {
