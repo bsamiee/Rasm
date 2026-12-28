@@ -270,9 +270,9 @@ auto weighed(Plan& plan, const Lowered& design) -> Resource {
 }
 
 auto pictures_of(const Lowered& made) -> std::vector<field_picture_slot> {
-    auto pictures = made.rows.pictures;
-    std::ranges::for_each(made.outlines, [&](const Rows& outline) { pictures.append_range(outline.pictures); });
-    return pictures | std::views::transform(&Rows::Picture::slot) | std::ranges::to<std::vector>();
+    auto slots = slots_of(made.rows);
+    std::ranges::for_each(made.outlines, [&](const Rows& outline) { slots.append_range(slots_of(outline)); });
+    return slots;
 }
 
 auto planned(const simulation_particle_step& step, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -363,6 +363,8 @@ auto handles_of(scheduling::Plan& plan, const Rows& rows, std::size_t role) -> s
 
 // --- [PICTURES]
 
+auto slots_of(const Rows& rows) -> std::vector<field_picture_slot> { return rows.pictures | std::views::transform(&Rows::Picture::slot) | std::ranges::to<std::vector>(); }
+
 auto pictures(const simulation_particle_step& step) -> std::expected<std::vector<field_picture_slot>, scheduling_refusal> { return lowered(step).transform(pictures_of); }
 
 }
@@ -373,3 +375,9 @@ extern "C" auto simulation_particles_plan(const simulation_particle_step* step, 
     -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::simulation::planned(*step, *request); }, storage, size, refusal);
 }
+
+extern "C" auto simulation_particles_pictures_read(const simulation_particle_step* step, field_picture_slot* slots, std::size_t count) noexcept -> std::size_t {
+    return graphics::simulation::named([&] { return graphics::simulation::pictures(*step); }, slots, count);
+}
+
+extern "C" auto simulation_particle_reading_type() noexcept -> const field_type* { return graphics::simulation::particle_fields.data(); }

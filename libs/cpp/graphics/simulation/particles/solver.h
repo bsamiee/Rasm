@@ -97,6 +97,12 @@ extern "C" {
 [[gnu::nothrow]] MEANING("One step from the state before it to a fresh one, by which the same design gives the same bytes") size_t simulation_particles_plan(
     const simulation_particle_step* step, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
+[[gnu::nothrow]] MEANING("Counts the pictures and volumes a step reads, 0 for one the plan refuses, and names the first of them. Each takes the role as far past simulation_particles_role_pictures as "
+                         "its place") size_t
+simulation_particles_pictures_read(const simulation_particle_step* step, field_picture_slot* _Nullable slots, size_t count);
+
+[[gnu::nothrow]] MEANING("The type of simulation_particle_reading, for a graph whose fields read a particle") const field_type* simulation_particle_reading_type(void);
+
 #ifdef __cplusplus
 }
 #endif

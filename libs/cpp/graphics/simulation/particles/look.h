@@ -97,6 +97,10 @@ extern "C" {
 [[gnu::nothrow]] MEANING("Turns the particles of a state into sprites for effect_sprites_plan, lit and placed by a camera") size_t simulation_particle_sprites_plan(
     const simulation_particle_drawing* drawing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
+[[gnu::nothrow]] MEANING("Counts the pictures and volumes the looks read, 0 for looks the plan refuses, and names the first of them. Each takes the role as far past "
+                         "simulation_particle_sprites_role_pictures as its place") size_t
+simulation_particle_sprites_pictures_read(const simulation_particle_drawing* drawing, field_picture_slot* _Nullable slots, size_t count);
+
 #ifdef __cplusplus
 }
 #endif
