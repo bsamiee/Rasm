@@ -228,7 +228,7 @@ inline auto material_nap::astray(const Nap_lie lie, const Nap_ground ground, con
         const material_whorl own = whorls.first[index];
         return held || metal::distance(ground.place, float2(own.center)) < own.reach + near;
     });
-    return metal::min((swirled ? 2.0F * steep : beside) + turning * steep, 2.0F * steep + strokes + swaths.lean);
+    return metal::min((swirled ? 2.0F * steep : beside) + turning * steep, 2.0F * (steep + strokes + swaths.lean));
 }
 
 // --- [SHADE]
