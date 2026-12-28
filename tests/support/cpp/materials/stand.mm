@@ -31,6 +31,7 @@
 
 #include "data/outcomes/traversal.hpp"
 #include "graphics/materials/interface.h"
+#include "graphics/materials/interface_digest.h"
 #include "library.hpp"
 #include "metal/compute.hpp"
 
@@ -472,7 +473,7 @@ auto state_captures(const Stand& stand, const Shown_design& design, std::span<co
             @"provenance" : @{
                 @"route" : @"gpu",
                 @"producer" : @"material-stand",
-                @"revision" : ns_string(std::format("interface {:016x}", material_interface_digest())),
+                @"revision" : ns_string(std::format("interface {:016x}", materials_interface_digest)),
                 @"specimen" : ns_string(std::format("{} on a block of {} m", design.name, design.side)),
                 @"input" : ns_string(std::format("designs/{}.json {}", design.name, digest(design.text))),
                 @"renderer" : ns_string(std::format("material_method_traced, {}", text(stand.device.name))),
