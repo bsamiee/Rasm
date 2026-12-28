@@ -70,11 +70,11 @@ dotnet_diagnostic.IDE0055.severity = none # hk step `dotnet-format` checks white
 dotnet_diagnostic.IDE0058.severity = none # Keep expression statements with unused values free of discard assignments
 dotnet_diagnostic.IDE0072.severity = none # `TNET0201` and `TNET0202` own discard arms of enum switches, and the rule asks for every member such an arm covers
 dotnet_diagnostic.IDE0100.severity = none # `RCS1033` and `RCS1049` own comparisons with `bool` literals
+dotnet_diagnostic.JSON002.severity = none # Asks for a `lang=json` comment beside a string of JSON, which source holds none of
 
 # `RCS1077` owns LINQ chains that can use one call
 dotnet_diagnostic.IDE0120.severity = none
 dotnet_diagnostic.IDE0121.severity = none
-dotnet_diagnostic.JSON002.severity = none # Asks for a `lang=json` comment beside a string of JSON, which source holds none of
 
 # --- [LOGGING_GENERATOR] ----------------------------------------------------------------
 
