@@ -115,8 +115,8 @@ public static class Scopes {
     public static IO<Unit> Changed<TOwner, T>(TOwner owner, Expression<Func<TOwner, T>> property, Func<T, T> change, Action<TOwner, T>? write = null) where TOwner : class
         => (from member in IO.lift(Fin<PropertyInfo> () => property.Body is MemberExpression { Member: PropertyInfo { CanRead: true, CanWrite: true } held }
                 ? held : Fault.Of(RhinoReason.Unsupported, property))
-            let layered = (LayeredProperty<T>)s_layered.GetOrCreateValue(owner).GetOrAdd(member, held => new LayeredProperty<T>(
-                () => (T)held.GetValue(owner)!, value => (write ?? ((target, next) => held.SetValue(target, next)))(owner, value)))
+            let layered = (LayeredProperty<T>)s_layered.GetOrCreateValue(owner).GetOrAdd(member, static (held, host) => new LayeredProperty<T>(
+                () => (T)held.GetValue(host.Owner)!, value => (host.Write ?? ((target, next) => held.SetValue(target, next)))(host.Owner, value)), (Owner: owner, Write: write))
             let layer = new LinkedListNode<Func<T, T>>(change)
             from released in Released(IO.lift(() => layered.Remove(layer)).OnMainThread)
             from changed in IO.lift(() => layered.Add(layer))
