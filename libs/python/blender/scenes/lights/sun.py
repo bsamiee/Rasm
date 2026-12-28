@@ -27,7 +27,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.lighting_design.rigs.emitters import AngularSize
 from rasm.lighting_design.solar import Site, Study, SunPaths, SunPosition
 from rasm.lights.emitters import Lobe
-from rasm.lights.worlds.atmosphere import angular_sky, SUN_SIZE
+from rasm.lights.worlds.backdrops import angular_sky, SUN_SIZE
 from rasm.lights.worlds.solar import channels, clear_solar_keys, editable_world_trees, SunFollower
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.records.faults import accumulated, combined, Outcome

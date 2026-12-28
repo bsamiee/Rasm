@@ -13,7 +13,7 @@ from rasm.datablocks.animation import curves
 from rasm.datablocks.rna.structs import path_from_id
 from rasm.lighting_design.solar import SunPosition
 from rasm.lights.emitters import effective_worlds
-from rasm.lights.worlds.atmosphere import angular_sky
+from rasm.lights.worlds.backdrops import angular_sky
 from rasm.records.faults import accumulated, Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------

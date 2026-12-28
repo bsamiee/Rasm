@@ -764,10 +764,10 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 
 # --- [PACKAGES]
 
-"libs/python/blender/authoring/{compositing/color,materials/{patterns,weathering}}/**/*.py" = ["function-call-in-parameter-default"] # Node groups take their controls as frozen records, and ruff reads no `frozen=True`
-"libs/python/blender/imaging/rasters/files/buffers.py"                                      = ["banned-api"]                         # Pixel operations are plain calls with no event loop, so a thread pool of their own shares the rows
-"libs/python/observability/telemetry/logs.py"                                               = ["banned-api"]                         # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
-"libs/python/observability/telemetry/process.py"                                            = ["banned-api", "import-private-name"]  # Configures structlog and standard logging, reads the OpenTelemetry environment carrier and the system-metrics defaults
+"libs/python/blender/authoring/{compositing/color,materials/weathering}/**/*.py" = ["function-call-in-parameter-default"] # Node groups take their controls as frozen records, and ruff reads no `frozen=True`
+"libs/python/blender/imaging/rasters/files/buffers.py"                           = ["banned-api"]                         # Pixel operations are plain calls with no event loop, so a thread pool of their own shares the rows
+"libs/python/observability/telemetry/logs.py"                                    = ["banned-api"]                         # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
+"libs/python/observability/telemetry/process.py"                                 = ["banned-api", "import-private-name"]  # Configures structlog and standard logging, reads the OpenTelemetry environment carrier and the system-metrics defaults
 
 # --- [PRODUCTS]
 

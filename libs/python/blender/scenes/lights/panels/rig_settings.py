@@ -21,10 +21,9 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.lighting_design.references.presets import REFERENCES
 from rasm.lighting_design.references.setups import ReferenceLighting
-from rasm.lighting_design.rigs.layouts import Matched
 from rasm.lighting_design.rigs.placement import Rig
-from rasm.lights.matching import match_rig
-from rasm.lights.placement import place_rig, RIG_EMPTY, rig_frame, RigAxes, RigFocus, StandingRig
+from rasm.lighting_design.rigs.presets import Matched
+from rasm.lights.placement import match_rig, place_rig, RIG_EMPTY, rig_frame, RigAxes, RigFocus, StandingRig
 from rasm.records.faults import combined, Fault, Outcome, Reason, typed
 from rasm.records.transactions import commit
 

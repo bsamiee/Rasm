@@ -11,9 +11,8 @@ import pytest
 from rasm.lighting_design.errors import LightingReason
 from rasm.lighting_design.rigs.daylight import daylight
 from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Area, Card, Emitter, Light, LightRole, Point, Spot, Sun
-from rasm.lighting_design.rigs.layouts import Matched
 from rasm.lighting_design.rigs.placement import LUMENS_PER_WATT, PlacedLight, Rig
-from rasm.lighting_design.rigs.presets import RIGS
+from rasm.lighting_design.rigs.presets import Matched, RIGS
 from rasm.rasters.analysis.lighting import Lighting, LightingReading, PaletteEntry
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
