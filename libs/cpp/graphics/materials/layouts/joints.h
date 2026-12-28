@@ -256,7 +256,8 @@ inline auto material_pointing::batched(const Surface_state& held) const -> float
         const auto fallen = [&] {
             const Dual<2> detached = parting > 0.0F ? smootherstep(saturate(held.edge * (1.0F / parting))) : Dual<2>(1.0F);
             const float span = crumble / patch_distance;
-            const float relief = safe_div(cavity, change_across(cavity, span, hurst));
+            const float radius = 0.5F * (grain > 0.0F ? metal::min(grain, cavity) : cavity);
+            const float relief = safe_div(radius, change_across(radius, span, hurst));
             const Dual<2> loose = rough(held.site, span, hurst, branch(seed, 1U), metal::max(grain, finest_relief)) + normal_quantile(missing);
             return detached * min(positive_part(loose) * relief, cavity);
         };
