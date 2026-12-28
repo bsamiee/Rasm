@@ -215,7 +215,7 @@ MEANING("Lists the courses of the wall under 0, or those of the panel of a numbe
         const float2 reach = 0.5F * (metal::abs(grid.tile.stated[0]) * frame.cell.x + metal::abs(grid.tile.stated[1]) * frame.cell.y);
         return float3(grid.tile.stated * (middle - start.xy) + side * reach, 0.0F);
     };
-    const float2 square(frame.square);
+    const float2 square = float2(frame.square);
     set.swept(turned ? aslant(-1.0F) : cornered(square), turned ? aslant(1.0F) : cornered(square + 1.0F), frame.lanes, 0U, visited);
 }
 
