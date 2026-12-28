@@ -145,34 +145,34 @@ public static class StateJson {
     private static string Placed(int index) => string.Create(CultureInfo.InvariantCulture, $"{index}");
 
     [Description("The least a value can be made from, and what can be left out of it. An item of a list that cannot be made is left out whole, unless none can")]
-    private static (JsonNode? Core, Seq<Row> Rest) Parts(JsonSerializerOptions options, Row row) {
+    private static (JsonNode? Core, Seq<Row> Remaining) Parts(JsonSerializerOptions options, Row row) {
         return (row.Value, Contract(options, row.Type, row.Value)) switch {
             (JsonObject held, { Kind: JsonTypeInfoKind.Object or JsonTypeInfoKind.Dictionary }) => Divided(held),
             (JsonArray, { Kind: JsonTypeInfoKind.Enumerable }) => Listed(Children(options, row).Map(item => (Item: item, Made: Made(item))).Strict()),
             _ => (row.Value, []),
         };
 
-        Option<(JsonNode? Core, Seq<Row> Rest)> Made(Row item)
-            => Some((Core: item.Value, Rest: Seq<Row>())).Filter(whole => Reads(whole.Core, item.Type)) || Some(Parts(options, item)).Filter(least => Reads(least.Core, item.Type));
+        Option<(JsonNode? Core, Seq<Row> Remaining)> Made(Row item)
+            => Some((Core: item.Value, Remaining: Seq<Row>())).Filter(whole => Reads(whole.Core, item.Type)) || Some(Parts(options, item)).Filter(least => Reads(least.Core, item.Type));
 
         bool Reads(JsonNode? json, Type? type) => type is not null && Try.lift(() => Optional(json.Deserialize(type, options))).Run().IsSucc;
 
-        (JsonNode? Core, Seq<Row> Rest) Listed(Seq<(Row Item, Option<(JsonNode? Core, Seq<Row> Rest)> Made)> items) {
-            Seq<(JsonNode? Core, Seq<Row> Rest)> kept = items.Choose(static item => item.Made).Strict();
+        (JsonNode? Core, Seq<Row> Remaining) Listed(Seq<(Row Item, Option<(JsonNode? Core, Seq<Row> Remaining)> Made)> items) {
+            Seq<(JsonNode? Core, Seq<Row> Remaining)> kept = items.Choose(static item => item.Made).Strict();
             return kept.IsEmpty ? (row.Value, []) : (new JsonArray([.. kept.Map(static made => made.Core?.DeepClone())]), (
-                kept.Map((made, index) => made.Rest.Map(rest => rest with { Path = row.Path.Add(Placed(index)) + rest.Path.Skip(row.Path.Count + 1) })).Flatten()
+                kept.Map((made, index) => made.Remaining.Map(rest => rest with { Path = row.Path.Add(Placed(index)) + rest.Path.Skip(row.Path.Count + 1) })).Flatten()
                 + items.Filter(static item => item.Made.IsNone).Map(item => item.Item with { Path = row.Path.Add(AfterLast) })).Strict());
         }
 
-        (JsonNode? Core, Seq<Row> Rest) Divided(JsonObject held) {
+        (JsonNode? Core, Seq<Row> Remaining) Divided(JsonObject held) {
             (Seq<Row> needed, Seq<Row> rest) = Children(options, row).Partition(static child => child.Needed);
-            Seq<(string Name, JsonNode? Core, Seq<Row> Rest)> kept = needed.Map(child => {
+            Seq<(string Name, JsonNode? Core, Seq<Row> Remaining)> kept = needed.Map(child => {
                 (JsonNode? core, Seq<Row> further) = Parts(options, child);
                 return (child.Path[^1], core, further);
             }).Strict();
             return (new JsonObject(held.Where(static entry => Marked(entry.Key)).Select(static entry => (Name: entry.Key, Core: entry.Value))
                     .Concat(kept.Map(static child => (child.Name, child.Core))).Select(static part => KeyValuePair.Create(part.Name, part.Core?.DeepClone()))),
-                (kept.Bind(static child => child.Rest) + rest).Strict());
+                (kept.Bind(static child => child.Remaining) + rest).Strict());
         }
     }
 
