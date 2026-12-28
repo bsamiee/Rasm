@@ -3,6 +3,7 @@
 #include <metal_stdlib>
 
 #include "graphics/materials/aggregates/marks.h"
+#include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/weathering/damp.h"
 #include "graphics/materials/weathering/fading.h"
 #include "graphics/shading/fields/noise.h"
@@ -49,6 +50,13 @@ auto pressed(const Marks& marks, const std::array<float, 2> at, const float texe
         .seed = 7U
     };
     return -struck.landed(Surface_location{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)}).rise.value;
+}
+
+auto stony(const float cut, const std::array<float, 2> at, const float texel) -> float {
+    const material_packing sown{.grading = {.sieves = {{1.0F, 1.0F}}, .finest = 0.7F}, .shape = {.flatness = 1.0F, .elongation = 1.0F, .roundness = 1.0F}, .volume = 0.1F, .seed = 7U};
+    const Surface_location form{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)};
+    const auto counted = [&](const thread Aggregate_sample& found) { return unformed(form).with<&Surface_state::wear>(found.share.value + found.fines.value * (1.0F - found.share.value)); };
+    return sown(form, Particle_exposure{.settings = {.cut = cut}}, counted).wear;
 }
 
 auto tilted(const Plane& plane, const std::array<float, 2> slope) -> std::array<float, 3> {
