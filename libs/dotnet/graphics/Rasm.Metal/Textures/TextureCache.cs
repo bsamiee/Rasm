@@ -20,12 +20,27 @@ internal sealed record CachedTexture(TextureLease Texture, Seq<TextureKey> Ances
 }
 
 internal sealed class TextureCache(TexturePool pool, Lock gate) {
-    private sealed class Entry(TextureKey key, CachedTexture made) {
+    private sealed class Entry(TextureKey key, CachedTexture made, long use, long bytes) {
+        private int _holds;
         internal TextureKey Key => key;
         internal CachedTexture Made => made;
-        internal int Holds { get; set; }
-        internal long Bytes { get; set; }
-        internal long Use { get; set; }
+        internal int Holds => _holds;
+        internal long Bytes => bytes;
+        internal long Use => use;
+
+        internal Unit Touched(long turn) => ignore(use = turn);
+
+        internal ResourceHold<IMTLTexture> Borrowed(TextureCache cache) {
+            _holds++;
+            return new(made.Texture.Texture, (_, _) => cache.Returned(this));
+        }
+
+        internal Unit Returned(TexturePool pool, bool current)
+            => (--_holds, current) switch {
+                (0, true) => ignore(bytes = pool.Idled(made.Texture.Texture)),
+                (0, false) => fun(made.Texture.Dispose)(),
+                _ => unit,
+            };
     }
 
     private readonly Dictionary<TextureKey, Entry> _entries = [];
@@ -47,8 +62,7 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
 
     private TextureLease Held(Entry entry) {
         TextureLease texture = entry.Made.Texture;
-        entry.Holds++;
-        return new TextureLease(new ResourceHold<IMTLTexture>(texture.Texture, (_, _) => Returned(entry)), texture.Shape, texture.Digest);
+        return new TextureLease(entry.Borrowed(this), texture.Shape, texture.Digest);
     }
 
     internal Unit Settled(Seq<TextureKey> read, Seq<(TextureKey Key, CachedTexture Made)> made, HashMap<UInt128, UInt128> observed) {
@@ -58,7 +72,7 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
             fresh[false].AsIterable().Iter(static repeat => repeat.Made.Texture.Dispose());
             (read + read.Choose(key => Optional(_entries.GetValueOrDefault(key))).Bind(static entry => entry.Made.Ancestors)
                     + toSeq(fresh[true]).Bind(static entry => entry.Made.Ancestors)).Distinct()
-                .Choose(key => Optional(_entries.GetValueOrDefault(key))).Iter(entry => ignore(entry.Use = use));
+                .Choose(key => Optional(_entries.GetValueOrDefault(key))).Iter(entry => entry.Touched(use));
             LanguageExt.HashSet<(Type Kind, UInt128 Digest)> replaced = toHashSet(fresh[true].Select(static entry => (entry.Key.Kind, entry.Key.Digest)));
             LanguageExt.HashSet<TextureKey> stale = replaced.IsEmpty && observed.IsEmpty ? default : toHashSet(_entries.Values
                 .Where(entry => replaced.Contains((entry.Key.Kind, entry.Key.Digest))
@@ -67,20 +81,14 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
             Seq<Entry> retired = stale.IsEmpty ? [] : toSeq(_entries.Values.Where(entry => stale.Contains(entry.Key) || entry.Made.Ancestors.Exists(stale.Contains))).Strict();
             retired.Iter(entry => Removed(entry));
             return fresh[true].AsIterable().Iter(entry => {
-                _entries[entry.Key] = new(entry.Key, entry.Made) { Use = use, Bytes = pool.Idled(entry.Made.Texture.Texture) };
+                _entries[entry.Key] = new(entry.Key, entry.Made, use, pool.Idled(entry.Made.Texture.Texture));
             });
         }
     }
 
     private Unit Returned(Entry entry) {
-        lock (gate) {
-            entry.Holds--;
-            return (entry.Holds, ReferenceEquals(_entries.GetValueOrDefault(entry.Key), entry)) switch {
-                (0, true) => ignore(entry.Bytes = pool.Idled(entry.Made.Texture.Texture)),
-                (0, false) => fun(entry.Made.Texture.Dispose)(),
-                _ => unit,
-            };
-        }
+        lock (gate)
+            return entry.Returned(pool, ReferenceEquals(_entries.GetValueOrDefault(entry.Key), entry));
     }
 
     private Unit Removed(Entry entry) => _entries.Remove(entry.Key) && entry.Holds is 0 ? fun(entry.Made.Texture.Dispose)() : unit;
