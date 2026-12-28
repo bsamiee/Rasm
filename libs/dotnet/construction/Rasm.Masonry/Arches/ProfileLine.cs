@@ -163,15 +163,32 @@ public closed class ProfileLine {
         private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) => _measure.At(share);
     }
 
-    public sealed class Ellipse(double rise) : ProfileLine {
-        private readonly ArcLength _measure = new(
-            along => {
-                (double sine, double cosine) = double.SinCosPi(along / 2d);
-                return (new(ArchProfile.Foot.Real * cosine, rise * sine), new Complex(-ArchProfile.Foot.Real * sine, rise * cosine) * (double.Pi / 2d));
-            },
-            rise is 0.5 ? static (first, last) => (last - first) * (double.Pi / 4d) : null);
+    [Description("An ellipse that stands plumb on the foot. With its center past the crown, its two halves meet in a point")]
+    public sealed class Ellipse : ProfileLine {
+        private readonly ArcLength _measure;
 
-        public double Rise { get; } = rise;
+        public double Rise { get; }
+
+        public double Center { get; }
+
+        public double HalfWidth { get; }
+
+        public double HalfHeight { get; }
+
+        [Description("Angle a half turns from its foot to the crown")]
+        public double Turn { get; }
+
+        public Ellipse(double rise, double center = 0d) {
+            (Rise, Center, HalfWidth) = (rise, center, center - ArchProfile.Foot.Real);
+            Turn = double.Acos(Center / HalfWidth);
+            HalfHeight = rise / double.Sin(Turn);
+            _measure = new(
+                along => {
+                    (double sine, double cosine) = double.SinCos(along * Turn);
+                    return (new(Center - HalfWidth * cosine, HalfHeight * sine), new Complex(HalfWidth * sine, HalfHeight * cosine) * Turn);
+                },
+                (rise, center) is (0.5, 0d) ? static (first, last) => (last - first) * (double.Pi / 4d) : null);
+        }
 
         public override double Length => _measure.Total;
 

@@ -188,7 +188,7 @@ internal static class ArchMenu {
             bool selected = current.Family == family;
             WidgetStyle style = Lettered(selected ? GuideDrawing.Active : s_quiet, note, selected);
             Option<Seq<ArchState>> available = family == current.Type.Family ? Some(targets) : Proposed(family.Types[0]).ToOption();
-            return (Tile: Choice(new Key.Named(family.Key).Under(ArchParameters.Family.Key), 2d * pad + WidthOf(theme, family.Title, style), family.Title, family.Forms,
+            return (Tile: Choice(new Key.Named(family.Key).Under(ArchParameters.Family.Key), 2d * pad + WidthOf(theme, family.Title, style), family.Title, ArchesPlugIn.Listed(family),
                 state.Press(ArchParameters.Family, _ => family), style, selected) with {
                 Caption = available.Map<Readout>(next => Caption(next[0])),
             }, Proposal: available);

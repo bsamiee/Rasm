@@ -91,7 +91,7 @@ internal static class ArchMotion {
         bool start = before.Arch.Span.Start.DistanceTo(after.Arch.Span.Start) > before.Arch.Span.End.DistanceTo(after.Arch.Span.End);
 
         return Changed("Opening", static state => state.Arch.Wall, static state => state.Arch.Wall.IsSome ? "Cut" : "Uncut", Back)
-            || Changed("Profile", static state => state.Type, static state => Readout.Of($"{state.Type.Title}  {Readout.Length(state.Rise)}"), Top)
+            || Changed("Profile", static state => state.Title, static state => Readout.Of($"{state.Title}  {Readout.Length(state.Rise)}"), Top)
             || Count("Lobes", static state => state.Lobes, Top)
             || Changed("Crown", static state => state.Crown, static state => Item.Named(unit, state.Crown).Name, Top)
             || Length("Span", static state => state.Span, state => start ? state.Arch.Span.Start : state.Arch.Span.End, Apart)

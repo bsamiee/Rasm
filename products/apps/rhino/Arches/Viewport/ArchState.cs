@@ -49,6 +49,8 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
     public int Bays => Arch.Row.Bays;
     public double Pier => Arch.Pier;
     public ArchType Type => Arch.Shape.Type;
+    public string Title => toSeq(Arch.Shape.Named().Filter(static row => row.Name.Source.IsSome).Map(static row => row.Name.Title).Distinct()) is { IsEmpty: false } names
+        ? string.Join(" · ", names) : Type.Title;
     public ArchCrown Crown => Arch.Shape.Crown;
     public int Lobes => Arch.Shape.Lobes;
     public ArchFamily Family => Menu.Map(static menu => menu.Family).IfNone(Arch.Shape.Type.Family);

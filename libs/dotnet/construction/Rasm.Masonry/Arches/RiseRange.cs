@@ -7,7 +7,7 @@ public readonly record struct RiseLimit(double Rise, Option<MasonryReason> Refus
 }
 
 public sealed record RiseRange(RiseLimit Low, RiseLimit High) {
-    public Seq<(double Rise, string Name)> Proportions { get; init; }
+    public Seq<ArchName> Proportions { get; init; }
 
     public bool Varies => Low.Rise < High.Rise;
 

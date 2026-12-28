@@ -70,9 +70,16 @@ internal static class ArchGeometry {
                 .Single(conditions, (At(ArchProfile.Foot), At(-ArchProfile.Foot))),
             ProfileLine.Parabola { Rise: var rise } => CurveFit.ParabolaFromVertex
                 .Run(conditions, [At(ArchProfile.Foot), At(new(0d, rise)), At(-ArchProfile.Foot)]),
-            ProfileLine.Ellipse { Rise: var rise } => new CurveForm.Placed(new CurveShape.EllipticArc(
-                new Ellipse(Rhino.Geometry.Plane.WorldXY, ArchProfile.Foot.Real, rise), new Interval(0d, double.Pi))) { Scale = span }.Run(conditions, frame),
+            ProfileLine.Ellipse { Center: 0d } round => Elliptic(round, 0d, new Interval(0d, double.Pi)),
+            ProfileLine.Ellipse pointed => (from near in Scopes.Acquired(Elliptic(pointed, pointed.Center, new Interval(0d, pointed.Turn)))
+                                            from far in Scopes.Acquired(Elliptic(pointed, -pointed.Center, new Interval(double.Pi - pointed.Turn, double.Pi)))
+                                            from joined in new CurveCombination.Chained { PreserveDirection = true }.Single(conditions, [near, far])
+                                            select joined).Bracket(),
         };
+
+        IO<Curve> Elliptic(ProfileLine.Ellipse line, double center, Interval turn)
+            => new CurveForm.Placed(new CurveShape.EllipticArc(
+                new Ellipse(Rhino.Geometry.Plane.WorldXY with { Origin = new(center, 0d, 0d) }, -line.HalfWidth, line.HalfHeight), turn)) { Scale = span }.Run(conditions, frame);
     }
 
     // --- [STONES]

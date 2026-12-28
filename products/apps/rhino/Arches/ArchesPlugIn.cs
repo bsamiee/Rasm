@@ -28,7 +28,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     private static readonly Seq<Seq<ArchFamily>> s_families = [
         [ArchFamily.Circular, ArchFamily.Horseshoe], [ArchFamily.Gothic, ArchFamily.Ogee],
-        [ArchFamily.ThreeCentered, ArchFamily.FourCentered], [ArchFamily.Multifoil, ArchFamily.Catenary, ArchFamily.Flat],
+        [ArchFamily.ThreeCentered, ArchFamily.FourCentered], [ArchFamily.Persian, ArchFamily.Kalil], [ArchFamily.Multifoil, ArchFamily.Catenary, ArchFamily.Flat],
     ];
 
     private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones];
@@ -100,6 +100,8 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     internal static IconResource Icon(string name) => new IconResource.Embedded(typeof(ArchesPlugIn).Assembly, $"{name}.svg");
 
+    internal static string Listed(ArchFamily family) => string.Join(", ", family.Types.Map(static type => type.Title));
+
     private static Seq<CommandItem<Macro>> Items(ArchFamily family)
         => (ArchPlacement.Definition.Items(ArchPlacement.Type) with {
             Arrangement = ItemArrangement.FlyoutUnderCommand,
@@ -108,6 +110,6 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
             Alternate = [ArchPlacement.BothSides.To(value: true)],
             AlternateHelp = static (shown, effects) => string.Join(", ", shown.Caption.Cons(effects)),
             Presented = static type => new(type.Key) { Caption = type.Title, Help = type.Help, Icon = Icon(type.Key) },
-            Whole = new(family.Key + nameof(Arch)) { Caption = family.Title, Help = $"{family.Title} arch: {family.Forms}", Icon = Icon(family.Types[0].Key) },
+            Whole = new(family.Key + nameof(Arch)) { Caption = family.Title, Help = $"{family.Title} arch: {Listed(family)}", Icon = Icon(family.Types[0].Key) },
         }).Groups.Flatten();
 }

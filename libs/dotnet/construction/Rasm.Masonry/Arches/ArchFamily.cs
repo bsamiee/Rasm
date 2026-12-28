@@ -1,6 +1,3 @@
-using System.ComponentModel.DataAnnotations;
-using System.Reflection;
-
 namespace Rasm.Masonry.Arches;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,10 +10,10 @@ public sealed partial class ArchFamily {
     public static readonly ArchFamily Horseshoe = new(nameof(Horseshoe));
     public static readonly ArchFamily Gothic = new(nameof(Gothic)) { Joined = true };
     public static readonly ArchFamily Ogee = new(nameof(Ogee));
-    [Display(Name = "Three-Centered")]
-    public static readonly ArchFamily ThreeCentered = new(nameof(ThreeCentered));
-    [Display(Name = "Four-Centered")]
-    public static readonly ArchFamily FourCentered = new(nameof(FourCentered));
+    public static readonly ArchFamily ThreeCentered = new(nameof(ThreeCentered)) { Title = "Three-Centered" };
+    public static readonly ArchFamily FourCentered = new(nameof(FourCentered)) { Title = "Four-Centered" };
+    public static readonly ArchFamily Persian = new(nameof(Persian));
+    public static readonly ArchFamily Kalil = new(nameof(Kalil));
     public static readonly ArchFamily Multifoil = new(nameof(Multifoil));
     public static readonly ArchFamily Catenary = new(nameof(Catenary));
     public static readonly ArchFamily Flat = new(nameof(Flat)) { Joined = true };
@@ -29,30 +26,20 @@ public sealed partial class ArchFamily {
             static family => family.Key,
             static family => {
                 Seq<ArchType> types = toSeq(family).Strict();
-                Seq<RiseRange> ranges = types.Choose(static type => type.Rises).Strict();
+                Seq<RiseRange> ranges = types.Filter(static type => !type.Apart).Choose(static type => type.Rises).Strict();
                 Option<RiseRange> range = family.Key.Joined
                     ? Some(new RiseRange(ranges.Map(static held => held.Low).MinBy(static limit => limit.Rise), ranges.Map(static held => held.High).MaxBy(static limit => limit.Rise)) {
-                        Proportions = toSeq(ranges.Bind(static held => held.Proportions).Distinct().OrderBy(static mark => mark.Rise)).Strict(),
+                        Proportions = toSeq(ranges.Bind(static held => held.Proportions).OrderBy(static name => name.Rise)).Strict(),
                     })
                     : None;
                 return (types, range);
             }));
 
-    public string Title => typeof(ArchFamily).GetField(Key)?.GetCustomAttribute<DisplayAttribute>()?.GetName() ?? Key;
+    [IgnoreMember]
+    public string Title { get => field ?? Key; private init; }
 
     [IgnoreMember]
     public Seq<ArchType> Types => s_catalog.Value[this].Types;
-
-    public string Forms {
-        get {
-            Seq<string> forms = Types.Map(static type => type.Form);
-            return forms switch {
-                [var first] => first,
-                [var first, var second] => $"{first} or {second}",
-                _ => $"{string.Join(", ", forms.Init)}, or {forms[^1]}",
-            };
-        }
-    }
 
     [IgnoreMember]
     public Option<RiseRange> Range => s_catalog.Value[this].Range;

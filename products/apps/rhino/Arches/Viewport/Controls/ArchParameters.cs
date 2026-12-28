@@ -78,7 +78,7 @@ internal static class ArchParameters {
         internal Scale ToScale() {
             return Scale.Length.Within(At(range.Low), At(range.High)) with {
                 Signed = true,
-                Landmarks = range.Proportions.Map(static mark => new Landmark(mark.Rise, mark.Name)).Strict(),
+                Landmarks = toSeq(range.Proportions.DistinctBy(static name => name.Rise)).Map(static name => new Landmark(name.Rise, name.Title)).Strict(),
             };
 
             static Limit At(RiseLimit limit) => limit.Refusal.Map(reason => Limit.Of(limit.Rise, reason)).IfNone(limit.Rise);
