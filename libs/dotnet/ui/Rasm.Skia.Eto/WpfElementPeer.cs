@@ -330,7 +330,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
     private (AccessibilityRange Range, T Amount) Scrolled<T>(T horizontal, T vertical, T none, string operation) where T : struct {
         RequireEnabled();
         return (from axis in Node.Properties.Orientation
-                from range in Range
+                from range in Node.Properties.Range
                 where Equals(axis.Map(horizontal: vertical, vertical: horizontal), none)
                 select (range, axis.Map(horizontal: horizontal, vertical: vertical))).IfNone(() => throw new InvalidOperationException(operation));
     }
@@ -346,7 +346,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
             from range in ancestor.WritableRange.ToSeq()
             select (ancestor, axis, range)).Head;
 
-    private Option<AccessibilityRange> Along(PhysicalAxis axis) => Node.Properties.Orientation.Filter(held => held == axis).Bind(_ => Range);
+    private Option<AccessibilityRange> Along(PhysicalAxis axis) => Node.Properties.Orientation.Filter(held => held == axis).Bind(_ => Node.Properties.Range);
 
     private double Percent(PhysicalAxis axis)
         => Along(axis).Map(static range => (range.Max - range.Min) switch {
