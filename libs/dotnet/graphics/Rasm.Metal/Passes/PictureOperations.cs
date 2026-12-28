@@ -349,7 +349,7 @@ internal static class LocalContrast {
                 light = filter.Working.Weights, pivot = float.Log2(filter.Pivot), contrast = filter.Contrast, lift = filter.Lift, reach = filter.Reach,
                 detail = filter.Detail, edge = filter.Edge, noise = filter.Noise, darkest = filter.Range.Low, brightest = filter.Range.High,
                 equalization = filter.Equalization.Map(static tiles => tiles.Parameters(tiles.Range.Low, tiles.Range.High - tiles.Range.Low)).IfNone(default(imaging_tone_equalization)),
-                haze = filter.Haze.Map(static removal => removal.Parameters(removal.Air.IfNone(Vector3.One))).IfNone(default(Haze)),
+                haze = filter.Haze.Map(static removal => removal.Parameters(removal.Air.IfNone(Vector3.One))).IfNone(default(imaging_haze)),
             },
             gains = pins.Of<imaging_detail_gain>(filter.Gains.Map(static band => new imaging_detail_gain { width = band.Width, gain = band.Gain }).ToArray()), gain_count = (nuint)filter.Gains.Count,
             area = filter.Area, veil = filter.Haze.Bind(static removal => removal.VeilWidth).IfNone(filter.Haze.Exists(static removal => removal.Veil.IsSome) ? 0f : 1f / 64f),
