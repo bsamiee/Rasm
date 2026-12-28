@@ -41,8 +41,6 @@ public struct Warp: DrawnEffect {
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Fringe: Hashable, Sendable {
-        public static let none = Self()
-
         public var amount: Float = 0
         public var power: Float = 2
         public var axis: UnitPoint = .center
@@ -81,7 +79,7 @@ public struct Warp: DrawnEffect {
     public var content: Content
 
     public init(
-        share: Varying = 1, edges: Edges? = nil, fringe: Fringe = .none, exposure: Exposure = .instant, sides: imaging_warp_sides = .both, sampling: shading_texture_filter = .cubic, taps: UInt32 = 64,
+        share: Varying = 1, edges: Edges? = nil, fringe: Fringe = .init(), exposure: Exposure = .instant, sides: imaging_warp_sides = .both, sampling: shading_texture_filter = .cubic, taps: UInt32 = 64,
         content: Content = .light, @ListBuilder<any WarpStep> _ steps: () -> [any WarpStep]
     ) {
         self.steps = steps()
@@ -176,7 +174,7 @@ public struct Warp: DrawnEffect {
         let source = try textures.content()
         func warped() throws(RenderingError) -> any MTLTexture {
             let draft = try graph.effectTexture(like: source, format: source.pixelFormat.working, label: "Warp.Draft", usage: [.shaderRead, .shaderWrite, .renderTarget])
-            let still = with { warp in (warp.exposure, warp.fringe) = (.instant, .none) }
+            let still = with { warp in (warp.exposure, warp.fringe) = (.instant, .init()) }
             try still.encodeLaid(textures.with { held in held.destination = draft }, in: frame, into: &graph)
             return draft
         }

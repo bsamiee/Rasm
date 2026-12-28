@@ -199,23 +199,24 @@ extension Warp {
             return Self(points: points, columns: last + 1)
         }
 
-        private func landed(in frame: EffectFrame) -> WarpMap {
+        private func landed(in frame: EffectFrame) -> [WarpMap] {
             let rows = points.count / columns
             let nodes = points.enumerated().map { index, point in SIMD4(point, SIMD2(heights.indices.contains(index) ? heights[index] : 0, 1)) }
-            let (texels, farthest) = nodes.withUnsafeBufferPointer { nodes -> ([SIMD4<Float>], SIMD2<Float>) in
-                var mesh = unsafe imaging_warp_mesh(nodes: nodes.baseAddress!, columns: UInt32(columns), rows: UInt32(rows))
-                var plane = [SIMD4<Float>](repeating: .zero, count: columns * (2 * rows - 1))
-                let farthest = unsafe imaging_warp_mesh_plane(&mesh, &plane)
-                return (plane, farthest)
-            }
             let extent = frame.bounds.size.extent
-            return WarpMap(.grid(texels, columns: columns), reading: .landings, farthest: farthest * extent / extent.min(), in: frame)
+            return nodes.withUnsafeBufferPointer { nodes in
+                unsafe nodes.baseAddress.map { first in
+                    var mesh = unsafe imaging_warp_mesh(nodes: first, columns: UInt32(columns), rows: UInt32(rows))
+                    var plane = [SIMD4<Float>](repeating: .zero, count: columns * (2 * rows - 1))
+                    let farthest = unsafe imaging_warp_mesh_plane(&mesh, &plane)
+                    return [WarpMap(.grid(plane, columns: columns), reading: .landings, farthest: farthest * extent / extent.min(), in: frame)]
+                } ?? []
+            }
         }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             switch nodes {
-            case _ where columns < 2 || points.count < 2 * columns || points.count % columns != 0 || points.count > Int(imaging_warp_most_cells): []
-            case .landings: [landed(in: frame)]
+            case _ where columns < 2 || points.count / columns < 2 || !points.count.isMultiple(of: columns) || points.count > Int(imaging_warp_most_cells): []
+            case .landings: landed(in: frame)
             case .sources: [WarpMap(.grid(points.map { point in SIMD4(point, SIMD2(0, 1)) }, columns: columns), reading: .lattice, in: frame)]
             }
         }
@@ -268,7 +269,7 @@ extension Warp {
             internal var isWhole: Bool {
                 switch self {
                 case .picture: true
-                case .grid(let texels, let columns): columns > 0 && !texels.isEmpty && texels.count % columns == 0
+                case .grid(let texels, let columns): columns > 0 && !texels.isEmpty && texels.count.isMultiple(of: columns)
                 }
             }
 

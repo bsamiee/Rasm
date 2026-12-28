@@ -21,7 +21,7 @@ public struct WarpMap: Sendable {
 
         internal var isWhole: Bool {
             switch self {
-            case .grid(let texels, let columns): columns > 0 && !texels.isEmpty && texels.count % columns == 0
+            case .grid(let texels, let columns): columns > 0 && !texels.isEmpty && texels.count.isMultiple(of: columns)
             case .picture, .light, .field: true
             }
         }
