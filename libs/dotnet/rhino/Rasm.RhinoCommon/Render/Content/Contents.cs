@@ -116,7 +116,7 @@ public static class Contents {
         => toSeq(SuperEnumerable.TraverseDepthFirst(root, static item => LanguageExt.List.unfold(Optional(item.FirstChild),
             static child => child.Map(static held => (held, Optional(held.NextSibling)))))).Strict();
 
-    internal static Seq<RenderMaterial> Materials(RhinoObject owner, Option<ComponentIndex> picked = default) {
+    public static Seq<RenderMaterial> Materials(RhinoObject owner, Option<ComponentIndex> picked = default) {
         Seq<ComponentIndex> parts = picked.Match(Some: static part => Seq(part), None: () => ComponentIndex.Unset.Cons(Conversions.Rows(owner.SubobjectMaterialComponents)));
         Option<RenderMaterial> back = picked.Exists(static part => part.IsSet) ? None : Optional(owner.GetRenderMaterial(frontMaterial: false));
         return toSeq((parts.Choose(part => Optional(owner.GetRenderMaterial(part))) + back.ToSeq()).DistinctBy(static material => material.Id));

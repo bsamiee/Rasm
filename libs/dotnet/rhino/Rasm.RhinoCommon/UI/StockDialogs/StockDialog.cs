@@ -287,7 +287,7 @@ public static class StockDialog {
 
     private static string Said(Option<string> message) => Conversions.Unset(message.Map(Local));
 
-    internal static IO<Unit> Attended => IO.lift(static () => guard(!RhinoApp.IsRunningUnattended, Errors.Cancelled).ToFin());
+    public static IO<Unit> Attended => IO.lift(static () => guard(!RhinoApp.IsRunningUnattended, Errors.Cancelled).ToFin());
 
     internal static Window Parent(Option<RhinoDoc> owner) => owner.Bind(static doc => Optional(Rhino.UI.RhinoEtoApp.MainWindowForDocument(doc))).IfNone(static () => Rhino.UI.RhinoEtoApp.MainWindow);
 

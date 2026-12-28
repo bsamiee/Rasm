@@ -19,9 +19,9 @@ public sealed record ContentField<TState> where TState : notnull {
     public Option<RenderMaterial.StandardChildSlots> Slot { get; init; }
     public int Section { get; init; }
     public Option<(object Least, object Most)> Limits { get; init; }
-    internal Func<ContentField<TState>, RenderContent, string, TState, Fin<Field>> Bind { get; }
-    internal Func<Field, TState, Fin<TState>> Read { get; }
-    internal Func<TState, object> Value { get; }
+    public Func<ContentField<TState>, RenderContent, string, TState, Fin<Field>> Bind { get; }
+    public Func<Field, TState, Fin<TState>> Read { get; }
+    public Func<TState, object> Value { get; }
     internal bool File { get; }
 
     internal ContentField(
