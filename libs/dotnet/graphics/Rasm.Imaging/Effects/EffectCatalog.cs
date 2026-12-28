@@ -46,6 +46,8 @@ public sealed class EffectCatalog {
         Registered("sky", EffectStage.SceneLight, EffectFamily.Atmosphere,
             ["sun", "clouds", "horizon", "daylight", "aerial perspective"], static (Sky state) => state.White),
         Registered<VolumeScene>("volumes", EffectStage.SceneLight, EffectFamily.Atmosphere, ["fog", "smoke", "fire", "steam", "shafts", "god rays"]) with { Exposure = 0f },
+        Registered("fire", EffectStage.SceneLight, EffectFamily.Atmosphere,
+            ["flames", "campfire", "candle", "torch", "embers", "sparks", "gas"], static (FlatFire state) => state.Side) with { Exposure = 0f },
         Registered("noise-texture", EffectStage.SceneLight, EffectFamily.Atmosphere,
             ["clouds", "smoke", "perlin", "voronoi"], static (NoiseTexture state) => state.Warp) with { Exposure = 0f },
         Registered("particle-field", EffectStage.SceneLight, EffectFamily.Atmosphere,

@@ -23,7 +23,7 @@ namespace Rasm.Metal.Pipelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ShaderFunction {
-    ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectPrismDelays,
+    ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectFlameDrawn, EffectPrismDelays,
     EffectPrismPicture, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
     EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingColorMoves,
     ImagingCubicUpsample, ImagingDeband, ImagingDefectsFound, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte,

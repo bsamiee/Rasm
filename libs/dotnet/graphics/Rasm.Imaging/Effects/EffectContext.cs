@@ -95,6 +95,16 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         => Window.Fold(placement.Shares(Canvas), (shares, held) => shares * Matrix3x2.CreateScale(held.Extent.Width, held.Extent.Height)
             * Matrix3x2.CreateTranslation(-held.Origin.X, -held.Origin.Y) * Matrix3x2.CreateScale(1f / Extent.Width, 1f / Extent.Height));
 
+    [Description("Camera that faces a picture nobody took a camera for. The origin of its world stands at the placement, z runs up the picture, y into it, and the short side spans a distance")]
+    internal Fin<Camera> Flat(FieldPlacement placement, UnitsNet.Length side) {
+        float meters = (float)side.Meters;
+        Matrix3x2 frame = Frame(placement with { Rotation = UnitsNet.Angle.Zero }) * Matrix3x2.CreateScale(meters);
+        Vector2 last = Vector2.Transform(new Vector2(Extent.Width, Extent.Height), frame);
+        return ViewWindow.Validated((frame.Translation + last) / 2f, Vector2.Abs(last - frame.Translation)).Map(window => new Camera(
+            Matrix4x4.CreateRotationZ(-(float)placement.Rotation.Radians) * new Matrix4x4(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, -1f, 0f, 0f, 0f, -8f * meters, 0f, 1f),
+            new Projection.Orthographic(Extent, window), None));
+    }
+
     // --- [READS]
 
     public Option<Picture> Guide(PlaneRole role) => Guides.Find(role);

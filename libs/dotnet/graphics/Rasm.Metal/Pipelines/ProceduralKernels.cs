@@ -39,6 +39,7 @@ internal static class ProceduralKernels {
             ProceduralField.SkyView sky => Atmospheres.Encode(sky, generated.Extent),
             ProceduralField.Fog fog => Atmospheres.Encode(fog, generated.Extent),
             ProceduralField.Volumes volumes => LitVolumes.Encode(volumes, generated.Extent),
+            ProceduralField.PaintedFlame flame => LitVolumes.Encode(flame),
             ProceduralField.Weather weather => Storms.Encode(weather, generated.Extent),
             ProceduralField.WetPane pane => Storms.Encode(pane, generated.Extent),
             ProceduralField.GroundWeather ground => Grounds.Encode(ground, generated.Extent),

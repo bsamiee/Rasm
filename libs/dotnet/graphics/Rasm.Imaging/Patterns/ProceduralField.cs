@@ -190,6 +190,13 @@ public closed record ProceduralField {
         public Seq<VolumeGrid> Grids { get; init; }
     }
 
+    [Description("A flame in colors from its coolest to its hottest, before nothing")]
+    public sealed record PaintedFlame(
+        Volume Burning, RampTable Colors, ColorEncoding Encoding, [property: Description("Takes a pixel to meters from the root, up along the second axis")] Matrix3x2 Frame, double Time, uint Stream)
+        : ProceduralField {
+        [Description("Slices through its depth")] public int Slices { get; init; } = 8;
+    }
+
     [Description("What a storm lets fall between a camera and the scene. Linear Rec.709")]
     public sealed record Weather(Skies.Weather Settings, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : ProceduralField {
         public Option<Picture> Scene { get; init; }

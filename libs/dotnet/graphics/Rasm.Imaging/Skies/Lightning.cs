@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
@@ -87,14 +86,10 @@ public sealed record Lightning : IEffect<Lightning> {
         double flash = double.Floor(flashes);
         Lightning held = still ? this with { Channel = Channel with { Speed = UnitsNet.Speed.Zero }, Shutter = NodaTime.Duration.Zero } : this;
         return (Way switch {
-            LightningWay.Flat flat => from window in ViewWindow.Centered((float)flat.Side.Meters * context.Extent.Width / context.Extent.ShortSide, context.Extent)
-                                      let down = Vector2.Transform(new Vector2(0f, -(float)flat.Length / 2f), Matrix3x2.CreateRotation((float)flat.Placement.Rotation.Radians))
-                                      let middle = DistanceField.Point(context.Extent, flat.Placement.Center)
-                                      let sheet = (float)flat.Side.Meters
+            LightningWay.Flat flat => from camera in context.Flat(flat.Placement, flat.Side)
+                                      let end = (float)flat.Side.Meters * (float)flat.Length / 2f * Vector3.UnitZ
                                       select new ProceduralField.Bolt(
-                                          held with { Channel = held.Channel with { Bends = held.Channel.Bends with { Facing = Vector3.UnitZ } } },
-                                          new Camera(Matrix4x4.CreateTranslation(Vector3.UnitZ), new Projection.Orthographic(context.Extent, window), None),
-                                          [new Vector3(sheet * (middle - down), 0f), new Vector3(sheet * (middle + down), 0f)]),
+                                          held with { Channel = held.Channel with { Bends = held.Channel.Bends with { Facing = Vector3.UnitY } } }, camera, [end, -end]),
             LightningWay.Through { Places: var places } => context.View.Map(camera => new ProceduralField.Bolt(held, camera, places) { Depth = context.Guide(PlaneRole.Depth) }),
         }).Map(bolt => bolt with { Elapsed = still ? 0d : (flashes - flash) / Rate, Seed = context.Seeded(Seed, uint.CreateTruncating((long)flash)) });
     }
