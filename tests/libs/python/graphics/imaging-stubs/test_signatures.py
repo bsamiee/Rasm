@@ -17,7 +17,7 @@ import pytest
 @pytest.fixture(scope="module")
 def members(pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory) -> Mapping[str, tuple[ast.FunctionDef, ...]]:
     """Overloads of each method in the stubs of a wheel, by `<package>:<class>.<method>`."""
-    builder = WheelBuilder(str(pytestconfig.rootpath / "libs/python/stubs/imaging-stubs"))
+    builder = WheelBuilder(str(pytestconfig.rootpath / "libs/python/graphics/imaging-stubs"))
     hook = CustomBuildHook(builder.root, {}, builder.config, builder.metadata, str(tmp_path_factory.mktemp("wheel")), builder.PLUGIN_NAME)
     build_data = builder.get_default_build_data()
     hook.initialize("standard", build_data)

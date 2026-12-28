@@ -89,14 +89,14 @@ members = [
     "../../../tests/benchmarks/python/blender/*",
     "../../../tests/libs/python/blender/*/*",
     "../../../tests/libs/python/blender/extension",
-    "../../../tests/libs/python/stubs/imaging-stubs",
+    "../../../tests/libs/python/graphics/imaging-stubs",
     "../../../tests/products/apps/blender/*",
     "../../../tests/support/python/blender_host",
 ]
 exclude = [".venv/*", "../../../**/__pycache__", "../../../tests/libs/python/blender/extension/*"] # Folders `*/*` also matches
 
 [tool.uv.sources]
-imaging-stubs            = { path = "../stubs/imaging-stubs", editable = false }
+imaging-stubs            = { path = "../graphics/imaging-stubs", editable = false }
 rasm-addons              = { workspace = true }
 rasm-blender-blend-files = { workspace = true }
 rasm-blender-compositing = { workspace = true }

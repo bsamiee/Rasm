@@ -561,12 +561,12 @@ wheels = [
 [[package]]
 name = "imaging-stubs"
 version = "0.1.0"
-source = { directory = "../stubs/imaging-stubs" }
+source = { directory = "../graphics/imaging-stubs" }
 
 [[package]]
 name = "imaging-stubs-tests"
 version = "0.1.0"
-source = { virtual = "../../../tests/libs/python/stubs/imaging-stubs" }
+source = { virtual = "../../../tests/libs/python/graphics/imaging-stubs" }
 dependencies = [
     { name = "hatchling" },
     { name = "materialx" },
@@ -1829,7 +1829,7 @@ test = [
 [[package]]
 name = "rasm-cli"
 version = "0.1.0"
-source = { editable = "../runtime/cli" }
+source = { editable = "../terminal/cli" }
 dependencies = [
     { name = "cyclopts" },
     { name = "expression" },
@@ -2120,7 +2120,7 @@ dependencies = [
 [[package]]
 name = "rasm-telemetry"
 version = "0.1.0"
-source = { editable = "../runtime/telemetry" }
+source = { editable = "../observability/telemetry" }
 dependencies = [
     { name = "concurrent-log-handler" },
     { name = "msgspec" },

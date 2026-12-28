@@ -6,7 +6,7 @@
 # prerelease = "allow"
 #
 # [tool.uv.sources]
-# imaging-stubs = { path = "../../../../../libs/python/stubs/imaging-stubs" }
+# imaging-stubs = { path = "../../../../../libs/python/graphics/imaging-stubs" }
 # ///
 """Independent codec oracle answering one JSON request per stdin line through OpenEXR, OpenImageIO, and LittleCMS."""
 

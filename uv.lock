@@ -25,9 +25,10 @@ prerelease-mode = "allow"
 members = [
     "imaging-stubs",
     "rasm",
-    "rasm-bench-data",
+    "rasm-bench-cli",
     "rasm-bench-graphics",
-    "rasm-bench-runtime",
+    "rasm-bench-records",
+    "rasm-bench-telemetry",
     "rasm-bindings",
     "rasm-cli",
     "rasm-cli-tests",
@@ -3032,7 +3033,7 @@ wheels = [
 [[package]]
 name = "imaging-stubs"
 version = "0.1.0"
-source = { editable = "libs/python/stubs/imaging-stubs" }
+source = { editable = "libs/python/graphics/imaging-stubs" }
 
 [package.dev-dependencies]
 dev = [
@@ -7722,16 +7723,18 @@ visualization = [
 ]
 
 [[package]]
-name = "rasm-bench-data"
+name = "rasm-bench-cli"
 version = "0.1.0"
-source = { virtual = "tests/benchmarks/python/libraries/data" }
+source = { virtual = "tests/benchmarks/python/terminal/cli" }
 dependencies = [
     { name = "expression" },
     { name = "msgspec" },
-    { name = "numpy" },
+    { name = "opentelemetry-sdk" },
     { name = "pytest" },
+    { name = "rasm-cli" },
     { name = "rasm-records" },
-    { name = "rasm-testing" },
+    { name = "rasm-telemetry" },
+    { name = "rasm-testing", extra = ["telemetry"] },
 ]
 
 [[package]]
@@ -7750,9 +7753,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "rasm-bench-runtime"
+name = "rasm-bench-records"
 version = "0.1.0"
-source = { virtual = "tests/benchmarks/python/libraries/runtime" }
+source = { virtual = "tests/benchmarks/python/data/records" }
+dependencies = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "pytest" },
+    { name = "rasm-records" },
+    { name = "rasm-testing" },
+]
+
+[[package]]
+name = "rasm-bench-telemetry"
+version = "0.1.0"
+source = { virtual = "tests/benchmarks/python/observability/telemetry" }
 dependencies = [
     { name = "expression" },
     { name = "msgspec" },
@@ -7784,7 +7800,7 @@ metal = [
 [[package]]
 name = "rasm-cli"
 version = "0.1.0"
-source = { editable = "libs/python/runtime/cli" }
+source = { editable = "libs/python/terminal/cli" }
 dependencies = [
     { name = "cyclopts" },
     { name = "expression" },
@@ -7802,7 +7818,7 @@ dependencies = [
 [[package]]
 name = "rasm-cli-tests"
 version = "0.1.0"
-source = { virtual = "tests/libs/python/runtime/cli" }
+source = { virtual = "tests/libs/python/terminal/cli" }
 dependencies = [
     { name = "anyio" },
     { name = "cyclopts" },
@@ -7899,7 +7915,7 @@ metal = [
 [[package]]
 name = "rasm-telemetry"
 version = "0.1.0"
-source = { editable = "libs/python/runtime/telemetry" }
+source = { editable = "libs/python/observability/telemetry" }
 dependencies = [
     { name = "concurrent-log-handler" },
     { name = "msgspec" },
@@ -7938,7 +7954,7 @@ process = [
 [[package]]
 name = "rasm-telemetry-tests"
 version = "0.1.0"
-source = { virtual = "tests/libs/python/runtime/telemetry" }
+source = { virtual = "tests/libs/python/observability/telemetry" }
 dependencies = [
     { name = "expression" },
     { name = "hypothesis" },
