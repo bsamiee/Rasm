@@ -165,7 +165,10 @@ extension ComputeEffectSession {
         }
         let isExact = course.isExact(at: time)
         run.courses.withLock { [course] courses in courses.recorded = course }
-        storage.held.withLock { held in held.reader?.isExact = isExact && held.reader?.isExact == true }
+        storage.held.withLock { held in
+            let wasExact = held.reader?.isExact == true
+            held.reader?.isExact = isExact && wasExact
+        }
         return Evolved(state: state, last: course.reached?.step ?? SimulationStep(index: 0, time: time, seconds: 0), share: course.share(at: time))
     }
 
