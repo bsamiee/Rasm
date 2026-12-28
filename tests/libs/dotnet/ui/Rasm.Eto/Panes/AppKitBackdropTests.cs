@@ -1,11 +1,11 @@
 using CoreAnimation;
 using Eto.Forms;
-using Rasm.Testing;
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using Rasm.Eto.Panes;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
+using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
 

@@ -9,13 +9,13 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_knot_courses = 4, material_bar_cords = 4 };
+enum { material_bar_cords = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(substance, 0.3F) material_netting {
     material_cord cord MEANING("Twine, cord or braid the net is made of");
-    material_course knot MEANING("Courses of the cords through a knot, across, down and up in thicknesses of the cord. None where bars are braided into each other")[material_knot_courses];
+    material_course_rows knot MEANING("Courses of the cords through a knot, across, down and up in thicknesses of the cord. None where bars are braided into each other");
     material_hairs hairs;
     float bar PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of a bar from the middle of one knot to the next") USUAL(0.005F, 0.15F);
     float hanging PARAMETER(parameter_unit_one, 0.05F, 0.99F, "Width of a mesh over its width stretched flat, square at 0.7071") USUAL(0.4F, 0.8F);
@@ -27,6 +27,9 @@ typedef struct ROLE(substance, 0.3F) material_netting {
     float parting PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Distance between the cords of a bar, in thicknesses");
     uint32_t seed MEANING("Draw of the knots");
     STAGE
+#ifdef __METAL_VERSION__
+    auto spacings() const -> metal::array<Pattern_steps, 1>;
+#endif
 } material_netting;
 
 #ifdef __METAL_VERSION__
@@ -37,13 +40,17 @@ typedef struct ROLE(substance, 0.3F) material_netting {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+inline auto material_netting::spacings() const -> metal::array<Pattern_steps, 1> {
+    const float2 half_mesh = bar * float2(hanging, metal::sqrt(1.0F - hanging * hanging));
+    return {{{half_mesh, float2(-half_mesh.x, half_mesh.y), heading}}};
+}
+
 inline auto material_netting::operator()(const Surface_state held) const -> Surface_state {
     const Cord_form form = cord.formed();
     const material_yarn tied = cord.whole(form);
     const float thickness = 2.0F * form.rise;
     const auto turn = rotation(heading);
-    const float2 half_mesh = bar * float2(hanging, metal::sqrt(1.0F - hanging * hanging));
-    const Repeating_lattice lattice = repeating(metal::float2x2(half_mesh, float2(-half_mesh.x, half_mesh.y)), held.period, heading);
+    const Repeating_lattice lattice = repeating(spacings()[0], held.period);
     const metal::float2x2 mesh = lattice.cell;
     const float area = metal::abs(metal::determinant(mesh));
     const uint lanes = metal::clamp(doubled, 1U, uint(material_bar_cords));
@@ -70,10 +77,7 @@ inline auto material_netting::operator()(const Surface_state held) const -> Surf
                 const Dual<2> sag = (4.0F * slack * length * metal::dot(along_bar[1], turn[1])) * share * (1.0F - share);
                 const uint4 key = key_of(start);
                 const Cloth_sample seen = cord.sampled(form,
-                    {.along = along + unit_draws(key).x * cord.turn,
-                        .across = Dual<2>(local.y - lane * parting * thickness, along_bar[1]) - sag,
-                        .heading = along_bar[0],
-                        .key = pcg(uint3(key.y, index, 0U)).x},
+                    {.along = along + unit_draws(key).x * cord.turn, .across = Dual<2>(local.y - lane * parting * thickness, along_bar[1]) - sag, .heading = along_bar[0], .key = branch(key.y, index)},
                     footprint);
                 return stacked(stack, seen * smoothstep(-0.5F * pixel, 0.5F * pixel, min(along, length - along)), footprint);
             };
@@ -86,26 +90,26 @@ inline auto material_netting::operator()(const Surface_state held) const -> Surf
         const auto knotted = [&](const uint index, const Cloth_sample stack) {
             const auto followed = [&] {
                 const float3 scale(thickness);
-                const Cloth_sample seen = knot[index].sampled(tied,
+                const Cloth_sample seen = knot.first[index].sampled(tied,
                     {.along = {from_knot.x, turn[0]},
                         .across = {from_knot.y, turn[1]},
                         .heading = turn[0],
                         .scale = scale,
-                        .stride = knot[index].stride(scale),
+                        .stride = knot.first[index].stride(scale),
                         .key = pcg(uint3(key_of(site).x, index, 1U)).x},
                     footprint);
                 return stacked(stack, seen, footprint);
             };
-            return knot[index].count > 3U ? followed() : stack;
+            return knot.first[index].points.count > 3U ? followed() : stack;
         };
-        return metal::all(metal::abs(from_knot) < (exit + 2.0F) * thickness + pixel) ? fold(Steps<material_knot_courses>(), bars, knotted) : bars;
+        return metal::all(metal::abs(from_knot) < (exit + 2.0F) * thickness + pixel) ? fold(Steps<field_rows_limit>(knot.count), bars, knotted) : bars;
     };
     const auto far = [&](const float) {
-        const float2 tied_area = knot[0].count > 3U ? 2.0F * exit * thickness : float2(0.0F);
+        const float2 tied_area = knot.count > 0U ? 2.0F * exit * thickness : float2(0.0F);
         const float cover = metal::saturate((4.0F * form.breadth * bar * float(lanes) + 0.75F * tied_area.x * tied_area.y) / area);
         return (cord.averaged(form, metal::normalize(mesh[0])) + cord.averaged(form, metal::normalize(mesh[1]))) * (0.5F * cover);
     };
-    return bar > 0.0F ? hairs(cord.hung(sample_filtered_cloth<3U>(held.stock, cord.strand.diameter, near, far), held)) : held;
+    return bar > 0.0F ? hairs(sample_filtered_cloth<3U>(held.stock, cord.strand.diameter, near, far).over(held, 0.0F)) : held;
 }
 
 #endif

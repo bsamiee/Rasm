@@ -13,7 +13,7 @@
 #include "rhino/widgets/drawing/screens.hpp"
 #include "testing/string_makers.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

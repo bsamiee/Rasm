@@ -42,11 +42,11 @@ auto passed(const Image& image, const Neural_pass& pass, std::span<const float> 
     const auto stored = checked(image.gpu.buffer(NSUInteger{neural_stored_count(pass.network)} * neural_weight_size));
     const std::vector<test::metal::Function_constant> constants{{.index = neural_constant_width, .value = pass.network.width}, {.index = neural_constant_weighs, .value = weighing}};
     const test::metal::Dispatch storing{
-        .entry = "neural_weights",
+        .entry = "imaging_neural_weights",
         .grid = MTLSizeMake(weights.size(), 1U, 1U),
         .buffers = {{.buffer = checked(image.gpu.upload(weights))}, {.index = 1, .buffer = stored}, {.index = 2, .buffer = image.uniform(pass.network)}}
     };
-    return image.pass({.entry = "neural_pass",
+    return image.pass({.entry = "imaging_neural_pass",
                           .buffers = {{.buffer = image.uniform(pass)}, {.index = 1, .buffer = stored}},
                           .textures = {{.index = neural_pictures, .texture = source}},
                           .threadgroup_memory = {{.index = 0, .length = neural_scratch_bytes(pass)}},

@@ -1,9 +1,9 @@
 using Eto.Forms;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.Commands;
 using Rhino.UI;
@@ -24,8 +24,7 @@ public sealed partial class PageDialog {
     public partial Window? WindowForPage(OptionsDialogPage page);
 
     public IO<Unit> Open(RhinoDoc doc, string englishTitle)
-        => IO.lift(() => ScriptValue.Word(englishTitle))
-            .Bind(word => new Macro(Command, [new MacroStep.Literal(new ScriptValue.Named(word.English))]).Run(doc));
+        => IO.lift(() => ScriptWord.Validated(englishTitle)).Bind(word => new Macro(Command, [word]).Run(doc));
 }
 
 internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
@@ -60,7 +59,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     public override bool OnActivate(bool active) => _frame.Activated(active);
 
-    public override void OnHelp() => ignore(Session.Run(HelpTopic.Shown(_page.Help)));
+    public override void OnHelp() => ignore(Session.Run(_page.ShowHelp));
 
     public override bool OnApply() => Session.Run(Settled(_held.Accept)).IsSucc;
 
@@ -75,7 +74,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
     private IO<Unit> Settled(IO<Unit> settle) => settle >> IO.lift(() => { Modified = false; });
 
     private IO<Mounted> Mounting(RowScope scope)
-        => from mounted in HostedView.Opened(_page, scope)
+        => from mounted in _page.Open(scope)
            from discarded in Scopes.Released(_held.Discard.OnMainThread)
            from closed in OperatingSystem.IsMacOS()
                ? HostedView.Loaded(_frame.Control, WindowClosed)

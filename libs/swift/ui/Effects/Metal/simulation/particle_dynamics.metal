@@ -112,7 +112,7 @@ static inline auto particle_coverage(const float distance, const float softness)
         const uint back = (births.head + system.primaries - 1U - id) % system.primaries;
         const uint number = uint(births.count) - 1U - back;
         const bool due = back < births.count && (state.size == 0.0F || number != state.number);
-        const float2 draw = unit_draws(pcg(uint3(number, branch(system.seed, 1U), 0U))).xy;
+        const float2 draw = unit_draws(number, branch(system.seed, 1U)).xy;
         const float2 origin = system.emitter.xy + system.emitter.zw * particle_placement(draw, system.shape);
         const float age = !due ? 0.0F : births.per_burst != 0U ? burst_ages[back / births.per_burst] : particle_flow_age(births, back);
         return Particle_birth{due, number, pcg(uint3(number, system.seed, 2U)).x, age, origin, float2(0.0F)};
@@ -169,17 +169,21 @@ static inline auto particle_coverage(const float distance, const float softness)
 
 [[vertex]] auto particle_vertex(const device shader_particle_state* const particles [[buffer(0)]],
     const constant shader_particle_flight* const flights [[buffer(1)]],
-    const constant float2& target_extent [[buffer(2)]],
+    const constant float3& target [[buffer(2)]],
     const constant float4* const palette [[buffer(3)]],
     const constant uint2* const ramps [[buffer(4)]],
     const constant uint& slices [[buffer(5)]],
+    const constant uint& seed [[buffer(6)]],
     const uint vertex_id [[vertex_id]],
     const uint id [[instance_id]]) -> Particle_vertex_out {
     const shader_particle_state state = particles[id];
-    const constant shader_particle_flight& flight = flights[particle_stage(id, flights)];
-    const float side = metal::min(target_extent.x, target_extent.y);
+    const uint stage = particle_stage(id, flights);
+    const constant shader_particle_flight& flight = flights[stage];
+    const float span = metal::mix(flight.lifetime.x, flight.lifetime.y, particle_draws(stage > 0U ? id : 0U, state.number, seed).x);
+    const float left = state.life + target.z / span;
+    const float side = metal::min(target.x, target.y);
     const float2 local = 2.0F * quad_corner(vertex_id) - 1.0F;
-    const float life = metal::saturate(state.life);
+    const float life = metal::saturate(left);
     const uint2 range = ramps[flight.first_ramp + state.strain % flight.ramps];
     const float4 color = ramp_sample(palette, range.x, range.y, 0.0F, 1.0F - life);
     const uint3 words = pcg(uint3(id, state.number, 0U));
@@ -191,11 +195,11 @@ static inline auto particle_coverage(const float distance, const float softness)
     const float tail = 0.5F * flight.stretch * speed;
     const float size = state.size * side * metal::mix(flight.growth, 1.0F, life);
     const float radius = metal::max(size, 0.5F);
-    const float2 pixel = state.position_velocity.xy * side + radius * quad + direction * (tail * metal::dot(quad, direction));
+    const float2 pixel = state.position_velocity.xy * side - velocity * target.z + radius * quad + direction * (tail * metal::dot(quad, direction));
     const float area = (size / radius) * metal::fast::sqrt(radius / (radius + tail));
     const float fade = flight.fade_start < 1.0F ? metal::saturate(life / (1.0F - flight.fade_start)) : 1.0F;
     const half alpha = half(metal::saturate(fade * color.a * flight.opacity * area));
-    const float2 place = state.life > 0.0F ? (pixel * (2.0F / target_extent) - 1.0F) * float2(1.0F, -1.0F) : float2(-2.0F);
+    const float2 place = state.life > 0.0F && left <= 1.0F + 1e-5F ? (pixel * (2.0F / target.xy) - 1.0F) * float2(1.0F, -1.0F) : float2(-2.0F);
     return {float4(place, 0.0F, 1.0F), local, half4(half3(color.rgb) * alpha, alpha), flight.softness, words.x % slices};
 }
 

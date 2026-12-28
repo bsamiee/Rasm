@@ -1,9 +1,9 @@
 using System.Collections.Generic;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;

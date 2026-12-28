@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.DocObjects;
@@ -47,6 +48,13 @@ public sealed record Selection(
     public static Selection OfObjects(Seq<Guid> ids, ObjectSelection? state = null) {
         ObjectSelection effective = state ?? ObjectSelection.Persistent;
         return new(ids.Distinct().Map(id => (id, effective)).Strict(), [], []);
+    }
+
+    public static Selection OfPlaced(Seq<PlacedObject> pieces, ObjectSelection? state = null) {
+        ObjectSelection effective = state ?? ObjectSelection.Persistent;
+        return Of(
+            pieces.Filter(static piece => piece.Part.IsNone).Map(static piece => piece.Object.Id).Distinct().Map(id => (id, effective)).Strict(),
+            pieces.Choose(piece => piece.Part.Map(part => (piece.Owner.Id, part, effective))).Distinct().Strict(), []);
     }
 
     public static Selection Of(

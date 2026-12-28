@@ -3,17 +3,17 @@ using Darkroom.Looks;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Queue.Planning;
-using NodaTime.Text;
 using NodaTime;
+using NodaTime.Text;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
@@ -107,12 +107,12 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
             | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled),
                 error => IO.pure((Print: print, Written: Fin.Fail<Seq<FilePath>>(error)))));
 
-    public static CommandDefinition Command { get; } = new("DarkroomOutput", new CommandInput.Document(static run =>
+    public static CommandDefinition Command { get; } = new("DarkroomOutput", static run =>
         from queue in RenderQueue.Read(run.Document)
         from capture in (Stages.Edit(new OutputEdit(queue.Output, 0), Wording.Write(LocalText.Culture, "Files.Targets"), static edit => edit.Capture)
             with { PropertiesAt = Some(OutputEdit.Properties), Commands = OutputEdit.Commands(run.Document) }).Ask(run.Document)
         from written in RenderQueue.Of(run.Document).Write(new Commit<RenderQueue>(nameof(RenderQueue.Output), held => held with { Output = capture }))
-        select written));
+        select written);
 }
 
 internal sealed record OutputEdit(OutputCapture Capture, int Current) {

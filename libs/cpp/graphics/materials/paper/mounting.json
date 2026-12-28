@@ -1,1 +1,1 @@
-{ "material_mounting": { "pasted": { "share": 1.0, "contact": 1.0, "following": 0.7 }, "loose": { "share": 1.0, "contact": 0.6 } } }
+{ "material_mounting": { "pasted": { "share": 1.0, "following": 0.7, "returning": 1.0 }, "blistered": { "base": "pasted", "blisters": { "spacing": 0.05, "share": 0.2, "radius": 0.014, "rise": 0.0004, "spread": 2.0 }, "seed": 1 }, "loose": { "share": 1.0, "returning": 0.6 } } }

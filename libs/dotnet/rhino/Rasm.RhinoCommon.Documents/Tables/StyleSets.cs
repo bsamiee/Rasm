@@ -60,7 +60,7 @@ public sealed record StyleSpec {
             Linetypes = (lines.StandardStrokes() + additionalStrokes).Distinct().Map(Tables.Linetypes.Standard).Strict(),
             SectionStyles = [Tables.SectionStyles.Standard(doc, lines)],
             DimensionStyles = styles.Map(metrics => Tables.DimensionStyles.Standard(doc, metrics)).Strict(),
-            CurrentDimensionStyle = styles.Head.Map<ComponentRef<DimensionStyle>>(metrics => new ComponentRef<DimensionStyle>.ByName(Tables.DimensionStyles.Name(metrics.Size, metrics.Scale))),
+            CurrentDimensionStyle = styles.Head.Map(metrics => new ComponentRef<DimensionStyle>(Tables.DimensionStyles.Name(metrics.Size, metrics.Scale))),
         };
     }
 
@@ -92,11 +92,11 @@ public sealed record StyleSpec {
                 DimensionStyles = dims.Map(dim => {
                     Option<string> parentName = Conversions.Present(dim.ParentId).Bind(dimNames.Find);
                     Step<DimensionStyle> parentLink = parentName.Match(
-                        Some: name => Step.Write<DimensionStyle>(staged => Tables.DimensionStyles.Table.Find(doc, new ComponentRef<DimensionStyle>.ByName(name))
+                        Some: name => Step.Write<DimensionStyle>(staged => Tables.DimensionStyles.Table.Find(doc, name)
                             .Bind(parent => IO.lift(() => { staged.ParentId = parent.Id; }))),
                         None: static () => Step.Set<DimensionStyle, Guid>(static staged => staged.ParentId, static (staged, id) => staged.ParentId = id, Guid.Empty));
                     return new DimensionStyleSpec(dim.Name, Tables.DimensionStyles.Table.Copied(dim).Edits.Add(parentLink)) {
-                        Source = parentName.Map<ComponentRef<DimensionStyle>>(static name => new ComponentRef<DimensionStyle>.ByName(name)),
+                        Source = parentName.Map(static name => new ComponentRef<DimensionStyle>(name)),
                     };
                 }).Strict(),
             }, owned))
@@ -113,7 +113,7 @@ public sealed record StyleSpec {
     }
 
     private static Fin<Option<ComponentRef<T>>> Reference<T>(SectionStyle style, int index, HashMap<int, string> names) where T : ModelComponent
-        => Conversions.Present(index).Traverse(key => names.Find(key).Map<ComponentRef<T>>(static name => new ComponentRef<T>.ByName(name))
+        => Conversions.Present(index).Traverse(key => names.Find(key).Map(static name => new ComponentRef<T>(name))
             .ToFin(Fault.Of(RhinoReason.Missing, (style.Name, typeof(T), key)))).As();
 }
 
@@ -135,7 +135,7 @@ public static class StyleSets {
            select new StylePlan(hatchPatterns, linetypes, sectionStyles, dimensionStyles);
 
     public static IO<RowChanges> Reconcile(RhinoDoc doc, StyleSpec spec, Option<IO<Unit>> reassign = default)
-        => Commits.Commit(doc, nameof(Reconcile),
+        => Commits.Write(doc,
             from plan in Plan(doc, spec)
             let tables = Seq(
                 Steps(doc, HatchPatterns.Table, plan.HatchPatterns),
@@ -150,8 +150,7 @@ public static class StyleSets {
                     reassign)
                 .Somes().MapM(static step => step)
             from removed in tables.Rev().MapM(static table => table.Removals)
-            select RowChanges.All(written + removed),
-            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            select RowChanges.All(written + removed));
 
     private static (IO<RowChanges> Writes, IO<RowChanges> Removals) Steps<T>(RhinoDoc doc, Table<T> table, Seq<RowPlan<T, RowSpec<T>>> plan) where T : ModelComponent {
         (Seq<RowPlan<T, RowSpec<T>>> removals, Seq<RowPlan<T, RowSpec<T>>> writes) = plan.Partition(static step => step is RowPlan<T, RowSpec<T>>.Remove);

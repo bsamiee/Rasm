@@ -1,15 +1,16 @@
 {
     "material_paper_coating": {
-        "gloss": { "color": [0.9, 0.9, 0.87], "weight": 0.02, "density": 1500.0, "scattering": 180.0, "leveling": 1.0, "roughness": 0.24, "sides": 2 },
+        "gloss": { "color": [0.9, 0.9, 0.87], "weight": 0.02, "density": 1500.0, "scattering": 180.0, "leveling": 1.0, "roughness": 0.24, "sides": 2, "brightener": 0.4 },
         "matt": { "base": "gloss", "weight": 0.014, "density": 1300.0, "scattering": 210.0, "leveling": 0.8, "roughness": 0.5 },
-        "white_top": { "base": "matt", "weight": 0.024, "leveling": 0.6, "sides": 1 }
+        "white_top": { "base": "matt", "weight": 0.024, "leveling": 0.6, "sides": 1, "brightener": 0.0 }
     },
     "material_calendering": {
         "machine": { "plane": -6e-6, "give": 3e-6, "pressure": 0.3, "polish": 0.1 },
         "super": { "plane": -2e-5, "give": 1e-6, "pressure": 0.85, "polish": 0.4, "closing": 0.12 },
-        "linen_plate": { "engraving": { "pitch": [0.0007, 0.0007], "depth": 2.5e-5, "flattening": 0.5, "stagger": 0.5, "rounding": 0.3 }, "plane": -2e-5, "give": 3e-6, "pressure": 0.9, "polish": 0.25 },
+        "plate": { "plane": -0.0002, "give": 4e-6, "pressure": 0.95, "polish": 0.35 },
+        "linen_plate": { "engraving": { "base": "basket", "pitch": [0.0007, 0.0007], "depth": 2.5e-5, "fillet": 5e-5 }, "plane": -2e-5, "give": 3e-6, "pressure": 0.9, "polish": 0.25 },
         "chintz": { "plane": 4e-5, "give": 5e-6, "pressure": 1.0, "polish": 0.7, "closing": 0.1 },
-        "schreiner": { "engraving": { "pitch": [0.0001, 0.0], "depth": 8e-6, "direction": 0.4 }, "plane": 1e-5, "give": 3e-6, "pressure": 1.0, "polish": 0.45, "seed": 1 },
+        "schreiner": { "engraving": { "base": "prismatic", "pitch": [0.0001, 0.0], "turn": 0.4, "depth": 8e-6, "fillet": 5e-6 }, "plane": 1e-5, "give": 3e-6, "pressure": 1.0, "polish": 0.45 },
         "moire": { "plane": 2e-5, "give": 1e-5, "pressure": 0.9, "polish": 0.5, "rib": 0.0005, "across": 1.5708, "skew": 0.02, "stretch": 0.01, "stray": 0.0012, "reach": 0.06, "seed": 2 }
     }
 }

@@ -1,20 +1,23 @@
 #pragma once
 
 #include "aperture.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/color/spectra.h"
 #include "lens.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/numerics/bessel.h"
 #include "graphics/shading/random/sequences.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 PRESET float airy_zero = 3.83170597F;
+
+enum { imaging_diffraction_pupil_limit = 4096, imaging_diffraction_ray_limit = 64, imaging_diffraction_tap_limit = 256 };
 
 #ifdef __METAL_VERSION__
 constexpr constant float eye_core_degrees = 0.02F;
@@ -58,8 +61,39 @@ typedef struct Diffraction_spread {
     metal_working_gamut gamut;
 } Diffraction_spread;
 
-static_assert(sizeof(Spread_block) == 16U && sizeof(Eye_spread) == 20U && sizeof(Defocus_spread) == 80U && sizeof(Diffraction_spread) == 120U);
-static_assert(__builtin_offsetof(Defocus_spread, radii) == 64U && __builtin_offsetof(Diffraction_spread, radius) == 40U && __builtin_offsetof(Diffraction_spread, gamut) == 48U);
+typedef enum __attribute__((enum_extensibility(closed))) imaging_diffraction_role : uint32_t {
+    imaging_diffraction_role_aperture MEANING("Picture hung in the opening, by whose mean light passes: a cut shape, eyelashes, scratches"),
+    imaging_diffraction_role_pupil MEANING("Waves each point of the opening lets through, in red, and their power, in blue"),
+    imaging_diffraction_role_picture MEANING("Where the light of one point lands, in red, green and blue, around column width / 2 and row height / 2")
+} imaging_diffraction_role;
+
+typedef struct imaging_diffraction {
+    metal_iris_parameters iris;
+    Lens_glass glass MEANING("What stands in the opening beside the blades. A ring, a grain of dust and a soft edge each bend light their own way");
+    float radius PARAMETER(parameter_unit_pixel, 0.0F, 65536.0F, "Distance from the middle to the first dark ring of an equally wide round opening, at 0.55 um") USUAL(0.5F, 16.0F);
+    float dispersion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Growth of the spread with wavelength, 1 as in nature and 0 for a colorless star");
+    metal_working_gamut gamut;
+#ifdef __METAL_VERSION__
+    auto narrowest() const -> float;
+#endif
+} imaging_diffraction;
+
+typedef struct imaging_diffraction_axis {
+    float spacing MEANING("Pixels of the spread from one row of the result to the next");
+    float middle MEANING("Row of the result where the spread has its middle");
+    float squeeze MEANING("Size of the opening down its texture over its size along the lines this pass sums");
+} imaging_diffraction_axis;
+
+typedef struct imaging_diffraction_view {
+    uint32_t rays MEANING("Directions the light leaves in");
+    uint32_t taps MEANING("Steps along each of them");
+    float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light at which a highlight starts to spread, 0 for all of it") USUAL(0.0F, 4.0F);
+} imaging_diffraction_view;
+
+static_assert(sizeof(imaging_diffraction_axis) == 12U && sizeof(imaging_diffraction_view) == 12U && __builtin_offsetof(imaging_diffraction, glass) == 36U
+              && __builtin_offsetof(imaging_diffraction, radius) == 72U);
+static_assert(sizeof(Spread_block) == 16U && sizeof(Eye_spread) == 20U && sizeof(Defocus_spread) == 92U && sizeof(Diffraction_spread) == 132U);
+static_assert(__builtin_offsetof(Defocus_spread, radii) == 76U && __builtin_offsetof(Diffraction_spread, radius) == 52U && __builtin_offsetof(Diffraction_spread, gamut) == 60U);
 
 #ifdef __METAL_VERSION__
 
@@ -71,6 +105,7 @@ struct Aperture_edge {
 struct Diffraction_aperture {
     Iris_boundary boundary;
     float horizontal_scale;
+    uint blades;
     uint count;
     uint symmetry_order;
 
@@ -84,14 +119,23 @@ struct Diffraction_aperture {
             const float phase = airy_zero * spread.iris.circumradius * metal::length(corner) * photopic_wavelength / (spread.radius * shortest);
             return uint(metal::clamp(metal::ceil(M_PI_F * metal::sqrt(phase) / float(blades)), 1.0F, float(uint(iris_most_blades) / blades)));
         };
-        const uint count = boundary.sector == 0.0F ? 0U : blades * (spread.iris.roundness > 0.0F ? curved_segments_per_blade() : 1U);
-        return {boundary, horizontal_scale, count, 1U + uint(blades % 2U == 0U)};
+        const uint count = boundary.sector == 0.0F ? 0U : blades * (spread.iris.roundness != 0.0F ? curved_segments_per_blade() : 1U);
+        return {boundary, horizontal_scale, blades, count, 1U + uint(blades % 2U == 0U && boundary.nearby == 0)};
     }
 
     auto edge(const uint index) const -> Aperture_edge {
         const auto corner = [&](const uint at) {
-            const float angle = boundary.phase + math_tau * float(at) / float(count);
-            return bearing(angle) * boundary(angle) * float2(horizontal_scale, 1.0F);
+            const auto uneven = [&] {
+                const uint parts = count / blades;
+                const int blade = int(at / parts);
+                const float angle = metal::mix(boundary.corner(blade), boundary.corner(blade + 1), float(at % parts) / float(parts));
+                return boundary.reach(angle, blade) * bearing(angle);
+            };
+            const auto even = [&] {
+                const float angle = boundary.phase + math_tau * float(at) / float(count);
+                return boundary(angle) * bearing(angle);
+            };
+            return (boundary.nearby > 0 ? uneven() : even()) * float2(horizontal_scale, 1.0F);
         };
         const float2 from = corner(index);
         const float2 to = corner(index + 1U);
@@ -102,6 +146,21 @@ struct Diffraction_aperture {
 #endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RELATIONS]
+
+MEANING("Distance to the first dark ring in pixels, for a picture of this height") static inline float imaging_diffraction_radius(const Lens_focus focus, const float height) {
+    return 0.55e-6F * airy_zero / 3.14159265F * focus.f_number / (1.0F - focus.focal_length / focus.distance) * height / focus.sensor_height;
+}
+
+MEANING("The star of a lens closed by so many stops, below 0 for one opened. Its spikes grow with the rings. The dust stays where it lies, so it covers more of a smaller opening")
+
+static inline imaging_diffraction imaging_diffraction_stopped(imaging_diffraction star, const float stops) {
+    const float narrowed = __builtin_powf(2.0F, 0.5F * stops);
+    star.radius *= narrowed;
+    star.glass.speck *= narrowed;
+    return star;
+}
 
 #ifdef __METAL_VERSION__
 
@@ -144,9 +203,29 @@ inline auto Defocus_spread::operator()(const float2 offset) const -> float4 {
 
 // --- [DIFFRACTION]
 
-inline auto diffraction_intensity(const constant Diffraction_spread& spread, const float2 offset, const Diffraction_aperture pupil, const threadgroup Aperture_edge* edges) -> float4 {
+template <typename Power>
+[[gnu::always_inline]] static inline auto diffracted_energy(const float radius, const float dispersion, const metal_working_gamut gamut, const float2 offset, const Power power) -> float3 {
     const metal_spectral_quadrature range = visible_light;
-    const float scale = airy_zero / spread.radius;
+    const float scale = airy_zero / radius;
+    const auto monochrome = [&] {
+        const float4 steps = (0.5F * metal::rsqrt(3.0F)) * float4(-1.0F, 1.0F, -1.0F, 1.0F);
+        return float3(metal::dot(power(float4(scale), metal::float2x4(offset.x + steps, offset.y + steps.xxyy)), float4(0.25F)));
+    };
+    const auto spectral = [&] {
+        const Sample_sequence places = sample_sequence(uint2(0U), 0U, 0U, range.count);
+        const auto light = [&](const Wavelengths at) {
+            const uint4 index = uint4(metal::max((at.length - range.shortest) / at.spacing, 0.0F));
+            const auto subpixel_position = [&](const int lane) { return offset + places(index[lane]).square - 0.5F; };
+            const float4 frequency = scale / metal::mix(float4(1.0F), at.length / photopic_wavelength, dispersion);
+            return power(frequency, metal::transpose(metal::float4x2(subpixel_position(0), subpixel_position(1), subpixel_position(2), subpixel_position(3))));
+        };
+        return observed(range, illuminant_d65, light).reflectance(gamut);
+    };
+    return dispersion == 0.0F ? monochrome() : spectral();
+}
+
+[[gnu::always_inline]] static inline auto diffraction_intensity(const Diffraction_spread spread, const float2 offset, const Diffraction_aperture pupil, const threadgroup Aperture_edge* edges)
+    -> float4 {
     const auto amplitude = [&](const float4 across, const float4 down) {
         const auto disk = [&] {
             const float4 x = across * pupil.horizontal_scale;
@@ -179,7 +258,6 @@ inline auto diffraction_intensity(const constant Diffraction_spread& spread, con
     const float area = iris_area(spread.iris);
     const float obstruction = metal::saturate(spread.iris.obstruction);
     const bool center = metal::all(offset == 0.0F);
-    const bool use_airy_integral = center && pupil.count == 0U && obstruction == 0.0F && scale * pupil.boundary.scale > 1.0F;
     const auto airy_pixel_energy = [&](const float frequency) {
         const float2 sides = 0.5F * frequency * pupil.boundary.scale * float2(pupil.horizontal_scale, 1.0F);
         const float2 angles = metal::precise::atan2(sides.yx, sides);
@@ -190,7 +268,7 @@ inline auto diffraction_intensity(const constant Diffraction_spread& spread, con
         };
         return sector(sides.x, angles.x) + sector(sides.y, angles.y);
     };
-    const auto power = [&](const float4 frequency, const metal::float2x4 axes) {
+    const auto wave_power = [&](const float4 frequency, const metal::float2x4 axes) {
         const float4 across = frequency * axes[0];
         const float4 down = frequency * axes[1];
         const Phasor whole = amplitude(across, down);
@@ -198,23 +276,70 @@ inline auto diffraction_intensity(const constant Diffraction_spread& spread, con
         const float4 energy = metal::select(open.power(), float4(area * area), across * across + down * down < metal::sqrt(FLT_EPSILON));
         return energy * frequency * frequency / (math_tau * math_tau * area);
     };
-    const auto monochromatic_pixel_energy = [&] {
-        const float4 steps = (0.5F * metal::rsqrt(3.0F)) * float4(-1.0F, 1.0F, -1.0F, 1.0F);
-        const float4 energy = power(float4(scale), metal::float2x4(offset.x + steps, offset.y + steps.xxyy));
-        return metal::dot(energy, float4(0.25F));
+    const bool whole_pixel = center && pupil.count == 0U && obstruction == 0.0F && airy_zero / spread.radius * pupil.boundary.scale > 1.0F;
+    const auto power = [&](const float4 frequency, const metal::float2x4 axes) {
+        return whole_pixel ? float4(airy_pixel_energy(frequency.x), airy_pixel_energy(frequency.y), airy_pixel_energy(frequency.z), airy_pixel_energy(frequency.w)) : wave_power(frequency, axes);
     };
-    const auto spectral_intensity = [&] {
-        const Sample_sequence places = sample_sequence(uint2(0U), 0U, 0U, range.count);
-        const auto light = [&](const Wavelengths at) {
-            const uint4 index = uint4(metal::max((at.length - range.shortest) / at.spacing, 0.0F));
-            const auto subpixel_position = [&](const int lane) { return offset + places(index[lane]).square - 0.5F; };
-            const float4 frequency = scale / metal::mix(float4(1.0F), at.length / photopic_wavelength, spread.dispersion);
-            return use_airy_integral ? float4(airy_pixel_energy(frequency.x), airy_pixel_energy(frequency.y), airy_pixel_energy(frequency.z), airy_pixel_energy(frequency.w))
-                                     : power(frequency, metal::transpose(metal::float4x2(subpixel_position(0), subpixel_position(1), subpixel_position(2), subpixel_position(3))));
-        };
-        return observed(range, illuminant_d65, light).reflectance(spread.gamut);
-    };
-    const auto monochrome = [&] { return float3(use_airy_integral ? airy_pixel_energy(scale) : monochromatic_pixel_energy()); };
-    return float4(area <= 0.0F ? float3(0.0F) : spread.dispersion == 0.0F ? monochrome() : spectral_intensity(), float(center));
+    return float4(area > 0.0F ? diffracted_energy(spread.radius, spread.dispersion, spread.gamut, offset, power) : float3(0.0F), float(center));
 }
+
+inline auto imaging_diffraction::narrowest() const -> float { return radius * metal::mix(1.0F, visible_light.shortest / photopic_wavelength, dispersion); }
+
+[[gnu::always_inline]] static inline auto diffraction_intensity(const imaging_diffraction record, const float2 offset, const metal::texture2d<float, metal::access::sample> waves, const uint2 extent)
+    -> float4 {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
+    const float narrowest = airy_zero / record.narrowest();
+    const float side = 2.0F * record.iris.circumradius / math_tau;
+    const float2 middle = float2(extent / 2U) + 0.5F;
+    const auto power = [&](const float4 frequency, const metal::float2x4 axes) {
+        const float4 closer = frequency / narrowest;
+        const auto seen = [&](const int lane) {
+            const float3 wave = waves.sample(linear, (middle + closer[lane] * float2(axes[0][lane], axes[1][lane])) / float2(extent)).xyz;
+            return safe_div(metal::length_squared(wave.xy), wave.z);
+        };
+        return float4(seen(0), seen(1), seen(2), seen(3)) * frequency * frequency * (side * side / record.iris.squeeze);
+    };
+    return float4(diffracted_energy(record.radius, record.dispersion, record.gamut, offset, power), float(metal::all(offset == 0.0F)));
+}
+
+// --- [VIEWS]
+
+template <typename Tap>
+[[gnu::always_inline]] static inline auto diffracted(const imaging_diffraction_view view, const float2 position, const device float4* const profile, const Tap tap) -> float4 {
+    const float4 center = tap(position);
+    const auto exposed = [&](const float4 light) { return bright_light(light.rgb, view.threshold * light.a, 0.0F); };
+    const float3 direct = exposed(center);
+    const auto starred = [&] {
+        const float3 gained = fold(Steps<uint(imaging_diffraction_ray_limit)>(view.rays), float3(0.0F), [&](const uint ray, const float3 total) {
+            const float2 way = profile[view.taps + ray].xy;
+            return fold(Steps<uint(imaging_diffraction_tap_limit)>(view.taps), total, [&](const uint step, const float3 sum) {
+                const float4 energy = profile[step];
+                return metal::fma(exposed(tap(position + energy.w * way)) - direct, energy.rgb, sum);
+            });
+        });
+        return float4(center.a > 0.0F ? center.rgb + gained : float3(0.0F), center.a);
+    };
+    return view.taps > 0U && view.rays > 0U ? starred() : center;
+}
+#endif
+
+#ifndef __METAL_VERSION__
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+// --- [PLANS]
+
+[[gnu::nothrow]] MEANING("Passes that draw the star a point becomes as its light bends around the edge of the opening and all that stands in it, as the spread of a convolution") size_t
+    imaging_diffraction_plan(const imaging_diffraction* diffraction, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
 #endif

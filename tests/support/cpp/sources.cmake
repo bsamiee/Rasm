@@ -3,9 +3,10 @@ include_guard(GLOBAL)
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(add_folder_executable target)
-    cmake_parse_arguments(PARSE_ARGN folder "" "" "SOURCES;LIBRARIES")
-    file(GLOB_RECURSE sources CONFIGURE_DEPENDS ${folder_SOURCES})
+    cmake_parse_arguments(PARSE_ARGN folder "" "" "LIBRARIES")
+    file(GLOB_RECURSE sources CONFIGURE_DEPENDS "*.cpp" "*.mm")
     file(GLOB_RECURSE headers CONFIGURE_DEPENDS "*.h" "*.hpp")
+    list(FILTER sources EXCLUDE REGEX "/client[.][a-z]+$")
     add_executable(${target} ${sources})
     if(headers)
         string(REGEX MATCH "^.*/tests/[^/]+/cpp" root "${CMAKE_CURRENT_SOURCE_DIR}")

@@ -1,0 +1,70 @@
+#pragma once
+
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "catalog.hpp"
+#include "design.h"
+#include "graphics/scheduling/outcome.hpp"
+#include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/lowering.h"
+
+namespace graphics::materials {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Field_evaluation {
+    std::uint32_t before{};
+    field_reach reach{};
+    std::vector<std::uint32_t> surfaces{};
+    std::vector<std::uint32_t> results{};
+    std::vector<std::uint32_t> measured{};
+};
+
+struct Followed_result {
+    std::uint32_t field{};
+    std::size_t evaluation{};
+    std::size_t result{};
+    field_lane lane{};
+
+    auto operator==(const Followed_result&) const -> bool = default;
+};
+
+struct Followed_stage {
+    std::vector<field_control> settled{};
+    std::vector<field_control> controls{};
+    std::vector<Followed_result> followed{};
+};
+
+struct Field_share {
+    std::uint32_t field{};
+    field_measure measure{};
+
+    auto operator<=>(const Field_share&) const = default;
+};
+
+struct Field_plan {
+    std::vector<Field_evaluation> evaluations{};
+    std::vector<Followed_stage> stages{};
+    std::vector<Field_share> shares{};
+    std::vector<std::uint32_t> surfaced{};
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto field_nodes(std::span<const material_node> fields, std::span<const field_type> added) -> std::vector<field_node>;
+
+auto plan_fields(const field_graph& fields, std::span<const material_node> stages) -> std::expected<Field_plan, field_lowered>;
+
+auto settled(const field_graph& fields, std::span<const field_control> controls, Record_bytes record) -> Record_bytes;
+
+auto with_made_lists(const Definition& definition, Record_bytes record, const std::string& place) -> std::expected<Record_bytes, scheduling::Failure>;
+
+auto followed_record(const Followed_stage& stage, std::span<const std::uint64_t> samples, std::size_t stride, std::span<const field_measurement> measurements) -> Record_bytes;
+
+}

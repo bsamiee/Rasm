@@ -1,0 +1,217 @@
+#import <Metal/Metal.h>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <ranges>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "client.h"
+#include "graphics/effects/effect.h"
+#include "graphics/imaging/filters/downsampling.h"
+#include "metal/image.hpp"
+#include "testing/tolerance.hpp"
+
+namespace effects {
+
+using imaging::Image;
+using imaging::Light_moments;
+using imaging::with_image;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+namespace {
+
+constexpr shading_color_encoding linear_light{.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_linear};
+
+constexpr auto limit(shader_coverage_kind kind, float mix, Blending_mode_code mode = blending_mode_code_normal) -> shader_limit {
+    return {
+        .coverage = {.shape = {}, .kind = kind, .inverted = 0U, .radius = 0.0F, .feather = 0.0F, .seed = 0U},
+        .mix = mix,
+        .blending = {.mode = mode, .space = blending_space_code_display, .white = 1.0F, .grey = 0.0F, .latitude = 0.0F, .luminance = {}},
+        .least = kind == shader_coverage_kind_constant ? 1.0F : 0.0F
+    };
+}
+
+constexpr effect_placement everywhere{
+    .limit = limit(shader_coverage_kind_constant, 1.0F),
+    .margin = {},
+    .picture = {0.0F, 0.0F, 1.0F, 1.0F},
+    .mask = {0.0F, 0.0F, 1.0F, 1.0F},
+    .spread = {},
+    .reads = effect_most_reads,
+    .keeps_reach = 0U
+};
+
+auto drawn(const Image& image,
+    std::string effect,
+    const auto& record,
+    id<MTLTexture> picture,
+    const effect_placement& placement = everywhere,
+    std::vector<test::metal::Texture_binding> beside = {},
+    shading_color_encoding encoding = linear_light) -> std::vector<std::array<float, 4>> {
+    beside.push_back({.index = 1, .texture = picture});
+    return image.pass(
+        {.entry = std::move(effect),
+            .buffers =
+                {{.index = 0, .buffer = image.uniform(shader_effect_frame{.pixel = 1.0F, .encoding = encoding, .size = sizeof(record)})},
+                    {.index = 1, .buffer = image.uniform(record)},
+                    {.index = 2, .buffer = image.uniform(std::uint64_t{})},
+                    {.index = 3, .buffer = image.uniform(placement)}},
+            .textures = std::move(beside)});
+}
+
+auto level(float light) -> std::array<float, 4> { return {light, light, light, 1.0F}; }
+
+auto all(std::size_t count, float light) {
+    return Catch::Matchers::RangeEquals(
+        std::vector<std::array<float, 4>>(count, level(light)), [](const auto& actual, const auto& expected) static { return std::ranges::equal(actual, expected, test::Tolerance{1e-4}); });
+}
+
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("A masked move and a masked blur leave every bit of a 32-bit picture beyond the mask as it was", "[gpu][effects]") {
+    constexpr NSUInteger side = 32;
+    with_image(side, side, [](const Image& image) static {
+        const auto height = [](std::size_t x, std::size_t y) static { return level(1.0F + 0x1p-20F * static_cast<float>((x * 37U + y * 101U) % 4096U)); };
+        const auto masked = [](std::size_t x, std::size_t y) static { return x >= 8U && x < 24U && y >= 8U && y < 24U; };
+        const auto mask = image.plane(side, side, [&](std::size_t x, std::size_t y) { return std::array{0.0F, 0.0F, 0.0F, masked(x, y) ? 1.0F : 0.0F}; });
+        auto placement = everywhere;
+        placement.limit = limit(shader_coverage_kind_stretched, 1.0F);
+        const auto moved = drawn(image, "Client_shift", Client_shift{.travel = {3.0F, 0.0F}}, image.plane(side, side, height), placement, {{.index = 3, .texture = mask}});
+        const auto blurred = drawn(image, "Client_blur", Client_blur{.along = {2.0F, 0.0F}, .across = {0.0F, 2.0F}}, image.plane(moved, side), placement, {{.index = 3, .texture = mask}});
+        image.each_pixel(blurred, [&](std::size_t x, std::size_t y, const auto& texel) {
+            CAPTURE(x, y);
+            const bool beyond = x < 7U || x > 24U || y < 7U || y > 24U;
+            CHECK((!beyond || texel == height(x, y)));
+        });
+        CHECK(std::ranges::count_if(std::views::indices(side * side), [&](std::size_t at) { return blurred[at] != height(at % side, at / side); }) > 128);
+    });
+}
+
+TEST_CASE("Half a limit halves the reach of a move, and mixes the finished picture where the reach is kept", "[gpu][effects]") {
+    const auto keeps_reach = GENERATE(0U, 1U);
+    CAPTURE(keeps_reach);
+    with_image(32, 4, [&](const Image& image) {
+        const auto light = [](std::size_t x) static { return static_cast<float>(x * x) / 1024.0F; };
+        auto placement = everywhere;
+        placement.limit = limit(shader_coverage_kind_constant, 0.5F);
+        placement.keeps_reach = keeps_reach;
+        const auto found = drawn(image, "Client_shift", Client_shift{.travel = {8.0F, 0.0F}}, image.plane(32, 4, [&](std::size_t x, std::size_t) { return level(light(x)); }), placement);
+        image.each_pixel(found, [&](std::size_t x, std::size_t y, const auto& texel) {
+            CAPTURE(x, y);
+            const auto want = keeps_reach == 0U ? light(x + 4U) : 0.5F * (light(x) + light(x + 8U));
+            CHECK((x >= 23U || std::abs(texel[0] - want) < 1e-4F));
+        });
+    });
+}
+
+TEST_CASE("An effect that takes the mask for its own pixel is limited once", "[gpu][effects]") {
+    with_image(4, 4, [](const Image& image) static {
+        auto placement = everywhere;
+        placement.limit = limit(shader_coverage_kind_constant, 0.5F);
+        const auto found = drawn(image, "Client_added", Client_added{.light = 1.0F}, image.solid(level(0.25F), 4, 4), placement);
+        CHECK_THAT(found, all(16U, 0.75F));
+    });
+}
+
+TEST_CASE("Light an effect throws past its layer stays in the margin under the next effect, and ends where it was said to", "[gpu][effects]") {
+    constexpr NSUInteger side = 32;
+    with_image(side, side, [](const Image& image) static {
+        auto thrown = everywhere;
+        thrown.margin = {8.0F, 8.0F, 8.0F, 8.0F};
+        thrown.spread = {4.0F, 2.0F};
+        auto kept = thrown;
+        kept.spread = {};
+        const auto lit = drawn(image, "Client_flood", Client_flood{.light = {1.0F, 1.0F, 1.0F, 1.0F}}, image.solid(level(0.25F), side, side), thrown);
+        const auto dimmed = drawn(image, "Client_gain", Client_gain{.gain = 0.5F}, image.plane(lit, side), kept);
+        image.each_pixel(dimmed, [](std::size_t x, std::size_t y, const auto& texel) static {
+            CAPTURE(x, y);
+            const bool layer = x >= 8U && x < 24U && y >= 8U && y < 24U;
+            const bool reached = x >= 4U && x < 28U && y >= 6U && y < 26U;
+            CHECK(texel == level(layer ? 0.5F : reached ? 1.0F : 0.25F));
+        });
+    });
+}
+
+TEST_CASE("A limit reads its own part of a packed image and nothing beside it", "[gpu][effects]") {
+    const auto [first, want] = GENERATE(table<float, float>({{0.0F, 0.5F}, {0.5F, 0.25F}}));
+    CAPTURE(first);
+    with_image(8, 8, [&](const Image& image) {
+        auto placement = everywhere;
+        placement.limit = limit(shader_coverage_kind_stretched, 1.0F);
+        placement.mask = {first, 0.0F, 0.5F, 1.0F};
+        const auto packed = image.plane(8, 4, [](std::size_t x, std::size_t) static { return std::array{0.0F, 0.0F, 0.0F, x < 4U ? 1.0F : 0.0F}; });
+        const auto found = drawn(image, "Client_gain", Client_gain{.gain = 2.0F}, image.solid(level(0.25F), 8, 8), placement, {{.index = 3, .texture = packed}});
+        CHECK_THAT(found, all(64U, want));
+    });
+}
+
+TEST_CASE("A slanted softening has the width and the slant asked for, from mip levels as from single reads", "[gpu][effects]") {
+    constexpr NSUInteger side = 128;
+    constexpr double wide = 8.0;
+    constexpr double narrow = 3.0;
+    const auto leveled = GENERATE(false, true);
+    const auto angle = GENERATE(0.0, 0.5);
+    CAPTURE(leveled, angle);
+    with_image(side, side, [&](const Image& image) {
+        const auto cosine = std::cos(angle);
+        const auto sine = std::sin(angle);
+        const auto spot = std::views::indices(side * side) | std::views::transform([](std::size_t at) static {
+            const auto distance = std::hypot(static_cast<double>(at % side) - 64.0, static_cast<double>(at / side) - 64.0);
+            const auto light = static_cast<float>(std::exp(-distance * distance / 18.0));
+            return std::array{light, light, light, light};
+        }) | std::ranges::to<std::vector>();
+        const auto picture = image.plane(spot, side);
+        const Client_blur record{.along = {static_cast<float>(wide * cosine), static_cast<float>(wide * sine)}, .across = {static_cast<float>(-narrow * sine), static_cast<float>(narrow * cosine)}};
+        const auto levels = leveled
+                                ? std::vector<test::metal::Texture_binding>{{.index = 4, .texture = image.leveled("imaging_downsample", image.uniform(Imaging_downsample{.restraint = 0.0F}), picture)}}
+                                : std::vector<test::metal::Texture_binding>{};
+        const auto before = Light_moments::of(spot, side);
+        const auto after = Light_moments::of(drawn(image, "Client_blur", record, picture, everywhere, levels), side);
+        CHECK_THAT(after.light, Catch::Matchers::WithinRel(before.light, 0.02));
+        CHECK_THAT(after.across, Catch::Matchers::WithinAbs(before.across, 0.2));
+        CHECK_THAT(after.down, Catch::Matchers::WithinAbs(before.down, 0.2));
+        CHECK_THAT(after.wide - before.wide, Catch::Matchers::WithinAbs(wide * wide * cosine * cosine + narrow * narrow * sine * sine, 0.07 * wide * wide));
+        CHECK_THAT(after.high - before.high, Catch::Matchers::WithinAbs(wide * wide * sine * sine + narrow * narrow * cosine * cosine, 0.07 * wide * wide));
+        CHECK_THAT(after.lean - before.lean, Catch::Matchers::WithinAbs((wide * wide - narrow * narrow) * cosine * sine, 0.07 * wide * wide));
+    });
+}
+
+TEST_CASE("Half of a multiplied light is the same light on every screen", "[gpu][effects]") {
+    const auto encoding = GENERATE(values<shading_color_encoding>(
+        {{shading_color_primaries_rec709, shading_color_transfer_srgb},
+            {shading_color_primaries_display_p3, shading_color_transfer_srgb},
+            {shading_color_primaries_rec709, shading_color_transfer_linear},
+            {shading_color_primaries_rec2020, shading_color_transfer_linear}}));
+    CAPTURE(encoding.primaries, encoding.transfer);
+    with_image(2, 2, [&](const Image& image) {
+        constexpr std::array under{0.5F, 0.25F, 0.125F};
+        constexpr std::array over{0.25F, 0.5F, 0.75F};
+        const auto light = [](const std::array<float, 3>& color) static { return Client_flood{.light = {color[0], color[1], color[2], 1.0F}}; };
+        const auto encoded = [](double value) static { return value <= 0.0031308 ? 12.92 * value : 1.055 * std::pow(value, 1.0 / 2.4) - 0.055; };
+        const auto decoded = [](double value) static { return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4); };
+        auto placement = everywhere;
+        placement.limit = limit(shader_coverage_kind_constant, 0.5F, blending_mode_code_multiply);
+        const auto backdrop = drawn(image, "Client_flood", light(under), image.solid(level(0.0F), 2, 2), everywhere, {}, encoding);
+        const auto multiplied = drawn(image, "Client_flood", light(over), image.plane(backdrop, 2), placement, {}, encoding);
+        const auto read = drawn(image, "Client_reading", Client_reading{.exposure = 1.0F}, image.plane(multiplied, 2), everywhere, {}, encoding);
+        std::ranges::for_each(std::views::zip(std::span{read.front()}.first(3), under, over), [&](const auto& channel) {
+            const auto [found, below, above] = channel;
+            CHECK_THAT(found, Catch::Matchers::WithinAbs(0.5 * double{below} + 0.5 * decoded(encoded(double{below}) * encoded(double{above})), 1e-4));
+        });
+    });
+}
+
+}

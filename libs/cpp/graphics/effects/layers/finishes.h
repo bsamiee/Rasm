@@ -1,0 +1,260 @@
+#pragma once
+
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+#else
+#include <stdint.h>
+#endif
+
+#include "body.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/parameter.h"
+#ifdef __METAL_VERSION__
+#include "graphics/effects/effect.h"
+#include "graphics/effects/fields.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/light/sources.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/lobes.h"
+#include "graphics/shading/textures.h"
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { effect_layer_foil_orders = 2 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [FOIL]
+
+typedef struct effect_foil_relief {
+    packed_float2 lines MEANING("Radians of a wave over a unit of the figure, along each axis");
+    float cross_lines MEANING("Radians of a second wave over a unit, along the other axis alone");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the lines and the lozenges") USUAL(-1.5707963F, 1.5707963F);
+    float arms MEANING("Waves around the middle");
+    float winding MEANING("Radians those arms turn for each doubling of the distance from the middle");
+    float circles MEANING("Waves of those arms from the middle over a unit outward, whole circles without arms");
+    float core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance from the middle over which the waves set in");
+    float fading PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rate at which the waves die away outward") USUAL(0.0F, 8.0F);
+    float waves MEANING("Turns the crossed waves and arms give the grooves");
+    float crossed MEANING("Turns the second wave gives them");
+    float clouds MEANING("Turns smooth noise gives them");
+    float facets MEANING("Turns each facet of cracked ice gives them");
+    float grain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Features of that noise and facets over a unit") USUAL(1.0F, 32.0F);
+    packed_float2 tiles PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Lozenges over a unit, along each axis") USUAL(0.0F, 64.0F);
+    float tiled MEANING("Turns by which one lozenge differs from the next at most");
+} effect_foil_relief;
+
+typedef struct effect_layer_foil {
+    effect_foil_relief relief MEANING("How the grooves turn from place to place");
+    metal_grating grating;
+    packed_float2 hues PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of the rainbow it shows, from violet at 0 to red at 1");
+    packed_float2 center MEANING("Points right and down from the corner of the layer to the middle of the figure");
+    float span PARAMETER(parameter_unit_drawing, 0x1p-10F, INFINITY, "Points a unit of the figure spans");
+    float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the light the grooves send back") USUAL(0.0F, 1.0F);
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the grooves, which blurs one color into the next") USUAL(0.05F, 0.5F);
+    float crossing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of a second set of grooves across the first, whose rainbow rolls against it as the sheet leans");
+    float turn MEANING("Turns added to every groove");
+    uint32_t seed;
+} effect_layer_foil;
+
+// --- [FLAKES]
+
+typedef struct effect_layer_flake {
+    packed_float3 color MEANING("Reflectance of a flake, linear Rec.709");
+    float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on their light, 0 for no flakes") USUAL(0.0F, 1.0F);
+    float glint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share that flashes as a facet does. The rest shines from every side, as a printed star");
+    float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.5707963F, "Farthest a flake leans out of the sheet");
+    float roughness PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Perceptual roughness of a facet") USUAL(0.05F, 0.3F);
+    float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius over which a flake fades at its edge");
+    float spike PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light of the four rays of a flash beside that of the flake") USUAL(0.0F, 1.0F);
+    float spike_reach PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Radii those rays run out") USUAL(1.0F, 6.0F);
+    float spike_angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of those rays") USUAL(-0.7853982F, 0.7853982F);
+} effect_layer_flake;
+
+// --- [FINISHES]
+
+typedef struct effect_layer_finish {
+    effect_layer_body body MEANING("What the finish lies on, its rows after this record. With opacity 0 the finish lies on the layer itself");
+    metal_scatter_parameters flakes MEANING("Where flakes lie, their radii and their light, in shares of the shorter side from the middle of the layer");
+    effect_layer_flake flake;
+    effect_layer_foil foil;
+    uint32_t reserved[3];
+} effect_layer_finish;
+
+// --- [SWEEP]
+
+typedef struct effect_layer_sweep {
+    packed_float3 color MEANING("Light of the band, linear Rec.709");
+    float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Way the band has come, outside the layer at both ends");
+    packed_float2 heading MEANING("Unit direction it moves in, right and down");
+    float width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer over which it fades to each side") USUAL(0.05F, 0.4F);
+} effect_layer_sweep;
+
+static_assert(sizeof(effect_foil_relief) == 68U && sizeof(effect_layer_foil) == 120U && alignof(effect_layer_foil) == 4U);
+static_assert(sizeof(effect_layer_flake) == 44U && sizeof(effect_layer_sweep) == 28U);
+static_assert(alignof(effect_layer_finish) == 16U && __builtin_offsetof(effect_layer_finish, flakes) == sizeof(effect_layer_body));
+static_assert(sizeof(effect_layer_finish) == sizeof(effect_layer_body) + sizeof(metal_scatter_parameters) + sizeof(effect_layer_flake) + sizeof(effect_layer_foil) + 12U);
+
+// --- [PRESETS]
+
+PRESET effect_foil_relief effect_foil_relief_flat = {.grain = 1.0F};
+PRESET effect_foil_relief effect_foil_relief_etched = {.lines = {36.0F, 36.0F}, .waves = 0.25F, .grain = 1.0F};
+PRESET effect_foil_relief effect_foil_relief_liquid = {.clouds = 0.35F, .grain = 9.0F};
+PRESET effect_foil_relief effect_foil_relief_cracked_ice = {.facets = 1.0F, .grain = 7.5F};
+PRESET effect_foil_relief effect_foil_relief_spiral = {.arms = 3.0F, .winding = 3.0F, .core = 0.015F, .fading = 3.0F, .waves = 0.3F, .grain = 1.0F};
+PRESET effect_foil_relief effect_foil_relief_rings = {.arms = -2.0F, .circles = 20.0F, .waves = 0.3F, .grain = 1.0F};
+PRESET effect_foil_relief effect_foil_relief_lattice = {.grain = 1.0F, .tiles = {24.0F, 40.0F}, .tiled = 0.6F};
+PRESET effect_foil_relief effect_foil_relief_sunburst = {.arms = 24.0F, .core = 0.1F, .waves = 0.44F, .grain = 1.0F};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+
+// --- [LAMPS]
+
+struct Layer_ray {
+    float3 toward;
+    float spread;
+    float3 irradiance;
+
+    static auto of(const device metal_light* const lamp, const float3 point) -> Layer_ray {
+        const shading::Light light{*lamp};
+        const bool distant = light.distant();
+        const float3 offset = float3(light.held.center) - (distant ? float3(0.0F) : point);
+        const float3 toward = safe_normalize(offset);
+        const float near = safe_div(0.5F * (metal::length(float3(light.held.across)) + metal::length(float3(light.held.up))), metal::length(offset));
+        const float3 arriving = shading::Lamps<1U, const device metal_light*>{lamp, 1U}.irradiance(point, toward);
+        return {toward * float3(1.0F, -1.0F, 1.0F), 0.5F * (distant ? light.held.angular_radius : metal::min(near, 1.0F)), toward.z > 0.0F ? arriving : float3(0.0F)};
+    }
+};
+
+// --- [GROOVES]
+
+static inline auto groove_turns(const thread effect_foil_relief& relief, const float2 point, const float pixel, const uint seed) -> float {
+    const float radius = metal::length(point);
+    const float2 place = point * relief.grain;
+    const float2 turned = point * rotation(relief.angle);
+    const auto wavy = [&](const auto phase, const auto rate) { return metal::cos(phase) * sinc(pixel * rate / math_tau); };
+    const auto waved = [&] {
+        const float around = relief.arms * metal::precise::atan2(point.y, point.x) + relief.winding * metal::log2(metal::max(radius, FLT_MIN)) + math_tau * relief.circles * radius;
+        const float along = metal::length(float2(relief.arms, relief.winding * M_LOG2E_F + math_tau * relief.circles * radius)) / metal::max(radius, pixel);
+        const float3 wave = wavy(float3(turned * float2(relief.lines), around), float3(float2(relief.lines), along));
+        return wave.x * wave.y * wave.z * metal::exp(-relief.fading * radius) * metal::saturate(safe_div(radius, relief.core, 1.0F));
+    };
+    const auto cracked = [&] {
+        const auto found = Cells<>{{}, 1.0F, 0.0F}(placed(place).branched(seed));
+        return 0.5F * (place.x + found.first.from.x) + M_SQRT1_2_F * (metal::length(found.other.from) - metal::length(found.first.from));
+    };
+    const auto tiled = [&] {
+        const float2 scaled = turned * float2(relief.tiles);
+        const float2 skewed(scaled.x + scaled.y, scaled.x - scaled.y);
+        const float2 cell = metal::floor(skewed);
+        const float covered = box_coverage(skewed, float4(cell, float2(1.0F)), float2(pixel * (relief.tiles.x + relief.tiles.y)));
+        return covered * (unit_draws(int4(int2(cell), 0, 0), seed).x - 0.5F);
+    };
+    const float woven = (relief.waves != 0.0F ? relief.waves * waved() : 0.0F) + (relief.crossed != 0.0F ? relief.crossed * wavy(turned.y * relief.cross_lines, relief.cross_lines) : 0.0F);
+    return woven + (relief.tiled != 0.0F ? relief.tiled * tiled() : 0.0F) + (relief.clouds != 0.0F ? relief.clouds * gradient_noise(place, seed) : 0.0F)
+           + (relief.facets != 0.0F ? relief.facets * cracked() : 0.0F);
+}
+
+[[gnu::always_inline]] static inline auto groove_light(const thread effect_layer_foil& foil, const metal::float3x3 frame, const float angle, const Layer_ray ray) -> float3 {
+    constexpr float faintest = 3.5F;
+    const float3 path = (ray.toward + float3(0.0F, 0.0F, 1.0F)) * frame;
+    const float2 across = path.xy * rotation(angle);
+    const float slopes = path.z * foil.roughness * foil.roughness;
+    const float spread = metal::max(metal::sqrt(0.5F * slopes * slopes + ray.spread * ray.spread), 0x1p-8F);
+    const auto split = [&] {
+        const float2 hues = metal::saturate(float2(foil.hues));
+        const float2 seen = metal::mix(float2(visible_light.shortest), float2(visible_light.longest), float2(hues.x, metal::max(hues.x, hues.y)));
+        const metal_spectral_quadrature range{seen.x, metal::max(seen.y, metal::nextafter(seen.x, INFINITY)), visible_light.count, visible_light.offset, visible_light.averaging};
+        const float3 received = observed(Diffraction{foil.grating, range, across.x, spread, path.z, effect_layer_foil_orders}, illuminant_d65).received;
+        const float aligned = gaussian_weight(across.y * across.y, spread) / (metal::sqrt(math_tau) * spread);
+        return metal::max(transform(rec709_gamut.from_xyz) * received, 0.0F) * (aligned / observed(visible_light, illuminant_d65).received.y) * ray.irradiance;
+    };
+    return metal::abs(across.y) < faintest * spread ? split() : float3(0.0F);
+}
+
+// --- [LIGHT]
+
+template <typename Layer, typename Read>
+struct Layer_finish {
+    const thread effect_layer_finish& record;
+    Layer_site<Layer> at;
+    Effect_elements<Read> elements;
+
+    auto foiled() const -> bool { return record.foil.strength > 0.0F; }
+
+    auto flaked() const -> bool { return record.flake.strength > 0.0F && record.flakes.levels > 0U; }
+
+    auto shows() const -> bool { return record.body.light.lamps > 0U && (foiled() || flaked()); }
+
+    [[gnu::always_inline]] auto grooved(const metal::float3x3 frame, const device metal_light* const lamps, const float3 point) const -> float3 {
+        const effect_layer_foil foil = record.foil;
+        const float2 place = (at.site.position - at.site.bounds.xy - float2(foil.center)) / foil.span;
+        const float angle = math_tau * (foil.turn + groove_turns(foil.relief, place, at.site.pixel / foil.span, foil.seed));
+        const float3 sent = fold(Steps<effect_layer_most_lamps>(record.body.light.lamps), float3(0.0F), [&](const uint index, const float3 held) {
+            const Layer_ray ray = Layer_ray::of(lamps + index, point);
+            const float3 crossed = foil.crossing > 0.0F ? foil.crossing * groove_light(foil, frame, angle + M_PI_2_F, ray) : float3(0.0F);
+            return held + groove_light(foil, frame, angle, ray) + crossed;
+        });
+        return foil.strength * sent;
+    }
+
+    [[gnu::always_inline]] auto sparkled(const metal::float3x3 frame, const device metal_light* const lamps, const float3 point) const -> float3 {
+        const effect_layer_flake flake = record.flake;
+        const uint count = record.body.light.lamps;
+        const auto rays = collected<effect_layer_most_lamps>([&](const uint index) { return index < count ? Layer_ray::of(lamps + index, point) : Layer_ray{}; });
+        const float side = at.site.side();
+        const float pixel = at.site.pixel / side;
+        const auto spiked = rotation(flake.spike_angle);
+        const float spread = flake.spike * flake.glint > 0.0F ? flake.spike_reach : 0.0F;
+        const auto read = element_scatter<&effect_layer_finish::flakes>(elements, at.site.middle(), float2(side));
+        const auto reach = [=](const float size, const float, const Scatter_lattice lattice) {
+            return metal::min(metal::max(size, metal::max(size, M_SQRT2_F * pixel) * spread), 2.0F * lattice.cell);
+        };
+        const float3 sent = scatter_fold(
+            record.flakes, at.site.centered() / side, reach, M_SQRT2_F * pixel, read, float3(0.0F), [&](const float3 held, const Scattered found, const float2 offset, const Scatter_lattice) {
+                const float2 lean = bearing(flake.tilt * metal::sqrt(found.draw.x));
+                const float3 facet = frame * float3(lean.y * bearing(math_tau * found.draw.y), lean.x);
+                const float disc = scatter_disc(found, offset, flake.softness, pixel);
+                const float2 local = metal::abs(spiked * (offset / found.size));
+                const float2 arms = spread > 0.0F ? metal::exp(-2.0F * (local + local.yx / spread)) : float2(0.0F);
+                const float flash = flake.glint * (disc + flake.spike * (arms.x + arms.y));
+                const float even = (1.0F - flake.glint) * disc * M_1_PI_F;
+                const auto answered = [&](const uint index, const float3 sum) {
+                    const Layer_ray ray = rays[index];
+                    const float match = metal::dot(facet, safe_normalize(ray.toward + float3(0.0F, 0.0F, 1.0F)));
+                    const auto facets = shading::Microfacets::rough(flake.roughness, float2(0.0F), ray.spread * ray.spread);
+                    const float spark = flash > 0.0F ? 0.25F * facets.distribution(float3(metal::sqrt(metal::max(1.0F - match * match, 0.0F)), 0.0F, match)) : 0.0F;
+                    return sum + (flash * spark + even) * ray.irradiance;
+                };
+                return flash + even > 0.0F ? held + found.share * found.gain * fold(Steps<effect_layer_most_lamps>(count), float3(0.0F), answered) : held;
+            });
+        return flake.strength * float3(flake.color) * sent;
+    }
+
+    [[gnu::always_inline]] auto operator()(const Layer_form form, const device metal_light* const lamps, const float3 point) const -> float3 {
+        const metal::float3x3 frame = shading::basis(slope_normal(form.front.slope), float3(1.0F, 0.0F, 0.0F));
+        return (foiled() ? grooved(frame, lamps, point) : float3(0.0F)) + (flaked() ? sparkled(frame, lamps, point) : float3(0.0F));
+    }
+};
+
+template <typename Layer, typename Read>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_finish& record, const Layer_site<Layer> at, const Effect_elements<Read> elements) -> Lit_layer {
+    return laid_out<true>(record.body, at, Layer_finish<Layer, Read>{record, at, elements});
+}
+
+static inline auto drawn(const thread effect_layer_sweep& record, const Site at) -> Lit_layer {
+    const float4 under = at.linear(at.color);
+    return {under, (under.a * specular_sweep_band(at.uv(), float2(record.heading), record.progress, record.width)) * float3(record.color)};
+}
+
+#endif

@@ -13,10 +13,12 @@
     </ItemGroup>
 
     <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/typography/Rasm.Typography/Rasm.Typography.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Display Harness">

@@ -75,6 +75,7 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
     internal Option<(LengthUnit Units, double Absolute, double Relative, double Angle)> Units { get; init; }
     internal Option<Widgets.PoseFrame> Frame { get; init; }
     internal Option<AnimationFrame> Animation { get; init; }
+    internal Option<KeptGeneration> Kept { get; private set; }
     internal bool Ready => _status.IsSucc;
     internal ParameterLayout Layout => _layout.Value;
 
@@ -121,7 +122,10 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
     internal Fin<T> Step<T>(Func<IO<T>> phase)
         => Admitted(() => Session.Run(IO.lift(phase).Flatten().Scoped(Some(Environment))));
 
-    internal Unit Prepare(int count) => ignore(_pending = new Seq<Action>[count]);
+    internal Unit Prepare(int count, Option<KeptGeneration> kept) {
+        (_pending, Kept) = (new Seq<Action>[count], kept);
+        return unit;
+    }
 
     internal Unit Stage(int index, Seq<Action> actions) => ignore(_pending[index] = actions);
 
@@ -177,6 +181,8 @@ public sealed class Solving : IProgress<double> {
     internal HashMap<string, Widgets.WidgetInstances> Widgets => _host.Widgets;
 
     internal ParameterLayout Layout => _run.Layout;
+
+    internal bool Finishes => Access.Solution is not { Mode: SolutionMode.Regular, Document.State: DocumentState.Active } || Animation.IsSome;
 
     // --- [PORTS]
 
@@ -277,6 +283,9 @@ public sealed class Solving : IProgress<double> {
     internal Unit Shown(Preview preview, Option<Port> output, Option<MetaData> meta)
         => Write(() => _run.Stage(new IterationPreview(Index, preview, meta.IfNone(MetaData.Empty),
             output.Bind(port => Layout.Located(Ports.Bound(Side.Output, port), Side.Output).ToOption()).Map(index => Layout.Outputs[index].InstanceId), Playback)));
+
+    internal Unit Solved(Func<Fin<IterationResult>> solve)
+        => Finished(() => _run.Kept.Match(Some: kept => kept.Result(this, solve), None: solve).Bind(result => result.Write(this)));
 
     internal Unit Finished(Func<Fin<Unit>> solve)
         => Try.lift(solve).Run().Match(

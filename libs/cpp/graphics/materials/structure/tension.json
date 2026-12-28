@@ -9,7 +9,6 @@
                 { "place": [0.27, 0.2], "radius": 0.003, "pull": 0.24 },
                 { "place": [0.02, 0.2], "radius": 0.003, "pull": 0.27 }
             ],
-            "count": 4,
             "thickness": 1.9e-5,
             "span": 0.25,
             "gathering": 1.0,
@@ -23,7 +22,6 @@
                 { "place": [1.05, 1.05], "radius": 0.011, "pull": 0.02 },
                 { "place": [0.05, 1.05], "radius": 0.011, "pull": 0.012 }
             ],
-            "count": 4,
             "thickness": 0.00022,
             "opening": 0.55,
             "ring": [0.91, 0.92, 0.92],
@@ -41,12 +39,39 @@
                 { "place": [0.27, 0.02], "radius": 0.004, "pull": 0.05 },
                 { "place": [0.39, 0.02], "radius": 0.004, "pull": 0.05 }
             ],
-            "count": 4,
             "thickness": 0.0004,
             "span": 0.12,
             "gathering": 1.0,
             "sag": 0.006,
             "seed": 74
+        },
+        "loose_film": {
+            "source": "Film of 11.7 um, held at one corner and left slack. Places and pull assumed",
+            "ties": [{ "place": [0.11, 0.01], "radius": 0.002, "pull": 0.04 }],
+            "slacks": [
+                {
+                    "base": "hung_film",
+                    "lines": [
+                        { "from": [0.002, 0.001], "to": [0.005, 0.04] },
+                        { "from": [0.004, 0.0], "to": [0.034, 0.015] }
+                    ]
+                },
+                {
+                    "base": "hung_film",
+                    "lines": [
+                        { "from": [0.05, 0.02], "to": [0.055, 0.1] },
+                        { "from": [0.075, 0.015], "to": [0.085, 0.095] }
+                    ],
+                    "excess": 0.03
+                }
+            ],
+            "thickness": 1.17e-5,
+            "span": 0.08,
+            "gathering": 0.6,
+            "seed": 75
         }
+    },
+    "material_slack": {
+        "hung_film": { "source": "Folds 1.5 to 3 mm apart and highlights of 0.17 to 0.38 mm in clear film scanned at 600 dpi, gauge not stated. Excess, stretch along a fold and height of a taut line fitted by eye to one scan", "excess": 0.02, "carried": 0.03, "fullness": 0.5, "broken": 0.6, "ridge": 0.00015 }
     }
 }

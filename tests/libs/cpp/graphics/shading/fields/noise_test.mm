@@ -228,7 +228,8 @@ TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form
         {{metal_fractal_code_multifractal, 0.25F, [](double level, double lift) static { return 1 + level + lift; }},
             {metal_fractal_code_hetero_terrain, 0.5F, [](double level, double lift) static { return level + lift; }},
             {metal_fractal_code_hybrid_multifractal, 1.5F, [](double level, double lift) static { return level + lift; }},
-            {metal_fractal_code_ridged_multifractal, 1.0F, [](double level, double lift) static { return (lift - std::abs(level)) * (lift - std::abs(level)); }}}));
+            {metal_fractal_code_ridged_multifractal, 1.0F, [](double level, double lift) static { return (lift - std::abs(level)) * (lift - std::abs(level)); }},
+            {metal_fractal_code_turbulence, 0.0F, [](double level, double) static { return std::abs(level); }}}));
     CAPTURE(kind, offset);
     const auto sampled = [this](metal_perlin_parameters law) {
         const auto inputs = shading::crossed(
@@ -345,6 +346,19 @@ TEST_CASE_METHOD(shading::Probes, "Cells keep one site per identity, unchanged b
         CHECK(std::max(apart(x, cell.site.x), apart(y, cell.site.y)) <= 1e-4);
     });
     CHECK(sites.size() >= 100U);
+}
+
+TEST_CASE_METHOD(shading::Probes, "A Boolean model covers the share its law states, drawn or past the budget of visits", "[gpu][shading][noise]") {
+    const auto [staggered, share] = GENERATE(table<std::uint32_t, float>({{0U, 0.2F}, {0U, 0.8F}, {0U, 2.0F}, {1U, 0.3F}}));
+    const auto pixel = GENERATE(0.0F, 0.125F, 2.0F);
+    CAPTURE(staggered, share, pixel);
+    const auto points = std::views::indices(16'384U) | std::views::transform([](unsigned index) static {
+        const auto row = index / 128U;
+        return std::array{(float(index % 128U) * 2.37F) - 150.0F, (float(row) * 2.41F) - 154.0F};
+    }) | std::ranges::to<std::vector>();
+    const auto covered = probe<float>("boolean_probe", points.size(), points, std::array{share}, std::array{pixel}, std::array{staggered});
+    const auto mean = std::ranges::fold_left(covered, 0.0, std::plus{}) / double(covered.size());
+    CHECK_THAT(mean, WithinAbs(staggered != 0U ? double(share) : -std::expm1(-double(share)), 0.02));
 }
 
 TEST_CASE_METHOD(shading::Probes, "Unjittered Voronoi distances and cell radii follow the unit lattice", "[native][gpu][shading][noise]") {

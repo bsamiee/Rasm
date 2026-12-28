@@ -20,8 +20,8 @@ public interface ICurvePair : IDisposable {
 internal sealed record Elbow(LineCurve First, LineCurve Second) : IDefined<TypeDefinition>, ICurvePair {
     public static TypeDefinition Definition { get; } = new TypeDefinition<Elbow>(
         new(0xaa91705b, 0x52a7, 0x4990, 0xb4, 0x54, 0xc6, 0xc2, 0x21, 0x80, 0x30, 0xab)) {
+        Parts = static pear => [new ModelPart(pear.Item.First), new ModelPart(pear.Item.Second)],
         Geometry = new GeometryRole<Elbow>(
-            static elbow => [elbow.First, elbow.Second],
             static (elbow, matrix) => elbow.Mapped(point => matrix * point),
             static (elbow, morph) => elbow.Mapped(morph.MorphPoint)) {
             Metrics = [Metric.Length],
@@ -43,8 +43,8 @@ internal sealed record Elbow(LineCurve First, LineCurve Second) : IDefined<TypeD
 internal sealed class Brace(Line first, Line second) : IDefined<TypeDefinition>, ICurvePair {
     public static TypeDefinition Definition { get; } = new TypeDefinition<Brace>(
         new(0xb83cc108, 0xdea9, 0x4b3c, 0x89, 0x91, 0x96, 0xe7, 0x2b, 0x55, 0x3e, 0x6f)) {
+        Parts = static pear => [new ModelPart(pear.Item.First), new ModelPart(pear.Item.Second)],
         Geometry = new GeometryRole<Brace>(
-            static brace => [brace.First, brace.Second],
             static (brace, matrix) => brace.Mapped(point => matrix * point),
             static (brace, morph) => brace.Mapped(morph.MorphPoint)),
     };
@@ -111,12 +111,12 @@ public sealed class AssistantTests {
             from file in use(static () => new File3dm())
             let bend = new Point3d(3, 0, 0)
             from elbow in use(() => new Elbow(new LineCurve(Point3d.Origin, bend), new LineCurve(bend, new Point3d(3, 4, 0))))
-            from ids in new Bake("rail", Guid.NewGuid(), Garden.TreeFromList([elbow])).Into(file)
+            from baked in new Bake("rail", Guid.NewGuid(), Garden.TreeFromList([elbow])).Into(file)
             from read in use(() => Assert.IsType<File3dm>(File3dm.FromByteArray(file.ToByteArray())))
             from observed in IO.lift(() => {
                 Assert.True(elbow.First.IsValid && elbow.Second.IsValid);
                 Assert.Equal(2, read.Objects.Count);
-                Seq<(int Part, int Group, double Length)> parts = ids.Map(id => {
+                Seq<(int Part, int Group, double Length)> parts = baked.Objects.Map(id => {
                     File3dmObject row = Assert.IsType<File3dmObject>(read.Objects.FindId(id));
                     Assert.Equal(BakeDataState.Valid, BakeKey.HarvestFromObject(row, out BakeKey key));
                     return (key.PartIndex, Assert.Single(Assert.IsType<int[]>(row.Attributes.GetGroupList())), Assert.IsType<Curve>(row.Geometry, exactMatch: false).GetLength());

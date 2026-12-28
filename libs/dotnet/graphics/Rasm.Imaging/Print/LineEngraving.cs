@@ -3,7 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
@@ -44,15 +44,15 @@ public sealed record LineEngraving : IEffect<LineEngraving>, IDomains<LineEngrav
 
     public EffectNeeds Needs => new() { Images = Map.ToSeq() };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = new(context.Working, new Transfer.Linear());
         return from valid in Fault.Unless((float)Spacing > 0f && float.IsFinite(Bend), ImagingReason.Range, (Spacing, Bend))
                from map in Map.Traverse(context.Image).As()
-               let spacing = float.Max(1f, (float)Spacing.Pixels(context.Extent))
-               let drawn = new PixelPass.Filtered(input.Converted(context.Encoding, light), new ImageFilter.Hatched(
+               let spacing = float.Max(1f, (float)Spacing.Pixels(context.Canvas))
+               let drawn = new Picture.Filtered(input.Converted(context.Encoding, light), new ImageFilter.Hatched(
                    [First with { spacing = spacing }, Crossing with { spacing = spacing }], context.Working.Linear(Ink), context.Working.Linear(Paper), context.Working) {
                    Hand = Angle.Zero, Following = Following, Toning = Toning,
-                   Relief = map.Map(frame => (Relief.Map(height: Hatch_relief.height, normal: Hatch_relief.normal), PixelPass.Of(frame), Bend)),
+                   Relief = map.Map(frame => (Relief.Map(height: Hatch_relief.height, normal: Hatch_relief.normal), Picture.Of(frame), Bend)),
                })
                select Some<EffectResult>(drawn.Converted(light, context.Encoding));
     }

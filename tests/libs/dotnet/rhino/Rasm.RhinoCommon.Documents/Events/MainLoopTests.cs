@@ -1,3 +1,5 @@
+using System.Reflection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -34,5 +36,18 @@ public sealed class MainLoopTests {
                 >> MainLoop.Turn).OnMainThread
                 .Bind(_ => IO.lift(() => Assert.IsType<PointObject>(Assert.Single(doc.Objects)).PointGeometry.Location).OnMainThread))));
         Assert.Equal(marker, placed);
+    }
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task WorkPostedInOneTurnRunsInTheSessionThatPostedIt() {
+        Atom<Seq<Assembly>> ran = Atom(Seq<Assembly>());
+        IO<Unit> post = MainLoop.Post(IO.lift(static () => Session.Assembly).Bind(owner => ran.SwapIO(held => held.Add(owner))).Map(unit));
+        Assembly first = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from owner in IO.lift(static () => Session.Assembly)
+            from posted in (post
+                >> Session.Use(Guid.NewGuid(), typeof(Enumerable).Assembly, NullLogger.Instance, post >> MainLoop.Turn)).OnMainThread
+            select owner));
+        Assert.Equal(Seq(first, typeof(Enumerable).Assembly), ran.Value);
     }
 }

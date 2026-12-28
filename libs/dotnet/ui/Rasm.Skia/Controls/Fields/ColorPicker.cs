@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Numerics;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -18,8 +20,8 @@ namespace Rasm.Skia.Controls.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
-    public ControlForm Form { get; init; } = ControlForm.Bar;
+public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
+    public ControlKind Kind { get; init; } = ControlKind.Bar;
     public bool Alpha { get; init; } = true;
     public Option<Seq<Unicolour>> Swatches { get; init; }
     public Option<Configuration> Gamut { get; init; }
@@ -48,16 +50,16 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
         View face = (current.Exists(static color => !color.IsInRgbGamut) ? patch.WithState(StyleState.Warning) : patch) with {
             Spoken = Accessible.Derived with { Role = Value.Settable ? AccessRole.PopUpButton : AccessRole.Status },
         };
-        View drawn = Form.SwitchPartially(
-            (Bar: this, Shown: shown, Face: face, Offered: offered, Culture: culture),
-            @default: static (held, _) => held.Shown.Filter(_ => held.Bar.Value.Settable)
-                .Map<View>(color => new Opening(held.Face, () => held.Bar.Picker(color, held.Offered, held.Culture))).IfNone(held.Face),
+        View drawn = Kind.SwitchPartially(
+            (Editor: this, Shown: shown, Face: face, Offered: offered, Culture: culture),
+            @default: static (held, _) => held.Shown.Filter(_ => held.Editor.Value.Settable)
+                .Map<View>(color => new Opening(held.Face, () => held.Editor.Picker(color, held.Offered, held.Culture))).IfNone(held.Face),
             wheel: static held => held.Shown.Map(color => {
-                View wheel = held.Bar.Wheel(color);
-                return held.Bar.Value.Settable ? new Opening(wheel, () => held.Bar.Picker(color, held.Offered, held.Culture)) { Trigger = new Trigger.Secondary() } : wheel;
+                View wheel = held.Editor.Wheel(color);
+                return held.Editor.Value.Settable ? new Opening(wheel, () => held.Editor.Picker(color, held.Offered, held.Culture)) { Trigger = new Trigger.Secondary() } : wheel;
             }).IfNone(held.Face),
-            swatches: static held => held.Bar.Choices(held.Offered));
-        return Reading.Marked(drawn with {
+            swatches: static held => held.Editor.Choices(held.Offered));
+        return Readout.Marked(drawn with {
             Spoken = drawn.Spoken with { Value = current.Map<AccessValue>(color => new AccessValue.Text(ColorText.Written(color, ActiveSpace(color)))) },
             BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill },
         }, Value);
@@ -71,9 +73,9 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
 
     private ChoiceField<Unicolour> Choices(Seq<Unicolour> offered)
         => new(new Chosen<Unicolour>.One(Value)) {
-            Form = ControlForm.Swatches,
+            Kind = ControlKind.Swatches,
             Offered = offered,
-            Face = static color => new Item<Unicolour>(ColorText.Written(color, ColourSpace.Rgb)) { Picture = new ItemPicture.Drawn(Patch(color)) },
+            Face = static color => new Item<Unicolour>(ColorText.Written(color, ColourSpace.Rgb)).Styled(picture: new ItemPicture.Drawn(Patch(color))),
         };
 
     internal Flex Picker(Unicolour color, Seq<Unicolour> offered, CultureInfo culture) {
@@ -89,7 +91,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
                 : space is ColourSpace.Hsl or ColourSpace.Okhsl && index is 2
                     ? new Paint.Gradient(Ramp(space, At(scale.Limits.Low), At((float)Fraction.Half), At(scale.Limits.High)), new GradientShape.Linear(0f))
                     : Spread(At(scale.Limits.Low), At(scale.Limits.High), space is ColourSpace.Rgb255 ? ColourSpace.Rgb : space);
-            return Channel(name, Reading.Words.Write(culture, $"Color.{name}"), scale,
+            return Channel(name, Readout.Words.Write(culture, $"Color.{name}"), scale,
                 held => ColorChannels.At(model.Read(held), index),
                 (held, channel) => model.Make(ColorChannels.With(model.Read(held), index, channel), held.Alpha.A), ground);
         });
@@ -98,7 +100,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
             .. plane.Map(axes => Positioned(model, PlotPlane.Cartesian.Unit, axes, model.Ground(initial, axes))).ToSeq(),
             .. rows,
             .. color.IsInRgbGamut ? [] : Seq<View>(Mapping(color, culture)),
-            .. Alpha ? Seq<View>(Channel(nameof(Alpha), Reading.Words.Write(culture, "Color.Alpha"), Scale.Percent, static held => held.Alpha.A,
+            .. Alpha ? Seq<View>(Channel(nameof(Alpha), Readout.Words.Write(culture, "Color.Alpha"), Scale.Percent, static held => held.Alpha.A,
                 (held, alpha) => In(held, color.Configuration).WithAlpha(alpha), Spread(color.WithAlpha(0d), color.WithAlpha(1d)))) : [],
             TextField.Projected(Value with { Key = new Key.Named(nameof(TextField)).Under(Value.Key) },
                 held => ColorText.Written(held, space), (_, typed) => ColorText.Read(typed, color.Configuration, culture)),
@@ -129,7 +131,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
             Snaps = Snaps,
             Detents = plane is PlotPlane.Polar ? [Vector2.Zero] : [],
             Face = (_, _) => new Layers {
-                Spoken = Reading.Described(Value, Accessible.Derived with {
+                Spoken = Readout.Described(Value, Accessible.Derived with {
                     Role = AccessRole.Handle,
                     Value = Value.Value.Map<AccessValue>(held => new AccessValue.Text(ColorText.Written(held, model.Space))),
                 }),
@@ -164,12 +166,12 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
             new Text(ColorText.Written(color, ColourSpace.Oklch)) { Role = TypeRole.Note, MaxLines = 1, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
             Forms.Form.Pressable([new Text(label) { Role = TypeRole.Code, VerticalAlignment = Fraction.Half }], Value.Settable
                 ? Some<Part>(new Part.Press(_ => Value.Edited(new Edit<Unicolour>(EditPhase.Commit, held => In(held, color.Configuration).MapToRgbGamut(GamutMapping)))))
-                : None, Accessible.Derived with { Label = Reading.Words.Write(culture, "Color.MapGamut", ("color", label)) }) with {
+                : None, Accessible.Derived with { Label = Readout.Words.Write(culture, "Color.MapGamut", ("color", label)) }) with {
                 Key = new Key.Named(nameof(GamutMapping)).Under(Value.Key),
             }) { Align = UnitPoint.Center, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
     }
 
-    private Bar<double> Channel(string key, string name, Scale scale, Func<Unicolour, double> read, Func<Unicolour, double, Unicolour> write, Paint ground)
+    private Slider<double> Channel(string key, string name, Scale scale, Func<Unicolour, double> read, Func<Unicolour, double, Unicolour> write, Paint ground)
         => new(Value.Focused(held => Some(read(held)), (held, channel) => write(held, channel), new Domain<double>.Measured(scale)) with {
             Key = new Key.Named(key).Under(Value.Key),
             Name = name,
@@ -193,7 +195,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
         => color.Configuration == gamut ? color : color.ConvertToConfiguration(gamut);
 
     internal static ColorRamp.Smooth Ramp(ColourSpace space, params Seq<Unicolour> colors)
-        => new(colors.Zip(Fraction.Partition(colors.Count), static (color, at) => new Stop(new ColorValue.Fixed(color), at))) { Space = space };
+        => new(colors.Zip(Fraction.Partition(colors.Count), static (color, at) => new RampStop(color, at))) { Space = space };
 
     internal static Paint.Gradient Spread(Unicolour from, Unicolour to, ColourSpace space = ColourSpace.Rgb, float angle = 0f)
         => new(Ramp(space, from, to), new GradientShape.Linear(angle));
@@ -219,7 +221,7 @@ internal sealed class ColorChannels {
     }
 
     internal (double, double, double) Read(Unicolour color) {
-        Unicolour converted = ColorBar.In(color, _gamut);
+        Unicolour converted = ColorPicker.In(color, _gamut);
         (double, double, double) held = Space is ColourSpace.Rgb255 ? (converted.Rgb.R * byte.MaxValue, converted.Rgb.G * byte.MaxValue, converted.Rgb.B * byte.MaxValue)
             : converted.GetRepresentation(Space).Tuple;
         return Hue >= 0 ? With(held, Hue, double.DegreesToRadians(double.IsFinite(At(held, Hue)) ? At(held, Hue)
@@ -230,7 +232,7 @@ internal sealed class ColorChannels {
         => new(_gamut, Space, Hue >= 0 ? With(point, Hue, double.RadiansToDegrees(At(point, Hue))) : point, alpha);
 
     internal ColorRamp.Smooth Hues((double, double, double) point)
-        => ColorBar.Ramp(Space, Fraction.Partition(7).Map(at => Make(With(With(point, Hue, (float)at * double.Tau), 1,
+        => ColorPicker.Ramp(Space, Fraction.Partition(7).Map(at => Make(With(With(point, Hue, (float)at * double.Tau), 1,
             Hue is 2 ? Layout.Channels[1].Scale.Limits.High : Space is ColourSpace.Hwb ? 0d : 1d), 1d)));
 
     internal Seq<Paint> Ground((double, double, double) point, (int X, int Y, bool FlipY) axes) {
@@ -240,23 +242,23 @@ internal sealed class ColorChannels {
         Unicolour Color(double x, double y, double opacity = 1d) => Make(With(With(point, axes.X, x), axes.Y, y), opacity);
         return Space switch {
             ColourSpace.Hsb or ColourSpace.Okhsv => [
-                ColorBar.Spread(Color(low, top), Color(high, top), Space),
-                ColorBar.Spread(Css.Black.WithAlpha(0d), Css.Black, angle: 90f),
+                ColorPicker.Spread(Color(low, top), Color(high, top), Space),
+                ColorPicker.Spread(Css.Black.WithAlpha(0d), Css.Black, angle: 90f),
             ],
             ColourSpace.Hwb => [
-                ColorBar.Spread(Color(low, bottom), Color(high, bottom), Space),
-                ColorBar.Spread(Css.Black.WithAlpha(0d), Css.Black, angle: 90f),
+                ColorPicker.Spread(Color(low, bottom), Color(high, bottom), Space),
+                ColorPicker.Spread(Css.Black.WithAlpha(0d), Css.Black, angle: 90f),
             ],
             ColourSpace.Oklab or ColourSpace.Lab => [
-                ColorBar.Spread(Color(low, 0d), Color(high, 0d), Space),
-                ColorBar.Spread(Color(0d, top, 0.5d), Color(0d, bottom, 0.5d), Space, 90f),
+                ColorPicker.Spread(Color(low, 0d), Color(high, 0d), Space),
+                ColorPicker.Spread(Color(0d, top, 0.5d), Color(0d, bottom, 0.5d), Space, 90f),
             ],
             _ => [
-                ColorBar.Spread(Color(low, middle), Color(high, middle), Space),
+                ColorPicker.Spread(Color(low, middle), Color(high, middle), Space),
                 new Paint.Gradient(new ColorRamp.Smooth([
-                    new Stop(new ColorValue.Fixed(Color(low, top)), Fraction.MinValue),
-                    new Stop(new ColorValue.Fixed(Color(low, middle, 0d)), Fraction.Half),
-                    new Stop(new ColorValue.Fixed(Color(low, bottom)), Fraction.MaxValue),
+                    new RampStop(Color(low, top), Fraction.MinValue),
+                    new RampStop(Color(low, middle, 0d), Fraction.Half),
+                    new RampStop(Color(low, bottom), Fraction.MaxValue),
                 ]), new GradientShape.Linear(90f)),
             ],
         };
@@ -313,7 +315,7 @@ file static class ColorText {
             ColourSpace.RgbLinear => (ColourSpace.RgbLinear, "color"),
             _ => (ColourSpace.Rgb, "rgb"),
         };
-        Unicolour srgb = ColorBar.In(color, syntax is ColourSpace.Lab or ColourSpace.Lchab ? s_d50 : Configuration.Default);
+        Unicolour srgb = ColorPicker.In(color, syntax is ColourSpace.Lab or ColourSpace.Lchab ? s_d50 : Configuration.Default);
         Alpha alpha = srgb.Alpha.Clipped;
         return (syntax, srgb.IsInRgbGamut) switch {
             (ColourSpace.Rgb, true) when srgb.Rgb.Tuple == ((double)srgb.Rgb.Byte255.R / byte.MaxValue, (double)srgb.Rgb.Byte255.G / byte.MaxValue,
@@ -341,11 +343,11 @@ file static class ColorText {
         string input = typed.Trim();
         int open = input.IndexOf('(', StringComparison.Ordinal);
         return (open > 0 && input.EndsWith(')')
-            ? Function(input[..open].Trim().ToUpperInvariant(), TextField.DecimalDigits(input[(open + 1)..^1]), culture).ToFin(Fault.Of(SkiaReason.Unreadable, input))
+            ? Function(input[..open].Trim().ToUpperInvariant(), QuantityFormat.DecimalDigits(input[(open + 1)..^1]), culture).ToFin(Fault.Of(SkiaReason.Unreadable, input))
             : Optional(Css.FromName(input)).Match(
                 Some: static named => named,
                 None: () => Try.lift(() => new Unicolour(Expanded(input))).Run().MapFail(error => Fault.Of(SkiaReason.Unreadable, input, inner: error))))
-            .Map(color => ColorBar.In(color, gamut));
+            .Map(color => ColorPicker.In(color, gamut));
     }
 
     private static string Expanded(string raw)

@@ -2,9 +2,10 @@ using System.Globalization;
 using System.Xml.Linq;
 using Arches.Commands;
 using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
-using Arches.Modeling.Profiles;
+using Arches.Placement;
+using Arches.Walls;
+using Rasm.Masonry;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -153,9 +154,9 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
             let command = Macro.Of(ArchPlacement.Definitions[ArchFamily.Circular],
                 MacroStep.Of(ArchPlacement.Type, ArchType.Semicircular),
-                new MacroStep.Assign(nameof(PlacementSession.Stones), ScriptValue.On),
-                new MacroStep.Assign(nameof(ArchRing.Count), new ScriptValue.Number(Count)),
-                new MacroStep.Assign(nameof(ArchRing.Depth), new ScriptValue.Number(depth * metre))) with { Scripted = true, Entry = MacroEntry.Input }
+                new MacroStep(nameof(PlacementSession.Stones), ScriptWord.Yes),
+                new MacroStep(nameof(ArchRing.Count), (double)Count),
+                new MacroStep(nameof(ArchRing.Depth), depth * metre)) with { Scripted = true, Entry = MacroEntry.Input }
             let history = RhinoApp.CommandHistoryWindowText.Length
             let script = string.Create(CultureInfo.InvariantCulture, $"{command.Text.ThrowIfFail()} 0,0,0 {span * metre},0,0")
             from drawn in Calls.Script(doc, script)
@@ -164,7 +165,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 using Shapes<Brep> stones = new(toSeq(ring.GetConnectedComponents()));
                 int fits = (int)double.Floor(span * double.Pi / 0.1);
                 Assert.Equal(int.Min(Count, fits), stones.Values.Count);
-                Assert.Equal(Count > fits, RhinoApp.CommandHistoryWindowText[history..].Contains(ArchReason.StonesThin.Message, StringComparison.Ordinal));
+                Assert.Equal(Count > fits, RhinoApp.CommandHistoryWindowText[history..].Contains(MasonryReason.StonesThin.Message, StringComparison.Ordinal));
                 BoundingBox bounds = ring.GetBoundingBox(accurate: true);
                 Assert.Equal(double.Min(0d, -depth * metre), bounds.Min.Z, doc.ModelAbsoluteTolerance);
                 Assert.Equal(double.Max(0d, -depth * metre), bounds.Max.Z, doc.ModelAbsoluteTolerance);
@@ -181,8 +182,8 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, 2d * metre) { Count = 5 }) }
             from id in ArchObjects.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
-            let edit = Macro.Of(ArchEditing.Edit, new MacroStep.Assign(nameof(ArchRing.LeftJamb), new ScriptValue.Number(-45d)),
-                new MacroStep.Assign(nameof(ArchRing.RightJamb), new ScriptValue.Number(45d)), new MacroStep.Enter()) with { Scripted = true, Entry = MacroEntry.Input }
+            let edit = Macro.Of(ArchEditing.Edit, new MacroStep(nameof(ArchRing.LeftJamb), -45d),
+                new MacroStep(nameof(ArchRing.RightJamb), 45d), ScriptWord.Enter) with { Scripted = true, Entry = MacroEntry.Input }
             from edited in edit.Run(doc)
             from measured in IO.lift(() => {
                 Brep result = Assert.IsType<Brep>(Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Geometry);
@@ -315,7 +316,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from selected in Calls.Accepted(() => doc.Objects.Select(first) && doc.Objects.Select(middle) && doc.Objects.Select(last))
             select (first, middle, last, doc.GetUndoRecords().Select(static record => record.SerialNumber).ToArray())).OnMainThread);
 
-        Assert.Equal(Result.Failure, await CompletedAsync(doc, Macro.Of(ArchEditing.Stones, new MacroStep.Enter()) with { Scripted = true }));
+        Assert.Equal(Result.Failure, await CompletedAsync(doc, Macro.Of(ArchEditing.Stones, ScriptWord.Enter) with { Scripted = true }));
         _ = await Expect.FailReasonAsync(
             IO.lift(() => ArchObjects.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(line), exactMatch: false))).OnMainThread
                 .Bind(static held => ArchGeometry.Stones(ModelGrid.Model, held)), ArchReason.Line);
@@ -339,7 +340,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, metre / 2d) { Count = 5, KeyWidth = 2d, Keystone = true, Projection = 1d }) }
             from id in ArchObjects.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
-            from separated in (Macro.Of(ArchEditing.Stones, new MacroStep.Enter()) with { Scripted = true }).Run(doc)
+            from separated in (Macro.Of(ArchEditing.Stones, ScriptWord.Enter) with { Scripted = true }).Run(doc)
             from numbered in IO.lift(() => {
                 Assert.Null(doc.Objects.FindId(id));
                 RhinoObject[] stones = [.. doc.Objects.GetObjectList(new ObjectEnumeratorSettings()).OrderBy(static stone => stone.Geometry.GetBoundingBox(accurate: true).Center.X)];

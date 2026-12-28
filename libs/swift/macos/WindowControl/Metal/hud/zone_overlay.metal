@@ -7,14 +7,14 @@ struct Zone_look {
     float4 box;
     float4 state;
 
-    friend auto operator+(const Zone_look a, const Zone_look b) -> Zone_look { return {a.paint + b.paint, a.box + b.box, a.state + b.state}; }
+    [[gnu::always_inline]] friend auto operator+(const Zone_look& a, const Zone_look& b) -> Zone_look { return {a.paint + b.paint, a.box + b.box, a.state + b.state}; }
 
-    friend auto operator*(const float share, const Zone_look a) -> Zone_look { return {share * a.paint, share * a.box, share * a.state}; }
+    [[gnu::always_inline]] friend auto operator*(const float share, const Zone_look& a) -> Zone_look { return {share * a.paint, share * a.box, share * a.state}; }
 };
 
 struct Zone_sample {
     Shape_contour contour;
-    float shadow;
+    Shape_contour shadow;
     Zone_look look;
 };
 
@@ -22,11 +22,11 @@ struct Zone_group {
     Shape_join<Zone_look> body;
     Shape_join<float> shadow;
 
-    static auto of(const float reach) -> Zone_group { return {{reach, {metal::float4x4(0.0F), float4(0.0F), float4(0.0F)}}, {reach, 0.0F}}; }
+    [[gnu::always_inline]] static auto of(const float reach) -> Zone_group { return {{reach, {metal::float4x4(0.0F), float4(0.0F), float4(0.0F)}}, {reach, 0.0F}}; }
 
-    [[gnu::always_inline]] auto with(const thread Zone_sample& zone) const -> Zone_group { return {body.joined(zone.contour, zone.look), shadow.joined({zone.shadow, float2(0.0F)}, 0.0F)}; }
+    [[gnu::always_inline]] auto with(const thread Zone_sample& zone) const -> Zone_group { return {body.joined(zone.contour, zone.look), shadow.joined(zone.shadow, 0.0F)}; }
 
-    [[gnu::always_inline]] auto sample() const -> Zone_sample { return {body.contour(), shadow.contour().distance, body.mixed()}; }
+    [[gnu::always_inline]] auto sample() const -> Zone_sample { return {body.contour(), shadow.contour(), body.mixed()}; }
 };
 
 struct Guide_marks {
@@ -62,14 +62,14 @@ template <typename State, typename Step>
     });
 }
 
-static inline auto zone_sample(const overlay_zone_instance zone, const float2 point, const overlay_frame& frame) -> Zone_sample {
+[[gnu::always_inline]] static inline auto zone_sample(const overlay_zone_instance zone, const float2 point, const overlay_frame& frame) -> Zone_sample {
     const Overlay_box box = Overlay_box::of(zone.bounds);
     const float2 local = point - box.center;
     const bool continuous = ((zone.flags | frame.flags) & overlay_flags_continuous_corners) != 0U;
     const Shape_contour contour = box.contour(local, zone.corner_radii, continuous);
     return {
         contour,
-        frame.shadow_color.a > 0.0F && metal::any(zone.shadow_offset != 0.0F) ? box.contour(local - zone.shadow_offset, zone.corner_radii, continuous).distance : contour.distance,
+        frame.shadow_color.a > 0.0F && metal::any(zone.shadow_offset != 0.0F) ? box.contour(local - zone.shadow_offset, zone.corner_radii, continuous) : contour,
         {metal::float4x4(zone.fill_color, zone.accent_color, zone.border_color, float4(zone.border_width, zone.glow_radius, zone.sensitivity_halo, zone.halo_width)),
             float4(box.center, box.half_size),
             float4(metal::max(corner_radius(zone.corner_radii, local), 0.25F * metal::min(box.half_size.x, box.half_size.y)),
@@ -91,7 +91,7 @@ static inline auto zone_sample(const overlay_zone_instance zone, const float2 po
     const float halo = paints[3].z;
     const float activity = zone.look.state.y;
     const bool opaque = zone.look.state.w > 0.5F;
-    const Lit_matter glass = overlay_glass(frame, zone.contour, zone.look.state.x, frame.pixel);
+    const Lit_layer glass = overlay_glass(frame, zone.contour, zone.look.state.x, frame.pixel);
     const float2 toward(frame.room.bearing);
     const float along = metal::dot((in.point - zone.look.box.xy) / metal::max(zone.look.box.zw, 1.0F), toward);
     const float diagonal = metal::saturate(0.5F + safe_div(0.5F * along, metal::abs(toward.x) + metal::abs(toward.y)));
@@ -102,7 +102,7 @@ static inline auto zone_sample(const overlay_zone_instance zone, const float2 po
     return overlay_surface(frame,
         {source_over(premultiply(float4(paint.rgb * gain, overlay_opacity(paint.a, opaque))), glass.matter),
             shape_coverage(distance, band),
-            overlay_shadow(frame, zone.shadow),
+            overlay_shadow(frame, zone.shadow.distance),
             premultiply(float4(uniforms.glow_color.rgb * gain, uniforms.glow_color.a), overlay_glow(frame, distance, glow_radius) * activity),
             premultiply(paints[2], metal::saturate(hairline + ring)),
             glass.light},

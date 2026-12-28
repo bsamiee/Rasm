@@ -5,7 +5,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/camera/lens.h"
@@ -54,10 +53,6 @@ typedef struct St_map_parameters {
     packed_float2 offset MEANING("Position relative to the destination pixel center");
     metal_table_texture previous MEANING("Coordinates already traced up to this section of the map");
 } St_map_parameters;
-
-typedef struct Fitted_edges {
-    metal_projection_parameters lens;
-} Fitted_edges;
 
 typedef struct Relief_slopes {
     float reach MEANING("Texels from the middle to the neighbors whose heights are compared");
@@ -108,11 +103,9 @@ typedef struct Planar_map_parameters {
 
 typedef struct Reprojection_map_parameters {
     Map_parameters map;
-    metal_projection_parameters output;
-    metal_projection_parameters input;
+    shading_camera_lens output;
+    shading_camera_lens input;
     metal_packed_quaternion turn;
-    metal_table_texture output_window;
-    metal_table_texture input_window;
 } Reprojection_map_parameters;
 
 typedef struct Displacement_map_parameters {
@@ -156,7 +149,6 @@ typedef struct Grid_map_parameters {
 static_assert(sizeof(Warped_parameters) == 40U && alignof(Warped_parameters) == 8U);
 static_assert(sizeof(Warp_sample_parameters) == 16U && alignof(Warp_sample_parameters) == 4U);
 static_assert(sizeof(St_map_parameters) == 32U && alignof(St_map_parameters) == 8U);
-static_assert(sizeof(Fitted_edges) == 88U && alignof(Fitted_edges) == 4U);
 static_assert(sizeof(Relief_slopes) == 4U && alignof(Relief_slopes) == 4U);
 static_assert(sizeof(Map_parameters) == 20U && alignof(Map_parameters) == 4U);
 static_assert(sizeof(St_map_map_parameters) == 32U && alignof(St_map_map_parameters) == 8U);
@@ -164,7 +156,7 @@ static_assert(sizeof(Placed_map_parameters) == 64U && alignof(Placed_map_paramet
 static_assert(sizeof(Offsets_map_parameters) == 96U && alignof(Offsets_map_parameters) == 8U);
 static_assert(sizeof(Gradient_map_parameters) == 80U && alignof(Gradient_map_parameters) == 8U);
 static_assert(sizeof(Planar_map_parameters) == 84U && alignof(Planar_map_parameters) == 4U);
-static_assert(sizeof(Reprojection_map_parameters) == 232U && alignof(Reprojection_map_parameters) == 8U);
+static_assert(sizeof(Reprojection_map_parameters) == 180U && alignof(Reprojection_map_parameters) == 4U);
 static_assert(sizeof(Displacement_map_parameters) == 32U && alignof(Displacement_map_parameters) == 4U);
 static_assert(sizeof(Polar_map_parameters) == 36U && alignof(Polar_map_parameters) == 4U);
 static_assert(sizeof(Shaken_map_parameters) == 140U && alignof(Shaken_map_parameters) == 4U);
@@ -174,7 +166,6 @@ static_assert(sizeof(Grid_map_parameters) == 32U && alignof(Grid_map_parameters)
 static_assert(__builtin_offsetof(Warped_parameters, share) == 0U && __builtin_offsetof(Warped_parameters, samples) == 32U);
 static_assert(__builtin_offsetof(St_map_map_parameters, coordinates) == 24U && __builtin_offsetof(Offsets_map_parameters, plane) == 24U);
 static_assert(__builtin_offsetof(Gradient_map_parameters, slopes) == 24U && __builtin_offsetof(Gradient_map_parameters, plane) == 56U);
-static_assert(__builtin_offsetof(Reprojection_map_parameters, output_window) == 216U && __builtin_offsetof(Reprojection_map_parameters, input_window) == 224U);
 
 #ifdef __METAL_VERSION__
 
@@ -268,7 +259,7 @@ static inline auto map_point(const St_map_map_parameters record, const float2 at
         const bool2 cyclic = periodic && point.xy >= 0.0F && point.xy <= 1.0F && phase >= 0.0F && phase <= 1.0F;
         return point.w > 0.0F && present(point.xyw) ? float4((phase + periodic_delta(point.xy - phase, float2(1.0F), cyclic)) * point.w, 0.0F, point.w) : float4(0.0F);
     };
-    const float4 read = bilinear(record.coordinates, lookup, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, float2(0.0F), unwound);
+    const float4 read = bilinear(record.coordinates, lookup, unwound);
     const float2 uv = safe_div(read.xy, float2(read.w));
     return float3(float2(uv.x, 1.0F - uv.y) * frame.source, read.w);
 }
@@ -288,7 +279,7 @@ static inline auto map_point(const St_map_map_parameters record, const float2 at
 
 [[gnu::always_inline]] static inline auto map_point(const Reprojection_map_parameters record, const float2 at, const Warp_domain frame) -> float3 {
     const float2 pixel = at * (extent_of(record.output) / frame.output);
-    const float2 seen = reprojected(record.output, lens_window(record.output, record.output_window), record.input, lens_window(record.input, record.input_window), record.turn, pixel);
+    const float2 seen = image_point(record.input, rotated(record.turn, direction(record.output, pixel)));
     return float3(seen * (frame.source / extent_of(record.input)), 1.0F);
 }
 
@@ -359,9 +350,8 @@ struct Coordinate_map_visitor {
 // --- [MAP_CHAINS]
 
 static inline auto bounded_point(const float3 point, const float2 size, const Map_parameters map) -> float3 {
-    const float2 across = bounded(map.across, map.sampling, point.x, size.x);
-    const float2 down = bounded(map.down, map.sampling, point.y, size.y);
-    return float3(across.x, down.x, point.z * across.y * down.y);
+    const float3 held = Texture_filter{map.sampling, map.reach, map.across, map.down}.wrapped(point.xy, size);
+    return float3(held.xy, point.z * held.z);
 }
 
 static inline auto cyclic(const Map_parameters map) -> bool2 {
@@ -440,7 +430,7 @@ template <bool Lit, typename Picture, typename Bend>
 [[gnu::always_inline]] static inline auto sample_refracted_color(
     const Gradient_map_parameters record, const Picture picture, const Map_parameters map, const float3 at, const float2 still, const float share, const Bend bend) -> float4 {
     const auto softened = [&](const float2 point) {
-        return sampled_associated(record.light, point * float2(texture_extent(record.light)) / picture.extent, {map.sampling, map.reach, map.across, map.down});
+        return sampled(record.light, point * float2(texture_extent(record.light)) / picture.extent, {map.sampling, map.reach, map.across, map.down, true});
     };
     const auto seen = [&](const float2 point) {
         const float strength = metal::abs(share);

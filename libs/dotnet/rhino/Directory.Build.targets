@@ -1,0 +1,13 @@
+<Project>
+    <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" />
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="PinBoundPackages" AfterTargets="_GetProjectReferenceVersions" Condition="'@(BindingHeader)' != ''"> <!-- Packages that bind the Rhino C library load one image of it, so each depends on the exact release of the others -->
+        <ItemGroup>
+            <_ProjectReferencesWithVersions Condition="$([System.String]::Copy('%(FullPath)').StartsWith('$(MSBuildThisFileDirectory)'))">
+                <ProjectVersion>[%(ProjectVersion)]</ProjectVersion>
+            </_ProjectReferencesWithVersions>
+        </ItemGroup>
+    </Target>
+</Project>

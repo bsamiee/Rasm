@@ -16,17 +16,17 @@
 #include <utility>
 
 #include "constraints.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/callbacks.hpp"
-#include "rhino/values/errors.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/callbacks.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/drawing/screens.hpp"
 #include "solvers.hpp"
 #include "transforms.hpp"
 
-namespace rhino::widgets::interaction {
+namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -58,7 +58,7 @@ auto pointer_from(ON_2dPoint screen,
     const ON_Line& ray,
     std::optional<const CRhinoGetPoint&> getter,
     NSEvent* event,
-    drawing::Clock::time_point now,
+    Clock::time_point now,
     std::optional<ON_2dPoint> device,
     std::optional<double> dpi) -> Pointer {
     double number = ON_UNSET_VALUE;
@@ -78,18 +78,18 @@ auto pointer_from(ON_2dPoint screen,
     };
 }
 
-auto dpi_at(const CRhinoViewport& viewport) -> std::optional<double> { return values::borrowed(viewport.DisplayPipeline()).transform(drawing::dpi_of); }
+auto dpi_at(const CRhinoViewport& viewport) -> std::optional<double> { return values::borrowed(viewport.DisplayPipeline()).transform(dpi_of); }
 
 }
 
 auto modifiers() -> std::uint32_t { return modifiers_of(NSEvent.modifierFlags); }
 
-auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, drawing::Clock::time_point now, std::optional<const CRhinoGetPoint&> getter) -> Pointer {
+auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, Clock::time_point now, std::optional<const CRhinoGetPoint&> getter) -> Pointer {
     const ON_2dPoint device{mouse.MousePositionDP()};
     return pointer_from(device, point, mouse.MouseFrustumLine(), getter, NSApp.currentEvent, now, device, mouse.DpiScale());
 }
 
-auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, drawing::Clock::time_point now, std::optional<const ON_2iPoint&> window)
+auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, Clock::time_point now, std::optional<const ON_2iPoint&> window)
     -> std::expected<Pointer, values::Rhino_error> {
     const bool has_window = window && *window != ON_2iPoint::Unset;
     const auto device = has_window ? port_of(viewport, *window) : std::nullopt;
@@ -103,7 +103,7 @@ auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::op
     return values::require((!has_window || device.has_value()) && (point.IsValid() || pointer.typed.has_value()), values::Rhino_error::declined).transform([&] { return pointer; });
 }
 
-auto pointer_over(const CRhinoViewport& viewport, NSEvent* event, drawing::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
+auto pointer_over(const CRhinoViewport& viewport, NSEvent* event, Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
     const CRhinoView* const view = viewport.ParentView();
     NSView* const shown = view != nullptr ? view->OSXView() : nil;
     const NSPoint local = [shown convertPoint:event.locationInWindow fromView:nil];
@@ -130,7 +130,7 @@ auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional
 
 auto past_grip_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewport, const Pointer& pointer) -> bool {
     const double tolerance = RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol;
-    const double dpi = values::borrowed(viewport.DisplayPipeline()).transform(drawing::dpi_of).value_or(1.0);
+    const double dpi = values::borrowed(viewport.DisplayPipeline()).transform(dpi_of).value_or(1.0);
     return pointer.typed.has_value() || origin.DistanceTo(pointer.screen) > tolerance * dpi;
 }
 
@@ -164,14 +164,12 @@ auto Pane::show() const -> void {
 
 Subject::~Subject() = default;
 
-auto Defined_drag::run(Subject& subject, std::uint32_t document, std::optional<const Settings&> pressed) -> std::expected<Drag_result, values::Rhino_error> {
+auto Defined_drag::run(Subject& subject, std::uint32_t document, std::optional<const Guide&> pressed) -> std::expected<Drag_result, values::Rhino_error> {
     Defined_drag getter{subject};
     getter.SetDocument(document);
     getter.AcceptNothing(pressed ? FALSE : TRUE);
-    getter.event_viewport_ = pressed.transform(&Settings::viewport).value_or(0U);
-    return pressed.transform([&getter](const Settings& settings) { return getter.configure(settings); }).value_or(std::expected<void, values::Rhino_error>{}).and_then([&getter] {
-        return getter.get();
-    });
+    getter.event_viewport_ = pressed.transform(&Guide::viewport).value_or(0U);
+    return pressed.transform([&getter](const Guide& guide) { return getter.configure(guide); }).value_or(std::expected<void, values::Rhino_error>{}).and_then([&getter] { return getter.get(); });
 }
 
 constinit thread_local const Defined_drag* Defined_drag::active{};
@@ -216,7 +214,7 @@ auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
                     return serves ? std::optional<CRhinoViewport&>{sampled} : std::nullopt;
                 });
                 return values::present(view, values::Rhino_error::declined).and_then([&](CRhinoViewport& receiving) {
-                    return sample(receiving, Point(), window, drawing::Clock::now()).and_then([&](Sampled final) {
+                    return sample(receiving, Point(), window, Clock::now()).and_then([&](Sampled final) {
                         const auto equivalent = [&] {
                             Pointer input = final.pointer;
                             input.pressure = input.pressure.or_else([&] { return sampled_->pointer.pressure; });
@@ -242,7 +240,7 @@ auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
         .and_then(ask);
 }
 
-auto Defined_drag::sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, drawing::Clock::time_point now) const
+auto Defined_drag::sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, Clock::time_point now) const
     -> std::expected<Sampled, values::Rhino_error> {
     const unsigned int serial = viewport.RuntimeSerialNumber();
     return values::require(exclusions_.allows(SnapEvent()), values::Rhino_error::declined)
@@ -296,7 +294,7 @@ auto Defined_drag::OnMouseDown(CRhinoViewport& viewport, UINT, const ON_3dPoint&
         const auto restore = boost::scope::make_scope_exit([this] noexcept { resolving_ = false; });
         event_viewport_ = viewport.RuntimeSerialNumber();
         accepted_.reset();
-        sampled_ = sample(viewport, point, values::borrowed(window), drawing::Clock::now());
+        sampled_ = sample(viewport, point, values::borrowed(window), Clock::now());
         return sampled_.transform([&](const Sampled& pressed) {
             subject_.on_press(*this, viewport, pressed.pointer);
             attach(binding_, subject_.authority(), *this);
@@ -309,7 +307,7 @@ auto Defined_drag::OnMouseDown(CRhinoViewport& viewport, UINT, const ON_3dPoint&
 auto Defined_drag::OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void {
     const auto move = [&] {
         event_viewport_ = viewport.RuntimeSerialNumber();
-        sampled_ = sample(viewport, point, values::borrowed(window), drawing::Clock::now()).transform([this](const Sampled& next) {
+        sampled_ = sample(viewport, point, values::borrowed(window), Clock::now()).transform([this](const Sampled& next) {
             const bool repeated = sampled_ && sampled_->viewport == next.viewport && sampled_->pointer.same_input(next.pointer);
             return Sampled{.pointer = next.pointer, .viewport = next.viewport, .motion = repeated ? sampled_->motion : std::nullopt};
         });
@@ -321,7 +319,7 @@ auto Defined_drag::OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3d
 }
 
 auto Defined_drag::DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void {
-    const drawing::Clock::time_point now = drawing::Clock::now();
+    const Clock::time_point now = Clock::now();
     values::contain([&] {
         return values::require(owns_input(subject_), values::Rhino_error::declined)
             .and_then([&] {
@@ -334,12 +332,12 @@ auto Defined_drag::DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint
 
 namespace {
 
-auto snap_near(const Settings& settings, const Snap_exclusions& exclusions, CRhinoViewport& viewport, const ON_Line& sight, ON_2dPoint screen) -> std::optional<Snap_mark> {
+auto snap_near(const Guide& guide, const Snap_exclusions& exclusions, CRhinoViewport& viewport, const ON_Line& sight, ON_2dPoint screen) -> std::optional<Snap_mark> {
     const auto& aids = RhinoApp().AppSettings();
-    const bool objects = settings.sets(rhino_drag_flags_object_snap) && aids.EnableOsnaps();
+    const bool objects = guide.sets(rhino_drag_flags_object_snap) && aids.EnableOsnaps();
     const auto native = [&] -> std::optional<Snap_mark> {
         CRhinoView* const view = viewport.ParentView();
-        const ON_3dPoint probe = sight.ClosestPointTo(settings.anchor.value_or(viewport.VP().TargetPoint()));
+        const ON_3dPoint probe = sight.ClosestPointTo(guide.anchor.value_or(viewport.VP().TargetPoint()));
         ON_3dPoint resolved;
         CRhinoSnapEvent snap;
         return view != nullptr && &view->ActiveViewport() == &viewport && probe.IsValid() && RhinoGetSnapPoint(*view, probe, resolved, &snap) && exclusions.allows(snap) ? mark_of(snap) : std::nullopt;
@@ -349,9 +347,9 @@ auto snap_near(const Settings& settings, const Snap_exclusions& exclusions, CRhi
         const auto marks = [](std::span<const ON_3dPoint> points, Snap_source source) {
             return points | std::views::transform([source](const ON_3dPoint& point) { return Snap_mark{.point = point, .mode = CRhinoAppSettings::os_point, .source = source}; });
         };
-        const auto added = objects && aids.OsnapMode(CRhinoAppSettings::os_point) ? std::span{settings.snap_points} : std::span<const ON_3dPoint>{};
-        const auto candidates = std::views::concat(marks(settings.construction_points, Snap_source::construction_point), marks(added, Snap_source::added_point));
-        const double dpi = values::borrowed(viewport.DisplayPipeline()).transform(drawing::dpi_of).value_or(1.0);
+        const auto added = objects && aids.OsnapMode(CRhinoAppSettings::os_point) ? std::span{guide.snap_points} : std::span<const ON_3dPoint>{};
+        const auto candidates = std::views::concat(marks(guide.construction_points, Snap_source::construction_point), marks(added, Snap_source::added_point));
+        const double dpi = values::borrowed(viewport.DisplayPipeline()).transform(dpi_of).value_or(1.0);
         const double aperture = RhinoOsnapPickboxRadius() * dpi;
         const auto distance = [&](const Snap_mark& candidate) {
             double along{};
@@ -368,25 +366,25 @@ auto snap_near(const Settings& settings, const Snap_exclusions& exclusions, CRhi
 
 }
 
-Resolver::Resolver(const Settings& settings, std::uint32_t document)
-    : exclusions_{settings}, settings_{settings}, document_{document} {
-    configured_ = (settings.sets(rhino_drag_flags_scrub) ? std::expected<void, values::Rhino_error>{} : direct_constraint(settings)).transform([&] {
-        add_previews(settings, previews_);
+Resolver::Resolver(const Guide& guide, std::uint32_t document)
+    : exclusions_{guide}, guide_{guide}, document_{document} {
+    configured_ = (guide.sets(rhino_drag_flags_scrub) ? std::expected<void, values::Rhino_error>{} : direct_constraint(guide)).transform([&] {
+        add_previews(guide, previews_);
         previews_.EnableDisplayFeedback(true);
     });
 }
 
 Resolver::~Resolver() { previews_.EnableDisplayFeedback(false); }
 
-auto Resolver::at(const CRhinoMouseEventArgs& mouse, ON_2dVector offset, drawing::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
+auto Resolver::at(const CRhinoMouseEventArgs& mouse, ON_2dVector offset, Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
     return configured_.and_then([&] { return values::present(mouse.Viewport(), values::Rhino_error::missing); }).and_then([&](CRhinoViewport& viewport) {
         return values::require(viewport.DocumentRuntimeSerialNumber() == document_, values::Rhino_error::mismatched).and_then([&] {
             const ON_2dPoint screen = ON_2dPoint{mouse.MousePositionDP()} + offset;
             const ON_Line event_ray = mouse.MouseFrustumLine();
             const auto ray = offset.IsZero() && event_ray.IsValid() ? std::optional{event_ray} : ray_at(viewport, screen);
             return values::present(ray, values::Rhino_error::declined).and_then([&](const ON_Line& sight) {
-                const auto snap = snap_near(settings_, exclusions_, viewport, sight, screen);
-                return projected_point(settings_, viewport, sight, snap.transform(&Snap_mark::point)).transform([&](const ON_3dPoint& world) {
+                const auto snap = snap_near(guide_, exclusions_, viewport, sight, screen);
+                return projected_point(guide_, viewport, sight, snap.transform(&Snap_mark::point)).transform([&](const ON_3dPoint& world) {
                     Pointer pointer = pointer_from(screen, world, sight, std::nullopt, NSApp.currentEvent, now, ON_2dPoint{mouse.MousePositionDP()}, mouse.DpiScale());
                     pointer.snap = snap;
                     return pointer;

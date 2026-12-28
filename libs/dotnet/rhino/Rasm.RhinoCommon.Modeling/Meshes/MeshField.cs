@@ -1,14 +1,13 @@
 using System.Collections.Generic;
-using Rasm.Geometry.Fields;
+using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
+using Rhino.Geometry.Collections;
 using Rhino.Runtime;
-using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
 
@@ -26,83 +25,11 @@ public sealed partial class MeshVertexSpace {
     public partial int Index(Mesh mesh, int vertex);
 }
 
-[SmartEnum<int>]
-public sealed partial class MeshFieldKind {
-    public static readonly MeshFieldKind Voronoi = new((int)rhino_mesh_field.voronoi, MeshVertexSpace.Vertex);
-    public static readonly MeshFieldKind TopologyVoronoi = new((int)rhino_mesh_field.topology_voronoi, MeshVertexSpace.TopologyVertex);
-    public static readonly MeshFieldKind Gaussian = new((int)rhino_mesh_field.gaussian, MeshVertexSpace.Vertex);
-    public static readonly MeshFieldKind BoundaryGaussian = new((int)rhino_mesh_field.gaussian_boundary, MeshVertexSpace.Vertex);
-    public static readonly MeshFieldKind DihedralMean = new((int)rhino_mesh_field.dihedral_mean, MeshVertexSpace.Vertex);
-    public static readonly MeshFieldKind BoundaryDihedralMean = new((int)rhino_mesh_field.dihedral_mean_boundary, MeshVertexSpace.Vertex);
-    public static readonly MeshFieldKind LaplacianMean = new((int)rhino_mesh_field.laplacian_mean, MeshVertexSpace.Vertex);
-
-    public MeshVertexSpace Space { get; }
-}
-
-public sealed record MeshFieldTopology(
-    int TopologyVertices,
-    int TopologyEdges,
-    int Faces,
-    int NakedEdges,
-    int NonManifoldEdges,
-    int NonManifoldVertices,
-    int IsolatedVertices,
-    int Components,
-    int EulerCharacteristic) {
-    public bool IsManifold => NonManifoldEdges is 0 && NonManifoldVertices is 0;
-
-    public bool HasBoundary => NakedEdges > 0;
-
-    public bool IsClosedManifold => Faces > 0 && IsManifold && !HasBoundary;
-
-    public bool HasDetachedComponents => Components > 1;
-
-    internal static MeshFieldTopology From(rhino_mesh_topology native)
-        => new(
-            native.topology_vertices,
-            native.topology_edges,
-            native.faces,
-            native.naked_edges,
-            native.non_manifold_edges,
-            native.non_manifold_vertices,
-            native.isolated_vertices,
-            native.components,
-            native.euler_characteristic);
-
-    public static MeshFieldTopology Of(Mesh mesh) {
-        int vertices = mesh.TopologyVertices.Count;
-        int faces = mesh.Faces.Count;
-        int[][] adjacent = Incidence(mesh);
-        int[] fans = [.. Enumerable.Range(0, vertices).Select(vertex => Fans(adjacent, mesh.TopologyVertices.ConnectedEdges(vertex) ?? []))];
-        int naked = adjacent.Count(static attached => attached.Length is 1);
-        int nonManifold = adjacent.Count(static attached => attached.Length > 2);
-        int isolated = fans.Count(static fan => fan is 0);
-        int activeEdges = adjacent.Count(static attached => attached.Length > 0);
-        return new(vertices, adjacent.Length, faces, naked, nonManifold, fans.Count(static fan => fan > 1), isolated,
-            CountComponents(adjacent, Enumerable.Range(0, faces)), vertices - isolated - activeEdges + faces);
-    }
-
-    internal static int[][] Incidence(Mesh mesh)
-        => [.. Enumerable.Range(0, mesh.TopologyEdges.Count).Select(edge => mesh.TopologyEdges.GetConnectedFaces(edge) ?? [])];
-
-    internal static int Fans(int[][] adjacent, int[] edges) {
-        int[][] incident = [.. edges.Select(edge => adjacent[edge])];
-        return CountComponents(incident, incident.SelectMany(static attached => attached).Distinct());
-    }
-
-    private static int CountComponents(int[][] edges, IEnumerable<int> faces)
-        => TopologyGraph.Partition(faces, edges.SelectMany(static attached => attached.Skip(1).Select(face => (attached[0], face)))).SetCount;
-}
-
 public sealed record MeshContours(Seq<(double Level, Seq<Curve> Curves)> Cuts) : Shapes {
     public override Seq<GeometryBase> Geometry => [.. Cuts.Bind(static cut => cut.Curves)];
 }
 
 public sealed record MeshField {
-    private readonly Seq<Point3d> _points;
-    private readonly Seq<int> _corners;
-    private readonly Seq<int> _topologyVertices;
-
     public Mesh Source { get; }
 
     public MeshVertexSpace Space { get; }
@@ -113,16 +40,7 @@ public sealed record MeshField {
 
     public Seq<int> Invalid => toSeq(Values.Index().Where(static row => !RhinoMath.IsValidDouble(row.Item)).Select(static row => row.Index)).Strict();
 
-    public Option<double> TotalAngleDefect { get; private init; }
-
-    public MeshFieldTopology Topology { get; }
-
-    private MeshField(Mesh mesh, MeshVertexSpace space, Seq<double> values, MeshFieldTopology topology, Option<double> totalAngleDefect = default) {
-        (Source, Space, Values, Topology, TotalAngleDefect) = (mesh, space, values.Strict(), topology, totalAngleDefect);
-        _points = toSeq(mesh.Vertices.ToPoint3dArray());
-        _corners = toSeq(mesh.Faces.ToIntArray(asTriangles: false));
-        _topologyVertices = toSeq(Enumerable.Range(0, mesh.Vertices.Count).Select(mesh.TopologyVertices.TopologyVertexIndex)).Strict();
-    }
+    private MeshField(Mesh mesh, MeshVertexSpace space, Seq<double> values) => (Source, Space, Values) = (mesh, space, values.Strict());
 
     // --- [FIELDS]
 
@@ -136,8 +54,20 @@ public sealed record MeshField {
     private static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<double> values, Func<int, bool> present) {
         int expected = space.Count(mesh);
         return (Fault.Unless(values.Count == expected, RhinoReason.Mismatched, (values.Count, expected)), Finite(values, present))
-            .Apply((_, _) => new MeshField(mesh, space, values, MeshFieldTopology.Of(mesh))).As();
+            .Apply((_, _) => new MeshField(mesh, space, values)).As();
     }
+
+    public static IO<MeshField> Of(Mesh mesh, MeshVertexSpace space, ScalarField field)
+        => Operations.Detached(Seq(mesh), held =>
+            from token in cancelToken
+            from sampled in IO.lift(() => {
+                Point3d[] points = held[0].Vertices.ToPoint3dArray();
+                MeshTopologyVertexList places = held[0].TopologyVertices;
+                double[] values = [.. ParallelEnumerable.Range(0, space.Count(held[0])).AsOrdered().WithCancellation(token)
+                    .Select(index => field.Distance(points[space == MeshVertexSpace.Vertex ? index : places.MeshVertexIndices(index)[0]].ToVector3D()))];
+                return Validated(mesh, space, toSeq(values));
+            })
+            select sampled);
 
     public IO<MeshField> Rebound(Mesh target, Seq<int> sources = default, Option<MeshVertexSpace> space = default)
         => Calls.OnGeometry([target], IO.lift(() => {
@@ -147,12 +77,15 @@ public sealed record MeshField {
                 .Bind(rows => Validated(target, space.IfNone(Space), rows));
         }));
 
-    private IO<T> OnSource<T>(Func<Mesh, IO<T>> use)
-        => IO.lift(() => Fault.Unless(!Source.Disposed, RhinoReason.Unavailable, Space)).Bind(_ => Calls.OnGeometry([Source],
-            IO.lift(() => Fault.Unless(Source.Vertices.Count == _points.Count && Source.Faces.Count == Topology.Faces && Space.Count(Source) == Values.Count
-                && _points.AsSpan().SequenceEqual(Source.Vertices.ToPoint3dArray()) && _corners.AsSpan().SequenceEqual(Source.Faces.ToIntArray(asTriangles: false))
-                && Enumerable.Range(0, _points.Count).Select(Source.TopologyVertices.TopologyVertexIndex).SequenceEqual(_topologyVertices),
-                RhinoReason.Mismatched, (Space, Values.Count, Topology))).Bind(_ => use(Source))));
+    public unsafe IO<MeshField> Laplacian()
+        => OnSource((mesh, _) =>
+            from valid in IO.lift(Fault.Unless(Space == MeshVertexSpace.TopologyVertex, RhinoReason.Mismatched, Space))
+            from finite in IO.lift(Finite(Values))
+            from values in IO.lift(() => Native.Rows<double, double>(Space, static value => value, samples => {
+                fixed (double* input = Values.AsSpan())
+                    return ModelingNative.rhino_mesh_laplacian_read((void*)Interop.NativeGeometryConstPointer(mesh), input, (nuint)Values.Count, *samples);
+            }, mesh))
+            select this with { Values = values });
 
     private static Fin<Unit> Finite(Seq<double> values, Func<int, bool>? present = null)
         => toSeq(values.Index().Where(row => !RhinoMath.IsValidDouble(row.Item) && present?.Invoke(row.Index) is not false)).Strict() switch {
@@ -160,71 +93,47 @@ public sealed record MeshField {
             var invalid => Error.Many(invalid.Map<Error>(static row => Fault.Of(RhinoReason.OutOfRange, row.Item, row.Index))),
         };
 
-    public static IO<MeshField> Of(Mesh mesh, MeshVertexSpace space, ScalarField field)
-        => Calls.OnGeometry([mesh], IO.lift(() => {
-            IEnumerable<Point3d> vertices = space == MeshVertexSpace.Vertex
-                ? mesh.Vertices.ToPoint3dArray()
-                : Enumerable.Range(0, space.Count(mesh)).Select(index => mesh.Vertices.Point3dAt(mesh.TopologyVertices.MeshVertexIndices(index)[0]));
-            Vector3D<double>[] points = [.. vertices.Select(static vertex => vertex.ToVector3D())];
-            double[] values = new double[points.Length];
-            return field.Sample(points, values).MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, space))
-                .Bind(_ => Validated(mesh, space, toSeq(values)));
-        }));
-
-    public static unsafe IO<MeshField> Of(Mesh mesh, MeshFieldKind kind)
-        => Calls.OnGeometry([mesh],
-            (from count in IO.lift(() => kind.Space.Count(mesh))
-             from output in use(static () => new SimpleArrayDouble())
-             from topology in IO.lift(() => Native.Value<rhino_mesh_topology>(kind,
-                 diagnosed => ModelingNative.rhino_mesh_field_read_diagnosed(
-                     (void*)Interop.NativeGeometryConstPointer(mesh), (rhino_mesh_field)kind.Key, (void*)output.NonConstPointer(), diagnosed),
-                 mesh, output))
-             let values = toSeq(output.ToArray())
-             from counted in IO.lift(Fault.Unless(values.Count == count, RhinoReason.Mismatched, (values.Count, count)))
-             select new MeshField(mesh, kind.Space, values, MeshFieldTopology.From(topology),
-                 Conversions.Present(topology.has_total_angle_defect && RhinoMath.IsValidDouble(topology.total_angle_defect), topology.total_angle_defect))).Bracket());
-
-    public unsafe IO<MeshField> Laplacian()
-        => OnSource(mesh =>
-            (from valid in IO.lift(Fault.Unless(Space == MeshVertexSpace.TopologyVertex, RhinoReason.Mismatched, Space))
-             from finite in IO.lift(Finite(Values))
-             from output in use(static () => new SimpleArrayDouble())
-             from computed in IO.lift(() => Native.Value<byte>(Space, _ => {
-                 fixed (double* input = Values.AsSpan())
-                     return ModelingNative.rhino_mesh_laplacian_read((void*)Interop.NativeGeometryConstPointer(mesh), input, (nuint)Values.Count, (void*)output.NonConstPointer());
-             }, mesh, output))
-             let values = toSeq(output.ToArray()).Map(static value => RhinoMath.IsValidDouble(value) ? value : double.NaN).Strict()
-             from counted in IO.lift(Fault.Unless(values.Count == Values.Count, RhinoReason.Mismatched, (values.Count, Values.Count)))
-             select this with { Values = values, TotalAngleDefect = None }).Bracket());
+    private IO<T> OnSource<T>(Func<Mesh, CancellationToken, IO<T>> use)
+        => IO.lift(() => Fault.Unless(!Source.Disposed, RhinoReason.Unavailable, Space)).Bind(_ => Operations.Detached(Seq(Source), held =>
+            from counted in IO.lift(() => Fault.Unless(Space.Count(held[0]) == Values.Count, RhinoReason.Mismatched, (Space, Values.Count)))
+            from token in cancelToken
+            from result in use(held[0], token)
+            select result));
 
     // --- [SAMPLING]
 
     public IO<Seq<Option<double>>> Sampled(Seq<Point3d> points, Option<double> within = default)
-        => OnSource(mesh =>
+        => OnSource((mesh, token) =>
             from reach in IO.lift(Closest.Reach(within))
-            from token in cancelToken
             from samples in IO.lift(() => Calls.Each(points, (point, index) => {
                 token.ThrowIfCancellationRequested();
                 return Fault.Unless(point.IsValid, RhinoReason.Invalid, point, index).Map(_ => Optional(mesh.ClosestMeshPoint(point, reach)).Bind(Interpolated));
             }))
             select samples);
 
-    private double Vertex(int index) => Values[Space == MeshVertexSpace.Vertex ? index : _topologyVertices[index]];
-
     private Option<double> Interpolated(MeshPoint point) {
         MeshFace face = point.Mesh.Faces[point.FaceIndex];
         IEnumerable<double> weights = face.IsTriangle ? point.T.Take(3) : point.T;
         return toSeq(weights.Index().Where(static weight => weight.Item is not 0d))
-            .FoldM(0d, (sum, weight) => Conversions.Present(Vertex(face[weight.Index])).Map(value => double.FusedMultiplyAdd(value, weight.Item, sum))).As()
+            .FoldM(0d, (sum, weight) => Conversions.Present(Values[Space.Index(point.Mesh, face[weight.Index])]).Map(value => double.FusedMultiplyAdd(value, weight.Item, sum))).As()
             .Bind(Conversions.Present);
     }
+
+    // --- [INTEGRATION]
+
+    public IO<(double Total, double Area)> Integral()
+        => OnSource((mesh, token) => IO.lift(() => Over(mesh, token, static (points, values, triangle) => {
+            double area = Vector3d.CrossProduct(points[triangle.B] - points[triangle.A], points[triangle.C] - points[triangle.A]).Length / 2d;
+            double mean = (values[triangle.A] + values[triangle.B] + values[triangle.C]) / 3d;
+            return double.IsFinite(mean) ? (Total: area * mean, Area: area) : default;
+        }).Aggregate((Total: 0d, Area: 0d), static (sum, part) => (sum.Total + part.Total, sum.Area + part.Area),
+            static (sum, other) => (sum.Total + other.Total, sum.Area + other.Area), static sum => sum)));
 
     // --- [LEVELS]
 
     public IO<MeshContours> Levels(Tolerances tolerances, Seq<double> levels, bool weld = false)
-        => OnSource(mesh =>
+        => OnSource((mesh, token) =>
             from requested in IO.lift(() => Finite(levels))
-            from token in cancelToken
             let contours = Contours(mesh, tolerances, levels, weld, token)
             from curves in Scopes.Transfer(levels.Map(level => Calls.Many<Curve>(() =>
                 contours[level].Select(static points => new PolylineCurve(points)), minimum: 0)))
@@ -234,39 +143,37 @@ public sealed record MeshField {
 
     private ILookup<double, Seq<Point3d>> Contours(Mesh mesh, Tolerances tolerances, Seq<double> levels, bool weld, CancellationToken token) {
         ImmutableArray<double> cuts = [.. levels.Distinct().Order()];
-        double[] values = [.. Enumerable.Range(0, _points.Count).Select(Vertex)];
-        int[] triangles = mesh.Faces.ToIntArray(asTriangles: true);
 
         int Above(double value) => cuts.BinarySearch(value) switch { >= 0 and var exact => exact + 1, var insertion => ~insertion };
 
-        Crossing OnEdge(int low, int high, double level) {
-            bool atVertex = level == values[high];
-            Point3d point = atVertex ? _points[high] : new Line(_points[low], _points[high]).PointAt((level - values[low]) / (values[high] - values[low]));
-            return weld ? new(point, 0, 0) : atVertex ? new(point, high, high) : new(point, _topologyVertices[low], _topologyVertices[high]);
-        }
-
-        IEnumerable<(double Level, Crossing From, Crossing To)> Crossings(int a, int b, int c) {
+        IEnumerable<(double Level, Crossing From, Crossing To)> Crossings(Point3d[] points, double[] values, (int A, int B, int C) triangle) {
+            (int a, int b, int c) = triangle;
             (int low, int high) = values[a] <= values[b] ? (a, b) : (b, a);
             (int bottom, int middle, int top) = values[c] < values[low] ? (c, low, high) : values[c] > values[high] ? (low, high, c) : (low, c, high);
             int start = Above(values[bottom]);
-            return Enumerable.Range(start, Above(values[top]) - start).Select(index => {
-                double level = cuts[index];
-                Crossing first = OnEdge(bottom, top, level);
-                Crossing second = level <= values[middle] ? OnEdge(bottom, middle, level) : OnEdge(middle, top, level);
-                return first.At < second.At ? (level, first, second) : (level, second, first);
-            });
+            int count = double.IsNaN(values[bottom] + values[middle] + values[top]) ? 0 : Above(values[top]) - start;
+            return count is 0 ? [] : Cut(points, values, (bottom, middle, top), start, count);
         }
 
-        bool FiniteAt(int vertex) => RhinoMath.IsValidDouble(values[vertex]);
-        return Enumerable.Range(0, triangles.Length / 3).Select(index => {
-            token.ThrowIfCancellationRequested();
-            int start = index * 3;
-            return (A: triangles[start], B: triangles[start + 1], C: triangles[start + 2]);
-        })
-            .Where(face => FiniteAt(face.A) && FiniteAt(face.B) && FiniteAt(face.C))
-            .SelectMany(face => Crossings(face.A, face.B, face.C))
-            .Where(segment => segment.From.At.DistanceTo(segment.To.At) >= tolerances.Absolute)
-            .Distinct()
+        IEnumerable<(double Level, Crossing From, Crossing To)> Cut(Point3d[] points, double[] values, (int Bottom, int Middle, int Top) corners, int start, int count) {
+            return Enumerable.Range(start, count).Select(index => {
+                double level = cuts[index];
+                Crossing first = OnEdge(corners.Bottom, corners.Top, level);
+                Crossing second = level <= values[corners.Middle] ? OnEdge(corners.Bottom, corners.Middle, level) : OnEdge(corners.Middle, corners.Top, level);
+                return first.At < second.At ? (level, first, second) : (level, second, first);
+            });
+
+            Crossing OnEdge(int low, int high, double level) {
+                bool atVertex = level == values[high];
+                Point3d point = atVertex ? points[high] : new Line(points[low], points[high]).PointAt((level - values[low]) / (values[high] - values[low]));
+                return weld ? new(point, 0, 0) : atVertex ? new(point, high, high)
+                    : new(point, mesh.TopologyVertices.TopologyVertexIndex(low), mesh.TopologyVertices.TopologyVertexIndex(high));
+            }
+        }
+
+        (double Level, Crossing From, Crossing To)[] segments = [.. Over(mesh, token, Crossings).SelectMany(static crossed => crossed)
+            .Where(segment => segment.From.At.DistanceTo(segment.To.At) >= tolerances.Absolute)];
+        return segments.Distinct()
             .GroupBy(static segment => segment.Level)
             .SelectMany(static group => Chained(toSeq(group.Select(static segment => (segment.From, segment.To))))
                 .Map(trail => (Level: group.Key, Points: trail)))
@@ -290,5 +197,22 @@ public sealed record MeshField {
 
         return toSeq(Enumerable.Range(0, ends.Length).OrderBy(onward.ContainsKey))
             .Fold((Walked: HashSet<int>(), Trails: Seq<Seq<Point3d>>()), (held, start) => held.Walked.Contains(start / 2) ? held : Step(held, start)).Trails;
+    }
+
+    // --- [TRIANGLES]
+
+    private ParallelQuery<T> Over<T>(Mesh mesh, CancellationToken token, Func<Point3d[], double[], (int A, int B, int C), T> read) {
+        Point3d[] points = mesh.Vertices.ToPoint3dArray();
+        int[] corners = mesh.Faces.ToIntArray(asTriangles: false);
+        _ = mesh.TopologyVertices.Count;
+        double[] values = Space == MeshVertexSpace.Vertex
+            ? [.. Values]
+            : [.. ParallelEnumerable.Range(0, points.Length).AsOrdered().WithCancellation(token).Select(vertex => Values[Space.Index(mesh, vertex)])];
+        return ParallelEnumerable.Range(0, corners.Length / 2).AsOrdered().WithCancellation(token)
+            .Select(half => (Start: half / 2 * 4, Second: int.IsOddInteger(half)))
+            .Where(half => !half.Second || corners[half.Start + 2] != corners[half.Start + 3])
+            .Select(half => read(points, values, half.Second
+                ? (corners[half.Start + 2], corners[half.Start + 3], corners[half.Start])
+                : (corners[half.Start], corners[half.Start + 1], corners[half.Start + 2])));
     }
 }

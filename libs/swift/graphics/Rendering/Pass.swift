@@ -9,11 +9,16 @@ internal import Synchronization
 final class FrameHistory: Sendable {
     private struct State {
         var textures: [AnyHashable: any MTLTexture] = [:]
-        var revision: UInt64 = 0
+        var revision = revisions.wrappingAdd(1, ordering: .relaxed).newValue
     }
 
+    private static let revisions = Atomic<UInt64>(0)
+
     let metalFX = MetalFXResources()
+    let prepared: PreparedResources
     private let state = Mutex(State())
+
+    init(device: any MTLDevice) { prepared = PreparedResources(device: device) }
 
     var revision: UInt64 { state.withLock { $0.revision } }
 
@@ -35,10 +40,8 @@ final class FrameHistory: Sendable {
     }
 
     func removeAll() {
-        state.withLock { state in
-            state.textures.removeAll()
-            state.revision &+= 1
-        }
+        prepared.cancel()
+        state.withLock { $0 = State() }
     }
 }
 
@@ -190,7 +193,7 @@ public struct Pass: Sendable {
 
     public enum Grid: Sendable {
         case threads(MTLSize, threadsPerThreadgroup: MTLSize? = nil)
-        case threadgroups(MTLSize, threadsPerThreadgroup: MTLSize)
+        case threadgroups(MTLSize, threadsPerThreadgroup: MTLSize? = nil)
         case cooperative(MTLSize, simdgroups: Int)
         case indirect(arguments: any MTLBuffer, offset: Int = 0)
         case indirectThreadgroups(arguments: any MTLBuffer, offset: Int = 0, threadsPerThreadgroup: MTLSize? = nil)
@@ -201,6 +204,7 @@ public struct Pass: Sendable {
         case indexed(MTLPrimitiveType, indexType: MTLIndexType, indexBuffer: any MTLBuffer, indices: Range<Int>, instances: Int = 1, baseVertex: Int = 0, baseInstance: Int = 0)
         case indirect(MTLPrimitiveType, arguments: any MTLBuffer, offset: Int = 0)
         case indexedIndirect(MTLPrimitiveType, indexType: MTLIndexType, indexBuffer: any MTLBuffer, indices: Range<Int>, arguments: any MTLBuffer, offset: Int = 0)
+        case batch([Self])
     }
 
     public enum MeshGrid: Sendable {
@@ -211,17 +215,17 @@ public struct Pass: Sendable {
 
     public enum RenderShader: Sendable {
         case functions(
-            vertex: String, fragment: String, library: Library? = nil, constants: FunctionConstants = [:], vertexConstants: FunctionConstants? = nil, blendModes: [PipelineBlendMode] = [],
-            writeMasks: [MTLColorWriteMask] = [])
+            vertex: String, fragment: String, library: Library? = nil, constants: FunctionConstants = [:], vertexConstants: FunctionConstants? = nil, linkage: FunctionLinkage = FunctionLinkage(),
+            blendModes: [PipelineBlendMode] = [], writeMasks: [MTLColorWriteMask] = [])
         case mesh(
-            String, object: String? = nil, fragment: String? = nil, library: Library? = nil, constants: FunctionConstants = [:], blendModes: [PipelineBlendMode] = [],
-            writeMasks: [MTLColorWriteMask] = [])
+            String, object: String? = nil, fragment: String? = nil, library: Library? = nil, constants: FunctionConstants = [:], linkage: FunctionLinkage = FunctionLinkage(),
+            blendModes: [PipelineBlendMode] = [], writeMasks: [MTLColorWriteMask] = [])
         case compiled(any MTLRenderPipelineState)
 
         var label: String {
             switch self {
-            case .functions(let vertex, let fragment, _, _, _, _, _): "\(vertex)+\(fragment)"
-            case .mesh(let mesh, _, _, _, _, _, _): mesh
+            case .functions(let vertex, let fragment, _, _, _, _, _, _): "\(vertex)+\(fragment)"
+            case .mesh(let mesh, _, _, _, _, _, _, _): mesh
             case .compiled(let pipeline): pipeline.label ?? "Compiled draw"
             }
         }
@@ -266,6 +270,7 @@ public struct Pass: Sendable {
         let stageArguments: [Stage: [Binding: Argument]]
         let sharedArguments: [Binding: Argument]
         let state: RenderState
+        var allowsSpareArguments = false
 
         var label: String {
             switch invocation {
@@ -308,7 +313,7 @@ public struct Pass: Sendable {
     }
 
     enum ComputeShader: Sendable {
-        case function(String, FunctionConstants, Library?)
+        case function(String, FunctionConstants, Library?, FunctionLinkage)
         case compiled(any MTLComputePipelineState)
     }
 
@@ -322,14 +327,16 @@ public struct Pass: Sendable {
         case spatial(source: any MTLTexture, target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode)
         case effect(label: String, encode: @Sendable (inout PassGraph) throws(RenderingError) -> Void)
         case model(name: String, arguments: [Binding: Argument], dimensions: [Int: [Int]], library: Library?)
-        case vector(VectorScene, target: any MTLTexture)
+        case plan(Plan)
+        case awaited(@Sendable (Renderer, FrameRing) async throws(RenderingError) -> [Pass])
         case native(label: String, usages: [PassResourceUsage], body: @Sendable (inout ComputePassScope) throws(RenderingError) -> Void)
     }
 
     let operation: Operation
+    var allowsSpareArguments = false
 
-    public init(_ shader: String, bindings: [Binding: Argument] = [:], library: Library? = nil, constants: FunctionConstants = [:], grid: Grid? = nil) {
-        operation = .compute(.function(shader, constants, library), bindings, grid: grid)
+    public init(_ shader: String, bindings: [Binding: Argument] = [:], library: Library? = nil, constants: FunctionConstants = [:], linkage: FunctionLinkage = FunctionLinkage(), grid: Grid? = nil) {
+        operation = .compute(.function(shader, constants, library, linkage), bindings, grid: grid)
     }
 
     public init(pipeline: any MTLComputePipelineState, bindings: [Binding: Argument] = [:], grid: Grid? = nil) { operation = .compute(.compiled(pipeline), bindings, grid: grid) }
@@ -378,7 +385,9 @@ public struct Pass: Sendable {
         Self(.model(name: function, arguments: tensors.mapValues(Argument.tensor), dimensions: inputDimensions, library: library))
     }
 
-    public static func vector(_ scene: VectorScene, into target: any MTLTexture) -> Self { Self(.vector(scene, target: target)) }
+    public static func plan(_ plan: Plan) -> Self { Self(.plan(plan)) }
+
+    public static func awaiting(_ passes: @escaping @Sendable (Renderer, FrameRing) async throws(RenderingError) -> [Pass]) -> Self { Self(.awaited(passes)) }
 
     public static func encode(
         label: String, reads: [any MTLAllocation] = [], writes: [any MTLAllocation] = [], stages: MTLStages = [.dispatch, .blit],
@@ -399,11 +408,22 @@ public struct Pass: Sendable {
         }
     }
 
-    static func placing(_ passes: [Self], in allocate: (Transient) throws(RenderingError) -> any MTLBuffer) throws(RenderingError) -> [Self] {
+    var follows: Bool {
+        switch operation {
+        case .plan(let plan): plan.stream != nil
+        default: false
+        }
+    }
+
+    static func placing(_ passes: [Self], in pool: inout TransientPool, changing plans: inout PlanChanges, history: FrameHistory) throws(RenderingError) -> [Self] {
         let shared = passes.flatMap(\.transients).uniqued(on: ObjectIdentifier.init)
-        let buffers = try shared.map { transient throws(RenderingError) in (ObjectIdentifier(transient), try allocate(transient)) }
-        let placed = Dictionary(uniqueKeysWithValues: buffers)
-        return placed.isEmpty ? passes : passes.map { pass in pass.placed(in: placed) }
+        let buffers = Dictionary(uniqueKeysWithValues: try shared.map { transient throws(RenderingError) in (ObjectIdentifier(transient), try pool.buffer(for: transient)) })
+        return try passes.map { pass throws(RenderingError) in
+            switch pass.operation {
+            case .plan(let plan): try pool.passes(of: plan, changing: &plans, history: history).passes
+            default: [buffers.isEmpty ? pass : pass.placed(in: buffers)]
+            }
+        }.flatMap(\.self)
     }
 
     private func placed(in buffers: [ObjectIdentifier: any MTLBuffer]) -> Self {

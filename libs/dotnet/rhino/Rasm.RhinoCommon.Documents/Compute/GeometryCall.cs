@@ -1,42 +1,27 @@
-using Rasm.RhinoCommon.Documents.Host;
+using System.Linq.Expressions;
 using System.Text.Json;
+using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.RhinoCommon.Documents.Compute;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ReturnProjection {
-    public string TypeName { get; }
+public sealed record GeometryCall(string Route, params Seq<object> Arguments) {
+    public Option<(string Type, Seq<string> Members)> Projection { get; private init; }
 
-    public Seq<string> Properties { get; }
+    public Fin<GeometryCall> Returning<T>(params Seq<Expression<Func<T, object?>>> members)
+        => Calls.Each(members, static (member, index) => member.Body switch {
+            MemberExpression held => Fin.Succ(held.Member.Name),
+            UnaryExpression { NodeType: ExpressionType.Convert, Operand: MemberExpression held } => Fin.Succ(held.Member.Name),
+            var other => Fault.Of(RhinoReason.Unsupported, other.ToString(), index),
+        })
+            .Bind(names => Fault.Unless(!names.IsEmpty, RhinoReason.Invalid, typeof(T)).Map(_ => this with { Projection = Some((typeof(T).Name, names)) }));
 
-    private ReturnProjection(string typeName, Seq<string> properties) => (TypeName, Properties) = (typeName, properties);
-
-    public (string Key, string Value) Query => ($"return.{TypeName}", string.Join(',', Properties));
-
-    public static Fin<ReturnProjection> From(string typeName, params Seq<string> properties)
-        => from named in Fault.Unless(!string.IsNullOrWhiteSpace(typeName), RhinoReason.Unqualified, typeName)
-           from present in Fault.Unless(!properties.IsEmpty, RhinoReason.Invalid, typeName)
-           from valid in Calls.Each(properties, static (property, index) => Fault.Unless(!string.IsNullOrWhiteSpace(property) && !property.Contains(',', StringComparison.Ordinal), RhinoReason.Unqualified, property, index))
-           from unique in Conversions.Unique(properties.Strict(), static property => property, StringComparer.Ordinal)
-           select new ReturnProjection(typeName, unique);
-}
-
-public sealed record GeometryCall {
-    public string Route { get; }
-
-    public Seq<Seq<JsonElement>> Rows { get; }
-
-    public Option<ReturnProjection> Projection { get; }
-
-    private GeometryCall(string route, Seq<Seq<JsonElement>> rows, Option<ReturnProjection> projection) => (Route, Rows, Projection) = (route, rows, projection);
-
-    public static Fin<GeometryCall> Of(string route, Seq<JsonElement> arguments, Option<ReturnProjection> projection = default) => From(route, [arguments], projection);
-
-    public static Fin<GeometryCall> From(string route, Seq<Seq<JsonElement>> rows, Option<ReturnProjection> projection = default)
-        => from routed in Routed(route)
-           from present in Fault.Unless(!rows.IsEmpty, RhinoReason.Invalid, routed)
-           select new GeometryCall(routed, rows.Map(static row => row.Strict()).Strict(), projection);
+    internal Fin<(int Index, string Route, Option<(string Type, Seq<string> Members)> Projection, JsonElement[] Arguments)> Encoded(int call)
+        => (Routed(Route), Calls.Each(Arguments, (argument, index) => ComputeJson.Element(argument)
+                .MapFail(error => Fault.Of(RhinoReason.Unwritable, (Route, Argument: index), call, error))))
+            .Apply((route, arguments) => (call, route, Projection, arguments.ToArray()))
+            .As();
 
     internal static Fin<string> Routed(string route)
         => route.Trim().Trim('/') switch {

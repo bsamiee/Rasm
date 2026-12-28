@@ -20,18 +20,19 @@ using Markdig.Parsers;
 using Markdig.Renderers.Html;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
+using Rasm.Typography;
 using SuperLinq;
-using Topten.RichTextKit;
 
 namespace Rasm.Skia.Controls.SourceCode;
 
@@ -123,7 +124,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
         StyleSheet styles = context.Enclosing.Map(static cascade => cascade.Sheet).IfNone(context.Theme.Sheet);
         LineGeometry prose = LineGeometry.Measure(context, TypeRole.Body);
         LineGeometry code = LineGeometry.Measure(context, TypeRole.Code);
-        StyleSheet codeFace = SourceText.Faced(StyleRole.Code, new TextFace { Direction = TextDirection.LTR, Tab = TabSize });
+        StyleSheet codeFace = SourceText.Faced(StyleRole.Code, new TextFace { Direction = TextDirection.LeftToRight, Tab = TabSize });
         Option<Key> section = Anchor.Map(target => parsed.Sections.Find(target).IfNone(target)).Filter(parsed.Blocks.ContainsKey);
         return parsed.Keys.IsEmpty ? Empty : new Scroll(PhysicalAxis.Vertical, new List(PhysicalAxis.Vertical, parsed.Keys, Listed) {
             Estimate = Some<Func<Key, float>>(key => parsed.Blocks.Find(key).Map(Estimated).IfNone(prose.LineHeight)),
@@ -265,7 +266,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
                             Face = new TextFace {
                                 StrikeThrough = flags.HasFlag(Format.Strike) ? Some(StrikeThroughStyle.Solid) : None,
                                 Underline = flags.HasFlag(Format.Underline) ? Some(UnderlineStyle.Solid) : None,
-                                Variant = flags.HasFlag(Format.Super) ? Some(FontVariant.SuperScript) : flags.HasFlag(Format.Sub) ? Some(FontVariant.SubScript) : None,
+                                Variant = flags.HasFlag(Format.Super) ? Some(FontVariant.Superscript) : flags.HasFlag(Format.Sub) ? Some(FontVariant.Subscript) : None,
                             },
                         })))));
                 Text text = Flowing(block, inline.Map(static run => run.Span), key);

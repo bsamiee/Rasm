@@ -1,9 +1,10 @@
-using Rasm.Skia.Editing;
+using Rasm.Editing;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -13,7 +14,7 @@ namespace Rasm.Skia.Rendering;
 
 public sealed record Painting {
     internal LayoutNode Root { get; }
-    internal Shaping Shaping { get; }
+    internal FontCollection Fonts { get; }
     internal NodaTime.Duration Now { get; }
     internal Option<Placements> PlacementIndex { get; init; }
     internal HashMap<Seq<Key>, SKPoint> Shifts { get; init; }
@@ -25,10 +26,10 @@ public sealed record Painting {
     internal HashMap<Seq<Key>, HashMap<StyleState, float>> Tones { get; init; }
     internal Option<(PlacedNode Node, float Weight)> Ring { get; init; }
     internal Option<(Seq<Key> Path, SKPoint At)> Pointer { get; init; }
-    internal HashSet<Seq<Key>> Backed { get; init; }
+    internal HashMap<Seq<Key>, BackdropShape> Backed { get; init; }
     internal Option<TextSession> Entering { get; init; }
 
-    internal Painting(LayoutNode root, Shaping shaping, NodaTime.Duration now) => (Root, Shaping, Now) = (root, shaping, now);
+    internal Painting(LayoutNode root, FontCollection fonts, NodaTime.Duration now) => (Root, Fonts, Now) = (root, fonts, now);
 
     public SKRect Bounds => Root.SubtreeBounds;
 

@@ -44,9 +44,9 @@ typedef struct shader_sky_air {
 typedef struct shader_clear_sky {
     simd_float3 sun;
     simd_float3 solar_radiance;
-    metal_camera_parameters camera MEANING("Pixels of the picture looking out with y up");
+    shading_camera_pose camera MEANING("Pixels of the picture looking out with y up");
     float exposure;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
     float solar_radius;
     float limb_darkening;
     float observer_radius;
@@ -55,7 +55,7 @@ typedef struct shader_clear_sky {
 
 static_assert(sizeof(shader_sky_medium) == 96U && alignof(shader_sky_medium) == 16U);
 static_assert(sizeof(shader_sky_air) == 144U && alignof(shader_sky_air) == 16U);
-static_assert(sizeof(shader_clear_sky) == 208U && alignof(shader_clear_sky) == 16U);
+static_assert(sizeof(shader_clear_sky) == 192U && alignof(shader_clear_sky) == 16U);
 
 #ifdef __METAL_VERSION__
 struct Air_sample {
@@ -198,7 +198,7 @@ struct Atmosphere {
         const float2 phases(shading::draine(cosine, {0.0F, 1.0F}), shading::draine(cosine, {air.medium.aerosol_asymmetry, 0.0F}));
         const auto sunlit = [&](const float3 point) { return direct(point, sun) * open(point); };
         const auto skylit = [&](const float3 point) { return diffuse(point, sun); };
-        const shading::Transported seen = sky_radiance(origin, ray, farthest, sun, air.medium, samples, phases, sunlit, skylit);
+        const shading::Transported<> seen = sky_radiance(origin, ray, farthest, sun, air.medium, samples, phases, sunlit, skylit);
         return {seen.radiance * air.irradiance, seen.transmission, seen.moments};
     }
 

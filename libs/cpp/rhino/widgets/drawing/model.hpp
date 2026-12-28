@@ -30,15 +30,15 @@
 #include "evaluations.hpp"
 #include "geometry.hpp"
 #include "lettering.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/callbacks.hpp"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/registrations.hpp"
-#include "rhino/values/slot_map.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/callbacks.hpp"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.h"
+#include "rhino/identities.h"
+#include "rhino/registrations.hpp"
+#include "rhino/slot_map.hpp"
 #include "rhino/widgets/lists.h"
 
 namespace rhino::viewport {
@@ -49,21 +49,13 @@ struct Pick_filters;
 
 }
 
-namespace rhino::widgets::interaction {
+namespace rhino::widgets {
 
 struct Authority;
-
-}
-
-namespace rhino::widgets::hosts {
 
 struct Widgets;
 struct Grips;
 struct Overlays;
-
-}
-
-namespace rhino::widgets::drawing {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -344,7 +336,7 @@ struct List : values::Protected_region::Retire_node, List_snapshot {
     std::vector<Departure> departures{};
     std::shared_ptr<const Rows> pending{};
     std::weak_ptr<Active_edit> editing{};
-    std::flat_map<std::uint64_t, std::weak_ptr<interaction::Authority>> captures{};
+    std::flat_map<std::uint64_t, std::weak_ptr<Authority>> captures{};
     std::uint64_t next_hold{};
     rhino_handle handle{};
     Clock::time_point sampled_at{};
@@ -443,10 +435,6 @@ struct List_access {
     auto draw(CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) const -> void;
 };
 
-}
-
-namespace rhino::widgets {
-
 struct State {
     static constexpr std::uint32_t pool_count{3U};
 
@@ -455,16 +443,12 @@ struct State {
 
     auto release(rhino_handle handle) const -> std::expected<void, values::Rhino_error>;
 
-    std::shared_ptr<hosts::Widgets> widgets;
-    std::shared_ptr<hosts::Grips> grips;
-    std::shared_ptr<drawing::Scene> scene;
-    std::shared_ptr<hosts::Overlays> overlays;
+    std::shared_ptr<Widgets> widgets;
+    std::shared_ptr<Grips> grips;
+    std::shared_ptr<Scene> scene;
+    std::shared_ptr<Overlays> overlays;
     std::unique_ptr<viewport::Pick_filters> filters;
 };
-
-}
-
-namespace rhino::widgets::drawing {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -605,6 +589,10 @@ inline auto rail_of(const Rows& rows [[clang::lifetimebound]], const rhino_motio
 
 constexpr auto moves_plane(const rhino_motion& motion) noexcept -> bool { return !rides(motion) && motion.components.count >= plane_components; }
 
+constexpr auto turns_about_origin(const rhino_motion& motion) noexcept -> bool {
+    return moves_plane(motion) && motion.kind == rhino_motion_kind_rotate && magic_enum::enum_flags_test(motion.flags, rhino_motion_flags_about_origin);
+}
+
 auto plane_at(std::invocable<std::size_t> auto component) -> ON_Plane {
     const auto at = [&component](std::size_t first) { return ON_3dVector{component(first), component(first + 1U), component(first + 2U)}; };
     return ON_Plane{ON_3dPoint{at(0U)}, at(coordinates), at(2U * coordinates)};
@@ -739,13 +727,15 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
 
 auto track(List& list, std::uint32_t component, double current, double requested) noexcept -> void;
 
-auto hold(List& list) noexcept -> void;
+auto freeze(List& list) noexcept -> void;
 
-auto hold(List& list, std::span<const std::uint32_t> components) noexcept -> void;
+auto freeze(List& list, std::span<const std::uint32_t> components) noexcept -> void;
 
 auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base;
 
 auto restore(List& list) noexcept -> void;
+
+auto restore(List& list, std::span<const std::uint32_t> components) noexcept -> void;
 
 auto enter(List& list, const Interaction& next, Clock::time_point now) -> void;
 

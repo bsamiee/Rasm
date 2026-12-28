@@ -54,12 +54,12 @@ public enum ImageDisplay: Sendable {
         case .tube(let tube):
             let load = try supply(of: tube, from: halo.reduced)
             let beams = try lights.map { image throws(RenderingError) in try beam(of: tube, from: image, under: load?.texture, across: target.width) }
-            let planes = [target, beams.first?.texture, halo.texture, beams.dropFirst().first?.texture, pictures.dose, load?.texture, pictures.tile]
-            return halo.passes + [load?.pass].compactMap(\.self) + beams.map(\.pass) + [Pass("imaging_tube_face", bindings: Pass.bindings(planes, buffers: [.value(tube), viewed]), library: .rendering)]
+            let planes = [target, beams.first?.texture, halo.texture, load?.texture, beams.dropFirst().first?.texture, pictures.dose, pictures.tile]
+            return halo.passes + [load?.pass].compactMap(\.self) + beams.map(\.pass) + [Pass("imaging_tube_face", bindings: Pass.bindings(planes, buffers: [.value(tube), viewed]), library: .imaging)]
         case .panel(let panel):
             let zones = try zones(of: panel, from: halo.reduced)
-            let planes = [target, picture, halo.texture, pictures.prior, pictures.dose, zones?.texture, pictures.tile, pictures.wall]
-            return halo.passes + [zones?.pass].compactMap(\.self) + [Pass("imaging_panel_face", bindings: Pass.bindings(planes, buffers: [.value(panel), viewed]), library: .rendering)]
+            let planes = [target, picture, halo.texture, zones?.texture, pictures.prior, pictures.dose, pictures.wall, pictures.tile]
+            return halo.passes + [zones?.pass].compactMap(\.self) + [Pass("imaging_panel_face", bindings: Pass.bindings(planes, buffers: [.value(panel), viewed]), library: .imaging)]
         }
     }
 
@@ -69,7 +69,7 @@ public enum ImageDisplay: Sendable {
         try ImageGPU.requireDisjoint(inputs, from: state)
         try RenderingError.require(prior.map { held in held.width == state.width && held.height == state.height } ?? true, .matchingExtent)
         try RenderingError.require(response.interval >= 0, .parameters)
-        return Pass("imaging_display_respond", bindings: Pass.bindings([state, picture, prior], buffers: [.value(response)]), library: .rendering)
+        return Pass("imaging_display_respond", bindings: Pass.bindings([state, picture, prior], buffers: [.value(response)]), library: .imaging)
     }
 
     public func wear(from picture: any MTLTexture, for years: Float, after prior: (any MTLTexture)? = nil, into dose: any MTLTexture) throws(RenderingError) -> Pass {
@@ -93,17 +93,23 @@ public enum ImageDisplay: Sendable {
     }
 
     private func supply(of tube: Display_tube, from reduced: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass)? {
-        guard tube.swelling > 0 || tube.loosening > 0 else { return nil }
-        let (columns, rows) = pictureCount
-        let load = try ImageGPU.surface(reduced, width: columns, height: reduced.height, format: .rgba16Float)
-        let grid = Pass.Grid.threadgroups(MTLSize(width: columns, height: rows, depth: 1), threadsPerThreadgroup: MTLSize(width: Int(display_supply_lanes), height: 1, depth: 1))
-        return (load, ImageGPU.kernel("imaging_tube_supply", into: load, reading: [reduced], buffers: [.value(tube)], grid: grid))
+        switch tube.swelling > 0 || tube.loosening > 0 {
+        case false: return nil
+        case true:
+            let (columns, rows) = pictureCount
+            let load = try ImageGPU.surface(reduced, width: columns, height: reduced.height, format: .rgba16Float)
+            let grid = Pass.Grid.threadgroups(MTLSize(width: columns, height: rows, depth: 1), threadsPerThreadgroup: MTLSize(width: Int(display_supply_lanes), height: 1, depth: 1))
+            return (load, ImageGPU.kernel("imaging_tube_supply", into: load, reading: [reduced], buffers: [.value(tube)], grid: grid))
+        }
     }
 
     private func zones(of panel: Display_panel, from reduced: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass)? {
-        guard panel.backlight.columns > 0 && panel.backlight.rows > 0 else { return nil }
-        let zones = try ImageGPU.surface(reduced, width: Int(panel.backlight.columns), height: Int(panel.backlight.rows), format: .r16Float)
-        return (zones, ImageGPU.kernel("imaging_panel_zones", into: zones, reading: [reduced]))
+        switch (Int(panel.backlight.columns), Int(panel.backlight.rows)) {
+        case (0, _), (_, 0): return nil
+        case (let columns, let rows):
+            let zones = try ImageGPU.surface(reduced, width: columns, height: rows, format: .r16Float)
+            return (zones, ImageGPU.kernel("imaging_panel_zones", into: zones, reading: [reduced]))
+        }
     }
 
     private func halo(around picture: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, reduced: any MTLTexture, passes: [Pass]) {
@@ -118,9 +124,7 @@ public enum ImageDisplay: Sendable {
         let halvings = Int.bitWidth - (max(picture.width / planes[0].width, picture.height / planes[0].height) / 32).leadingZeroBitCount
         let averaged: (passes: [Pass], texture: any MTLTexture) = halvings > 0 ? try ImagePyramid.level(halvings, of: picture, reduction: .average, format: .rgba16Float) : ([], picture)
         let blurred = zip([UInt32(0), 1], [(planes[0], planes[1]), (planes[1], planes[2])]).map { axis, planes in
-            Pass(
-                "imaging_display_halo", bindings: Pass.bindings([planes.1, planes.0], buffers: [.value(screen)]), library: .rendering,
-                constants: [Int(display_constant_halo_axis): .uint32(axis)])
+            Pass("imaging_display_halo", bindings: Pass.bindings([planes.1, planes.0], buffers: [.value(screen)]), library: .imaging, constants: [Int(display_constant_halo_axis): .uint32(axis)])
         }
         return (planes[2], planes[0], averaged.passes + [try Self.respond(to: averaged.texture, into: planes[0])] + blurred)
     }
@@ -128,6 +132,4 @@ public enum ImageDisplay: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Display_view {
-    public func advanced(by time: Double, rate: Float) -> Self { display_view_shown(self, rate, time) }
-}
+extension Display_view { public func advanced(by time: Double, rate: Float) -> Self { display_view_shown(self, rate, time) } }

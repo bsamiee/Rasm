@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import Darwin
 internal import EffectsLayout
+internal import Imaging
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
@@ -11,7 +12,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ShapeComposer: DrawnEffect {
+@MemberwiseInit(.public) public struct ShapeComposer: RenderedEffect {
     public var cornerRadius: CGFloat = 0.045
     public var morphSmoothness: CGFloat = 0.027
     public var rimWidth: CGFloat = 0.003
@@ -79,22 +80,21 @@ public import SwiftUI
         return (record, outline)
     }
 
-    public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         switch copies {
         case let copies?:
             let drawn = population(of: copies, in: frame.bounds.size, context: frame.context)
             try GeneratedLayer.encode(
-                Self.self, population: drawn.record, outline: drawn.outline.payload, colors: colors(in: frame.context), pictures: image, over: source, into: textures.destination,
+                Self.self, population: drawn.record, outline: drawn.outline.payload, colors: colors(in: frame.context), pictures: textures.picture, over: source, into: textures.destination,
                 context: frame.context, session: textures.session, graph: &graph)
-        case nil where isEnabled(context: frame.context, budget: frame.budget):
+        case nil:
             try textures.destination.requireExtent(of: [source])
             let space = frame.context.destination
             let staged = StorageIdentity.overlaps(source, textures.destination) || space.stored(in: source.pixelFormat) != space.stored(in: textures.destination.pixelFormat)
             let target = try staged ? graph.effectTexture(like: source, label: "Shape.Destination") : textures.destination
             try draw(in: frame).encode(source: source, destination: target, context: frame.context, into: &graph)
             try graph.transferEffect(target, into: textures.destination, context: frame.context)
-        case nil: try graph.transferEffect(source, into: textures.destination, context: frame.context)
         }
     }
 }

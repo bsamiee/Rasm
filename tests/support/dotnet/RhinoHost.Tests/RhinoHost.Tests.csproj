@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Description>Startup, reported faults, documents and views of the host that runs suites inside Rhino</Description>
+        <RootNamespace>Rasm.RhinoCommon.Host.Tests</RootNamespace> <!-- Host sources compile into each suite under the enclosing namespace -->
+
+        <TestHost>rhino</TestHost>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
+    </ItemGroup>
+</Project>

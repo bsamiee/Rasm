@@ -4,8 +4,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/sample.h"
-#include "graphics/shading/fields/site.h"
+#include "graphics/shading/fields/field.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -68,7 +67,7 @@ inline auto material_curvature::operator()(const Field_site, const Read read) co
 template <typename Read>
 inline auto material_facing::operator()(const Field_site, const Read read) const -> Field_sample {
     const Surface_state held = read.surface(surface);
-    const float cosine = metal::clamp(metal::dot(slope_normal(metric_slope(held.site, held.height).xy), held.surroundings.toward(lean, heading)), -1.0F, 1.0F);
+    const float cosine = metal::clamp(metal::dot(slope_normal(metric_relief(held.site, held.height).slope), held.surroundings.toward(lean, heading)), -1.0F, 1.0F);
     return Field_sample(float4(cosine, metal::acos(cosine), 0.0F, 0.0F));
 }
 

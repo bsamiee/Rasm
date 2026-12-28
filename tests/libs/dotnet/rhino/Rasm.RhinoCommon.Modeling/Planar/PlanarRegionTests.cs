@@ -26,7 +26,7 @@ public sealed class PlanarRegionTests {
     [InlineData(0.5d)]
     [InlineData(1d)]
     public async Task APointWithinThePlaneToleranceProjectsOntoThePlane(double factor) {
-        PlanarSubject input = new(Plane.WorldYZ) { Points = [new(factor * ModelGrid.Model.Absolute, 7, -3)] };
+        PlanarFigure input = new(Plane.WorldYZ) { Points = [new(factor * ModelGrid.Model.Absolute, 7, -3)] };
         PlanarEnclosure enclosure = await RhinoHost.RunAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input));
         Assert.Equal(new Point3d(0, 7, -3), Assert.IsType<Point3d>(enclosure.Value));
     }
@@ -36,7 +36,7 @@ public sealed class PlanarRegionTests {
     [InlineData(1d)]
     public async Task APointBeyondThePlaneToleranceIdentifiesItsInput(double sign) {
         double offset = sign * double.BitIncrement(ModelGrid.Model.Absolute);
-        PlanarSubject input = new(Plane.WorldYZ) { Points = [Point3d.Origin, new(offset, 7, -3)] };
+        PlanarFigure input = new(Plane.WorldYZ) { Points = [Point3d.Origin, new(offset, 7, -3)] };
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input), RhinoReason.OutOfRange);
         Assert.Equal(Some(1), fault.Index);
         Assert.Equal(offset, fault.Subject);

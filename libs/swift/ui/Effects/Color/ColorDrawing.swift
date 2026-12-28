@@ -12,7 +12,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ColorEffect: DrawnEffect { func drawing(in frame: EffectFrame) -> ColorDrawing }
+public protocol ColorEffect: RenderedEffect { func drawing(in frame: EffectFrame) -> ColorDrawing }
 
 public struct ColorDrawing: Sendable {
     internal struct Function: EffectFunction, Equatable {
@@ -26,7 +26,8 @@ public struct ColorDrawing: Sendable {
         static let allCases =
             (grades.map { $0.function } + [
                 "cube", "primary_gamut_compression", "rgb_curve", "ramp", Film_parameters.function, "range_\(Eetf_parameters.function)", "range_\(Tone_curve_parameters.function)",
-                "range_\(Tone_curve_rational_parameters.function)", Lens_vignette.function, imaging_density_picture.function
+                "range_\(Tone_curve_rational_parameters.function)", "\(Tone_curve_parameters.function)_range", "\(Tone_curve_rational_parameters.function)_range", Lens_vignette.function,
+                imaging_density_picture.function
             ]).map(Self.init(name:))
 
         let name: String
@@ -89,10 +90,8 @@ public struct ColorDrawing: Sendable {
 extension ColorEffect {
     public func draw(in frame: EffectFrame) -> EffectDraw { drawing(in: frame).inline }
 
-    public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let stated: ColorDrawing = isEnabled(context: frame.context, budget: frame.budget) ? drawing(in: frame) : ColorDrawing.unchanged
-        try stated.encode(source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try drawing(in: frame).encode(source: textures.content(), destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
     }
 }
 

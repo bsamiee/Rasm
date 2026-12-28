@@ -5,9 +5,9 @@
 #include <optional>
 #include <span>
 
-#include "rhino/values/errors.hpp"
+#include "rhino/errors.hpp"
 
-namespace rhino::input::gumball {
+namespace rhino::input {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

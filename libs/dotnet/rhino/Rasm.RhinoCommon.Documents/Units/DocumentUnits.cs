@@ -108,11 +108,13 @@ public sealed partial class DocumentUnits {
         string description = $"{space.Name} {nameof(DocumentUnits)}";
         IO<Unit> apply =
             from registered in when(recordUndo, UndoRecords.Register(doc, description, prior.Assigned(doc, space), Assigned(doc, space))).As()
-            from adjusted in when(scale && prior.Length != Length, Calls.Accepted(() => doc.AdjustLengthUnits(space == Space.Model, Length, scale: true))).As()
+            from adjusted in EditTransaction.Recorded(
+                when(scale && prior.Length != Length, Calls.Accepted(() => doc.AdjustLengthUnits(space == Space.Model, Length, scale: true))).As(),
+                _ => prior.Assigned(doc, space))
             from assigned in Assigned(doc, space)
             select assigned;
         return recordUndo
-            ? Commits.Commit(doc, description, apply, new Redraw.Silent()).Map(static committed => committed.Value)
+            ? Commits.Write(doc, apply)
             : apply;
     }
 

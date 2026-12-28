@@ -17,7 +17,7 @@
 
 // --- [PAGE]
 
-typedef enum vector_page_space : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) vector_page_space : uint32_t {
     vector_page_space_drawing MEANING("Under the drawing, in its units, and moved with it"),
     vector_page_space_view MEANING("On the screen, in pixels, while a model turns under it"),
     vector_page_space_stroke MEANING("Along each stroke and across it, in units of the drawing")
@@ -51,8 +51,11 @@ typedef struct vector_page {
 // --- [MEDIUM]
 
 typedef struct vector_medium {
-    float compliance PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Mean slope of the tooth the point follows at full pressure. Charcoal reaches the hollows, a hard pencil rides on the crests")
-        USUAL(0.005F, 0.5F);
+    float compliance PARAMETER(parameter_unit_one,
+        0.0F,
+        1000.0F,
+        "Mean slope of the tooth the point follows at full pressure. Charcoal reaches the hollows, a hard pencil rides on the crests. For graphite, 0.84 of the load over its hardness and the area of "
+        "the tip") USUAL(0.005F, 0.5F);
     float response PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Exponent of the pressure. Above 1 a light hand stays light for longer") USUAL(0.5F, 3.0F);
     float softness PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Difference in height over which the edge of a touched place fades") USUAL(0.0F, 2.0e-5F);
     float tilt_loss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pressure lost where the pen lies flat and spreads it over a wider mark");
@@ -162,12 +165,12 @@ struct Deposit {
     return Contact_relief::of(noise(placed(place.at, place.step)), whole, deviation * metal::rsqrt(whole.variance), lead);
 }
 
-template <typename Shape>
-[[gnu::always_inline]] static inline auto ruled_relief(const Profile<Shape> valley, const float2 rate, const Page_place place, const float depth, const float2 lead) -> Contact_relief {
-    const float4 cycle = valley.shape.integral(1.0F);
+template <typename Section>
+[[gnu::always_inline]] static inline auto ruled_relief(const Section valley, const float2 rate, const Page_place place, const float depth, const float2 lead) -> Contact_relief {
+    const Response<float> cycle = valley.whole();
     const Dual<2> seen = placed(place.at, place.step).averaged(valley, Dual<2>(metal::dot(rate, place.at), rate));
-    const Dual<2> whole(0.0F, float2(0.0F), metal::float2x2(0.0F), cycle.y - cycle.x * cycle.x, Dual<2>::outer(rate, rate * valley.shape.steepness(1.0F)));
-    return Contact_relief::of(cycle.x - seen, whole, depth, lead);
+    const Dual<2> whole(0.0F, float2(0.0F), metal::float2x2(0.0F), cycle.variance, Dual<2>::outer(rate, rate * cycle.slope_variance));
+    return Contact_relief::of(cycle.level - seen, whole, depth, lead);
 }
 
 [[gnu::always_inline]] static inline auto pictured_relief(const metal::texture2d<float> heights, const float2 size, const Page_place place, const float deviation, const float2 lead)
@@ -212,7 +215,7 @@ inline auto vector_page::relief(const Page_place place, const float2 lead, const
     const auto felted = [&] {
         return pictured ? pictured_relief(heights, repeat, place, tooth, lead) : grained_relief(seed, float2(felt), {detail, roughness, lacunarity, 0.0F, 0.0F, octave_turn}, place, tooth, lead);
     };
-    const auto ribbed = [&] { return ruled_relief(Profile<Sine_shape>{}, float2(0.0F, 1.0F / laid), place, mark, lead); };
+    const auto ribbed = [&] { return ruled_relief(Repeated<Profile<Sine_shape>>{}, float2(0.0F, 1.0F / laid), place, mark, lead); };
     const auto chained = [&] {
         const float slope = metal::clamp(laid / chain, 0x1p-5F, 0.5F);
         return ruled_relief(wave_form(slope, 0.0F, slope), float2(1.0F / chain, 0.0F), place, mark, lead);
@@ -251,8 +254,8 @@ inline auto vector_medium::deposit(const Pen_place pen, const Contact_relief rel
         const float reach = 0.25F * (metal::length(pen.drawing.step[0]) + metal::length(pen.drawing.step[1]));
         const float near = metal::max(pen.inside() - reach, 0.0F);
         const float far = metal::max(pen.inside() + reach, near);
-        const float seen = metal::exp(-near / rim_reach) * shading::survival_integral((far - near) / rim_reach);
-        return metal::mix(1.0F, seen / shading::survival_integral(pen.half_width / rim_reach), rim);
+        const float seen = metal::exp(-near / rim_reach) * exprel(-(far - near) / rim_reach);
+        return metal::mix(1.0F, seen / exprel(-pen.half_width / rim_reach), rim);
     };
     return {pigment * film * touched * (rim > 0.0F ? carried() : 1.0F), water * film * touched, load, touched};
 }

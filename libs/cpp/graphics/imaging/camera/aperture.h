@@ -1,21 +1,39 @@
 #pragma once
 
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_iris_parameters {
     int32_t blades;
-    float rotation;
-    float roundness;
-    float obstruction;
-    float squeeze;
-    float circumradius;
+    float rotation PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the whole opening");
+    float roundness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bend of each edge, 1 for a round opening, 0 for straight blades and below 0 for blades that curve inward");
+    float obstruction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius a mirror hides in the middle");
+    float squeeze PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Height of the opening over its width");
+    float circumradius MEANING("Distance from the middle to a corner, where 1 is the radius of a blur");
+    float skew PARAMETER(parameter_unit_radian, 0.0F, 0.2F, "Most an edge is turned from its even place, which turns its spikes and parts those of two opposite edges") USUAL(0.0F, 0.03F);
+    float play PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Most an edge stands in or out as a share of the opening, which makes one spike brighter than the next") USUAL(0.0F, 0.08F);
+    uint32_t seed MEANING("Which edges stray and how far. It stays with the lens, so every lamp shows the same uneven star");
 } metal_iris_parameters;
 
 enum { iris_most_blades = 256 };
 
-static_assert(sizeof(metal_iris_parameters) == 24U && alignof(metal_iris_parameters) == 4U);
+static_assert(sizeof(metal_iris_parameters) == 36U && alignof(metal_iris_parameters) == 4U && __builtin_offsetof(metal_iris_parameters, skew) == 24U);
+
+// --- [PRESETS] -------------------------------------------------------------------------
+
+PRESET metal_iris_parameters imaging_iris_needles = {.blades = 10, .squeeze = 1.0F, .circumradius = 1.0339049F, .skew = 0.03F, .play = 0.06F, .seed = 3U};
+
+PRESET metal_iris_parameters imaging_iris_fans = {.blades = 6, .roundness = 0.3F, .squeeze = 1.0F, .circumradius = 1.0690046F, .skew = 0.02F, .play = 0.04F, .seed = 5U};
+
+PRESET metal_iris_parameters imaging_iris_rays = {.blades = 9, .roundness = 0.7F, .squeeze = 1.0F, .circumradius = 1.0126551F, .skew = 0.02F, .play = 0.04F, .seed = 7U};
+
+PRESET metal_iris_parameters imaging_iris_glow = {.blades = 15, .roundness = 0.85F, .squeeze = 1.0F, .circumradius = 1.0022271F, .skew = 0.02F, .play = 0.04F, .seed = 9U};
+
+PRESET metal_iris_parameters imaging_iris_hollow = {.blades = 11, .roundness = -0.5F, .squeeze = 1.0F, .circumradius = 1.0424329F, .skew = 0.02F, .play = 0.04F, .seed = 11U};
 
 #ifdef __METAL_VERSION__
 
@@ -24,8 +42,46 @@ struct Iris_boundary {
     float phase;
     float curvature;
     float scale;
+    metal_iris_parameters iris;
+    int nearby;
 
     auto apothem() const -> float { return scale / (1.0F + curvature); }
+
+    auto closest() const -> float {
+        const auto corner = [&] {
+            const float cosine = metal::cos(0.5F * sector);
+            const float rim = edge(bearing(0.5F * sector), float2(1.0F, 0.0F));
+            return metal::min(apothem(), rim * (curvature * cosine - rim * (curvature - 1.0F) * (curvature + 1.0F) / scale));
+        };
+        return metal::max((nearby > 0 ? 0.5F : 1.0F) * (curvature > 1.0F ? corner() : apothem()), 0x1p-10F * scale);
+    }
+
+    auto strayed(const int index) const -> float2 {
+        const int count = metal::max(3, iris.blades);
+        const uint word = mixed_word(iris.seed ^ mixed_word(uint((index % count + count) % count) + 1U));
+        return float2(iris.skew, iris.play) * (float2(word & 0xFFFFU, word >> 16U) / 32767.5F - 1.0F);
+    }
+
+    auto reach(const float angle, const int index) const -> float {
+        const float2 moved = strayed(index);
+        const float2 local = bearing(angle - metal::fma(sector, float(index) + 0.5F, phase + moved.x));
+        const float sine = curvature * local.y;
+        const float inside = metal::fma(-sine, sine, 1.0F);
+        const float met = metal::fma(curvature, local.x, metal::sqrt(metal::max(inside, 0.0F)));
+        return inside >= 0.0F && met > FLT_EPSILON ? (1.0F + moved.y) * scale / met : FLT_MAX;
+    }
+
+    auto corner(const int index) const -> float {
+        const float even = metal::fma(sector, float(index), phase);
+        const auto met = [&] {
+            const float2 around = fold(Steps<16U>(), even + 0.35F * sector * float2(-1.0F, 1.0F), [&](const uint, const float2 held) {
+                const float middle = 0.5F * (held.x + held.y);
+                return reach(middle, index - 1) > reach(middle, index) ? float2(held.x, middle) : float2(middle, held.y);
+            });
+            return 0.5F * (around.x + around.y);
+        };
+        return nearby > 0 ? met() : even;
+    }
 
     auto edge(const float2 direction, const float2 axis) const -> float {
         const float2 local = direction * rotation(axis);
@@ -39,7 +95,11 @@ struct Iris_boundary {
             const float folded = metal::fma(-sector, metal::rint(relative / sector), relative);
             return edge(bearing(folded), float2(1.0F, 0.0F));
         };
-        return sector > 0.0F ? polygon() : scale;
+        const auto uneven = [&] {
+            const int own = int(metal::floor((angle - phase) / sector));
+            return fold(Steps<uint(iris_most_blades) + 1U>(uint(2 * nearby + 1)), FLT_MAX, [&](const uint step, const float held) { return metal::min(held, reach(angle, own + int(step) - nearby)); });
+        };
+        return nearby > 0 ? uneven() : sector > 0.0F ? polygon() : scale;
     }
 
     auto outline(const float2 point) const -> float2 {
@@ -55,37 +115,57 @@ struct Iris_boundary {
 
 static inline auto iris_circular(const metal_iris_parameters iris) -> bool { return iris.roundness >= 1.0F || metal::cospi(1.0F / float(metal::max(3, iris.blades))) == 1.0F; }
 
+static inline auto iris_uneven(const metal_iris_parameters iris) -> bool { return !iris_circular(iris) && (iris.skew > 0.0F || iris.play > 0.0F); }
+
 static inline auto iris_radius(const metal_iris_parameters iris) -> Iris_boundary {
     const auto polygon = [&] {
-        const float half_turn = 1.0F / float(metal::max(3, iris.blades));
-        const float roundness = metal::saturate(iris.roundness);
+        const int count = metal::max(3, iris.blades);
+        const float half_turn = 1.0F / float(count);
+        const float roundness = metal::clamp(iris.roundness, -1.0F, 1.0F);
         const float apothem = metal::cospi(half_turn);
         const float chord = roundness * metal::sinpi(half_turn);
         const float root = metal::sqrt(metal::fma(-chord, chord, 1.0F));
-        const float curvature = (1.0F - roundness) * (1.0F + roundness) / (root + roundness * apothem);
+        const float curvature = roundness > 0.0F ? (1.0F - roundness) * (1.0F + roundness) / (root + roundness * apothem) : root - roundness * apothem;
         const float scale = iris.circumradius * metal::fma(2.0F * apothem, curvature, roundness);
         const float sector = math_tau * half_turn;
-        return Iris_boundary{sector, coordinate_remainder(-iris.rotation, sector), curvature, scale};
+        const auto neighbors = [&] {
+            const float play = metal::clamp(iris.play, 0.0F, 0.5F);
+            const float nearest = (1.0F - play) * (1.0F + curvature) / (1.0F + play);
+            const float cosine = (metal::fma(nearest, nearest, curvature * curvature) - 1.0F) / (2.0F * nearest * curvature);
+            return metal::min(int(metal::ceil((metal::acos(metal::clamp(cosine, -1.0F, 1.0F)) + iris.skew) / sector + 0.5F)), count / 2);
+        };
+        const bool uneven = iris_uneven(iris);
+        return Iris_boundary{sector, coordinate_remainder(-iris.rotation, uneven ? math_tau : sector), curvature, scale, iris, uneven ? neighbors() : 0};
     };
-    return iris_circular(iris) ? Iris_boundary{0.0F, 0.0F, 0.0F, iris.circumradius} : polygon();
+    return iris_circular(iris) ? Iris_boundary{0.0F, 0.0F, 0.0F, iris.circumradius, iris, 0} : polygon();
 }
 
 static inline auto iris_area(const metal_iris_parameters iris) -> float {
     const auto blades = [&] {
         const float count = float(metal::max(3, iris.blades));
         const float half_chord = metal::sinpi(1.0F / count);
-        const float chord = half_chord * metal::saturate(iris.roundness);
+        const float chord = half_chord * metal::clamp(iris.roundness, -1.0F, 1.0F);
         const float squared = chord * chord;
-        const float segment = chord > metal::sqrt(metal::sqrt(FLT_EPSILON)) ? metal::asin(chord) - chord * metal::sqrt(1.0F - squared) : (2.0F / 3.0F) * chord * squared * (1.0F + 0.3F * squared);
+        const float segment =
+            metal::abs(chord) > metal::sqrt(metal::sqrt(FLT_EPSILON)) ? metal::asin(chord) - chord * metal::sqrt(1.0F - squared) : (2.0F / 3.0F) * chord * squared * (1.0F + 0.3F * squared);
         return count * half_chord * (metal::cospi(1.0F / count) + half_chord * safe_div(segment, squared));
     };
-    const float outer = iris_circular(iris) ? M_PI_F : blades();
+    const auto uneven = [&] {
+        const Iris_boundary boundary = iris_radius(iris);
+        const float half_sector = 0.5F * boundary.sector;
+        const float squared = fold(Steps<2U * uint(iris_most_blades)>(2U * uint(metal::max(3, iris.blades))), 0.0F, [&](const uint half, const float held) {
+            const float2 angles = boundary.phase + half_sector * (float(half) + 0.5F + 0.5F * metal::rsqrt(3.0F) * float2(-1.0F, 1.0F));
+            return held + metal::length_squared(float2(boundary(angles.x), boundary(angles.y)));
+        });
+        return 0.25F * half_sector * squared;
+    };
+    const auto even = [&] { return (iris_circular(iris) ? M_PI_F : blades()) * iris.circumradius * iris.circumradius; };
     const float obstruction = metal::saturate(iris.obstruction);
-    return outer * iris.circumradius * iris.circumradius * ((1.0F - obstruction) * (1.0F + obstruction)) / iris.squeeze;
+    return (iris_uneven(iris) ? uneven() : even()) * ((1.0F - obstruction) * (1.0F + obstruction)) / iris.squeeze;
 }
 
 static inline auto iris_point(const metal_iris_parameters iris, const float2 square) -> float2 {
-    const Iris_boundary boundary = iris_radius({iris.blades, iris.rotation, iris.roundness, iris.obstruction, iris.squeeze, 1.0F});
+    const Iris_boundary boundary = iris_radius(with<&metal_iris_parameters::circumradius>(iris, 1.0F));
     const float obstruction = metal::saturate(iris.obstruction);
     const float reach = iris.circumradius * metal::sqrt(metal::mix(obstruction * obstruction, 1.0F, square.y));
     const auto blade = [&] {
@@ -109,7 +189,9 @@ static inline auto iris_point(const metal_iris_parameters iris, const float2 squ
         });
         return rotation(boundary.phase + boundary.sector * (index - 0.5F)) * float2(swept(height).z, height);
     };
-    return (boundary.sector > 0.0F ? blade() : bearing(math_tau * square.x)) * reach * float2(1.0F / iris.squeeze, 1.0F);
+    const float2 even = boundary.sector > 0.0F ? blade() : bearing(math_tau * square.x);
+    const auto uneven = [&] { return boundary(metal::precise::atan2(even.y, even.x)) * metal::normalize(even); };
+    return (boundary.nearby > 0 ? uneven() : even) * reach * float2(1.0F / iris.squeeze, 1.0F);
 }
 
 [[gnu::always_inline]] static inline auto iris_outline(const metal_iris_parameters iris) {
@@ -198,7 +280,7 @@ static inline auto iris_integral(const metal_iris_parameters iris, const T radiu
     const float4 squeezed = box * float4(iris.squeeze, 1.0F, iris.squeeze, 1.0F);
     const float2 center = (squeezed.xy + squeezed.zw) * 0.5F;
     const float reach = boundary.outline(center).x;
-    const float slack = (metal::length(squeezed.zw - squeezed.xy) * 0.5F + ramp) / boundary.apothem();
+    const float slack = (metal::length(squeezed.zw - squeezed.xy) * 0.5F + ramp) / boundary.closest();
     const float obstruction = metal::saturate(iris.obstruction);
     const T radii = metal::max(radius, T(0.0F));
     const T obstructed = obstruction * radii;
@@ -245,9 +327,10 @@ static inline auto iris_integral(const metal_iris_parameters iris, const T radiu
             const auto sector_mass = [&] {
                 const float2 axis = split ? bearing(blade - boundary.sector * 0.5F) : float2(1.0F, 0.0F);
                 return half_width * integrate([&](const float2 node) __attribute__((always_inline)) -> T {
-                    const float2 direction = bearing(metal::fma(half_width, node.x, middle));
+                    const float angle = metal::fma(half_width, node.x, middle);
+                    const float2 direction = bearing(angle);
                     const float2 clip = crossing(direction);
-                    const T rim = radii * boundary.edge(direction, axis);
+                    const T rim = radii * (boundary.nearby > 0 ? boundary(angle) : boundary.edge(direction, axis));
                     const T far = metal::min(T(clip.y), rim + ramp * 0.5F);
                     return node.y * metal::select(T(0.0F), iris_radial_mass(clip.x, far, rim, obstruction, ramp), far > clip.x);
                 });

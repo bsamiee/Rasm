@@ -136,7 +136,7 @@ public sealed partial class FolderPath : DomainType<FolderPath, string> {
 
     public IO<Seq<FilePath>> Files(Seq<FileExtension> extensions, SearchOption scope = SearchOption.TopDirectoryOnly) {
         FrozenSet<string> suffixes = extensions.Map(static extension => extension.To()).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-        return FilePublication.Answered(this, IO.lift(() => toSeq(Directory.EnumerateFiles(_value, "*", scope)
+        return NativeFiles.Answered(this, IO.lift(() => toSeq(Directory.EnumerateFiles(_value, "*", scope)
                     .Where(path => suffixes.Count is 0 || suffixes.GetAlternateLookup<ReadOnlySpan<char>>().Contains(Path.GetExtension(path.AsSpan())))
                     .Order(StringComparer.Ordinal))
                 .Traverse(FilePath.From)

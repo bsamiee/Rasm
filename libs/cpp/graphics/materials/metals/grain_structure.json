@@ -1,0 +1,45 @@
+{
+    "material_grain_structure": {
+        "annealed": { "habit": { "size": 5e-5, "spread": 0.35, "nucleation": 0.3, "width": 1.0, "thickness": 1.0, "raggedness": 0.15 }, "growth": { "confluent": 1, "seed": 1 }, "slope": 0.1, "twinning": 0.6, "twin": 0.4 },
+        "coarse_annealed": { "base": "annealed", "habit": { "size": 0.0012, "spread": 0.45 }, "growth": { "seed": 6 } },
+        "wrought": { "habit": { "size": 8e-5, "spread": 0.35, "nucleation": 0.3, "width": 1.0, "thickness": 1.0, "raggedness": 0.15 }, "growth": { "confluent": 1, "seed": 2 }, "slope": 0.1, "twin": 0.4 },
+        "cast": { "habit": { "size": 0.0012, "spread": 0.45, "nucleation": 0.3, "width": 1.0, "thickness": 1.0, "raggedness": 0.3 }, "growth": { "confluent": 1, "seed": 3 }, "slope": 0.1, "twin": 0.4 },
+        "dendritic": { "base": "cast", "habit": { "arms": 4.0, "lag": 1.1, "branching": 0.12 }, "growth": { "seed": 7 } },
+        "plated": { "habit": { "size": 1e-6, "spread": 0.3, "width": 1.0, "thickness": 1.0 }, "growth": { "confluent": 1, "seed": 4 }, "slope": 0.02, "twin": 0.4 },
+        "coarse": { "habit": { "size": 0.008, "spread": 0.45, "nucleation": 0.3, "width": 1.0, "thickness": 1.0, "raggedness": 0.2 }, "growth": { "confluent": 1, "seed": 5 }, "slope": 0.05, "twin": 0.4 },
+        "large_spangle": {
+            "source": "ISIJ International 45 (2005) 366: arms at 60 degrees where the basal plane lies in the sheet, a bright flank and a dull one where it leans",
+            "habit": { "size": 0.02, "spread": 0.4, "nucleation": 0.8, "width": 1.0, "thickness": 1.0, "raggedness": 0.1, "arms": 6.0, "lag": 1.1 },
+            "growth": { "confluent": 1, "seed": 3 },
+            "dendrite": { "ridge": 0.00035, "relief": 0.03, "terrace": 0.16, "groove": 8e-6, "groove_width": 0.00012, "wander": 0.5 },
+            "slope": 0.004,
+            "twin": 0.4,
+            "toning": 0.1,
+            "anisotropy": 0.6,
+            "dull_share": 0.55,
+            "dull_roughness": 0.46,
+            "dull_tint": [0.72, 0.74, 0.76]
+        },
+        "regular_spangle": { "base": "large_spangle", "habit": { "size": 0.0075, "spread": 0.45, "raggedness": 0.16, "lag": 0.9 }, "growth": { "seed": 5 }, "dendrite": { "ridge": 0.0002, "groove": 6e-6, "groove_width": 8e-5 }, "slope": 0.008, "anisotropy": 0.55, "dull_roughness": 0.48 },
+        "feathered_spangle": {
+            "base": "regular_spangle",
+            "habit": { "raggedness": 0.24, "branching": 0.1, "alignment": 0.55 },
+            "growth": { "attitude": { "strike": -1.2208, "lean": 1.0208 }, "domain": 0.035, "clustering": 0.27, "swing": 0.65, "seed": 6 },
+            "dendrite": { "relief": 0.02, "terrace": 0.08, "groove": 3e-6 },
+            "dull_share": 0.7,
+            "dull_tint": [0.6, 0.62, 0.64]
+        },
+        "minimized_spangle": {
+            "habit": { "size": 0.0006, "spread": 0.35, "nucleation": 0.5, "width": 1.0, "thickness": 1.0, "raggedness": 0.15 },
+            "growth": { "confluent": 1, "seed": 7 },
+            "dendrite": { "ridge": 4e-5, "relief": 0.02, "terrace": 0.1, "groove": 2e-6, "groove_width": 4e-5 },
+            "slope": 0.02,
+            "twin": 0.4,
+            "toning": 0.07,
+            "anisotropy": 0.3,
+            "dull_share": 0.4,
+            "dull_roughness": 0.46,
+            "dull_tint": [0.72, 0.74, 0.76]
+        }
+    }
+}

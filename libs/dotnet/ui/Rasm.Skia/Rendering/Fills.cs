@@ -40,7 +40,7 @@ internal sealed record FillContext(PaintPass Pass, LayoutNode Layout, PaintConte
 internal static class Fills {
     extension(LayoutNode parent) {
         internal Seq<LayoutNode> PaintOrder
-            => parent.Style.Cascaded.Order.Filter(_ => parent.View.Style.Role.IsSome).Map(static order => order is StackingOrder.Reverse).IfNone(() =>
+            => parent.Style.Cascaded.StacksReversed.Filter(_ => parent.View.Style.Role.IsSome).IfNone(() =>
                 (parent.View is View.List list && list.Rows.Is(StyleRole.Sheet))
                 || (parent.Children.Count > 1 && parent.Children.ForAll(static child => child.View.Style.Role.Exists(static role => role.Is(StyleRole.Sheet)))))
                 ? parent.Children.Rev() : parent.Children;

@@ -75,7 +75,7 @@ public enum ImageQuantization: Sendable {
         let record = ImageGPU.attach(settings.with { $0.dither.offset = diffusion.offset }, [(\.dither.weights, weights)])
         let argument = Pass.Argument.value(record, accesses: [PassResourceUsage(resource: weights, access: .read(stages: .dispatch))])
         let bindings = Pass.bindings([target, source, palette], buffers: [argument]).merging([.threadgroupMemory(0): .threadgroupMemory((bytes + 15) & ~15)]) { _, length in length }
-        return [Pass("diffused", bindings: bindings, library: .rendering, grid: groups)]
+        return [Pass("diffused", bindings: bindings, library: .imaging, grid: groups)]
     }
 }
 
@@ -118,22 +118,6 @@ extension Noise_mask_parameters: ImageKernel {
 
 // --- [DAMAGE] --------------------------------------------------------------------------
 
-extension Glitch: ImageKernel {
-    public static let function = "imaging_glitch"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        let coverage = [blocks.density, blocks.size, blocks.gain]
-        try RenderingError.require(
-            stops.isFinite && band.isFinite && band >= 0 && strip.isFinite && strip >= 0 && (0...1).contains(torn) && (0...1).contains(smear) && aspect.isFinite && aspect > 0
-                && blocks.spacing.isFinite && blocks.spacing > 0 && (1...32).contains(blocks.levels) && coverage.allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
-    }
-
-    public func passes(
-        from source: any MTLTexture, following motion: (any MTLTexture)? = nil, attaching coverage: [(WritableKeyPath<Self, metal_table_texture>, (any MTLTexture)?)] = [],
-        into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source], sampling: [motion].compactMap(\.self), attaching: coverage)] }
-}
-
 extension Jpeg_parameters: ImageKernel {
     public static let function = "imaging_jpeg"
 
@@ -162,6 +146,6 @@ extension Jpeg_parameters: ImageKernel {
             let output = generation == generations - 1 ? last : pictures[generation % 2]
             return try ImageGPU.pass(self, into: output, matching: [generation == 0 ? first : pictures[(generation - 1) % 2]], grid: .threadgroups(tiles, threadsPerThreadgroup: tile))
         }
-        return reduced + coding + (isResampled ? [ImageGPU.kernel("cubic_upsample", into: target, reading: [last])] : [])
+        return reduced + coding + (isResampled ? [ImageGPU.kernel("imaging_cubic_upsample", into: target, reading: [last])] : [])
     }
 }

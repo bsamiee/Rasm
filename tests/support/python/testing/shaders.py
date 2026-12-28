@@ -1,7 +1,6 @@
 """Listings and native libraries of the material shaders this workspace holds."""
 
 from pathlib import Path
-import re
 import subprocess
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -13,7 +12,6 @@ _ROOT = next(folder for folder in Path(__file__).resolve().parents if (folder / 
 
 def material_listing(target: Path, /) -> Path:
     """Lists every material stage and property from its declarations, with no shader compiled."""
-    folder = _ROOT / "libs/cpp/graphics/materials"
     subprocess.run(
         (
             "env",
@@ -24,12 +22,11 @@ def material_listing(target: Path, /) -> Path:
             "--dev-shell",
             "default",
             "--",
-            folder / "listing.sh",
+            _ROOT / "libs/cpp/graphics/shading/listing/listing.sh",
             target,
             _ROOT / "libs/cpp",
-            folder / "materials.h",
-            folder / "preview.h",
-            *(unit for unit in sorted(folder.rglob("*.metal")) if re.search(r"^MATERIAL_(FIELD_STAGE|STAGE|JOIN)\(", unit.read_text(encoding="utf-8"), re.MULTILINE)),
+            "graphics/materials",
+            "graphics/shading",
         ),
         check=True,
     )

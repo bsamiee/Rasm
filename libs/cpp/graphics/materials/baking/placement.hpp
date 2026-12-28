@@ -1,5 +1,6 @@
 #pragma once
 
+#import <Metal/MTLBuffer.h>
 #import <Metal/MTLTexture.h>
 #include <objc/objc.h>
 
@@ -8,9 +9,11 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "domain.hpp"
-#include "graphics/imaging/relief/conversion.h"
 #include "graphics/imaging/relief/erosion.h"
+#include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/sky_view.h"
+#include "graphics/materials/layouts/drawn.h"
+#include "graphics/scheduling/transients.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -37,19 +40,26 @@ struct Environment {
     std::optional<material_grouping> grouping;
     std::optional<material_outline> outline;
     float finest;
+    id<MTLBuffer> _Nullable outlines{};
+    id<MTLBuffer> _Nullable units{};
 
     auto samples() const -> std::array<id<MTLTexture> _Nullable, 10U>;
+
+    auto hold(scheduling::Storing& storing) -> void;
 };
 
 struct Placement_maps {
     id<MTLTexture> _Nullable relief{};
     id<MTLTexture> _Nullable distances{};
     id<MTLTexture> _Nullable units{};
-    id<MTLTexture> _Nullable cuts{};
-    id<MTLTexture> _Nullable lifts{};
+    id<MTLBuffer> _Nullable rows{};
+    id<MTLBuffer> _Nullable stock{};
+    id<MTLBuffer> _Nullable outlines{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto complete(const material_drawing& drawing) -> bool;
 
 auto place(Recorder& recorder, const Environment& environment) -> Placement_maps;
 

@@ -9,13 +9,14 @@
 #ifdef __METAL_VERSION__
 #include "constituents.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
-#include "relief.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,6 +38,8 @@ struct Layer_loss {
     Dual<2> removed MEANING("Meters gone from its top where it leaves in sheets, infinite where it leaves whole") = INFINITY;
     Dual<2> crazed MEANING("Weight of its cracks here") = 1.0F;
     float since MEANING("Years since the face was bared") = INFINITY;
+    Dual<2> loosened MEANING("Share of the area standing off, broken or not") = 0.0F;
+    Dual<2> standing MEANING("Years since it lifted here, 0 where it still holds") = 0.0F;
 
     auto beside(const float reach) const -> Dual<2> { return reach > 0.0F && metal::isfinite(inside.value) ? exp(max(inside, 0.0F) * (-1.0F / reach)) : Dual<2>(); }
 
@@ -47,7 +50,9 @@ struct Layer_loss {
             max(lift, other.lift),
             select(removed, other.removed, other.share.value > share.value),
             crazed * other.crazed,
-            metal::min(since, other.since)
+            metal::min(since, other.since),
+            max(loosened, other.loosened),
+            max(standing, other.standing)
         };
     }
 };
@@ -63,7 +68,7 @@ typedef struct material_blisters {
     float mouth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius a broken one opened to");
     float burst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lifted places that broke open");
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at, const metal::float3x3 bend, const uint seed) const -> Layer_loss;
+    auto operator()(const Surface_location at, const uint seed) const -> Layer_loss;
 #endif
 } material_blisters;
 
@@ -71,6 +76,8 @@ typedef struct material_detachment {
     material_fronts fronts MEANING("Where bare places start and how far they spread in a year. Its preference names the borders, crests, hollows, damp and running water that hurry them");
     float age PARAMETER(parameter_unit_year, 0.0F, 1000000.0F, "Time the layer has been letting go, 0 for one that holds") USUAL(0.0F, 60.0F);
     float border_delay PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time before the layer lifts along the border of its piece, 0 for a sealed border");
+    float holding PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time a lifted place stays closed before the layer breaks over it, 0 where it breaks as it lifts") USUAL(0.0F, 10.0F);
+    float holding_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Octaves from the median of that time to the shortest and longest, drawn for each place") USUAL(0.0F, 2.0F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share torn away at once, by a form, a blow or frost, where nothing weakens or strengthens its hold");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length and width of the largest patch torn so") USUAL(0.005F, 0.3F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure of its border each halving of that size keeps") USUAL(0.4F, 0.75F);
@@ -89,13 +96,13 @@ typedef struct material_detachment {
 #ifdef __METAL_VERSION__
     auto torn(const Surface_location place, const Dual<2> weakness = 0.0F, const uint draw = 0U) const -> Layer_loss;
     auto lost(const Surface_state ground, const Layer_hold hold = {}) const -> Layer_loss;
-    auto lost(const Surface_state ground, const thread material_fractures& cracks, const Fractured crack, const Layer_hold hold = {}) const -> Layer_loss;
+    auto lost(const Surface_state ground, const material_fractures& cracks, const Fractured crack, const Layer_hold hold = {}) const -> Layer_loss;
     auto profile(const Layer_loss found, const Dual<2> thickness) const -> Dual<2>;
     auto sheets(const Dual<2> behind) const -> Dual<2>;
 #endif
 } material_detachment;
 
-static_assert(sizeof(material_blisters) == 28U && sizeof(material_detachment) == 176U && alignof(material_detachment) == 8U);
+static_assert(sizeof(material_blisters) == 28U && sizeof(material_detachment) == 400U && alignof(material_detachment) == 8U);
 
 typedef struct ROLE(wear, 0.5F) material_rind {
     packed_float3 tint TINT("Color of a thin outer skin over that of the body beneath");
@@ -114,7 +121,7 @@ typedef struct ROLE(wear, 0.5F) material_rind {
 
 // --- [BLISTERS]
 
-inline auto material_blisters::operator()(const Surface_location at, const metal::float3x3 bend, const uint seed) const -> Layer_loss {
+inline auto material_blisters::operator()(const Surface_location at, const uint seed) const -> Layer_loss {
     struct Raised {
         Dual<2> inside = INFINITY;
         Dual<2> lift;
@@ -122,19 +129,16 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
     };
 
     constexpr float narrowest = 0.5F;
-    const Dual<2> pixel = at.footprint(bend);
+    const Dual<2> pixel = at.pixel();
     const auto ragged = [&] {
-        const auto places = unit_fields(at, radius, brownian, branch(seed, 1U));
-        const Dual<2> jagged = places[0] + pixel.mapped(0.0F, places.field.blur_rate.x * places.scale);
-        return saturate(mouth * (1.0F + jagged / farthest_deviation));
+        const auto places = self_affine_fields(at, radius, brownian, 1.0F, branch(seed, 1U));
+        return saturate(mouth * (1.0F + places[0] / farthest_deviation));
     };
     const Dual<2> opened = mouth * burst > 0.0F ? ragged() : Dual<2>();
     const float slope = rise / radius;
     const auto lifted = [&](const Raised held, const Boolean_element<2> place) {
-        const auto local = Dual_vector<2, 2>::made([&](const int axis) {
-            const metal::float2x2 curvature(bend[0][axis], bend[1][axis], bend[1][axis], bend[2][axis]);
-            return with<&Dual<2>::curvature>(place.local[axis], curvature * (1.0F / place.radius));
-        });
+        const auto curved = at.coordinates();
+        const auto local = Dual_vector<2, 2>::made([&](const int axis) { return with<&Dual<2>::curvature>(place.local[axis], curved[axis].curvature * (1.0F / place.radius)); });
         const Dual<2> square = length_squared(local);
         const Dual<2> dome = max(1.0F - square, 0.0F);
         const Dual<2> opening = opened * metal::mix(narrowest, 1.0F, place.draw.y);
@@ -158,7 +162,7 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
             const Dual<2> volume = 1.0F - area * (3.0F * moments.x - area * (3.0F * moments.y - area * moments.z));
             const float square = area.value * area.value;
             const float energy = 1.0F - square * (6.0F * moments.y - area.value * (8.0F * moments.z - 3.0F * area.value * moments.w));
-            const Dual<2> seen = noise_visibility(pixel / level.size);
+            const Dual<2> seen = frequency_clamp(pixel / level.size);
             const Dual<2> mean = (level.share * level.radius * slope / 3.0F) * (1.0F - seen) * volume;
             const float power = (4.0F / 3.0F) * level.share * slope * slope * energy;
             const Dual<2> holes = area * (level.share * moments.x);
@@ -209,21 +213,21 @@ inline auto material_detachment::sheets(const Dual<2> behind) const -> Dual<2> {
         const float4 mean = (integral(center + 0.5F * span) - integral(center - 0.5F * span)) / span;
         return steps.mapped(steps.value - 0.5F + mean.x, mean.y, mean.z) + hidden(steps, metal::max(mean.w * (6.0F / (5.0F * width)) - mean.y * mean.y, 0.0F));
     };
-    return (span > FLT_EPSILON ? averaged() : coverage(whole - steps, width) + (whole - 1.0F)) * sheet;
+    return (span > FLT_EPSILON ? averaged() : shape_coverage(whole - steps, width) + (whole - 1.0F)) * sheet;
 }
 
 // --- [LOSS]
 
-inline auto material_detachment::lost(const Surface_state ground, const thread material_fractures& cracks, const Fractured crack, const Layer_hold hold) const -> Layer_loss {
-    const thread material_fracture_network& set = cracks.network;
+inline auto material_detachment::lost(const Surface_state ground, const material_fractures& cracks, const Fractured crack, const Layer_hold hold) const -> Layer_loss {
+    const auto& set = cracks.network;
     const bool divided = set.divides();
-    const bool failing = age > 0.0F && fronts.sites.speed > 0.0F;
-    const float whole = divided ? breakage * noise_visibility(ground.site.footprint() / metal::min(set.across, set.along)) : 0.0F;
+    const bool failing = age > 0.0F && (fronts.active() || metal::min(fronts.sites.speed, border_delay) > 0.0F);
+    const float whole = divided ? breakage * frequency_clamp(ground.site.footprint() / metal::min(set.spacing, set.length)) : 0.0F;
     const float4 pose = divided ? unit_draws(int4(as_type<int>(crack.piece), 0, 0, 0), branch(seed, 2U)) : float4(0.5F);
     const auto receded = [&] {
         const auto anchored = [&] {
             const float3 normal = set.attitude()[2];
-            const auto shift = [&](const float3 offset) { return whole * (set.down > 0.0F ? offset : offset - normal * metal::dot(normal, offset)); };
+            const auto shift = [&](const float3 offset) { return whole * (set.depth > 0.0F ? offset : offset - normal * metal::dot(normal, offset)); };
             const Surface_location site = ground.site;
             return ground.with<&Surface_state::site>(Surface_location{site.point + shift(crack.center - site.point), site.dx - shift(site.dx), site.dy - shift(site.dy)});
         };
@@ -233,11 +237,14 @@ inline auto material_detachment::lost(const Surface_state ground, const thread m
         const Dual<2> rate = hold.rate * exp(thicker * (-refuge * (1.0F - whole)) - key * grip);
         const Dual<2> crumbs = crumbling > 0.0F ? ruggedness(ground.site, 2.0F * crumbling, metal::exp2(-brownian), branch(seed, 3U)) * (0.5F * crumbling * (1.0F - whole)) : Dual<2>();
         const float stays = whole * scatter * normal_quantile(pose.x);
-        const Dual<2> elapsed = age * rate + (crumbs - stays) * (1.0F / fronts.sites.speed);
+        const Dual<2> elapsed = age * rate + (crumbs - stays) * safe_div(1.0F, fronts.sites.speed);
         return elapsed.value > 0.0F ? fronts(whole > 0.0F ? anchored() : ground, elapsed, border_delay) : Front{};
     };
     const Front front = failing ? receded() : Front{};
-    const Dual<2> inside = failing ? -front.depth : Dual<2>(INFINITY);
+    const float closed = holding * metal::exp2(holding_spread * (2.0F * front.draws.z - 1.0F));
+    const Dual<2> pace = front.age.value > FLT_MIN ? front.depth / front.age : Dual<2>(fronts.sites.speed);
+    const Dual<2> inside = failing ? closed * pace - front.depth : Dual<2>(INFINITY);
+    const Dual<2> broken = closed > 0.0F ? front.covered * positive_share(front.age - closed) : front.covered;
     const Dual<2> rim = min(crack.edge, inside);
     const auto curled = [&] {
         const auto toward = Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(crack.center[axis] - ground.site.point[axis], -float2(ground.site.dx[axis], ground.site.dy[axis])); });
@@ -248,12 +255,14 @@ inline auto material_detachment::lost(const Surface_state ground, const thread m
         return divided ? lifted * facing * loosened : lifted;
     };
     const Layer_loss spread{
-        .share = front.covered,
+        .share = broken,
         .inside = inside,
         .lift = cracks.motion.curl * cracks.motion.curl_reach > 0.0F && metal::isfinite(rim.value) ? curled() : Dual<2>(),
-        .removed = metal::min(sheet, tread) > 0.0F ? sheets(front.depth) * front.covered : Dual<2>(INFINITY),
+        .removed = metal::min(sheet, tread) > 0.0F ? sheets(-inside) * broken : Dual<2>(INFINITY),
         .crazed = failing && crazing > 0.0F ? exp(max(inside, 0.0F) * (-1.0F / crazing)) : Dual<2>(1.0F),
-        .since = front.covered.value > 0.0F ? metal::max(front.age.value, 0.0F) : INFINITY
+        .since = broken.value > 0.0F ? metal::max(front.age.value - closed, 0.0F) : INFINITY,
+        .loosened = front.covered,
+        .standing = max(front.age, 0.0F)
     };
     return spread.joined(torn(ground.site, hold.weakness, hold.draw)).joined({.share = chipping * hold.broken});
 }
@@ -281,7 +290,7 @@ inline auto material_rind::over(const Surface_state held, const Dual<2> formed, 
     const Dual<2> gap = metal::isfinite(crack.edge.value) ? crack.within(crack.opening) * gone.crazed : Dual<2>();
     const Dual<2> kept = formed * (1.0F - gone.share) * (1.0F - gap);
     const auto skin = recolored(held.surface, tinted(held.surface.base.rgb, float3(tint)));
-    return held.replaced(skin, kept, held.constituent).raised((loss.profile(gone, thickness) + gone.lift) * kept);
+    return held.replaced(skin, kept, held.constituent, held.pores).raised((loss.profile(gone, thickness) + gone.lift) * kept);
 }
 
 inline auto material_rind::operator()(const Surface_state held) const -> Surface_state { return over(held); }

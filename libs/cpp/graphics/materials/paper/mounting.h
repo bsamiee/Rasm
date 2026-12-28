@@ -1,35 +1,40 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/detachment.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(join, 0.3F) material_mounting {
+    material_blisters blisters MEANING("Places the paste missed or let go, where the sheet stands off");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area the sheet covers");
-    float contact PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light that returns through the sheet from what lies behind it, 1 where it is pasted down, less where it hangs free");
-    float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief behind that shows in the sheet");
-    uint32_t reserved;
+    float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief behind that shows in the sheet where it is stuck");
+    float returning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light sent back from behind that reaches the sheet, 1 where it is pasted down and less where it hangs free");
+    uint32_t seed MEANING("Draw of the blisters");
     JOIN
 } material_mounting;
-
-static_assert(sizeof(material_mounting) == 16U);
 
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/composition.h"
 #include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/surfaces/diffuse.h"
 #include "graphics/shading/surfaces/properties.h"
-#include "optics.h"
+#include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_mounting::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
-    const shading::Sheet light = laid_over(sheet_light(second.surface), sheet_light(held.surface) * contact);
-    const auto mounted = with<&metal_surface_properties::thin_wall, &metal_surface_properties::opacity>(lit_through(second.surface, light), held.surface.thin_wall, 1.0F);
-    const Surface_state laid = second.raised(held.coat * following + second.surface.thickness);
-    return covered(held, laid.with<&Surface_state::surface>(mounted), area * second.surface.opacity, following);
+    const Layer_loss loose = blisters.share * blisters.radius > 0.0F ? blisters(second.stock, seed) : Layer_loss{};
+    const Dual<2> stuck = max(1.0F - loose.lift * safe_div(1.0F, blisters.rise), 0.0F);
+    const shading::Sheet behind = shading::sheet_light(held.surface);
+    const auto mounted = with<&metal_surface_properties::thin_wall, &metal_surface_properties::thickness, &metal_surface_properties::opacity>(
+        shading::lit_through(second.surface, laid_over(shading::sheet_light(second.surface), shading::Sheet{behind.reflected * returning, behind.transmitted})),
+        held.surface.thin_wall,
+        held.surface.thickness > 0.0F ? held.surface.thickness + second.surface.thickness : 0.0F,
+        1.0F);
+    const Surface_state laid = second.raised(held.coat * stuck * following + loose.lift + second.surface.thickness);
+    return covered(held, laid.with<&Surface_state::surface>(mounted), area * (1.0F - loose.share) * second.surface.opacity, following);
 }
 
 #endif

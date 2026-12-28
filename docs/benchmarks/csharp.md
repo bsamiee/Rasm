@@ -34,7 +34,7 @@ tests/
 
 - Projects reference the library they measure and what their own sources name. The folder, the harness and `Rasm.Benchmarking` supply the rest
 - `Rasm.Benchmarking` references no host SDK, so Rhino helpers sit in `RhinoHost`
-- Metal projects build off macOS as libraries with their references and no source, so `nx affected` selects them on every system
+- Metal projects build off macOS as libraries without source that keep their project edges, so `nx affected` selects them on every system
 - Benchmark ids are full names, `<Namespace>.<Class>.<Method>(<Param>: <value>)`, and case records print a kebab id (`zip-f16-4aov-1920x1080`)
 
 | [INDEX] | [MEMBER]  | [NAME]                                             |
@@ -77,13 +77,13 @@ Runs on macOS hold the machine awake through `caffeinate`, and each report repla
 |  [03]   | `work_items`, `lock_contentions`                        | Threading diagnoser                                          |
 |  [04]   | `exceptions`                                            | Exception diagnoser, with no growth tolerated                |
 |  [05]   | `instructions`, `cycles`, `energy_nj`                   | CPU counters on macOS, package energy on Linux when readable |
-|  [06]   | `live_bytes`                                            | `NativeMemoryCollector`, managed live growth                 |
+|  [06]   | `live_bytes`                                            | Managed live growth                                          |
 |  [07]   | `footprint_growth_bytes`                                | Footprint change less managed commitment change              |
 |  [08]   | `footprint_bytes`                                       | Memory peak above stage entry                                |
 |  [09]   | `resident_peak_bytes`                                   | Resident set peak during the stage, Linux alone              |
 |  [10]   | `gpu_ns`, `schedule_ns`                                 | `MetalGpuDiagnoser`, GPU run and driver scheduling           |
 
-`NativeMemoryCollector` runs in the final launch and samples memory after a full collection at both ends of the stage, resetting the high-water mark after the first sample. macOS reads physical footprint, Linux reads resident set size through a writable `/proc/self/clear_refs`, and other platforms report `live_bytes` alone.
+Memory samples come from the final launch, after a full collection at both ends of the stage, resetting the high-water mark after the first sample. macOS reads physical footprint, Linux reads resident set size through a writable `/proc/self/clear_refs`, and other platforms report `live_bytes` alone.
 
 Linux energy samples sum package counters from one powercap driver and include all work on those packages during each iteration.
 
@@ -96,9 +96,12 @@ Each case names the production change that turns it red and the metric that show
 - `ObjectPlacement` `Layered`: constraint per object pair replaces the shared `Boundary` per layer pair (`wall_ns`)
 - `ComponentSolve` `PerItem`: `DynamicInvoke` replaces the `MethodInvoker` cached per layout (`wall_ns`, `alloc_bytes`)
 - `ComponentSolve` `WholeTree`: `Whole` calls `Solved` per peer in place of once (`wall_ns`)
-- `Bake` `Update`: `Reconciled` finds earlier slots by linear scan in place of the `slots` map (`wall_ns`)
-- `SceneBatch` `MoveOne`: `Merged` always rebuilds `later + earlier` (`alloc_bytes`, `wall_ns`)
-- `SceneBatch` `ReplaceAll`: `Merged` drops its count branch (`alloc_bytes`)
+- `KeptIterations` `EditOne`: `IterationInputs` compares rebuilt curves by reference, so every panel solves again in place of one (`wall_ns`)
+- `Bake` `Update`: `Matched` finds earlier objects by linear scan in place of the map each pass builds (`wall_ns`)
+- `DefinitionSummary` `Of`: `Described` decodes the document entry for each fact in place of once (`wall_ns`, `alloc_bytes`)
+- `SceneChanges` `MoveOne`: `Merged` always rebuilds `later + earlier` (`alloc_bytes`, `wall_ns`)
+- `SceneChanges` `ReplaceAll`: `Merged` drops its count branch (`alloc_bytes`)
+- `SceneMotion` `Dragged`: `Motions` or `After` reads every instance in place of those that changed (`wall_ns`, `alloc_bytes`)
 - `RenderChannel` `Interleaved`: `Woven` runs serially in place of `Parallel.For` (`wall_ns`)
 - `RenderFrame` `Frame`: rGBA frames lose the pass-through and copy a second buffer (`alloc_bytes`)
 - `RenderFrame` `Tile`: `Exact` reads the whole window and crops (`alloc_bytes`, `wall_ns`)
@@ -112,20 +115,24 @@ Each case names the production change that turns it red and the metric that show
 - `ObjectEdits`: `ObjectTarget.Ids` scans `GetObjectList` in place of memoized `FindId` (`wall_ns`)
 - `TopologyGraph` `Build`: `Through` drops `memoUnsafe` (`wall_ns`)
 - `SolidBoolean`: one difference call per cutter in place of one batched call (`wall_ns`)
+- `SolidBooleanBatch`: a refused brick sends every brick through a call of its own in place of its own alone (`wall_ns`)
 - `CloudEdit` `Normals`: normals compute sequentially in place of `AsParallel` (`wall_ns`)
 - `CageDefinition` `Refine`: `Lower` copies points in place of `MemoryMarshal.Cast` (`alloc_bytes`)
 - `Morph` `Along`: parameter lookup scans linearly in place of `BinarySearch` (`wall_ns`)
 - `MeshClashes`: every item pair tests in place of the RTree-pruned pairs (`wall_ns`)
 - `Search` `Box`: rTree builds per region in place of once (`wall_ns`, `alloc_bytes`)
 - `Section` `Cut`: `PlaneIntersectionCache` builds per plane (`wall_ns`)
+- `HiddenLines` `Updated`: every brick draws again in place of those over the area the moved one left and entered (`wall_ns`)
 - `ImplicitMesh` `Isosurface`: finite differences replace `DScalar3` gradients (`wall_ns`)
 - `MeshField` `Levels`: level lookup scans every cut in place of the `Above` binary search (`wall_ns`)
-- `AnalyticCurve`: separate `Sin` and `Cos` replace `SinCos` (`wall_ns`)
-- `BezierVolume`: new arrays replace `SpanOwner`, or per-component loops replace `TensorPrimitives` (`alloc_bytes`, `wall_ns`)
-- `HermiteSpline`: chords lose `Strict` and re-evaluate (`alloc_bytes`, `wall_ns`)
-- `HomogeneousGrid` `Bernstein`: per-component MathNet matrices replace `Span2D` (`alloc_bytes`, `wall_ns`)
-- `MasonryRing`: `HighsLpSolver` builds per `Extreme`, or cached arrays rebuild (`wall_ns`, `alloc_bytes`)
-- `ScalarField`: leaves fold linearly in place of the `Cluster` tree, or `Reached` stops pruning (`wall_ns`)
+- `ParametricCurve` `Evaluate`: harmonics sum a sine and cosine per term in place of the recurrence (`wall_ns`)
+- `CurveCrossing` `Cross`: every pair of panels tests in place of the pairs the tree of boxes returns (`wall_ns`)
+- `Spline` `Interpolate`: chords lose `Strict` and measure again per station (`alloc_bytes`, `wall_ns`)
+- `Spline` `Locate`: each length integrates from the start of the curve in place of the join before it (`wall_ns`)
+- `ControlNet` `Sample`: new arrays per point replace the band's `SpanOwner` (`alloc_bytes`, `wall_ns`)
+- `ControlNet` `Power`: each axis copies the net in place of raising it within one array (`alloc_bytes`)
+- `ScalarField` `Sample`: every operand measures in place of the ones `FieldTree` cannot rule out (`wall_ns`)
+- `RigidBlockRing` `Solve`: `HighsLpSolver` builds per `Extreme`, or cached arrays rebuild (`wall_ns`, `alloc_bytes`)
 - `NamingStandard`: parsing splits strings or parses substrings (`alloc_bytes`)
 - `StandardName` `Renumber`: renumbering scans in place of the `CountBy` dictionary (`wall_ns`)
 - `StandardName` `Positions`: `CompareTo` compares substrings (`alloc_bytes`, `wall_ns`)
@@ -138,6 +145,8 @@ Each case names the production change that turns it red and the metric that show
 - `Document`: layers lose `AsParallel` or allocate per row (`wall_ns`, `alloc_bytes`)
 - `LutFormat` text formats: writers split strings or build with `string.Create` in place of `TryFormat` (`alloc_bytes`, `wall_ns`)
 - `LutFormat` `DirectDrawSurface`: scalar RGB9E5 loop replaces the shared-exponent kernel (`wall_ns`)
+- `AppearanceSearch` `Measured`: rows of the region average serially (`wall_ns`)
+- `AppearanceSearch` `Rank`: comparisons run serially, or each allocates its workspace (`wall_ns`, `alloc_bytes`)
 - `PixelFrame` `Copy`: rows copy serially (`wall_ns`)
 - `PixelFrame` `Samples`: rows allocate a `Vector4[]` each (`alloc_bytes`)
 - `MetalRenderer` `FusedLook`: `Fuse` stops merging point passes or keeps the premultiply pair (`gpu_ns`)

@@ -3,11 +3,12 @@ using System.Globalization;
 using System.Numerics;
 using Metal;
 using MetalPerformanceShaders;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Tone;
 using Rasm.Metal.Frames;
 using Rasm.Testing;
 using TinyEXR;
@@ -26,7 +27,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
     public static TheoryData<ColorTransform, Vector4> StitchedColors { get; } = new() {
         { ColorTransform.Of([
             new ColorTransform.Affine(Matrix4x4.CreateScale(2f, 0.5f, 1f) with { Translation = new(0.125f, 0f, 0.25f) }),
-            new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero),
+            new ColorTransform.Exponent(ExponentStyle.Basic, new(2f)),
         ]), new(0.0791015625f, 0.015625f, 0.390625f, 1f) },
         { new ColorTransform.Range(Some((0f, 0.25f)), Some((0.25f, 0.75f)), Clamps: true), new(0.40625f, 0.75f, 0.75f, 1f) },
         { Transfer.Gamma.Srgb.Encode, new(0.30968254f, 0.53709873f, 0.64607662f, 1f) },
@@ -36,9 +37,9 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
     [MemberData(nameof(StitchedColors), DisableDiscoveryEnumeration = true)]
     public void UploadingStitchedColorParametersPreservesTheAnalyticResult(ColorTransform transform, Vector4 expected) {
         PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass([new(0.078125f, 0.25f, 0.375f, 1f)], extent);
+        Picture source = TextureSamples.Pass([new(0.078125f, 0.25f, 0.375f, 1f)], extent);
 
-        PixelFrame rendered = MetalRenderer.Rendered(new PixelPass.Point(source, transform), extent).Run();
+        PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Point(source, transform), extent).Run();
 
         Expect.Close([expected], [.. rendered.View.Span], 1e-5f);
     }
@@ -59,9 +60,9 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         ];
         Lut3D cube = Lut3D.From(2, corners, new(-2f, 0f, 4f), new(2f, 8f, 6f)).ThrowIfFail();
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass([new(0f, 3f, 4.5f, 1f), new(-0.5f, 2f, 5f, 1f)], extent);
+        Picture source = TextureSamples.Pass([new(0f, 3f, 4.5f, 1f), new(-0.5f, 2f, 5f, 1f)], extent);
 
-        PixelFrame rendered = MetalRenderer.Rendered(new PixelPass.Point(source, new ColorTransform.Cube(cube, interpolation)), extent).Run();
+        PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Point(source, new ColorTransform.Cube(cube, interpolation)), extent).Run();
 
         Expect.Close([first, second], [.. rendered.View.Span], 1e-5f);
     }
@@ -78,7 +79,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         DisplayDevice device = new(target, Luminance.FromNits(peakNits), target.Gamut);
         ColorTransform forward = ViewTransform.Aces(device).ThrowIfFail().Formed(new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), target);
 
-        PixelFrame rendered = MetalRenderer.Rendered(new PixelPass.Point(TextureSamples.Pass(source, extent), forward), extent).Run();
+        PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Point(TextureSamples.Pass(source, extent), forward), extent).Run();
         Vector4[] pixels = [.. rendered.View.Span];
 
         Assert.Equal(0f, pixels[0].X, 1e-4f);
@@ -92,9 +93,9 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         DistanceField leaf = new DistanceField.Box(new(0.25f, 0.25f), 0f);
         DistanceField field = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Difference(leaf, current, 0.01f));
-        PixelPass pass = new PixelPass.Generated(extent, new ProceduralField.Distance(field, Matrix3x2.Identity));
+        Picture pass = new Picture.Generated(extent, new ProceduralField.Distance(field, Matrix3x2.Identity));
 
-        Expect.FailedReason(MetalRenderer.Rendered(pass, extent).RunSafe(), MetalReason.Overflow);
+        Expect.FailedReason(TestHost.Renderer.Rendered(pass, extent).RunSafe(), MetalReason.Overflow);
     }
 
     [Fact(Timeout = 15000)]
@@ -103,7 +104,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static sample => new Vector4(sample.X, sample.Y, 0.5f, 1f));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[source.Length]);
-        PixelPass pass = new PixelPass.Filtered(new PixelPass.Frame().Exposed(1f), new ImageFilter.Gaussian(2d, WrapMode.Clamp));
+        Picture pass = new Picture.Filtered(new Picture.Frame().Exposed(1f), new ImageFilter.Gaussian(2d, WrapMode.Clamp));
         ConcurrentQueue<double> reported = new();
         TaskCompletionSource terminal = new(TaskCreationOptions.RunContinuationsAsynchronously);
         IProgress<double> progress = new DirectProgress(value => {
@@ -146,9 +147,9 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
             using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[source.Length]);
             ColorTransform transform = ColorTransform.Of([
                 new ColorTransform.Affine(Matrix4x4.CreateScale(coefficients)),
-                new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero),
+                new ColorTransform.Exponent(ExponentStyle.Basic, new(2f)),
             ]);
-            PixelPass pass = new PixelPass.Point(new PixelPass.Frame(), transform);
+            Picture pass = new Picture.Point(new Picture.Frame(), transform);
             using MPSCommandBuffer command = await renderer.Encode(pass, new FrameTextures(input, output, [])).RunAsync(cancellation);
             _ = Interlocked.Increment(ref commands) is 2 && bothEncoded.TrySetResult();
             await bothEncoded.Task.WaitAsync(cancellation);

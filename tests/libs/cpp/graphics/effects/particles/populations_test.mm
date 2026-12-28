@@ -1,4 +1,3 @@
-#import <Metal/MTLBuffer.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -8,14 +7,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <numbers>
-#include <numeric>
 #include <ranges>
-#include <span>
-#include <string_view>
 #include <vector>
 
 #include "metal/image.hpp"
+#include "metal/operation.hpp"
 
 extern "C" {
 #include "graphics/effects/particles/populations.h"
@@ -53,78 +51,73 @@ auto clustered(float size) -> metal_population_parameters {
     };
 }
 
-auto emitted(const imaging::Image& image, const metal_population_parameters& population, std::uint32_t tiles, float contact = 0) -> std::vector<population_element> {
-    const auto emission =
-        image.uniform(population_emission{.population = population, .within = centered, .origin = {-1, -1}, .tile = 2.0F / static_cast<float>(tiles), .clearance = 0, .contact = contact});
-    const auto grid = MTLSizeMake(tiles, tiles, (population.elements.levels * population.elements.layers) + 1);
-    const auto threads = grid.width * grid.height * grid.depth;
-    const auto ranks = test::metal::checked(image.gpu.buffer((threads + 1) * sizeof(std::uint32_t)));
-    const auto run = [&](std::string_view entry, MTLSize size, const std::vector<test::metal::Buffer_binding>& buffers) { test::metal::checked(image.gpu.dispatch(entry, size, buffers)); };
-    run("population_count", grid, {{.index = 0, .buffer = ranks}, {.index = 1, .buffer = emission}});
-    const auto counts = test::metal::buffer_span<std::uint32_t>(ranks);
-    counts.back() = 0;
-    std::exclusive_scan(counts.begin(), counts.end(), counts.begin(), 0U);
-    const auto total = counts.back();
-    REQUIRE(total > population_batch);
-    const auto elements = test::metal::checked(image.gpu.buffer(total * sizeof(population_element)));
-    const auto draw = image.uniform(population_draw{.count = 0, .capacity = total, .groups = {0, 1, 1}});
-    run("population_emit", grid, {{.index = 0, .buffer = elements}, {.index = 1, .buffer = emission}, {.index = 2, .buffer = draw}, {.index = 3, .buffer = ranks}});
-    run("population_part", MTLSizeMake(total, 1, 1), {{.index = 0, .buffer = elements}, {.index = 1, .buffer = emission}, {.index = 2, .buffer = draw}});
-    run("population_drawn", MTLSizeMake(1, 1, 1), {{.index = 0, .buffer = draw}, {.index = 1, .buffer = ranks, .offset = threads * sizeof(std::uint32_t)}});
-    const auto drawn = test::metal::buffer_span<const population_draw>(draw).front();
-    CHECK(drawn.count == total);
-    CHECK(drawn.groups[0] == (total + population_batch - 1) / population_batch);
-    constexpr auto present = [](const population_element& element) static { return element.share > 0; };
-    return test::metal::buffer_span<const population_element>(elements) | std::views::filter(present) | std::ranges::to<std::vector>();
+auto emitted(const metal_population_parameters& population, std::uint32_t tiles, float contact = 0) -> std::vector<population_element> {
+    const test::metal::Operation_stage stage{1U, 1U};
+    effect_population asked{
+        .emission = {.population = population, .within = centered, .origin = {-1, -1}, .tile = 2.0F / static_cast<float>(tiles), .clearance = 0, .contact = contact, .tiles = tiles},
+        .capacity = 0,
+        .reserved = 0
+    };
+    const auto threads = std::size_t{tiles} * tiles * (population.elements.levels * population.elements.layers + 1U);
+    const auto starts = stage.items<std::uint32_t>(effect_population_plan, asked, effect_population_role_starts, (threads / 4U + 1U) * 4U);
+    asked.capacity = starts[threads];
+    REQUIRE(asked.capacity > population_batch);
+    const std::initializer_list<test::metal::Supplied> counted{{effect_population_role_starts, stage.buffer(starts)}};
+    const auto drawn = stage.items<population_draw>(effect_population_plan, asked, effect_population_role_draw, 1U, counted).front();
+    CHECK(drawn.count == asked.capacity);
+    CHECK(drawn.groups[0] == (asked.capacity + population_batch - 1) / population_batch);
+    auto elements = stage.items<population_element>(effect_population_plan, asked, effect_population_role_elements, asked.capacity, counted);
+    std::erase_if(elements, [](const population_element& element) static { return element.share <= 0; });
+    return elements;
+}
+
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Every element belongs to one tile, however finely the region is cut", "[gpu][effects][populations]") {
-    imaging::with_image(1, 1, [](const imaging::Image& image) {
+    @autoreleasepool {
         const auto keys = [&](std::uint32_t tiles) {
-            auto held = emitted(image, clustered(0.004F), tiles) | std::views::transform(&population_element::key) | std::ranges::to<std::vector>();
+            auto held = emitted(clustered(0.004F), tiles) | std::views::transform(&population_element::key) | std::ranges::to<std::vector>();
             std::ranges::sort(held);
             return held;
         };
         const auto coarse = keys(16);
         CHECK(std::ranges::adjacent_find(coarse) == coarse.end());
         CHECK(coarse == keys(37));
-    });
+    }
 }
 
 TEST_CASE("Farther layers are stored first, in the same order every time", "[gpu][effects][populations]") {
-    imaging::with_image(1, 1, [](const imaging::Image& image) {
+    @autoreleasepool {
         auto population = clustered(0.004F);
         population.elements.layers = 3;
         population.elements.recession = 2;
-        const auto held = emitted(image, population, 16);
-        CHECK(std::ranges::equal(held, emitted(image, population, 16), {}, &population_element::key, &population_element::key));
+        const auto held = emitted(population, 16);
+        CHECK(std::ranges::equal(held, emitted(population, 16), {}, &population_element::key, &population_element::key));
         const auto unclustered = [&] {
             population.clusters.density.value = 0;
-            return emitted(image, population, 16);
+            return emitted(population, 16);
         }();
         CHECK(std::ranges::is_sorted(unclustered, {}, &population_element::scale));
-    });
+    }
 }
 
 TEST_CASE("Elements kept in contact never overlap", "[gpu][effects][populations]") {
-    imaging::with_image(1, 1, [](const imaging::Image& image) {
-        const auto held = emitted(image, clustered(0.012F), 32, 1);
+    @autoreleasepool {
+        const auto held = emitted(clustered(0.012F), 32, 1);
         const auto gap = [](const population_element& one, const population_element& other) static { return std::hypot(one.site.x - other.site.x, one.site.y - other.site.y) - one.size - other.size; };
         const auto nearest = [&](std::size_t at) {
             return std::ranges::min(held | std::views::drop(at + 1U) | std::views::transform([&](const population_element& other) { return gap(held[at], other); }));
         };
         CHECK(std::ranges::min(std::views::indices(held.size() - 1U) | std::views::transform(nearest)) >= -1e-6F);
-    });
+    }
 }
 
 TEST_CASE("Pixels carry the light of the stored elements at any resolution", "[native][gpu][effects][populations]") {
     const auto population = clustered(0.0015F);
-    const auto stored = imaging::with_image(1, 1, [&](const imaging::Image& image) {
-        const auto light = [](const population_element& element) static { return std::numbers::pi * double(element.size * element.size * element.gain * element.share); };
-        return std::ranges::fold_left(emitted(image, population, 32) | std::views::transform(light), 0.0, std::plus{});
-    });
+    const auto light = [](const population_element& element) static { return std::numbers::pi * double(element.size * element.size * element.gain * element.share); };
+    const auto stored = std::ranges::fold_left(emitted(population, 32) | std::views::transform(light), 0.0, std::plus{});
     std::ranges::for_each(std::array{24UZ, 96UZ, 384UZ}, [&](std::size_t side) {
         const auto pixel = 2.0F / static_cast<float>(side);
         const auto seen = imaging::with_image(side, side, [&](const imaging::Image& image) {
@@ -143,5 +136,4 @@ TEST_CASE("Pixels carry the light of the stored elements at any resolution", "[n
 }
 
 }
-
 }

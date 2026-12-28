@@ -1,64 +1,89 @@
 #pragma once
 
+#include "graphics/materials/slots.h"
+#include "graphics/materials/stage.h"
+#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "shrinkage.h"
+#include "treads.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
-#endif
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "roughness.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_outline_parts = 8 };
-
-#ifdef __METAL_VERSION__
 constexpr constant float softest_ground = 1.0e4F;
 constexpr constant float hardness_growth = 30.0F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_outline_part {
+typedef struct material_silhouette_part {
     packed_float2 near PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Middle of its near end, to the right and ahead of the middle of the outline, over the length of the outline");
     packed_float2 far PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Middle of its far end");
     float breadth PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Breadth at the near end over that length, 0 for no part");
     float taper PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Breadth at the far end over the near one, 0 for a point");
     float load PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth it presses over the depth of the part that presses deepest");
     uint32_t reserved;
-} material_outline_part;
+} material_silhouette_part;
 
-static_assert(sizeof(material_outline_part) == 32U);
+static_assert(sizeof(material_silhouette_part) == 32U);
 
-typedef struct material_outline {
-    material_outline_part parts MEANING("Rounded bars that make up the outline, as heel, arch and ball, two claws, or a pad and four toes")[material_outline_parts];
+ROWS(material_silhouette_part);
+
+typedef struct material_silhouette {
+    material_silhouette_part_rows parts MEANING("Rounded bars that make up the outline in any order, as heel, arch and ball, two claws, or a pad and four toes");
+    material_guide drawn MEANING("Where no bars do, what draws the outline, as a stroke, a shape or a picture of distances: meters from its edge, below 0 inside. The extent of the field is the page "
+                                 "it is drawn on, its front up");
     float joining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance over which two parts run together, over the length of the outline") USUAL(0.0F, 0.15F);
     float crown PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth lost toward the rim, 0 for a flat face and 1 for a round one") USUAL(0.0F, 1.0F);
 #ifdef __METAL_VERSION__
+    auto stated() const -> bool { return parts.count > 0U || drawn.field != 0U; }
+
     auto operator()(const Dual_vector<2, 2>& place, const float size) const -> struct Outline_sample;
 
     auto measured(const float size) const -> struct Outline_measure;
 #endif
-} material_outline;
+} material_silhouette;
 
-typedef struct material_tread {
-    float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance between the bars that press, 0 for a plain face") USUAL(0.01F, 0.2F);
-    float height PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height the ground keeps in the gaps between them") USUAL(0.001F, 0.04F);
-    float land PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face that presses") USUAL(0.25F, 0.7F);
-    float lean PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Turn of a bar from straight across, both halves trailing from the middle") USUAL(0.0F, 0.8F);
-    float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of one half against the other over the distance between bars");
-    float groove PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance between grooves that run along the face, 0 for none") USUAL(0.01F, 0.06F);
+typedef struct material_indenter {
+    material_silhouette outline MEANING("Outline of a right foot, a hoof, a paw or a stamp, seen from above. The page of the face where none is stated");
+    material_guide face MEANING("Height of its face above its lowest point in meters, as a seal, a coin, a leaf or the palm of a hand in a picture, on a page of its own with the front up");
+    material_tread tread MEANING("Bars and grooves of a sole or a tire");
+    float length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of it, its outline and its face drawn to that length, 0 for a wheel, a roller or a tooth that runs on") USUAL(0.0F, 0.32F);
+    float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Breadth of what runs on") USUAL(0.015F, 0.7F);
+    float pressure PARAMETER(parameter_unit_pascal, 0.0F, 1.0e10F, "Pressure under the part that presses deepest") USUAL(20000.0F, 700000.0F);
 #ifdef __METAL_VERSION__
-    auto operator()(const Dual<2>& along, const Dual<2>& across) const -> Dual<2>;
+    auto active() const -> bool { return pressure * metal::max(length, width) > 0.0F; }
+
+    auto rolling() const -> bool { return length <= 0.0F; }
+
+    auto page() const -> float2 { return float2(face.extent) * (rolling() ? 1.0F : safe_div(length, face.extent.y)); }
+
+    auto measured() const -> struct Outline_measure;
+
+    auto pressed(const struct Impression& before, const Dual_vector<2, 2>& place, const struct Impression_section& section, const Dual<2>& ragged, const uint name, const float rest = 0.0F) const
+        -> struct Impression;
 #endif
-} material_tread;
+} material_indenter;
 
 typedef struct material_bearing {
-    float pressure PARAMETER(parameter_unit_pascal, 0.0F, 1.0e9F, "Pressure that sinks a foot one centimeter into the ground while loose and dry, 0 for ground nothing marks")
+    float pressure PARAMETER(parameter_unit_pascal, 0.0F, 1.0e10F, "Pressure that sinks a foot one centimeter into the ground while loose and dry, 0 for ground nothing marks")
         USUAL(5000.0F, 2000000.0F);
     float stiffening PARAMETER(parameter_unit_one, 0.05F, 4.0F, "Exponent of pressure against depth, near 1 for dry sand and near 0.2 for wet clay that keeps giving") USUAL(0.2F, 1.2F);
     float softening PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Fall of the logarithm of that pressure as water fills the pores") USUAL(0.0F, 6.0F);
     float packing PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Rise of the logarithm of that pressure once traffic packed the ground") USUAL(0.0F, 3.0F);
+    float recovery PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the depth that springs back once the load is gone, 0 for mud and near 1 for rubber") USUAL(0.0F, 0.98F);
     float firm PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth down to a firm base nothing sinks into, 0 for none") USUAL(0.02F, 0.3F);
     float repose PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Steepest slope loose dry grains rest at") USUAL(0.52F, 0.79F);
     float standing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Height of an upright wall the ground holds at its best moisture") USUAL(0.0F, 1.0F);
@@ -66,96 +91,136 @@ typedef struct material_bearing {
     float heave PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pressed volume that rises beside a mark, the rest packing under it") USUAL(0.0F, 0.6F);
     float crumb PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Size of the crumbs an edge breaks into") USUAL(0.0F, 0.01F);
 #ifdef __METAL_VERSION__
+    static auto met(const Dual<2>& hardness, const Dual<2>& moisture, const Dual<2>& wetness) -> struct material_bearing;
+
     auto under(const float load, const float breadth, const Dual<2>& moisture, const Dual<2>& packed) const -> struct Impression_section;
+
+    auto crumbled(const Surface_location at, const float breadth, const uint seed) const -> Dual<2>;
 
     auto hardness(const Dual<2>& moisture, const Dual<2>& packed) const -> Dual<2>;
 
-    static auto met(const Dual<2>& hardness, const Dual<2>& moisture) -> struct material_bearing;
-
     auto closed(const Dual<2>& packed) const -> Dual<2>;
+
+    auto settled(const Surface_state held, const struct Impression& left) const -> Surface_state;
 #endif
 } material_bearing;
 
+typedef struct material_imprint {
+    material_indenter indenter;
+    packed_float2 place PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where its middle came down, to the right and down");
+    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction its front points in, or a wheel or a roller runs in");
+    float load PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Pressure over the usual one of what presses") USUAL(0.5F, 3.0F);
+    uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 for its mirror image, as a left hand of a right one");
+} material_imprint;
+
+ROWS(material_imprint);
+
+typedef struct ROLE(finish, 0.4F) material_imprints {
+    material_imprint_rows marks MEANING("What was pressed in, in the order it was done, each meeting the ground as the ones before it left it");
+    material_bearing strength MEANING("Strength of what they press into, taken from its hardness and its water where no pressure is stated");
+    material_shrinkage breaking MEANING("How plates that had dried, or a crust of the depth stated, break under them");
+    float wetness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores water filled as they pressed, where the ground was wetter then than now");
+    uint32_t seed SEED("Draw of the crumbs");
+    STAGE
+} material_imprints;
+
 #ifdef __METAL_VERSION__
+
+struct Outline_sample {
+    Dual<2> edge MEANING("Meters outside the outline");
+    Dual<2> load MEANING("Depth it presses here over the depth of the part that presses deepest");
+    Dual<2> radius MEANING("Meters from the edge to the middle of the part");
+
+    auto joined(const Outline_sample& next, const float reach) const -> Outline_sample {
+        constexpr float settled = 16.0F;
+        const float rounding = 0.25F * reach;
+        const auto run_together = [&] {
+            const Dual<2> share = 1.0F / (1.0F + exp((next.edge - edge) * (1.0F / rounding)));
+            return Outline_sample{-exponential_maximum(-edge, -next.edge, rounding), mix(load, next.load, share), mix(radius, next.radius, share)};
+        };
+        const auto nearer = [&] { return next.edge.value < edge.value ? next : *this; };
+        return metal::abs(edge.value - next.edge.value) < settled * rounding ? run_together() : nearer();
+    }
+};
+
+struct Outline_measure {
+    float area MEANING("Square meters it covers, or square meters for each meter run");
+    float girth MEANING("Meters around it, or edges for each meter run");
+    float reach MEANING("Meters from its middle to the farthest place on its edge");
+    float breadth MEANING("Meters across it, which carry its load");
+};
 
 struct Impression {
     Dual<2> rise MEANING("Height over the untouched face, averaged over the pressed part and the rest");
     Dual<2> pressed MEANING("Share of the area pressed");
+    Dual<2> wall MEANING("Meters to the wall of the nearest mark, below 0 inside it") = INFINITY;
+    float depth MEANING("Meters the wall around this place reaches down") = 0.0F;
+    uint name MEANING("Draw of the mark this place lies in, 0 outside all of them") = 0U;
+
+    auto bounded(const Dual<2>& edge, const float deep, const uint mark) const -> Impression {
+        const bool inside = mark != 0U;
+        const bool nearer = inside || metal::abs(edge.value) < metal::abs(wall.value);
+        return with<&Impression::wall, &Impression::depth, &Impression::name>(*this, select(wall, edge, nearer), inside ? deep : depth, inside ? mark : name);
+    }
 
     auto joined(const Impression& next, const float ridge = 0.0F) const -> Impression {
         const Dual<2> first = rise * next.pressed;
         const Dual<2> second = next.rise * pressed;
         const float width = ridge * pressed.value * next.pressed.value;
         const float side = first.value > 0.0F && second.value > 0.0F ? 1.0F : -1.0F;
-        const auto rounded = [&] {
-            const Dual<2> share = saturate(0.5F + (second - first) * (0.5F * side / width)).without_unresolved_variance();
-            return mix(first, second, share) + share * (1.0F - share) * (side * width);
-        };
-        const auto farther = [&] { return side > 0.0F ? max(first, second) : min(first, second); };
-        const Dual<2> shared = metal::abs(first.value - second.value) < width ? rounded() : farther();
-        return {rise * (1.0F - next.pressed) + next.rise * (1.0F - pressed) + shared, pressed + next.pressed * (1.0F - pressed)};
+        const Dual<2> farther = exponential_maximum(side * first, side * second, width, 0.0F) * side;
+        return with<&Impression::rise, &Impression::pressed>(*this, rise * (1.0F - next.pressed) + next.rise * (1.0F - pressed) + farther, pressed + next.pressed * (1.0F - pressed))
+            .bounded(next.wall, next.depth, next.name);
     }
-};
 
-struct Outline_sample {
-    Dual<2> edge;
-    Dual<2> load;
-    Dual<2> radius;
-
-    auto joined(const Outline_sample& next, const float reach) const -> Outline_sample {
-        const auto run_together = [&] {
-            const Dual<2> share = saturate(0.5F + 0.5F * (edge - next.edge) / reach);
-            return Outline_sample{mix(edge, next.edge, share) - share * (1.0F - share) * reach, mix(load, next.load, share), mix(radius, next.radius, share)};
-        };
-        const auto nearer = [&] { return next.edge.value < edge.value ? next : *this; };
-        return metal::abs(edge.value - next.edge.value) < reach ? run_together() : nearer();
+    auto marked(const Surface_state held) const -> Surface_state {
+        const Dual<2> edge = metal::isfinite(wall.value) ? max(held.edge, -abs(wall)) : held.edge;
+        const bool parted = name != 0U && depth > 0.0F && 2.0F * depth >= held.pieces.within.depth;
+        return held.with<&Surface_state::edge, &Surface_state::pieces>(edge, parted ? held.pieces.parted(name, depth) : held.pieces);
     }
-};
-
-struct Outline_measure {
-    float area;
-    float girth;
-    float reach;
 };
 
 struct Impression_section {
     Dual<2> depth;
-    Dual<2> wall;
-    Dual<2> rim = 0.0F;
-    float spill = 1.0F;
+    Dual<2> wall MEANING("Slope its walls stand at");
+    Dual<2> rim MEANING("Height the ground pushed up beside it stands at its edge") = 0.0F;
+    float spill MEANING("Slope that ground falls away at") = 1.0F;
 
     auto reach() const -> float { return safe_div(-metal::log(unseen_energy) * rim.value, spill); }
 
-    template <typename Floor>
-    auto over(const Dual<2>& edge, const Floor floor) const -> Impression {
-        const Dual<2> inside = coverage(edge);
+    auto over(const Impression& before, const Dual<2>& edge, const Dual<2>& kept, const float rest) const -> Impression {
+        const Dual<2> inside = shape_coverage(edge);
+        const Dual<2> level = rest - depth;
+        const Dual<2> reached = shape_coverage(level - before.rise);
+        const Dual<2> heaved = rim * reached;
         const auto sunk = [&] {
-            const float side = depth.value < 0.0F ? 1.0F : -1.0F;
-            const Dual<2> bottom = floor(abs(depth)) - abs(depth);
-            const Dual<2> face = edge * wall + rim;
-            return side * -mix(bottom, face, coverage(bottom - face));
+            const Dual<2> floor = level + kept;
+            const Dual<2> brink = before.rise + heaved;
+            const Dual<2> bank = brink + edge * wall;
+            return min(mix(floor, bank, shape_coverage(floor - bank)), brink);
         };
-        const auto pushed = [&] { return exp(max(edge, 0.0F) * (-spill) / rim) * rim; };
-        const Dual<2> beside = inside.value < 1.0F && rim.value * spill > 0.0F ? pushed() : Dual<2>();
-        return {inside.value > 0.0F ? mix(beside, sunk(), inside) : beside, inside};
+        const auto pushed = [&] { return before.rise + exp(max(edge, 0.0F) * (-spill) / rim) * heaved; };
+        const Dual<2> beside = inside.value < 1.0F && rim.value * spill > 0.0F ? pushed() : before.rise;
+        const Dual<2> met = kept.value < depth.value ? inside * reached * shape_coverage(kept - depth) : Dual<2>();
+        return with<&Impression::rise, &Impression::pressed>(before, inside.value > 0.0F ? mix(beside, sunk(), inside) : beside, before.pressed + met * (1.0F - before.pressed));
     }
 
     auto mean(const Outline_measure outline) const -> float2 {
-        const float level = metal::abs(depth.value);
-        const float wound = metal::copysign(1.0F, -depth.value);
-        const float taken = metal::max(level * outline.area - safe_div(0.5F * outline.girth * level * level, wall.value), 0.0F);
+        const float taken = metal::max(depth.value * outline.area - safe_div(0.5F * outline.girth * depth.value * depth.value, wall.value), 0.0F);
         const float thrown = safe_div(outline.girth * rim.value * rim.value, spill);
-        const float walls = (level + rim.value) * metal::min(wall.value, safe_div(1.0F, wall.value));
-        return safe_div(float2(wound * taken + thrown, outline.girth * (walls + 0.5F * spill * rim.value)), float2(outline.area));
+        const float walls = (depth.value + rim.value) * metal::min(wall.value, safe_div(1.0F, wall.value));
+        return safe_div(float2(thrown - taken, outline.girth * (walls + 0.5F * spill * rim.value)), float2(outline.area));
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [OUTLINE]
+// --- [SILHOUETTE]
 
-inline auto material_outline::operator()(const Dual_vector<2, 2>& place, const float size) const -> Outline_sample {
-    const auto barred = [&](const material_outline_part part) {
+static inline auto drawn_page(const Dual_vector<2, 2>& place, const float scale) -> Surface_location { return Surface_location::of(Dual_vector<3, 2>{{{place[0] * scale, place[1] * -scale, 0.0F}}}); }
+
+inline auto material_silhouette::operator()(const Dual_vector<2, 2>& place, const float size) const -> Outline_sample {
+    const auto barred = [&](const material_silhouette_part part) {
         const float2 start = float2(part.near) * size;
         const float2 run = float2(part.far) * size - start;
         const float square = metal::length_squared(run);
@@ -164,47 +229,97 @@ inline auto material_outline::operator()(const Dual_vector<2, 2>& place, const f
         const Dual<2> radius = (along * (part.taper - 1.0F) + 1.0F) * (0.5F * part.breadth * size);
         return Outline_sample{length(from[0] - along * run.x, from[1] - along * run.y) - radius, part.load, radius};
     };
-    return fold(Steps<material_outline_parts>(), Outline_sample{INFINITY, 0.0F, 0.0F}, [&](const uint index, const Outline_sample held) {
-        return parts[index].breadth > 0.0F ? held.joined(barred(parts[index]), joining * size) : held;
-    });
+    const auto traced = [&] {
+        const float2 page(drawn.extent);
+        const float scale = safe_div(size, page.y, 1.0F);
+        return Outline_sample{drawn(drawn_page(place, 1.0F / scale)) * scale, 1.0F, 0.5F * scale * metal::min(page.x, page.y)};
+    };
+    const Outline_sample clear{INFINITY, 0.0F, 0.0F};
+    const auto gathered = [&] {
+        return fold(Steps<field_rows_limit>(parts.count), clear, [&](const uint index, const Outline_sample& held) {
+            const material_silhouette_part part = parts.first[index];
+            return part.breadth > 0.0F ? held.joined(barred(part), joining * size) : held;
+        });
+    };
+    return parts.count > 0U ? gathered() : drawn.field != 0U ? traced() : clear;
 }
 
-inline auto material_outline::measured(const float size) const -> Outline_measure {
-    const Outline_measure whole = fold(Steps<material_outline_parts>(), Outline_measure{}, [&](const uint index, const Outline_measure held) {
-        const material_outline_part part = parts[index];
-        const float2 radii = 0.5F * part.breadth * float2(1.0F, part.taper);
-        const float run = metal::distance(float2(part.near), float2(part.far));
-        const float farthest = metal::max(metal::length(float2(part.near)) + radii.x, metal::length(float2(part.far)) + radii.y);
-        const auto added = [&] {
-            return Outline_measure{
-                held.area + 0.5F * M_PI_F * metal::length_squared(radii) + run * (radii.x + radii.y), held.girth + M_PI_F * (radii.x + radii.y) + 2.0F * run, metal::max(held.reach, farthest)
-            };
+inline auto material_silhouette::measured(const float size) const -> Outline_measure {
+    const auto barred = [&](const uint index, const Outline_measure held) {
+        const material_silhouette_part part = parts.first[index];
+        const float2 radii = 0.5F * part.breadth * size * float2(1.0F, part.taper);
+        const float run = metal::distance(float2(part.near), float2(part.far)) * size;
+        const float farthest = metal::max(metal::length(float2(part.near)) * size + radii.x, metal::length(float2(part.far)) * size + radii.y);
+        return Outline_measure{
+            held.area + 0.5F * M_PI_F * metal::length_squared(radii) + run * (radii.x + radii.y),
+            held.girth + M_PI_F * (radii.x + radii.y) + 2.0F * run,
+            metal::max(held.reach, float(part.breadth > 0.0F) * farthest),
+            0.0F
         };
-        return part.breadth > 0.0F ? added() : held;
-    });
-    return {whole.area * size * size, whole.girth * size, whole.reach * size};
+    };
+    const auto traced = [&] {
+        constexpr uint side = 4U;
+        const float2 page = float2(drawn.extent) * safe_div(size, drawn.extent.y);
+        const float2 cell = page / float(side);
+        return fold(Steps<side * side>(), Outline_measure{.reach = 0.5F * metal::length(page)}, [&](const uint index, const Outline_measure held) {
+            const float2 middle = (float2(index % side, index / side) + 0.5F) * cell - 0.5F * page;
+            const Dual_vector<2, 2> place{{{Dual<2>(middle.x, float2(cell.x, 0.0F)), Dual<2>(middle.y, float2(0.0F, cell.y))}}};
+            const Dual<2> covered = shape_coverage((*this)(place, size).edge);
+            const float area = cell.x * cell.y;
+            return with<&Outline_measure::area, &Outline_measure::girth>(held, held.area + covered.value * area, held.girth + metal::length(covered.slope / cell) * area);
+        });
+    };
+    const Outline_measure whole = parts.count > 0U ? fold(Steps<field_rows_limit>(parts.count), Outline_measure{}, barred) : drawn.field != 0U ? traced() : Outline_measure{};
+    return with<&Outline_measure::breadth>(whole, metal::sqrt(whole.area));
 }
 
-// --- [TREAD]
+// --- [INDENTER]
 
-inline auto material_tread::operator()(const Dual<2>& along, const Dual<2>& across) const -> Dual<2> {
-    constexpr float flank = 0.12F;
-    const Place<2, 2, true> face{.pixel = metal::float2x2(1.0F)};
-    const auto gapped = [&](const Dual<2>& phase, const float open) {
-        const float ramp = metal::min(flank, 0.5F * open);
-        return face.averaged(wave_form(ramp, open - 2.0F * ramp, ramp), phase - metal::floor(phase.value));
-    };
-    const auto barred = [&] {
-        const Dual<2> trailing = (along + abs(across) * metal::tan(lean)) / pitch;
-        const Dual<2> even = gapped(trailing, 1.0F - land);
-        return stagger > 0.0F ? mix(gapped(trailing + stagger, 1.0F - land), even, coverage(across)) : even;
-    };
-    const Dual<2> gaps = pitch > 0.0F ? barred() : Dual<2>();
-    const Dual<2> grooves = groove > 0.0F ? gapped(across / groove, 0.5F * (1.0F - land)) : Dual<2>();
-    return height * max(gaps, grooves);
+inline auto material_indenter::measured() const -> Outline_measure {
+    const float2 sides = page();
+    const Outline_measure whole{sides.x * sides.y, 2.0F * (sides.x + sides.y), 0.5F * metal::length(sides), metal::min(sides.x, sides.y)};
+    return rolling() ? Outline_measure{width, 2.0F, 0.5F * width, width} : outline.stated() ? outline.measured(length) : whole;
 }
 
-// --- [GROUND_STRENGTH]
+inline auto material_indenter::pressed(const Impression& before, const Dual_vector<2, 2>& place, const Impression_section& section, const Dual<2>& ragged, const uint name, const float rest) const
+    -> Impression {
+    const float2 sides = page();
+    const auto paged = [&] { return Outline_sample{max(abs(place[0]) - 0.5F * sides.x, abs(place[1]) - 0.5F * sides.y), 1.0F, 0.5F * metal::min(sides.x, sides.y)}; };
+    const Outline_sample found = rolling() ? Outline_sample{abs(place[0]) - 0.5F * width, 1.0F, 0.5F * width} : outline.stated() ? outline(place, length) : paged();
+    const Dual<2> edge = found.edge + ragged;
+    const auto engraved = [&] {
+        const float turned = rolling() ? sides.y * metal::rint(safe_div(place[1].value, sides.y)) : 0.0F;
+        return max(face(drawn_page({{{place[0], place[1] - turned}}}, safe_div(face.extent.y, sides.y, 1.0F))), 0.0F);
+    };
+    const auto landed = [&] {
+        const Dual<2> domed = outline.crown * squared(saturate(1.0F + found.edge / max(found.radius, finest_relief)));
+        const Dual<2> relief = tread(place[1], place[0]) + (face.field != 0U ? engraved() : Dual<2>());
+        const Dual<2> kept = min(section.depth * (1.0F - found.load * (1.0F - domed)) + relief, section.depth);
+        const Impression left = section.over(before, edge, kept, rest);
+        const bool walled = rolling() || outline.stated();
+        return left.bounded(walled ? edge : Dual<2>(INFINITY), section.depth.value, walled && edge.value < 0.0F ? name | 1U : 0U);
+    };
+    return section.depth.value > 0.0F && edge.value < section.reach() + metal::length(edge.slope) ? landed() : before;
+}
+
+// --- [BEARING]
+
+inline auto material_bearing::met(const Dual<2>& hardness, const Dual<2>& moisture, const Dual<2>& wetness) -> material_bearing {
+    constexpr float firm_earth = 0.15F;
+    const float cohesion = hardness.value / firm_earth;
+    const float bound = metal::saturate(cohesion + wetness.value);
+    const float softened = 3.0F * metal::saturate(cohesion) * (1.0F - metal::smoothstep(0.2F, 0.3F, hardness.value));
+    return {
+        .pressure = softest_ground * metal::exp(hardness_growth * hardness.value + softened * moisture.value),
+        .stiffening = metal::mix(1.1F, 0.5F, bound),
+        .softening = softened,
+        .repose = 0.6F,
+        .standing = 0.5F * bound,
+        .binding = bound,
+        .heave = 0.35F * wetness.value,
+        .crumb = 0.004F * bound * (1.0F - wetness.value)
+    };
+}
 
 inline auto material_bearing::under(const float load, const float breadth, const Dual<2>& moisture, const Dual<2>& packed) const -> Impression_section {
     constexpr float reference = 0.01F;
@@ -214,7 +329,7 @@ inline auto material_bearing::under(const float load, const float breadth, const
     const auto sunk = [&] {
         const Dual<2> excess = (moisture * softening - packed * packing + metal::log(load / pressure)) / stiffening;
         const Dual<2> free = reference * exp(max(min(excess, extreme), -extreme));
-        return firm > 0.0F ? free / (1.0F + free / firm) : free;
+        return (firm > 0.0F ? free / (1.0F + free / firm) : free) * (1.0F - recovery);
     };
     const Dual<2> depth = load * pressure * stiffening > 0.0F ? sunk() : Dual<2>();
     const auto formed = [&] {
@@ -225,28 +340,58 @@ inline auto material_bearing::under(const float load, const float breadth, const
     return depth.value > 0.0F ? formed() : Impression_section{0.0F, 1.0F};
 }
 
+inline auto material_bearing::crumbled(const Surface_location at, const float breadth, const uint seed) const -> Dual<2> {
+    return crumb > 0.0F ? rough(at, breadth, brownian, seed) * (0.5F * crumb) : Dual<2>();
+}
+
 inline auto material_bearing::hardness(const Dual<2>& moisture, const Dual<2>& packed) const -> Dual<2> {
     return saturate((metal::log(metal::max(pressure, softest_ground) / softest_ground) + packed * packing - moisture * softening) / hardness_growth);
 }
 
-inline auto material_bearing::met(const Dual<2>& hardness, const Dual<2>& moisture) -> material_bearing {
-    constexpr float firm_earth = 0.15F;
-    const float bound = metal::saturate(hardness.value / firm_earth + moisture.value);
-    return {
-        .pressure = softest_ground * metal::exp(hardness_growth * hardness.value),
-        .stiffening = metal::mix(1.1F, 0.5F, bound),
-        .packing = 1.0F,
-        .repose = 0.6F,
-        .standing = 0.5F * bound,
-        .binding = bound,
-        .heave = 0.35F * moisture.value,
-        .crumb = 0.004F * bound * (1.0F - moisture.value)
-    };
-}
-
 inline auto material_bearing::closed(const Dual<2>& packed) const -> Dual<2> {
     constexpr float stiffer = 10.0F;
-    return 1.0F - packed * (1.0F - metal::exp(-packing / stiffer));
+    return 1.0F - packed * -expm1(-packing / stiffer);
+}
+
+inline auto material_bearing::settled(const Surface_state held, const Impression& left) const -> Surface_state {
+    return left.marked(held)
+        .with<&Surface_state::hardness, &Surface_state::pores, &Surface_state::wear>(
+            saturate(held.hardness + left.pressed * (packing / hardness_growth)), held.pores * closed(left.pressed), metal::max(held.wear, left.pressed.value))
+        .raised(left.rise);
+}
+
+// --- [IMPRINTS]
+
+inline auto material_imprints::operator()(const Surface_state held) const -> Surface_state {
+    const Dual<2> damp = max(held.moisture.field(), wetness);
+    const material_bearing ground = strength.pressure > 0.0F ? strength : material_bearing::met(held.hardness, held.moisture.field(), damp);
+    const float2 period = held.period.length;
+
+    const auto pressed = [&](const uint index, const Impression& before, const Surface_location at, const auto resting) {
+        const material_imprint mark = marks.first[index];
+        const float2 ahead = bearing(mark.direction);
+        const float2 aside = at.point.xy - float2(mark.place);
+        const Surface_location own = with<&Surface_location::point>(at, float3(aside - period * metal::rint(safe_div(aside, period)), 0.0F));
+        const Dual_vector<2, 2> place{{{plane_axis(own, float2(-ahead.y, ahead.x)) * (mark.mirrored != 0U ? -1.0F : 1.0F), plane_axis(own, ahead)}}};
+        const Outline_measure print = mark.indenter.measured();
+        const Impression_section section = ground.under(mark.indenter.pressure * mark.load, print.breadth, damp, before.pressed);
+        const float reach = print.reach + section.reach() + ground.crumb + at.footprint();
+        const bool rolling = mark.indenter.rolling();
+        const auto landed = [&] {
+            const float rest = rolling ? 0.0F : resting(index, float3(float2(mark.place), at.point.z));
+            return mark.indenter.pressed(before, place, section, ground.crumbled(at, print.breadth, branch(seed, index)), branch(seed, index), rest);
+        };
+        return (rolling ? metal::abs(place[0].value) : metal::length(place.value())) < reach ? landed() : before;
+    };
+    const auto level = [](const uint, const float3) { return 0.0F; };
+    const auto resting = [&](const uint index, const float3 middle) {
+        const Surface_location under{middle, float3(0.0F), float3(0.0F)};
+        return fold(Steps<field_rows_limit>(index), Impression{}, [&](const uint earlier, const Impression& before) { return pressed(earlier, before, under, level); }).rise.value;
+    };
+
+    const Impression left = fold(Steps<field_rows_limit>(marks.count), Impression{}, [&](const uint index, const Impression& before) { return pressed(index, before, held.site, resting); });
+    const Surface_state crushed = breaking.broken(held, left.pressed, [](const Surface_state plate, const Fractured&) { return plate; });
+    return left.rise.value != 0.0F || left.pressed.value > 0.0F || metal::isfinite(left.wall.value) ? ground.settled(crushed, left) : held;
 }
 
 #endif

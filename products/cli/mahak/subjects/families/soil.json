@@ -1,6 +1,6 @@
 [
-    { "name": "cracked-clay-wet", "reference": "Cracked Clay Ground_12358_Poliigon", "width": 2.5, "formed": [{ "stage": "material_soil", "base": "drying_clay" }] },
-    { "name": "cracked-playa", "reference": "Cracked Clay Playa Dry Lakebed Ground_12355_Poliigon", "width": 2.5, "formed": [{ "stage": "material_soil", "base": "playa" }] },
-    { "name": "laterite-topsoil", "reference": "Loose Laterite Topsoil, Red Brown_11117_Poliigon", "width": 2.5, "formed": [{ "stage": "material_soil", "base": "laterite" }] },
-    { "name": "mixed-loose", "reference": "Loose Mixed Soil And Crushed Aggregate Earth, Brown_11789_Poliigon", "width": 2.5, "formed": [{ "stage": "material_soil", "base": "loose_earth" }] }
+    { "name": "cracked-clay-wet", "reference": "Cracked Clay Ground_12358_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "drying_clay" }] },
+    { "name": "cracked-playa", "reference": "Cracked Clay Playa Dry Lakebed Ground_12355_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "playa" }] },
+    { "name": "laterite-topsoil", "reference": "Loose Laterite Topsoil, Red Brown_11117_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "laterite" }] },
+    { "name": "mixed-loose", "reference": "Loose Mixed Soil And Crushed Aggregate Earth, Brown_11789_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "loose_earth" }] }
 ]

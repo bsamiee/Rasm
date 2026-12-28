@@ -16,14 +16,14 @@ Manifest feature `benchmark` installs the runner and its dependencies. The overl
 
 Measurement requirements constrain the alternatives.
 
-| [INDEX] | [PACKAGE]                          | [REASON]                                  |
-| :-----: | :--------------------------------- | :---------------------------------------- |
-|  [01]   | `nanobench`                        | Epoch timing cannot take GPU sample durations                   |
-|  [02]   | Catch2 `BENCHMARK`                 | No GPU clock input or native JSON samples                 |
-|  [03]   | `--benchmark_perf_counters`        | Linux performance events require `libpfm`  |
-|  [04]   | `MemoryManager`, `ProfilerManager` | Extra passes inside the timed process     |
-|  [05]   | `tools/compare.py`                 | Runs each build in one block |
-|  [06]   | `heaptrack`, Valgrind              | No arm64 macOS build                      |
+| [INDEX] | [PACKAGE]                          | [REASON]                                      |
+| :-----: | :--------------------------------- | :-------------------------------------------- |
+|  [01]   | `nanobench`                        | Epoch timing cannot take GPU sample durations |
+|  [02]   | Catch2 `BENCHMARK`                 | No GPU clock input or native JSON samples     |
+|  [03]   | `--benchmark_perf_counters`        | Linux performance events require `libpfm`     |
+|  [04]   | `MemoryManager`, `ProfilerManager` | Extra passes inside the timed process         |
+|  [05]   | `tools/compare.py`                 | Runs each build in one block                  |
+|  [06]   | `heaptrack`, Valgrind              | No arm64 macOS build                          |
 
 ## [02]-[LAYOUT]
 
@@ -42,6 +42,8 @@ tests/
 - `tests/CMakeLists.txt` lists each suite under the systems of its library
 - `add_benchmark`, `add_metal_benchmark` and `add_rhino_benchmark` compile every source and header of the folder into one executable
 - `add_metal_benchmark(<target> LIBRARIES <packages>...)` compiles the kernels of the packages it links into the shader library beside the executable
+- Implementations of one operation are variants of one case in one executable. Link both packages
+- Builds of the same shaders under different flags take one `add_metal_benchmark` call each with `OPTIONS <flags>...`
 - Rename a benchmark project in the commit renaming its package, as the merge base holds no suite of the new name to compare with
 - Cases take `<package>/<operation>[/<variant>]` in `snake_case`, and `ArgName` names each parameter (`handles/find/shuffled/count:16384`)
 - Functions a `.mm` file alone defines are measured through their declared caller
@@ -76,11 +78,11 @@ Rhino cases reaching documents, render windows, or geometry a running Rhino inst
 
 Each round starts one process for time and a second under `context.counting_environment` for counts, as counting slows measured code:
 
-| [INDEX] | [PROCESS] | [METRICS]                                                                                                |
-| :-----: | :-------- | :------------------------------------------------------------------------------------------------------- |
-|  [01]   | Plain     | `instructions`, `cycles`, `energy_nj`, `branch_misses`, `cache_misses`, `wall_ns`, `cpu_ns`              |
-|  [02]   | Counting  | `alloc_count`, `alloc_bytes`, `live_bytes`, `peak_bytes`, `footprint_bytes`, `lock_contention`, `objc_*` |
-|  [03]   | GPU cases | `gpu_ns`, `encode_ns`, `cpu_wait_ns`, `gpu_stall_ns`, `gpu_allocated_bytes`                              |
+| [INDEX] | [PROCESS] | [METRICS]                                                                                                  |
+| :-----: | :-------- | :--------------------------------------------------------------------------------------------------------- |
+|  [01]   | Plain     | `instructions`, `cycles`, `energy_nj`, `branch_misses`, `cache_misses`, `wall_ns`, `cpu_ns`                |
+|  [02]   | Counting  | `alloc_count`, `alloc_bytes`, `live_bytes`, `peak_bytes`, `footprint_bytes`, `lock_contention`, `objc_*`   |
+|  [03]   | GPU cases | `gpu_ns`, `encode_ns`, `cpu_wait_ns`, `gpu_stall_ns`, `gpu_allocated_bytes`                                |
 |  [04]   | Pipelines | `pipeline_archive_bytes`, `threads_per_threadgroup`, `threadgroup_bytes`, `render_imageblock_sample_bytes` |
 
 - `alloc_count`, `live_bytes`, and `gpu_allocated_bytes` tolerate no growth over the merge base
@@ -95,14 +97,22 @@ Each case group names the production change that turns it red:
 - `handles/find/*`: `Slot_map::find` adding an indirection or check per lookup, or slots spanning more cache lines (`cpu_ns`)
 - `handles/{add,take_add,entries}`: `Slot_map` allocating per insert, leaving freed slots unused, or visiting free slots (`cpu_ns`, `alloc_count`)
 - `denoising/*`: denoiser staging a plane copy, adding an OIDN command buffer, or allocating per request (`gpu_ns`, `gpu_passes`)
+- `effects/layer/*`: glass panels over a 4K page reading the layer more than once for what passes, shaping pixels no panel covers, or softening a layer no panel blurs (`gpu_ns`, `gpu_peak_bytes`)
 - `imaging/*`: kernel doing more work per pixel, spilling registers, or growing its pipeline archive (`gpu_ns`, `threads_per_threadgroup`, `pipeline_archive_bytes`)
+- `imaging/{blur,path_blur}/*`: reads that grow with the reach in place of levels and filled gaps (`gpu_ns`), or a full-size picture more between passes (`gpu_peak_bytes`)
+- `imaging/{defocus,diffraction}/*`: one wide radius widening the search of every pixel, a level or transform added to the plan (`gpu_ns`), or more scratch pictures held (`gpu_peak_bytes`)
 - `materials/bake/*`: stage evaluating more noise, neighbors or fractures per texel (`gpu_ns`), a bake holding more scratch textures (`gpu_peak_bytes`), or a picture moving away from its measured reference (`look_distance`)
 - `materials/build/*`: stage or stitched chain compiling into more code (`wall_ns`)
+- `reconstruction/view/{enlarged,interpolated}`: view rendered at a third copying a texture MetalFX can use in place, or making its effect again for each frame (`gpu_ns`)
+- `scheduling/{sum,compaction,sort,index}`: ordering on the GPU adding a pass or a level, spilling registers, or holding more scratch memory (`gpu_ns`, `gpu_peak_bytes`)
 - `vector/*`: tiled coverage binning more segments per tile, adding a pass, or enlarging threadgroup memory (`gpu_ns`, `threadgroup_bytes`)
 - `events/deliver_to`: Rhino event delivery copying, retaining, or allocating per selection change (`cpu_ns`, `alloc_count`, `objc_retain`)
 - `widgets/display_list_*`: display list edits revalidating, copying, or resolving rows the edit leaves alone (`cpu_ns`)
 - `widgets/resolve_candidates`: label declutter comparing candidates beyond its neighborhood, or allocating per resolve (`cpu_ns`, `alloc_count`)
 - `widgets/pick`, `widgets/attract/*`: picking or attraction testing parts past their bounds, or a list per query (`cpu_ns`)
+- `meshes/{shape,clusters}`: mesh preparation or its curvature tree passing over the triangles once more, or copying rows it could keep (`wall_ns`, `alloc_bytes`)
+- `meshes/{sites,curvature,openness,drainage}`: search opening more clusters, casting more rays or following drops past their end per texel (`wall_ns`)
 - `modeling/{morph_apply,cage_refine}/*`: cage evaluated per point, or control points copied per call (`cpu_ns`, `alloc_bytes`)
+- `modeling/{mesh_difference,subd_copies}/workers:*`: cuts or edits of separate pieces waiting for each other (`wall_ns` at 4 workers), or a piece copied more than once per call (`cpu_ns`)
 - `render/channel_{read,write}`: channel transfer converting or copying per pixel in place of one span (`cpu_ns`, `alloc_bytes`)
 - `viewport/depth_scene_render`: depth scene rendering rebuilding its meshes or buffers per frame (`wall_ns`, `cpu_ns`, `alloc_bytes`)

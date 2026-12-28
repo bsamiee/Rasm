@@ -1,9 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using BitFaster.Caching.Lru;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Media;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -26,6 +26,7 @@ internal sealed record RoleStyle {
     internal ViewStyle Cascaded { get; }
     internal SolvedType Type { get; }
     internal TextFace Face { get; }
+    internal TextPaint TextPaint { get; }
     internal MotionLevel Motion { get; }
     internal float Opacity { get; }
     internal float Overhang { get; }
@@ -39,7 +40,7 @@ internal sealed record RoleStyle {
     private PaneColors Beneath { get; }
     private SolvedTheme Solved { get; }
     private Option<Angle> Accent { get; }
-    private HashMap<LengthProperty, Metric> Lengths { get; }
+    private HashMap<LengthProperty, StyleLength> Lengths { get; }
 
     internal Option<ColorValue> Solid { get; }
     internal PaintInputs Inputs { get; }
@@ -75,6 +76,7 @@ internal sealed record RoleStyle {
         Lengths = enclosing.Map(static held => held.Lengths.Filter(static (length, _) => length.Inherited)).IfNone([])
             .Union(Cascaded.Lengths, Merge: static (_, _, over) => over);
         Face = enclosing.Map(static held => held.Face).IfNone(TextFace.Empty).Combine(Cascaded.Face);
+        TextPaint = enclosing.Map(static held => held.TextPaint).IfNone(TextPaint.Empty).Combine(Cascaded.TextPaint);
         Type = ((type || Cascaded.Type).Map(theme.Typed) || enclosing.Map(static held => held.Type)).IfNone(() => theme.Typed(TypeRole.Body));
         Solid = ContextColor.Fill.Colors(Cascaded).Head;
         HalfStroke = Strokes.IsEmpty ? 0f : this[LengthProperty.Stroke] / 2f;
@@ -102,7 +104,7 @@ internal sealed record RoleStyle {
         => ReferenceEquals(this, other)
             || (other is not null && _hash == other._hash && ReferenceEquals(Role, other.Role)
                 && Faded == other.Faded && Motion == other.Motion && Accent == other.Accent && Opacity.CompareTo(other.Opacity) is 0
-                && Shown == other.Shown && States == other.States && Type == other.Type && Face == other.Face
+                && Shown == other.Shown && States == other.States && Type == other.Type && Face == other.Face && TextPaint == other.TextPaint
                 && Basis == other.Basis && Background == other.Background && Colors == other.Colors && Beneath == other.Beneath
                 && Solved == other.Solved && Enclosing == other.Enclosing);
 
@@ -143,8 +145,7 @@ internal sealed record RoleStyle {
         => (Lengths.Find(length)
             || (length == LengthProperty.Extent && Shape.Weighted ? Lengths.Find(LengthProperty.Icon) || LengthProperty.Icon.Default : None)
             || length.Default)
-            .Map(metric => Solved.Points(metric) * (Phase.Has(StyleState.Compact) && metric is Metric.Gaps or Metric.Controls or Metric.Icons
-                ? (float)Solved.Theme.Metrics.Compact : 1f));
+            .Map(stated => Solved.Points(Phase.Has(StyleState.Compact) ? stated.Scaled((float)Solved.Theme.Metrics.Compact) : stated));
 
     // --- [COLORS]
 

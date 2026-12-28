@@ -3,7 +3,6 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
-#include <simd/vector_types.h>
 #include <stdint.h>
 #endif
 
@@ -128,7 +127,7 @@ typedef struct shader_ribbon_domain {
     simd_float4 minimum;
     simd_float4 extent;
     simd_float2 viewport;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
 } shader_ribbon_domain;
 
 typedef struct shader_ribbon_style {

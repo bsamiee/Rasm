@@ -7,16 +7,6 @@ namespace Rasm.Metal.Passes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record CellCounts(PixelExtent Extent, PixelExtent Plot, int Planes) : GraphPass([new(Extent)], [new(Plot)]) {
-    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
-        (int count, int cells) = (Extent.Width * Extent.Height, Plot.Width * Plot.Height);
-        MPSGraphTensor cell = graph.Binned(graph.Transpose(graph.Reshape(graph.Slice(feeds[0], 3, 0, Planes, name: null), [count, Planes], name: null), 0, 1, name: null), cells);
-        MPSGraphTensor tallied = graph.ScatterAlongAxis(1, graph.Constant(1d, [Planes, count], MPSDataType.Int32), cell, [Planes, cells], MPSGraphScatterMode.Add, name: null);
-        MPSGraphTensor padded = graph.Pad(graph.Cast(tallied, MPSDataType.Float32, name: null), MPSGraphPaddingMode.Constant, [0, 0], [4 - Planes, 0], 0d, name: null);
-        return [graph.Reshape(graph.Transpose(padded, 0, 1, name: null), Targets[0].Shape, name: null)];
-    }
-}
-
 internal sealed record ClusterMoments(PixelExtent Extent, int Count)
     : GraphPass([new(Extent), new(Extent)], [new(PixelExtent.Validated(Count, 2).ThrowIfFail())]) {
     private const int Fields = 6;

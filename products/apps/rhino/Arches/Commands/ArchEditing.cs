@@ -1,12 +1,16 @@
 using System.Globalization;
 using System.Numerics;
 using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
-using Arches.Modeling.Profiles;
+using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
+using Arches.Walls;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Geometry.Statics;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -17,10 +21,6 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Interfaces;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
@@ -47,31 +47,31 @@ internal static class ArchEditing {
 
     private static readonly Domain<ArchType>.Offered s_profiles = new(toSeq(ArchType.Items));
 
-    public static CommandDefinition Edit { get; } = new("ArchEdit", CommandInput.Editing(
-        "Value to change", ArchParts.All.Map(static handle =>
+    public static CommandDefinition Edit { get; } = Handles.Editing(
+        "ArchEdit", "Value to change", ArchParts.All.Map(static handle =>
             handle is Handle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => s_profiles } } : handle).Strict(),
         static run => from ids in s_arches.Ask(run.Document)
                       from selected in Selected(run.Document, ids)
                       select ArchState.Selected(run.Document, ids.Head),
-        static (run, source) => RowOptions(run.Document, source, (commit, targets) =>
-            run.Commit(commit.Name, source.Apply(commit, targets)) >> CommandRun.Tell(commit.Name)))) {
+        static (run, source) => RowOptions(run.Document, source, commit =>
+            run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name))) with {
         Presentation = new("ArchEdit") { Caption = "Edit", Help = "Edit arches by typing their values", Icon = ArchesPlugIn.Icon("Edit") },
     };
 
-    public static CommandDefinition Thrust { get; } = new("ArchThrust", new CommandInput.Document(static run =>
+    public static CommandDefinition Thrust { get; } = new("ArchThrust", static run =>
         from selected in s_arches.Ask(run.Document)
         let masonry = selected.Filter(id => Optional(run.Document.Objects.FindId(id)).Exists(owner =>
             ArchObjects.Definition.State(owner).ToOption().Exists(static arch => arch.Ring.IsSome))).Strict()
         from available in IO.lift(() => Fault.Unless(!masonry.IsEmpty, ArchReason.NoStones, selected))
         from changed in ArchState.Pinned(run.Document).SwapIO(prior => masonry.ForAll(prior.Contains)
             ? prior.RemoveRange(masonry) : prior.AddRange(masonry))
-        select unit)) {
+        select unit) {
         Presentation = new("ArchThrust") { Caption = "Thrust", Help = "Show or hide the thrust line through the selected stone arches", Icon = ArchesPlugIn.Icon(nameof(Thrust)) },
     };
 
     internal static Property<StoneOutput, bool> KeepOriginal { get; } = Property.Of(static (StoneOutput settings) => settings.KeepOriginal);
 
-    public static CommandDefinition Stones { get; } = new("ArchStones", new CommandInput.Document(static run =>
+    public static CommandDefinition Stones { get; } = new("ArchStones", static run =>
         (from request in new Stages<StoneOutput, (Seq<Guid> Ids, StoneOutput Output)>(new StoneOutput(), settings =>
              Prompt.Of(s_arches.Text, s_pickArches with { HoldsPreselectedObjects = run.Mode is RunMode.Scripted }, answer => s_arches.Answered(answer)
                  .Map<StageStep<StoneOutput, (Seq<Guid>, StoneOutput)>>(ids => new StageStep<StoneOutput, (Seq<Guid>, StoneOutput)>.Done((ids, settings))))) {
@@ -87,7 +87,7 @@ internal static class ArchEditing {
              from selected in Selected(run.Document, pieces.Flatten().Strict())
              select unit))
          from told in CommandRun.Tell(said)
-         select unit).Bracket()) { Properties = CommandProperties.Of(Some(new StoneOutput()), [KeepOriginal]) }) {
+         select unit).Bracket(), CommandProperties.Of(Some(new StoneOutput()), [KeepOriginal])) {
         Presentation = new("ArchStones") { Caption = "Stones", Help = "Make every stone its own solid, numbered from the left foot", Icon = ArchesPlugIn.Icon("Stones") },
     };
 
@@ -96,15 +96,15 @@ internal static class ArchEditing {
     internal static IO<Unit> Selected(RhinoDoc doc, Seq<Guid> ids) => Selection.OfObjects(ids).Select(doc, SelectionChange.Replaced);
 
     internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source,
-        Func<Commit<ArchState>, Option<HashSet<Key>>, IO<Unit>> written) => [
+        Func<Commit<ArchState>, IO<Unit>> written) => [
         new Operation<ArchState>(_ =>
-            from targets in source.Keyed.Traverse(static keyed => keyed.Read.Map(rows => toHashSet(rows.Map(static row => row.Identity)))).As()
+            from targets in source.Targets.Map(static rows => toHashSet(rows.Map(static row => row.Identity)))
             from rail in Prompt.Of("Curve the bays stand along", new ObjectRequest(ObjectType.Curve) {
                 Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsNone), PreSelect = false,
                 DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
             }, static picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Bind(curve => IO.lift(() => ArcadeRail.Of(curve))).Bracket()).Ask(doc)
             from changed in written(new Commit<ArchState>("Bays along a curve",
-                state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Map(state.With)), targets)
+                state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Map(state.With)) { Selection = Some(targets) })
             select unit) { Name = AlongCurve },
         new Update<ArchState>(static state => state.Arch.Rowed(state.Arch.Row with { Rail = None }).Map(state.With)) {
             Name = Straight, Shown = static state => state.Arch.Row.Rail.IsSome,
@@ -130,7 +130,7 @@ internal static class ArchEditing {
                        .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, piece).Map(_ => member))).As()).OnMainThread
            from bays in IO.lift(arch.Bays.Bind(arches => arches.Traverse(bay =>
                bay.Section.ToFin(Fault.Of(ArchReason.Line, id)).Map(section =>
-                   (Bay: bay, Section: section, Faces: ArchGeometry.Faces(bay, section).Strict()))).As()))
+                   (Bay: bay, Section: section, Faces: section.FacesTo(bay.Floor).Strict()))).As()))
            let offsets = bays.Scan(0, static (start, bay) => start + bay.Faces.Count)
            let layout = bays.Zip(offsets).Map((pair, bay) => StoneOrder(pair.First.Section, pair.First.Faces).Map(member =>
                (Index: pair.Second + member, Bay: bay, Member: member, Layout: pair.First))).Flatten().Strict()
@@ -159,8 +159,8 @@ internal static class ArchEditing {
                Calls.Each(ids.Map(id => Calls.Accepted(() => doc.Objects.Delete(id, quiet: true)))).Map(unit))
            from unique in IO.lift(() => Enumerable.Range(1, doc.Groups.Count + 1).Select(index => index is 1 ? name : string.Create(CultureInfo.CurrentCulture, $"{name} {index}"))
                .First(candidate => doc.Groups.FindName(candidate) is null))
-           from grouped in transaction.Apply(Groups.Put(doc, None, new GroupSpec(unique, new ObjectTarget.Ids(placed))),
-               made => Groups.Remove(doc, new ComponentRef<Rhino.DocObjects.Group>.ById(made.Id)).Map(unit))
+           from grouped in transaction.Apply(Groups.Add(doc, new GroupSpec(unique, new ObjectTarget.Ids(placed))),
+               made => Groups.Remove(doc, made.Id).Map(unit))
            from removed in source.MapM(original => transaction.Apply(Calls.Accepted(() => doc.Objects.Delete(original, quiet: true, ignoreModes: false)),
                _ => Calls.Accepted(() => doc.Objects.Undelete(original))))
            select placed;

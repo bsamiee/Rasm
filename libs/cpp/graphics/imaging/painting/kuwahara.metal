@@ -8,7 +8,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 #include "kuwahara.h"
 #include "region_mask.h"
 
@@ -55,26 +54,11 @@ inline auto brush_finish(const metal::texture2d<float, metal::access::read> sour
     return finish.relief > 0.0F && narrow > 2.0F ? woven() : picture;
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-[[kernel]] void kuwahara_sectors(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float, metal::access::read> structure [[texture(2)]],
-    metal::texture2d<float, metal::access::read> numbers [[texture(3), function_constant(region_numbers)]],
-    metal::texture2d<uint, metal::access::read> labels [[texture(3), function_constant(region_labels)]],
-    constant Kuwahara_sectors_parameters& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
+inline auto flattened(const metal::texture2d<float, metal::access::read> source, const Region_mask regions, const uint2 position, const Orientation flow, const float2 stated, const float sharpness)
+    -> float4 {
     const float4 pixel = source.read(position);
     const float3 straight = unpremultiply(pixel).rgb;
-    const float2 uv = shading::sample_position(position) / float2(texture_extent(output));
-    const float radius = varied(parameters.radius, uv);
-    const Region_mask regions{numbers, labels};
     const uint owner = regions(int2(position));
-    const Orientation flow = parameters.eccentricity != 0.0F ? Orientation::of(structure.read(position).xyz) : Orientation{float2(1.0F, 0.0F), 0.0F};
-    const float stretch = 1.0F + parameters.eccentricity * flow.coherence;
-    const float2 stated(radius * stretch, radius / stretch);
     const float stride = metal::max(metal::ceil(metal::max(stated.x, stated.y) / float(kuwahara_reach)), 1.0F);
     const auto filtered = [&] {
         const float2 radii = stated / stride;
@@ -109,9 +93,46 @@ inline auto brush_finish(const metal::texture2d<float, metal::access::read> sour
                 return coverage > 0.0F ? sum.with(coverage * Brush_sectors::weights(disk), read(float2(at))) : sum;
             });
         });
-        return sectors.flattened(pixel, straight, parameters.sharpness);
+        return sectors.flattened(pixel, straight, sharpness);
     };
-    const float4 paint = pixel.a > 0.0F && metal::max(stated.x, stated.y) > 0.5F ? filtered() : pixel;
+    return pixel.a > 0.0F && metal::max(stated.x, stated.y) > 0.5F ? filtered() : pixel;
+}
+
+inline auto widened(const metal::texture2d<float, metal::access::read> paint, const float4 pixel, const float2 at) -> float4 {
+    const float3 straight = unpremultiply(pixel).rgb;
+    const float2 corner = metal::floor(at);
+    const float2 blend = at - corner;
+    const float tone = resolve_tone + metal::max(metal::dot(straight, float3(1.0F / 3.0F)), 0.0F);
+    const auto agreed = [&](const float4 stored, const float share) __attribute__((always_inline)) {
+        const float4 color = unpremultiply(stored);
+        const float agreement = metal::exp(-resolve_contrast * metal::length_squared((color.rgb - straight) / tone)) + least_agreement;
+        return float4(color.rgb, 1.0F) * (share * color.a * agreement);
+    };
+    const auto row = [&](const int down, const float share) {
+        const auto [left, right] = clamped_pair<2, 1>(paint, int2(corner), int2(0, down));
+        return agreed(left, (1.0F - blend.x) * share) + agreed(right, blend.x * share);
+    };
+    const float4 sum = row(0, 1.0F - blend.y) + row(1, blend.y);
+    return float4(safe_div(sum.rgb, float3(sum.a), straight) * pixel.a, pixel.a);
+}
+
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[kernel]] void kuwahara_sectors(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<float, metal::access::read> structure [[texture(2)]],
+    metal::texture2d<float, metal::access::read> numbers [[texture(3), function_constant(region_numbers)]],
+    metal::texture2d<uint, metal::access::read> labels [[texture(3), function_constant(region_labels)]],
+    constant Kuwahara_sectors_parameters& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const float2 uv = shading::sample_position(position) / float2(texture_extent(output));
+    const float radius = varied(parameters.radius, uv);
+    const Region_mask regions{numbers, labels};
+    const Orientation flow = parameters.eccentricity != 0.0F ? Orientation::of(structure.read(position).xyz) : Orientation{float2(1.0F, 0.0F), 0.0F};
+    const float stretch = 1.0F + parameters.eccentricity * flow.coherence;
+    const float4 paint = flattened(source, regions, position, flow, float2(radius * stretch, radius / stretch), parameters.sharpness);
     output.write(brush_finish(source, paint, position, parameters.finish), position);
 }
 
@@ -125,16 +146,6 @@ inline auto brush_finish(const metal::texture2d<float, metal::access::read> sour
     const float2 extent = float2(texture_extent(output));
     const float4 pixel = source.read(position);
     const float2 center = shading::sample_position(position);
-    const float2 at = center * float2(texture_extent(paint)) / extent - 0.5F;
-    const float2 corner = metal::floor(at);
-    const float2 blend = at - corner;
-    const float3 straight = unpremultiply(pixel).rgb;
-    const float tone = resolve_tone + metal::max(metal::dot(straight, float3(1.0F / 3.0F)), 0.0F);
-    const auto agreed = [&](const float4 stored, const float share) __attribute__((always_inline)) {
-        const float4 color = unpremultiply(stored);
-        const float agreement = metal::exp(-resolve_contrast * metal::length_squared((color.rgb - straight) / tone)) + least_agreement;
-        return float4(color.rgb, 1.0F) * (share * color.a * agreement);
-    };
     const auto grain = [&](const float2 point) __attribute__((always_inline)) { return gradient_noise(point / brush.bristle, bristle_field); };
 
     struct Trace {
@@ -159,13 +170,41 @@ inline auto brush_finish(const metal::texture2d<float, metal::access::read> sour
         return metal::exp2(0.5F * brush.impasto * metal::smoothstep(stroke_coherence.x, stroke_coherence.y, form.coherence) * metal::clamp(bristle_contrast * mean, -1.0F, 1.0F));
     };
     const auto painted = [&] {
-        const auto row = [&](const int down, const float share) {
-            const auto [left, right] = clamped_pair<2, 1>(paint, int2(corner), int2(0, down));
-            return agreed(left, (1.0F - blend.x) * share) + agreed(right, blend.x * share);
-        };
-        const float4 sum = row(0, 1.0F - blend.y) + row(1, blend.y);
         const float gain = brush.impasto > 0.0F && brush.length > 0.0F && brush.bristle >= 1.0F ? relief() : 1.0F;
-        return brush_finish(source, float4(safe_div(sum.rgb, float3(sum.a), straight) * (gain * pixel.a), pixel.a), position, brush.finish);
+        const float4 color = widened(paint, pixel, center * float2(texture_extent(paint)) / extent - 0.5F);
+        return brush_finish(source, float4(gain * color.rgb, color.a), position, brush.finish);
     };
     output.write(pixel.a > 0.0F ? painted() : pixel, position);
+}
+
+[[kernel]] void imaging_kuwahara_flatten(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
+    metal::texture2d<float> form [[texture(2)]],
+    metal::texture2d<float, metal::access::read> radii [[texture(3)]],
+    metal::texture2d<float, metal::access::read> numbers [[texture(4), function_constant(region_numbers)]],
+    metal::texture2d<uint, metal::access::read> labels [[texture(4), function_constant(region_labels)]],
+    const constant imaging_kuwahara& record [[buffer(0)]]) {
+    constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
+    const uint2 at = grid_position();
+    const float2 extent = float2(texture_extent(output));
+    const float2 place = shading::sample_position(at) / extent;
+    const float side = metal::min(extent.x, extent.y);
+    const float share = metal::is_null_texture(radii) ? 1.0F : metal::mix(record.least, 1.0F, coverage_read(radii, place));
+    const Kuwahara_brush brush{record.radius * share * side, record.sharpness, record.eccentricity, record.uniformity * side};
+    const Orientation flow = metal::is_null_texture(form) ? Orientation{float2(1.0F, 0.0F), 0.0F} : Orientation::of(form.sample(smooth, place).xyz);
+    output.write(flattened(picture, Region_mask{numbers, labels}, at, flow, brush.reach(flow), record.sharpness), at);
+}
+
+[[kernel]] void imaging_kuwahara_widen(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
+    metal::texture2d<float, metal::access::read> flat [[texture(2)]],
+    const constant imaging_kuwahara& record [[buffer(0)]]) {
+    const uint2 at = grid_position();
+    const float4 pixel = picture.read(at);
+    const auto finished = [&] {
+        const float2 place = shading::sample_position(at) * float2(texture_extent(flat)) / float2(texture_extent(output)) - 0.5F;
+        const Kuwahara_finish_parameters kept{record.hold, record.faintest, record.strongest, 0.0F, 0.0F, {}};
+        return brush_finish(picture, widened(flat, pixel, place), at, kept);
+    };
+    output.write(pixel.a > 0.0F ? finished() : pixel, at);
 }

@@ -4,6 +4,6 @@
     { "name": "fresh-scan", "reference": "Fresh Snow_Textures", "width": 2.5, "formed": [{ "stage": "material_snow", "base": "drifted" }] },
     { "name": "fresh-thick", "reference": "Fresh Thick Snow_11632_Poliigon", "width": 2.5, "formed": [{ "stage": "material_snow", "base": "fresh" }] },
     { "name": "ambientcg-snow-006", "reference": "Snow 006_ambientCG", "formed": [{ "stage": "material_snow", "base": "drifted" }] },
-    { "name": "polyhaven-snow-02", "reference": "Snow 02_Poly Haven", "formed": [{ "stage": "material_snow", "base": "trodden", "bed": { "treads": { "share": 0.12 } } }] },
+    { "name": "polyhaven-snow-02", "reference": "Snow 02_Poly Haven", "formed": [{ "stage": "material_snow", "base": "trodden", "terrain": { "tracks": { "walkers": { "lanes": { "share": 0.12 } } } } }] },
     { "name": "tire-marks", "reference": "Tire Marks On Single Lane Snow_11804_Poliigon", "width": 2.5, "formed": [{ "stage": "material_snow", "base": "driven" }] }
 ]

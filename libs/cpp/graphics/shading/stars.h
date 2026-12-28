@@ -86,11 +86,12 @@ static inline auto air_mass(const float zenith) -> float {
     return parting == 0.0F ? float3(middle) : float3(gradient_noise(phase.shifted(-step), key), middle, gradient_noise(phase.shifted(step), key));
 }
 
-static inline auto star_twinkle(const metal_star_parameters stars, const Scattered star, const float air) -> float3 {
+template <typename Stars>
+static inline auto star_twinkle(const Stars stars, const float time, const uint key, const float air) -> float3 {
     constexpr float depth_power = 11.0F / 12.0F;
     const float swing = stars.twinkle * metal::powr(air, depth_power) * metal::rsqrt(1.0F + 2.0F * stars.twinkle_rate * stars.shutter);
     const float deviation = noise_deviation * swing;
-    return metal::exp2(swing * star_swing(stars.population.elements.time, stars.twinkle_rate, star.key, stars.twinkle_color * (air - 1.0F)) - 0.5F * M_LN2_F * deviation * deviation);
+    return metal::exp2(swing * star_swing(time, stars.twinkle_rate, key, stars.twinkle_color * (air - 1.0F)) - 0.5F * M_LN2_F * deviation * deviation);
 }
 
 // --- [SPREAD]
@@ -249,7 +250,7 @@ template <typename Tint>
         const float3 seen = star_has_instrument(stars) ? recorded() : modeled();
         const float air = air_mass(metal::dot(float3(stars.zenith), float3(star.site, 1.0F)));
         const float3 passed = metal::any(float3(stars.extinction) > 0.0F) ? metal::exp(-air * float3(stars.extinction)) : float3(1.0F);
-        const float3 swung = stars.twinkle > 0.0F ? star_twinkle(stars, star, air) : float3(1.0F);
+        const float3 swung = stars.twinkle > 0.0F ? star_twinkle(stars, stars.population.elements.time, star.key, air) : float3(1.0F);
         return tint(star.draw.x) * passed * swung * seen * (star_light(star.size, star.gain) * star.share);
     };
     return squared < radius * radius && star.gain > 0.0F ? shone() : float3(0.0F);

@@ -6,6 +6,7 @@
 #include "graphics/shading/distortion.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
@@ -17,15 +18,7 @@ struct Source_sampler {
     metal::texture2d<float, metal::access::sample> texture;
     float2 extent;
 
-    [[gnu::noinline]] auto operator()(const Map_parameters map, const float2 point) const -> float4 {
-        constexpr metal::sampler clamp(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
-        constexpr metal::sampler mirror(metal::coord::normalized, metal::filter::linear, metal::address::mirrored_repeat);
-        constexpr metal::sampler repeat(metal::coord::normalized, metal::filter::linear, metal::address::repeat);
-        const bool hardware = map.sampling == metal_sampling_code_linear && map.across == map.down && map.across != metal_wrap_mode_code_black;
-        const bool repeats = map.across == metal_wrap_mode_code_periodic;
-        const auto filtered = [&] { return texture.sample(repeats ? repeat : map.across == metal_wrap_mode_code_mirror ? mirror : clamp, point / extent); };
-        return !present(point) ? float4(0.0F) : hardware ? filtered() : sampled_associated(texture, point, {map.sampling, map.reach, map.across, map.down});
-    }
+    [[gnu::noinline]] auto operator()(const Map_parameters map, const float2 point) const -> float4 { return sampled(texture, point, {map.sampling, map.reach, map.across, map.down, true}); }
 };
 
 }
@@ -133,15 +126,4 @@ template [[host_name("warped_group")]] [[kernel]] void warped<uint(warp_group_sa
     const uint2 position = grid_position();
     const float2 rise = relief_slope([&](const float2 at) { return height.sample(linear, at).z; }, float2(position) + 0.5F, record.reach) / record.reach;
     output.write(float4(rise, 0.0F, 0.0F), position);
-}
-
-[[kernel]] void fitted_edges(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Fitted_edges& record [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const metal_projection_parameters lens = record.lens;
-    const float2 extent = extent_of(lens);
-    const float2 edge = float2(position.y & 1U) * extent;
-    const float2 pixel = position.y < 2U ? float2(edge.x, float(position.x)) : float2(float(position.x), edge.y);
-    const float2 seen = to_window(lens, window_of(lens), pixel) * image_to_view_axis;
-    const float2 point = lens.has_distortion != 0U ? undistorted(lens.distortion, seen) : seen;
-    output.write(metal::all(pixel <= extent) && present(point) ? float4(point, -point) : float4(INFINITY), position);
 }

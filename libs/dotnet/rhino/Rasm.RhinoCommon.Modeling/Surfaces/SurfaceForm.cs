@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using Rasm.Geometry.Curves;
 using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -39,26 +38,21 @@ public sealed partial class HermiteGrid {
 
 public readonly union Coverage(BoundingBox, Seq<Point3d>);
 
-public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
-    public sealed record Flat(Interval U, Interval V) : SurfaceForm {
-        public Option<(int UDegree, int VDegree, int UPoints, int VPoints)> Control { get; init; }
-    }
-
+public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
     public sealed record Covering(Coverage Extent) : SurfaceForm {
         [Range(0d, double.MaxValue)] public double Padding { get; init; }
     }
 
-    public sealed record Spherical([property: Range(double.Epsilon, double.MaxValue)] double Radius) : SurfaceForm;
-
-    public sealed record Cylindrical([property: Range(double.Epsilon, double.MaxValue)] double Radius, Interval Height) : SurfaceForm;
-
-    public sealed record Conical([property: Range(double.Epsilon, double.MaxValue)] double Radius, double Height) : SurfaceForm;
-
-    public sealed record Toroidal([property: Range(double.Epsilon, double.MaxValue)] double Major, [property: Range(double.Epsilon, double.MaxValue)] double Minor) : SurfaceForm;
-
     public sealed record Hyperboloid([property: Range(double.Epsilon, double.MaxValue)] double Waist, double Axial, Interval Span) : SurfaceForm;
 
-    public sealed record Polynomial(HomogeneousGrid Power, ParameterSpan U, ParameterSpan V) : SurfaceForm;
+    public sealed record Spline : SurfaceForm {
+        public ControlNet Net { get; }
+
+        private Spline(ControlNet net) => Net = net;
+
+        [MethodShape]
+        public static Fin<Spline> Validated(ControlNet net) => Fault.Unless(net.Axes.Count is 2, RhinoReason.Mismatched, (nameof(ControlNet.Axes), net.Axes.Count)).Map(_ => new Spline(net));
+    }
 
     public sealed record Hermite(HermiteGrid Grid) : SurfaceForm;
 
@@ -66,22 +60,14 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
 
     public sealed record Function(Func<Point2d, Point3d> Point, Interval U, Interval V) : SurfaceForm;
 
-    public IO<Shapes<Surface>> Run(Conditions conditions, Plane frame)
-        => Shapes<Surface>.Framed(frame, () => this switch {
-            Flat { U: var u, V: var v, Control: var control } => control.Match(
-                Some: held => IO.lift(SurfaceFit.Degrees(held.UDegree, held.VDegree, held.UPoints, held.VPoints))
-                    .Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromPlane(frame, u, v, held.UDegree, held.VDegree, held.UPoints, held.VPoints))),
-                None: () => Calls.Of<Surface>(() => new PlaneSurface(frame, u, v))),
+    public IO<Surface> Run(Conditions conditions, Plane frame)
+        => IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)).Bind(_ => this switch {
             Covering { Padding: not (>= 0d and < double.PositiveInfinity) } covering => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, covering.Padding)),
             Covering { Extent: null } => IO.fail<Surface>(Fault.Of(RhinoReason.Missing, nameof(Coverage))),
             Covering { Extent: var extent, Padding: var padding } => Calls.Of<Surface>(() => extent switch {
                 BoundingBox box => PlaneSurface.CreatePseudoInfinitePlane(frame, box, padding),
                 Seq<Point3d> points => PlaneSurface.CreatePseudoInfinitePlane(frame, points, padding),
             }),
-            Spherical { Radius: var radius } => Radii(radius).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromSphere(new Sphere(frame, radius)))),
-            Cylindrical cylinder => CylinderOn(frame, cylinder.Radius, cylinder.Height).Bind(shape => Calls.Of<Surface>(() => NurbsSurface.CreateFromCylinder(shape))),
-            Conical { Radius: var radius, Height: var height } => Radii(radius).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromCone(new Cone(frame, height, radius)))),
-            Toroidal { Major: var major, Minor: var minor } => Radii(major, minor).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromTorus(new Torus(frame, major, minor)))),
             Hyperboloid { Waist: not (> 0d and < double.PositiveInfinity) } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Waist)),
             Hyperboloid { Axial: var axial } when axial is 0d || !RhinoMath.IsValidDouble(axial) => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, axial)),
             Hyperboloid { Span: { IsValid: false } or { IsSingleton: true } } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Span)),
@@ -90,21 +76,7 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                     { IsValid: true } ruling => Calls.Of<Surface>(() => RevSurface.Create(ruling, new Line(frame.Origin, frame.ZAxis, 1d))),
                     var ruling => IO.fail<Surface>(Fault.Of(RhinoReason.Invalid, ruling)),
                 },
-            Polynomial patch => Placed(frame,
-                (from net in IO.lift(() => patch.Power.Bernstein(patch.U, patch.V))
-                 let cells = toSeq(Range(0, net.Rows))
-                     .Bind(u => toSeq(Range(0, net.Columns)).Map(v => (U: u, V: v, Cell: net[u, v])))
-                     .Strict()
-                 from surface in Scopes.Acquired(IO.lift(() => Conversions.Required(NurbsSurface.Create(
-                     dimension: 3, isRational: cells.Exists(static cell => cell.Cell[3] is not 1d), net.Rows, net.Columns, net.Rows, net.Columns))))
-                 let points = surface.Points
-                 from shaped in Calls.Accepted(() =>
-                     cells.ForAll(cell => points.SetPoint(cell.U, cell.V, new Point4d(cell.Cell[0], cell.Cell[1], cell.Cell[2], cell.Cell[3])))
-                     && surface.KnotsU.CreateUniformKnots(1d) && surface.KnotsV.CreateUniformKnots(1d)
-                     && surface.SetDomain(SurfaceDirection.U.Index, patch.U.ToInterval())
-                     && surface.SetDomain(SurfaceDirection.V.Index, patch.V.ToInterval()))
-                 from valid in Calls.Of(() => surface)
-                 select valid).BracketFail()),
+            Spline { Net: var net } => Placed(frame, Calls.Of(() => Lowered(net))),
             Hermite { Grid: var grid } => Placed(frame,
                 (from hermite in use(() => new HermiteSurface(grid.U.Count, grid.V.Count))
                  from spannedU in IO.lift(() => grid.U.ForEach((parameter, index) => hermite.SetUParameterAt(index, parameter)))
@@ -120,7 +92,7 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                  select surface).Bracket()),
             Ruled { Directrix: var directrix, Ruling: var ruling, U: var u, V: var v } =>
                 Scopes.Acquired(Scopes.Transfer(Seq(v.T0, v.T1)
-                    .Map(at => new CurveForm.Function(t => directrix(t) + at * ruling(t), u).Single(conditions, frame))))
+                    .Map(at => new CurveForm.Function(t => directrix(t) + at * ruling(t), u).Run(conditions, frame))))
                     .Bind(static edges => Calls.Of<Surface>(() => NurbsSurface.CreateRuledSurface(edges[0], edges[1])))
                     .Bracket(),
             Function { Point: var point, U: var u, V: var v } =>
@@ -139,13 +111,14 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                  select surface).Bracket(),
         });
 
-    internal static IO<Unit> Radii(params Seq<double> radii)
-        => IO.lift(Calls.Each(radii, static (radius, index) => Fault.Unless(radius is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, radius, index))).Map(unit);
-
-    internal static IO<Cylinder> CylinderOn(Plane frame, double radius, Interval height)
-        => from size in Radii(radius)
-           from finite in IO.lift(Fault.Unless(height.IsValid && !height.IsSingleton, RhinoReason.OutOfRange, height))
-           select new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 };
+    private static NurbsSurface Lowered(ControlNet net) {
+        (KnotVector u, KnotVector v) = (net.Axes[0], net.Axes[1]);
+        NurbsSurface surface = NurbsSurface.Create(dimension: 3, net.IsRational, u.Degree + 1, v.Degree + 1, u.Count, v.Count);
+        u.HostKnots.ForEach((knot, index) => surface.KnotsU[index] = knot);
+        v.HostKnots.ForEach((knot, index) => surface.KnotsV[index] = knot);
+        net.Controls.ForEach((control, index) => surface.Points.SetPoint(index % u.Count, index / u.Count, control.ToPoint4d()));
+        return surface;
+    }
 
     private static IO<Surface> Placed(Plane frame, IO<NurbsSurface> made)
         => (from surface in Scopes.Acquired(made)

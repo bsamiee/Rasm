@@ -1,0 +1,45 @@
+internal import MemberwiseInit
+internal import Rendering
+public import ViewportLayout
+internal import simd
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public struct ModelPlane: Equatable, Sendable {
+    public let origin: SIMD3<Double>
+    public let normal: SIMD3<Double>
+    public let across: SIMD3<Double>
+
+    public init?(origin: SIMD3<Double>, normal: SIMD3<Double>, across: SIMD3<Double>? = nil) {
+        let facing = simd_normalize(normal)
+        let up = [across, simd_cross(SIMD3(0, 0, 1), facing), SIMD3(1, 0, 0)].lazy.compactMap(\.self).map { axis in simd_cross(facing, axis) }.first { axis in simd_length(axis) > 1e-3 }
+        switch up.map(simd_normalize) {
+        case let up? where origin.x.isFinite && origin.y.isFinite && origin.z.isFinite: (self.origin, self.normal, self.across) = (origin, facing, simd_cross(up, facing))
+        case nil, .some: return nil
+        }
+    }
+
+    public var up: SIMD3<Double> { simd_cross(normal, across) }
+
+    func record(in camera: Camera) -> viewport_plane { viewport_plane(origin: packed_float3(camera.scene(origin)), across: packed_float3(SIMD3<Float>(across)), up: packed_float3(SIMD3<Float>(up))) }
+}
+
+public enum SectionRemoval: Equatable, Sendable {
+    case beyondAnyPlane
+    case beyondEveryPlane
+}
+
+@MemberwiseInit(.public) public struct ModelSection: Equatable, Sendable {
+    @Init(label: "_") public var planes: [ModelPlane] = []
+    public var removal: SectionRemoval = .beyondAnyPlane
+    public var tolerance: Float = 0.000_1
+}
+
+@MemberwiseInit(.public) public struct ModelStyle: Equatable, Sendable {
+    public var surface: SurfaceAppearance = .headlit()
+    public var isFaceted: Bool = false
+    public var relief: viewport_relief? = nil
+    public var marks: [SurfaceMarks] = []
+    public var section: ModelSection = ModelSection()
+    public var layers: [SurfaceLayers] = []
+}

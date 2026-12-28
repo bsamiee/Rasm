@@ -1,17 +1,18 @@
 using Darkroom.Output.Formats;
 using Darkroom.Output.Proofs;
 using Darkroom.Pictures;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
+using Rasm.Skia;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Parts;
-using Rasm.Skia;
 using Rasm.Traversals;
 
 namespace Darkroom.Output.Delivery;
@@ -19,10 +20,10 @@ namespace Darkroom.Output.Delivery;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class CompanionRows {
-    private static readonly Field<Bound<bool>, bool> s_included = new(new Property<Bound<bool>, bool>(new Key.Named(nameof(OutputExport)), nameof(OutputExport),
+    private static readonly Field<Bound<bool>, bool> s_included = new Field<Bound<bool>, bool>(new Property<Bound<bool>, bool>(new Key.Named(nameof(OutputExport)), nameof(OutputExport),
         static option => option.Value) {
         Write = Some<Func<Bound<bool>, bool, Fin<Bound<bool>>>>(static (option, on) => option with { Value = Some(on) }),
-    }) { Control = ControlForm.Check };
+    }).Styled(control: ControlKind.Check);
 
     internal static View Body(Workspace workspace, Form<Workspace> form) {
         bool editable = workspace.Delivery.Active.IsNone;
@@ -74,7 +75,6 @@ internal static class CompanionRows {
               from first in files.Head
               select (ItemPicture)new ItemPicture.Drawn(ProofImages.CoordinatePreview(held, first));
         return new Item<Bound<bool>>(option.Name) {
-            Picture = picture,
             Omitted = !option.Value.Exists(static on => on),
             On = Some(s_included with { Name = option.Name }),
             Reading = Some(status.Count > 1 ? Wording.Write(LocalText.Culture, "Files.Count", ("count", status.Count))
@@ -87,6 +87,6 @@ internal static class CompanionRows {
                    where !table && status.Written.IsEmpty
                    select (Command<Bound<bool>>)Row.Run<Bound<bool>>(Wording.Write(LocalText.Culture, "Files.Proof.Inspect"),
                        _ => OutputProof.Select(workspace, held, first))).ToSeq(),
-        };
+        }.Styled(picture: picture);
     }
 }

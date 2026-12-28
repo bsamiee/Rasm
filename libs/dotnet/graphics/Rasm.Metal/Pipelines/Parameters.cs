@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using MetalPerformanceShaders;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using TinyEXR;
@@ -11,7 +12,7 @@ namespace Rasm.Metal.Pipelines;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal readonly union TextureBinding(PixelPass, MPSImage, Fin<PixelTable>, Lut3D, Lut1D);
+internal readonly union TextureBinding(Picture, MPSImage, Fin<PixelTable>, Lut3D, Lut1D);
 
 internal sealed record Parameters(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, TextureBinding Source)> Bindings) {
     private static class Slots<T> where T : unmanaged {
@@ -52,6 +53,13 @@ internal sealed record Parameters(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, T
                              let slot = MemoryMarshal.Read<metal_table_texture>(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))[offset..])
                              where slot.handle is not 0
                              select (Offset: offset, Source: tables[(int)slot.handle - 1])).Strict());
+    }
+
+    internal Parameters Followed(Parameters block) {
+        int offset = AlignedLength;
+        byte[] bytes = Extended(block.Bytes.Length);
+        block.Bytes.Span.CopyTo(bytes.AsSpan(offset));
+        return new(bytes, (Bindings + block.Bindings.Map(binding => (Offset: offset + binding.Offset, binding.Source))).Strict());
     }
 
     internal Parameters Record(params Seq<Parameters> contents) {

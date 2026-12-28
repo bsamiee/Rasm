@@ -7,46 +7,81 @@
                     { "opening": 0.0012, "passing": 1.0 },
                     { "opening": 0.0008, "passing": 0.6 },
                     { "opening": 0.0005, "passing": 0.3 },
-                    { "opening": 0.0003, "passing": 0.1 }
-                ],
-                "finest": 0.0002
+                    { "opening": 0.0003, "passing": 0.1 },
+                    { "opening": 0.0002, "passing": 0.0 }
+                ]
             },
             "shape": "bubble",
             "patch": 0.08,
             "segregation": 0.7
+        },
+        "rolled_chips": {
+            "source": "UFGS 09 66 13: 200 lb of chips to a bag of cement make 0.53 of the body, and the ground face has to show 0.70, so 1.32 times as many lie there. Depth of the rolling assumed at the coarsest chip. Lay fitted to NBS BMS98, where 70 to 72% of long chips lie within 45 degrees of the face on sawn sections of rolled slabs",
+            "grading": "chips_1_2",
+            "shape": "marble_chip",
+            "volume": 0.53,
+            "film": 0.0002,
+            "alignment": 0.4,
+            "rolled": { "content": 1.32, "alignment": 0.4, "reach": 0.0095 },
+            "patch": 0.2,
+            "segregation": 0.1
         }
     },
-    "material_terrazzo": {
-        "standard": {
-            "base": "basalt_breccia",
+    "material_grading": {
+        "chip_0": { "source": "NTMA reference guide 2025, sieve table for marble chips: number 0 passes 3.2 mm and stays on 1.6 mm", "sieves": [{ "opening": 0.0032, "passing": 1.0 }, { "opening": 0.0016 }] },
+        "chip_1": { "source": "NTMA reference guide 2025, sieve table for marble chips: number 1 passes 6.4 mm and stays on 3.2 mm", "sieves": [{ "opening": 0.0064, "passing": 1.0 }, { "opening": 0.0032 }] },
+        "chip_2": { "source": "NTMA reference guide 2025, sieve table for marble chips: number 2 passes 9.5 mm and stays on 6.4 mm", "sieves": [{ "opening": 0.0095, "passing": 1.0 }, { "opening": 0.0064 }] },
+        "chip_3": { "source": "NTMA reference guide 2025, sieve table for marble chips: number 3 passes 12.7 mm and stays on 9.5 mm", "sieves": [{ "opening": 0.0127, "passing": 1.0 }, { "opening": 0.0095 }] },
+        "chip_4": { "source": "NTMA reference guide 2025, sieve table for marble chips: number 4 passes 15.9 mm and stays on 12.7 mm", "sieves": [{ "opening": 0.0159, "passing": 1.0 }, { "opening": 0.0127 }] },
+        "chip_5": { "source": "NTMA reference guide 2025, sieve table for marble chips: number 5 passes 19.1 mm and stays on 15.9 mm", "sieves": [{ "opening": 0.0191, "passing": 1.0 }, { "opening": 0.0159 }] },
+        "chip_6": { "source": "NTMA reference guide 2025, sieve table for marble chips: number 6 passes 22.2 mm and stays on 19.1 mm", "sieves": [{ "opening": 0.0222, "passing": 1.0 }, { "opening": 0.0191 }] },
+        "chip_7": { "source": "NTMA reference guide 2025, sieve table for marble chips: number 7 passes 25.4 mm and stays on 22.2 mm", "sieves": [{ "opening": 0.0254, "passing": 1.0 }, { "opening": 0.0222 }] },
+        "chip_8": { "source": "NTMA reference guide 2025, sieve table for marble chips: number 8 passes 28.6 mm and stays on 25.4 mm", "sieves": [{ "opening": 0.0286, "passing": 1.0 }, { "opening": 0.0254 }] },
+        "chips_0_1": { "source": "NTMA, Guide specification for epoxy terrazzo, test mix of 40% number 0 and 60% number 1", "sieves": [{ "opening": 0.0064, "passing": 1.0 }, { "opening": 0.0032, "passing": 0.4 }, { "opening": 0.0016 }] },
+        "chips_0_2": { "source": "NTMA reference guide 2025, sieve table, numbers 0, 1 and 2 for a 10 mm resin floor. Equal parts estimated", "sieves": [{ "opening": 0.0095, "passing": 1.0 }, { "opening": 0.0064, "passing": 0.67 }, { "opening": 0.0032, "passing": 0.33 }, { "opening": 0.0016 }] },
+        "chips_1_2": { "source": "NTMA reference guide 2025, sieve table, numbers 1 and 2 of the standard floor. NBS BMS98 packs them densest near equal parts", "sieves": [{ "opening": 0.0095, "passing": 1.0 }, { "opening": 0.0064, "passing": 0.5 }, { "opening": 0.0032 }] },
+        "chips_6_8": { "source": "NTMA reference guide 2025, sieve table, numbers 6 to 8, the largest of a Venetian floor. Equal parts estimated", "sieves": [{ "opening": 0.0286, "passing": 1.0 }, { "opening": 0.0254, "passing": 0.67 }, { "opening": 0.0222, "passing": 0.33 }, { "opening": 0.0191 }] }
+    },
+    "material_particle_shape": {
+        "marble_chip": { "source": "Crushed marble. Breadth over length 0.63 to 0.72 in sawn sections", "base": "crushed", "facets": 0.36, "breakage": 0.88 },
+        "broken_glass": { "source": "Estimated", "flatness": 0.5, "flatness_spread": 0.2, "elongation": 0.7, "elongation_spread": 0.2, "roundness": 0.08, "roundness_spread": 0.03, "facets": 0.34, "facets_spread": 0.22, "breakage": 0.72 },
+        "shell_flake": { "source": "Estimated for crushed oyster shell", "flatness": 0.22, "flatness_spread": 0.1, "elongation": 0.7, "elongation_spread": 0.2, "roundness": 0.12, "roundness_spread": 0.05, "facets": 0.12, "facets_spread": 0.08, "breakage": 0.5 }
+    },
+    "material_constituent": {
+        "white_terrazzo_cement": { "source": "Estimated for white portland cement with marble flour", "color": [0.76, 0.73, 0.67], "roughness": 0.12, "ior": 1.52, "hardness": 0.28 },
+        "grey_terrazzo_cement": { "base": "white_terrazzo_cement", "source": "Estimated for grey portland cement", "color": [0.33, 0.31, 0.285] },
+        "terrazzo_resin": { "source": "Estimated for epoxy filled with marble flour, before any pigment", "color": [0.62, 0.6, 0.54], "scattering": [20000.0, 20000.0, 20000.0], "roughness": 0.03, "ior": 1.55, "hardness": 0.25 },
+        "black_terrazzo_resin": { "source": "Estimated for epoxy with carbon black", "color": [0.021, 0.0215, 0.0215], "roughness": 0.03, "ior": 1.55, "hardness": 0.25 },
+        "brass_strip": { "source": "Reflectance of conductor_brass_70_30", "color": [0.90993, 0.7783, 0.4228], "roughness": 0.12, "ior": 1.5, "metalness": 1.0, "hardness": 0.33 },
+        "zinc_strip": { "source": "Reflectance of conductor_zinc", "color": [0.81048, 0.84637, 0.86509], "roughness": 0.2, "ior": 1.5, "metalness": 1.0, "hardness": 0.25 }
+    },
+    "material_matrix": {
+        "white_terrazzo_paste": { "source": "Mottling estimated", "body": "white_terrazzo_cement", "mottle": 0.045, "patch": 0.12, "mottle_hurst": 0.86, "seed": 3 },
+        "grey_terrazzo_paste": { "base": "white_terrazzo_paste", "body": "grey_terrazzo_cement", "mottle": 0.06 },
+        "terrazzo_resin_paste": { "source": "Mottling estimated", "body": "terrazzo_resin", "mottle": 0.03, "patch": 0.2, "mottle_hurst": 0.86, "seed": 21 }
+    },
+    "material_terrazzo_mix": {
+        "standard_marble_mix": {
+            "source": "NTMA numbers 1 and 2. Kinds and shares of the marbles estimated",
+            "matrix": "white_terrazzo_paste",
             "chips": {
-                "packing": {
-                    "grading": {
-                        "sieves": [
-                            { "opening": 0.04, "passing": 1.0 },
-                            { "opening": 0.02, "passing": 0.4 },
-                            { "opening": 0.009, "passing": 0.18 },
-                            { "opening": 0.004, "passing": 0.08 }
-                        ],
-                        "finest": 0.002
-                    },
-                    "volume": 0.3
-                },
+                "packing": { "base": "rolled_chips", "seed": 3 },
                 "parts": [
-                    { "name": "basalt", "kind": { "base": "basalt", "variety": 0.4 }, "share": 0.8, "fining": 0.0 },
-                    { "name": "botticino", "kind": "botticino", "share": 0.2, "fining": 1.0 }
+                    { "name": "botticino", "kind": "botticino", "share": 0.6 },
+                    { "name": "bardiglio", "kind": "bardiglio", "share": 0.25 },
+                    { "name": "marquina", "kind": "marquina", "share": 0.15 }
                 ]
-            },
-            "binder": { "color": [0.8, 0.755, 0.735] },
-            "mottling": 0.035,
-            "grit": 0.25,
-            "pad": 0.15,
-            "pressure": 0.35
+            }
         },
-        "rosso_verona": {
-            "layout": { "base": "grid", "size": [0.497, 0.497], "joint": [0.003, 0.003] },
+        "verona_mix": {
+            "source": "Numbers 1 and 2 with their fines. Colors of the marbles and doses of pigment estimated, the pigments within a tenth of the cement by weight",
+            "matrix": "grey_terrazzo_paste",
+            "pigments": [
+                { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.016 },
+                { "name": "burnt_umber", "pigment": "pigment_burnt_umber", "share": 0.01 }
+            ],
             "chips": {
-                "packing": { "grading": "terrazzo_standard", "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 }, "volume": 0.68, "film": 0.00015, "patch": 0.12, "segregation": 0.15, "seed": 3 },
+                "packing": { "base": "rolled_chips", "grading": "terrazzo_standard", "film": 0.00015, "patch": 0.12, "segregation": 0.15, "seed": 3 },
                 "parts": [
                     { "name": "verona", "kind": "verona", "share": 0.5, "fining": -0.05 },
                     { "name": "botticino", "kind": "botticino", "share": 0.25, "fining": 0.1 },
@@ -54,21 +89,18 @@
                     { "name": "siena", "kind": "siena", "share": 0.05 },
                     { "name": "basalt", "kind": "basalt", "share": 0.02 }
                 ]
-            },
-            "exposure": { "cut": 0.02, "hold_spread": 0.02 },
-            "air": { "base": "pinholes", "volume": 0.004, "seed": 5 },
-            "binder": { "color": [0.245, 0.165, 0.105], "roughness": 0.12, "ior": 1.52 },
-            "strip": { "color": [0.1, 0.085, 0.065], "roughness": 0.4, "ior": 1.5 },
-            "joint": "flush",
-            "mottling": 0.06,
-            "mottle": 0.12,
-            "wear": 1e-5,
-            "grit": 0.24
+            }
         },
-        "venetian": {
-            "layout": { "base": "grid", "size": [0.5985, 0.5985], "joint": [0.0015, 0.0015] },
+        "venetian_mix": {
+            "source": "NTMA numbers 1 to 8 of the Venetian floor. Colors and doses estimated",
+            "matrix": "white_terrazzo_paste",
+            "pigments": [
+                { "name": "iron_oxide_yellow", "pigment": "pigment_iron_oxide_yellow", "share": 0.013 },
+                { "name": "raw_umber", "pigment": "pigment_raw_umber", "share": 0.004 },
+                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.002 }
+            ],
             "chips": {
-                "packing": { "grading": "terrazzo_venetian", "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 }, "volume": 0.74, "film": 0.0003, "patch": 0.2, "segregation": 0.1, "seed": 7 },
+                "packing": { "base": "rolled_chips", "grading": "terrazzo_venetian", "film": 0.0003, "rolled": { "reach": 0.0286 }, "seed": 7 },
                 "parts": [
                     { "name": "botticino", "kind": "botticino", "share": 0.62 },
                     { "name": "breccia", "kind": "breccia", "share": 0.18 },
@@ -76,63 +108,41 @@
                     { "name": "siena", "kind": "siena", "share": 0.06 },
                     { "name": "marquina", "kind": "marquina", "share": 0.02 }
                 ]
-            },
-            "exposure": { "cut": 0.05, "hold_spread": 0.02 },
-            "air": { "base": "pinholes", "volume": 0.003, "seed": 5 },
-            "binder": { "color": [0.49, 0.425, 0.325], "roughness": 0.12, "ior": 1.52 },
-            "strip": { "color": [0.2, 0.165, 0.125], "roughness": 0.4, "ior": 1.5 },
-            "joint": "flush",
-            "mottling": 0.06,
-            "mottle": 0.12,
-            "wear": 1e-5,
-            "grit": 0.22
+            }
         },
-        "worn_checkerboard": { "base": "venetian", "layout": { "cell": "checker" }, "alternate": [0.245, 0.165, 0.105], "alternation": 1.0, "exposure": { "hold": 0.2, "hold_spread": 0.08, "loosening": 0.1, "gap": 0.0002 }, "wear": 0.0001 },
-        "bianco_nero": {
-            "base": "resin",
-            "layout": { "size": [0.621, 0.621], "joint": [0.004, 0.004], "tolerance": { "thickness": 0.00008 }, "edge": { "width": 0.0005, "depth": 0.0003 } },
+        "basalt_mix": {
+            "source": "Sparse basalt in white cement. Share and gradation estimated",
+            "matrix": "white_terrazzo_paste",
             "chips": {
-                "packing": {
-                    "grading": {
-                        "sieves": [
-                            { "opening": 0.05, "passing": 1.0 },
-                            { "opening": 0.03, "passing": 0.3 },
-                            { "opening": 0.014, "passing": 0.05 },
-                            { "opening": 0.007, "passing": 0.02 }
-                        ],
-                        "finest": 0.0035
-                    },
-                    "volume": 0.05
-                }
-            },
-            "strip": { "color": [0.035, 0.035, 0.035], "metalness": 0.0, "roughness": 0.6 },
-            "joint": { "recess": 0.00035, "hollow": 0.00015 },
-            "wear": 0.000015,
-            "grit": 0.22,
-            "pad": 0.15,
-            "pressure": 0.35
-        },
-        "basalt_breccia": {
-            "chips": {
-                "packing": { "grading": "terrazzo_venetian", "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 }, "volume": 0.33, "film": 0.0002, "patch": 0.2, "segregation": 0.2, "seed": 3 },
+                "packing": { "grading": "terrazzo_venetian", "shape": "marble_chip", "volume": 0.33, "film": 0.0002, "alignment": 0.35, "patch": 0.2, "segregation": 0.2, "seed": 3 },
                 "parts": [
-                    { "name": "basalt", "kind": "basalt", "share": 1.0, "fining": -2.0 },
-                    { "name": "breccia", "kind": "breccia", "share": 0.02, "fining": 2.0 }
+                    { "name": "basalt", "kind": "basalt", "share": 1.0, "fining": -1.44 },
+                    { "name": "breccia", "kind": "breccia", "share": 0.02, "fining": 1.44 }
                 ]
-            },
-            "exposure": { "cut": 0.05, "hold_spread": 0.02 },
-            "air": { "base": "pinholes", "volume": 0.004, "seed": 5 },
-            "binder": { "color": [0.83, 0.785, 0.75], "roughness": 0.12, "ior": 1.52 },
-            "joint": "flush",
-            "mottling": 0.06,
-            "mottle": 0.12,
-            "wear": 1e-5,
-            "grit": 0.16
+            }
         },
-        "palladiana": {
-            "layout": { "cell": "rubble", "tolerance": { "shift": [0.002, 0.002], "turn": 0.03, "wander": 0.0012, "reach": 0.05, "span": 1.0 }, "edge": { "fullness": 2.0, "corner": 0.004 }, "size": [0.218, 0.178], "joint": [0.022, 0.022], "scatter": [0.24, 0.3], "cut": [8.0, 8.0, 8.0], "turns": 1, "seed": 9 },
+        "alpine_green_mix": {
+            "source": "NTMA numbers 1 and 2, with chrome oxide green in white cement. Colors and doses estimated",
+            "matrix": "white_terrazzo_paste",
+            "pigments": [{ "name": "chrome_oxide_green", "pigment": "pigment_chrome_oxide_green", "share": 0.026 }],
             "chips": {
-                "packing": { "grading": "terrazzo_standard", "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 }, "volume": 0.6, "film": 0.0002, "seed": 13 },
+                "packing": { "base": "rolled_chips", "seed": 41 },
+                "parts": [
+                    { "name": "alpi", "kind": "alpi", "share": 0.7 },
+                    { "name": "botticino", "kind": "botticino", "share": 0.3, "fining": 0.2 }
+                ]
+            }
+        },
+        "palladiana_mix": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide: joints filled with cement, fines and pigment. Fines and doses estimated",
+            "matrix": "white_terrazzo_paste",
+            "pigments": [
+                { "name": "iron_oxide_yellow", "pigment": "pigment_iron_oxide_yellow", "share": 0.006 },
+                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.002 },
+                { "name": "raw_umber", "pigment": "pigment_raw_umber", "share": 0.001 }
+            ],
+            "chips": {
+                "packing": { "grading": "chip_0", "shape": "marble_chip", "volume": 0.4, "film": 0.0002, "alignment": 0.35, "seed": 13 },
                 "parts": [
                     { "name": "botticino", "kind": "botticino", "share": 0.4, "fining": 0.3 },
                     { "name": "verona", "kind": "verona", "share": 0.2 },
@@ -140,43 +150,46 @@
                     { "name": "marquina", "kind": "marquina", "share": 0.12 },
                     { "name": "siena", "kind": "siena", "share": 0.1 }
                 ]
-            },
-            "exposure": { "cut": 0.02, "hold_spread": 0.02 },
-            "air": { "base": "pinholes", "volume": 0.003, "seed": 5 },
-            "binder": { "color": [0.5, 0.46, 0.4], "roughness": 0.12, "ior": 1.52 },
-            "joint": "flush",
-            "mottling": 0.06,
-            "mottle": 0.12,
-            "wear": 1e-5,
-            "grit": 0.15,
-            "inlaid": 1
+            }
         },
-        "resin": {
-            "layout": { "base": "grid", "size": [0.6218, 0.6218], "joint": [0.0032, 0.0032] },
+        "rustic_mix": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide: crushed stone of 9.5 to 12.7 mm, 200 lb to a bag of cement, so 0.53 of the body. Rolled, with no more stone at the face stated. Colors and paste estimated",
+            "matrix": { "base": "white_terrazzo_paste", "body": { "base": "white_terrazzo_cement", "roughness": 0.85 }, "pitch": 0.002, "relief": 0.0002, "hurst": 0.74, "porosity": 0.1 },
+            "pigments": [{ "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.012 }],
             "chips": {
-                "packing": {
-                    "grading": { "sieves": [{ "opening": 0.036, "passing": 1.0 }, { "opening": 0.022, "passing": 0.42 }, { "opening": 0.0095 }, { "opening": 0.004 }], "finest": 0.002 },
-                    "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 },
-                    "volume": 0.17,
-                    "film": 0.0005,
-                    "patch": 0.3,
-                    "segregation": 0.3,
-                    "seed": 21
-                },
+                "packing": { "base": "rolled_chips", "grading": "chip_3", "film": 0.0003, "rolled": { "content": 1.0, "reach": 0.0127 }, "patch": 0.3, "segregation": 0.15, "seed": 17 },
+                "parts": [
+                    { "name": "quartz", "kind": "quartz", "share": 0.45 },
+                    { "name": "siena", "kind": "siena", "share": 0.3 },
+                    { "name": "granite", "kind": "granite", "share": 0.25 }
+                ]
+            }
+        },
+        "large_marble_mix": {
+            "source": "Slabs of black marble veined white, broken larger than number 8 and spread by hand. Size and share estimated",
+            "matrix": { "base": "terrazzo_resin_paste", "body": "black_terrazzo_resin" },
+            "chips": {
+                "packing": { "grading": { "sieves": [{ "opening": 0.06, "passing": 1.0 }, { "opening": 0.036, "passing": 0.3 }, { "opening": 0.02 }] }, "shape": "marble_chip", "volume": 0.14, "film": 0.0005, "alignment": 0.35, "patch": 0.3, "segregation": 0.3, "seed": 21 },
                 "parts": [{ "name": "marquina", "kind": "marquina", "share": 1.0 }]
-            },
-            "exposure": { "cut": 0.06 },
-            "binder": { "color": [0.021, 0.0215, 0.0215], "roughness": 0.03, "ior": 1.55 },
-            "strip": { "color": [0.9097, 0.7783, 0.4228], "roughness": 0.12, "ior": 1.5, "metalness": 1.0 },
-            "joint": "flush",
-            "mottling": 0.03,
-            "mottle": 0.2,
-            "grit": 0.16
+            }
         },
-        "glass": {
-            "layout": { "base": "grid", "size": [0.4468, 0.4468], "joint": [0.0032, 0.0032] },
+        "black_resin_mix": {
+            "source": "NTMA numbers 6 to 8 in black epoxy. Share estimated",
+            "matrix": { "base": "terrazzo_resin_paste", "body": "black_terrazzo_resin" },
             "chips": {
-                "packing": { "grading": "terrazzo_standard", "shape": { "flatness": 0.5, "flatness_spread": 0.2, "elongation": 0.7, "elongation_spread": 0.2, "roundness": 0.08, "roundness_spread": 0.03, "facets": 0.34, "facets_spread": 0.22, "breakage": 0.72 }, "volume": 0.6, "film": 0.0002, "seed": 31 },
+                "packing": { "grading": "chips_6_8", "shape": "marble_chip", "volume": 0.2, "film": 0.0005, "alignment": 0.35, "patch": 0.3, "segregation": 0.3, "seed": 21 },
+                "parts": [
+                    { "name": "marquina", "kind": "marquina", "share": 0.7 },
+                    { "name": "botticino", "kind": "botticino", "share": 0.3 }
+                ]
+            }
+        },
+        "glass_mix": {
+            "source": "Recycled glass and shell in white epoxy, numbers 0 to 2. Share and colors estimated",
+            "matrix": "terrazzo_resin_paste",
+            "pigments": [{ "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.05 }],
+            "chips": {
+                "packing": { "grading": "chips_0_2", "shape": "broken_glass", "volume": 0.6, "film": 0.0002, "seed": 31 },
                 "parts": [
                     { "name": "sea_glass", "kind": "sea_glass", "share": 0.42 },
                     { "name": "cobalt_glass", "kind": "cobalt_glass", "share": 0.16 },
@@ -184,14 +197,238 @@
                     { "name": "mother_of_pearl", "kind": "mother_of_pearl", "share": 0.16 },
                     { "name": "amber_glass", "kind": "amber_glass", "share": 0.06 }
                 ]
-            },
-            "exposure": { "cut": 0.03 },
-            "binder": { "color": [0.79, 0.78, 0.755], "roughness": 0.03, "ior": 1.55 },
-            "strip": { "color": [0.9097, 0.7783, 0.4228], "roughness": 0.12, "ior": 1.5, "metalness": 1.0 },
+            }
+        },
+        "shell_mix": {
+            "source": "Oyster shell in turquoise epoxy, numbers 0 and 1. Share, shape and doses estimated",
+            "matrix": "terrazzo_resin_paste",
+            "pigments": [{ "name": "cobalt_turquoise", "pigment": "pigment_cobalt_turquoise", "share": 0.04 }],
+            "chips": {
+                "packing": { "grading": "chips_0_1", "shape": "shell_flake", "volume": 0.35, "film": 0.0002, "alignment": 0.8, "seed": 37 },
+                "parts": [
+                    { "name": "mother_of_pearl", "kind": "mother_of_pearl", "share": 0.8 },
+                    { "name": "botticino", "kind": "botticino", "share": 0.2, "fining": 0.3 }
+                ]
+            }
+        },
+        "thin_set_mix": {
+            "source": "NTMA, Guide specification for epoxy terrazzo: numbers 0 and 1 as 40 and 60%. Share and doses estimated",
+            "matrix": "terrazzo_resin_paste",
+            "pigments": [{ "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.03 }],
+            "chips": {
+                "packing": { "grading": "chips_0_1", "shape": "marble_chip", "volume": 0.62, "film": 0.0001, "alignment": 0.35, "seed": 29 },
+                "parts": [
+                    { "name": "botticino", "kind": "botticino", "share": 0.5 },
+                    { "name": "verona", "kind": "verona", "share": 0.3 },
+                    { "name": "quartz", "kind": "quartz", "share": 0.2 }
+                ]
+            }
+        }
+    },
+    "material_terrazzo": {
+        "standard": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide: zinc strips of 14 gauge, 1.6 mm. UFGS 09 66 13: panels up to 1.8 m",
+            "panels": { "base": "grid", "size": [1.1984, 1.1984], "joint": [0.0016, 0.0016] },
+            "mixes": [{ "name": "floor", "base": "standard_marble_mix" }],
+            "strip": "zinc_strip",
             "joint": "flush",
-            "mottling": 0.03,
-            "mottle": 0.2,
-            "grit": 0.09
+            "air": { "base": "pinholes", "volume": 0.004, "seed": 5 },
+            "exposure": { "hold_spread": 0.02 }
+        },
+        "rosso_verona": { "base": "standard", "source": "Panel size estimated. Strips of 3.2 mm in the NTMA, Terrazzo Specifications and Design Guide", "panels": { "size": [0.4968, 0.4968], "joint": [0.0032, 0.0032] }, "mixes": [{ "name": "floor", "base": "verona_mix" }], "strip": "brass_strip" },
+        "green_terrazzo": { "base": "standard", "source": "Panel and strip as the standard floor", "mixes": [{ "name": "floor", "base": "alpine_green_mix" }], "strip": "brass_strip" },
+        "venetian": { "base": "standard", "source": "NTMA, Terrazzo Specifications and Design Guide: heavy top strips of 6.4 mm. Panel size estimated", "panels": { "size": [0.9, 0.9], "joint": [0.0064, 0.0064] }, "mixes": [{ "name": "floor", "base": "venetian_mix" }], "air": { "volume": 0.003 } },
+        "worn_checkerboard": {
+            "base": "venetian",
+            "source": "Panels of two mixes. Loosening estimated",
+            "panels": { "cell": "checker", "size": [0.5984, 0.5984], "joint": [0.0016, 0.0016] },
+            "mixes": [{ "name": "dark", "base": "verona_mix", "kind": "dark" }, { "name": "floor" }],
+            "exposure": { "hold": 0.2, "hold_spread": 0.08, "loosening": 0.1, "gap": 0.0002 }
+        },
+        "figured_terrazzo": {
+            "base": "standard",
+            "source": "A disk of another mix inside a bent brass strip of 3.2 mm, as the NTMA, Terrazzo Specifications and Design Guide gives strips. Radius estimated",
+            "mixes": [{ "name": "figure", "base": "verona_mix", "figured": 1 }, { "name": "floor" }],
+            "figure": {
+                "field": { "stage": "field_ramp", "shape": "radial", "start": [0.6, 0.6, 0.0], "end": [1.6, 0.6, 0.0] },
+                "knots": [
+                    [0.0, -0.4],
+                    [1.0, 0.6]
+                ],
+                "blend": "linear"
+            },
+            "outline": 0.0032,
+            "strip": "brass_strip"
+        },
+        "basalt_breccia": { "base": "standard", "source": "One pour without strips", "panels": { "size": [0.0, 0.0] }, "mixes": [{ "name": "floor", "base": "basalt_mix" }] },
+        "palladiana": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide: broken marble slabs set in slurry, their joints filled. Size of the slabs and width of the joints estimated",
+            "panels": { "cell": "rubble", "tolerance": { "shift": [0.002, 0.002], "turn": 0.03, "wander": 0.0012, "reach": 0.05, "span": 1.0 }, "edge": { "fullness": 2.0, "corner": 0.004 }, "size": [0.218, 0.178], "joint": [0.022, 0.022], "scatter": [0.24, 0.3], "cut": [8.0, 8.0, 8.0], "turns": 1, "seed": 9 },
+            "mixes": [{ "name": "floor", "base": "palladiana_mix" }],
+            "joint": "flush",
+            "slabs": 1,
+            "air": { "base": "pinholes", "volume": 0.003, "seed": 5 },
+            "exposure": { "hold_spread": 0.02 }
+        },
+        "rustic_terrazzo": {
+            "base": "standard",
+            "source": "NTMA, Terrazzo Specifications and Design Guide: rolled, then hosed or retarded and not ground. Wash of 2 to 4 mm for stone of 8 to 12 mm in the HEBAU table",
+            "panels": { "size": [1.7936, 1.7936], "joint": [0.0064, 0.0064] },
+            "mixes": [{ "name": "floor", "base": "rustic_mix" }],
+            "exposure": { "recess": 0.003, "fillet": 0.0008, "hold": 0.3, "hold_spread": 0.1 }
+        },
+        "resin": { "source": "NTMA, Terrazzo Specifications and Design Guide: heavy top brass strips of 3.2 mm. Panel size estimated", "panels": { "base": "grid", "size": [0.6218, 0.6218], "joint": [0.0032, 0.0032] }, "mixes": [{ "name": "floor", "base": "black_resin_mix" }], "strip": "brass_strip", "joint": "flush" },
+        "thin_set_terrazzo": { "base": "resin", "source": "NTMA, Terrazzo Specifications and Design Guide: thin resin floor with strips of 1.6 mm. Panel size estimated", "panels": { "size": [2.3984, 2.3984], "joint": [0.0016, 0.0016] }, "mixes": [{ "name": "floor", "base": "thin_set_mix" }], "strip": "zinc_strip" },
+        "glass": { "base": "resin", "source": "Panel size estimated", "panels": { "size": [0.4468, 0.4468] }, "mixes": [{ "name": "floor", "base": "glass_mix" }] },
+        "shell_terrazzo": { "base": "resin", "source": "Strips of 1.6 mm in the NTMA, Terrazzo Specifications and Design Guide. Panel size estimated", "panels": { "size": [0.5984, 0.5984], "joint": [0.0016, 0.0016] }, "mixes": [{ "name": "floor", "base": "shell_mix" }] },
+        "bianco_nero": {
+            "base": "resin",
+            "source": "Tiles sawn from a block of resin and grouted. Size, lippage and depth of the cut estimated",
+            "panels": { "size": [0.598, 0.598], "joint": [0.002, 0.002], "tolerance": { "thickness": 8e-5 }, "edge": { "width": 0.0005, "depth": 0.0003 } },
+            "mixes": [{ "name": "floor", "base": "large_marble_mix" }],
+            "strip": { "source": "Estimated for dark cement grout", "color": [0.035, 0.035, 0.035], "roughness": 0.6, "ior": 1.5, "hardness": 0.25 },
+            "joint": { "recess": 0.00035, "hollow": 0.00015 },
+            "exposure": { "cut": 0.08 }
+        },
+        "terrazzo_tile": {
+            "base": "standard",
+            "source": "Tiles sawn from a cast block and grouted. Size and depth of the cut estimated",
+            "panels": { "size": [0.298, 0.298], "joint": [0.002, 0.002], "tolerance": { "thickness": 0.0001 }, "edge": { "width": 0.0005, "depth": 0.0003 } },
+            "strip": { "base": "grey_terrazzo_cement", "source": "Estimated for grey cement grout", "roughness": 0.7 },
+            "joint": { "recess": 0.0004, "hollow": 0.0002 },
+            "exposure": { "cut": 0.03 }
+        }
+    },
+    "chains": {
+        "standard_terrazzo_floor": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide: ground at 24 grit, then 80, grouted, and finished at 80",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "standard" },
+                { "stage": "material_abrasion", "base": "rubbed" },
+                { "stage": "material_filling", "filler": "white_terrazzo_cement", "place": { "share": 1.0 } },
+                { "stage": "material_abrasion", "passes": ["second_grind"], "load": 1.0 }
+            ]
+        },
+        "rosso_verona_floor": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide, honed to 220 grit",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "rosso_verona" },
+                { "stage": "material_abrasion", "base": "rubbed" },
+                { "stage": "material_filling", "filler": "grey_terrazzo_cement", "place": { "share": 1.0 } },
+                { "stage": "material_abrasion", "passes": ["second_grind", "honed"], "load": 1.0 }
+            ]
+        },
+        "green_terrazzo_floor": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide, polished",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "green_terrazzo" },
+                { "stage": "material_abrasion", "base": "rubbed" },
+                { "stage": "material_filling", "filler": "white_terrazzo_cement", "place": { "share": 1.0 } },
+                { "stage": "material_abrasion", "passes": ["honed", "fine_honed", "polished"], "load": 1.0 }
+            ]
+        },
+        "venetian_terrazzo_floor": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide. Large chips need about 6 mm ground off before their sections stand wide",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "venetian" },
+                { "stage": "material_abrasion", "passes": [{ "base": "first_grind", "removal": 0.006 }, "second_grind"], "load": 1.0 },
+                { "stage": "material_filling", "filler": "white_terrazzo_cement", "place": { "share": 1.0 } },
+                { "stage": "material_abrasion", "passes": ["honed", "fine_honed", "polished"], "load": 1.0 }
+            ]
+        },
+        "worn_checkerboard_floor": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide, then 25 years of feet at an estimated rate",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "worn_checkerboard" },
+                { "stage": "material_abrasion", "passes": [{ "base": "first_grind", "removal": 0.006 }, "second_grind"], "load": 1.0 },
+                { "stage": "material_filling", "filler": "white_terrazzo_cement", "place": { "share": 1.0 } },
+                { "stage": "material_abrasion", "passes": ["honed"], "load": 1.0 },
+                { "stage": "material_abrasion", "base": "trodden" }
+            ]
+        },
+        "figured_terrazzo_floor": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide, honed to 400 grit",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "figured_terrazzo" },
+                { "stage": "material_abrasion", "base": "rubbed" },
+                { "stage": "material_filling", "filler": "white_terrazzo_cement", "place": { "share": 1.0 } },
+                { "stage": "material_abrasion", "passes": ["honed", "fine_honed"], "load": 1.0 }
+            ]
+        },
+        "basalt_breccia_floor": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide. Depth of the grind estimated",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "basalt_breccia" },
+                { "stage": "material_abrasion", "passes": [{ "base": "first_grind", "removal": 0.006 }, "second_grind"], "load": 1.0 },
+                { "stage": "material_filling", "filler": "white_terrazzo_cement", "place": { "share": 1.0 } },
+                { "stage": "material_abrasion", "passes": ["honed", "fine_honed"], "load": 1.0 }
+            ]
+        },
+        "palladiana_floor": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide, polished",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "palladiana" },
+                { "stage": "material_abrasion", "base": "rubbed" },
+                { "stage": "material_filling", "filler": "white_terrazzo_cement", "place": { "share": 1.0 } },
+                { "stage": "material_abrasion", "passes": ["honed", "fine_honed", "polished"], "load": 1.0 }
+            ]
+        },
+        "rustic_terrazzo_walk": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide: washed and never ground, then 25 years of feet at an estimated rate",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "rustic_terrazzo" },
+                { "stage": "material_abrasion", "base": "trodden" }
+            ]
+        },
+        "resin_terrazzo_floor": {
+            "source": "NTMA, Terrazzo Specifications and Design Guide. Depth of the grind estimated",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "resin" },
+                { "stage": "material_abrasion", "passes": [{ "base": "first_grind", "removal": 0.006 }, "second_grind"], "load": 1.0 },
+                { "stage": "material_filling", "filler": "black_terrazzo_resin", "place": { "share": 1.0 } },
+                { "stage": "material_abrasion", "passes": ["honed", "fine_honed", "polished"], "load": 1.0 }
+            ]
+        },
+        "thin_set_terrazzo_floor": {
+            "source": "NTMA, Guide specification for epoxy terrazzo, finished at 200 grit",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "thin_set_terrazzo" },
+                { "stage": "material_abrasion", "base": "rubbed" },
+                { "stage": "material_filling", "filler": "terrazzo_resin", "place": { "share": 1.0 } },
+                { "stage": "material_abrasion", "passes": ["honed"], "load": 1.0 }
+            ]
+        },
+        "glass_terrazzo_floor": {
+            "source": "NTMA, Guide specification for epoxy terrazzo, polished",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "glass" },
+                { "stage": "material_abrasion", "base": "rubbed" },
+                { "stage": "material_filling", "filler": "terrazzo_resin", "place": { "share": 1.0 } },
+                { "stage": "material_abrasion", "passes": ["honed", "fine_honed", "polished"], "load": 1.0 }
+            ]
+        },
+        "shell_terrazzo_floor": {
+            "source": "NTMA, Guide specification for epoxy terrazzo, polished",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "shell_terrazzo" },
+                { "stage": "material_abrasion", "base": "rubbed" },
+                { "stage": "material_filling", "filler": "terrazzo_resin", "place": { "share": 1.0 } },
+                { "stage": "material_abrasion", "passes": ["honed", "fine_honed", "polished"], "load": 1.0 }
+            ]
+        },
+        "bianco_nero_tiles": {
+            "source": "Polished at the works. Passes estimated",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "bianco_nero" },
+                { "stage": "material_abrasion", "passes": ["honed", "fine_honed", "polished"], "load": 1.0 }
+            ]
+        },
+        "terrazzo_tiles": {
+            "source": "Honed at the works. Passes estimated",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "terrazzo_tile" },
+                { "stage": "material_abrasion", "passes": ["honed", "fine_honed"], "load": 1.0 }
+            ]
         }
     }
 }

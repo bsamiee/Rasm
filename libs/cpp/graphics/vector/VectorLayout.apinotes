@@ -1,20 +1,9 @@
 ---
 Name: VectorLayout
-Tags:
-    - { Name: vector_cap, EnumKind: CFClosedEnum }
-    - { Name: vector_join, EnumKind: CFClosedEnum }
-    - { Name: vector_width_space, EnumKind: CFClosedEnum }
-    - { Name: vector_fill_rule, EnumKind: CFClosedEnum }
-    - { Name: vector_length_unit, EnumKind: CFClosedEnum }
-    - { Name: vector_paint_kind, EnumKind: CFClosedEnum }
-    - { Name: vector_interpolation, EnumKind: CFClosedEnum }
-    - { Name: vector_resolve_kind, EnumKind: CFClosedEnum }
-    - { Name: vector_page_space, EnumKind: CFClosedEnum }
 Enumerators:
     - { Name: vector_none, SwiftName: vector_shape.absentIndex }
     - { Name: vector_pixel_steps, SwiftName: vector_view.pixelSteps }
 Functions:
-    - { Name: vector_tile_grid, SwiftName: 'getter:vector_view.tileGrid(self:)' }
     - { Name: vector_cubic, SwiftName: 'vector_curve.init(from:startControl:endControl:to:)' }
     - { Name: vector_quadratic, SwiftName: 'vector_curve.init(from:control:to:)' }
     - { Name: vector_line, SwiftName: 'vector_curve.init(from:to:)' }

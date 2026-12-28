@@ -2,16 +2,25 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
+#else
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Jpeg_limit : uint32_t { jpeg_limit_generations = 8U, jpeg_limit_tile_width = 32U, jpeg_limit_tile_height = 16U, jpeg_limit_steps = 128U } Jpeg_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Jpeg_limit : uint32_t { jpeg_limit_tile_width = 32U, jpeg_limit_tile_height = 16U, jpeg_limit_steps = 192U } Jpeg_limit;
 
-typedef enum Jpeg_color_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Jpeg_color_code : uint32_t {
     jpeg_color_code_luminance = 0x01U,
     jpeg_color_code_rgb = 0x03U,
     jpeg_color_code_cmyk = 0x04U,
@@ -24,14 +33,66 @@ typedef enum Jpeg_color_code : uint32_t {
 } Jpeg_color_code;
 
 typedef struct Jpeg_parameters {
-    int32_t quality PARAMETER(parameter_unit_one, 0, 100, "Quality on the scale of the Independent JPEG Group, 0 to take the steps below") USUAL(5, 95);
+    int32_t quality PARAMETER(parameter_unit_one, 1, 100, "Quality on the scale of the Independent JPEG Group, which scales the steps. 50 takes them as they stand") USUAL(5, 95);
     Jpeg_color_code color MEANING("Planes from the lowest digit, then 1 for color differences, then halvings of their width and of their height");
-    uint8_t steps MEANING("Quantization steps a file names, 64 for luma row by row from the lowest frequencies and 64 for color")[jpeg_limit_steps];
+    uint8_t steps MEANING(
+        "Quantization steps of a camera or a file, row by row from the lowest frequencies: 64 for light, 64 for blue and 64 for red difference. 0 takes the step of the standard, and "
+        "red without its own takes that of blue")[jpeg_limit_steps];
 } Jpeg_parameters;
 
-static_assert(sizeof(Jpeg_parameters) == 136U && alignof(Jpeg_parameters) == 4U);
+typedef struct imaging_jpeg_save {
+    Jpeg_parameters coding;
+    uint32_t left MEANING("Pixels cut from the left of the picture before it was saved, which moves the grid of its blocks. The picture keeps its size");
+    uint32_t top MEANING("Pixels cut from its top");
+} imaging_jpeg_save;
 
-#ifdef __METAL_VERSION__
+static_assert(sizeof(Jpeg_parameters) == 200U && alignof(Jpeg_parameters) == 4U);
+static_assert(sizeof(imaging_jpeg_save) == 208U && __builtin_offsetof(imaging_jpeg_save, left) == 200U);
+
+#ifndef __METAL_VERSION__
+
+#pragma clang assume_nonnull begin
+
+// --- [ROLES]
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_jpeg_role : uint32_t {
+    imaging_jpeg_role_picture MEANING("Picture before it is saved, in display code values, premultiplied"),
+    imaging_jpeg_role_saved MEANING("Picture as the last file gives it back")
+} imaging_jpeg_role;
+
+typedef struct imaging_jpeg_copy {
+    imaging_jpeg_save save;
+    uint32_t width MEANING("Pixels it was saved at, 0 for those of the copy before");
+    uint32_t height;
+} imaging_jpeg_copy;
+
+typedef struct imaging_jpeg_history {
+    const imaging_jpeg_copy* _Nullable copies MEANING("Saves in the order they were made, each of the one before");
+    size_t copy_count;
+} imaging_jpeg_history;
+
+#pragma clang assume_nonnull end
+
+#endif
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline uint32_t imaging_jpeg_lead(const uint32_t cut, const uint32_t tile) { return (tile - cut % tile) % tile; }
+
+#ifndef __METAL_VERSION__
+
+#pragma clang assume_nonnull begin
+
+[[gnu::nothrow]] MEANING("Passes that save a picture as JPEG any number of times, each with its own tables, crop and size") size_t
+    imaging_jpeg_plan(const imaging_jpeg_history* history, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
+
+#else
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -101,7 +162,7 @@ struct Coding {
     bool differences;
     uint2 shift;
 
-    explicit Coding(const Jpeg_parameters parameters)
+    [[gnu::always_inline]] explicit Coding(const Jpeg_parameters parameters)
         : record(parameters), planes(uint(parameters.color) & 7U), differences((uint(parameters.color) >> 4U & 1U) != 0U), shift(uint2(uint(parameters.color)) >> uint2(8U, 12U) & 3U) {}
 
     auto encoded(const float3 straight) const -> float4 {
@@ -156,10 +217,12 @@ struct Coding {
     // --- [BLOCKS]
 
     auto step(const uint plane, const uint at) const -> float {
-        const uint table = uint(differences && (plane == 1U || plane == 2U));
+        const uint table = differences && plane < 3U ? plane : 0U;
+        const auto stated = [&](const uint from) { return int(record.steps[from * block_samples + at]); };
+        const int own = stated(table) > 0 ? stated(table) : stated(metal::min(table, 1U));
+        const int base = own > 0 ? own : int(quantization[metal::min(table, 1U)][at / side][at % side]);
         const int scale = record.quality < 50 ? 5000 / metal::max(record.quality, 1) : 2 * (100 - metal::min(record.quality, 100));
-        const int standard = metal::clamp((int(quantization[table][at / side][at % side]) * scale + 50) / 100, 1, 255);
-        return float(record.quality > 0 ? standard : metal::max(int(record.steps[table * block_samples + at]), 1));
+        return float(metal::clamp((base * scale + 50) / 100, 1, 255));
     }
 
     [[gnu::always_inline]] auto recode(const threadgroup float* const basis, threadgroup float* const block, const uint plane, const Worker lane) const -> void {

@@ -1,10 +1,9 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
@@ -16,83 +15,6 @@ namespace Rasm.Skia.Controls.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>, Fin<T>> Written) where T : notnull {
-    private sealed record Part : IMemberReader<T, Option<(Func<T, Option<double>> Read, Func<T, double, Fin<T>> Write)>> {
-        public Option<(Func<T, Option<double>> Read, Func<T, double, Fin<T>> Write)> Read<TMember>(StateMember<T, TMember> member) where TMember : notnull
-            => member.Set.Bind(set => Domain<TMember>.Crossed.Map<(Func<T, Option<double>>, Func<T, double, Fin<T>>)>(scalar => (
-                owner => member.Get(owner).Map(scalar.Read),
-                (owner, number) => member.Get(owner).ToFin(Fault.Of(SkiaReason.Missing, member.Key))
-                    .Bind(current => scalar.Read(current).Equals(number) ? owner : scalar.Written(Some(current), number).Bind(made => set(owner, made))))));
-    }
-
-    internal bool Ordered { get; init; }
-
-    internal static Option<Numbers<T>> Derived { get; } = typeof(T) == typeof((double, double))
-        ? Some(new Numbers<T>(static value => value is ValueTuple<double, double>(var low, var high) ? [low, high] : [],
-            static (_, numbers) => numbers is [var low, var high] && (low, high) is T pair ? pair : Fault.Of(SkiaReason.Derived, numbers)) { Ordered = true })
-        : Domain<T>.Crossed.Map(static scalar => new Numbers<T>(
-            value => Seq(scalar.Read(value)),
-            (value, numbers) => numbers.Head.ToFin(Fault.Of(SkiaReason.Missing, typeof(T)))
-                .Bind(number => scalar.Read(value).Equals(number) ? value : scalar.Written(Some(value), number)))) || Listed() || Composed();
-
-    // --- [EDITS]
-
-    internal Fin<T> Parsed(T value, Scale scale, QuantityFormat format, string text)
-        => Scanned(scale, format, Read(value), text).Bind(held => held.Limits.Choose(static item => item.Stop.Refusal).Head.Match(
-            Some: static error => error,
-            None: () => Rebuilt(value, held.Limits, held.Exact)));
-
-    internal Fin<T> Rebuilt(T value, Seq<(double Number, Limit Stop)> limits, Option<T> exact)
-        => exact.Filter(_ => limits.ForAll(static item => item.Number.Equals(item.Stop.At))).Match(
-            Some: static literal => literal,
-            None: () => Written(value, limits.Map(static item => item.Stop.At)));
-
-    internal Fin<T> Linked(T before, T after) {
-        Seq<double> was = Read(before);
-        return was.Zip(Read(after))
-            .Find(static pair => pair.First != pair.Second)
-            .Bind(static pair => pair.First is not 0d && double.IsFinite(pair.Second / pair.First) ? Some(pair.Second / pair.First) : None)
-            .Match(Some: ratio => Written(after, was.Map(held => held * ratio)), None: () => after);
-    }
-
-    internal Fin<(Seq<(double Number, Limit Stop)> Limits, Option<T> Exact)> Scanned(Scale scale, QuantityFormat format, Seq<double> basis, string text) {
-        Seq<(double, Limit)> Limits(Seq<double> values) => values.Map(number => (number, scale.Nearest(number))).Strict();
-        string input = TextField.DecimalDigits(text);
-        return Domain<T>.Literal(scale.Notation, format.Culture, input)
-            .Map(exact => exact.Map(value => (Limits(Read(value)), Some(value))))
-            .IfNone(() => format.Read(scale, basis, input, expand: typeof(T) == typeof(Seq<double>)).Map(values => (Limits(values), Option<T>.None)));
-    }
-
-    // --- [SHAPES]
-
-    internal static Scale Scaled(Domain<T> domain)
-        => domain switch {
-            Domain<T>.Measured { Scale: var scale } => scale,
-            Domain<T>.Any or Domain<T>.Offered or Domain<T>.Text or Domain<T>.File
-                => (StateShape.Of<T>() is StateShape.Value { Notation: var quantity } ? quantity : None).Map(static quantity => new Scale(quantity)).IfNone(Scale.Free),
-        };
-
-    private static Option<Numbers<T>> Listed()
-        => typeof(T) == typeof(Seq<double>)
-            ? Some(new Numbers<T>(static value => value is Seq<double> held ? held : [],
-                static (_, numbers) => numbers is T made ? made : Fault.Of(SkiaReason.Derived, numbers)) { Ordered = true })
-            : None;
-
-    private static Option<Numbers<T>> Composed()
-        => from members in StateShape.Of<T>() is StateShape.Record { Stored: { Count: >= 2 } held } ? Some(held) : None
-           from parts in members.Traverse(static member => member is StateMember<T> owned
-               ? owned.Read(new Part()) : Option<(Func<T, Option<double>> Read, Func<T, double, Fin<T>> Write)>.None).As()
-           select new Numbers<T>(
-               value => parts.Choose(part => part.Read(value)),
-               (value, numbers) => {
-                   Seq<(Func<T, Option<double>> Read, Func<T, double, Fin<T>> Write)> present = parts.Filter(part => part.Read(value).IsSome).Strict();
-                   return Fault.Unless(present.Count == numbers.Count, SkiaReason.Range, numbers)
-                       .Bind(_ => present.Zip(numbers).FoldM(value, static (owner, pair) => pair.First.Write(owner, pair.Second)).As());
-               }) {
-               Ordered = typeof(T).IsAssignableTo(typeof(ITuple)),
-           };
-}
-
 internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, QuantityFormat format, Option<Factor> fine, Option<double> neutral, bool ordered = false) where T : notnull {
     private readonly bool _ordered = numbers.Ordered || ordered;
 
@@ -100,10 +22,10 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
     internal QuantityFormat Format => format;
     internal Option<Seq<double>> Values { get; } = bound.Value.Map(value => numbers.Read(value).Strict());
     internal Option<(double Low, double High)> Range { get; } = bound.ValueState is FieldValue<T>.Mixed mixed ? mixed.Range : None;
-    internal Ticks Ticks => field ??= new(Numbers<T>.Scaled(bound.Domain).Over(Values.IfNone(() => Range.Map(static ends => Seq(ends.Low, ends.High)).IfNone([]))), fine, neutral);
+    internal Ticks Ticks => field ??= new(bound.Domain.EffectiveScale.Over(Values.IfNone(() => Range.Map(static ends => Seq(ends.Low, ends.High)).IfNone([]))), fine, neutral);
     internal Scale Scale => Ticks.Scale;
 
-    private Option<string> Written => bound.Value.Bind(value => Values.Map(shown => Domain<T>.Displayed(value, Scale.Notation, format, shown)))
+    private Option<string> Written => bound.Value.Bind(value => Values.Map(shown => Domain.Displayed(value, Scale.Notation, format, shown)))
         || Range.Map(ends => $"{format.Write(Scale.Notation, ends.Low)}\u2013{format.Write(Scale.Notation, ends.High)}");
 
     internal Option<AccessValue> Spoken => Written.Map<AccessValue>(static value => new AccessValue.Text(value));
@@ -122,15 +44,15 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
             Key = new Key.Named("Edit").Under(bound.Key),
             Trigger = new Trigger.Typed { Scope = bound.Key },
             Side = UnitPoint.Center,
-            Spoken = Reading.Described(bound, Accessible.Derived with {
+            Spoken = Readout.Described(bound, Accessible.Derived with {
                 Role = AccessRole.Button,
-                Label = Reading.Words.Write(format.Culture, "Value.Edit", ("field", bound.Name)),
+                Label = Readout.Words.Write(format.Culture, "Value.Edit", ("field", bound.Name)),
                 Value = Spoken,
             }),
         } : Text;
 
     private TextField Editor() {
-        Bound<string> entry = bound.Focused(value => Domain<T>.WrittenLiteral(Scale.Notation, format.Culture, value)
+        Bound<string> entry = bound.Focused(value => Domain.WrittenLiteral(Scale.Notation, format.Culture, value)
             || Some(format.Write(Scale.Notation, numbers.Read(value))), Admitted, restored: bound.Restored);
         Seq<double> basis = (bound.Value || bound.Reference || bound.Default).Map(numbers.Read).IfNone([Scale.Origin]).Strict();
         return new TextField(entry with { Edited = Edited }) { Confirm = Some(Confirm) };
@@ -147,7 +69,7 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
 
         Option<Error> Refusal(Seq<(double Number, Limit Stop)> limits)
             => limits.Choose(item => item.Stop.Refusal.Map(reason => Error.New(reason.Code,
-                Reading.Words.Write(format.Culture, item.Number > item.Stop.At ? "Limit.Above" : "Limit.Below",
+                Readout.Words.Write(format.Culture, item.Number > item.Stop.At ? "Limit.Above" : "Limit.Below",
                     ("limit", format.Write(Scale.Notation, item.Stop.At))), reason))).Head;
 
         Fin<string> ClampedText(Seq<double> stops) {
@@ -251,12 +173,12 @@ internal sealed class Ticks(Scale scale, Option<Factor> fine, Option<double> neu
         => fine.Filter(_ => gear == Gear.Fine && Discrete).Map(factor => scale with { Step = scale.Step * ((float)factor / gear.Factor) }).IfNone(scale);
 
     internal Accessible Spoken<T>(Bound<T> bound, QuantityFormat format, double number, (double Low, double High) range, int index, int count) where T : notnull
-        => Reading.Described(bound, Accessible.Derived with {
+        => Readout.Described(bound, Accessible.Derived with {
             Role = AccessRole.Slider,
-            Label = Reading.Component(bound, format, index, count),
+            Label = Readout.Component(bound, format, index, count),
             Value = Some<AccessValue>(new AccessValue.Ranged(number, range.Low, range.High) {
                 Description = scale.LandmarkAt(number).Map(static mark => mark.Title)
-                    || Some(bound.Value.Filter(_ => count is 1).Map(value => Domain<T>.Displayed(value, scale.Notation, format, [number])).IfNone(() => format.Write(scale.Notation, number))),
+                    || Some(bound.Value.Filter(_ => count is 1).Map(value => Domain.Displayed(value, scale.Notation, format, [number])).IfNone(() => format.Write(scale.Notation, number))),
             }),
             Range = Reach(number, Gear.Normal).Map(step => new AccessRange(number, range.Low, range.High) {
                 SmallStep = step,
@@ -268,14 +190,14 @@ internal sealed class Ticks(Scale scale, Option<Factor> fine, Option<double> neu
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class FieldGrips {
-    private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, new Metric.Controls(0f))] })]);
+    private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, new StyleLength { Controls = 0f })] })]);
 
     internal static Grips<T> Fixed<T>(Func<T, Seq<Grip>> read, Func<T, Key, Vector2, Gear, Option<T>> place) where T : notnull
         => new(read, (value, targets, modifiers) => (targets.Fold(value, (held, target) =>
-            place(held, target.Key, target.At, Gear.Adjusting(modifiers)).IfNone(held)), [])) {
+            place(held, target.Key, target.At, modifiers.Gear).IfNone(held)), [])) {
             Placed = Some<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>>((value, at, nearest, modifiers) =>
                 from key in nearest
-                from moved in place(value, key, at, Gear.Adjusting(modifiers))
+                from moved in place(value, key, at, modifiers.Gear)
                 select (moved, key)),
         };
 
@@ -293,7 +215,7 @@ internal static class FieldGrips {
         };
 
         Vector2 Quantized(Option<Vector2> from, Vector2 to, KeyModifiers modifiers)
-            => Gear.Adjusting(modifiers) == Gear.Coarse
+            => modifiers.Gear == Gear.Coarse
                 ? Vector2.ConditionalSelect(Vector2.Equals(from.IfNone(new Vector2(float.NaN)), to), to, Vector2.Round(to * lattice) / lattice)
                 : to;
     }

@@ -5,6 +5,7 @@
 #include "fibers.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
+#include "graphics/materials/texel.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/primitives.h"
@@ -25,12 +26,14 @@ struct Cloth_sample {
     float3 power;
     float cover;
     float height;
+    float relief MEANING("Mean square of that height, which leaves the spread a texel hides once the mean is taken off");
     float2 edge;
     float2 grade;
     float passing;
     float ior;
     float open;
     float lead;
+    float solid MEANING("Share of that cover made of the substance the thread is laid on, whose color, index and passing stay out of the ones above");
     uint element;
 
     friend auto operator+(const Cloth_sample a, const Cloth_sample b) -> Cloth_sample {
@@ -40,12 +43,14 @@ struct Cloth_sample {
             .power = a.power + b.power,
             .cover = a.cover + b.cover,
             .height = a.height + b.height,
+            .relief = a.relief + b.relief,
             .edge = a.edge + b.edge,
             .grade = a.grade + b.grade,
             .passing = a.passing + b.passing,
             .ior = a.ior + b.ior,
             .open = a.open + b.open,
             .lead = metal::max(a.lead, b.lead),
+            .solid = a.solid + b.solid,
             .element = b.lead > a.lead ? b.element : a.element
         };
     }
@@ -58,12 +63,14 @@ struct Cloth_sample {
             .power = a.power * weight,
             .cover = a.cover * weight,
             .height = a.height * weight,
+            .relief = a.relief * weight,
             .edge = a.edge * weight + a.cover * share.slope,
             .grade = a.grade * weight + a.height * share.slope,
             .passing = a.passing * weight,
             .ior = a.ior * weight,
             .open = a.open * weight,
             .lead = a.lead * weight,
+            .solid = a.solid * weight,
             .element = a.element
         };
     }
@@ -78,19 +85,22 @@ struct Cloth_sample {
         const float3 leaned(normal.xy * normal.xy, normal.x * normal.y);
         const float3 lobe = even * (leaned + normal.z * normal.z * float3(1.0F, 1.0F, 0.0F)) - drawn_out * float3(along * along, along.x * along.y);
         const auto lost = height.slope_covariance * (normal.z * normal.z);
-        const float3 power = leaned + float3(lost[0].x, lost[1].y, lost[0].y) + lobe * safe_div(packing, metal::max(even - drawn_out * tangent.z * tangent.z, packing * (lobe.x + lobe.y)));
+        const float spun = float(fiber.diameter > 0.0F);
+        const float3 packed = lobe * safe_div(packing * spun, metal::max(even - drawn_out * tangent.z * tangent.z, packing * (lobe.x + lobe.y)));
         return {
-            .color = color,
+            .color = color * spun,
             .normal = normal,
-            .power = power,
+            .power = leaned + float3(lost[0].x, lost[1].y, lost[0].y) + packed,
             .cover = 1.0F,
             .height = height.value,
+            .relief = height.value * height.value,
             .edge = 0.0F,
             .grade = height.slope,
-            .passing = fiber.passing,
-            .ior = fiber.ior,
+            .passing = fiber.passing * spun,
+            .ior = fiber.ior * spun,
             .open = 1.0F,
             .lead = 1.0F,
+            .solid = 1.0F - spun,
             .element = element
         };
     }
@@ -115,36 +125,51 @@ struct Cloth_sample {
         return with<&Cloth_sample::edge, &Cloth_sample::grade>(mean, float2(0.0F), (grade - mean.height * edge) * inverse);
     }
 
-    auto lit(const metal_surface_properties beneath) const -> metal_surface_properties {
+    auto lean() const -> float2 { return normal_slope(normal); }
+
+    auto lit(const metal_surface_properties beneath) const -> metal_surface_properties { return lit(beneath, lean()); }
+
+    auto lit(const metal_surface_properties beneath, const float2 shared) const -> metal_surface_properties {
         const Cloth_sample mean = resolved();
-        const float2 lean = safe_div(-mean.normal.xy, float2(mean.normal.z));
+        const float2 own = lean();
         const float upright = safe_div(1.0F, mean.normal.z);
-        const float3 hidden = mean.power * upright * upright - float3(lean * lean, lean.x * lean.y);
-        const float rounding = float(CHAR_BIT) * FLT_EPSILON * (metal::length_squared(lean) + 1.0F);
-        const float total = metal::max(hidden.x + hidden.y, 0.0F);
-        const float2 spread = safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total));
-        const float3 body = metal::saturate(mean.color);
-        return with<&metal_surface_properties::base,
-            &metal_surface_properties::diffuse_roughness,
-            &metal_surface_properties::roughness,
-            &metal_surface_properties::anisotropy,
-            &metal_surface_properties::ior,
-            &metal_surface_properties::opacity,
-            &metal_surface_properties::thin_wall,
-            &metal_surface_properties::subsurface>(beneath,
-            float4(body, 1.0F),
-            1.0F,
-            metal::sqrt(metal::sqrt(metal::saturate(total))),
-            total > rounding ? spread / metal::max(metal::length(spread), 1.0F) : float2(0.0F),
-            cover > 0.0F ? mean.ior : beneath.ior,
-            metal::saturate(cover),
-            float(mean.passing > 0.0F),
-            float4(body, mean.passing));
+        const float3 turned = mean.power * upright * upright + float3(shared * (shared - 2.0F * own), shared.x * shared.y - shared.x * own.y - shared.y * own.x);
+        const float3 hidden(metal::max(turned.xy, 0.0F), turned.z);
+        const float rounding = float(CHAR_BIT) * FLT_EPSILON * (metal::length_squared(shared) + 1.0F);
+        const float total = hidden.x + hidden.y;
+        const auto fibered = [&] {
+            const float share = safe_div(1.0F, 1.0F - mean.solid);
+            const float2 spread = safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total));
+            const float3 body = metal::saturate(mean.color * share);
+            return with<&metal_surface_properties::base,
+                &metal_surface_properties::diffuse_roughness,
+                &metal_surface_properties::roughness,
+                &metal_surface_properties::anisotropy,
+                &metal_surface_properties::ior,
+                &metal_surface_properties::opacity,
+                &metal_surface_properties::thin_wall,
+                &metal_surface_properties::subsurface>(dielectric_surface(),
+                float4(body, 1.0F),
+                1.0F,
+                metal::sqrt(metal::sqrt(metal::saturate(total))),
+                total > rounding ? spread / metal::max(metal::length(spread), 1.0F) : float2(0.0F),
+                cover > 0.0F ? mean.ior * share : metal_surface_properties_dielectric.ior,
+                metal::saturate(cover),
+                float(mean.passing > 0.0F),
+                float4(body, mean.passing * share));
+        };
+        const auto drawn = [&] {
+            return with<&metal_surface_properties::opacity>(widened(beneath, metal::float2x2(hidden.x, hidden.z, hidden.z, hidden.y)), beneath.opacity * metal::saturate(cover));
+        };
+        return mean.solid <= 0.0F ? fibered() : mean.solid >= 1.0F ? drawn() : phase_mixed(fibered(), drawn(), mean.solid);
     }
+
+    auto raised(const float level, const float beneath, const float2 slope) const -> Dual<2> { return {level, slope, metal::float2x2(0.0F), metal::max(relief + beneath - level * level, 0.0F)}; }
 
     auto over(const Surface_state held, const float depth, const metal_surface_properties surface) const -> Surface_state {
         const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
-        const Dual<2> rise(layer.height - depth * (1.0F - layer.cover), held.stock.differential(float3(layer.grade + depth * layer.edge, 0.0F)));
+        const float open_share = 1.0F - layer.cover;
+        const Dual<2> rise = layer.raised(layer.height - depth * open_share, depth * depth * open_share, held.stock.differential(float3(layer.grade + depth * layer.edge, 0.0F)));
         const float visible = held.local_visibility * metal::saturate(safe_div(open, cover, 1.0F));
         return held.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility>(surface, element, visible);
     }
@@ -166,9 +191,8 @@ struct Crossed_sample {
         const Cloth_sample whole = first + second;
         const auto optics = whole.lit(held.surface);
         const auto crossed = [&] {
-            const auto one = [&](const Cloth_sample system) { return with<&metal_surface_properties::opacity>(system.lit(held.surface), 1.0F); };
-            return with<&metal_surface_properties::opacity, &metal_surface_properties::roughness, &metal_surface_properties::anisotropy>(
-                phase_mixed(one(first), one(second), second.cover / whole.cover), optics.opacity, optics.roughness, optics.anisotropy);
+            const auto one = [&](const Cloth_sample system) { return with<&metal_surface_properties::opacity>(system.lit(held.surface, whole.lean()), 1.0F); };
+            return with<&metal_surface_properties::opacity>(phase_mixed(one(first), one(second), second.cover / whole.cover), optics.opacity);
         };
         return (supported ? whole.resolved() : whole).over(held, depth, metal::min(first.cover, second.cover) > 0.0F ? crossed() : optics);
     }
@@ -192,7 +216,7 @@ inline auto Cloth_sample::bedded(const Surface_state ground) const -> Surface_st
     const float share = metal::saturate(cover);
     const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
     const auto surface = phase_mixed(ground.surface, with<&metal_surface_properties::opacity>(lit(ground.surface), 1.0F), share);
-    const Dual<2> rise(layer.height, ground.stock.differential(float3(layer.grade, 0.0F)));
+    const Dual<2> rise = layer.raised(layer.height, 0.0F, ground.stock.differential(float3(layer.grade, 0.0F)));
     return ground.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility>(
         surface, share > 0.5F ? element : ground.element, ground.local_visibility * metal::saturate(1.0F - share + layer.open));
 }
@@ -240,8 +264,7 @@ static inline auto laid_fibers(
     const float tone = safe_div(detail.tone, cover);
     const Cloth_sample laid = Cloth_sample::lying(fiber, color * metal::exp(tone), heading, facing, 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
     const auto surface = phase_mixed(held.surface, laid.lit(held.surface), cover);
-    return held.raised(rise).with<&Surface_state::surface, &Surface_state::local_visibility>(
-        roughened(surface, sample.spread + detail.spread, held.stock), held.local_visibility * metal::mix(1.0F, open, cover));
+    return held.raised(rise + hidden(detail.spread)).with<&Surface_state::surface, &Surface_state::local_visibility>(surface, held.local_visibility * metal::mix(1.0F, open, cover));
 }
 
 #endif

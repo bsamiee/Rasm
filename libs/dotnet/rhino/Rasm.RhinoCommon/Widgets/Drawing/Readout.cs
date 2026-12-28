@@ -1,12 +1,12 @@
 using System.Runtime.CompilerServices;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using Rhino.DocObjects;
 using SkiaSharp;
 
@@ -64,72 +64,71 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
 
     public Readout Accented(Scalar accent) => new(Runs.Map(run => run with { Accent = accent }).Strict());
 
-    public TextMetrics Measure(SolvedTheme theme, WidgetStyle style, ScalarScope? scope = null, Option<float> lineWidth = default, QuantityFormat? format = null) {
+    public TextLayout Measure(SolvedTheme theme, WidgetStyle style, ScalarScope? scope = null, Option<float> lineWidth = default, QuantityFormat? format = null) {
         QuantityFormat quantities = format ?? theme.Host.Format;
-        (Seq<(ReadoutRun Run, string Text, TextFace Face)> runs, TextFace face, float size) = Lettered(Some(theme), style, scope ?? ScalarScope.Still, quantities);
-        return theme.Host.Shaping.Measure(runs.Map(static row => (row.Text, row.Face)), face, size, quantities.Culture, lineWidth);
+        (Seq<(ReadoutRun Run, TextRun Written)> runs, TextFace face) = Lettered(Some(theme), style, scope ?? ScalarScope.Still, quantities);
+        return theme.Host.Fonts.Layout(runs.Map(static row => row.Written), face, quantities.Culture, width: lineWidth.IfNone(float.PositiveInfinity));
     }
 
-    internal Option<PlacedReadout> Place(Shaping shaping, Option<SolvedTheme> theme, WidgetAppearance appearance, QuantityFormat format, Point2d anchor,
+    internal Option<PlacedReadout> Place(FontCollection fonts, Option<SolvedTheme> theme, WidgetAppearance appearance, QuantityFormat format, Point2d anchor,
         LabelPlace place, Option<float> lineWidth = default, float radians = 0f, bool focused = false)
-        => Placer(shaping, theme, appearance, format, anchor, lineWidth, radians, focused)(place);
+        => Placer(fonts, theme, appearance, format, anchor, lineWidth, radians, focused)(place);
 
-    internal Func<LabelPlace, Option<PlacedReadout>> Placer(Shaping shaping, Option<SolvedTheme> theme, WidgetAppearance appearance, QuantityFormat format,
+    internal Func<LabelPlace, Option<PlacedReadout>> Placer(FontCollection fonts, Option<SolvedTheme> theme, WidgetAppearance appearance, QuantityFormat format,
         Point2d anchor, Option<float> lineWidth = default, float radians = 0f, bool focused = false) {
         WidgetStyle style = appearance.Style;
         ScalarScope scope = appearance.Scope;
         float scale = appearance.Pixels(1d);
-        (Seq<(ReadoutRun Run, string Text, TextFace Face)> runs, TextFace face, float size) = Lettered(theme, style, scope, format);
-        return anchor.IsValid && scale > 0f && float.IsFinite(radians) && runs.Exists(static row => row.Text.Length > 0) ? Positioned() : static _ => None;
+        (Seq<(ReadoutRun Run, TextRun Written)> runs, TextFace face) = Lettered(theme, style, scope, format);
+        return anchor.IsValid && scale > 0f && float.IsFinite(radians) && runs.Exists(static row => row.Written.Text.Length > 0) ? Positioned() : static _ => None;
 
         Func<LabelPlace, Option<PlacedReadout>> Positioned() {
-            Seq<(string Text, TextFace Face)> words = runs.Map(static row => (row.Text, row.Face)).Strict();
-            (TextMetrics metrics, Action<SKCanvas, Func<int, SKPaint>> draw) = shaping.Layout(words, face, size, format.Culture, lineWidth);
-            SKRect box = ContentBounds(metrics);
+            Seq<TextRun> words = runs.Map(static row => row.Written).Strict();
+            TextLayout letters = fonts.Layout(words, face, format.Culture, width: lineWidth.IfNone(float.PositiveInfinity));
+            SKRect box = ContentBounds(letters);
             SKMatrix oriented = SKMatrix.CreateRotation(radians).PostConcat(SKMatrix.CreateTranslation((float)anchor.X, (float)anchor.Y));
-            object key = (shaping, words, face, size, format.Culture, lineWidth);
+            object key = (fonts, words, face, format.Culture, lineWidth);
             Seq<SKColor> colors = runs.Map(row => appearance.LetterColor(row.Run.Accent.Value(scope) > 0d)).Strict();
-            Seq<SKRect> underlines = metrics.Runs.Filter(run => runs[run.Ordinal].Run is ReadoutRun.Field { Of.Refused.IsSome: true }
-                || runs[run.Ordinal].Run.Refused.Value(scope) > 0d).Map(static run => run.Box).Strict();
+            Seq<SKRect> underlines = letters.Boxes.Filter(held => runs[held.Run].Run is ReadoutRun.Field { Of.Refused.IsSome: true }
+                || runs[held.Run].Run.Refused.Value(scope) > 0d).Map(static held => held.Box).Strict();
             bool shadows = !theme.Exists(static look => look.Host.Choices.Contains(DisplayChoice.LessTransparency));
             return place => {
-                SKPoint aligned = Alignment(metrics, box, place);
+                SKPoint aligned = Alignment(letters, box, place);
                 SKMatrix transform = oriented.PreConcat(SKMatrix.CreateScaleTranslation(scale, scale,
                     scale * ((float)place.Offset.X - aligned.X), scale * (-(float)place.Offset.Y - aligned.Y)));
-                return PlacedReadout.Of(appearance, metrics, box, transform, key, colors, underlines, draw, focused, shadows);
+                return PlacedReadout.Of(appearance, letters, box, transform, key, colors, underlines, focused, shadows);
             };
         }
     }
 
-    public static SKRect ContentBounds(TextMetrics text) => SKRect.Union(SKRect.Create(text.Advance), text.InkBounds);
+    public static SKRect ContentBounds(TextLayout text) => SKRect.Union(SKRect.Create(text.Size), text.InkBounds);
 
-    private static SKPoint Alignment(TextMetrics text, SKRect box, LabelPlace place)
+    private static SKPoint Alignment(TextLayout text, SKRect box, LabelPlace place)
         => new(place.Horizontal switch {
             TextHorizontalAlignment.Center => box.MidX,
             TextHorizontalAlignment.Right => box.Right,
             _ => box.Left,
         }, place.Vertical switch {
             TextVerticalAlignment.Top => 0f,
-            TextVerticalAlignment.MiddleOfTop => text.Baselines.Head.IfNone(0f) / 2f,
-            TextVerticalAlignment.BottomOfTop => text.Baselines.Head.IfNone(box.Top),
+            TextVerticalAlignment.MiddleOfTop => text.Lines.Head.Map(static line => line.Baseline).IfNone(0f) / 2f,
+            TextVerticalAlignment.BottomOfTop => text.Lines.Head.Map(static line => line.Baseline).IfNone(box.Top),
             TextVerticalAlignment.Middle => box.MidY,
-            TextVerticalAlignment.MiddleOfBottom => text.Baselines.Last.Map(baseline =>
-                (baseline + text.Runs.Last.Filter(run => run.Box.Top <= baseline && baseline <= run.Box.Bottom).Map(static run => run.Box.Top)
-                    .IfNone(() => baseline - text.Baselines.Head.IfNone(0f))) / 2f).IfNone(box.Bottom),
-            TextVerticalAlignment.Bottom => text.Baselines.Last.IfNone(box.Bottom),
+            TextVerticalAlignment.MiddleOfBottom => text.Lines.Last.Map(static line => (line.Top + line.Baseline) / 2f).IfNone(box.Bottom),
+            TextVerticalAlignment.Bottom => text.Lines.Last.Map(static line => line.Baseline).IfNone(box.Bottom),
             TextVerticalAlignment.BottomOfBoundingBox => box.Bottom,
         });
 
-    private (Seq<(ReadoutRun Run, string Text, TextFace Face)> Runs, TextFace Face, float Size) Lettered(
+    private (Seq<(ReadoutRun Run, TextRun Written)> Runs, TextFace Face) Lettered(
         Option<SolvedTheme> theme, WidgetStyle style, ScalarScope scope, QuantityFormat format) {
         TextFace face = theme.Map(static look => look.Host.Face).IfNone(TextFace.Empty)
-            .Combine(style.Typeface(WidgetStyle.DefaultFace(theme))) with { Size = None };
-        float size = Points(style.FontSize).IfNone(() => theme.Map(static look => look.Typed(TypeRole.Note).Size).IfNone(12f));
+            .Combine(style.Typeface(WidgetStyle.DefaultFace(theme))) with {
+            Size = Points(style.FontSize) || theme.Map(static look => look.Typed(TypeRole.Note).Size) || Some(12f),
+        };
         return (WrittenRuns(format, scope).Map(row => {
             TextFace inherited = row.Run is ReadoutRun.Text ? TextFace.Empty : TextFace.Tabular;
-            return (row.Run, style.Uppercase.IfNone(noneValue: false) ? row.Text.ToUpper(format.Culture) : row.Text,
-                inherited with { Weight = row.Run.Weight.Map(WidgetStyle.FaceWeight), Size = Points(row.Run.Size) });
-        }), face, size);
+            return (row.Run, new TextRun(style.Uppercase.IfNone(noneValue: false) ? row.Text.ToUpper(format.Culture) : row.Text,
+                inherited with { Weight = row.Run.Weight.Map(WidgetStyle.FaceWeight), Size = Points(row.Run.Size) }));
+        }), face);
 
         Option<float> Points(Option<Scalar> value) => value.Map(points => (float)points.Value(scope)).Filter(static points => points is > 0f and < float.PositiveInfinity);
     }
@@ -148,8 +147,8 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
 
 internal sealed record PlacedReadout(System.Drawing.RectangleF Bounds, System.Drawing.Rectangle Raster, object Key, Action<SKCanvas> Draw,
     Func<Point2d, float, bool> Contains) {
-    internal static Option<PlacedReadout> Of(WidgetAppearance appearance, TextMetrics metrics, SKRect box, SKMatrix transform, object text,
-        Seq<SKColor> colors, Seq<SKRect> underlines, Action<SKCanvas, Func<int, SKPaint>> glyphs, bool focused, bool shadows) {
+    internal static Option<PlacedReadout> Of(WidgetAppearance appearance, TextLayout letters, SKRect box, SKMatrix transform, object text,
+        Seq<SKColor> colors, Seq<SKRect> underlines, bool focused, bool shadows) {
         WidgetStyle style = appearance.Style;
         Vector2d inset = style.Inset.IfNone(Vector2d.Zero);
         SKColor fill = appearance.Fill.Map(Pigment).IfNone(SKColors.Transparent);
@@ -169,8 +168,8 @@ internal sealed record PlacedReadout(System.Drawing.RectangleF Bounds, System.Dr
         Seq<SKRect> rules = accent.Alpha > 0 ? underlines : [];
         Seq<SKRect> struck = rules.Map(static row => new SKRect(row.Left, row.Bottom, row.Right, row.Bottom + 2f)).Strict();
         bool lettered = colors.Exists(static color => color.Alpha > 0);
-        SKRect ink = struck.Fold(lettered ? metrics.InkBounds : SKRect.Empty, SKRect.Union);
-        Seq<SKRect> glyphsHit = metrics.Runs.Choose(run => Conversions.Present(colors[run.Ordinal].Alpha > 0, SKRect.Intersect(run.Box, metrics.InkBounds)))
+        SKRect ink = struck.Fold(lettered ? letters.InkBounds : SKRect.Empty, SKRect.Union);
+        Seq<SKRect> glyphsHit = letters.Boxes.Choose(held => Conversions.Present(colors[held.Run].Alpha > 0, SKRect.Intersect(held.Box, letters.InkBounds)))
             + struck;
         SKRect bounds = brushes.Fold(transform.MapRect(ink), (box, brush) => SKRect.Union(box, Outlined(panel, brush.Outset + brush.Width.GetValueOrDefault() / 2f)));
         Option<(SKColor Color, SKPoint Offset, float Sigma)> shadow = style.Shadow.Filter(cast => shadows && !brushes.IsEmpty && fill.Alpha > 0 && cast.Alpha > 0d)
@@ -207,7 +206,7 @@ internal sealed record PlacedReadout(System.Drawing.RectangleF Bounds, System.Dr
             });
             paint.Style = SKPaintStyle.Fill;
             canvas.Concat(in at);
-            glyphs(canvas, ordinal => {
+            _ = letters.Draw(canvas, SKPoint.Empty, ordinal => {
                 paint.Color = colors[ordinal];
                 return paint;
             });

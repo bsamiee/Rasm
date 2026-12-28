@@ -2,8 +2,10 @@
 
 #include "graphics/shading/filter.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/motion.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "stripes.h"
 #include "structure_tensor.h"
@@ -14,145 +16,262 @@ constant uint stripes_stage [[function_constant(stripes_constant_stage)]];
 
 namespace {
 
-constexpr constant float2 trusted_coherence(0.05F, 0.4F);
-constexpr constant float least_trust = 0.0625F;
 constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Walk {
-    Stripe_wave wave;
-    float2 rise;
-    float sign;
-};
-
 struct Stripe_solution {
-    metal::texture2d<float> waves;
-    metal::texture2d<float> held;
+    metal::texture2d<float, metal::access::read> waves;
+    metal::texture2d<float, metal::access::read> held;
+    metal::texture2d<float, metal::access::read> carried;
     Stripes record;
 
-    auto wave(const float2 at) const -> Stripe_wave { return Stripe_wave::of(waves.read(edge_texels, int2(metal::rint(at))), record.stagger); }
+    struct Walk {
+        Stripe_wave wave;
+        float2 rise;
+        int2 cell;
+        float sense;
+        bool open;
+    };
 
-    auto trust(const float2 at) const -> float { return waves.read(edge_texels, int2(metal::rint(at))).w; }
+    auto wave(const int2 cell) const -> Stripe_wave { return Stripe_wave::of(clamped(waves, cell), record.stagger); }
 
-    static auto center(const int2 cell, const uint level) -> float2 { return (float2(cell) + 0.5F) * float(1U << level) - 0.5F; }
+    auto grid() const -> Halved_grid { return {texture_extent(waves), record.level}; }
 
-    auto walked(const float2 start, const float2 end) const -> Walk {
-        constexpr uint most = 8U;
-        const Steps<most> steps(1U << metal::min(record.level, 3U));
+    // --- [SOLVING]
+
+    auto walked(const float2 start, const float2 end, const uint level) const -> Walk {
+        const Steps<8U> steps(1U << metal::min(level, 3U));
         const float2 stride = (end - start) / float(steps.count);
-        const Stripe_wave first = wave(start);
-        return fold(steps, Walk{first, float2(0.0F), 1.0F}, [&](const uint index, const Walk held) {
-            const Stripe_wave next = wave(start + float(index + 1U) * stride);
-            const float sign = held.wave.facing(next);
-            const Stripe_wave turned = next.turned(sign);
-            return Walk{turned, held.rise + 0.5F * (held.wave.rise(stride) + turned.rise(stride)), held.sign * sign};
-        });
+        const int2 first = int2(metal::floor(start));
+        const auto advanced = [&](const uint index, const Walk held) {
+            const int2 cell = int2(metal::floor(start + float(index + 1U) * stride));
+            const Stripe_wave next = wave(cell);
+            const float sense = held.wave.facing(next);
+            const Stripe_wave turned = next.turned(sense);
+            return Walk{turned, held.rise + 0.5F * (held.wave.rise(stride) + turned.rise(stride)), cell, sense, !held.wave.parted(next, cell - held.cell)};
+        };
+        return fold(steps, Walk{wave(first), float2(0.0F), first, 1.0F, true}, advanced, [](const Walk held) { return held.open; });
     }
 
-    auto expected(const int2 cell, const uint level, const float2 at) const -> float2 {
-        const Walk walk = walked(at, center(cell, level));
-        return walk.sign * held.read(uint2(cell)).xy - walk.rise;
+    auto joined(const Phase_mean mean, const float2 at, const Halved_grid cells, const int2 cell, const float share) const -> Phase_mean {
+        const auto expected = [&] {
+            const Walk walk = walked(at, cells.center(cell), cells.level);
+            const float4 other = held.read(uint2(cell));
+            return mean.joined(walk.sense * other.xy - walk.rise, walk.sense * other.z, walk.open ? share * walk.wave.trust : 0.0F);
+        };
+        return share > 0.0F && cells.holds(cell) ? expected() : mean;
     }
 
-    template <uint Most, typename Neighbor>
-    auto settled(const Steps<Most> steps, const float2 own, const float self, const uint level, const float2 at, const Neighbor neighbor) const -> float2 {
-        const int2 extent = int2(level_extent(level));
-        const float4 sum = fold(steps, float4(self, self, 0.0F, 0.0F), [&](const uint index, const float4 turns) {
-            const float3 beside = neighbor(index);
-            const int2 cell = int2(beside.xy);
-            const auto pulled = [&] {
-                const float2 away = 2.0F * (expected(cell, level, at) - own);
-                return turns + beside.z * trust(center(cell, level)) * float4(metal::cospi(away), metal::sinpi(away));
-            };
-            return beside.z > 0.0F && metal::all(cell >= 0 && cell < extent) ? pulled() : turns;
-        });
-        return own + metal::precise::atan2(sum.zw, sum.xy) / math_tau;
+    auto remembered(const Phase_mean mean, const float2 at) const -> Phase_mean {
+        constexpr float steadiness = 8.0F;
+        const auto past = [&] {
+            const float4 kept = clamped(carried, int2(metal::floor(at)));
+            return mean.joined(kept.xy, kept.z, steadiness * kept.w);
+        };
+        return metal::is_null_texture(carried) ? mean : past();
     }
 
-    auto level_extent(const uint level) const -> uint2 { return (texture_extent(waves) + (1U << level) - 1U) >> level; }
-
-    auto descended(const int2 cell) const -> float2 {
-        const uint above = record.level + 1U;
-        const float2 at = center(cell, record.level);
-        const int2 parent = cell / 2;
-        const int2 side = 2 * (cell & 1) - 1;
-        return settled(Steps<3U>(), expected(parent, above, at), 0.5625F, above, at, [&](const uint index) {
-            const int2 step(int((index + 1U) & 1U), int((index + 1U) >> 1U));
-            return float3(float2(parent + step * side), step.x + step.y == 2 ? 0.0625F : 0.1875F);
-        });
+    auto descended(const int2 cell) const -> float4 {
+        const float2 at = grid().center(cell);
+        const Phase_mean start = remembered(Phase_mean{}, at);
+        const auto above = [&] { return fold_above(cell, start, [&](const int2 parent, const float share, const Phase_mean mean) { return joined(mean, at, grid().above(), parent, share); }); };
+        const Phase_mean mean = metal::is_null_texture(held) ? start : above();
+        return float4(mean.phases(), mean.sense(), 0.0F);
     }
 
-    auto rounded(const int2 cell) const -> float2 {
-        return settled(Steps<9U>(), held.read(uint2(cell)).xy, 0.5F, record.level, center(cell, record.level), [&](const uint index) {
-            const int2 step(int(index % 3U) - 1, int(index / 3U) - 1);
+    auto rounded(const int2 cell) const -> float4 {
+        const float2 at = grid().center(cell);
+        const float4 own = held.read(uint2(cell));
+        const Phase_mean start = remembered(Phase_mean{}.joined(own.xy, own.z, 0.5F), at);
+        const Phase_mean mean = fold(Steps<9U>(), start, [&](const uint index, const Phase_mean gathered) {
+            const int2 step = int2(uint2(index % 3U, index / 3U)) - 1;
             const int apart = metal::abs(step.x) + metal::abs(step.y);
-            return float3(float2(cell + step), apart == 0 ? 0.0F : apart == 1 ? 1.0F : 0.5F);
+            return joined(gathered, at, grid(), cell + step, apart == 0 ? 0.0F : 1.0F / float(apart));
         });
+        return float4(mean.phases(), mean.sense(), 0.0F);
     }
+
+    // --- [FINISHING]
 
     auto begun(const int2 cell) const -> float {
-        const int2 last = int2(texture_extent(waves)) - 1;
-        const auto corner = [&](const uint index) { return metal::min(cell + int2(int(((index + 1U) >> 1U) & 1U), int((index >> 1U) & 1U)), last); };
-        const float2 around = fold(Steps<4U>(), float2(0.0F, 1.0F), [&](const uint index, const float2 total) {
-            const int2 from = corner(index);
-            const int2 to = corner((index + 1U) & 3U);
-            const Walk walk = walked(float2(from), float2(to));
-            const float2 own = held.read(uint2(from)).xy;
-            const float2 risen = stripe_beside(own, held.read(uint2(to)).xy, walk.sign, walk.rise) - own;
-            return float2(total.x + total.y * risen.x, total.y * walk.sign);
+        struct Corner {
+            Stripe_wave wave;
+            float2 phases;
+            int2 cell;
+        };
+
+        struct Turn {
+            float rows = 0.0F;
+            float sense = 1.0F;
+            bool sharp = false;
+            bool parted = false;
+        };
+
+        const auto corners = collected<4U>([&](const uint index) {
+            const int2 at = metal::min(cell + int2(uint2((index + 1U) >> 1U, index >> 1U) & 1U), int2(texture_extent(waves)) - 1);
+            return Corner{wave(at), held.read(uint2(at)).xy, at};
         });
-        return around.y < 0.0F ? 0.5F : metal::rint(around.x);
+        const Turn turn = fold(Steps<4U>(), Turn{}, [&](const uint index, const Turn total) {
+            const Corner from = corners[index];
+            const Corner to = corners[(index + 1U) & 3U];
+            const int2 step = to.cell - from.cell;
+            const float sense = from.wave.facing(to.wave);
+            const float2 rise = 0.5F * (from.wave.rise(float2(step)) + to.wave.turned(sense).rise(float2(step)));
+            const float2 risen = stripe_beside(from.phases, to.phases, sense, rise) - from.phases;
+            const float aligned = metal::dot(from.wave.across, to.wave.across);
+            const bool sharp = aligned * aligned < 0.25F * metal::length_squared(from.wave.across) * metal::length_squared(to.wave.across);
+            return Turn{total.rows + total.sense * risen.x, total.sense * sense, total.sharp || sharp, total.parted || from.wave.parted(to.wave, step)};
+        });
+        return turn.parted ? 2.0F : turn.sharp || turn.sense < 0.0F ? 0.5F : held.read(uint2(cell)).z * metal::rint(turn.rows);
     }
 
-    auto strayed(const int2 cell) const -> float {
-        constexpr uint most = 13U;
-        const float deviation = 0.6F / metal::max(metal::length(wave(float2(cell)).across), FLT_MIN);
-        const uint reach = Steps<most / 2U>(metal::ceil(2.5F * deviation)).count;
-        const uint side = 2U * reach + 1U;
-        const float2 sum = fold(Steps<most * most>(side * side), float2(0.0F), [&](const uint index, const float2 total) {
-            const int2 step = int2(uint2(index % side, index / side)) - int(reach);
-            const float weight = gaussian_weight(float(step.x * step.x + step.y * step.y), deviation);
-            return total + weight * float2(metal::cospi(2.0F * held.read(edge_texels, cell, step).x), 1.0F);
-        });
-        return sum.x / sum.y;
+    auto averaged(const int2 cell, const int2 axis) const -> float {
+        constexpr uint most = 6U;
+
+        struct Reached {
+            Stripe_wave wave;
+            int2 cell;
+            float phase;
+            float2 sum;
+            bool open;
+        };
+
+        const bool ending = axis.y != 0;
+        const Stripe_wave own = wave(cell);
+        const float deviation = 0.6F / metal::max(metal::length(own.across), FLT_MIN);
+        const float across = M_PI_F * deviation * own.across.x;
+        const float damping = ending ? metal::exp(-2.0F * across * across) : 1.0F;
+        const float reach = metal::ceil(2.5F * deviation);
+        const float gap = metal::max(metal::ceil(reach / float(most)), 1.0F);
+        const auto value = [&](const float4 found) { return ending ? found.w : metal::cospi(2.0F * found.x); };
+        const auto side = [&](const int toward) {
+            const Reached start{own, cell, held.read(uint2(cell)).x, float2(0.0F), true};
+            return fold(Steps<most>(metal::ceil(reach / gap)), start, [&](const uint index, const Reached last) {
+                const float distance = gap * float(index + 1U);
+                const int2 at = cell + toward * int(distance) * axis;
+                const bool inside = last.open && metal::all(at >= 0 && at < int2(texture_extent(waves)));
+                const Stripe_wave next = inside ? wave(at) : last.wave;
+                const bool open = inside && !last.wave.parted(next, at - last.cell);
+                const float4 found = open ? held.read(uint2(at)) : float4(last.phase + last.wave.rise(float2(at - last.cell)).x);
+                const float shown = open ? value(found) : damping * metal::cospi(2.0F * found.x);
+                const float2 sum = last.sum + gaussian_weight(distance * distance, deviation) * float2(shown, 1.0F);
+                return open ? Reached{next, at, found.x, sum, true} : Reached{last.wave, last.cell, last.phase, sum, false};
+            }).sum;
+        };
+        const float2 sum = float2(value(held.read(uint2(cell))), 1.0F) + side(1) + side(-1);
+        return sum.x / sum.y * (ending ? 1.0F - metal::smoothstep(0.35F, 0.5F, metal::length(own.across)) : 1.0F);
     }
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline auto laid_waves(const metal::texture2d<float> directions, const metal::texture2d<float> tone, const Stripes record, const float2 uv) -> float4 {
-    const float2 turn = metal::is_null_texture(directions) ? float2(0.0F) : Orientation::doubled(directions.sample(picture_uv, uv).xyz);
-    const float coherence = metal::length(turn);
-    const float share = record.following * metal::smoothstep(trusted_coherence.x, trusted_coherence.y, coherence);
-    const float2 form = Orientation::of(metal::mix(bearing(2.0F * record.hand), safe_div(turn, float2(coherence)), share)).along;
-    const float2 facing = rotation(record.angle) * metal::copysign(1.0F, metal::dot(form, bearing(record.hand))) * form;
-    const float darkness = metal::is_null_texture(tone) ? record.middle : metal::saturate(record.ground + metal::dot(float4(record.tone), tone.sample(picture_uv, uv)));
-    const float2 closer = metal::clamp(metal::powr(float2(metal::max(darkness / record.middle, FLT_MIN)), float2(record.crowding)), float2(1.0F / record.reach), float2(record.reach)) / record.spacing;
-    return float4(float2(-facing.y, facing.x) * closer.x, closer.y / record.pitch, metal::max(share, least_trust));
-}
 
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+[[kernel]] void imaging_stripe_waves(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float> directions [[texture(1)]],
+    metal::texture2d<float> tone [[texture(2)]],
+    metal::texture2d<float, metal::access::read> outlines [[texture(3)]],
+    const constant Stripes& record [[buffer(0)]]) {
+    constexpr float least_trust = 0.0625F;
+    const uint2 position = grid_position();
+    const float2 extent = float2(texture_extent(output));
+    const float2 at = shading::sample_position(position);
+    const Outline_marks marks{outlines};
+    const auto closed = [&](const float2 step) { return marks.between(at / extent, (at + step) / extent); };
+    const float4 found = metal::is_null_texture(directions) ? float4(0.0F) : directions.sample(picture_uv, at / extent);
+    const float2 turn = Orientation::doubled(found.xyz);
+    const float coherence = metal::length(turn);
+    const auto trusted = [&](const float shown) { return record.following * metal::smoothstep(0.05F, 0.4F, shown); };
+    const float share = trusted(coherence);
+    const float2 form = Orientation::of(metal::mix(bearing(2.0F * record.hand), safe_div(turn, float2(coherence)), share)).along;
+    const float2 facing = rotation(record.angle) * metal::copysign(1.0F, metal::dot(form, bearing(record.hand))) * form;
+    const float darkness = metal::is_null_texture(tone) ? record.middle : metal::saturate(record.ground + metal::dot(float4(record.tone), tone.sample(picture_uv, at / extent)));
+    const float2 closer = metal::clamp(metal::powr(float2(metal::max(darkness / record.middle, FLT_MIN)), float2(record.crowding)), float2(1.0F / record.reach), float2(record.reach)) / record.spacing;
+    const bool4 links(closed(float2(1.0F, 0.0F)), closed(float2(-1.0F, 0.0F)), closed(float2(0.0F, 1.0F)), closed(float2(0.0F, -1.0F)));
+    output.write(Stripe_wave::stored(float3(float2(-facing.y, facing.x) * closer.x, closer.y / record.pitch), metal::max(trusted(metal::min(coherence, found.w)), least_trust), links), position);
+}
+
+[[kernel]] void imaging_stripe_history(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> waves [[texture(1)]],
+    metal::texture2d<float> motion [[texture(2)]],
+    metal::texture2d<float, metal::access::read> last_stripes [[texture(3)]],
+    metal::texture2d<float, metal::access::read> last_waves [[texture(4)]],
+    const constant Stripes& record [[buffer(0)]],
+    const constant motion_field& field [[buffer(1)]]) {
+    struct Kept {
+        float2 from;
+        float2 phases;
+        float sense;
+        float trust;
+    };
+
+    const uint2 position = grid_position();
+    const uint2 size = texture_extent(waves);
+    const float2 extent = float2(size);
+    const float2 at = shading::sample_position(position);
+    const Stripe_wave own = Stripe_wave::of(waves.read(position), record.stagger);
+    const auto movement = shading::Motion_reader::over(motion, field, extent);
+    const float seconds = field.span < 0.0F ? field.span : -record.interval;
+    const auto kept = [&](const float2 place) {
+        const shading::Motion moved = movement(place, seconds);
+        const float2 from = place + moved.offset;
+        const Ruled_place found = solved_rows(last_stripes, last_waves, from / extent, 1.0F / extent, record.stagger).place;
+        const float sense = metal::dot(found.across, own.across) < 0.0F ? -1.0F : 1.0F;
+        return Kept{from, sense * found.cell.yx, sense, shading::inside_extent(from, size) ? moved.confidence : 0.0F};
+    };
+    const Kept here = kept(at);
+    const auto strain = [&](const int2 step) {
+        const auto measured = [&] {
+            const float2 rise = own.rise(float2(step));
+            return stripe_beside(here.phases, kept(at + float2(step)).phases, 1.0F, rise) - here.phases - rise;
+        };
+        return metal::any(own.closes(step)) || metal::any(int2(position) + step >= int2(size)) ? float2(0.0F) : measured();
+    };
+    const auto uncovered = [&] {
+        constexpr uint points = 16U;
+        constexpr float ring = 9.0F;
+        const auto claimed = [&](const uint index, const bool) {
+            const float2 beside = at + ring * fibonacci_point(index, points).disc();
+            const float2 other = here.from - movement(beside, seconds).offset;
+            const float missed = metal::distance(other + movement(other, seconds).offset, here.from);
+            return shading::inside_extent(other, size) && metal::distance(other, at) > 1.0F && missed < 0.5F;
+        };
+        return !metal::is_null_texture(motion) && fold(Steps<points>(), false, claimed, [](const bool found) { return !found; });
+    };
+    const auto held = [&] {
+        const float2 right = strain(int2(1, 0));
+        const float2 down = strain(int2(0, 1));
+        const float strayed = metal::max(metal::length(float2(right.x, down.x)) / metal::length(own.across), metal::length(float2(right.y, down.y)) / metal::length(own.along));
+        return here.trust * (1.0F - metal::smoothstep(0.5F, 1.0F, strayed / metal::max(record.slack, FLT_MIN)));
+    };
+    output.write(float4(here.phases, here.sense, here.trust > 0.0F && !uncovered() ? held() : 0.0F), position);
+}
+
 [[kernel]] void imaging_stripes(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float> first [[texture(1)]],
-    metal::texture2d<float> second [[texture(2)]],
-    constant Stripes& record [[buffer(0)]]) {
+    metal::texture2d<float, metal::access::read> waves [[texture(1)]],
+    metal::texture2d<float, metal::access::read> held [[texture(2)]],
+    metal::texture2d<float, metal::access::read> carried [[texture(3)]],
+    const constant Stripes& record [[buffer(0)]]) {
     const uint2 position = grid_position();
     const int2 cell = int2(position);
-    const Stripe_solution solution{first, second, record};
+    const Stripe_solution solution{waves, held, carried, record};
+    const auto finished = [&] {
+        const float4 own = held.read(position);
+        return float4(own.z * own.xy, solution.begun(cell), solution.averaged(cell, int2(1, 0)));
+    };
     const auto stated = [&] {
         switch (Stripes_stage(stripes_stage)) {
-        case stripes_stage_waves:
-            return laid_waves(first, second, record, shading::sample_position(position) / float2(texture_extent(output)));
         case stripes_stage_descent:
-            return metal::is_null_texture(second) ? float4(0.0F) : float4(solution.descended(cell), 0.0F, 0.0F);
+            return solution.descended(cell);
         case stripes_stage_round:
-            return float4(solution.rounded(cell), 0.0F, 0.0F);
+            return solution.rounded(cell);
         case stripes_stage_finish:
-            return float4(second.read(position).xy, solution.begun(cell), solution.strayed(cell));
+            return finished();
+        case stripes_stage_waves:
+            return waves.read(position) * float4(float2(held.read(position).z), 1.0F, 1.0F);
+        case stripes_stage_mean:
+            return float4(held.read(position).xyz, solution.averaged(cell, int2(0, 1)));
         }
     };
     output.write(stated(), position);

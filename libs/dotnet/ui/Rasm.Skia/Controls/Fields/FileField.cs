@@ -1,10 +1,10 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -15,7 +15,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record FileField<T>(Bound<T> Value) : View.Component where T : notnull {
-    public ControlForm Form { get; init; } = ControlForm.Entry;
+    public ControlKind Kind { get; init; } = ControlKind.Text;
     public Option<Func<SKRect, IO<Option<T>>>> Pick { get; init; }
     public Option<Func<T, string>> Named { get; init; }
 
@@ -43,10 +43,10 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
         View shown = paths.Match(
             Some: Entry,
             None: () => Value.Value.Map(value => (View)new Text(named(value)) { Role = TypeRole.Body, MaxLines = 1, Truncation = Fraction.Half }).IfNone(Bound.Blank));
-        return Reading.Marked(new Flex(PhysicalAxis.Horizontal,
+        return Readout.Marked(new Flex(PhysicalAxis.Horizontal,
             Seq(shown with { BoxSizing = shown.BoxSizing with { Width = Sizing.Fill } })
             + picker.Filter(_ => Value.Settable).Map<View>(part => Forms.Form.Pressable([new Layers { Style = StyleRole.Overflow }], Some(part),
-                Accessible.Derived with { Label = Reading.Words.Write(culture, "Value.Browse", ("field", Value.Name)) }) with {
+                Accessible.Derived with { Label = Readout.Words.Write(culture, "Value.Browse", ("field", Value.Name)) }) with {
                 Key = new Key.Named("Browse").Under(Value.Key),
             }).ToSeq()) {
             Align = UnitPoint.Center,
@@ -64,10 +64,10 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
         }, Value);
 
         TextField Entry(Paths<T> path) {
-            string Shown(T value) => Form == ControlForm.Path ? path.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(path.Read(value)));
+            string Shown(T value) => Kind == ControlKind.Path ? path.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(path.Read(value)));
             Fin<T> InFolder(Option<T> value, string typed) => typed switch {
                 [] => Fault.Of(SkiaReason.Missing, typed),
-                var name => Admitted(path, value.Filter(_ => Form != ControlForm.Path)
+                var name => Admitted(path, value.Filter(_ => Kind != ControlKind.Path)
                     .Bind(current => Optional(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path.Read(current)))))
                     .Map(folder => Path.Combine(folder, name)).IfNone(name)),
             };

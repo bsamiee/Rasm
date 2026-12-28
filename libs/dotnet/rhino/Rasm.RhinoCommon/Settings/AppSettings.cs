@@ -141,7 +141,7 @@ public static class AppSettings {
 
     // --- [STORES]
 
-    internal static Preference<T> Setting<T>(Func<T> read, Action<T> write) where T : notnull => Of(IO.lift(read), value => IO.lift(() => write(value)));
+    public static Preference<T> Setting<T>(Func<T> read, Action<T> write) where T : notnull => Of(IO.lift(read), value => IO.lift(() => write(value)));
 
-    internal static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) where T : notnull => Preference.Of(read.OnMainThread, value => write(value).OnMainThread, Some(Changed));
+    public static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) where T : notnull => Preference.Of(read.OnMainThread, value => write(value).OnMainThread, Some(Changed));
 }

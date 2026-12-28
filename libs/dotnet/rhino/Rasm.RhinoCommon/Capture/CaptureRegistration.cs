@@ -33,22 +33,21 @@ public sealed class CaptureRegistration {
             from full in IO.lift(() => camera.In(Viewports.Units(doc, row.Viewport)))
             let window = crop.IfNone(() => new Rectangle(System.Drawing.Point.Empty, full.Pixels))
             from framed in IO.lift(full.Cropped(window))
-            from scene in DocumentEvents.Stamp(doc)
+            from scene in DocumentStamp.Of(doc)
             from visible in IO.lift(() => Visibility(doc, row.Viewport))
             select new CaptureRegistration(doc.RuntimeSerialNumber, row.Viewport.Id, full, framed, window, scene, visible.Objects, visible.Clips))
             .OnMainThread;
 
-    public IO<T> Project<T>(RhinoDoc doc, Func<ViewportInfo, IO<T>> read)
+    public IO<T> Held<T>(RhinoDoc doc, Func<ViewportRef, IO<T>> read)
         => Viewports.With(doc, new ViewportTarget.Id(Viewport), row =>
             from current in Validate(doc, row.Viewport)
-            from projection in use(IO.lift(() => Camera.Projection(Viewport)))
-            from value in read(projection)
+            from value in read(row)
             from stillCurrent in Validate(doc, row.Viewport)
             select value).OnMainThread;
 
     internal IO<Unit> Validate(RhinoDoc doc, RhinoViewport viewport)
         => (from owner in IO.lift(() => Fault.Unless(doc.RuntimeSerialNumber == Document && viewport.Id == Viewport, RhinoReason.Mismatched, (Document, Viewport)))
-            from scene in DocumentEvents.Stamp(doc)
+            from scene in DocumentStamp.Of(doc)
             from visible in IO.lift(() => Visibility(doc, viewport))
             from current in IO.lift(Fault.Unless(scene == Scene && Objects == visible.Objects && Clipping == visible.Clips,
                 RhinoReason.Mismatched, (Document, Viewport, Window)))

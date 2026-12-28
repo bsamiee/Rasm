@@ -1,0 +1,181 @@
+public import CoreGraphics
+internal import EffectsLayout
+internal import Foundation
+public import ImagingLayout
+internal import MemberwiseInit
+@unsafe @preconcurrency internal import Metal
+public import Rendering
+public import ShadingLayout
+public import SwiftUI
+internal import simd
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum WarpFunction: String, EffectFunction {
+    case warp = "effect_warp"
+    case ripples = "effect_ripples"
+    case sorted = "Spans_parameters"
+    case emboss = "effect_emboss"
+
+    var name: String { "\(rawValue)_view" }
+    var textureName: String? { rawValue }
+    var usage: Shader.UsageType { .layerEffect }
+}
+
+public protocol WarpStep: DrawnEffect {
+    var share: Varying { get }
+    var border: Warp.Border { get }
+    var edges: Warp.Edges { get }
+
+    func maps(in frame: EffectFrame) -> [WarpMap]
+}
+
+public struct Warp: DrawnEffect {
+    @MemberwiseInit(.public) public struct Edges: Hashable, Sendable {
+        public static let mirrored = Self()
+        public static let clamped = Self(across: .clamp, down: .clamp)
+
+        public var across: metal_wrap_mode_code = .mirror
+        public var down: metal_wrap_mode_code = .mirror
+        public var feather: Double = 0
+    }
+
+    @MemberwiseInit(.public) public struct Border: Hashable, Sendable {
+        public static let open = Self()
+        public static let empty = Self(across: .black, down: .black)
+
+        public var across: Warp_edge = .open
+        public var down: Warp_edge = .open
+    }
+
+    @MemberwiseInit(.public) public struct Fringe: Hashable, Sendable {
+        public static let none = Self()
+
+        public var amount: Float = 0
+        public var power: Float = 2
+        public var axis: UnitPoint = .center
+        public var dispersion: Float = 0
+    }
+
+    @MemberwiseInit(.public) public struct Exposure: Equatable, Sendable {
+        public static let instant = Self(moments: 1)
+
+        public var shutter: imaging_shutter = .init()
+        public var moments: Int = 5
+
+        public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.shutter, rhs.shutter) && lhs.moments == rhs.moments }
+    }
+
+    public enum Content: CaseIterable, Sendable {
+        case light
+        case numbers
+    }
+
+    public var steps: [any WarpStep]
+    public var share: Varying
+    public var edges: Edges?
+    public var fringe: Fringe
+    public var exposure: Exposure
+    public var sides: Warp_sides
+    public var sampling: metal_sampling_code
+    public var taps: UInt32
+    public var content: Content
+
+    public init(
+        share: Varying = 1, edges: Edges? = nil, fringe: Fringe = .none, exposure: Exposure = .instant, sides: Warp_sides = .both, sampling: metal_sampling_code = .cubic, taps: UInt32 = 64,
+        content: Content = .light, @ListBuilder<any WarpStep> _ steps: () -> [any WarpStep]
+    ) {
+        self.steps = steps()
+        (self.share, self.edges, self.fringe, self.exposure) = (share, edges, fringe, exposure)
+        (self.sides, self.sampling, self.taps, self.content) = (sides, sampling, taps, content)
+    }
+
+    public var drivers: EffectDriver { EffectDriver(steps.lazy.flatMap { step in [step.drivers, step.share.follows?.drivers ?? []] }).union(share.follows?.drivers ?? []) }
+
+    private func moments(in frame: EffectFrame, of sampling: Warp_sampling) -> [[(step: any WarpStep, map: WarpMap)]] {
+        (0..<sampling.moments).map { index in
+            let moment = frame.with(context: frame.context.withTime(frame.context.time + Double(imaging_warp_moment(sampling, index))))
+            return Array(steps.flatMap { step in step.maps(in: moment).map { map in (step: step, map: map) } }.reversed())
+        }
+    }
+
+    private func sampled(in frame: EffectFrame) -> Warp_sampling {
+        let edges = edges ?? steps.first?.edges ?? .mirrored
+        let moments = exposure.shutter.seconds > 0 || exposure.shutter.readout != .zero ? min(max(1, exposure.moments), Int(warp_most_moments)) : 1
+        return Warp_sampling(
+            softened: .init(handle: 0), sampling: sampling, reach: 3, across: edges.across, down: edges.down, share: 1, fields: 0, feather: Float(edges.feather), dispersion: fringe.dispersion,
+            axis: fringe.axis.vector, fringe: fringe.amount, fringe_power: fringe.power, sides: sides, taps: taps, shutter: exposure.shutter, moments: UInt32(moments), frames: 1, interval: 0,
+            time: Float(frame.context.time))
+    }
+
+    private func reach(of sampling: Warp_sampling, over moments: Data, extent: SIMD2<Float>) -> SIMD2<Float> {
+        var strongest = sampling
+        strongest.share = max(abs(Float(share.value)), abs(Float(share.value * share.least)))
+        let whole = Warp_box(low: .zero, high: extent)
+        return withUnsafePointer(to: strongest) { sampling in
+            moments.withUnsafeBytes { bytes in unsafe bytes.baseAddress.map { base in unsafe imaging_warp_reach(sampling, base, bytes.count, extent, whole).farthest } ?? .zero }
+        }
+    }
+
+    private func pictures(of maps: [(step: any WarpStep, map: WarpMap)]) -> [WarpMap.Picture] {
+        let followed = ([share] + maps.map(\.step.share)).compactMap(\.modulation).filter(\.readsPicture).map(WarpMap.Picture.coverage)
+        let read = followed + maps.compactMap(\.map.picture)
+        return read.enumerated().filter { index, picture in read.firstIndex(of: picture) == index }.map(\.element)
+    }
+
+    public func draw(in frame: EffectFrame) -> EffectDraw {
+        let extent = frame.bounds.size.extent
+        let sampling = sampled(in: frame)
+        let moments = moments(in: frame, of: sampling)
+        let payload = moments.reduce(into: Data()) { payload, maps in
+            let chain = maps.reduce(into: Data()) { chain, entry in chain.append(entry.map.step(share: entry.step.share, border: entry.step.border, at: frame.context.time)) }
+            payload.append(Data(elements: [metal_step_header(stride: UInt32(MemoryLayout<metal_step_header>.stride + chain.count), reserved: (0, 0, 0))]) + chain)
+        }
+        let maps = Array(moments.joined())
+        let images = pictures(of: maps).map { picture in picture.image(in: frame.bounds.size) }
+        let fits = moments.allSatisfy { maps in maps.count <= Int(warp_most_maps) } && maps.allSatisfy { entry in entry.map.rows <= Int(warp_most_rows) }
+        let refusal: InlinePass.Requirement? = fits ? (maps.contains { entry in entry.map.texture != nil } ? .distinctImages : nil) : .textureInputs
+        return maps.isEmpty
+            ? .unchanged
+            : EffectDraw(
+                WarpFunction.warp, effect_warp(share: share.record(at: frame.context.time), sampling: sampling, numbers: content == .numbers ? 1 : 0, reserved: 0), payload: payload, images: images,
+                reach: simd_min(reach(of: sampling, over: payload, extent: extent), extent), inlineFailure: refusal)
+    }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let maps = steps.flatMap { step in step.maps(in: frame).map { map in (step: step, map: map) } }
+        let held = maps.compactMap(\.map.texture)
+        try RenderingError.require(held.dropFirst().allSatisfy { texture in texture === held.first } && (held.isEmpty || pictures(of: maps).isEmpty), .parameters)
+        try draw(in: frame).encode(
+            source: textures.content(), destination: textures.destination, context: frame.context, budget: frame.budget, into: &graph, image: held.first ?? textures.picture, mask: textures.limit)
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.share == rhs.share && (lhs.edges, lhs.fringe, lhs.exposure) == (rhs.edges, rhs.fringe, rhs.exposure) && (lhs.sides, lhs.sampling, lhs.taps, lhs.content) == (rhs.sides, rhs.sampling, rhs.taps, rhs.content)
+            && lhs.steps.elementsEqual(rhs.steps) { lhs, rhs in lhs.matches(rhs) }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension WarpStep {
+    public var share: Varying { 1 }
+    public var border: Warp.Border { .open }
+    public var edges: Warp.Edges { .mirrored }
+
+    fileprivate func matches(_ other: any WarpStep) -> Bool { self == other as? Self }
+
+    public func draw(in frame: EffectFrame) -> EffectDraw { Warp { self }.draw(in: frame) }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try Warp { self }.encode(textures, in: frame, into: &graph) }
+}
+
+extension EffectDraw {
+    internal init(_ function: WarpFunction, _ record: some BitwiseCopyable, payload: Data = Data(), images: [Image?] = [], reach: SIMD2<Float>, inlineFailure: InlinePass.Requirement? = nil) {
+        self.init(function, record, payload: payload, images: images, reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)), inlineFailure: inlineFailure)
+    }
+}
+
+extension CGSize { internal var extent: SIMD2<Float> { SIMD2(Float(width), Float(height)) } }
+
+extension UnitPoint { internal var vector: SIMD2<Float> { SIMD2(Float(x), Float(y)) } }

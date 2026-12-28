@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using Metal;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Textures;
 
@@ -7,84 +9,97 @@ namespace Rasm.Metal.Textures;
 
 public readonly record struct TextureShape(PixelExtent Extent, MTLPixelFormat Format, MTLTextureUsage Usage);
 
-public sealed class TextureLease : IDisposable {
-    private sealed class Allocation(IMTLTexture texture, Func<IMTLTexture, bool, Unit>? returned) {
-        private readonly Atom<(int Prior, int Current, Seq<IMTLCommandQueue> Readers, bool Reusable)> _state = Atom((0, 1, Seq<IMTLCommandQueue>(), true));
+internal sealed class ResourceHold<T> : IDisposable where T : class, IMTLResource {
+    private readonly record struct Count(int Prior, int Current, bool Reusable);
 
-        internal bool Acquire()
-            => _state.Swap(static state => state.Current is > 0 and < int.MaxValue
-                ? state with { Prior = state.Current, Current = state.Current + 1 }
-                : state with { Prior = 0 }).Prior > 0;
+    private readonly Func<T, bool, Unit>? _ended;
+    private readonly Atom<Count> _count;
+    private int _released;
 
-        internal void Release()
-            => ignore(_state.Swap(static state => state with { Prior = state.Current, Current = state.Current - 1 })
-                is { Prior: 1, Readers: var readers, Reusable: var reusable } && returned is not null
-                ? readers.IsEmpty ? returned(texture, reusable) : Drained(readers, reusable, returned)
-                : unit);
+    internal T Resource { get; }
 
-        internal Option<IMTLTexture> Reading(IMTLCommandQueue? queue)
-            => _state.Swap(state => queue switch {
-                null => state with { Reusable = false },
-                { } known when state.Current > 0 && returned is not null && !state.Readers.Exists(reader => reader.Handle == known.Handle)
-                    => state with { Readers = state.Readers.Add(known) },
-                _ => state,
-            }).Current > 0 ? Some(texture) : None;
+    internal ResourceHold(T resource, Func<T, bool, Unit>? ended = null) : this(resource, ended, Atom(new Count(0, 1, Reusable: true))) { }
 
-        private Unit Drained(Seq<IMTLCommandQueue> readers, bool reusable, Func<IMTLTexture, bool, Unit> complete) {
-            int pending = readers.Count;
-            int missed = reusable ? 0 : 1;
-            return readers.Iter(queue => {
-                int signaled = 0;
-                Fin<Unit> submitted = Try.lift(() => {
-                    using IMTLCommandBuffer marker = queue.CommandBuffer() ?? throw new ObjectDisposedException(nameof(IMTLCommandQueue));
-                    marker.AddCompletedHandler(_ => Signal());
-                    marker.Commit();
-                    return unit;
-                }).Run();
-                if (submitted.IsFail) {
-                    Volatile.Write(ref missed, 1);
-                    Signal();
-                }
+    private ResourceHold(T resource, Func<T, bool, Unit>? ended, Atom<Count> count) => (Resource, _ended, _count) = (resource, ended, count);
 
-                void Signal() {
-                    if (Interlocked.Exchange(ref signaled, 1) is 0)
-                        _ = Settled();
-                }
-            });
+    internal Option<ResourceHold<T>> Retained()
+        => Volatile.Read(ref _released) is 0 && _count.Swap(static count => count.Current is > 0 and < int.MaxValue
+                ? count with { Prior = count.Current, Current = count.Current + 1 }
+                : count with { Prior = 0 }).Prior > 0
+            ? Some(new ResourceHold<T>(Resource, _ended, _count))
+            : None;
 
-            Unit Settled() => Interlocked.Decrement(ref pending) is 0 ? complete(texture, Volatile.Read(ref missed) is 0) : unit;
-        }
-    }
-
-    private Allocation? _allocation;
-
-    public IMTLTexture Texture { get; }
-    public TextureShape Shape { get; }
-
-    internal TextureLease(IMTLTexture texture, TextureShape shape, Func<IMTLTexture, bool, Unit>? returned = null) : this(texture, shape, new Allocation(texture, returned)) { }
-
-    private TextureLease(IMTLTexture texture, TextureShape shape, Allocation allocation) => (Texture, Shape, _allocation) = (texture, shape, allocation);
-
-    public static Fin<TextureLease> Lent(IMTLTexture texture)
-        => PixelExtent.Validated((int)texture.Width, (int)texture.Height)
-            .Map(extent => new TextureLease(texture, new TextureShape(extent, texture.PixelFormat, texture.Usage)));
-
-    public Option<TextureLease> Retain() => Optional(Volatile.Read(ref _allocation)).Filter(static held => held.Acquire()).Map(held => new TextureLease(Texture, Shape, held));
-
-    public IMTLTexture Reading(IMTLCommandQueue? queue = null)
-        => Optional(Volatile.Read(ref _allocation)).Bind(held => held.Reading(queue))
-            .IfNone(static () => throw new ObjectDisposedException(nameof(TextureLease)));
-
-    public IMTLTexture Reading(IMTLCommandBuffer command) {
-        TextureLease reader = Retain().IfNone(static () => throw new ObjectDisposedException(nameof(TextureLease)));
+    internal T UsedBy(GpuCommands commands) {
+        ResourceHold<T> user = Retained().IfNone(static () => throw new ObjectDisposedException(typeof(T).Name));
         try {
-            command.AddCompletedHandler(_ => reader.Dispose());
-            return reader.Texture;
+            ignore(commands.Keep(user));
+            return Resource;
         } catch {
-            reader.Dispose();
+            user.Dispose();
             throw;
         }
     }
 
-    public void Dispose() => Interlocked.Exchange(ref _allocation, value: null)?.Release();
+    internal T Detached()
+        => Volatile.Read(ref _released) is 0 && _count.Swap(static count => count with { Reusable = false }).Current > 0
+            ? Resource
+            : throw new ObjectDisposedException(typeof(T).Name);
+
+    public void Dispose()
+        => ignore(Interlocked.Exchange(ref _released, 1) is 0
+            && _count.Swap(static count => count with { Prior = count.Current, Current = count.Current - 1 }) is { Prior: 1, Reusable: var reusable }
+                ? _ended?.Invoke(Resource, reusable) ?? unit
+                : unit);
+}
+
+public sealed class TextureLease : IDisposable {
+    private readonly ResourceHold<IMTLTexture> _hold;
+
+    public IMTLTexture Texture => _hold.Resource;
+    public TextureShape Shape { get; }
+
+    [Description("Digest of the pixels the texture was filled from, and none for a texture the GPU writes")]
+    public Option<UInt128> Digest { get; }
+
+    internal TextureLease(ResourceHold<IMTLTexture> hold, TextureShape shape, Option<UInt128> digest = default) => (_hold, Shape, Digest) = (hold, shape, digest);
+
+    [Description("Lease of a texture its caller owns, which no pool takes back")]
+    public static Fin<TextureLease> Lent(IMTLTexture texture, Option<UInt128> digest = default)
+        => PixelExtent.Validated((int)texture.Width, (int)texture.Height)
+            .Map(extent => new TextureLease(new ResourceHold<IMTLTexture>(texture), new TextureShape(extent, texture.PixelFormat, texture.Usage), digest));
+
+    public Option<TextureLease> Retain() => _hold.Retained().Map(hold => new TextureLease(hold, Shape, Digest));
+
+    [Description("The texture, kept out of its pool until these commands end")]
+    public IMTLTexture UsedBy(GpuCommands commands) => _hold.UsedBy(commands);
+
+    [Description("The texture, for commands that retain it and nobody can wait for. Its pool lets go of it with the last lease and never reuses it")]
+    public IMTLTexture Detached() => _hold.Detached();
+
+    public IMTLTexture Reading() => Detached();
+
+    public IMTLTexture Reading(IMTLCommandBuffer command) => UsedBy(new GpuCommands(command));
+
+    public void Dispose() => _hold.Dispose();
+}
+
+public sealed class BufferLease : IDisposable {
+    private readonly ResourceHold<IMTLBuffer> _hold;
+
+    [Description("The buffer, which can be longer than the lease")]
+    public IMTLBuffer Buffer => _hold.Resource;
+
+    public nuint Length { get; }
+
+    internal BufferLease(ResourceHold<IMTLBuffer> hold, nuint length) => (_hold, Length) = (hold, length);
+
+    public Option<BufferLease> Retain() => _hold.Retained().Map(hold => new BufferLease(hold, Length));
+
+    [Description("The buffer, kept out of its pool until these commands end")]
+    public IMTLBuffer UsedBy(GpuCommands commands) => _hold.UsedBy(commands);
+
+    [Description("The buffer, for commands that retain it and nobody can wait for. Its pool lets go of it with the last lease and never reuses it")]
+    public IMTLBuffer Detached() => _hold.Detached();
+
+    public void Dispose() => _hold.Dispose();
 }

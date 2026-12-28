@@ -54,7 +54,7 @@ struct Suspension {
     const float2 extent = float2(texture_extent(picture));
     const float scale = float(paper.get_width()) * record.paper_repeat / extent.x;
     const float2 place = 0.5F * record.paper_repeat + rotation(record.paper_angle) * (at - 0.5F * extent) * scale / float2(texture_extent(paper));
-    const float4 color = unpremultiply_translucent(picture.read(id));
+    const float4 color = unpremultiply(picture.read(id));
     const Paper_sample laid{-color.a * metal::log(metal::clamp(color.rgb, FLT_MIN, 1.0F)), paper.sample(tiled, place, metal::level(metal::log2(metal::max(scale, 1.0F)))).r};
     const bool painted = laid.level() > record.bare;
     const auto pooled = [&] {

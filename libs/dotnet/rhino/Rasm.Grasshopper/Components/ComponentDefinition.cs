@@ -17,6 +17,7 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
     public ThreadingState Threading { get; init; } = ThreadingState.MultiThreaded;
     public NameIconMode IconMode { get; init; }
     public MetaMixing Mixing { get; init; } = MixingBehaviour.Default;
+    public bool KeepsIterations { get; init; }
     public SolvePhases Phases { get; init; } = new();
     public Option<Action<SolutionData, DisplayBag, CancellationToken>> Display { get; init; }
     public Func<Bake, Option<Bake>> Bakes { get; init; } = static bake => Some(bake);
@@ -38,6 +39,8 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
                 : PortSet.Of(definition.Solve, definition.Ports, definition.Expansion))
                 .MapFail(error => Fault.Of(RhinoReason.Invalid, definition.Id, inner: error)))).Value;
 
+    internal bool Keeps(PortSet ports) => KeepsIterations || ports.Refines;
+
     internal override (int Inputs, int Outputs) Sides
         => Layout.Map(static ports => (
                 ports.Parameters.Sum(static port => port.Placement is Placement.Repeated repeat ? repeat.Minimum : 1),
@@ -47,6 +50,7 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
     internal override Fin<ObjectFactory> Host<TMarker>()
         => Layout.Bind(Fin<ObjectFactory> (ports) => ports switch {
             { Unresolved.IsEmpty: false } => Error.Many(ports.Unresolved),
+            { ReadsSolve: true } when Keeps(ports) => Fault.Of(RhinoReason.Unsupported, (typeof(TMarker), nameof(KeepsIterations))),
             { Variable: true } when !ports.CaseInputs.IsEmpty || ports.Inputs.Exists(static port => port.Placement is Placement.Optional { Hidden: true })
                 => Fault.Of(RhinoReason.Unsupported, (typeof(TMarker), typeof(Placement.Repeated), typeof(Placement.Optional))),
             { Variable: true } => Factory<VariableHost<TMarker>>(),

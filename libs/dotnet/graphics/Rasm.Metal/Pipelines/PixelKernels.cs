@@ -2,11 +2,13 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
-using Rasm.Imaging.Procedural;
 using Rasm.Metal.Passes;
 
 namespace Rasm.Metal.Pipelines;
@@ -18,7 +20,7 @@ internal static class PixelKernels {
 
     internal static KernelDispatch Premultiply { get; } = Parameters.NoArguments.Called(new PositionalOperation.Premultiply());
 
-    internal static Fin<KernelDispatch> Positional(PositionalOperation operation, PixelPass input)
+    internal static Fin<KernelDispatch> Positional(PositionalOperation operation, Picture input)
         => operation switch {
             PositionalOperation.Difference { Gain: DifferenceGain.Scaled scaled } when
                 !(scaled.Quantile is >= 0f and <= 1f && scaled.Low <= scaled.High && scaled.Floor is >= 0f and < float.PositiveInfinity) =>
@@ -32,7 +34,7 @@ internal static class PixelKernels {
                 return difference.Gain switch {
                     DifferenceGain.Fixed fixedGain => parameters with { gain = fixedGain.Gain },
                     DifferenceGain.Scaled gain => parameters with {
-                        reach = bind(new PixelPass.Measured(input, new Measurement.Reach(difference.Reference, gain.Quantile, gain.Window, gain.Analysis, gain.Interior))),
+                        reach = bind(new Picture.Measured(input, new Measurement.Reach(difference.Reference, gain.Quantile, gain.Window, gain.Analysis, gain.Interior))),
                         scaled = 1u,
                         gain = gain.Target,
                         low = gain.Low,
@@ -45,22 +47,22 @@ internal static class PixelKernels {
                 from levels in Fault.Unless(contours.Step is > 0f and < float.PositiveInfinity && contours.ReferenceLight is > 0f and < float.PositiveInfinity,
                     ImagingReason.Range, (contours.Step, contours.ReferenceLight))
                 from hatched in Hatched(contours.Hatch, contours.HatchPitch, contours.Burn, contours.BurnOpacity)
-                select Parameters.Of(bind => hatched(bind, new Overlay {
+                select Parameters.Of(bind => hatched(bind, new imaging_overlay {
                     field = bind(contours.Light), above = bind(ColorKernels.Lit(contours.Above)), below = bind(ColorKernels.Lit(contours.Below)),
-                    luminance = contours.Working.Luminance, reference = contours.ReferenceLight, spacing = contours.Step,
+                    measure = imaging_measure.light, light = new Light_weights { rgb = contours.Working.Luminance }, reference = contours.ReferenceLight, spacing = contours.Step,
                     origin_width = contours.ZeroWidth, line_width = contours.LineWidth,
                     above_opacity = contours.LineOpacity * contours.Above.Linear.W, below_opacity = contours.LineOpacity * contours.Below.Linear.W,
                     kept_from = float.PositiveInfinity, saturation = contours.Saturation, dim = contours.Dim, hatched_from = contours.BurnStops.IfNone(float.PositiveInfinity),
-                })).Called(PixelKernel.DefaultEntry<Overlay>()),
+                })).Called("imaging_overlaid"),
             PositionalOperation.Isolation isolation =>
                 from hatched in isolation.Hatch.Traverse(static held => Hatched(held.Geometry, held.Pitch, held.Color, held.Opacity)).As()
                 select Parameters.Of(bind => hatched.Fold(
-                    new Overlay {
-                        field = bind(isolation.Mask), below = bind(ColorKernels.Lit(isolation.Outline)), luminance = isolation.Working.Luminance,
+                    new imaging_overlay {
+                        field = bind(isolation.Mask), below = bind(ColorKernels.Lit(isolation.Outline)), measure = imaging_measure.red, light = new Light_weights { rgb = isolation.Working.Luminance },
                         origin = (float)isolation.Boundary, origin_width = isolation.LineWidth, below_opacity = isolation.OutlineOpacity * isolation.Outline.Linear.W,
                         kept_from = (float)isolation.Boundary, saturation = isolation.Saturation, dim = isolation.Dim, hatched_from = (float)isolation.Boundary,
                     },
-                    (overlay, hatch) => hatch(bind, overlay))).Called(PixelKernel.DefaultEntry<Overlay>()),
+                    (overlay, hatch) => hatch(bind, overlay))).Called("imaging_overlaid"),
             PositionalOperation.Pull pull => pull.Field switch {
                 PullField.Illumination illumination => Parameters.Of(bind => new Lens_vignette {
                     color = bind(ColorKernels.Lit(pull.Color)), lens = new Lens { projection = illumination.Lens.Parameters() },
@@ -108,9 +110,9 @@ internal static class PixelKernels {
             PositionalOperation.Opaque opaque => Parameters.NoArguments.Called(opaque),
             PositionalOperation.Unpremultiply => Unpremultiply,
             PositionalOperation.Premultiply => Premultiply,
-            PositionalOperation.EdgeSource edge => (edge.Source is EdgeSource.Luma luma
-                    ? Parameters.Of(new Edge_source_luma_parameters { luminance = luma.Working.Luminance }) : Parameters.NoArguments)
-                .Called(edge, edge.Source),
+            PositionalOperation.EdgeSource edge => Parameters.Of(new imaging_edge_source {
+                measure = edge.Source.Code(), light = edge.Source is EdgeSource.Luma luma ? new Light_weights { rgb = luma.Working.Luminance } : default,
+            }).Called("imaging_edge_source"),
             PositionalOperation.BokehDepth depth => Parameters.Of(bind => new Defocus_radius {
                 scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
                 lens = new Lens { projection = depth.Lens.Parameters(), focus = depth.Optics },
@@ -120,33 +122,20 @@ internal static class PixelKernels {
             PositionalOperation.Reciprocal reciprocal => Parameters.NoArguments.Called(reciprocal),
         };
 
-    internal static int GroundOffset {
-        get {
-            Layer_parameters record = default;
-            return (int)Unsafe.ByteOffset(ref Unsafe.As<Layer_parameters, byte>(ref record), ref Unsafe.As<metal_table_texture, byte>(ref record.ground));
-        }
-    }
+    internal static KernelDispatch Ground { get; } = Layer(new Layer_parameters {
+        blending = new Blending_parameters { space = Blending_space_code.signal, white = 1f }, opacity = 1f, alpha = Pixel_alpha_composition_mode_code.src,
+    });
 
-    internal static KernelDispatch Composited(PixelPass.Composited composited)
-        => Parameters.Of(bind => new Layer_parameters {
-            transmission = composited.Transmission.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), blending = composited.Space.Parameters(composited.Mode),
-            opacity = composited.Opacity, alpha = composited.Alpha.Code(), terms = (uint)composited.Masks.Count, seed = composited.Seed,
-        }).Record(composited.Masks.Map(static mask => Parameters.Of(bind => new Selection_term {
-            key = (mask.Key switch {
-                MaskKey.Alpha => new Selection_key { measure = Selection_measure.coverage, answer = Selection_answer.value },
-                MaskKey.Lightness lightness => new Selection_key {
-                    measure = Selection_measure.covering_level, answer = Selection_answer.value, axis = lightness.Working.Luminance,
-                },
-                MaskKey.Luminance luminance => new Selection_key {
-                    measure = Selection_measure.level, low = luminance.Levels.Low, high = luminance.Levels.High, axis = luminance.Working.Luminance,
-                },
-                MaskKey.Clipping clipping => new Selection_key {
-                    measure = Selection_measure.channels, answer = Selection_answer.outside, low = clipping.Levels.Low, high = float.BitDecrement(clipping.Levels.High),
-                },
-            }) with { picture = mask.Matte.Map(matte => bind(matte)).IfNone(default(metal_table_texture)) },
-            join = mask.Operation.Map(add: Selection_join.add, subtract: Selection_join.subtract, multiply: Selection_join.intersect),
-            inverted = mask.Inverted.Flag, share = 1f,
-        }))).Called("imaging_layer", 1L + composited.Masks.Count);
+    internal static KernelDispatch Composited(Picture.Composited composited)
+        => Layer(Parameters.Of(bind => new Layer_parameters {
+            transmission = composited.Transmission.Map(plane => bind(plane)).IfNone(default(metal_table_texture)),
+            mask = composited.Matte.Map(matte => bind(matte)).IfNone(default(metal_table_texture)),
+            blending = composited.Space.Parameters(composited.Mode), opacity = composited.Opacity, alpha = composited.Alpha.Code(), seed = composited.Seed,
+        }));
+
+    private static KernelDispatch Layer(Parameters layer) => layer.Called("imaging_layer") with { Vertex = "imaging_layer_corners" };
+
+    private static KernelDispatch Layer(Layer_parameters layer) => Layer(Parameters.Of(layer));
 
     private static metal_noise_window NoiseWindow(Option<(PixelExtent Extent, Point Origin)> window)
         => window.Map(static region => new metal_noise_window {
@@ -154,13 +143,13 @@ internal static class PixelKernels {
             short_side = region.Extent.ShortSide,
         }).IfNone(default(metal_noise_window));
 
-    internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<PixelPass, metal_table_texture> bind)
+    internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<Picture, metal_table_texture> bind)
         => scatter.Parameters(bind);
 
-    private static Fin<Func<Func<TextureBinding, metal_table_texture>, Overlay, Overlay>> Hatched(HatchGeometry geometry, float pitch, SignalLight ink, float opacity)
+    private static Fin<Func<Func<TextureBinding, metal_table_texture>, imaging_overlay, imaging_overlay>> Hatched(HatchGeometry geometry, float pitch, SignalLight ink, float opacity)
         => Fault.Unless(pitch is >= 0f and < float.PositiveInfinity && geometry.FilterWidth is >= 0f and < float.PositiveInfinity
                 && double.IsFinite((double)geometry.Normal.Radians), ImagingReason.Range, (pitch, geometry.FilterWidth, geometry.Normal))
-            .Map(Func<Func<TextureBinding, metal_table_texture>, Overlay, Overlay> (_) => (bind, overlay) => pitch is 0f ? overlay : overlay with {
+            .Map(Func<Func<TextureBinding, metal_table_texture>, imaging_overlay, imaging_overlay> (_) => (bind, overlay) => pitch is 0f ? overlay : overlay with {
                 hatch = bind(ColorKernels.Lit(ink)),
                 hatch_opacity = opacity * ink.Linear.W,
                 hatch_phase = (float)geometry.Phase,

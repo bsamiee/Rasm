@@ -6,6 +6,7 @@ using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -17,6 +18,55 @@ using Rhino.Runtime;
 namespace Rasm.RhinoCommon.Viewport.Pages;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public closed record TitleSource {
+    public sealed record DocumentText(string Stored) : TitleSource;
+
+    public sealed record LayoutText(string Stored) : TitleSource;
+
+    public sealed record PageName : TitleSource;
+
+    public sealed record SheetFact(Func<Sheet, string> Read) : TitleSource;
+
+    public static HashMap<TitleField, TitleSource> Iso7200 { get; } = HashMap<TitleField, TitleSource>(
+        (TitleField.Iso7200.LegalOwner, new DocumentText("legal-owner")),
+        (TitleField.Iso7200.IdentificationNumber, new PageName()),
+        (TitleField.Iso7200.RevisionIndex, new LayoutText("revision-index")),
+        (TitleField.Iso7200.DateOfIssue, new LayoutText("date-of-issue")),
+        (TitleField.Iso7200.SegmentNumber, new LayoutText("segment-number")),
+        (TitleField.Iso7200.SegmentCount, new LayoutText("segment-count")),
+        (TitleField.Iso7200.LanguageCode, new DocumentText("language-code")),
+        (TitleField.Iso7200.Title, new LayoutText("title")),
+        (TitleField.Iso7200.SupplementaryTitle, new LayoutText("supplementary-title")),
+        (TitleField.Iso7200.ResponsibleDepartment, new DocumentText("responsible-department")),
+        (TitleField.Iso7200.TechnicalReference, new DocumentText("technical-reference")),
+        (TitleField.Iso7200.ApprovalPerson, new LayoutText("approval-person")),
+        (TitleField.Iso7200.Creator, new LayoutText("creator")),
+        (TitleField.Iso7200.DocumentType, new DocumentText("document-type")),
+        (TitleField.Iso7200.Classification, new DocumentText("classification")),
+        (TitleField.Iso7200.DocumentStatus, new DocumentText("document-status")),
+        (TitleField.Iso7200.PageNumber, new LayoutText("page-number")),
+        (TitleField.Iso7200.PageCount, new LayoutText("page-count")),
+        (TitleField.Iso7200.PaperSize, new SheetFact(static sheet => sheet.Size.Name)),
+        (TitleField.Custom.ProjectName, new DocumentText("project-name")),
+        (TitleField.Custom.Client, new DocumentText("client")),
+        (TitleField.Custom.Checker, new LayoutText("checker")));
+
+    public Option<string> Key
+        => this switch {
+            DocumentText { Stored: var stored } => stored,
+            LayoutText { Stored: var stored } => stored,
+            PageName or SheetFact => None,
+        };
+
+    public Fin<Option<string>> Text(Option<Sheet> sheet)
+        => this switch {
+            DocumentText { Stored: var stored } => FieldText.Of(() => $"{TextFields.DocumentText(stored)}").Map(Some),
+            LayoutText { Stored: var stored } => FieldText.Of(() => $"{TextFields.LayoutUserText(stored)}").Map(Some),
+            PageName => FieldText.Of(static () => $"{TextFields.PageName()}").Map(Some),
+            SheetFact { Read: var read } => sheet.Traverse(page => FieldText.Of(() => $"{read(page)}")).As(),
+        };
+}
 
 public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, TitleSource> Sources) {
 
@@ -72,7 +122,7 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
             select unit).OnMainThread;
 
     public IO<Seq<(TextFields.InstanceAttributeField Attribute, Option<TitleField> Field)>> Fields(InstanceDefinition block)
-        => from attributes in IO.lift(() => toSeq(TextFields.GetInstanceAttributeFields(block)))
+        => from attributes in block.AttributeFields
            let keyed = toHashMap<EqStringOrdinalIgnoreCase, string, TitleField>(toSeq(Sources.AsIterable()).Choose(static entry => entry.Value.Key.Map(key => (key, entry.Key))))
            select attributes.Map(attribute => (Attribute: attribute, Field: keyed.Find(attribute.Key))).Strict();
 

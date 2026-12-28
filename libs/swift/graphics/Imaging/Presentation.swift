@@ -64,7 +64,7 @@ internal import simd
         return [
             Pass.render(into: target, load: load) {
                 .draw(
-                    .functions(vertex: vertex, fragment: "present_fragment", library: .rendering, blendModes: [blend]), .primitives(.triangle, vertexCount: count),
+                    .functions(vertex: vertex, fragment: "present_fragment", library: .imaging, blendModes: [blend]), .primitives(.triangle, vertexCount: count),
                     vertexBindings: corners.map { [.buffer(1): .value($0)] } ?? [:], fragmentBindings: bindings)
             }
         ]
@@ -96,7 +96,7 @@ internal import simd
         return [
             Pass.render(into: target, load: load) {
                 .draw(
-                    .functions(vertex: "present_projected_vertex", fragment: cuts.isEmpty ? "present_fragment" : "present_sectioned_fragment", library: .rendering, blendModes: [blend]),
+                    .functions(vertex: "present_projected_vertex", fragment: cuts.isEmpty ? "present_fragment" : "present_sectioned_fragment", library: .imaging, blendModes: [blend]),
                     .primitives(.triangle, vertexCount: 6 * Int(grid.columns) * Int(grid.rows)), vertexBindings: Pass.bindings([depth ?? source], buffers: [.value(record)]),
                     fragmentBindings: fragmentBindings)
             }
@@ -146,10 +146,10 @@ internal import simd
 }
 
 public enum ImageGuide: Sendable {
-    case depth(metal_depth_coding)
+    case depth(shading_camera_depth)
     case normals
 
-    public static func depth(metersPerUnit scale: Float) -> Self { .depth(metal_depth_coding(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
+    public static func depth(metersPerUnit scale: Float) -> Self { .depth(shading_camera_depth(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)

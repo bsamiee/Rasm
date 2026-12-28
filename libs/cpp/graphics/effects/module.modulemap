@@ -1,7 +1,13 @@
 module EffectsLayout {
     use ImagingLayout
+    use ReconstructionLayout
+    use SchedulingLayout
     use ShadingLayout
     use ViewportLayout
     umbrella "."
+    exclude header "particles/sprites.hpp"
+    exclude header "scene.hpp"
+    exclude header "sky/clouds.hpp"
+    exclude header "volumes/matter.hpp"
     export *
 }

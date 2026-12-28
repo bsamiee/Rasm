@@ -1,10 +1,10 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
@@ -49,7 +49,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
                 Label = Control.Spoken.Label || Some(Label),
                 Help = Control.Spoken.Help || Help,
                 LabelledBy = Wide || inline ? Control.Spoken.LabelledBy : caption.Key,
-                Validation = Accessible.Merge(Control.Spoken.Validation, Reading.Refused(Refused).Validation),
+                Validation = Accessible.Merge(Control.Spoken.Validation, Readout.Refused(Refused).Validation),
                 Relations = Accessible.Merge(refusal.Map(static note => new AccessRelations { ErrorMessage = note.Key }), Control.Spoken.Relations),
             },
             StaysWhileHeld = true,
@@ -70,8 +70,8 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
     }
 
     internal static Tracks Columns(Context context, Option<Key> shared, Option<float> sized)
-        => new(sized.Match(Some: static width => new Sizing.Fixed(new Metric.Points(width)), None: () => Sizing.Content with {
-            Limits = new Limits(None, Metric.Points.Validated(Rest(context)).ToOption().Filter(static width => width.Value > 0f).Map(static Metric (width) => width)),
+        => new(sized.Match(Some: static width => new Sizing.Fixed(new StyleLength(width)), None: () => Sizing.Content with {
+            Limits = new Limits(None, StyleLength.Validated(Rest(context)).ToOption().Filter(static width => width.Points > 0f)),
         }), Sizing.Fill) { Shared = shared };
 
     internal static float Rest(Context context) => context.Width * (float)context.Theme.Theme.Metrics.Label;
@@ -85,8 +85,8 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
 
     internal static View Spanned(View view, Tracks columns) => view with { BoxSizing = view.BoxSizing with { Span = new CellSpan(columns.Sizes.Count, 1) } };
 
-    internal static bool UsesFullWidth(Option<ControlForm> form, Option<Arrangement> arrangement)
-        => form == Some(ControlForm.Scrub) || arrangement.Exists(static layout => layout is Arrangement.List or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets);
+    internal static bool UsesFullWidth(Option<ControlKind> kind, Option<Arrangement> arrangement)
+        => kind == Some(ControlKind.Scrub) || arrangement.Exists(static layout => layout is Arrangement.List or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets);
 
     internal static View Laid(Seq<Seq<View>> rows, Tracks columns) {
         Seq<Seq<View>> cells = rows.Strict();

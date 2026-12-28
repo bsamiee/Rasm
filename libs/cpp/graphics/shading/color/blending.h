@@ -128,7 +128,7 @@ struct Signal_laws {
     auto toned(const float3 hue, const float3 purity, const float3 light) const -> float3 {
         constexpr float3 weights(0.3F, 0.59F, 0.11F);
         const float2 range = channel_range(hue);
-        const float3 saturated = chroma(purity) * channel_fraction(hue, float3(range.x), float3(range.y));
+        const float3 saturated = chroma(purity) * linearstep(float3(range.x), float3(range.y), hue);
         const float luminosity = metal::dot(light, weights);
         const float3 shifted = saturated + (luminosity - metal::dot(saturated, weights));
         const float2 reach = channel_range(shifted);
@@ -317,7 +317,7 @@ static inline auto source_over(const metal::vec<T, 4> backdrop, const metal::vec
 
 static inline auto blended_emission(const Blending_parameters blending, const float4 backdrop, const Light_layer layer) -> float3 {
     const auto mixed = [&] {
-        const float3 overlap = layer.coverage * blend(blending, unpremultiply_translucent(backdrop).rgb, layer.matter().emission);
+        const float3 overlap = layer.coverage * blend(blending, unpremultiply(backdrop).rgb, layer.matter().emission);
         return backdrop.a == 1.0F ? overlap : metal::fma(float3(backdrop.a), overlap, (1.0F - backdrop.a) * layer.emission);
     };
     return replaces(blending.mode) || backdrop.a <= 0.0F || layer.coverage <= 0.0F ? layer.emission : mixed();

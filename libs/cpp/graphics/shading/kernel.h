@@ -1,12 +1,25 @@
 #pragma once
 
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+#else
+#include <stdint.h>
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { grid_origin_slot = 30, grid_longest_side = 16384 };
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct metal_grid_origin {
+    uint32_t x;
+    uint32_t y;
+} metal_grid_origin;
+
+static_assert(sizeof(metal_grid_origin) == 8U && alignof(metal_grid_origin) == 4U);
+
 #ifdef __METAL_VERSION__
-#include "graphics/shading/numerics/iteration.h"
-#include "primitives.h"
 
 uint3 grid_thread [[thread_position_in_grid]];
 constant metal::packed_uint3* constant grid_origin [[buffer(grid_origin_slot)]];

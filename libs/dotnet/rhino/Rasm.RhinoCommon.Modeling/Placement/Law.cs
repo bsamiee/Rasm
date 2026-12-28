@@ -10,14 +10,8 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record Law {
-    public sealed record Constant(double Value) : Law;
-
-    public sealed record Linear(double Start, double End) : Law;
-
-    public sealed record Function(Func<double, double> Map) : Law;
-
-    public sealed record Through : Law {
+public readonly union Law(double, (double Start, double End), Func<double, double>, Law.Through) {
+    public sealed record Through {
         public Seq<(double At, double Value)> Keys { get; }
 
         internal IInterpolation Spline { get; }
@@ -41,20 +35,23 @@ public closed record Law {
 
     public double At(double t)
         => this switch {
-            Constant { Value: var value } => value,
-            Linear { Start: var start, End: var end } => double.Lerp(start, end, t),
-            Function { Map: var map } => map(t),
+            double value => value,
+            ValueTuple<double, double>(var start, var end) => double.Lerp(start, end, t),
+            Func<double, double> map => map(t),
             Through { Spline: var spline } => spline.Interpolate(t),
+            null => double.NaN,
         };
 
-    public Fin<Seq<(double Parameter, double Value)>> Sampled(Tolerances tolerances, Curve curve, Spacing spacing, bool includeEnds = false, Option<CurveMeasure> measure = default)
-        => from parameters in spacing.On(tolerances, curve)
-           let span = curve.Domain
-           let positions = includeEnds ? span.T0.Cons(parameters.Filter(t => span.IncludesParameter(t, strict: true))).Add(span.T1) : parameters
-           from stations in measure.IfNone(CurveMeasure.NormalizedLength).Read(curve, span, positions)
-           from samples in Calls.Each(stations, (station, index) => Fault.Ensure(At(station.Coordinate), RhinoMath.IsValidDouble, RhinoReason.Invalid, index)
-               .Map(value => (station.Parameter, Value: value)))
-           select samples;
+    public Fin<Seq<(double Parameter, double Value)>> Sampled(Tolerances tolerances, Curve curve, Spacing spacing, bool includeEnds = false, Option<CurveMeasure> measure = default) {
+        Law law = this;
+        return from parameters in spacing.On(tolerances, curve)
+               let span = curve.Domain
+               let positions = includeEnds ? span.T0.Cons(parameters.Filter(t => span.IncludesParameter(t, strict: true))).Add(span.T1) : parameters
+               from stations in measure.IfNone(CurveMeasure.NormalizedLength).Read(curve, span, positions)
+               from samples in Calls.Each(stations, (station, index) => Fault.Ensure(law.At(station.Coordinate), RhinoMath.IsValidDouble, RhinoReason.Invalid, index)
+                   .Map(value => (station.Parameter, Value: value)))
+               select samples;
+    }
 
     public static Fin<Through> Even(Seq<double> values)
         => Fault.Unless(values.Count > 1, RhinoReason.OutOfRange, values.Count)
@@ -62,13 +59,13 @@ public closed record Law {
 }
 
 public sealed record LawPlacement {
-    public Law Twist { get; init; } = new Law.Constant(0d);
+    public Law Twist { get; init; } = 0d;
 
-    public Law Scale { get; init; } = new Law.Constant(1d);
+    public Law Scale { get; init; } = 1d;
 
-    public Law OffsetX { get; init; } = new Law.Constant(0d);
+    public Law OffsetX { get; init; } = 0d;
 
-    public Law OffsetY { get; init; } = new Law.Constant(0d);
+    public Law OffsetY { get; init; } = 0d;
 
     public Transform At(Plane basis, Plane frame, double t) {
         double scale = Scale.At(t);

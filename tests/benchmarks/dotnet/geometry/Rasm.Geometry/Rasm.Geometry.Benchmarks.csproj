@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Analytic curves, Bezier volumes, Hermite splines, homogeneous grids, masonry rings, and scalar fields</Description>
+        <Description>Curves and their crossings, splines, control nets and scalar fields</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

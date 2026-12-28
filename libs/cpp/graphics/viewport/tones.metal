@@ -2,7 +2,6 @@
 
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
 #include "tones.h"
@@ -17,24 +16,33 @@ struct Relief {
     float drop;
 };
 
+struct Neighbor {
+    float3 way;
+    float rise;
+    bool joined;
+
+    auto over(const Neighbor other) const -> float { return metal::max(rise + metal::min(other.rise, 0.0F), 0.0F); }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Place, typename Bent>
-[[gnu::always_inline]] inline auto relief_at(const Place place, const Bent bent, const viewport::View view, const float4 center, const float reach, const int radius) -> Relief {
+[[gnu::always_inline]] inline auto relief_at(const Place place, const Bent bent, const thread viewport::View& view, const float4 center, const float reach, const int radius) -> Relief {
     constexpr uint pairs = 4U;
     const float depth = view.distance(center);
+    const float height = view.extent.y * metal::length(view.screen[1]);
     const auto beside = [&](const int2 offset) {
         const float4 point = place(offset);
         const float distance = view.distance(point);
-        return float4(safe_normalize(point.xyz - center.xyz), metal::abs(distance - depth) < reach ? distance : -distance);
+        const float rise = view.spread > 0.0F ? depth / distance - 1.0F : (depth - distance) / height;
+        return Neighbor{safe_normalize(point.xyz - center.xyz), metal::isfinite(distance) ? rise : 0.0F, metal::abs(distance - depth) < reach};
     };
     const Relief sum = fold(Steps<pairs>(), Relief{0.0F, 0.0F}, [&](const uint index, const Relief held) {
         const int2 offset = radius * int2(int(index % 3U) - 1, int(index / 3U) - 1);
-        const float4 first = beside(offset);
-        const float4 second = beside(-offset);
-        const float2 distances(first.w, second.w);
-        const float2 drops = metal::max(metal::log2(depth / metal::abs(distances)), 0.0F);
-        return Relief{held.bend + (metal::all(distances > 0.0F) ? bent(offset, first.xyz, second.xyz) : 0.0F), held.drop + drops.x + drops.y};
+        const Neighbor first = beside(offset);
+        const Neighbor second = beside(-offset);
+        const float bend = first.joined && second.joined ? bent(offset, first.way, second.way) : 0.0F;
+        return Relief{held.bend + bend, held.drop + metal::log2((1.0F + first.over(second)) * (1.0F + second.over(first)))};
     });
     return {sum.bend / float(pairs), sum.drop / float(2U * pairs)};
 }
@@ -50,12 +58,13 @@ template <typename Place, typename Bent>
     const metal::texture2d<float, metal::access::read> object [[texture(4)]],
     const metal::texture2d<float, metal::access::read> measure [[texture(5)]],
     const metal::texture2d<uint, metal::access::read> identities [[texture(6)]],
+    const metal::texture2d<float, metal::access::read> depths [[texture(7)]],
     const constant viewport_tone_table& settings [[buffer(0)]],
     constant packed_float4* const colors [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const viewport_tone_table tones = settings;
     const viewport::View view = viewport::View::from(tones.camera);
-    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities}.at(pixel, view);
+    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities, depths, tones.camera.depth}.at(pixel, view);
     const float3 light(tones.light);
     const auto leaning = [&] {
         const float3 right = safe_normalize(view.right - surface.eye * metal::dot(view.right, surface.eye));
@@ -107,20 +116,13 @@ template <typename Place, typename Bent>
     const uint2 pixel = grid_position();
     const viewport_relief relief = settings;
     const viewport::View view = viewport::View::from(relief.camera);
-    const int2 last = int2(texture_extent(color)) - 1;
     const float4 base = color.read(pixel);
-    const auto place = [&](const int2 offset) {
-        const uint2 at = uint2(metal::clamp(int2(pixel) + offset, int2(0), last));
-        const auto rebuilt = [&] {
-            const float meters = relief.camera.depth(depths.read(at).r);
-            return metal::isfinite(meters) ? float4(viewport::world_point(view, shading::sample_position(at), meters), 1.0F) : float4(0.0F);
-        };
-        return metal::is_null_texture(positions) ? rebuilt() : positions.read(at);
-    };
+    const auto stored = viewport::Surfaces{positions, normals, {}, depths, relief.camera.depth}.placed(view);
+    const auto place = [&](const int2 offset) { return stored(int2(pixel) + offset); };
     const float4 center = place(int2(0));
     const auto shade = [&] {
         const float3 eye = -view.ray(shading::sample_position(pixel)).direction;
-        const auto normal = [&](const int2 offset) { return sampled_normal(normals, uint2(metal::clamp(int2(pixel) + offset, int2(0), last)), true); };
+        const auto normal = [&](const int2 offset) { return sampled_normal(normals, uint2(int2(pixel) + offset)); };
         const auto bent = [&](const int2 offset, const float3 first, const float3 second) {
             const float3 folded = first + second;
             const auto turned = [&] {

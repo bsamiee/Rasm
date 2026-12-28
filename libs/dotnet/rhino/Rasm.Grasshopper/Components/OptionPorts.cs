@@ -1,8 +1,8 @@
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using PolyType.Abstractions;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
-using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Grasshopper.Components;
 

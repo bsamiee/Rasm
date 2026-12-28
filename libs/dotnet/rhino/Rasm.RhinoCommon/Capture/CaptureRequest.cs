@@ -4,7 +4,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rhino;
@@ -68,7 +67,7 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
         => Step.Write<ViewCaptureSettings>(settings => IO.lift(() =>
             Fault.Unless(settings.SetMargins(UnitSystem.Millimeters,
                 Millimeters(inset.Left), Millimeters(inset.Top), Millimeters(inset.Right), Millimeters(inset.Bottom)), RhinoReason.Declined, inset)
-                .Bind(_ => Fault.Unless(RenderRegion.Fits(settings.CropRectangle, settings.MediaSize), RhinoReason.OutOfRange, inset))));
+                .Bind(_ => Fault.Unless(Viewports.Fits(settings.CropRectangle, settings.MediaSize), RhinoReason.OutOfRange, inset))));
 
     public static Step<ViewCaptureSettings> Offset(ViewCaptureSettings.AnchorLocation anchor, bool fromMargin, UnitsNet.Length x, UnitsNet.Length y)
         => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => {
@@ -99,7 +98,7 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
         RhinoViewport? viewport = settings.GetViewport();
         using ViewportInfo? projection = viewport is null ? null : new ViewportInfo(viewport);
         Rectangle port = projection?.GetScreenPort() ?? Rectangle.Empty;
-        return Fault.Unless(RenderRegion.Fits(pixels.Window, pixels.Preview) && port is { Width: > 0, Height: > 0 },
+        return Fault.Unless(Viewports.Fits(pixels.Window, pixels.Preview) && port is { Width: > 0, Height: > 0 },
             RhinoReason.OutOfRange, (pixels, port)).Map(_ => {
                 settings.ViewArea = ViewCaptureSettings.ViewAreaMapping.Window;
                 settings.SetWindowRect(At(pixels.Window.Left, pixels.Window.Top), At(pixels.Window.Right, pixels.Window.Bottom));
@@ -161,7 +160,7 @@ public closed record PageSource {
                     SpaceFilter = ActiveSpace.PageSpace, ViewportFilter = page.MainViewport, HiddenObjects = true, LockedObjects = true,
                 })).Head
                 : None)
-            .Map(owner => new PrintedPage(settings, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs), obj: owner, topParent: owner)));
+            .Map(owner => new PrintedPage(settings, text => FieldText.Format(doc, text, obj: owner, topParent: owner)));
 
     private static IO<ViewCaptureSettings> Projected(RhinoDoc doc, ViewportRef row, int index, CaptureRequest request)
         => (from stored in use(Calls.Of(() => doc.NamedViews[index]))
@@ -171,7 +170,7 @@ public closed record PageSource {
             select settings).Bracket().OnMainThread;
 }
 
-internal sealed record PrintedPage(IO<ViewCaptureSettings> Settings, Func<Seq<FieldRun>, IO<string>> Format) {
+internal sealed record PrintedPage(IO<ViewCaptureSettings> Settings, Func<string, IO<string>> Format) {
     internal IO<ViewCaptureSettings> Decorated(PageText text)
         => from settings in use(Settings)
            from header in Format(text.Header)

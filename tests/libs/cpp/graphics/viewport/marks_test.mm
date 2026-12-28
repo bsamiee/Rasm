@@ -40,6 +40,7 @@ auto laid(const Image& image, float unit) -> viewport_marks {
         .unit = unit,
         .least = 0,
         .growth = 2,
+        .steps = std::numeric_limits<float>::infinity(),
         .aspect = 0.2F,
         .sharpness = 0,
         .softness = 0,
@@ -102,6 +103,52 @@ TEST_CASE("Each next row of dashes begins its shift later", "[gpu]") {
     });
 }
 
+TEST_CASE("A pattern started again some lines and repeats away draws every stray, stroke and width where it was", "[gpu]") {
+    const auto family = GENERATE(
+        hatch_family{
+            .angle = 0.3F,
+            .spacing = 1,
+            .shift = 0.4F,
+            .wander = 0.3F,
+            .wave = 3,
+            .marks = {.length = 3, .width = 0.5F, .jitter = 0.5F, .shortening = 0.4F, .thinning = 0.4F, .unevenness = 0.4F, .pressure = {1, 1}}
+        },
+        hatch_family{.angle = 0.3F, .spacing = 1, .shift = 0.4F, .wander = 0.3F, .wave = 3, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {2, -0.7F}},
+        hatch_family{.angle = 0.3F, .spacing = 1, .shift = 0.4F, .wander = 0.3F, .wave = 3, .marks = {.width = 0.6F, .thinning = 0.7F}});
+    with_image(side, side, [family](const Image& image) {
+        constexpr std::int32_t lines_away = 37;
+        constexpr std::int32_t repeats_away = -11;
+        const float repeat = family.dashes > 0U ? 2.7F : std::max(0.85F * family.marks.length, 1.0F);
+        const float along = (static_cast<float>(repeats_away) * repeat) + (static_cast<float>(lines_away) * family.shift);
+        const float across = static_cast<float>(lines_away);
+        auto again = family;
+        again.origin = {(along * std::cos(family.angle)) - (across * std::sin(family.angle)), (along * std::sin(family.angle)) + (across * std::cos(family.angle))};
+        again.line = lines_away;
+        again.repeat = repeats_away;
+        const auto drawn = [&](const hatch_family& held) { return image.pass("viewport_marked", {flat(image)}, {image.uniform(laid(image, 0.4F)), image.uniform(lines(held))}); };
+        const auto before = drawn(family);
+        image.each_pixel(drawn(again), [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(before[(y * side) + x][3], 2e-3));
+        });
+    });
+}
+
+TEST_CASE("Staggered dashes even out where a slanted plane crowds two rows into each pixel", "[gpu]") {
+    with_image(side, side, [](const Image& image) static {
+        constexpr float slant = 16;
+        const float rise = std::sqrt((slant * slant) - 1);
+        const auto positions = Surface{.image = image}.positions([rise](float, float y) { return (rise * y) - 100; });
+        auto marks = laid(image, 0.8F);
+        marks.frame = {.origin = {.x = 0, .y = 0, .z = -100}, .across = {.x = 1, .y = 0, .z = 0}, .up = {.x = 0, .y = 1 / slant, .z = rise / slant}};
+        const hatch_family joints{.spacing = 1, .shift = 1, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {1, -1}};
+        image.each_pixel(image.pass("viewport_marked", {positions}, {image.uniform(marks), image.uniform(lines(joints))}), [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(0.25, 0.03));
+        });
+    });
+}
+
 TEST_CASE("A family marks its own material and cut alone, over the ones before it", "[gpu]") {
     with_image(side, side, [](const Image& image) static {
         const hatch_family solid{.spacing = 1, .marks = {.width = 1}};
@@ -130,6 +177,32 @@ TEST_CASE("A family marks its own material and cut alone, over the ones before i
     });
 }
 
+TEST_CASE("A hatch lies in the plane that opened each cut", "[gpu]") {
+    constexpr float diagonal = std::numbers::sqrt2_v<float> / 2;
+    with_image(side, side, [](const Image& image) static {
+        const std::array cuts{
+            viewport_plane{.origin = {.x = 0, .y = 0, .z = -10}, .across = {.x = 1, .y = 0, .z = 0}, .up = {.x = 0, .y = 1, .z = 0}},
+            viewport_plane{.origin = {.x = 0.3F, .y = 0.1F, .z = -9.7F}, .across = {.x = diagonal, .y = 0, .z = diagonal}, .up = {.x = 0, .y = 1, .z = 0}}
+        };
+        const auto positions = Surface{.image = image}.positions([](float x, float) static { return x - 10; });
+        const simd_uint2 held = viewport_identity_packed({.object = 1, .material = 1, .cut = 2});
+        const std::vector packed(side * side, std::array{held.x, held.y});
+        const auto identities = checked(image.gpu.texture(MTLSizeMake(side, side, 1), MTLPixelFormatRG32Uint, MTLTextureUsageShaderRead, std::as_bytes(std::span{packed})));
+        const auto row = image.uniform(lines({.angle = 1, .spacing = 1, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {3, -1}}));
+        auto marks = laid(image, 0.4F);
+        marks.paper = viewport_paper_cut;
+        const auto actual = image.pass("viewport_marked", {positions, nil, nil, identities}, {image.uniform(marks), row, checked(image.gpu.upload(cuts))});
+        marks.paper = viewport_paper_plane;
+        marks.frame = cuts[1];
+        const auto stated = image.pass("viewport_marked", {positions}, {image.uniform(marks), row});
+        image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel, Catch::Matchers::RangeEquals(stated[(y * side) + x], test::Tolerance{.absolute = 1e-4}));
+        });
+        CHECK_THAT(mean(actual), Catch::Matchers::WithinAbs(0.5 * 0.75, 0.04));
+    });
+}
+
 TEST_CASE("Ink follows the tone between its two ends, and a missing tone leaves the surface bare", "[gpu]") {
     const auto [tone, ink] = GENERATE(table<float, float>({{0.8F, 0}, {0.2F, 1}, {0.5F, 0.5F}, {std::numeric_limits<float>::quiet_NaN(), 0}}));
     CAPTURE(tone);
@@ -145,16 +218,20 @@ TEST_CASE("Ink follows the tone between its two ends, and a missing tone leaves 
 TEST_CASE("Units double to hold their least size, and lines stay where they were", "[gpu]") {
     with_image(side, side, [](const Image& image) static {
         const auto row = lines({.spacing = 1, .marks = {.width = 0.5F}});
-        const auto drawn = [&](float unit, float least) {
+        const auto drawn = [&](float unit, float least, float steps = std::numeric_limits<float>::infinity()) {
             auto marks = laid(image, unit);
             marks.least = least;
+            marks.steps = steps;
             return image.pass("viewport_marked", {flat(image)}, {image.uniform(marks), image.uniform(row)});
         };
         const auto grown = drawn(0.1F, 8);
         const auto stated = drawn(0.8F, 0);
+        const auto limited = drawn(0.1F, 8, 2);
+        const auto halfway = drawn(0.4F, 0);
         image.each_pixel(grown, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
             CAPTURE(x, y);
             CHECK_THAT(texel, Catch::Matchers::RangeEquals(stated[(y * side) + x], test::Tolerance{.absolute = 1e-3}));
+            CHECK_THAT(limited[(y * side) + x], Catch::Matchers::RangeEquals(halfway[(y * side) + x], test::Tolerance{.absolute = 1e-3}));
         });
     });
 }

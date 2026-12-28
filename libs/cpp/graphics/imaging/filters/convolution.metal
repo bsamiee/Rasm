@@ -1,7 +1,6 @@
 #include <metal_stdlib>
 
 #include "convolution.h"
-#include "edges.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/fourier.h"
@@ -9,6 +8,11 @@
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constant uint tile_side [[function_constant(convolution_constant_side)]];
+constant uint residual_denoised [[function_constant(residual_constant_denoised)]];
 
 namespace {
 
@@ -37,35 +41,6 @@ struct Tile_line {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [TAPS]
-
-inline auto window_of(const Convolution record) -> Convolution { return record; }
-
-inline auto window_of(const Convolution_edges record) -> Convolution { return record.window; }
-
-template <typename Read>
-[[gnu::always_inline]] inline auto convolved(const Convolution window, const Read read, const device float* weights) -> float4 {
-    return fold(Steps<uint(convolution_tap_limit)>(window.width * window.height), float4(0.0F), [&](const uint tap, const float4 sum) {
-        return metal::fma(read(uint2(tap % window.width, tap / window.width)), float4(weights[tap]), sum);
-    });
-}
-
-template <typename Read>
-[[gnu::always_inline]] inline auto convolved(const Convolution_edges record, const Read read, const device float* weights) -> float4 {
-    struct Responses {
-        float3 sum;
-        float3 held;
-    };
-
-    const uint taps = record.window.width * record.window.height;
-    const auto responded = [&](const uint index, const Responses state) {
-        const uint tap = index % taps;
-        const float3 sum = metal::fma(read(uint2(tap % record.window.width, tap / record.window.width)).rgb, float3(weights[index]), state.sum);
-        return tap + 1U < taps ? Responses{sum, state.held} : Responses{float3(0.0F), edge_folded(state.held, sum, record.response.strongest)};
-    };
-    return edge_resolved(fold(Steps<uint(convolution_tap_limit)>(record.count * taps), Responses{float3(0.0F), float3(0.0F)}, responded).held, record.response);
-}
-
 // --- [TILES]
 
 inline auto tile_step(const Fourier_tiles record) -> uint { return Tile_line::side - 2U * record.support; }
@@ -88,53 +63,25 @@ inline auto spreading_light(const Fourier_tiles record, const float4 color) -> f
 
 // --- [TAPS]
 
-template <typename Record>
-[[kernel]] void convolution(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_correlation(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant Record& record [[buffer(0)]],
+    constant Convolution& window [[buffer(0)]],
     const device float* weights [[buffer(2)]],
     const uint2 local [[thread_position_in_threadgroup]],
-    const uint2 size [[threads_per_threadgroup]],
-    const uint lane [[thread_index_in_threadgroup]]) {
-    constexpr uint capacity = uint(convolution_tile_bytes) / sizeof(float4);
-    threadgroup float4 tile[capacity];
+    const uint2 size [[threads_per_threadgroup]]) {
+    threadgroup float4 tile[convolution::tile_texels];
     const uint2 position = grid_position();
-    const Convolution window = window_of(record);
-    const uint2 span = size + uint2(window.width, window.height) - 1U;
-    const bool clamp = window.across == metal_wrap_mode_code_clamp && window.down == metal_wrap_mode_code_clamp;
-    const auto seen = [&](const uint2 origin) {
-        return [&, first = int2(origin) + int2(window.origin_x, window.origin_y)](
-                   const uint2 tap) { return clamp ? clamped(input, first + int2(tap)) : texel(input, first + int2(tap), window.across, window.down); };
-    };
-    const auto shared = [&] {
-        const auto read = seen(position - local);
-        const uint lanes = size.x * size.y;
-        const uint texels = span.x * span.y;
-        each(Steps<capacity>((texels + lanes - 1U - lane) / lanes), [&](const uint turn) {
-            const uint index = lane + turn * lanes;
-            tile[index] = read(uint2(index % span.x, index / span.x));
+    const auto summed = [&](const auto read) {
+        return fold(Steps<uint(convolution_tap_limit)>(window.width * window.height), float4(0.0F), [&](const uint tap, const float4 sum) {
+            return metal::fma(read(uint2(tap % window.width, tap / window.width)), float4(weights[tap]), sum);
         });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return convolved(record, [&](const uint2 tap) { return tile[(local.y + tap.y) * span.x + local.x + tap.x]; }, weights);
     };
-    output.write(ulong(span.x) * span.y <= capacity ? shared() : convolved(record, seen(position), weights), position);
-}
-
-INSTANTIATE("convolution", kernel, convolution, Convolution);
-INSTANTIATE("convolution_edges", kernel, convolution, Convolution_edges);
-
-[[kernel]] void adaptive_sharpen(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> input [[texture(1)]],
-    constant Adaptive_sharpen_parameters& record [[buffer(0)]]) {
-    constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-    const uint2 position = grid_position();
-    output.write(adaptively_sharpened(input.read(position), record, [&](const float2 offset) { return input.sample(linear, float2(position) + 0.5F + offset); }), position);
+    output.write(convolution::windowed(tile, window, input, position, local, size, summed), position);
 }
 
 // --- [RESIDUALS]
 
-template <bool Denoised>
-[[kernel]] void reconstruct(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_residual_restored(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::sample> reference [[texture(2)]],
     metal::texture2d<float, metal::access::sample> estimate [[texture(3)]]) {
@@ -144,7 +91,7 @@ template <bool Denoised>
     const float2 extent = float2(texture_extent(output));
     const auto matched = [&](const metal::texture2d<float, metal::access::sample> image, const int2 at, const float coverage) {
         const float4 coarse = image.sample(linear, (float2(at) + 0.5F) / extent);
-        return Denoised && coarse.a > 0.0F ? coarse.rgb * (coverage / coarse.a) : coarse.rgb;
+        return residual_denoised != 0U && coarse.a > 0.0F ? coarse.rgb * (coverage / coarse.a) : coarse.rgb;
     };
     const float3 detail = pixel.rgb - matched(reference, int2(position), pixel.a);
     const auto filtered = [&] {
@@ -159,17 +106,124 @@ template <bool Denoised>
         const float signal = metal::max(0.0F, metal::dot(detail, mean));
         return metal::mix(mean, detail, safe_div(signal, signal + metal::length_squared(detail - mean)));
     };
-    const auto restored = [&] { return float4(matched(estimate, int2(position), pixel.a) + (Denoised ? filtered() : detail), pixel.a); };
+    const auto restored = [&] { return float4(matched(estimate, int2(position), pixel.a) + (residual_denoised != 0U ? filtered() : detail), pixel.a); };
     output.write(pixel.a > 0.0F ? restored() : pixel, position);
 }
 
-INSTANTIATE("apply_residual", kernel, reconstruct, false);
-INSTANTIATE("denoise_residual", kernel, reconstruct, true);
-
-[[kernel]] void cubic_upsample(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]]) {
+[[kernel]] void imaging_cubic_upsample(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]]) {
     const uint2 position = grid_position();
     const float2 scale = float2(texture_extent(input)) / float2(texture_extent(output));
-    output.write(cubic_bspline_pixel(input, (float2(position) + 0.5F) * scale, scale != 1.0F), position);
+    output.write(cubic_bspline(input, (float2(position) + 0.5F) * scale, scale != 1.0F), position);
+}
+
+// --- [SPREADS]
+
+[[kernel]] void imaging_convolution_taps(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
+    metal::texture2d<float, metal::access::read> spread [[texture(2)]],
+    constant imaging_convolution& record [[buffer(0)]]) {
+    struct Landed {
+        float4 light;
+        float4 total;
+    };
+
+    const uint2 position = grid_position();
+    const convolution::Laid laid{record};
+    const int2 first = int2(position) + laid.middle();
+    const Landed landed = fold(Steps<uint(convolution_direct_taps)>(laid.record.width * laid.record.height), Landed{float4(0.0F), float4(0.0F)}, [&](const uint index, const Landed held) {
+        const uint2 tap(index % laid.record.width, index / laid.record.width);
+        const float4 share = convolution::weighed(spread.read(tap).rgb);
+        return Landed{metal::fma(share, laid.light(picture, first - int2(tap)), held.light), held.total + share};
+    });
+    output.write(laid.joined(picture.read(position), safe_div(landed.light, landed.total)), position);
+}
+
+[[host_name("imaging_fourier_lines")]] [[kernel]] void fourier_lines(device float4* const lines [[buffer(0)]],
+    constant imaging_fourier_lines& record [[buffer(1)]],
+    const uint2 group [[threadgroup_position_in_grid]],
+    const uint2 size [[threads_per_threadgroup]],
+    const uint2 local [[thread_position_in_threadgroup]]) {
+    threadgroup float4 scratch[2U * uint(convolution_line_samples)];
+    const uint line = record.first + grid_group(group, size).x * size.y + local.y;
+    device float4* const held = lines + ulong(line) * tile_side;
+    convolution::Line::of(scratch, tile_side, local).transformed(record.sense, [&](const uint at) { return held[at]; }).stored([&](const uint at, const float4 wave) { held[at] = wave; });
+}
+
+[[kernel]] void imaging_convolution_spread(device float4* const spectrum [[buffer(0)]],
+    metal::texture2d<float, metal::access::read> spread [[texture(0)]],
+    constant imaging_convolution_tiles& record [[buffer(1)]],
+    const uint2 group [[threadgroup_position_in_grid]],
+    const uint2 size [[threads_per_threadgroup]],
+    const uint2 local [[thread_position_in_threadgroup]]) {
+    threadgroup float4 scratch[2U * uint(convolution_line_samples)];
+    const convolution::Tiles tiles{record, tile_side};
+    const uint2 at = grid_group(group, size);
+    const uint index = at.x / 2U;
+    const uint plane = at.x % 2U;
+    const uint row = at.y * size.y + local.y;
+    const uint2 block(index % record.blocks_across, index / record.blocks_across);
+    const auto weight = [&](const uint column) {
+        const uint3 tap = tiles.spread_tap(block, uint2(column, row), texture_extent(spread));
+        const float4 share = convolution::weighed(tap.z != 0U ? spread.read(tap.xy).rgb : float3(0.0F));
+        return plane == 0U ? float4(share.r, 0.0F, share.g, 0.0F) : float4(share.b, 0.0F, share.a, 0.0F);
+    };
+    convolution::Line::of(scratch, tile_side, local).transformed(1.0F, weight).stored([&](const uint column, const float4 wave) { spectrum[tiles.line(index, plane, column) + row] = wave; });
+}
+
+[[kernel]] void imaging_convolution_total(device float4* const spectrum [[buffer(0)]], constant imaging_convolution_tiles& record [[buffer(1)]]) {
+    const convolution::Tiles tiles{record, tile_side};
+    spectrum[tiles.spread_total()] = fold(Steps<uint(convolution_block_limit)>(record.blocks_across * record.blocks_down), float4(0.0F), [&](const uint index, const float4 sum) {
+        return sum + float4(spectrum[tiles.line(index, 0U, 0U)].xz, spectrum[tiles.line(index, 1U, 0U)].xz);
+    });
+}
+
+[[kernel]] void imaging_convolution_rows(device float4* const spectrum [[buffer(0)]],
+    metal::texture2d<float, metal::access::read> picture [[texture(0)]],
+    constant imaging_convolution& stated [[buffer(1)]],
+    constant imaging_convolution_tiles& record [[buffer(2)]],
+    const uint2 group [[threadgroup_position_in_grid]],
+    const uint2 size [[threads_per_threadgroup]],
+    const uint2 local [[thread_position_in_threadgroup]]) {
+    threadgroup float4 scratch[2U * uint(convolution_line_samples)];
+    const convolution::Laid laid{stated};
+    const convolution::Tiles tiles{record, tile_side};
+    const uint2 at = grid_group(group, size);
+    const uint plane = at.x % 2U;
+    const uint line = at.y * size.y + local.y;
+    const uint2 tile(at.x / 2U, record.first_row + line / tile_side);
+    const uint row = line % tile_side;
+    const int2 origin = (int2(tile) - int2(tiles.blocks() - 1U)) * int2(tiles.hop()) - int2(tiles.lead()) + laid.middle();
+    const auto light = [&](const uint column) {
+        const int2 first = origin + int2(uint2(column, row));
+        const float4 real = laid.light(picture, first);
+        const float4 imaginary = laid.light(picture, first + int2(int(record.partner * record.hop_across), 0));
+        return plane == 0U ? float4(real.r, imaginary.r, real.g, imaginary.g) : float4(real.b, imaginary.b, real.a, imaginary.a);
+    };
+    const uint place = tiles.place(tile);
+    convolution::Line::of(scratch, tile_side, local).transformed(1.0F, light).stored([&](const uint column, const float4 wave) { spectrum[tiles.line(place, plane, column) + row] = wave; });
+}
+
+[[kernel]] void imaging_convolution_product(device float4* const landed [[buffer(0)]],
+    const device float4* const spectrum [[buffer(1)]],
+    const device float4* const spread [[buffer(2)]],
+    constant imaging_convolution_tiles& record [[buffer(3)]],
+    const uint2 group [[threadgroup_position_in_grid]],
+    const uint2 size [[threads_per_threadgroup]],
+    const uint2 local [[thread_position_in_threadgroup]]) {
+    threadgroup float4 scratch[2U * uint(convolution_line_samples)];
+    const uint2 at = grid_group(group, size);
+    convolution::Tiles{record, tile_side}.landed(
+        scratch, spectrum, spread, landed, uint2(at.x * size.y + local.y, at.y), local, [](const float4 light, const float4 taps, const float2) { return complex_product(light, taps); });
+}
+
+[[kernel]] void imaging_convolution_join(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
+    const device float4* const landed [[buffer(0)]],
+    constant imaging_convolution& stated [[buffer(1)]],
+    constant imaging_convolution_tiles& record [[buffer(2)]]) {
+    const uint2 position = grid_position();
+    const convolution::Laid laid{stated};
+    output.write(laid.joined(picture.read(position), convolution::Tiles{record, tile_side}.spread(landed, position)), position);
 }
 
 // --- [FREQUENCIES]

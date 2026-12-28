@@ -1,9 +1,13 @@
 #pragma once
 
+#include "convolution.h"
+#include "graphics/imaging/color/luminance.h"
+#include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/keying.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/varying.h"
+#include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
@@ -16,29 +20,43 @@ enum { line_profile_taps = 64, line_trace_taps = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Edge_source_luma_parameters {
-    packed_float3 luminance;
-} Edge_source_luma_parameters;
+typedef struct imaging_edge_source {
+    imaging_measure measure MEANING("Quantity whose changes count as edges. A hue is a point on a circle as wide as the color is strong, so a gray lies in its middle and red stays beside magenta");
+    Light_weights light MEANING("Shares of the channels in light, for the measures that read it");
+} imaging_edge_source;
 
-typedef struct Edge_fold {
-    uint32_t strongest;
-    uint32_t first;
-} Edge_fold;
-
-typedef struct Edge_response_parameters {
-    uint32_t strongest;
+typedef struct imaging_edge_filters {
+    Convolution window MEANING("Window all the filters share. A smaller filter lies in it with taps of 0 around its own");
+    uint32_t count MEANING("Filters, whose taps together stay within the limit of one convolution");
+    uint32_t strongest MEANING("1 for the strongest answer of the filters, 0 for the root of the sum of their squares");
     float gain;
-} Edge_response_parameters;
+} imaging_edge_filters;
 
-typedef struct Lines_parameters {
-    metal_varying_parameters width;
-    float floor;
-    float width_by_strength;
-} Lines_parameters;
+typedef struct imaging_outline_marks {
+    float crease MEANING("Cosine of the angle between two normals below which their surfaces meet in a crease");
+    float step MEANING("Bend in depth, as a share of the depth itself, from which a surface ends in front of another");
+    uint32_t orthographic MEANING("1 where depth is seen without perspective");
+} imaging_outline_marks;
+
+typedef struct imaging_outlines {
+    metal_varying_parameters pixels MEANING("Width of the line in pixels, and the most a width in meters may take");
+    float alignment MEANING("Side of the edge the line lies on, -1 for the nearer surface, 0 for half on each, 1 for the farther one");
+    float near MEANING("Meters within which a line takes the end of its taper. A deeper one reads the taper at near / depth");
+    float meters MEANING("Width in the scene, 0 for a width in pixels alone");
+    shading_camera_pose camera MEANING("View the scene is seen from, for a width in meters");
+    float wobble MEANING("Pixels a line strays from its edge");
+    float breaks MEANING("Share of a line left as gaps");
+    float spacing MEANING("Pixels from one stray or gap to the next");
+    int32_t seed;
+    float narrowing MEANING("Share by which a line narrows where its mark is faint");
+    float faded MEANING("Share of the picture under the lines taken away");
+    uint32_t reserved;
+} imaging_outlines;
 
 typedef struct Coherent_lines {
     packed_float4 ink;
     packed_float4 paper;
+    Light_weights light MEANING("Shares of the channels in the light a line stands out by");
     float width MEANING("Width of a line in texels");
     float threshold MEANING("Least difference in light between a line of that width and its surroundings, as a share of white");
     float softness MEANING("Rise in that difference from paper to full ink");
@@ -51,29 +69,21 @@ typedef struct Edge_matte {
     float reach MEANING("Width each way over which the slope is measured, 0 for none");
 } Edge_matte;
 
-static_assert(sizeof(Edge_source_luma_parameters) == 12U && alignof(Edge_source_luma_parameters) == 4U);
-static_assert(sizeof(Edge_fold) == 8U && alignof(Edge_fold) == 4U);
-static_assert(sizeof(Edge_response_parameters) == 8U && alignof(Edge_response_parameters) == 4U);
-static_assert(sizeof(Lines_parameters) == 24U && alignof(Lines_parameters) == 8U);
-static_assert(sizeof(Coherent_lines) == 52U && alignof(Coherent_lines) == 4U);
+static_assert(sizeof(imaging_edge_source) == 16U && alignof(imaging_edge_source) == 4U);
+static_assert(sizeof(imaging_edge_filters) == 36U && alignof(imaging_edge_filters) == 4U);
+static_assert(sizeof(imaging_outline_marks) == 12U && alignof(imaging_outline_marks) == 4U);
+static_assert(sizeof(imaging_outlines) == 192U && alignof(imaging_outlines) == 8U);
+static_assert(__builtin_offsetof(imaging_outlines, alignment) == 16U && __builtin_offsetof(imaging_outlines, camera) == 28U);
+static_assert(sizeof(Coherent_lines) == 64U && alignof(Coherent_lines) == 4U);
 static_assert(sizeof(Edge_matte) == 56U && alignof(Edge_matte) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-template <typename Pixel>
-static inline auto edge_folded(const Pixel held, const Pixel response, const uint strongest) -> Pixel {
-    return strongest != 0U ? metal::max(held, metal::abs(response)) : metal::fma(response, response, held);
-}
-
-static inline auto edge_resolved(const float3 folded, const Edge_response_parameters parameters) -> float4 {
-    return float4((parameters.strongest != 0U ? folded : metal::fast::sqrt(folded)) * parameters.gain, 1.0F);
-}
-
 template <typename Read>
 [[gnu::always_inline]] inline auto edge_matted(const Read read, const float2 at, const Edge_matte edge) -> float4 {
     const auto slope = [&]() __attribute__((always_inline)) {
-        const auto level = [&](const float2 point) __attribute__((always_inline)) { return metal::dot(unpremultiply_translucent(read(point)).rgb, float3(edge.matte.luminance)); };
+        const auto level = [&](const float2 point) __attribute__((always_inline)) { return luminance(read(point), float3(edge.matte.luminance)); };
         const auto across = [&](const float2 axis) __attribute__((always_inline)) { return level(at + edge.reach * axis) - level(at - edge.reach * axis); };
         const float down = across(float2(1.0F, 1.0F));
         const float up = across(float2(1.0F, -1.0F));
@@ -81,12 +91,4 @@ template <typename Read>
     };
     return matted(edge.matte, edge.reach > 0.0F ? slope() : 0.0F, read(at).a);
 }
-
-static inline auto stroke_coverage(const float2 across, const float distance, const float width) -> float {
-    const float length = metal::length(across);
-    const float2 pixel = length > 0.0F ? metal::abs(across / length) : float2(1.0F, 0.0F);
-    const auto passed = [&](const float bound) { return uniform_cdf(bound - distance + 0.5F * (pixel.x + pixel.y), pixel); };
-    return metal::saturate(passed(0.5F * width) - passed(-0.5F * width));
-}
-
 #endif

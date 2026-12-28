@@ -7,11 +7,23 @@
 
 using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
+using graphics::scheduling::Executor;
 using graphics::scheduling::Kernel;
+using graphics::scheduling::Operation;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
+using graphics::scheduling::Recording;
+using graphics::scheduling::Step;
 
 namespace graphics::materials {
+
+namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto idle_bytes = std::uint64_t{1U};
+
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,17 +49,23 @@ auto Domain::interior(const Window& over, const Window& need) const -> Interior 
 }
 
 auto Domain::region(const Tile& tile, std::uint32_t stride, metal_grid_origin continued) const -> Material_region {
-    auto place = bounds.placement;
+    const auto& place = bounds.placement;
     const auto& turn = place.turn;
-    place.turn = simd_length_squared(simd_float4{turn.x, turn.y, turn.z, turn.w}) > 0.0F ? turn : metal_packed_quaternion{0.0F, 0.0F, 0.0F, 1.0F};
     return {
-        .placement = place,
+        .turn = simd_length_squared(simd_float4{turn.x, turn.y, turn.z, turn.w}) > 0.0F ? turn : metal_packed_quaternion{0.0F, 0.0F, 0.0F, 1.0F},
+        .origin = place.origin,
+        .texel = place.texel,
         .domain = relief,
         .extent = {.x = bounds.width, .y = bounds.height},
         .first = tile.first,
         .continued = continued,
         .stride = stride,
+        .stretch = bounds.stretch,
         .footprint = footprint,
+        .slot = bounds.slot,
+        .object = owner.object,
+        .instance = owner.instance,
+        .face = owner.face,
         .mapped = tile.first,
         .measured = relief,
     };
@@ -69,7 +87,18 @@ auto Recorder::pass(Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> 
 }
 
 auto Recorder::enqueue(const Pass& pass) -> void {
-    storing.outcome = storing.outcome.and_then([&] { return send(pass); });
+    const Step step{pass};
+    storing.outcome = storing.outcome.and_then([&] { return send(std::span{&step, 1UZ}); });
+}
+
+auto Recorder::run(Operation operation) -> void {
+    const auto filled = [](std::uint64_t roles, const auto& entry) static {
+        const auto& [role, bound] = entry;
+        return roles | (bound.resource != nil ? std::uint64_t{1U} << role : 0U);
+    };
+    operation.request.held = std::ranges::fold_left(std::views::enumerate(operation.resources), std::uint64_t{}, filled);
+    storing.outcome =
+        storing.outcome.and_then([&] { return Executor{queue, idle_bytes}.steps(std::span{&operation, 1UZ}); }).and_then([&](const Recording& recording) { return send(recording.steps); });
 }
 
 auto Recorder::dispatch(std::string kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::vector<Argument> arguments, double weight, MTLSize origin) -> void {

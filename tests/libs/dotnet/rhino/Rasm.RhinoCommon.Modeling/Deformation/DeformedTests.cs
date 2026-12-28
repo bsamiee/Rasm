@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class DeformedTests {
+public sealed class DeformedTests(Fixtures fixtures) {
     [Fact]
     public async Task ConcurrentUsesOfOneMorphKeepTheCallbackFailureWithItsOwnCurve() {
         using NurbsCurve left = NurbsCurve.Create(periodic: false, 3, [new(-4, 1, 0), new(-3, 2, 1), new(-2, 1, 1), new(-1, 0, 0)]);

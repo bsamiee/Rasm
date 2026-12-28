@@ -2,6 +2,8 @@ using System.Drawing;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Eto.Forms;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -13,8 +15,7 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;
@@ -75,7 +76,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private ViewportFrame Frame(Widget widget, WidgetState<TState> state, Func<ThemeKey, Fin<Unicolour>> palette, object request)
         => new(_document, widget, state.Presence, palette, Scope, _source.Pointer,
-            (viewport, part, style) => Stated(Some(viewport), part, style), state.Theme, state.Shaping, Presented, request);
+            (viewport, part, style) => Stated(Some(viewport), part, style), state.Theme, state.Fonts, Presented, request);
 
     private Widget Shown => _current.Value.Shown;
 
@@ -175,10 +176,10 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                IO.lift(_focus.Release).Map(static _ => true)).ExistsM(identity).Map(unit).OnMainThread)
            from pointed in Register(_control.Value)
            from grips in Regripped
-           from drawn in new ViewConduit(
-                new ConduitChannel.Drawn(FrameStage.AfterObjects, args => Draw(args, FrameStage.AfterObjects, None)),
-                new ConduitChannel.Drawn(FrameStage.Overlay, args => Draw(args, FrameStage.Overlay, Some(value: false))),
-                new ConduitChannel.Drawn(FrameStage.Foreground, args => Draw(args, FrameStage.Overlay, Some(value: true)))).Enable(new Redraw.AllViews(Deferred: true))
+           from drawn in new ViewConduit {
+               PostDrawObjects = [new(args => Draw(args, DrawFrameStages.PostDrawObjects))],
+               DrawOverlay = [new(args => Draw(args, DrawFrameStages.DrawOverlay))],
+           }.Enable(new Redraw.AllViews(Deferred: true))
            select unit;
 
     private IO<Unit> Scoped(WidgetHost.Overlay overlay)
@@ -220,7 +221,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private static IO<Func<ThemeKey, Fin<Unicolour>>> Paletted
         => RhinoTheme.HostPalette.Map(static palette => (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key))));
 
-    private bool ActiveView => _source.Host is WidgetHost.Overlay { View: ViewScope.Active or ViewScope.One { Target: ViewportTarget.Active } };
+    private bool ActiveView => _source.Host is WidgetHost.Overlay { In: ViewportTarget.Active };
 
     private IO<Unit> Register(UserInterfaceObjectBase item)
         => Scopes.Acquired(Calls.Accepted(() => _source.Host is WidgetHost.Overlay { Document.IsNone: true }
@@ -230,7 +231,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 .OnMainThread).OnMainThread;
 
     private IO<Unit> Regripped => (_source.Host, Presence, _pressed.Value.IsSome) switch {
-        (WidgetHost.Overlay { Viewports.IsNone: true, Viewport.IsNone: true } overlay, { Visible: true, Enabled: true }, false) when !overlay.Restricted || ActiveView =>
+        (WidgetHost.Overlay { Accepts.IsNone: true } overlay, { Visible: true, Enabled: true }, false) when !overlay.Restricted || ActiveView =>
             Scopes.Replace(_grips, Shown.Parts.Filter(part => part.Viewport.IsNone && _current.Value.Live(part)).Choose(Gripped).IterM(grip => {
                 grip.BoundToActiveView = ActiveView;
                 return Register(grip);
@@ -321,6 +322,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                ? contact.Part.HoverKey.Map(static key => key with { }) : None))
            from current in _pressed.Exchange(active => active.IsNone ? Some(held) : active)
            from acquired in IO.lift(Fault.Unless(current.IsNone, RhinoReason.Declined, contact.Site.Id))
+           from holding in when(Holds.Follows(contact.Part.Input), Holds.Began(this, contact.Site.Document)).As()
            from focused in IO.lift(() => contact.Part.StableTarget.Filter(_ => _current.Value.Live(contact.Part))
                .Match(Some: key => _focus.Claim(contact.Site.Id, key), None: _focus.Release))
            from sampled in (_edits.Started([contact.Part], held) >> _source.Captured.SwapIO(_ => held.Mark).Map(unit))
@@ -341,7 +343,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         => _pressed.Exchange(held => held.Exists(active => ReferenceEquals(active, capture)) ? None : held)
             .Bind(prior => prior.Exists(held => ReferenceEquals(held, capture))
                 ? _source.Captured.SwapIO(current =>
-                    current.Exists(key => capture.Mark.Exists(mark => ReferenceEquals(mark, key))) ? None : current).Map(static _ => true)
+                    current.Exists(key => capture.Mark.Exists(mark => ReferenceEquals(mark, key))) ? None : current).Bind(_ => Holds.Ended(this)).Map(static _ => true)
                 : IO.pure(value: false));
 
     private IO<bool> Cancelled(Func<Contact, bool> matches)
@@ -467,7 +469,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             && (_source.Host is not WidgetHost.Overlay { Restricted: true } || _ports.Value.Contains(site));
 
     private IO<Unit> Pictures(ViewportFrame frame, Seq<CameraPicture> pictures) {
-        Func<DisplayPipeline, FrameStage, Seq<CameraAperture>, IO<Unit>> published = (pipeline, stage, apertures) =>
+        Func<DisplayPipeline, DrawFrameStages, Seq<CameraAperture>, IO<Unit>> published = (pipeline, stage, apertures) =>
             ReferenceEquals(_current.Value, frame) ? frame.Published(pipeline, stage, apertures) : unitIO;
         return _pictures.SwapMaybeIO(prior => prior.IsEmpty && pictures.IsEmpty ? None : Some(pictures.Map(picture => picture with {
             Published = published,
@@ -475,13 +477,13 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         }).Strict())).Map(unit);
     }
 
-    private void Draw(DrawEventArgs args, FrameStage stage, Option<bool> complete)
-        => ignore(args.Display is { } pipeline && complete.ForAll(expected => FrameStage.Completes(pipeline) == expected) && Shows(pipeline, args.RhinoDoc)
+    private void Draw(DrawEventArgs args, DrawFrameStages stage)
+        => ignore(args.Display is { } pipeline && Shows(pipeline, args.RhinoDoc)
             ? _current.Value.Paint(pipeline, Some(stage)) : unit);
 
     private bool Shows(DisplayPipeline pipeline, RhinoDoc? document = null)
         => pipeline.Viewport is { ParentView: var view, Id: var id } && (ViewportIdentity.Of(view, id).Exists(Shows)
-            || (view is null && !Volatile.Read(ref _closed) && FrameStage.Completes(pipeline)
+            || (view is null && !Volatile.Read(ref _closed) && pipeline.IsCapturing
                 && _source.Host is WidgetHost.Overlay overlay
                 && (document is null || overlay.Document.ForAll(doc => doc.RuntimeSerialNumber == document.RuntimeSerialNumber))
                 && (!overlay.Restricted || _ports.Value.Exists(site => site.Id == id && (document is null || site.Document == document.RuntimeSerialNumber)))));
@@ -492,7 +494,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
         Unit Draw() {
             Paintings.RasterArea raster = new(asset, area.Size, new Rectangle(visible.X - area.X, visible.Y - area.Y, visible.Width, visible.Height));
-            return (FrameStage.Completes(pipeline) ? raster.Bitmap().Map(owned => {
+            return (pipeline.IsCapturing ? raster.Bitmap().Map(owned => {
                 using (owned)
                     return DrawBitmap(owned, pipeline, visible);
             }) : Try.lift(() => {

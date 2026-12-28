@@ -1,21 +1,21 @@
 using System.Numerics;
 using CsCheck;
-using Rasm.Testing;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Tests.Rendering;
+using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
 using static Rasm.Skia.Tests.Rendering.RasterFixture;
+using static Rasm.Testing.DrawnViews;
 
 namespace Rasm.Skia.Tests.Parts;
 

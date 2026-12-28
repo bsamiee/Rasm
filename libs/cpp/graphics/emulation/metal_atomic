@@ -1,0 +1,125 @@
+#pragma once
+
+#include <metal_compute>
+#include <metal_stdlib>
+
+namespace metal {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum memory_order {
+    memory_order_relaxed = __ATOMIC_RELAXED,
+    memory_order_acquire = __ATOMIC_ACQUIRE,
+    memory_order_release = __ATOMIC_RELEASE,
+    memory_order_acq_rel = __ATOMIC_ACQ_REL,
+    memory_order_seq_cst = __ATOMIC_SEQ_CST
+};
+
+template <typename T>
+struct atomic {
+    T value;
+};
+
+using atomic_int = atomic<int>;
+using atomic_uint = atomic<uint>;
+using atomic_ulong = atomic<ulong>;
+using atomic_float = atomic<float>;
+using atomic_bool = atomic<bool>;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto atomic_thread_fence(const mem_flags, const memory_order order, const auto...) -> void { __atomic_thread_fence(int(order)); }
+
+// --- [VALUES]
+
+template <typename T>
+auto atomic_load_explicit(const volatile atomic<T>* const held, const memory_order order, const auto...) -> T {
+    T seen;
+    __atomic_load(&held->value, &seen, int(order));
+    return seen;
+}
+
+template <typename T>
+auto atomic_load(const volatile atomic<T>* const held) -> T {
+    return atomic_load_explicit(held, memory_order_seq_cst);
+}
+
+template <typename T>
+auto atomic_store_explicit(volatile atomic<T>* const held, const std::type_identity_t<T> value, const memory_order order, const auto...) -> void {
+    T next = value;
+    __atomic_store(&held->value, &next, int(order));
+}
+
+template <typename T>
+auto atomic_store(volatile atomic<T>* const held, const std::type_identity_t<T> value) -> void {
+    atomic_store_explicit(held, value, memory_order_seq_cst);
+}
+
+template <typename T>
+auto atomic_exchange_explicit(volatile atomic<T>* const held, const std::type_identity_t<T> value, const memory_order order, const auto...) -> T {
+    T next = value;
+    T before;
+    __atomic_exchange(&held->value, &next, &before, int(order));
+    return before;
+}
+
+template <typename T>
+auto atomic_exchange(volatile atomic<T>* const held, const std::type_identity_t<T> value) -> T {
+    return atomic_exchange_explicit(held, value, memory_order_seq_cst);
+}
+
+template <typename T>
+auto atomic_compare_exchange_weak_explicit(volatile atomic<T>* const held, T* const expected, const std::type_identity_t<T> value, const memory_order order, const auto...) -> bool {
+    T next = value;
+    return __atomic_compare_exchange(&held->value, expected, &next, false, int(order), __ATOMIC_ACQUIRE);
+}
+
+template <typename T>
+auto atomic_compare_exchange_weak(volatile atomic<T>* const held, T* const expected, const std::type_identity_t<T> value) -> bool {
+    return atomic_compare_exchange_weak_explicit(held, expected, value, memory_order_seq_cst);
+}
+
+// --- [ARITHMETIC]
+
+namespace emulation {
+
+template <typename T, typename Step>
+auto settled(volatile atomic<T>* const held, const memory_order order, const Step step) -> T {
+    T before = atomic_load_explicit(held, memory_order_relaxed);
+    for (T next = step(before); !__atomic_compare_exchange(&held->value, &before, &next, true, int(order), __ATOMIC_RELAXED);) next = step(before);
+    return before;
+}
+
+}
+
+#define ATOMIC_FETCH(name, ...)                                                                                                                                                                         \
+    template <typename T>                                                                                                                                                                               \
+    auto atomic_fetch_##name##_explicit(volatile atomic<T>* const held, const std::type_identity_t<T> b, const memory_order order, const auto...) -> T {                                                \
+        return emulation::settled(held, order, [&](const T a) { return T(__VA_ARGS__); });                                                                                                                         \
+    }                                                                                                                                                                                                   \
+    template <typename T>                                                                                                                                                                               \
+    auto atomic_fetch_##name(volatile atomic<T>* const held, const std::type_identity_t<T> b) -> T {                                                                                                    \
+        return atomic_fetch_##name##_explicit(held, b, memory_order_seq_cst);                                                                                                                           \
+    }
+
+ATOMIC_FETCH(add, a + b)
+ATOMIC_FETCH(sub, a - b)
+ATOMIC_FETCH(min, metal::min(a, b))
+ATOMIC_FETCH(max, metal::max(a, b))
+ATOMIC_FETCH(or, a | b)
+ATOMIC_FETCH(and, a & b)
+ATOMIC_FETCH(xor, a ^ b)
+
+#undef ATOMIC_FETCH
+
+template <typename T>
+auto atomic_min_explicit(volatile atomic<T>* const held, const std::type_identity_t<T> value, const memory_order order, const auto...) -> void {
+    atomic_fetch_min_explicit(held, value, order);
+}
+
+template <typename T>
+auto atomic_max_explicit(volatile atomic<T>* const held, const std::type_identity_t<T> value, const memory_order order, const auto...) -> void {
+    atomic_fetch_max_explicit(held, value, order);
+}
+
+}

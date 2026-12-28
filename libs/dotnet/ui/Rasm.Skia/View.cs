@@ -1,18 +1,18 @@
 using System.Numerics;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
+using Rasm.Typography;
 using SkiaSharp;
-using Topten.RichTextKit;
 using UnitsNet;
 
 namespace Rasm.Skia;
@@ -21,7 +21,7 @@ namespace Rasm.Skia;
 
 public closed record View {
     public sealed record Flex(PhysicalAxis Axis, params Seq<View> Views) : View {
-        public Gap Gap { get; init; } = Gap.Cell;
+        public StyleLength Gap { get; init; } = Styling.Gap.Cell;
         public UnitPoint Align { get; init; }
         public bool Wraps { get; init; }
         public Option<Baseline> Baseline { get; init; }
@@ -32,7 +32,7 @@ public closed record View {
     }
 
     public sealed record List(PhysicalAxis Axis, Seq<Key> Keys, Func<Key, View> Element) : View {
-        public Option<Metric> Extent { get; init; }
+        public Option<StyleLength> Extent { get; init; }
         public Option<Tracks> Across { get; init; }
         public UnitPoint Align { get; init; }
         public StyleRole Rows { get; init; } = StyleRole.ListRow;
@@ -68,9 +68,10 @@ public closed record View {
         public Trigger Trigger { get; init; } = new Trigger.Press();
         public Tier Tier { get; init; } = Tier.Menu;
         public UnitPoint Side { get; init; } = UnitPoint.Bottom;
-        public Gap Gap { get; init; } = Gap.Row;
+        public StyleLength Gap { get; init; } = Styling.Gap.Row;
         public bool Flips { get; init; } = true;
         public Option<IO<Unit>> Dismissed { get; init; }
+        public Option<Func<string, Option<View>>> Matching { get; init; }
 
         public Opening(View owner, Func<View> opened) : this(owner, new Lazy<View>(opened)) { }
     }
@@ -233,7 +234,7 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
     public SKSize Measure(View view, Option<SKSize> offered = default) {
         SKSize asked = offered.IfNone(() => new SKSize(Width, Height));
         SKSize room = new(float.MaxNumber(0f, asked.Width), float.MaxNumber(0f, asked.Height));
-        LayoutPass pass = Scope.Map(static held => held.Pass).IfNone(() => new LayoutPass([], [], Theme.Host.Shaping, Format, Tier, Width) { Hovered = Hovered })
+        LayoutPass pass = Scope.Map(static held => held.Pass).IfNone(() => new LayoutPass([], [], Theme.Host.Fonts, Format, Tier, Width) { Hovered = Hovered })
             with { Width = float.MinNumber(room.Width, Width), Height = room.Height };
         Seq<Key> path = Scope.Map(static held => held.Path).IfNone([]).Add(view.Key.IfNone(static () => new Key.Position(0)));
         Cascade cascade = Enclosing.IfNone(() => Cascade.Root(Theme, Theme.Over(Tier, None), Tier));
@@ -263,7 +264,7 @@ public sealed record ElementStyle(Option<StyleRole> Role) {
             States = States + rhs.States,
             Tint = rhs.Tint | Tint,
             Series = rhs.Series | Series,
-            Opacity = new Fraction((float)Opacity * (float)rhs.Opacity),
+            Opacity = Fraction.Create((float)Opacity * (float)rhs.Opacity),
             Transform = Transform.Bind(first => rhs.Transform.Map(first.PostConcat)) || rhs.Transform || Transform,
             Motion = rhs.Motion | Motion,
             Rules = Rules.Combine(rhs.Rules),

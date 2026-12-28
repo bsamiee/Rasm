@@ -1,12 +1,12 @@
 using System.Collections.Generic;
 using System.Runtime.Versioning;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Styling;
 using Rhino;

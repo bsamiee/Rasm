@@ -5,6 +5,7 @@
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
@@ -21,8 +22,11 @@ template <typename Store>
         const bool inside = metal::all(-offset >= -across && -offset < across);
         return inside ? (store(held, element, lattice), held + 1U) : held;
     };
-    return population_fold(emission.population, view, [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; }, read, read, 0U, owned);
+    const auto walked = [&] { return population_fold(emission.population, view, [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; }, read, read, 0U, owned); };
+    return cell.z <= scatter_strata(emission.population.elements) ? walked() : 0U;
 }
+
+static inline auto thread_place(constant population_emission& emission, const uint3 cell) -> uint { return (cell.z * emission.tiles + cell.y) * emission.tiles + cell.x; }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -36,37 +40,33 @@ template <typename Store>
     output.write(population_light<population_most_painted>(layer.population, stamp, at, Scatter_frame{transform(sprite.within)}, tint, colors.read(uint2(sprite.colors, 0U))), position);
 }
 
-[[kernel]] void population_count(
-    device uint* const counts [[buffer(0)]], constant population_emission& emission [[buffer(1)]], const uint3 cell [[thread_position_in_grid]], const uint3 grid [[threads_per_grid]]) {
-    counts[(cell.z * grid.y + cell.y) * grid.x + cell.x] = emitted(emission, cell, [](const uint, const Scattered, const Scatter_lattice) {});
+[[kernel]] void population_count(device uint* const counts [[buffer(0)]], constant population_emission& emission [[buffer(1)]]) {
+    const uint3 cell = grid_index();
+    counts[thread_place(emission, cell)] = emitted(emission, cell, [](const uint, const Scattered, const Scatter_lattice) {});
 }
 
 [[kernel]] void population_emit(device population_element* const elements [[buffer(0)]],
     constant population_emission& emission [[buffer(1)]],
     constant population_draw& draw [[buffer(2)]],
-    const device uint* const offsets [[buffer(3)]],
-    const uint3 cell [[thread_position_in_grid]],
-    const uint3 grid [[threads_per_grid]]) {
+    const device uint* const starts [[buffer(3)]]) {
+    const uint3 cell = grid_index();
     const metal_scatter_parameters scatter = emission.population.elements;
     const Scatter_frame read{transform(emission.within)};
-    const uint first = offsets[(cell.z * grid.y + cell.y) * grid.x + cell.x];
+    const uint first = starts[thread_place(emission, cell)];
     emitted(emission, cell, [&](const uint rank, const Scattered element, const Scatter_lattice lattice) {
         each(Steps<1>(uint(first + rank < draw.capacity)),
             [&](const uint) { elements[first + rank] = stored(element, scatter_attitude(scatter, element, scatter_stream(scatter, read, element.site)), lattice); });
     });
 }
 
-[[kernel]] void population_part(device population_element* const elements [[buffer(0)]],
-    constant population_emission& emission [[buffer(1)]],
-    constant population_draw& draw [[buffer(2)]],
-    const uint index [[thread_position_in_grid]]) {
+[[kernel]] void population_part(device population_element* const elements [[buffer(0)]], constant population_emission& emission [[buffer(1)]], constant population_draw& draw [[buffer(2)]]) {
+    const uint index = grid_index().x;
     const auto crowded = [&] { return population_crowded(emission.population, scattered(elements[index]), emission.clearance, emission.contact, Scatter_frame{transform(emission.within)}); };
-    each(Steps<1>(uint(index < draw.capacity && crowded())), [&](const uint) { elements[index].share = 0.0F; });
+    each(Steps<1>(uint(index < metal::min(draw.count, draw.capacity) && crowded())), [&](const uint) { elements[index].share = 0.0F; });
 }
 
-[[kernel]] void population_drawn(device population_draw& draw [[buffer(0)]], const device uint& total [[buffer(1)]]) {
-    draw.count = total;
-    draw.groups[0] = metal::hadd(metal::min(total, draw.capacity), uint(population_batch - 1)) / uint(population_batch / 2);
+[[kernel]] void population_drawn(device population_draw& draw [[buffer(0)]], const device uint& total [[buffer(1)]], constant uint& capacity [[buffer(2)]]) {
+    draw = {total, capacity, {metal::hadd(metal::min(total, capacity), uint(population_batch - 1)) / uint(population_batch / 2), 1U, 1U}};
 }
 
 [[kernel]] void population_relax(

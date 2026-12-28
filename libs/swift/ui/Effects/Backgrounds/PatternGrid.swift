@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Imaging
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
@@ -10,7 +11,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct PatternGrid: DrawnEffect {
+@MemberwiseInit(.public) public struct PatternGrid: RenderedEffect {
     public enum Pattern: Hashable, CaseIterable, Sendable {
         case grid
         case dots
@@ -77,7 +78,7 @@ internal import simd
             squash_frequency: max(0, squashPeriod), mortar_size: Float(max(0, pattern == .dots ? dotRadius : strokeWidth)) * side, band: band, color_spread: Float(colorSpread.unit))
     }
 
-    public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let palette = try GeneratedLayer.table(palette(in: frame.context), in: frame.context, for: source.pixelFormat, on: graph.commandQueue.device)
         let record = record(in: SIMD2(Float(textures.destination.width), Float(textures.destination.height)), pixelLength: frame.context.pixelLength)

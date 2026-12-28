@@ -1,10 +1,8 @@
 #pragma once
 
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/parameter.h"
-#ifdef __METAL_VERSION__
-#include "graphics/shading/fields/signed_distance.h"
-#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -28,15 +26,6 @@ typedef struct metal_lens_glass {
 static_assert(sizeof(metal_lens_glass) == 48U && alignof(metal_lens_glass) == 4U);
 
 #ifdef __METAL_VERSION__
-struct Rounded_lens {
-    float2 half_size;
-    float corner_radius;
-    float thickness;
-    bool continuous;
-
-    auto contour(const float2 point) const -> Shape_contour { return Shape_contour::of(Rounded_rectangle{half_size, float4(corner_radius), float(continuous)}, point); }
-};
-
 struct Lens_surface {
     float3 normal;
     float height;
@@ -178,15 +167,6 @@ static inline auto relative_illumination(const float axial_squared, const float 
     return cosine_squared * cosine_squared;
 }
 
-static inline auto convex_lens_surface(const Rounded_lens lens, const Shape_contour contour, const float pixel_width) -> Lens_surface {
-    const float bezel = metal::max(lens.corner_radius, pixel_width);
-    const float rise = metal::saturate(1.0F + contour.distance / bezel);
-    const float edge = rise * rise * (3.0F - 2.0F * rise);
-    const float shoulder = metal::sqrt((1.0F + 2.0F * rise) * (1.0F + edge));
-    const float slope = contour.distance < 0.0F ? 6.0F * lens.thickness * rise * edge / (bezel * shoulder) : 0.0F;
-    return {metal::normalize(float3(slope * contour.slope, 1.0F)), lens.thickness * (1.0F - rise) * shoulder};
-}
-
 template <typename Tap, typename Place>
 [[gnu::always_inline]] static inline auto lens_light(const Tap tap, const Place place, const metal_lens_glass glass, const float pixel) -> float4 {
     const auto bent = [&](const float length) { return place(glass({float4(length), 0.0F}).x); };
@@ -201,17 +181,6 @@ static inline auto highlight_band(const float distance, const float width) -> fl
 
 static inline auto specular_sweep_band(const float2 uv, const float2 direction, const float progress, const float width) -> float {
     return highlight_band(metal::dot(uv - 0.5F, safe_normalize(direction)) - (2.0F * progress - 1.0F), width);
-}
-
-static inline auto optical_diagonal_band(const float2 local, const float2 half_size, const float3 angle_width_radius) -> float {
-    const float side = metal::min(half_size.x, half_size.y);
-    const float2 spine = half_size - side;
-    const float2 beyond = metal::abs(local) - spine;
-    const float branch = metal::clamp(0.5F * (beyond.x + beyond.y), 0.0F, metal::max(side - metal::max(angle_width_radius.z, 0.0F), 0.0F));
-    const float2 across = local - metal::clamp(local, -spine, spine);
-    const float2 toward_corner = local - metal::copysign(spine + branch, local);
-    const float2 offset = metal::length_squared(across) <= metal::length_squared(toward_corner) ? across : toward_corner;
-    return highlight_band(safe_div(metal::dot(offset, bearing(angle_width_radius.x)), 2.0F * side), angle_width_radius.y);
 }
 
 #endif

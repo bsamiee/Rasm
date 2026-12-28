@@ -30,7 +30,7 @@ local function writes(run: String): CommandSpec = new CommandSpec {
 
 local macOS = platform.current.operatingSystem.name == "macOS"
 local function available(path: String): String =
-  "(\(macOS) || env('NAVGAN') != '' || exec_ok('test -x \(path)'))"
+  "(\(macOS) || env('NAVGAN') != '' || exec_ok('test -x \(path)') || !exec_ok('command -v navgan'))"
 
 local node = available("node_modules/.bin")
 local venv = available(".venv/bin/python")

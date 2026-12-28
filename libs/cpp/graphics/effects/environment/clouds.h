@@ -81,14 +81,14 @@ typedef struct metal_cloud_layer {
 } metal_cloud_layer;
 
 typedef struct metal_cloud_frame {
-    metal_depth_view view;
+    shading_camera_view view;
     packed_float2 travel;
     float altitude;
 } metal_cloud_frame;
 
 static_assert(sizeof(metal_cloud_parameters) == 120U && alignof(metal_cloud_parameters) == 4U);
 static_assert(__builtin_offsetof(metal_cloud_layer, march) == 120U && __builtin_offsetof(metal_cloud_layer, travel) == 136U && __builtin_offsetof(metal_cloud_layer, seed) == 168U);
-static_assert(sizeof(metal_cloud_frame) == sizeof(metal_depth_view) + 12U && alignof(metal_cloud_frame) == 4U);
+static_assert(sizeof(metal_cloud_frame) == sizeof(shading_camera_view) + 12U && alignof(metal_cloud_frame) == 4U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -282,7 +282,7 @@ template <uint Octaves>
         [&](const uint index, const Octave held) {
             const float3 at = cloud_octave_turn * held.at;
             const Lobe lobe = lobes(at / held.size, cloud_field(cloud, Cloud_stream::billows) + index);
-            const float risen = noise_visibility(2.0F * width / held.size) * held.height * (lobe.height - cloud_lobes.datum);
+            const float risen = frequency_clamp(2.0F * width / held.size) * held.height * (lobe.height - cloud_lobes.datum);
             return Octave{at, 0.5F * held.size, held.height * gain * (1.0F + cloud.intermittency * signed_draw(lobe.vigor)), held.distance - risen};
         },
         [&](const Octave held) { return held.size > 2.0F * width && held.distance < held.height + cloud.mixing_depth && held.distance > -buried * held.height - cloud_mixing.dense_depth * layer; })
@@ -295,8 +295,8 @@ template <uint Octaves>
 [[gnu::always_inline]] static inline auto shredded(const float3 point, const float width, const thread metal_cloud_parameters& cloud) -> float {
     const float size = cloud_mixing.air_size * cloud.turbulence;
     const float3 at = point / (size * float3(cloud.stretch, 1.0F, cloud.stretch));
-    const float kept = noise_visibility(2.0F * width / size);
-    const auto eddy = [&](const uint index) { return kept * gradient_noise_slope(at, branch(0U, cloud_field(cloud, Cloud_stream::eddies) + index)).xyz; };
+    const float kept = frequency_clamp(2.0F * width / size);
+    const auto eddy = [&](const uint index) { return kept * gradient_noise<float4>(at, branch(0U, cloud_field(cloud, Cloud_stream::eddies) + index)).xyz; };
     const float3 carried = cloud.curl * kept != 0.0F ? at + cloud.curl * metal::cross(eddy(0U), eddy(1U)) : at;
 
     struct Octave {
@@ -306,7 +306,7 @@ template <uint Octaves>
     };
 
     const auto stirred = [&](const uint index, const Octave held) {
-        const float seen = noise_visibility(2.0F * width * held.frequency / size);
+        const float seen = frequency_clamp(2.0F * width * held.frequency / size);
         const float air = lobes(carried * held.frequency, cloud_field(cloud, Cloud_stream::shreds) + index).height - cloud_lobes.datum;
         return Octave{2.0F * held.frequency, cloud_mixing.air_gain * held.height, held.level + seen * held.height * air};
     };

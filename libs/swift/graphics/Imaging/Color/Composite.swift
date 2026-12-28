@@ -55,7 +55,8 @@ public enum BlendingSpace: Hashable, Sendable {
         let terms = try selection.records()
         let settings = Layer_parameters(
             ground: .init(), transmission: .init(), blending: try space.parameters(mode, luminance: luminance), opacity: opacity, alpha: alpha, terms: UInt32(terms.count), seed: seed,
-            placed: placement == nil ? 0 : 1, corner: placement?.corner ?? 0, frame: placement?.frame ?? .init(), crop_middle: placement?.crop.middle ?? .zero, crop_size: placement?.crop.size ?? .zero)
+            placed: placement == nil ? 0 : 1, corner: placement?.corner ?? 0, frame: placement?.frame ?? .init(), crop_middle: placement?.crop.middle ?? .zero, crop_size: placement?.crop.size ?? .zero
+        )
         return ImageRecord(settings, attaching: [(\.ground, ground), (\.transmission, transmission)], prefixed: false, followedBy: terms)
     }
 
@@ -86,7 +87,7 @@ public enum BlendingSpace: Hashable, Sendable {
             let buffer = try target.device.buffer(copying: layer.record.bytes.span)
             let accesses = layer.record.reads.map { PassResourceUsage(resource: $0, access: .read(stages: .fragment)) }
             return Pass.RenderCommand.draw(
-                .functions(vertex: "present_vertex", fragment: "imaging_layer", library: .rendering), .primitives(.triangle, vertexCount: 3),
+                .functions(vertex: "present_vertex", fragment: "imaging_layer", library: .imaging), .primitives(.triangle, vertexCount: 3),
                 fragmentBindings: [.texture(1): .texture(layer.picture), .buffer(0): .buffer(buffer, accesses: accesses), .buffer(1): .value(extent)])
         }
         return .render(into: target, load: load, label: "Layers") { draws }

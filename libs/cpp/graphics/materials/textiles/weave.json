@@ -1,5 +1,5 @@
 {
-    "material_yarns": { "honeycomb": { "yarn": { "base": "cable_cotton", "color": [0.42, 0.17, 0.035], "diameter": 0.00125, "shade": 0.07 }, "sett": { "dyes": [0, 1, 0], "counts": [2, 7, 1], "runs": 3 }, "pitch": 0.00143, "count_spread": 0.14, "crimp": 0.5, "compression": 0.58, "squeeze": 0.16, "bloom": 0.2 } },
+    "material_yarns": { "honeycomb": { "yarn": { "base": "cable_cotton", "color": [0.42, 0.17, 0.035], "diameter": 0.00125, "shade": 0.07 }, "pitch": 0.00143, "count_spread": 0.14, "crimp": 0.5, "compression": 0.58, "squeeze": 0.16, "bloom": 0.2 } },
     "material_weave": {
         "hessian": {
             "warp": { "yarn": "jute", "pitch": 0.00156, "count_spread": 0.1, "crimp": 0.57, "compression": 0.6, "squeeze": 0.075 },
@@ -37,22 +37,12 @@
             "seed": 1
         },
         "gingham": {
-            "warp": {
-                "yarn": { "fiber": "cotton", "color": [0.8, 0.82, 0.85], "diameter": 0.00013, "twist": 1100.0, "unevenness": 0.07, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.02, "wander": 0.06 },
-                "sett": { "dyes": [0, 1], "counts": [28, 28], "runs": 2 },
-                "pitch": 0.00018,
-                "crimp": 0.77,
-                "compression": 0.3
-            },
-            "weft": {
-                "yarn": { "fiber": "cotton", "color": [0.8, 0.82, 0.85], "diameter": 0.00013, "twist": 1100.0, "unevenness": 0.07, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.02, "wander": 0.06 },
-                "sett": { "dyes": [0, 1], "counts": [22, 22], "runs": 2 },
-                "pitch": 0.00023,
-                "crimp": 0.23,
-                "compression": 0.3
-            },
+            "warp": { "yarn": { "fiber": "cotton", "color": [0.8, 0.82, 0.85], "diameter": 0.00013, "twist": 1100.0, "unevenness": 0.07, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.02, "wander": 0.06 }, "pitch": 0.00018, "crimp": 0.77, "compression": 0.3 },
+            "weft": { "yarn": { "fiber": "cotton", "color": [0.8, 0.82, 0.85], "diameter": 0.00013, "twist": 1100.0, "unevenness": 0.07, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.02, "wander": 0.06 }, "pitch": 0.00023, "crimp": 0.23, "compression": 0.3 },
+            "ends": { "runs": [{ "count": 28 }, { "dye": "green", "count": 28 }] },
+            "picks": { "runs": [{ "count": 22 }, { "dye": "green", "count": 22 }] },
             "ground": { "crossings": [9], "ends": 2, "picks": 2 },
-            "dyes": [0.012, 0.085, 0.042],
+            "dyes": [{ "name": "green", "color": [0.012, 0.085, 0.042] }],
             "seed": 1
         },
         "organza": {
@@ -64,33 +54,63 @@
             "seed": 1
         },
         "denim": {
+            "source": "Indigo warp reflectance from PMC11127970, Table 4. Ring dye depths measured on yarn sections in Fibres and Textiles 2017/3, Table 3.",
             "warp": { "yarn": "indigo", "pitch": 0.000368, "crimp": 0.8, "compression": 0.45, "squeeze": 0.2, "bloom": 0.2 },
             "weft": {
-                "yarn": { "fiber": "cotton", "color": [0.075, 0.08, 0.09], "diameter": 0.00033, "twist": 433.0, "unevenness": 0.18, "reach": 0.006, "drift": 5.3, "looseness": 0.3, "shade": 0.4, "wander": 0.12, "blend": [0.46, 0.46, 0.44], "blend_share": 0.16 },
+                "yarn": { "fiber": "cotton", "color": [0.075, 0.08, 0.09], "diameter": 0.00033, "twist": 433.0, "unevenness": 0.18, "reach": 0.006, "drift": 5.3, "looseness": 0.3, "shade": 0.4, "wander": 0.12, "melange": [{ "name": "blend", "color": [0.46, 0.46, 0.44], "share": 0.16 }] },
                 "pitch": 0.000508,
                 "crimp": 0.2,
                 "compression": 0.35,
                 "squeeze": 0.1
             },
             "ground": { "crossings": [48615], "ends": 4, "picks": 4 },
-            "hairs": { "base": "cotton", "strands": { "length": 0.001, "width": 1.4e-5, "depth": 7e-6, "density": 0.006 }, "color": [0.3, 0.32, 0.36], "paling": 0.12, "lift": 0.0001, "fuzz": 0.05, "lie": 0.6 },
+            "hairs": { "base": "cotton", "strands": { "length": 0.001, "width": 1.4e-5, "depth": 7e-6, "density": 0.006 }, "color": { "sections": [{ "color": [0.3, 0.32, 0.36] }] }, "paling": 0.12, "lift": 0.0001, "fuzz": 0.05, "lie": 0.6 },
             "rise": 0.04,
             "distortion": 0.0001,
             "distortion_reach": 0.02,
-            "seed": 1,
-            "source": "Indigo warp reflectance from PMC11127970, Table 4. Ring dye depths measured on yarn sections in Fibres and Textiles 2017/3, Table 3."
+            "seed": 1
         },
         "denim_back": { "base": "denim", "reverse": 1 },
         "denim_washed": { "base": "denim", "warp": { "yarn": { "abrasion": 6e-5, "core_share": 0.14 } } },
         "herringbone": {
             "warp": {
-                "yarn": { "fiber": "wool", "color": [0.15, 0.155, 0.165], "blend": [0.33, 0.31, 0.28], "blend_share": 0.3, "diameter": 0.00068, "plies": 2, "ply_press": 0.35, "ply_twist": -140.0, "twist": 210.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "looseness": 0.65, "shade": 0.05, "wander": 0.06 },
+                "yarn": {
+                    "fiber": "wool",
+                    "color": [0.15, 0.155, 0.165],
+                    "melange": [{ "name": "blend", "color": [0.33, 0.31, 0.28], "share": 0.3 }],
+                    "diameter": 0.00068,
+                    "plies": 2,
+                    "ply_press": 0.35,
+                    "ply_twist": -140.0,
+                    "twist": 210.0,
+                    "unevenness": 0.12,
+                    "reach": 0.012,
+                    "drift": 5.3,
+                    "looseness": 0.65,
+                    "shade": 0.05,
+                    "wander": 0.06
+                },
                 "pitch": 0.00076,
                 "crimp": 0.5,
                 "compression": 0.5
             },
             "weft": {
-                "yarn": { "fiber": "wool", "color": [0.37, 0.32, 0.25], "blend": [0.16, 0.18, 0.2], "blend_share": 0.25, "diameter": 0.00068, "plies": 2, "ply_press": 0.35, "ply_twist": -140.0, "twist": 210.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "looseness": 0.65, "shade": 0.05, "wander": 0.06 },
+                "yarn": {
+                    "fiber": "wool",
+                    "color": [0.37, 0.32, 0.25],
+                    "melange": [{ "name": "blend", "color": [0.16, 0.18, 0.2], "share": 0.25 }],
+                    "diameter": 0.00068,
+                    "plies": 2,
+                    "ply_press": 0.35,
+                    "ply_twist": -140.0,
+                    "twist": 210.0,
+                    "unevenness": 0.12,
+                    "reach": 0.012,
+                    "drift": 5.3,
+                    "looseness": 0.65,
+                    "shade": 0.05,
+                    "wander": 0.06
+                },
                 "pitch": 0.0008,
                 "crimp": 0.5,
                 "compression": 0.5
@@ -100,11 +120,26 @@
             "seed": 1
         },
         "houndstooth": {
-            "warp": { "yarn": "tweed", "sett": { "dyes": [1, 2], "counts": [4, 4], "runs": 2 }, "pitch": 0.00105, "crimp": 0.5, "compression": 0.35 },
-            "weft": { "yarn": "tweed", "sett": { "dyes": [1, 2], "counts": [4, 4], "runs": 2 }, "pitch": 0.00105, "crimp": 0.5, "compression": 0.35 },
+            "warp": { "yarn": "tweed", "pitch": 0.00105, "crimp": 0.5, "compression": 0.35 },
+            "weft": { "yarn": "tweed", "pitch": 0.00105, "crimp": 0.5, "compression": 0.35 },
+            "ends": {
+                "runs": [
+                    { "dye": "white", "count": 4 },
+                    { "dye": "black", "count": 4 }
+                ]
+            },
+            "picks": {
+                "runs": [
+                    { "dye": "white", "count": 4 },
+                    { "dye": "black", "count": 4 }
+                ]
+            },
             "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
             "hairs": "wool",
-            "dyes": [0.62, 0.59, 0.52, 0.018, 0.016, 0.017],
+            "dyes": [
+                { "name": "white", "color": [0.62, 0.59, 0.52] },
+                { "name": "black", "color": [0.018, 0.016, 0.017] }
+            ],
             "distortion": 0.0003,
             "distortion_reach": 0.02,
             "seed": 1
@@ -114,18 +149,13 @@
                 "yarn": {
                     "fiber": "wool",
                     "color": [0.035, 0.034, 0.037],
-                    "blend": [0.16, 0.16, 0.17],
-                    "blend_share": 0.15,
+                    "melange": [{ "name": "blend", "color": [0.16, 0.16, 0.17], "share": 0.15 }],
                     "diameter": 0.00095,
                     "twist": 300.0,
                     "unevenness": 0.18,
                     "reach": 0.008,
                     "drift": 5.3,
-                    "slubs": 14.0,
-                    "slub_length": 0.004,
-                    "slub_swell": 0.7,
-                    "slub_color": [0.72, 0.69, 0.62],
-                    "slub_share": 0.95,
+                    "slubs": [{ "name": "slub", "color": [0.72, 0.69, 0.62], "share": 0.95, "frequency": 14.0, "length": 0.004, "swell": 0.7 }],
                     "looseness": 0.55,
                     "shade": 0.06,
                     "wander": 0.08
@@ -138,18 +168,13 @@
                 "yarn": {
                     "fiber": "wool",
                     "color": [0.035, 0.034, 0.037],
-                    "blend": [0.16, 0.16, 0.17],
-                    "blend_share": 0.15,
+                    "melange": [{ "name": "blend", "color": [0.16, 0.16, 0.17], "share": 0.15 }],
                     "diameter": 0.00095,
                     "twist": 300.0,
                     "unevenness": 0.18,
                     "reach": 0.008,
                     "drift": 5.3,
-                    "slubs": 14.0,
-                    "slub_length": 0.004,
-                    "slub_swell": 0.7,
-                    "slub_color": [0.72, 0.69, 0.62],
-                    "slub_share": 0.95,
+                    "slubs": [{ "name": "slub", "color": [0.72, 0.69, 0.62], "share": 0.95, "frequency": 14.0, "length": 0.004, "swell": 0.7 }],
                     "looseness": 0.55,
                     "shade": 0.06,
                     "wander": 0.08
@@ -165,19 +190,100 @@
             "seed": 1
         },
         "royal_stewart": {
-            "warp": { "yarn": "worsted", "sett": { "dyes": [1, 2, 3, 5, 3, 6, 3, 4, 1, 3, 1, 6], "counts": [36, 4, 6, 2, 2, 2, 2, 8, 4, 2, 2, 2], "runs": 12, "mirrored": 1 }, "pitch": 0.00045, "crimp": 0.5, "compression": 0.38 },
-            "weft": { "yarn": "worsted", "sett": { "dyes": [1, 2, 3, 5, 3, 6, 3, 4, 1, 3, 1, 6], "counts": [36, 4, 6, 2, 2, 2, 2, 8, 4, 2, 2, 2], "runs": 12, "mirrored": 1 }, "pitch": 0.00045, "crimp": 0.5, "compression": 0.38 },
+            "warp": { "yarn": "worsted", "pitch": 0.00045, "crimp": 0.5, "compression": 0.38 },
+            "weft": { "yarn": "worsted", "pitch": 0.00045, "crimp": 0.5, "compression": 0.38 },
+            "ends": {
+                "runs": [
+                    { "dye": "red", "count": 36 },
+                    { "dye": "blue", "count": 4 },
+                    { "dye": "black", "count": 6 },
+                    { "dye": "yellow", "count": 2 },
+                    { "dye": "black", "count": 2 },
+                    { "dye": "white", "count": 2 },
+                    { "dye": "black", "count": 2 },
+                    { "dye": "green", "count": 8 },
+                    { "dye": "red", "count": 4 },
+                    { "dye": "black", "count": 2 },
+                    { "dye": "red", "count": 2 },
+                    { "dye": "white", "count": 2 }
+                ],
+                "mirrored": 1
+            },
+            "picks": {
+                "runs": [
+                    { "dye": "red", "count": 36 },
+                    { "dye": "blue", "count": 4 },
+                    { "dye": "black", "count": 6 },
+                    { "dye": "yellow", "count": 2 },
+                    { "dye": "black", "count": 2 },
+                    { "dye": "white", "count": 2 },
+                    { "dye": "black", "count": 2 },
+                    { "dye": "green", "count": 8 },
+                    { "dye": "red", "count": 4 },
+                    { "dye": "black", "count": 2 },
+                    { "dye": "red", "count": 2 },
+                    { "dye": "white", "count": 2 }
+                ],
+                "mirrored": 1
+            },
             "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
             "hairs": "wool",
-            "dyes": [0.3, 0.012, 0.015, 0.01, 0.016, 0.075, 0.012, 0.011, 0.012, 0.01, 0.075, 0.028, 0.62, 0.4, 0.03, 0.62, 0.6, 0.55],
+            "dyes": [
+                { "name": "red", "color": [0.3, 0.012, 0.015] },
+                { "name": "blue", "color": [0.01, 0.016, 0.075] },
+                { "name": "black", "color": [0.012, 0.011, 0.012] },
+                { "name": "green", "color": [0.01, 0.075, 0.028] },
+                { "name": "yellow", "color": [0.62, 0.4, 0.03] },
+                { "name": "white", "color": [0.62, 0.6, 0.55] }
+            ],
             "seed": 1
         },
         "black_watch": {
-            "warp": { "yarn": "worsted", "sett": { "dyes": [1, 2, 1, 2, 1, 2, 3, 2, 3, 2, 1, 2, 1], "counts": [24, 4, 4, 4, 4, 20, 24, 6, 24, 20, 22, 4, 4], "runs": 13, "mirrored": 1 }, "pitch": 0.00045, "crimp": 0.5, "compression": 0.38 },
-            "weft": { "yarn": "worsted", "sett": { "dyes": [1, 2, 1, 2, 1, 2, 3, 2, 3, 2, 1, 2, 1], "counts": [24, 4, 4, 4, 4, 20, 24, 6, 24, 20, 22, 4, 4], "runs": 13, "mirrored": 1 }, "pitch": 0.00045, "crimp": 0.5, "compression": 0.38 },
+            "warp": { "yarn": "worsted", "pitch": 0.00045, "crimp": 0.5, "compression": 0.38 },
+            "weft": { "yarn": "worsted", "pitch": 0.00045, "crimp": 0.5, "compression": 0.38 },
+            "ends": {
+                "runs": [
+                    { "dye": "blue", "count": 24 },
+                    { "dye": "black", "count": 4 },
+                    { "dye": "blue", "count": 4 },
+                    { "dye": "black", "count": 4 },
+                    { "dye": "blue", "count": 4 },
+                    { "dye": "black", "count": 20 },
+                    { "dye": "green", "count": 24 },
+                    { "dye": "black", "count": 6 },
+                    { "dye": "green", "count": 24 },
+                    { "dye": "black", "count": 20 },
+                    { "dye": "blue", "count": 22 },
+                    { "dye": "black", "count": 4 },
+                    { "dye": "blue", "count": 4 }
+                ],
+                "mirrored": 1
+            },
+            "picks": {
+                "runs": [
+                    { "dye": "blue", "count": 24 },
+                    { "dye": "black", "count": 4 },
+                    { "dye": "blue", "count": 4 },
+                    { "dye": "black", "count": 4 },
+                    { "dye": "blue", "count": 4 },
+                    { "dye": "black", "count": 20 },
+                    { "dye": "green", "count": 24 },
+                    { "dye": "black", "count": 6 },
+                    { "dye": "green", "count": 24 },
+                    { "dye": "black", "count": 20 },
+                    { "dye": "blue", "count": 22 },
+                    { "dye": "black", "count": 4 },
+                    { "dye": "blue", "count": 4 }
+                ],
+                "mirrored": 1
+            },
             "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
             "hairs": "wool",
-            "dyes": [0.008, 0.018, 0.055, 0.01, 0.009, 0.01, 0.008, 0.05, 0.026],
+            "dyes": [
+                { "name": "blue", "color": [0.008, 0.018, 0.055] },
+                { "name": "black", "color": [0.01, 0.009, 0.01] },
+                { "name": "green", "color": [0.008, 0.05, 0.026] }
+            ],
             "seed": 1
         },
         "satin": {
@@ -203,14 +309,15 @@
         },
         "brocade": {
             "warp": { "yarn": { "fiber": "silk", "color": [0.02, 0.045, 0.1], "diameter": 0.00012, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 }, "pitch": 0.000167, "crimp": 0.3, "compression": 0.4 },
-            "weft": {
-                "yarn": { "fiber": "silk", "color": [0.02, 0.045, 0.1], "diameter": 0.00015, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 },
-                "sett": { "dyes": [0, 1], "counts": [1, 1], "runs": 2 },
-                "figure_sett": { "dyes": [1, 2, 1, 3], "counts": [5, 1, 5, 1], "runs": 4 },
-                "pitch": 0.00014,
-                "crimp": 0.7,
-                "compression": 0.45,
-                "bloom": 0.4
+            "weft": { "yarn": { "fiber": "silk", "color": [0.02, 0.045, 0.1], "diameter": 0.00015, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 }, "pitch": 0.00014, "crimp": 0.7, "compression": 0.45, "bloom": 0.4 },
+            "picks": { "runs": [{ "count": 1 }, { "dye": "gold", "count": 1 }] },
+            "figure_picks": {
+                "runs": [
+                    { "dye": "gold", "count": 5 },
+                    { "dye": "bronze", "count": 1 },
+                    { "dye": "gold", "count": 5 },
+                    { "dye": "pale_gold", "count": 1 }
+                ]
             },
             "ground": { "crossings": [4155178581, 4255825749, 2141908821, 3752524629], "ends": 8, "picks": 16 },
             "pattern": { "crossings": [145359189, 44712021, 2158628949, 548013141], "ends": 8, "picks": 16 },
@@ -221,24 +328,49 @@
                 ],
                 "extent": [0.05, 0.066]
             },
-            "dyes": [0.62, 0.4, 0.1, 0.28, 0.15, 0.06, 0.72, 0.53, 0.2],
+            "dyes": [
+                { "name": "gold", "color": [0.62, 0.4, 0.1] },
+                { "name": "bronze", "color": [0.28, 0.15, 0.06] },
+                { "name": "pale_gold", "color": [0.72, 0.53, 0.2] }
+            ],
             "rise": 0.1,
             "seed": 1
         },
         "lined_brocade": {
             "base": "damask",
             "source": "Furnishing brocade with a figured silk warp, brushed indigo cotton filling and a flax lining",
-            "warp": { "yarn": { "color": [0.06, 0.058, 0.095], "diameter": 0.0002 }, "figure_sett": { "dyes": [2, 1, 3], "counts": [2, 5, 1], "runs": 3, "mirrored": 1 }, "pitch": 0.00036, "compression": 0.45, "bloom": 0.25 },
+            "warp": { "yarn": { "color": [0.06, 0.058, 0.095], "diameter": 0.0002 }, "pitch": 0.00036, "compression": 0.45, "bloom": 0.25 },
             "weft": { "yarn": "indigo_slub", "pitch": 0.00086, "squeeze": 0.12 },
-            "hairs": { "base": "brushed_cotton", "color": [0.29, 0.34, 0.4] },
-            "backing": 1.0,
-            "lining": [0.46, 0.39, 0.28],
-            "lining_roughness": 0.74,
-            "dyes": [0.62, 0.4, 0.1, 0.28, 0.15, 0.06, 0.72, 0.53, 0.2],
+            "figure_ends": {
+                "runs": [
+                    { "dye": "bronze", "count": 2 },
+                    { "dye": "gold", "count": 5 },
+                    { "dye": "pale_gold", "count": 1 }
+                ],
+                "mirrored": 1
+            },
+            "hairs": { "base": "brushed_cotton", "color": { "sections": [{ "color": [0.29, 0.34, 0.4] }] } },
+            "dyes": [
+                { "name": "gold", "color": [0.62, 0.4, 0.1] },
+                { "name": "bronze", "color": [0.28, 0.15, 0.06] },
+                { "name": "pale_gold", "color": [0.72, 0.53, 0.2] }
+            ],
             "rise": 0.14,
             "reverse": 1
         },
-        "waffle": { "warp": "honeycomb", "weft": "honeycomb", "ground": { "crossings": [3761243168, 2058311625, 100911605], "ends": 10, "picks": 10 }, "hairs": { "base": "cotton", "strands": { "density": 0.05 } }, "dyes": [0.08, 0.034, 0.009], "rise": 0.32, "distortion": 0.00042, "distortion_reach": 0.018, "seed": 1 },
+        "waffle": {
+            "warp": "honeycomb",
+            "weft": "honeycomb",
+            "ends": { "runs": [{ "count": 2 }, { "dye": "brown", "count": 7 }, { "count": 1 }] },
+            "picks": { "runs": [{ "count": 2 }, { "dye": "brown", "count": 7 }, { "count": 1 }] },
+            "ground": { "crossings": [3761243168, 2058311625, 100911605], "ends": 10, "picks": 10 },
+            "hairs": { "base": "cotton", "strands": { "density": 0.05 } },
+            "dyes": [{ "name": "brown", "color": [0.08, 0.034, 0.009] }],
+            "rise": 0.32,
+            "distortion": 0.00042,
+            "distortion_reach": 0.018,
+            "seed": 1
+        },
         "basket": {
             "warp": { "yarn": { "fiber": "polyester", "color": [0.6, 0.55, 0.48], "diameter": 0.0002, "twist": 40.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "shade": 0.08, "wander": 0.2 }, "pitch": 0.00021, "crimp": 0.5, "compression": 0.3 },
             "weft": { "yarn": { "fiber": "polyester", "color": [0.1, 0.1, 0.105], "diameter": 0.0002, "twist": 40.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "shade": 0.08, "wander": 0.2 }, "pitch": 0.00021, "crimp": 0.5, "compression": 0.3 },

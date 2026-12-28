@@ -1,52 +1,140 @@
 {
+    "material_piece": {
+        "lava_toe": { "length": 1.2, "width": 0.28, "widest": 0.6, "slimness": 0.3, "bow": 0.15, "thickness": 0.16, "fullness": 2.4, "tilt": 0.02, "source": "studies/evidence/masonry/ground.md [06]: pahoehoe toes 0.3 m wide, 0.25 to 0.3 m thick once they stop growing" },
+        "lava_slab": { "length": 0.76, "width": 0.85, "widest": 0.5, "slimness": 0.12, "thickness": 0.1, "fullness": 14.0, "tilt": 0.35, "raggedness": 0.12, "source": "Slab of slabby pahoehoe from Kilauea, 1998, 76 by 65 by 10 cm, volcano.oregonstate.edu" },
+        "clinker": { "length": 0.1, "width": 0.8, "widest": 0.5, "slimness": 0.2, "thickness": 0.06, "fullness": 2.2, "tilt": 0.8, "raggedness": 0.22, "source": "studies/evidence/masonry/ground.md [06]: clinker of 10 to 100 mm, poorly sorted" },
+        "lava_pillow": { "length": 1.5, "width": 0.66, "widest": 0.55, "slimness": 0.35, "bow": 0.1, "thickness": 0.6, "fullness": 2.0, "tilt": 0.1, "source": "studies/evidence/masonry/ground.md [06]: pillow 1 m wide" }
+    },
     "material_lava": {
         "ropy": {
             "crust": {
-                "sand": { "color": [0.035, 0.032, 0.032], "dark": [0.012, 0.011, 0.012], "opacity": 0.6, "size": 0.003, "share": 0.22, "relief": -0.5, "raggedness": 0.15, "roughness": 0.7, "halvings": 3, "seed": 11 },
-                "body": { "color": [0.028, 0.026, 0.027], "roughness": 0.42, "ior": 1.5 },
-                "porosity": 0.25,
-                "relief": 0.0006,
-                "pitch": 0.012,
-                "persistence": 0.55,
+                "spots": { "color": [0.035, 0.032, 0.032], "dark": [0.012, 0.011, 0.012], "opacity": 0.6, "size": 0.003, "share": 0.3, "relief": -0.5, "raggedness": 0.15, "roughness": 0.7, "halvings": 4, "running": 0.6, "seed": 11 },
+                "body": { "color": [0.028, 0.026, 0.027], "roughness": 0.42, "ior": 1.58, "hardness": 0.6 },
+                "porosity": 0.4,
+                "relief": 0.0004,
+                "pitch": 0.01,
+                "hurst": 0.86,
                 "mottle": 0.12,
-                "patch": 0.08,
-                "marbling": 0.6,
+                "patch": 0.12,
+                "mottle_hurst": 0.74,
                 "seed": 12
             },
-            "swell": { "amplitude": 0.05, "reach": 0.9, "hurst": 0.8, "ductility": 1.0 },
-            "folds": { "wavelength": 0.075, "index": 4.5, "repose": 0.95, "wind": 1.2, "run": 5.0, "spread": 0.12, "seed": 13 },
+            "swell": { "amplitude": 0.041, "wavelength": 1.0, "hurst": 0.44, "ductility": 1.0 },
+            "folds": { "wavelength": 0.025, "index": 4.0, "direction": 1.2, "run": 6.0, "spread": 0.1, "sharpness": -1.0, "seed": 13 },
+            "refolding": 3.0,
             "drag": 0.09,
             "lobe": 0.7,
             "core": 293.0,
-            "skin": 293.0,
-            "seed": 14
+            "cooling": 1000000.0,
+            "age": 5.0,
+            "color": [
+                [0, [0.028, 0.026, 0.027]],
+                [50, [0.055, 0.047, 0.042]],
+                [500, [0.105, 0.072, 0.05]],
+                [5000, [0.17, 0.095, 0.05]]
+            ],
+            "seed": 14,
+            "synonyms": ["pahoehoe"],
+            "source": "studies/evidence/masonry/ground.md [06]: ropes of 20 to 30 mm under 10 mm high, refolded at 50 to 100 mm and 20 mm high. Hurst 0.44 and 41 mm over 1 m for ropy pahoehoe. Bubbles of 0.1 to 3 mm, 20 to 60%"
         },
-        "glowing": {
+        "billowy": {
+            "base": "ropy",
+            "swell": { "amplitude": 0.03, "hurst": 0.48 },
+            "folds": { "wavelength": 0.03, "run": 3.0, "spread": 0.25 },
+            "refolding": 0.0,
+            "drag": 0.06,
+            "toe": "lava_toe",
+            "toes": { "share": 3.0, "least": 0.4, "depth": 0.12, "draping": 0.5, "blades": 1, "direction": 1.2, "disorder": 0.7, "seed": 15 },
+            "renewal": 2.0,
+            "seed": 16,
+            "synonyms": ["pahoehoe toes", "entrail pahoehoe"],
+            "source": "studies/evidence/masonry/ground.md [06]: billowy pahoehoe toes, Hurst 0.48"
+        },
+        "blue_glassy": {
+            "base": "billowy",
+            "crust": { "body": { "color": [0.02, 0.021, 0.026], "roughness": 0.2 }, "relief": 0.00015 },
+            "folds": { "index": 7.0 },
+            "glass": { "tint": [1.6, 1.7, 1.9], "thickness": 0.0015, "loss": { "share": 0.3, "size": [0.05, 0.03], "raggedness": 0.6, "seed": 17 } },
+            "sheen": 0.11,
+            "age": 0.0,
+            "seed": 18,
+            "source": "studies/evidence/masonry/ground.md [06]: blue glassy pahoehoe, a dense rind of up to 20 mm"
+        },
+        "slabby": {
+            "base": "ropy",
+            "swell": { "amplitude": 0.085, "hurst": 0.51, "ductility": 0.4 },
+            "toe": "lava_slab",
+            "toes": { "share": 1.6, "least": 0.35, "depth": 0.16, "draping": 0.0, "blades": 1, "disorder": 3.1416, "seed": 19 },
+            "cracks": { "base": "cooled_lava", "pattern": { "network": { "walls": { "amplitude": 0.0349 }, "seed": 20 } }, "spacing": 0.12, "loss": 0.03 },
+            "cooling": 100000.0,
+            "seed": 21,
+            "source": "studies/evidence/masonry/ground.md [06]: platy pahoehoe, Hurst 0.51 and 85 mm over 1 m"
+        },
+        "clinkery": {
             "crust": {
-                "sand": { "color": [0.03, 0.027, 0.026], "dark": [0.01, 0.009, 0.009], "opacity": 0.6, "size": 0.006, "share": 0.3, "relief": -0.5, "raggedness": 0.2, "roughness": 0.8, "halvings": 3, "seed": 21 },
-                "body": { "color": [0.022, 0.02, 0.02], "roughness": 0.75, "ior": 1.5 },
-                "porosity": 0.3,
-                "relief": 0.0025,
-                "pitch": 0.04,
-                "persistence": 0.58,
-                "mottle": 0.15,
-                "patch": 0.15,
-                "marbling": 0.6,
-                "seed": 22
+                "spots": { "color": [0.03, 0.027, 0.026], "dark": [0.01, 0.009, 0.009], "opacity": 0.6, "size": 0.008, "share": 0.45, "relief": -0.6, "raggedness": 0.25, "roughness": 0.9, "halvings": 4, "seed": 31 },
+                "body": { "color": [0.034, 0.03, 0.029], "roughness": 0.85, "ior": 1.58, "hardness": 0.6 },
+                "porosity": 0.4,
+                "relief": 0.0035,
+                "pitch": 0.022,
+                "hurst": 0.69,
+                "mottle": 0.12,
+                "patch": 0.12,
+                "mottle_hurst": 0.74,
+                "seed": 12
             },
-            "swell": { "amplitude": 0.035, "reach": 0.5, "hurst": 0.75, "ductility": 0.7 },
-            "cracks": {
-                "network": { "walls": { "amplitude": 0.02, "reach": 0.15, "hurst": 0.7, "ductility": 0.35 }, "across": 0.35, "along": 0.35, "turn": 0.4, "spread": 0.7, "bend": 0.4, "share": 1.0, "aperture": 0.009, "aperture_spread": 0.7, "scaling": 0.8, "finest": 0.044, "division": 0.88, "rounding": 0.05, "seed": 23 },
-                "filling": { "body": { "color": [0.05, 0.03, 0.025], "roughness": 0.5, "ior": 1.6, "relief": -0.02 }, "opacity": 1.0, "batter": 0.5 }
-            },
-            "core": 1380.0,
-            "skin": 480.0,
-            "cooling": 0.006,
-            "thickness": 0.014,
-            "chilling": 0.3,
-            "seed": 24
+            "swell": { "amplitude": 0.12, "wavelength": 1.0, "hurst": 0.26, "ductility": 0.0 },
+            "toe": "clinker",
+            "toes": { "share": 7.0, "least": 0.12, "depth": 0.12, "draping": 0.0, "blades": 1, "disorder": 3.1416, "seed": 32 },
+            "core": 293.0,
+            "cooling": 1000000.0,
+            "age": 5.0,
+            "color": [
+                [0, [0.028, 0.026, 0.027]],
+                [50, [0.055, 0.047, 0.042]],
+                [500, [0.105, 0.072, 0.05]],
+                [5000, [0.17, 0.095, 0.05]]
+            ],
+            "seed": 33,
+            "synonyms": ["aa", "aʻā"],
+            "source": "studies/evidence/masonry/ground.md [06]: ʻAʻā, Hurst 0.26 and 120 mm over 1 m, a layer of clinker 0.1 to 2 m deep"
         },
-        "crusting": { "base": "ropy", "folds": { "wavelength": 0.05, "index": 7.0, "run": 12.0, "spread": 0.06, "wind": 1.5708 }, "drag": 0.035, "lobe": 0.4, "skin": 700.0, "core": 1250.0, "stretching": 0.5, "thickness": 0.006, "cooling": 0.003, "chilling": 0.25, "seed": 34, "crust": { "pitch": 0.02 } },
-        "molten": { "base": "crusting", "skin": 1000.0, "core": 1400.0, "stretching": 0.75, "thickness": 0.0025, "seed": 35 }
+        "pillowed": {
+            "base": "billowy",
+            "toe": "lava_pillow",
+            "toes": { "share": 3.5, "least": 0.5, "depth": 0.5, "draping": 0.3, "disorder": 0.9, "seed": 34 },
+            "folds": { "index": 9.0 },
+            "cracks": { "base": "cooled_lava", "pattern": { "network": { "spread": 0.5, "walls": { "amplitude": 0.0218 }, "seed": 35 } }, "depth": 0.12, "spacing": 0.05, "loss": 0.012 },
+            "renewal": 1.0,
+            "seed": 36,
+            "source": "studies/evidence/masonry/ground.md [06]: pillows 1 m wide. Ponds and sea floors"
+        },
+        "weathered": { "base": "ropy", "age": 2000.0, "crust": { "body": { "roughness": 0.85 }, "relief": 0.0008 }, "seed": 37 },
+        "glowing": {
+            "base": "ropy",
+            "crust": { "body": { "roughness": 0.75 }, "relief": 0.0025, "pitch": 0.04 },
+            "swell": { "amplitude": 0.046, "hurst": 0.49, "ductility": 0.7 },
+            "folds": { "index": 0.0 },
+            "refolding": 0.0,
+            "cracks": { "base": "cooled_lava", "loss": 0.045, "curl": 0.1 },
+            "core": 1321.0,
+            "cooling": 1200.0,
+            "age": 0.0,
+            "seed": 24,
+            "source": "studies/evidence/masonry/ground.md [06]: skin temperature and crack depth after 20 minutes. Melt of 1048 C seen in a crack"
+        },
+        "crusting": { "base": "ropy", "folds": { "wavelength": 0.03, "index": 5.0, "run": 10.0, "direction": 1.5708 }, "drag": 0.05, "lobe": 0.4, "core": 1321.0, "cooling": 75.0, "age": 0.0, "seed": 34, "source": "studies/evidence/masonry/ground.md [06]: 733 C after one minute" },
+        "molten": { "base": "crusting", "refolding": 0.0, "cooling": 6.0, "seed": 35 },
+        "breakouts": { "base": "billowy", "core": 1321.0, "cooling": 7200.0, "renewal": 7.0, "age": 0.0, "cracks": { "base": "cooled_lava", "pattern": { "network": { "seed": 38 } } }, "seed": 39, "synonyms": ["active pahoehoe"] },
+        "columned": {
+            "base": "weathered",
+            "folds": { "index": 0.0 },
+            "refolding": 0.0,
+            "swell": { "amplitude": 0.05, "hurst": 0.62 },
+            "cracks": { "base": "cooled_lava", "pattern": { "network": { "spread": 0.32, "walls": { "amplitude": 0.00873 }, "seed": 40 } }, "depth": 0.15, "spacing": 0.02, "closest": 3.0, "loss": 0.014, "cycles": 9.3 },
+            "seed": 41,
+            "synonyms": ["basalt columns", "colonnade"],
+            "source": "studies/evidence/masonry/ground.md [06]: columns of the Giant's Causeway 380 to 520 mm wide, width deviating by 0.32 of itself, 68% Y junctions. The tops alone, as no control draws the bands across a column's side"
+        }
     }
 }

@@ -1,12 +1,16 @@
 ---
 Name: MaterialsLayout
 Tags:
-    - { Name: material_error, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe }
     - { Name: material_library, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
     - { Name: material_design, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
     - { Name: material_program, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
-    - { Name: material_studio, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
+    - { Name: material_bake, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
+    - { Name: material_lighting, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
+    - { Name: material_sampler, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
     - { Name: material_scene, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
+    - { Name: material_search, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
+    - { Name: material_matches, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
+    - { Name: material_answer_kind, EnumKind: CFClosedEnum }
     - { Name: material_property, EnumKind: CFClosedEnum }
     - { Name: material_status, EnumKind: CFClosedEnum }
     - { Name: material_tessellation, EnumKind: CFClosedEnum }
@@ -18,6 +22,10 @@ Tags:
     - { Name: material_contact, EnumKind: CFClosedEnum }
     - { Name: material_bark_part, EnumKind: CFClosedEnum }
 Globals:
-    - { Name: material_lighting_photographic, SwiftName: material_lighting.photographic }
+    - { Name: material_light_rig_photographic, SwiftName: material_light_rig.photographic }
+    - { Name: material_light_rig_sunlit, SwiftName: material_light_rig.sunlit }
+    - { Name: material_view_face, SwiftName: material_view.face }
+    - { Name: material_view_grazing, SwiftName: material_view.grazing }
+    - { Name: material_view_close, SwiftName: material_view.close }
+    - { Name: material_view_corner, SwiftName: material_view.corner }
     - { Name: material_shot_quick, SwiftName: material_shot.quick }
-    - { Name: material_sheet_quick, SwiftName: material_sheet.quick }

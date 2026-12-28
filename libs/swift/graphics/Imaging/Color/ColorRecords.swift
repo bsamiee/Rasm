@@ -117,7 +117,9 @@ extension Transfer_log_parameters {
 extension Tone_curve_parameters {
     public static let standard = Self(preserveHue: 1)
 
-    public init(preserveHue: Float, isInverted: Bool = false) { self.init(preserve_hue: preserveHue, inverted: isInverted ? 1 : 0) }
+    public init(preserveHue: Float, peak: Float = 1, middleGray: Float = 0.18, isMirrored: Bool = false, isInverted: Bool = false) {
+        self.init(preserve_hue: preserveHue, peak: peak, middle_gray: middleGray, mirrored: isMirrored ? 1 : 0, inverted: isInverted ? 1 : 0)
+    }
 }
 
 extension Tone_curve_sigmoid_parameters {
@@ -125,7 +127,7 @@ extension Tone_curve_sigmoid_parameters {
 
     public init(contrast: Float, peak: Float, middleGray: Float = 0.18, shownGray: Float = 0.18, preserveHue: Float = 1) {
         self.init(
-            tone_curve: .init(preserveHue: preserveHue), white: peak, offset: 0, exponent: contrast * peak / (peak - shownGray), skew: 1, middle_gray: middleGray, shown_gray: shownGray)
+            tone_curve: .init(preserveHue: preserveHue, peak: peak, middleGray: middleGray), offset: 0, exponent: contrast * peak / (peak - shownGray), skew: 1, shown_gray: shownGray)
     }
 
     public init(contrast: Float, skew: Float = 0, black: Float = 0.000152, white: Float = 1, middleGray: Float = 0.18, preserveHue: Float = 1) {
@@ -137,7 +139,8 @@ extension Tone_curve_sigmoid_parameters {
         let fog: Double = pow(floor / target, 1 / paper)
         let compression: Double = log1p(-fog) - log1p(-response)
         let shift: Double = log(gray / floor) / slope + compression / film
-        self.init(tone_curve: .init(preserveHue: preserveHue), white: white, offset: black > 0 ? Float(gray / expm1(shift)) : 0, exponent: Float(film), skew: Float(paper), middle_gray: middleGray,
+        self.init(
+            tone_curve: .init(preserveHue: preserveHue, peak: white, middleGray: middleGray), offset: black > 0 ? Float(gray / expm1(shift)) : 0, exponent: Float(film), skew: Float(paper),
             shown_gray: middleGray)
     }
 }
@@ -159,11 +162,11 @@ extension Tone_curve_segmented_parameters {
     }
 }
 
-extension Tone_curve_logarithmic_parameters { public static let standard = Self(statistic: .init(), tone_curve: .standard, white: 11.2, bias: 0.85, scale: 1) }
+extension Tone_curve_logarithmic_parameters { public static let standard = Self(statistic: .init(), tone_curve: .standard, white: 11.2, bias: 0.85) }
 
 extension Tone_curve_rational_parameters {
-    public static let reinhard = tone_curve_reinhard(.standard, .infinity)
-    public static let reinhardExtended = tone_curve_reinhard(.standard, 11.2)
+    public static let reinhard = tone_curve_reinhard(.init(preserveHue: 1, isMirrored: true), .infinity)
+    public static let reinhardExtended = tone_curve_reinhard(.init(preserveHue: 1, isMirrored: true), 11.2)
     public static let hable = tone_curve_hable(.standard, 0.15, 0.5, 0.1, 0.2, 0.02, 0.3, 11.2)
     public static let acesFitted = tone_curve_aces_fitted(.standard)
 }
@@ -185,44 +188,19 @@ extension Quantized {
 
 // --- [FILM] ----------------------------------------------------------------------------
 
-extension Photon_noise_parameters {
-    public static let standard = Self(
-        hot: .init(), size: 1 / 1080, row: 0, shot: 0.046875 * 0.046875, read: 0.0015 * 0.0015, mix: .channels(0.65), luminance: .init(Gamut.sRGB.luminanceWeights),
-        seed: .init(seed: 0, draw: 0, stream: Self.self), defect_weights: .zero, defect_crosstalk: 0, defect_softness: 0, window: .init())
-}
-
 extension Picture_grain {
     public init(_ stock: film_stock_code, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: metal_grid_origin = .init(), seed: UInt32 = 0, frame: UInt32 = 0) {
         self.init(
-            scan: .init(),
-            grain: .init(format: .init(pixel: pixelMicrometers, stage: .camera), origin: origin, seed: .init(seed: Int32(bitPattern: seed), draw: frame, stream: Self.self), amount: .init(amount)),
-            stock: stock, chroma: chroma)
+            scan: .init(), grain: .init(frame: .init(gauge: .init(), stage: .camera, index: frame, reel: seed, pixel: pixelMicrometers, origin: origin), amount: .init(amount)), stock: stock,
+            chroma: chroma)
     }
-}
-
-extension Picture_damage {
-    public init(
-        _ stock: film_stock_code, pixelMicrometers: Float, frameMicrometers: SIMD2<Float>, pitchMicrometers: Float, index: UInt32, origin: metal_grid_origin = .init(), defocus: Float = 0,
-        lamp: SIMD2<Float> = .zero, fading: SIMD3<Float> = .zero, unevenness: (amount: Float, size: Float) = (0, 1), seed: UInt32 = 0
-    ) {
-        self.init(
-            damage: .init(
-                format: .init(pixel: pixelMicrometers, stage: .print), origin: origin, frame: frameMicrometers, pitch: pitchMicrometers, index: index, defocus: defocus, lamp: lamp,
-                fading: .init(fading), unevenness: unevenness.amount, unevenness_size: unevenness.size, seed: .init(seed: Int32(bitPattern: seed), draw: 0, stream: Self.self), populations: 0),
-            stock: stock)
-    }
-}
-
-extension Flicker_stops {
-    public static let standard = Self(
-        depth: 0.03, position: 0, octaves: .init(detail: 1, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0), seed: .init(seed: 0, draw: 0, stream: Self.self))
 }
 
 // --- [LIGHT] ---------------------------------------------------------------------------
 
 extension Bright_pass_parameters { public static let standard = Self(threshold: 0.65, knee: 0.15) }
 
-extension Edge_source_luma_parameters { public static let standard = Self(luminance: .init(Gamut.sRGB.luminanceWeights)) }
+extension imaging_edge_source { public init(_ measure: imaging_measure) { self.init(measure: measure, light: .init(Gamut.sRGB.luminanceWeights)) } }
 
 extension Lens_focus {
     public init(focalLength: Float, fNumber: Float, sensorHeight: Float, at distance: Float, tilt: SIMD2<Float> = .zero, curvature: Float = 0) {
@@ -236,7 +214,7 @@ extension Defocus_radius {
     }
 }
 
-extension World_position_parameters { public init(camera: metal_camera_parameters) { self.init(camera: camera, axes: .identity) } }
+extension World_position_parameters { public init(camera: shading_camera_pose) { self.init(camera: camera, axes: .identity) } }
 
 // --- [OVERLAYS] ------------------------------------------------------------------------
 

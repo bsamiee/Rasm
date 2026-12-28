@@ -2,8 +2,6 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.PostEffects;
-using Rasm.RhinoCommon.Render.Renderers;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Traversals;
 using Rhino.Display;
@@ -22,6 +20,8 @@ public closed record Registration {
     internal sealed record Scan(Type Type, IO<Unit> Prepared, Scanner Scanner) : Registration;
 
     internal sealed record Direct(Func<PlugIn, IO<Unit>> Register) : Registration;
+
+    public static Registration Of(Func<PlugIn, IO<Unit>> register) => new Direct(register);
 }
 
 [SmartEnum]
@@ -61,9 +61,7 @@ public static class Registrations {
 
     public static Registration Content<T>(Option<IO<Unit>> prepared = default) where T : RenderContent => new Registration.Scan(typeof(T), prepared.IfNone(unitIO), Scanner.Contents);
 
-    public static Registration Effect<T>() where T : PostEffect => new Registration.Scan(typeof(T), unitIO, Scanner.Effects);
-
-    public static Registration DefinedEffect<T>() where T : PostEffect, IEffectRegistration => new Registration.Scan(typeof(T), T.Prepare(), Scanner.Effects);
+    public static Registration Effect<T>(Option<IO<Unit>> prepared = default) where T : PostEffect => new Registration.Scan(typeof(T), prepared.IfNone(unitIO), Scanner.Effects);
 
     public static Registration LightManager<T>() where T : LightManagerSupport, new() => new Registration.Scan(typeof(T), unitIO, Scanner.Providers);
 
@@ -76,8 +74,6 @@ public static class Registrations {
             (from provider in use(static () => new T())
              from registered in Calls.Accepted(() => RenderMeshProvider.RegisterProvider(provider, plugIn))
              select unit).Scoped());
-
-    public static Registration Engine<T>() where T : RealtimeEngine<T>, IDefined<RealtimeDefinition>, new() => new Registration.Direct(static _ => RealtimeEngine.Register<T>());
 
     public static Registration Analysis<T>() where T : VisualAnalysisMode, new() => new Registration.Direct(static _ => Calls.Of(static () => VisualAnalysisMode.Register(typeof(T))).Map(unit));
 
@@ -104,7 +100,7 @@ public static class Registrations {
 
     // --- [REGISTRATION]
 
-    internal static IO<Unit> Register(PlugIn plugIn, Seq<Registration> rows)
+    public static IO<Unit> Register(PlugIn plugIn, params Seq<Registration> rows)
         => toSeq(rows.OfType<Registration.Scan>().GroupBy(static row => row.Scanner))
             .IterM(group => toSeq(group).IterM(static row => row.Prepared)
                 >> group.Key.Register(plugIn.Id, new ScannedAssembly([.. group.Select(static row => row.Type).Distinct()])))

@@ -1,3 +1,4 @@
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -7,7 +8,6 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Editing;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -39,20 +39,6 @@ public enum WidgetNeeds {
 }
 
 public sealed record ObjectName(string Singular, string Plural);
-
-public closed record ViewScope {
-    public sealed record Every : ViewScope;
-
-    public sealed record Active : ViewScope;
-
-    public sealed record One(ViewportTarget Target) : ViewScope;
-
-    internal ViewportSet Set => this switch {
-        Every => new ViewportSet.Every(ViewTypeFilter.All, Details: true),
-        Active => new ViewportSet.One(new ViewportTarget.Active()),
-        One { Target: var target } => new ViewportSet.One(target),
-    };
-}
 
 public sealed record GripInstallation<TState>(ObjectRevision Source, RhinoObject Installed, Option<TState> PreparedState) where TState : notnull {
     public bool IsCopy => Source.Id != Installed.Id;
@@ -87,13 +73,21 @@ public sealed record ObjectResponses<TState> where TState : notnull {
 public closed record WidgetHost {
     public sealed record Overlay : WidgetHost {
         public Option<RhinoDoc> Document { get; init; }
-        public ViewScope View { get; init; } = new ViewScope.Every();
+        public ViewportSet In { get; init; } = Everywhere;
         public Option<Guid> Owner { get; init; }
-        public Option<Func<RhinoView, bool>> Viewports { get; init; }
-        public Option<Func<ViewportRef, bool>> Viewport { get; init; }
         public bool UseManaged { get; init; }
 
-        internal bool Restricted => View is not ViewScope.Every || Viewports.IsSome || Viewport.IsSome;
+        internal static ViewportSet Everywhere { get; } = new ViewportSet.Every(ViewTypeFilter.All, Details: true);
+
+        internal Option<Func<ViewportRef, bool>> Accepts { get; private init; }
+
+        internal bool Restricted => In is not ViewportSet.Every { Filter: ViewTypeFilter.All, Details: true } || Accepts.IsSome;
+
+        public Overlay Where(Func<ViewportRef, bool> accepts)
+            => this with { Accepts = Some(Accepts.Map<Func<ViewportRef, bool>>(prior => view => prior(view) && accepts(view)).IfNone(accepts)) };
+
+        public IO<bool> Shows(RhinoDoc doc, Guid viewport)
+            => Restricted ? Resolve(this, doc).Map(views => views.Exists(view => view.Id == viewport)).Bracket() : IO.pure(value: true);
 
         internal bool Includes(RhinoView view)
             => view.Document is { IsClosing: false } owner && Document.ForAll(document => document.RuntimeSerialNumber == owner.RuntimeSerialNumber);
@@ -107,12 +101,12 @@ public closed record WidgetHost {
                 .Map(static ports => toHashSet(ports.Bind(static ids => ids)));
 
         internal HostEvent<Unit> Changed
-            => ((RhinoCommon.Viewport.Viewports.Topology
+            => ((Viewports.Topology
                     + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler)
                     + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Modified += handler, static handler => RhinoView.Modified -= handler))
                 .Choose(args => Conversions.Present(args.View?.Document is null || Includes(args.View), unit))
-                + RhinoCommon.Viewport.Viewports.DetailChanged.Choose(args => Conversions.Present(args.PageView is { } page && Includes(page), unit))
-                + RhinoCommon.Viewport.Viewports.PageChanged.Choose(args => Conversions.Present(Document.ForAll(doc => doc.RuntimeSerialNumber == args.DocumentSerialNumber), unit)))
+                + Viewports.DetailChanged.Choose(args => Conversions.Present(args.PageView is { } page && Includes(page), unit))
+                + Viewports.PageChanged.Choose(args => Conversions.Present(Document.ForAll(doc => doc.RuntimeSerialNumber == args.DocumentSerialNumber), unit)))
                 .PerTurn().Signal();
     }
 
@@ -151,9 +145,8 @@ public closed record WidgetHost {
         };
 
     internal static IO<Seq<ViewportRef>> Resolve(Overlay overlay, RhinoDoc document)
-        => (Viewports.Resolve(document, overlay.View.Set) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<ViewportRef>())))
-            .Map(views => views.Filter(view => overlay.Includes(view.View) && overlay.Viewports.ForAll(shows => shows(view.View))
-                && overlay.Viewport.ForAll(shows => shows(view))).Strict()).OnMainThread;
+        => (Viewports.Resolve(document, overlay.In) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<ViewportRef>())))
+            .Map(views => views.Filter(view => overlay.Includes(view.View) && overlay.Accepts.ForAll(accepts => accepts(view))).Strict()).OnMainThread;
 
     internal IO<Option<bool>> Presentation(Guid viewport, Func<bool> open, Func<ViewportIdentity, bool> adopted)
         => IO.lift(() => viewport != Guid.Empty && this is not Drawn && open()).Bind(active => this switch {
@@ -312,7 +305,7 @@ public closed record WidgetHost {
             DocumentObject => WidgetNeeds.DocumentObject,
             Unselectable => WidgetNeeds.UnselectableObject,
             Grips => WidgetNeeds.GripStatus | (deletesGrips ? WidgetNeeds.GripDeletion : WidgetNeeds.None),
-            Overlay { View: ViewScope.One } => WidgetNeeds.OneViewport,
+            Overlay { In: ViewportTarget and not ViewportTarget.Active } => WidgetNeeds.OneViewport,
             Overlay or Drawn => WidgetNeeds.None,
         }) | (widget.ParticipatesInOutput ? WidgetNeeds.Output : WidgetNeeds.None), (needs, row) => needs
             | (row.First is { Input: not PartInput.Passive } or { Click.IsSome: true } or { Secondary.IsSome: true } ? WidgetNeeds.Keys : WidgetNeeds.None)

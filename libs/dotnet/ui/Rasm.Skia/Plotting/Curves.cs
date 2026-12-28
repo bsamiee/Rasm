@@ -6,8 +6,9 @@ using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.Buffer;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Rendering;
 using SkiaSharp;
 using SuperLinq;
 
@@ -33,6 +34,9 @@ public sealed partial class Interpolation {
 
     [IgnoreMember]
     private Option<PhysicalAxis> Bump { get; init; }
+
+    public SKPath Through(Seq<Vector2> knots, bool closed = false)
+        => Outline.Built(path => Edges(path, [.. knots.Map(static knot => (SKPoint)knot)], Chords, closed));
 
     internal void Edges(SKPathBuilder path, SKPoint[] knots, Func<SKPoint[], double[]> at, bool closed, bool reversed = false) {
         if (knots.Length is 0) return;
@@ -104,7 +108,7 @@ public closed partial record Figure {
 
         internal override Seq<Marker> Art => Start.ToSeq() + End.ToSeq();
 
-        internal override Reach Reached(PhysicalAxis along) => Reach.Of([.. Vertices.Map(along.Of)]);
+        public override Reach Reached(PhysicalAxis along) => Reach.Of([.. Vertices.Map(along.Of)]);
 
         private protected override Option<DataPoint> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach, Func<Vector2, bool> admitted)
             => ClosestDisplayed(Vertices, frame, local, along, admitted).Map(index => new DataPoint(index, Vertices[index]));
@@ -176,7 +180,7 @@ public closed partial record Figure {
 
         private protected override Option<(AxisRange Domain, Samples Values)> Sampled => (Domain, Samples);
 
-        internal override Reach Reached(PhysicalAxis along)
+        public override Reach Reached(PhysicalAxis along)
             => along.Switch(this, horizontal: static curve => curve.Samples.Spanned(curve.Domain, 0d),
                 vertical: static curve => curve.Fill.Map(static floor => floor.Reach).IfNone(Reach.Empty).Joined(curve.Samples.Reach));
 
@@ -235,7 +239,7 @@ public closed partial record Figure {
 
         internal float Probe(double fraction) => Function((float)double.Lerp(Domain.From, Domain.To, fraction));
 
-        internal override Reach Reached(PhysicalAxis along)
+        public override Reach Reached(PhysicalAxis along)
             => along.Switch(this, horizontal: static graph => Reach.Of(graph.Domain.From, graph.Domain.To), vertical: static graph => graph.Probed.Reach);
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) {

@@ -237,7 +237,7 @@ template <int Rank, int Spread = Rank, typename T, typename Step>
 
 // --- [DISTRIBUTIONS]
 
-static inline auto uniform_cdf(const float level, const float2 widths) -> float {
+static inline auto trapezoid_cdf(const float level, const float2 widths) -> float {
     const float end = widths.x + widths.y;
     const float wide = metal::max(widths.x, widths.y);
     const float narrow = metal::min(widths.x, widths.y);
@@ -270,6 +270,13 @@ static inline auto weighted_index(const Steps<Count> choices, const float rank, 
 template <int Lanes>
 static inline auto unit_draws(const metal::vec<uint, Lanes> words) -> metal::vec<float, Lanes> {
     return metal::fma(metal::vec<float, Lanes>(words >> 9U), 0x1p-23F, 0x1p-24F);
+}
+
+template <typename... Key>
+static inline auto unit_draws(const uint key, const Key... more) -> float4 {
+    static_assert(sizeof...(Key) < 4U, "A draw has at most four keys");
+    const metal::array<uint, 4> words{{key, uint(more)...}};
+    return unit_draws(pcg(uint4(words[0], words[1], words[2], words[3])));
 }
 
 static inline auto signed_draws(const uint4 words) -> float4 { return 2.0F * unit_draws(words) - 1.0F; }

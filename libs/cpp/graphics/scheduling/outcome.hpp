@@ -1,9 +1,9 @@
 #pragma once
 
 #ifdef __OBJC__
-#import <Foundation/Foundation.h>
+#include <Foundation/Foundation.h>
 #include <MacTypes.h>
-#import <Metal/Metal.h>
+#include <Metal/Metal.h>
 #endif
 
 #include <algorithm>
@@ -39,12 +39,9 @@
 
 namespace graphics::scheduling {
 
-using data::outcomes::each;
-using data::outcomes::Overloaded;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Cause : std::uint32_t {
+enum class Cause : std::uint8_t {
     failed = scheduling_status_failed,
     invalid = scheduling_status_invalid,
     missing = scheduling_status_missing,
@@ -52,11 +49,12 @@ enum class Cause : std::uint32_t {
     out_of_memory = scheduling_status_out_of_memory,
     timed_out = scheduling_status_timed_out,
     diverged = scheduling_status_diverged,
-    cancelled = scheduling_status_cancelled
+    cancelled = scheduling_status_cancelled,
+    interrupted = scheduling_status_interrupted
 };
 
 #ifdef __OBJC__
-enum class Fault : std::uint8_t { unknown, out_of_memory, timeout, submissions_refused };
+enum class Fault : std::uint8_t { unknown, discarded, out_of_memory, timeout, submissions_refused };
 #endif
 
 struct Detail {
@@ -75,6 +73,8 @@ struct Failure {
 struct Rule {
     bool holds;
     std::string_view reason;
+    std::string_view control{};
+    Cause cause{Cause::invalid};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -92,13 +92,25 @@ auto viewed(Item* _Nullable first [[clang::lifetimebound]], std::size_t length) 
 #pragma clang unsafe_buffer_usage end
 }
 
+template <typename Object>
+auto filled(Object _Nullable object) -> std::optional<Object> {
+    return object != nullptr ? std::optional<Object>{object} : std::nullopt;
+}
+
 // --- [CANCELLATION]
 
-inline auto stopped(const std::uint32_t* _Nullable cancelled) -> bool { return cancelled != nullptr && __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0U; }
+inline auto stopped(std::optional<const std::uint32_t&> cancelled) -> bool {
+    return cancelled.transform([](const std::uint32_t& flag) static { return __atomic_load_n(&flag, __ATOMIC_RELAXED) != 0U; }).value_or(false);
+}
 
 // --- [FAILURES]
 
 inline auto failure(Cause cause, std::string message) -> std::unexpected<Failure> { return std::unexpected{Failure{.cause = cause, .message = std::move(message)}}; }
+
+template <typename Object>
+auto required(Object _Nullable made, std::string_view subject, Cause cause = Cause::failed) -> std::expected<Object, Failure> {
+    return made != nullptr ? std::expected<Object, Failure>{made} : failure(cause, std::string{subject});
+}
 
 inline auto drained(const std::expected<void, Failure>& submitted, const std::expected<void, Failure>& completed) -> std::expected<void, Failure> {
     const auto both = [&] {
@@ -112,7 +124,14 @@ inline auto drained(const std::expected<void, Failure>& submitted, const std::ex
 
 inline auto valid(std::initializer_list<Rule> rules) -> std::expected<void, Failure> {
     const auto* const broken = std::ranges::find(rules, false, &Rule::holds);
-    return broken != rules.end() ? failure(Cause::invalid, std::string{broken->reason}) : std::expected<void, Failure>{};
+    const auto refused = [](const Rule& rule) static {
+        const std::string control{rule.control};
+        const auto named = [&] {
+            return Failure{.cause = rule.cause, .message = std::format("{} {}", control, rule.reason), .place = control, .details = {Detail{.key = SCHEDULING_ERROR_CONTROL_KEY, .value = control}}};
+        };
+        return std::unexpected{control.empty() ? Failure{.cause = rule.cause, .message = std::string{rule.reason}} : named()};
+    };
+    return broken != rules.end() ? refused(*broken) : std::expected<void, Failure>{};
 }
 
 // --- [EXCEPTION_BOUNDARIES]
@@ -151,20 +170,20 @@ inline auto text(NSString* _Nullable held) -> std::string_view {
     return found != nullptr ? std::string_view{found} : std::string_view{};
 }
 
-template <std::convertible_to<id> Object>
-auto filled(Object _Nullable object) -> std::optional<Object> {
-    return object != nil ? std::optional{object} : std::nullopt;
-}
-
 inline auto fault_of(NSError* _Nullable error) -> Fault {
     const auto code = error.code;
     const bool queue = [error.domain isEqualToString:MTL4CommandQueueErrorDomain];
     const bool commands = [error.domain isEqualToString:MTLCommandBufferErrorDomain];
     const bool driver = [error.domain isEqualToString:@"IOGPUCommandQueueErrorDomain"];
+    const bool discarded = driver && code == 5;
     const bool revoked = (queue && code == MTL4CommandQueueErrorAccessRevoked) || (commands && code == MTLCommandBufferErrorAccessRevoked) || (driver && code == 4);
     const bool stalled = (queue && code == MTL4CommandQueueErrorTimeout) || (commands && code == MTLCommandBufferErrorTimeout) || (driver && (code == 2 || code == 3 || code == 14));
     const bool exhausted = (queue && code == MTL4CommandQueueErrorOutOfMemory) || (commands && code == MTLCommandBufferErrorOutOfMemory) || (driver && code == 8);
-    auto found = std::max({revoked ? Fault::submissions_refused : Fault::unknown, stalled ? Fault::timeout : Fault::unknown, exhausted ? Fault::out_of_memory : Fault::unknown});
+    auto found = std::max(
+        {revoked ? Fault::submissions_refused : Fault::unknown,
+            stalled ? Fault::timeout : Fault::unknown,
+            exhausted ? Fault::out_of_memory : Fault::unknown,
+            discarded ? Fault::discarded : Fault::unknown});
     [error.underlyingErrors enumerateObjectsUsingBlock:[&](NSError* inner, NSUInteger, BOOL*) { found = std::max(found, fault_of(inner)); }];
     return found;
 }
@@ -174,6 +193,8 @@ inline auto failure(NSError* _Nullable error, std::string_view subject, Cause ca
         switch (fault_of(error)) {
         case Fault::unknown:
             return cause;
+        case Fault::discarded:
+            return Cause::interrupted;
         case Fault::out_of_memory:
             return Cause::out_of_memory;
         case Fault::timeout:
@@ -221,7 +242,8 @@ inline auto error_of(const Failure& refusal) -> NSError* {
     details[NSLocalizedFailureReasonErrorKey] = refusal.place.empty() ? nil : @(refusal.place.c_str());
     details[NSUnderlyingErrorKey] = (__bridge NSError*)refusal.underlying.get();
     std::ranges::for_each(refusal.details, [&](const Detail& detail) {
-        details[@(detail.key)] = detail.value.visit<id>(Overloaded{[](double number) static { return @(number); }, [](const std::string& words) static { return @(words.c_str()); }});
+        NSString* const key = @(detail.key);
+        details[key] = detail.value.visit<id>(data::outcomes::Overloaded{[](double number) static { return @(number); }, [](const std::string& words) static { return @(words.c_str()); }});
     });
     return [NSError errorWithDomain:@SCHEDULING_ERROR_DOMAIN code:std::to_underlying(refusal.cause) userInfo:details];
 }

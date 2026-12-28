@@ -1,6 +1,8 @@
 using System.Drawing;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
@@ -67,6 +69,14 @@ public closed record LightShape {
         PointLight or LinearLight or AmbientLight => None,
     });
 
+    public Option<(Vector3d Length, Vector3d Width)> Sides => this switch {
+        LinearLight line => (line.Length, line.Width),
+        RectangularLight rectangle => (rectangle.Length, rectangle.Width),
+        PointLight or SpotLight or DirectionalLight or AmbientLight => None,
+    };
+
+    public bool Fades => this is not (DirectionalLight or AmbientLight);
+
     public LightStyle Style
         => this switch {
             PointLight point => point.Space switch { LightSpace.Camera => LightStyle.CameraPoint, LightSpace.World => LightStyle.WorldPoint },
@@ -86,6 +96,16 @@ public closed record LightShape {
         AmbientLight => this,
     };
 
+    public LightShape Resized(Vector3d length, Vector3d width) => this switch {
+        LinearLight line => line with { Location = line.Location + (line.Length - length) / 2d, Length = length, Width = width },
+        RectangularLight rectangle => rectangle with {
+            Location = rectangle.Location + (rectangle.Length + rectangle.Width - length - width) / 2d,
+            Length = length,
+            Width = width,
+        },
+        PointLight or SpotLight or DirectionalLight or AmbientLight => this,
+    };
+
     public Fin<LightShape> AimedAt(Point3d target, double tolerance)
         => from aim in Aim.ToFin(Fault.Of(RhinoReason.Unavailable, Style))
            from axis in aim.Toward(target, tolerance)
@@ -93,15 +113,14 @@ public closed record LightShape {
 
     private LightShape Reoriented(LightAim aim, Line axis) => this switch {
         SpotLight spot => spot with { Direction = axis.Direction },
-        DirectionalLight directional => directional with { Direction = axis.UnitTangent * directional.Direction.Length },
-        RectangularLight rectangle => Rotated(rectangle, Transform.Rotation(aim.Direction, axis.Direction, aim.Origin)),
+        DirectionalLight directional => directional with { Direction = axis.Direction },
+        RectangularLight rectangle => Rotated(rectangle, Transform.Rotation(aim.Direction, axis.Direction, aim.Origin)) with { Direction = axis.Direction },
         _ => this,
     };
 
     private static RectangularLight Rotated(RectangularLight rectangle, Transform rotation)
         => rectangle with {
             Location = rotation * rectangle.Location,
-            Direction = rotation * rectangle.Direction,
             Length = rotation * rectangle.Length,
             Width = rotation * rectangle.Width,
         };
@@ -148,12 +167,19 @@ public closed record LightShape {
 }
 
 public readonly union LightColor(Color, UnitsNet.Temperature, ColorFilter) {
-    internal (Color Diffuse, double Gain) Emitted(float gamma)
+    public Unicolour Light
         => this switch {
-            Color diffuse => (diffuse, 1d),
-            UnitsNet.Temperature temperature => Lights.Emitted(Lights.Peaked(new Unicolour(temperature.Kelvins.ToDouble())), gamma),
-            ColorFilter filter => Lights.Emitted(filter.Light, gamma),
+            Color diffuse => new Unicolour(ColourSpace.Rgb255, diffuse.R, diffuse.G, diffuse.B),
+            UnitsNet.Temperature temperature => Lights.Peaked(new Unicolour(temperature.Kelvins.ToDouble())),
+            ColorFilter filter => filter.Light,
         };
+
+    public static LightColor Of(Unicolour light) {
+        Rgb255 bytes = light.Rgb.Byte255.Clipped;
+        return Color.FromArgb(bytes.R, bytes.G, bytes.B);
+    }
+
+    internal (Color Diffuse, double Gain) Emitted(float gamma) => this is Color diffuse ? (diffuse, 1d) : Lights.Emitted(Light, gamma);
 }
 
 public readonly union LightPower(Power, LuminousFlux, LuminousIntensity) {
@@ -202,7 +228,7 @@ public sealed record LightSpec(
             Conversions.Present(light.Name), light.IsEnabled, shape, light.Diffuse, light.Intensity, LightPower.Of(light), light.ShadowIntensity, light.AttenuationVector) {
             Ambient = Some(light.Ambient),
             Specular = Some(light.Specular),
-            SpotExponent = Some(light.SpotExponent),
+            SpotExponent = shape is LightShape.SpotLight { HotSpot: 1d } ? Some(light.SpotExponent).Filter(static exponent => exponent > 0d) : None,
             PerpendicularDirection = Conversions.Present(light.PerpendicularDirection),
         }));
 
@@ -231,6 +257,9 @@ public sealed record LightSpec(
 public sealed record LightState(Guid Id, LightSpec Spec, bool Solo, string Description) {
     public bool Editable { get; init; }
     public double Watts { get; init; }
+    public LengthUnit Unit { get; init; } = LengthUnit.Meters;
+
+    internal LightState Shaped(LightShape shape) => this with { Spec = Spec with { Shape = shape } };
 }
 
 public sealed record LightAim(Point3d Origin, Vector3d Direction) {
@@ -303,12 +332,22 @@ public static class Lights {
                     return LightSpec.Of(light).Map(found => found.Map(spec => new LightState(row.Id, spec, client.GetLightSolo(light), client.LightDescription(light)) {
                         Editable = !row.IsReference && !row.IsLocked && row.Attributes.Space is ActiveSpace.ModelSpace,
                         Watts = light.PowerWatts,
+                        Unit = doc.ModelUnits,
                     }));
                 })
                 .As()
                 .Map(static rows => rows.Somes().Strict())))
             .Bracket()
             .OnMainThread;
+
+    public static StateSource<Seq<LightState>> State(RhinoDoc doc)
+        => new(Read(doc).Map(static lights => Seq(lights)),
+            (DocumentEvents.LightsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()
+                + DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.IsEndUndo || change.IsEndRedo, unit))).PerTurn().Signal().Feed,
+            commit => from before in Read(doc)
+                      from after in IO.lift(() => commit.Change(before))
+                      from written in unless(before == after, Commits.Commit(doc, commit.Name, Rewritten(doc, before, after), new Redraw.AllViews()).Map(unit)).As()
+                      select unit);
 
     public static IO<Seq<(string Slot, LightObject Light)>> Slotted(RhinoDoc doc, KeyName owner) => IO.lift(() => SlotKey(owner).Map(key => Slotted(doc, key))).OnMainThread;
 
@@ -331,7 +370,9 @@ public static class Lights {
             from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
             let light = row.LightGeometry
             let active = client.LightsInSoloStorage() > 0 && client.GetLightSolo(light)
-            from set in active == enabled ? unitIO : Calls.Accepted(() => client.SetLightSolo(light, enabled))
+            from set in active == enabled
+                ? unitIO
+                : EditTransaction.Recorded(Calls.Accepted(() => client.SetLightSolo(light, enabled)), _ => Solo(doc, id, active))
             select unit).Bracket().OnMainThread;
 
     public static IO<LightObject> Editable(RhinoDoc doc, Guid id)
@@ -341,50 +382,43 @@ public static class Lights {
             .ToFin(Fault.Of(RhinoReason.Unwritable, id))).OnMainThread;
 
     public static IO<RowChanges> Edit(RhinoDoc doc, Guid id, Step<Light> change)
-        => Commits.Commit(doc, nameof(Edit), Editable(doc, id).Bind(row => Edited(doc, row, change)), new Redraw.Silent())
-            .Map(static committed => committed.Value)
-            .OnMainThread;
+        => Commits.Write(doc, Editable(doc, id).Bind(row => Edited(doc, row, change)));
 
     public static IO<RowChanges> AimAt(RhinoDoc doc, Guid id, Point3d target)
         => EditShape(doc, id, current => current.AimedAt(target, doc.ModelAbsoluteTolerance));
 
     public static IO<RowChanges> EditShape(RhinoDoc doc, Guid id, Func<LightShape, Fin<LightShape>> change)
-        => Commits.Commit(doc, nameof(EditShape),
+        => Commits.Write(doc,
             from row in Editable(doc, id)
             from current in IO.lift(() => LightShape.Of(row.LightGeometry).Bind(found => found.ToFin(Fault.Of(RhinoReason.Unavailable, id))))
             from next in IO.lift(() => change(current))
             from edited in Edited(doc, row, next.Written())
-            select edited, new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            select edited);
 
     public static IO<Guid> Duplicate(RhinoDoc doc, Guid id, Step<Light> change)
-        => Commits.Commit(doc, nameof(Duplicate),
+        => Commits.Write(doc,
             (from row in Editable(doc, id)
              from light in use(row.DuplicateLightGeometry)
              from attributes in use(doc.CreateDefaultAttributes)
              from copied in Scopes.Retained(light, change.Run(light))
              from prepared in IO.lift(() => (attributes.LayerIndex, copied.Id) = (row.Attributes.LayerIndex, Guid.Empty))
-             from index in IO.lift(() => Conversions.Present(doc.Lights.Add(copied, attributes)).ToFin(Fault.Of(RhinoReason.Declined, id)))
-             select doc.Lights[index].Id).Bracket(),
-            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+             from added in Inserted(doc, copied, attributes)
+             select added.Id).Bracket());
 
     public static IO<Unit> Remove(RhinoDoc doc, Guid id)
-        => Commits.Commit(doc, nameof(Remove),
-            Editable(doc, id).Bind(row => IO.lift(() => Fault.Unless(doc.Lights.Delete(row), RhinoReason.Declined, id))),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+        => Commits.Write(doc,
+            Editable(doc, id).Bind(row => Deleted(doc, row)));
 
     public static IO<Unit> Undelete(RhinoDoc doc, int index)
-        => Commits.Commit(doc, nameof(Undelete), Calls.Accepted(() => doc.Lights.Undelete(index)), new Redraw.Silent())
-            .Map(static _ => unit)
-            .OnMainThread;
+        => Commits.Write(doc, Undeleted(doc, index));
 
     public static IO<Unit> Undelete(RhinoDoc doc, Guid id)
-        => Commits.Commit(doc, nameof(Undelete),
+        => Commits.Write(doc,
             IO.lift(() => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: false)).ToFin(Fault.Of(RhinoReason.Missing, id)))
-                .Bind(index => Calls.Accepted(() => doc.Lights.Undelete(index))),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+                .Bind(index => Undeleted(doc, index)));
 
     public static IO<Guid> Put(RhinoDoc doc, Option<Guid> id, LightSpec spec, Option<ObjectAttributes> attributes = default)
-        => Commits.Commit(doc, nameof(Put),
+        => Commits.Write(doc,
             from gamma in PreProcessGamma(doc)
             let written = spec.Written(gamma)
             from placed in id.Match(
@@ -392,13 +426,14 @@ public static class Lights {
                     from row in IO.lift(()
                         => Conversions.Present(doc.Lights.Find(held, ignoreDeleted: true)).Map(index => doc.Lights[index]).ToFin(Fault.Of(RhinoReason.Missing, held)))
                     from edited in Edited(doc, row, written)
-                    from styled in attributes.Traverse(style => Calls.Accepted(() => doc.Objects.ModifyAttributes(held, style, quiet: true))).As()
+                    from styled in attributes.Traverse(style =>
+                        EditTransaction.Keep(doc, [held]) >> Calls.Accepted(() => doc.Objects.ModifyAttributes(held, style, quiet: true))).As()
                     select held,
                 None: () => Added(doc, written, attributes).Map(static added => added.Id))
-            select placed, new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            select placed);
 
     public static IO<(RowChanges Changes, Seq<Guid> Members)> Reconcile(RhinoDoc doc, KeyName owner, Seq<(string Slot, LightSpec Spec)> lights)
-        => Commits.Commit(doc, nameof(Reconcile),
+        => Commits.Write(doc,
             from gamma in PreProcessGamma(doc)
             from key in IO.lift(() => SlotKey(owner))
             let held = Slotted(doc, key)
@@ -415,28 +450,55 @@ public static class Lights {
                     Edited(doc, change.Row.Light, change.Spec.Spec.Written(gamma)),
                 RowPlan<(string Slot, LightObject Light), (string Slot, LightSpec Spec)>.Remove remove =>
                     from identity in IO.lift(() => ComponentIdentity.Of(remove.Row.Light))
-                    from removed in IO.lift(() => Fault.Unless(doc.Lights.Delete(remove.Row.Light), RhinoReason.Declined, identity))
+                    from removed in Deleted(doc, remove.Row.Light)
                     select new RowChanges { Removed = [identity] },
                 RowPlan<(string Slot, LightObject Light), (string Slot, LightSpec Spec)>.Order => IO.pure(new RowChanges()),
             })
             let result = RowChanges.All(changes)
-            select (result, retained + result.Created.Map(static item => item.Id)),
-            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            select (result, retained + result.Created.Map(static item => item.Id)));
+
+    private static IO<Unit> Rewritten(RhinoDoc doc, Seq<LightState> before, Seq<LightState> after) {
+        HashMap<Guid, LightState> held = toHashMap(before.Map(static light => (light.Id, light)));
+        return before.Map(static light => light.Id).Filter(id => !after.Exists(light => light.Id == id)).IterM(id => Remove(doc, id))
+            >> after.Map(light => (Old: held.Find(light.Id), New: light)).Filter(static row => row.Old != Some(row.New)).IterM(row =>
+                from kept in row.Old.Traverse(old => Editable(doc, old.Id).Map(static light => light.Id)).As()
+                from id in kept.Filter(_ => row.Old.Exists(old => old.Spec == row.New.Spec)).Match(Some: IO.pure, None: () => Put(doc, kept, row.New.Spec))
+                from isolated in when(row.New.Solo != row.Old.Exists(static old => old.Solo), Solo(doc, id, row.New.Solo)).As()
+                select unit);
+    }
 
     private static IO<LightObject> Added(RhinoDoc doc, Step<Light> written, Option<ObjectAttributes> attributes)
         => (from staged in use(static () => new Light())
             from light in written.Run(staged)
-            let style = attributes.ValueUnsafe()
-            from index in IO.lift(() => Conversions.Present(doc.Lights.Add(light, style)).ToFin(Fault.Of(RhinoReason.Declined, light.LightStyle)))
-            select doc.Lights[index]).Bracket();
+            from added in Inserted(doc, light, attributes.ValueUnsafe())
+            select added).Bracket();
+
+    private static IO<LightObject> Inserted(RhinoDoc doc, Light light, ObjectAttributes? attributes)
+        => EditTransaction.Created(
+                IO.lift(() => Conversions.Present(doc.Lights.Add(light, attributes)).ToFin(Fault.Of(RhinoReason.Declined, light.LightStyle))),
+                index => Calls.Accepted(() => doc.Lights.Delete(index, quiet: true)))
+            .Map(index => doc.Lights[index]);
+
+    private static IO<Unit> Deleted(RhinoDoc doc, LightObject row) {
+        (Guid id, int index) = (row.Id, row.Index);
+        return EditTransaction.Recorded(
+            IO.lift(() => Fault.Unless(doc.Lights.Delete(row), RhinoReason.Declined, id)), _ => Calls.Accepted(() => doc.Lights.Undelete(index)));
+    }
+
+    private static IO<Unit> Undeleted(RhinoDoc doc, int index)
+        => EditTransaction.Recorded(Calls.Accepted(() => doc.Lights.Undelete(index)), _ => Calls.Accepted(() => doc.Lights.Delete(index, quiet: true)));
 
     private static IO<RowChanges> Edited(RhinoDoc doc, LightObject row, Step<Light> written)
         => (from live in IO.lift(() => row.LightGeometry)
             let identity = ComponentIdentity.Of(row)
+            let index = row.Index
             from staged in Scopes.Retained(live, EditStage.Geometry<Light>().Apply(live, [written]))
             from changes in ReferenceEquals(live, staged)
                 ? IO.pure(new RowChanges())
-                : IO.lift(() => Fault.Unless(doc.Lights.Modify(row.Index, staged), RhinoReason.Declined, identity.Id))
+                : EditTransaction.Recorded(Scopes.Acquired(IO.lift(row.DuplicateLightGeometry)), Modified(doc, index, staged), (prior, _) => Modified(doc, index, prior))
                     .Map(_ => new RowChanges { Changed = [identity] })
             select changes).Bracket();
+
+    private static IO<Unit> Modified(RhinoDoc doc, int index, Light light)
+        => IO.lift(() => Fault.Unless(doc.Lights.Modify(index, light), RhinoReason.Declined, light.Id));
 }

@@ -18,7 +18,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { local_tone_references = 64U, local_tone_levels = 14U, tone_curve_bins = 256U, airlight_side = 32U };
+enum : uint32_t { local_tone_references = 64U, local_tone_levels = 14U, local_tone_direct_level = 3U, tone_curve_bins = 256U, airlight_side = 32U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -86,7 +86,7 @@ static_assert(sizeof(Nearby_tone) == 136U && alignof(Nearby_tone) == 4U);
 #ifndef __METAL_VERSION__
 // --- [PLAN]
 
-typedef enum local_tone_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) local_tone_role : uint32_t {
     local_tone_role_scene MEANING("Linear light, premultiplied by its coverage"),
     local_tone_role_veil MEANING("Share of the light that comes from the air, in red, where the picture alone does not have to tell"),
     local_tone_role_depth MEANING("Distance of each pixel in red, which the density turns into a veil"),
@@ -117,7 +117,8 @@ static_assert(sizeof(Tone_by_area) == 160U && alignof(Tone_by_area) == 8U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-size_t imaging_local_tone_plan(const Tone_by_area* _Nonnull tone, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_local_tone_plan(
+    const Tone_by_area* _Nonnull tone, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
@@ -194,7 +195,7 @@ static inline auto least_transmission(const float3 rgb, const float3 air) -> flo
 
 static inline auto dehazed(const float4 source, const float transmission, const float3 air, const Haze haze) -> float4 {
     const auto recovered = [&] {
-        const float3 veil = translucency(source.a) * air;
+        const float3 veil = association(source.a) * air;
         const float3 offset = source.rgb - veil;
         const float3 relative = metal::abs(offset) / metal::max(veil, FLT_MIN);
         const float distance = metal::max3(relative.r, relative.g, relative.b);

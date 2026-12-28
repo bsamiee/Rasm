@@ -1,12 +1,14 @@
-using System.Globalization;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
-using Rasm.Eto.Styling;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rhino;
+using Rhino.PlugIns;
 using Rhino.Render;
 using Rhino.Render.DataSources;
 using Rhino.UI;
@@ -26,77 +28,53 @@ internal static class Provider {
 
 internal sealed record ProviderId<T>(Guid Id) where T : class;
 
-public abstract class RenderPanel<TSelf, TView> : HostedPanel<TSelf, TView> where TSelf : RenderPanel<TSelf, TView>, IDefined<TView> where TView : HostView {
-    private protected RenderPanel(RhinoDoc document, Func<object, Fin<Option<Guid>>> session) : base(document, Styled)
-        => Frame = IO.lift(() => session(this)).Map(static id => id.Bind(static key => Optional(RenderWindow.FromSessionId(key))).Map(RenderFrame.Of)).OnMainThread;
+public enum EngineScope { Own, Every }
+
+public closed record RenderWindowView {
+    public sealed record Tab : RenderWindowView;
+
+    public sealed record Pane : RenderWindowView {
+        public required bool InitialShow { get; init; }
+        public RenderPanels.ExtraSidePanePosition Position { get; init; } = RenderPanels.ExtraSidePanePosition.Left;
+    }
+
+    public required HostView.Section View { get; init; }
+    public required EngineScope Scope { get; init; }
+}
+
+public abstract class RenderWindowFrame : HostFrame, IHelp {
+    private readonly HostView _view;
+
+    private protected RenderWindowFrame(HostView view, RhinoDoc document, Func<object, Fin<Option<Guid>>> session)
+        : base(() => view.Open(new RowScope(view.Identity, Some(document), new CommitMode.Immediate())).Bind(static mounted => mounted.Styled).Map(static mounted => mounted with {
+            Listen = mounted.Listen >> RhinoTheme.Changed.Within(_ => mounted.Reread.OnMainThread),
+        })) {
+        _view = view;
+        Frame = IO.lift(() => session(this)).Map(static id => id.Bind(static key => Optional(RenderWindow.FromSessionId(key))).Map(RenderFrame.Of)).OnMainThread;
+    }
 
     public IO<Option<RenderFrame>> Frame { get; }
 
-    public void OnVisibilityChanged(bool visible) => ignore(Session.Run(Hosted.Showing(visible)));
+    public string HelpUrl => _view.HelpUrl;
+
+    public void OnVisibilityChanged(bool visible) => ignore(Session.Run(Showing(visible)));
+
+    public void DoHelp() => ignore(Session.Run(_view.ShowHelp));
 
     public void Destroy() => Dispose();
-
-    private static IO<Mounted> Styled(IO<Mounted> open)
-        => HostedView.Styled(open).Map(static mounted => mounted with {
-            Listen = mounted.Listen >> Scopes.Acquired(EtoAppearance.Watch(mounted.Content, mounted.Reread.OnMainThread)).Map(unit),
-        });
 }
 
-public abstract class DefinedTab<TSelf>(RhinoDoc document) : RenderPanel<TSelf, HostView.Tab>(document, static tab => Conversions.Present(RenderTabs.SessionIdFromTab(tab)))
-    where TSelf : DefinedTab<TSelf>, IDefined<HostView.Tab> {
+public abstract class DefinedTab<TSelf>(RhinoDoc document) : RenderWindowFrame(TSelf.Definition.View, document, static tab => Conversions.Present(RenderTabs.SessionIdFromTab(tab)))
+    where TSelf : DefinedTab<TSelf>, IDefined<RenderWindowView.Tab> {
     public void TabActivated(uint state) => OnVisibilityChanged(state is not 0);
 
-    public void DisplayData() => Hosted.Reread();
-
-    public void DoHelp() => ignore(Session.Run(HelpTopic.Shown(TSelf.Definition.Help)));
+    public void DisplayData() => Reread();
 }
 
-public abstract class DefinedPane<TSelf>(RhinoDoc document) : RenderPanel<TSelf, HostView.Pane>(document, static pane =>
+public abstract class DefinedPane<TSelf>(RhinoDoc document) : RenderWindowFrame(TSelf.Definition.View, document, static pane =>
     Session.Product.Map(product => Optional(RenderHosts.FindExistingPanelData(owner: null, product, typeof(TSelf).GUID))
         .Bind(data => Conversions.Present(RenderHosts.SidePaneUiIdFromPanelObject(data, pane)))))
-    where TSelf : DefinedPane<TSelf>, IDefined<HostView.Pane>;
-
-internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsibleSection {
-    private readonly HostView.ContentSection _view;
-    private readonly HostedSection _hosted;
-
-    internal DefinedContentSection(HostView.ContentSection view) {
-        _view = view;
-        _hosted = new HostedSection(this, view.Actions, Some(ProviderIds.ContentSelection), () => Excluded, visible: true, Selected.Bind(selected =>
-            HostedView.Opened(view, new RowScope(view.Identity, selected.Head.Bind(static content => Optional(content.DocumentAssoc)), new CommitMode.Contents(Selected)))));
-    }
-
-    // --- [IDENTITY]
-
-    Guid ICollapsibleSection.Id => _view.Identity.GUID;
-
-    public override string SettingsTag => _view.Identity.GUID.ToString("D", CultureInfo.InvariantCulture);
-
-    public override LocalizeStringPair Caption => _view.Title;
-
-    public override Guid PlugInId => Session.Product.IfFail(Guid.Empty);
-
-    public override int SectionHeight => _hosted.Height;
-
-    public override bool Hidden => Excluded || _hosted.Hidden;
-
-    public override IHeaderButtonHandler NewHeaderButtonHandler() => _hosted.Header.IfNone(base.NewHeaderButtonHandler);
-
-    // --- [CALLBACKS]
-
-    public override void UpdateView(uint flags) => _hosted.Reread();
-
-    private IO<Seq<RenderContent>> Selected => use(GetSelection).Map(static selection => Conversions.Rows(selection)).Bracket();
-
-    private bool Excluded => base.Hidden || !Session.Run(Selected).Exists(_view.Scope.Covers);
-
-    // --- [CLEANUP]
-
-    protected override void Dispose(bool disposing) {
-        Conversions.Present(disposing, _hosted).Iter(static held => held.Dispose());
-        base.Dispose(disposing);
-    }
-}
+    where TSelf : DefinedPane<TSelf>, IDefined<RenderWindowView.Pane>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -109,6 +87,29 @@ public static class RenderHosts {
             EngineScope.Every => IO.lift(static () => Native.Value<Guid>(EngineScope.Every, HostNative.rhino_universal_render_engine_read)),
         };
     }
+
+    internal static IO<Unit> Register(RenderTabs tabs, Seq<RenderWindowView.Tab> views)
+        => Registered(views, (tab, plugIn) =>
+            from engine in tab.Scope.EngineId
+            from icon in tab.View.Presentation.Icon.Traverse(static art => Icons.DrawingIcon(art, IconSlot.RenderTab)).As()
+            from registered in IO.lift(() => { tabs.RegisterTab(plugIn, tab.View.Identity, engine, tab.View.Title.Local, icon.ValueUnsafe()); })
+            select registered);
+
+    internal static IO<Unit> Register(RenderPanels panes, Seq<RenderWindowView.Pane> views)
+        => Registered(views, (pane, plugIn) => pane.Scope.EngineId.Bind(engine => IO.lift(() => {
+            panes.RegisterPanel(plugIn, RenderPanelType.RenderWindow, pane.View.Identity, engine, pane.View.Title.Local, pane.Scope.AlwaysShow, pane.InitialShow, pane.Position);
+        })));
+
+    internal static IO<Unit> Mount(Seq<HostView.Section> views, ICollection<ICollapsibleSection> into)
+        => IO.lift(() => views.Filter(static view => view.Presentation.Platforms.IsCurrent).Iter(view => into.Add(new DefinedSection(view, held =>
+            SectionModels.Read(held, Provider.RhinoSettings, static settings =>
+                    IO.lift(() => Conversions.Required(Optional(settings.ActiveView()).Map(static active => active.Document))))
+                .Bind(document => view.Open(new RowScope(view.Identity, Some(document), new CommitMode.Immediate())))))));
+
+    private static IO<Unit> Registered<T>(Seq<T> views, Func<T, PlugIn, IO<Unit>> register) where T : RenderWindowView
+        => when(!views.IsEmpty, IO.lift(static () => Session.PlugIn).Bind(plugIn => Calls.Each(views.Filter(static row => row.View.Presentation.Platforms.IsCurrent)
+            .Map(row => register(row, plugIn).MapFail(error => error.HasException<ArgumentException>() ? Fault.Of(RhinoReason.Unsupported, row.View.Identity, inner: error) : error)))
+            .Map(static _ => unit))).As().OnMainThread;
 
     public static IO<Option<T>> Find<T>(Guid session) where T : class
         => IO.lift(() => Session.PlugIn.Map(plugIn =>
@@ -143,6 +144,7 @@ internal static class SectionModels {
             from committed in when(write, IO.lift(() => model.Commit(provider.Id))).As()
             select result).BracketFail().OnMainThread;
 
-    public static HostEvent<Guid> DataChanged(EtoCollapsibleSection section)
-        => HostEvent.Of<Rhino.UI.Controls.DataSource.EventArgs>(h => section.DataChanged += h, h => section.DataChanged -= h).Choose(static args => Some(args.DataType));
+    public static HostEvent<Unit> DataChanged(EtoCollapsibleSection section, Guid provider)
+        => HostEvent.Of<Rhino.UI.Controls.DataSource.EventArgs>(h => section.DataChanged += h, h => section.DataChanged -= h)
+            .Choose(args => Conversions.Present(args.DataType == provider, unit));
 }

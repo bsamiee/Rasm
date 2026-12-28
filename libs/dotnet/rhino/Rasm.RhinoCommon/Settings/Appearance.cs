@@ -2,10 +2,10 @@ using System.ComponentModel.DataAnnotations;
 using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Runtime;
@@ -44,11 +44,11 @@ public sealed record CrosshairOptions(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Appearance {
-    internal const int IconMinimum = 16;
-    internal const int IconMaximum = 64;
-    internal const int PanelIconMaximum = 24;
-    internal const int PaddingMinimum = 1;
-    internal const int PaddingMaximum = 5;
+    public const int IconMinimum = 16;
+    public const int IconMaximum = 64;
+    public const int PanelIconMaximum = 24;
+    public const int PaddingMinimum = 1;
+    public const int PaddingMaximum = 5;
 
     private const string IToolbarSettings = "Rhino.UI.Internal.TabPanels.IToolbarSettings, Rhino.UI";
     private const string ToolbarButtonSettings = "Rhino.UI.Internal.TabPanels.ToolbarButtonSettings, Rhino.UI";

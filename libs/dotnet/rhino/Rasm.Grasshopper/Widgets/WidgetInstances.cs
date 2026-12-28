@@ -7,6 +7,7 @@ using Grasshopper2.Display;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Undo;
+using Rasm.Editing;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
@@ -19,7 +20,6 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing;
 using Rasm.Traversals;
 using Rhino;
 
@@ -98,7 +98,7 @@ internal abstract class WidgetInstances(Component owner) {
 }
 
 internal sealed class WidgetInstances<TState>(
-    Component owner, Port port, int display, Atom<Option<PoseFrame>> frame, ViewportWidget<TState> widget)
+    Component owner, Port port, Atom<Option<PoseFrame>> frame, ViewportWidget<TState> widget)
     : WidgetInstances(owner) where TState : notnull {
     private sealed record Row(Instance<TState> Solve, WidgetPreview Preview, WidgetPresence Presence, WidgetMarks Default, HashMap<Key, WidgetMarks> Marks) {
         internal bool Interactive => Preview.Wires && Presence is { Visible: true, Enabled: true };
@@ -136,8 +136,7 @@ internal sealed class WidgetInstances<TState>(
     private readonly Ref<Option<Presentation>> _presented = Ref(Option<Presentation>.None);
     private readonly Ref<HashMap<Key, Owned<Mount>>> _shown = Ref(HashMap<Key, Owned<Mount>>());
     private readonly string _portKey = port.Key.ToString();
-    private readonly Seq<(WidgetLink<TState> Link, Port Port, int Position)> _links =
-        widget.Links.Map((link, index) => (Link: link, Port: link.Port(port), Position: index)).Strict();
+    private readonly Seq<(WidgetLink<TState> Link, Port Port)> _links = widget.Links.Map(link => (Link: link, Port: link.Port(port))).Strict();
 
     public StateSource<TState> State => Across(Owner, [this]);
 
@@ -260,13 +259,8 @@ internal sealed class WidgetInstances<TState>(
                .IfNone(static () => IO.pure(value: false)));
 
     private IO<bool> Outside(WidgetItem<TState> item, uint model, Guid viewport)
-        => (widget.View is not ViewScope.Every || widget.Viewport.IsSome) && RhinoDoc.FromRuntimeSerialNumber(model) is { IsClosing: false } document
-            ? Viewports.With(document, widget.View switch {
-                ViewScope.Every => new ViewportTarget.Id(viewport),
-                ViewScope.Active => new ViewportTarget.Active(),
-                ViewScope.One { Target: var target } => target,
-            }, view => IO.pure(view.Id != viewport || !widget.Viewport.ForAll(shows => shows(item, view))))
-                | @catch(static error => error.Only(RhinoReason.Missing), _ => IO.pure(widget.View is not ViewScope.Every))
+        => RhinoDoc.FromRuntimeSerialNumber(model) is { IsClosing: false } document
+            ? widget.Host(item).Shows(document, viewport).Map(static shown => !shown)
             : IO.pure(value: false);
 
     private bool Active(Presentation view)
@@ -305,8 +299,7 @@ internal sealed class WidgetInstances<TState>(
             .IfNone(unitIO);
 
     private IO<HashMap<Key, WidgetPresentation>> Positioned(Option<Presentation> prior, Presentation next)
-        => from model in IO.lift(() => next.Model.Bind(serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))
-               .Filter(static doc => !doc.IsClosing)))
+        => from model in IO.lift(() => next.Model.Bind(RhinoDoc.Live))
            let rows = model.IsSome ? next.Visible : HashMap<Key, Row>()
            from removed in Calls.Each(toSeq(_shown.Value.AsIterable()).Filter(pair => prior.IsNone
                    || !rows.Find(pair.Key).Exists(row => ReferenceEquals(row.Solve, pair.Value.Value.Solve)))
@@ -329,11 +322,7 @@ internal sealed class WidgetInstances<TState>(
            let serial = model.RuntimeSerialNumber
            let source = Edits(Owner, [new EditScope(this, Some((solve, serial, ticket)))], HostEvent.Empty<Unit>().Feed)
            let mount = new WidgetSource<TState>.State(source,
-               new WidgetHost.Overlay {
-                   Document = Some(model), Owner = Some(Owner.InstanceId), View = widget.View,
-                   Viewport = widget.Viewport.Map<Func<ViewportRef, bool>>(filter => view => filter(solve.Item, view)),
-                   UseManaged = widget.UseManaged
-               }) {
+               widget.Host(solve.Item) with { Document = Some(model), Owner = Some(Owner.InstanceId) }) {
                Presence = IO.lift(() => At(solve).Map(row => row.Presence with {
                    Enabled = row.Preview.Wires ? Interactive(row.Solve, serial) : row.Presence.Enabled,
                    Project = drawing => row.Preview.Project(row.Presence.Project(drawing), row.Presence.StyleSheet, row.MarksFor),
@@ -356,15 +345,13 @@ internal sealed class WidgetInstances<TState>(
         MetaData metadata = row.Item.Metadata.IfNone(MetaData.Empty);
         WidgetMarks marks = preview.Marks(metadata, preview.Overrides.Find(row.Origin.InstanceId));
         WidgetPresence baseline = WidgetPresence.Shown with { Visible = preview.Visible && !marks.Hidden, Enabled = !marks.Hidden };
-        WidgetPresentation<TState> context = new(row.Item, row.State, baseline) {
+        WidgetPresentation<TState> shown = widget.Present(new(row.Item, row.State, baseline) {
             Selected = preview.Selected, DrawWires = preview.Wires, DrawMeshes = preview.Meshes, DisplayStyle = preview.Style,
-        };
-        WidgetPresence authored = widget.Present(context);
-        (bool wires, bool faces) = widget.Layers(context);
-        WidgetPreview layers = preview with { Wires = preview.Wires && wires, Meshes = preview.Meshes && faces };
-        return new(row, layers, authored with {
-            Visible = authored.Visible && baseline.Visible && (layers.Wires || layers.Meshes),
-            Enabled = authored.Enabled && baseline.Enabled,
+        });
+        WidgetPreview layers = preview with { Wires = preview.Wires && shown.DrawWires, Meshes = preview.Meshes && shown.DrawMeshes };
+        return new(row, layers, shown.Presence with {
+            Visible = shown.Presence.Visible && baseline.Visible && (layers.Wires || layers.Meshes),
+            Enabled = shown.Presence.Enabled && baseline.Enabled,
         }, marks, row.Bindings.Map(binding => preview.Marks(binding.Meta.IfNone(metadata), preview.Overrides.Find(binding.Parameter.InstanceId))));
     }
 
@@ -390,7 +377,7 @@ internal sealed class WidgetInstances<TState>(
             ObjectSolutionState state = Owner.State;
             return SolvedRows(state.Data).Filter(row => Current(row, state) && At(row)
                 .Map(static held => held.Presence.Enabled)
-                .IfNone(() => widget.Present(new WidgetPresentation<TState>(row.Item, row.State, WidgetPresence.Shown)).Enabled));
+                .IfNone(() => widget.Present(new WidgetPresentation<TState>(row.Item, row.State, WidgetPresence.Shown)).Presence.Enabled));
         }
     }
 
@@ -408,7 +395,7 @@ internal sealed class WidgetInstances<TState>(
            let values = link.Link.Split(state)
            let basis = Equals(state, row.Linked) ? values : link.Link.Split(row.Linked)
            from channel in toSeq(values.Index())
-           select new Knob(Keyed(row, link.Link, channel.Index), Indexed(row.Ordinal, link.Position, channel.Index), link.Link.Caption,
+           select new Knob(Keyed(row, link.Link, channel.Index), link.Link.Caption,
                channel.Item.Value, channel.Item.Scale) {
                Basis = basis.At(channel.Index).Map(static part => part.Value).IfNone(channel.Item.Value),
                Format = (format, value) => link.Link.Formatted(state, channel.Index, value, format),
@@ -416,28 +403,26 @@ internal sealed class WidgetInstances<TState>(
 
     private Fin<TState> Moved(Instance<TState> row, PoseFrame sample, double progress)
         => _links.Filter(link => row.Bindings.Find(link.Link.Key).Exists(static binding => binding.Local)).FoldM(row.Linked, (current, link) =>
-            link.Link.Posed(row.Linked, current, progress, component => sample.Values(Keyed(row, link.Link, component),
-                Indexed(row.Ordinal, link.Position, component)))).As();
+            link.Link.Posed(row.Linked, current, progress, component => sample.Values(Keyed(row, link.Link, component)))).As();
 
     private KnobAt Keyed(Instance<TState> row, WidgetLink<TState> link, int component)
         => row.Item.Identity.Match(
             Some: _ => new KnobAt(_portKey, link.Key.Identifier, row.Identity.Identifier, 0, component),
             None: () => new KnobAt(_portKey, link.Key.Identifier, row.Item.Address.Path.ToString(), row.Item.Address.Item, component));
 
-    private KnobOrdinal Indexed(Coverage at, int position, int component) => new(display, position, at.TwigIndex, at.ItemIndex, component);
-
     // --- [EDITS]
 
     private static StateSource<TState> Edits(Component owner, Seq<EditScope> scopes, Source<Unit> changed)
-        => StateSource.Keyed(IO.lift(() => scopes.Bind(static scope => scope.Rows.Map(static row => new Target<TState>(row.Selection, row.State))).Strict()).OnMainThread,
-            changed, commit => Committed(owner, scopes, commit), atomic: true) with {
+        => new(IO.lift(() => scopes.Bind(static scope => scope.Rows.Map(static row => new Target<TState>(row.Selection, row.State))).Strict()).OnMainThread,
+            changed, commit => Committed(owner, scopes, commit)) {
+            Atomic = true,
             Locked = IO.lift(() => toHashSet(scopes.Bind(static scope => scope.Locked))).OnMainThread,
         };
 
-    private static IO<Unit> Committed(Component owner, Seq<EditScope> scopes, KeyedCommit<TState> commit) {
+    private static IO<Unit> Committed(Component owner, Seq<EditScope> scopes, Commit<TState> commit) {
         HashSet<Key> requested = commit.Selection.IfNone(() => toHashSet(scopes.Bind(static scope => scope.Rows.Map(static row => row.Selection))));
         return (from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
-                from applied in DocumentEdit.Apply(document, new VerbNoun(commit.Name, owner.Nomen.Name), () => {
+                from edited in document.Edit((commit.Name, owner.Nomen.Name), IO.lift(() => {
                     Seq<(EditScope Scope, Seq<Instance<TState>> Rows)> current = scopes.Map(scope =>
                         (Scope: scope, Rows: scope.Rows.Filter(row => requested.Contains(row.Selection)).Strict())).Strict();
                     Guid gesture = Guid.NewGuid();
@@ -445,12 +430,12 @@ internal sealed class WidgetInstances<TState>(
                                held.Rows.Map(static row => row.Selection)))), RhinoReason.Declined, owner.InstanceId)
                            from edits in current.Traverse(held => held.Scope.Widget.Planned(held.Rows, commit, held.Scope.Owns, gesture)).As()
                            select edits.Flatten().Strict();
-                })
+                }))
                 select unit).OnMainThread;
     }
 
     private Fin<Seq<DocumentEdit>> Planned(
-        Seq<Instance<TState>> rows, KeyedCommit<TState> commit, Func<Instance<TState>, bool> owns, Guid gesture)
+        Seq<Instance<TState>> rows, Commit<TState> commit, Func<Instance<TState>, bool> owns, Guid gesture)
         => from admitted in Fault.Unless(rows.ForAll(owns), RhinoReason.Declined, Owner.InstanceId)
            from states in rows.Traverse(row => commit.Change(row.Selection, row.State).Map(after => (Before: row, After: after))).As()
            let changes = states.Filter(static row => !Equals(row.Before.State, row.After)).Strict()
@@ -466,10 +451,10 @@ internal sealed class WidgetInstances<TState>(
                let first = bindings[0].Binding
                from shared in Fault.Unless(bindings.ForAll(row => ReferenceEquals(first.Parameter, row.Binding.Parameter)
                    && ReferenceEquals(first.Persistent, row.Binding.Persistent)), RhinoReason.Mismatched, link.Link.Key)
-               from assignments in link.Link.Stored(first, bindings.Map(static row => (row.Site, row.After)), gesture)
-               select assignments).As()
+               from stored in link.Link.Stored(first, bindings.Map(static row => (row.Site, row.After)), gesture)
+               select stored).As()
            from valid in Fault.Unless(rows.ForAll(owns), RhinoReason.Declined, Owner.InstanceId)
-           select edits.Flatten().Strict();
+           select edits.Strict();
 
     // --- [VALIDITY]
 

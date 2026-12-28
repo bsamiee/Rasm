@@ -16,12 +16,12 @@ extension FinishingEffect {
 
     @MemberwiseInit(.public) public struct Depth: Sendable {
         public var texture: any MTLTexture
-        public var coding: metal_depth_coding? = nil
+        public var coding: shading_camera_depth? = nil
         public var discontinuity: Float = 0.01
 
         fileprivate var gap: Float { discontinuity.isFinite ? max(Float.ulpOfOne, discontinuity) : 0.01 }
 
-        fileprivate func view(from camera: ViewportCamera) throws(RenderingError) -> metal_depth_view {
+        fileprivate func view(from camera: Camera) throws(RenderingError) -> shading_camera_view {
             var view = try camera.view(width: texture.width, height: texture.height)
             view.depth = coding ?? view.depth
             return view
@@ -35,57 +35,7 @@ extension FinishingEffect {
                 default: throw .unmet(.pixelFormat(texture.pixelFormat))
                 }
             let constants: FunctionConstants = [Int(reprojection_constant_depth_buffer): .uint32(isBuffer ? 1 : 0), Int(reprojection_constant_depth_picture): .uint32(isBuffer ? 0 : 1)]
-            return Pass(kernel, bindings: Pass.bindings(textures, buffers: buffers), library: .rendering, constants: constants, grid: grid)
-        }
-    }
-
-    @MemberwiseInit(.public) public struct Light: Equatable, Sendable {
-        public enum Emitter: Equatable, Sendable {
-            case directional(toward: SIMD3<Float>)
-            case point(position: SIMD3<Float>, range: Float)
-        }
-
-        public var emitter: Emitter
-        public var radiance: SIMD3<Float>
-        public var angularRadius: Float = 0
-        public var shadowDistance: Float = 0
-        public var rim: Float = 0
-
-        fileprivate func record() throws(RenderingError) -> Relight_lamp {
-            let (place, range, isPlaced) =
-                switch emitter {
-                case .directional(let toward): (toward, Float(0), toward.isFinite && simd_length_squared(toward) > 0)
-                case .point(let position, let range): (position, range, position.isFinite && range.isFinite && range > 0)
-                }
-            try RenderingError.require(isPlaced && radiance.isFinite && radiance.min() >= 0 && [angularRadius, shadowDistance, rim].allSatisfy(\.isFinite), .parameters)
-            return Relight_lamp(
-                place: .init(place), range: range, radiance: .init(radiance), angular_radius: simd_clamp(angularRadius, 0, 1), shadow_distance: max(0, shadowDistance), rim: simd_clamp(rim, 0, 1))
-        }
-    }
-
-    @MemberwiseInit(.public) public struct Relight: ComputeEffect {
-        public var depth: Depth
-        public var camera: ViewportCamera
-        public var lights: [Light]
-        public var roughness: Float
-        public var priorIllumination: Float
-        public var shadowBias: Float
-        public var normals: (any MTLTexture)? = nil
-        public var albedo: (any MTLTexture)? = nil
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            try textures.destination.requireExtent(of: [source, depth.texture, normals, albedo].compactMap(\.self))
-            try RenderingError.require([roughness, priorIllumination, shadowBias].allSatisfy(\.isFinite) && priorIllumination > 0 && shadowBias >= 0, .parameters)
-            try RenderingError.require(lights.count <= Int(relight_most_lights), .capacity(lights.count, limit: Int(relight_most_lights)))
-            let lamps = try lights.map { light throws(RenderingError) in try light.record() }
-            let record = try Depth_relight(
-                view: depth.view(from: camera), discontinuity: depth.gap, shadow_bias: shadowBias, roughness: simd_clamp(roughness, 0, 1), prior_illumination: priorIllumination,
-                lights: UInt32(lamps.count), has_normals: normals == nil ? 0 : 1, has_albedo: albedo == nil ? 0 : 1)
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, _ throws(RenderingError) in
-                [try depth.pass("depth_relight", textures: [output, input, depth.texture, normals, albedo], buffers: [.value(record), .array(lamps.isEmpty ? [Relight_lamp()] : lamps)])]
-            }
+            return Pass(kernel, bindings: Pass.bindings(textures, buffers: buffers), library: .imaging, constants: constants, grid: grid)
         }
     }
 
@@ -93,8 +43,8 @@ extension FinishingEffect {
         private static let mostTile = 64
 
         public var depth: Depth
-        public var current: ViewportCamera
-        public var previous: ViewportCamera
+        public var current: Camera
+        public var previous: Camera
         public var shutterAngle: Angle
         public var maximumRadius: Float
         public var taps: UInt8
@@ -129,7 +79,7 @@ extension FinishingEffect {
                     maxima: try allocator.texture(width: tiles.width, height: tiles.height, pixelFormat: .rgba32Float, label: "Finishing.CameraVelocityMaxima")
                 )
             }
-            let (now, before) = (try depth.view(from: current), try depth.view(from: previous))
+            let (now, before) = (try depth.view(from: current), try depth.view(from: previous.measured(from: current.origin)))
             let velocity = Frame_motion(current: now, previous: before.camera, objects: 0)
             let blur = Camera_blur(
                 depth: now.depth, discontinuity: depth.gap,
@@ -137,7 +87,8 @@ extension FinishingEffect {
                     shutter: metal_shutter(exposure: shutter, interval: 1, opening: max(0, opening), closing: max(0, closing), phase: phase, readout: readout),
                     reach: min(maximumRadius, Float(max(width, height))), taps: UInt32(taps), tile: UInt32(side), frame: frame))
             let group = MTLSize(width: Int(reprojection_tile_lanes), height: 1, depth: 1)
-            return try velocity.passes(from: depth.texture, into: motion.velocity) + [
+            return try [
+                .plan(Frame_history.live.plan(seeing: velocity, reading: [.depth: depth.texture], writing: [.motion: motion.velocity])),
                 depth.pass("camera_motion_maximum", textures: [motion.maxima, motion.velocity, depth.texture], buffers: [.value(blur)], grid: .threadgroups(tiles, threadsPerThreadgroup: group)),
                 depth.pass("camera_motion_blur", textures: [destination, source, motion.velocity, motion.maxima, depth.texture], buffers: [.value(blur)])
             ]
@@ -217,7 +168,7 @@ extension FinishingEffect {
                 input, output, graph throws(RenderingError) in
                 switch (haze, share) {
                 case (.depth(let distances, let density), let share?):
-                    let measured = Pass("imaging_depth_veil", bindings: Pass.bindings([share, distances], buffers: [.value(Depth_veil(density: density))]), library: .rendering)
+                    let measured = Pass("imaging_depth_veil", bindings: Pass.bindings([share, distances], buffers: [.value(Depth_veil(density: density))]), library: .imaging)
                     let refined = try refinement.map { filter throws(RenderingError) in
                         let veil = try textures.session.resources(of: GuidedFilter.self, for: (share.width, share.height), in: graph) { allocator throws(RenderingError) in
                             try allocator.texture(width: share.width, height: share.height, pixelFormat: .r16Float, label: "Finishing.VeilRefined")

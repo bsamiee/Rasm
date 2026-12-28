@@ -3,6 +3,7 @@
 #include <span>
 #include <vector>
 
+#include "graphics/materials/unit_lists.h"
 #include "graphics/shading/primitives.h"
 #include "unit_list.h"
 
@@ -14,6 +15,7 @@ namespace graphics::materials {
 
 struct Unit_count {
     std::vector<material_unit_tally> tallies;
+    std::vector<material_unit_order> orders;
     packed_float2 narrowest;
 };
 

@@ -2,7 +2,7 @@ project(rasm-test-metal LANGUAGES CXX OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-include("${CMAKE_SOURCE_DIR}/.config/cmake/metallib.cmake")
+include(metallib)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -27,22 +27,29 @@ target_sources(rasm-test-metal INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES com
 set_source_files_properties(compute_harness.hpp image.hpp PROPERTIES LANGUAGE OBJCXX)
 target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-test-catch2 rasm-shading)
 
+add_library(rasm-test-operations INTERFACE)
+target_sources(rasm-test-operations INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES operation.hpp pictures.hpp)
+set_source_files_properties(operation.hpp pictures.hpp PROPERTIES LANGUAGE OBJCXX)
+target_link_libraries(rasm-test-operations INTERFACE rasm-test-metal rasm-graphics)
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [EXECUTABLES]
 
 function(add_metal_executable target)
-    cmake_parse_arguments(PARSE_ARGN metal "" "LISTING" "SOURCES;LIBRARIES;OPTIONS")
-    add_folder_executable(${target} SOURCES ${metal_SOURCES} LIBRARIES rasm-test-metal-compute ${metal_LIBRARIES})
+    cmake_parse_arguments(PARSE_ARGN metal "" "LISTING" "LIBRARIES;OPTIONS")
+    add_folder_executable(${target} LIBRARIES ${metal_LIBRARIES})
     file(GLOB_RECURSE units CONFIGURE_DEPENDS "*.metal")
     set(kernels "")
     set(providers "")
     foreach(library IN LISTS metal_LIBRARIES)
-        get_property(type TARGET ${library} PROPERTY TYPE)
         get_property(provided TARGET ${library} PROPERTY SOURCE_SET_kernels)
         if(TARGET ${library}_metallib)
-            target_compile_definitions(${target} PRIVATE "LIBRARY_SHADERS=\"$<TARGET_FILE_DIR:${library}>/${library}.metallib\"")
-        elseif(provided AND NOT type STREQUAL SHARED_LIBRARY)
+            string(REGEX REPLACE "^[^-]+-" "" shaders "${library}_shaders")
+            string(MAKE_C_IDENTIFIER "${shaders}" shaders)
+            string(TOUPPER "${shaders}" shaders)
+            target_compile_definitions(${target} PRIVATE "${shaders}=\"$<TARGET_FILE_DIR:${library}>/${library}.metallib\"")
+        elseif(provided)
             list(APPEND kernels ${provided})
             list(APPEND providers ${library})
         endif()
@@ -59,39 +66,56 @@ function(add_metal_executable target)
 endfunction()
 
 function(add_metal_benchmark target)
-    add_metal_executable(${target} SOURCES "*.mm" ${ARGN})
+    add_metal_executable(${target} ${ARGN})
     target_link_libraries(${target} PRIVATE rasm-bench-metal)
 endfunction()
 
 # --- [CASES]
 
 function(discover_metal_cases target)
-    cmake_parse_arguments(PARSE_ARGN cases "" "SPEC" "")
-    string(JOIN [=[\\\\$<SEMICOLON>]=] validation MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1)
     target_link_libraries(${target} PRIVATE rasm-test-metal)
+    string(JOIN [=[\\\\$<SEMICOLON>]=] validation MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1)
+    set(ends "${target}::ends")
     discover_cases(
         ${target}
-        SPEC "${cases_SPEC}~[native]"
+        SPEC "[ends]"
         RESOURCE_LOCK
         gpu
+        FIXTURES_SETUP
+        "${ends}"
+        ${ARGN}
+    )
+    discover_cases(
+        ${target}
+        SPEC "~[ends][native]"
+        RESOURCE_LOCK
+        gpu
+        FIXTURES_REQUIRED
+        "${ends}"
+        ${ARGN}
+    )
+    discover_cases(
+        ${target}
+        SPEC "~[ends]~[native]"
+        RESOURCE_LOCK
+        gpu
+        FIXTURES_REQUIRED
+        "${ends}"
         ENVIRONMENT
         "${validation}"
-        ${cases_UNPARSED_ARGUMENTS}
+        ${ARGN}
     )
-    discover_cases(${target} SPEC "${cases_SPEC}[native]" RESOURCE_LOCK gpu ${cases_UNPARSED_ARGUMENTS})
 endfunction()
 
 function(add_metal_suite target)
     cmake_parse_arguments(PARSE_ARGN suite "" "TIMEOUT" "")
-    add_metal_executable(${target} SOURCES "*_test.mm" ${suite_UNPARSED_ARGUMENTS})
+    add_metal_executable(${target} ${suite_UNPARSED_ARGUMENTS})
     if(NOT CMAKE_DISABLE_PRECOMPILE_HEADERS)
         target_precompile_headers(${target} REUSE_FROM rasm-test-metal-tests)
     endif()
-    set(timeout "")
-    if(DEFINED suite_TIMEOUT)
-        set(timeout TIMEOUT ${suite_TIMEOUT})
-    endif()
-    discover_metal_cases(${target} ${timeout})
+    set(limit ${suite_TIMEOUT})
+    list(TRANSFORM limit PREPEND "TIMEOUT;")
+    discover_metal_cases(${target} ${limit})
 endfunction()
 
 # --- [TESTS] ----------------------------------------------------------------------------

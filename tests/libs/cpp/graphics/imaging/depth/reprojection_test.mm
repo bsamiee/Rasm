@@ -21,7 +21,7 @@ namespace imaging {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr metal_depth_coding metered{.scale = 1.0F, .offset = 0.0F, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0U};
+constexpr shading_camera_depth metered{.scale = 1.0F, .offset = 0.0F, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0U};
 constexpr std::array depth_picture{
     test::metal::Function_constant{.index = reprojection_constant_depth_buffer, .value = 0U}, test::metal::Function_constant{.index = reprojection_constant_depth_picture, .value = 1U}
 };

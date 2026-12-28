@@ -326,6 +326,7 @@ h2, h3 { break-after: avoid; }
 <span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>&lt;<span class="kw">Target</span> <span class="ot">Name=</span><span class="st">&quot;IndexCatalog&quot;</span> <span class="ot">DependsOnTargets=</span><span class="st">&quot;WriteIndexes&quot;</span> <span class="ot">Returns=</span><span class="st">&quot;@(CatalogIndex)&quot;</span> /&gt;</span></code></pre></div>
 <ul>
 <li>Transform of the inputs as <code>Outputs</code> pairs each file with its own result, so one changed source copies one file</li>
+<li>Plain paths beside the transform in <code>Inputs</code> (a script, a tool) rerun every pair once they change</li>
 <li><code>DestinationFiles</code> returns every row, copied or current. <code>CopiedFiles</code> lists what the task copied, and the index would lose the rest</li>
 <li><code>%(StagedAsset.IndexPath)</code> in <code>Outputs</code> runs the target once per locale, each run seeing the rows of its bucket</li>
 <li><code>%()</code> inside a transform reads each row and starts no batch</li>

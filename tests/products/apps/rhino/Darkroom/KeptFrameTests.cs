@@ -4,6 +4,8 @@ using CommunityToolkit.HighPerformance;
 using Darkroom.Pictures;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents.Events;
@@ -14,8 +16,6 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
@@ -128,7 +128,7 @@ public sealed class KeptFrameTests(Studio studio) {
             from shrunk in proxy.Read(RenderWindow.StandardChannels.RGBA)
             from shrunkDepth in proxy.Read(Depth)
             from added in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-            from stamp in DocumentEvents.Stamp(doc)
+            from stamp in DocumentStamp.Of(doc)
             from sized in IO.lift(prior.Camera.Cropped(region))
             from tile in RenderFrame.Create(doc, sized)
             from channels in tile.Add(prior.Channels)

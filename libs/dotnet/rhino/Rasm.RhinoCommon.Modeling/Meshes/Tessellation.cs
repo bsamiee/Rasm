@@ -9,7 +9,19 @@ namespace Rasm.RhinoCommon.Modeling.Meshes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
-    public sealed record Meshed : Tessellation { public Option<MeshingParameters> Meshing { get; init; } }
+    public sealed record Meshed : Tessellation {
+        public Option<MeshingParameters> Meshing { get; init; }
+        public bool Join { get; init; }
+
+        internal IO<Seq<Mesh>> Joined(Conditions conditions, Seq<Mesh> faces)
+            => faces.Count < 2 || !Join ? IO.pure(faces) :
+                (from parts in Scopes.Acquired(IO.pure(faces))
+                 from whole in Scopes.Transfer(static () => new Mesh(), joined =>
+                     from appended in IO.lift(() => joined.Append(parts))
+                     from aligned in Calls.Accepted(() => joined.Vertices.Align(conditions.Tolerances.Absolute, onlyNaked: true, average: false) >= 0)
+                     select joined)
+                 select Seq(whole)).Bracket();
+    }
 
     public sealed record Density(int Level) : Tessellation;
 
@@ -28,7 +40,7 @@ public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
                     .Bracket()
                     .Map(static mesh => Seq(mesh)),
                 _ => IO.fail<Seq<Mesh>>(Fault.Of(RhinoReason.Mismatched, source.ObjectType)),
-            }),
+            }).Bind(faces => meshed.Joined(conditions, faces)),
             (Curvature curvature, _) =>
                 (from brep in BrepConversion.Scoped(source)
                  from meshing in curvature.Meshing.Match(Some: static parameters => IO.pure(parameters), None: static () => use(static () => MeshingParameters.DefaultAnalysisMesh))

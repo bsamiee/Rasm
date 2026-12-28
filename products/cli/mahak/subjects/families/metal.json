@@ -5,12 +5,43 @@
         "width": 0.05,
         "formed": [
             { "stage": "material_alloy", "base": "aluminum" },
-            { "stage": "material_finish", "base": "bead_blasted" },
+            { "stage": "material_metal_finish", "base": "bead_blast", "waves": ["sheet"], "seed": 180, "name": "beads" },
             { "stage": "material_foaming", "base": "closed_cell_metal" }
         ]
     },
-    { "name": "ambientcg-metal-046b", "reference": "Metal 046B_ambientCG", "width": 0.5, "formed": [{ "stage": "material_treated_metal", "base": "hot_rolled_steel" }] },
-    { "name": "substance-cross-brushed-copper", "reference": "Cross Brushed Copper_Substance", "width": 1.0, "formed": [{ "stage": "material_metal", "base": "crosshatched_copper" }] },
+    {
+        "name": "ambientcg-metal-046b",
+        "reference": "Metal 046B_ambientCG",
+        "width": 0.5,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "mill_scale" }] }
+        ]
+    },
+    {
+        "name": "substance-cross-brushed-copper",
+        "reference": "Cross Brushed Copper_Substance",
+        "width": 1.0,
+        "formed": [
+            { "stage": "material_alloy", "base": "copper" },
+            {
+                "stage": "material_metal_finish",
+                "base": "crosshatch",
+                "waves": [
+                    { "amplitude": 1.2e-5, "wavelength": 0.0025, "stretch": 8.0 },
+                    { "amplitude": 1e-5, "wavelength": 0.02, "stretch": 0.125 },
+                    { "amplitude": 4e-6, "wavelength": 0.025, "stretch": 2.0 }
+                ],
+                "seed": 160,
+                "name": "first"
+            },
+            { "stage": "material_metal_finish", "base": "crosshatch_back", "seed": 161, "name": "second" },
+            { "stage": "material_scratches", "base": "ticks" },
+            { "stage": "material_tarnish", "base": "fresh" },
+            { "stage": "material_fingerprints", "base": "carried" }
+        ]
+    },
     {
         "name": "polyhaven-corrugated-iron",
         "reference": "Corrugated Iron_Poly Haven",
@@ -18,7 +49,7 @@
         "formed": [
             { "stage": "material_profile", "base": "corrugated" },
             { "stage": "material_alloy", "base": "zinc" },
-            { "stage": "material_finish", "base": "rolled" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
             { "stage": "material_corrosion", "base": "white_rust" }
         ]
     },
@@ -28,19 +59,33 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_profile", "base": "lapped_plates" },
-            { "stage": "material_treated_metal", "base": "painted_plate" }
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "plate_blue" }] },
+            { "stage": "material_metal_finish", "base": "scuffing" }
         ]
     },
-    { "name": "ambientcg-painted-metal-004", "reference": "Painted Metal 004_ambientCG", "width": 0.5, "formed": [{ "stage": "material_treated_metal", "base": "scratched_red" }] },
+    {
+        "name": "ambientcg-painted-metal-004",
+        "reference": "Painted Metal 004_ambientCG",
+        "width": 0.5,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "grit_blast", "waves": ["sheet"], "seed": 240 },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "chipped_red" }] },
+            { "stage": "material_metal_finish", "base": "scoring" }
+        ]
+    },
     {
         "name": "ambientcg-chainmail-004",
         "reference": "Chainmail 004_ambientCG",
-        "width": 0.15,
+        "width": 0.081,
         "formed": [
-            { "stage": "material_mail", "base": "riveted" },
+            { "stage": "material_mail", "base": "flat_riveted" },
             { "stage": "material_alloy", "base": "chromium" },
-            { "stage": "material_finish", "base": "scuffed" },
-            { "stage": "material_tarnish", "base": "straw", "thickness": 4e-8 },
+            { "stage": "material_metal_finish", "base": "buff", "waves": ["sheet", "buffed"], "roughness": 0.13, "mottle": 0.9, "mottle_size": 0.05, "haze": 0.15, "haze_spread": 0.3, "seed": 270, "name": "buff" },
+            { "stage": "material_metal_finish", "base": "handling", "seed": 271, "name": "handling" },
+            { "stage": "material_tarnish", "base": "straw", "thickness": 0.04 },
             { "stage": "material_corrosion", "base": "flash_rust", "age": 0.02 }
         ]
     },
@@ -51,18 +96,27 @@
         "formed": [
             { "stage": "material_stamping", "base": "tread_grate" },
             { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_finish", "base": "rolled" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
             { "stage": "material_corrosion", "base": "pitted_rust" }
         ]
     },
-    { "name": "polyhaven-green-metal-rust", "reference": "Green Metal Rust_Poly Haven", "width": 1.0, "formed": [{ "stage": "material_painted_metal", "base": "weathered_steel" }] },
+    {
+        "name": "polyhaven-green-metal-rust",
+        "reference": "Green Metal Rust_Poly Haven",
+        "width": 1.0,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground" },
+            { "stage": "material_painted_metal", "base": "weathered_steel" }
+        ]
+    },
     {
         "name": "ambientcg-rust-004",
         "reference": "Rust 004_ambientCG",
         "width": 0.4,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_finish", "base": "rolled" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
             { "stage": "material_corrosion", "base": "pitted_rust" }
         ]
     },
@@ -72,7 +126,7 @@
         "width": 2.1999998092651367,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_finish", "base": "rolled" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
             { "stage": "material_corrosion", "base": "weathering_steel_10_years" }
         ]
     },
@@ -82,7 +136,9 @@
         "width": 0.4,
         "formed": [
             { "stage": "material_stamping", "base": "teardrop" },
-            { "stage": "material_treated_metal", "base": "hot_rolled_steel" }
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "mill_scale" }] }
         ]
     },
     {
@@ -90,9 +146,9 @@
         "reference": "Battered Nickel_Substance",
         "width": 1.0,
         "formed": [
-            { "stage": "material_dents", "base": "battered" },
+            { "stage": "material_marks", "base": "battered" },
             { "stage": "material_alloy", "base": "nickel" },
-            { "stage": "material_finish", "base": "grit_blasted" }
+            { "stage": "material_metal_finish", "base": "grit_blast", "waves": ["sheet"], "seed": 240, "name": "grit" }
         ]
     },
     {
@@ -101,8 +157,8 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "gold" },
-            { "stage": "material_finish", "base": "mirror" },
-            { "stage": "material_crumpling", "base": "foil" }
+            { "stage": "material_metal_finish", "base": "buff", "waves": ["sheet", "buffed"], "seed": 110, "name": "buff" },
+            { "stage": "material_folding", "base": "foil" }
         ]
     },
     {
@@ -111,7 +167,8 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "stainless_steel" },
-            { "stage": "material_finish", "base": "satin" },
+            { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
+            { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
             { "stage": "material_tarnish", "base": "straw" }
         ]
     },
@@ -121,7 +178,8 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_finish", "base": "satin" },
+            { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
+            { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
             { "stage": "material_tarnish", "base": "blued" }
         ]
     },
@@ -131,9 +189,25 @@
         "width": 0.5,
         "formed": [
             { "stage": "material_stamping", "base": "teardrop" },
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground" },
             { "stage": "material_painted_metal", "base": "weathered_steel" },
-            { "stage": "material_dust", "base": "household" }
+            { "stage": "material_dust", "base": "household", "up": [0.0, 0.0, 1.0] }
         ]
     },
-    { "name": "substance-random-brushed-titanium", "reference": "Random Brushed Titanium_Substance", "width": 1.0, "formed": [{ "stage": "material_metal", "base": "angel_hair_titanium" }] }
+    {
+        "name": "substance-random-brushed-titanium",
+        "reference": "Random Brushed Titanium_Substance",
+        "width": 1.0,
+        "formed": [
+            { "stage": "material_alloy", "base": "titanium" },
+            { "stage": "material_metal_finish", "base": "angel_hair", "waves": [{ "amplitude": 5e-6, "wavelength": 0.018, "stretch": 1.0 }], "tool": { "removal": 5e-6 }, "seed": 170, "name": "first" },
+            { "stage": "material_metal_finish", "base": "angel_hair", "seed": 171, "name": "second" },
+            { "stage": "material_metal_finish", "base": "angel_hair", "seed": 172, "name": "third" },
+            { "stage": "material_metal_finish", "base": "angel_hair", "seed": 173, "name": "fourth" },
+            { "stage": "material_scratches", "base": "ticks" },
+            { "stage": "material_tarnish", "base": "passive_titanium" },
+            { "stage": "material_fingerprints", "base": "carried" }
+        ]
+    }
 ]

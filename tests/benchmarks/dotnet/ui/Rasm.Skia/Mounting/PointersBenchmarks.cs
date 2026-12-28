@@ -1,7 +1,7 @@
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using Rasm.Skia.Input;
 using Rasm.Skia.Mounting;
 using SkiaSharp;

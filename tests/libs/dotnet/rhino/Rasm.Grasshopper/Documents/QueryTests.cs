@@ -34,13 +34,14 @@ public sealed class QueryTests {
                 Assert.True(Connections.Connect(gate, behind, ActionList.Empty));
                 Assert.True(Connections.Connect(behind, graph.Component.Parameters.Input(0), ActionList.Empty));
             })
-            let downstream = new ObjectQuery.Related(new ObjectQuery.Ids(outlet.InstanceId), Relationship.Outputs)
+            let start = new ObjectQuery(outlet)
+            let downstream = start.Related(Relationship.Outputs)
             from observed in IO.lift(() => {
-                Assert.Empty((downstream with { Depth = 0 }).Find(graph.Document));
+                Assert.Empty(start.Related(Relationship.Outputs, depth: 0).Find(graph.Document));
                 Assert.Equal(new[] { gate.InstanceId, bypass.InstanceId }.Order(),
-                    (downstream with { Depth = 1 }).Find(graph.Document).Select(static item => item.InstanceId).Order());
-                Assert.Same(bypass, Assert.Single((downstream with { Through = item => item != gate }).Find(graph.Document)));
-                Assert.Same(behind, Assert.Single((downstream with { By = Relationship.Inputs, Depth = 1 }).Find(graph.Document)));
+                    start.Related(Relationship.Outputs, depth: 1).Find(graph.Document).Select(static item => item.InstanceId).Order());
+                Assert.Same(bypass, Assert.Single(start.Related(Relationship.Outputs, through: item => item != gate).Find(graph.Document)));
+                Assert.Same(behind, Assert.Single(start.Related(Relationship.Inputs, depth: 1).Find(graph.Document)));
                 Assert.Equal(new[] { gate.InstanceId, bypass.InstanceId, behind.InstanceId }.Order(),
                     downstream.Find(graph.Document).Select(static item => item.InstanceId).Order());
             })
@@ -68,9 +69,9 @@ public sealed class QueryTests {
                 rows[0].Selection = ObjectSelection.Selected;
                 rows[1].Selection = ObjectSelection.Selected;
             })
-            let matching = new ObjectQuery.Both(new ObjectQuery.Matching("BAY-?"), new ObjectQuery.Where(item => item != rows[4]))
-            let included = new ObjectQuery.Either(matching, new ObjectQuery.Ids(rows[1].InstanceId, rows[1].InstanceId, rows[2].InstanceId))
-            from changed in new ObjectQuery.Except(included, new ObjectQuery.Ids(rows[3].InstanceId)).Select(document, mode)
+            let matching = ObjectQuery.Matching("BAY-?") & ObjectQuery.Everything.Where(item => item != rows[4])
+            let included = matching | new ObjectQuery(Seq(rows[1].InstanceId, rows[1].InstanceId, rows[2].InstanceId))
+            from changed in (included - new ObjectQuery(rows[3])).Select(document, mode)
             from observed in IO.lift(() => {
                 Assert.Equal(changes, changed);
                 Assert.Equal(selected, rows.Index().Where(static pair => pair.Item.Selected).Select(static pair => pair.Index));
@@ -94,8 +95,8 @@ public sealed class QueryTests {
             let start = new PointF(box.Left - 1, box.Top - 1)
             let end = new PointF(box.Center.X, box.Bottom + 1)
             from observed in IO.lift(() => {
-                Assert.Empty(new ObjectQuery.Region(new WindowSelection(start).Adapt(end)).Find(document));
-                Assert.Same(relay, Assert.Single(new ObjectQuery.Region(new WindowSelection(end).Adapt(start)).Find(document)));
+                Assert.Empty(ObjectQuery.Within(new WindowSelection(start).Adapt(end)).Find(document));
+                Assert.Same(relay, Assert.Single(ObjectQuery.Within(new WindowSelection(end).Adapt(start)).Find(document)));
             })
             select unit).Bracket().OnMainThread);
 }

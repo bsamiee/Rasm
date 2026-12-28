@@ -160,6 +160,11 @@ public struct EffectContext: Equatable, Sendable {
 
     public func isContentEqual(to other: Self) -> Bool { contentIdentity == other.contentIdentity }
 
+    internal func cycle(_ perSecond: Double, offset: Double = 0) -> Double {
+        let turns = time * perSecond + offset
+        return turns.isFinite ? turns - turns.rounded(.down) : 0
+    }
+
     internal func size(of texture: any MTLTexture) -> CGSize { CGSize(width: CGFloat(texture.width) * pixelLength, height: CGFloat(texture.height) * pixelLength) }
 
     internal func withTime(

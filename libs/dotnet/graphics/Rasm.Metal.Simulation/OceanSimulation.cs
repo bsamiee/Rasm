@@ -5,9 +5,7 @@ namespace Rasm.Metal.Simulation;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed unsafe class OceanSimulation : SolverState {
-    private OceanSimulation(SimulationLibrary library, nint state) : base(library, state) { }
-
-    protected override void Destroy(nint value) => NativeMethods.simulation_ocean_destroy((simulation_ocean*)value);
+    private OceanSimulation(SimulationLibrary library, nint state) : base(library, state, static address => NativeMethods.simulation_ocean_destroy((simulation_ocean*)address)) { }
 
     public Option<IMTLTexture> Waves => Shared<IMTLTexture>(static state => (nint)NativeMethods.simulation_ocean_waves_read((simulation_ocean*)state));
 
@@ -24,6 +22,6 @@ public sealed unsafe class OceanSimulation : SolverState {
     public IO<Unit> Advance(NodaTime.Duration time, float choppiness, Option<simulation_foam> foam = default)
         => IO.lift(() => Read(state => SimulationLibrary.Called(error => {
             simulation_foam stated = foam.IfNone(default(simulation_foam));
-            return NativeMethods.simulation_ocean_advance((simulation_ocean*)state, time.TotalSeconds, choppiness, foam.IsSome ? &stated : null, error);
+            return NativeMethods.simulation_ocean_advance((simulation_ocean*)state, time.TotalSeconds, choppiness, foam.IsSome ? &stated : null, Pace, error);
         }, time)));
 }

@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -19,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "graphics/shading/parameter.h"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
 #include "surfaces.hpp"
@@ -26,8 +26,6 @@
 extern "C" {
 #include "graphics/imaging/analysis/sorting.h"
 #include "graphics/imaging/camera/aperture.h"
-#include "graphics/imaging/painting/glyphs.h"
-#include "graphics/imaging/painting/mosaics.h"
 #include "graphics/imaging/patterns/density.h"
 #include "graphics/imaging/procedural/atmosphere.h"
 #include "graphics/imaging/procedural/particles.h"
@@ -224,98 +222,6 @@ auto starfield_layer_workload(const Compute_harness& harness, const benchmark::S
     });
 }
 
-auto mosaic_sites_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    constexpr Mosaic_sites settings{
-        .pitch = 24.0F,
-        .cells =
-            [] {
-                metal_noise_source_parameters cells{};
-                cells.scale_x = 1.0F;
-                cells.scale_y = 1.0F;
-                cells.octaves = {.detail = 0.0F, .roughness = 0.5F, .lacunarity = 2.0F};
-                cells.dimensions = 2;
-                cells.basis = metal_noise_basis_code_voronoi;
-                cells.voronoi = {.feature = metal_voronoi_feature_code_f1, .exponent = 2.0F, .randomness = 1.0F, .smoothness = 0.0F};
-                return cells;
-            }(),
-        .seed = default_seed(0U),
-        .finish = {}
-    };
-    const auto fine_cells = [pitch = settings.pitch / 4.0F](
-                                std::uint32_t pixels) { return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / pitch), 1.0F, static_cast<float>(pixels))); };
-    const float jitter = settings.cells.voronoi.randomness;
-    const float half_cell = 0.5F * (1.0F + jitter);
-    const auto padding = 2U * (1U + static_cast<std::uint32_t>(std::ceil(std::hypot(half_cell, half_cell) + jitter)));
-    const auto site_cells = [pitch = settings.pitch, padding](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::ceil(1.0F / (pitch / static_cast<float>(pixels)))) + padding; };
-    const Extent fine{.width = fine_cells(extent.width), .height = fine_cells(extent.height)};
-    const Extent strip{.width = fine.width, .height = extent.height};
-    const Extent sites{.width = site_cells(extent.width), .height = site_cells(extent.height)};
-    return lift(
-        [&](id<MTLBuffer> record, id<MTLTexture> grout, id<MTLTexture> rows, id<MTLTexture> means, id<MTLTexture> site_means, id<MTLTexture> output) {
-            const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
-                return {
-                    kernel({.entry = "cell_means"}, strip, rows, {source}),
-                    kernel({.entry = "cell_means"}, fine, means, {rows}),
-                    kernel({.entry = "mosaic_site_means"}, sites, site_means, {source, means}, {record}),
-                    kernel({.entry = "mosaic_sites"}, extent, output, {source, site_means, grout}, {record})
-                };
-            };
-            return sampled_workload(harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, frame);
-        },
-        harness.upload(std::views::single(settings)),
-        texel_of(harness, {0.0F, 0.0F, 0.0F, 1.0F}),
-        plane_of(harness, strip, MTLPixelFormatRGBA32Float),
-        plane_of(harness, fine, MTLPixelFormatRGBA32Float),
-        plane_of(harness, sites, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
-}
-
-auto glyph_tiles_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    constexpr std::uint32_t glyph_side = 16U;
-    constexpr Extent atlas_cells{.width = 8U, .height = 8U};
-    constexpr Extent rank_row{.width = atlas_cells.width * atlas_cells.height, .height = 1U};
-    const Extent atlas_extent{.width = atlas_cells.width * glyph_side, .height = atlas_cells.height * glyph_side};
-    const Extent cells{.width = std::max(1U, extent.width / glyph_side), .height = std::max(1U, extent.height / glyph_side)};
-    constexpr Extent atlas_strip{.width = atlas_cells.width, .height = atlas_cells.height * glyph_side};
-    const Extent strip{.width = cells.width, .height = extent.height};
-    const Glyph_tiles settings{
-        .luminance = rec709_luminance, .coloring = glyph_coloring_code_input, .saturation = 0.85F, .jitter = 0.1F, .side = glyph_side, .seed = default_seed(0U), .alignment = {}
-    };
-    return lift(
-        [&](id<MTLBuffer> record,
-            id<MTLTexture> atlas,
-            id<MTLTexture> atlas_rows,
-            id<MTLTexture> atlas_means,
-            id<MTLTexture> ranks,
-            id<MTLTexture> rows,
-            id<MTLTexture> means,
-            id<MTLTexture> colors,
-            id<MTLTexture> output) {
-            const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
-                return {
-                    kernel({.entry = "cell_means"}, strip, rows, {source}),
-                    kernel({.entry = "cell_means"}, cells, means, {rows}),
-                    kernel({.entry = "cell_means"}, atlas_strip, atlas_rows, {atlas}),
-                    kernel({.entry = "cell_means"}, atlas_cells, atlas_means, {atlas_rows}),
-                    kernel({.entry = "glyph_inks"}, rank_row, ranks, {atlas_means}),
-                    kernel({.entry = "glyph_tiles"}, extent, output, {source, atlas, means, ranks, colors}, {record})
-                };
-            };
-            return sampled_workload(harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, frame);
-        },
-        harness.upload(std::views::single(settings)),
-        image_of(harness, atlas_extent, 2U),
-        plane_of(harness, atlas_strip, MTLPixelFormatRGBA32Float),
-        plane_of(harness, atlas_cells, MTLPixelFormatRGBA32Float),
-        plane_of(harness, rank_row, MTLPixelFormatRGBA32Float),
-        plane_of(harness, strip, MTLPixelFormatRGBA32Float),
-        plane_of(harness, cells, MTLPixelFormatRGBA32Float),
-        ramp_of(harness, 2U, 0U),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
-}
-
 auto focus_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const Field_program program = field_program_of(static_cast<std::uint32_t>(state.range(2)));
@@ -426,8 +332,7 @@ auto particle_layer_workload(const Compute_harness& harness, const benchmark::St
             .rim = 0.0F,
             .cat_eye = 0.0F,
             .drop_range = 0.0F,
-            .gravity = 0.0F,
-            .reserved = 0U
+            .gravity = 0.0F
         };
     };
     return lift(
@@ -596,8 +501,6 @@ auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std
     };
     register_workload(context, "imaging/procedural/fog_layer", fog_layer_workload);
     register_workload(context, "imaging/procedural/starfield_layer", starfield_layer_workload);
-    register_workload(context, "imaging/procedural/mosaic_sites", mosaic_sites_workload);
-    register_workload(context, "imaging/procedural/glyph_tiles", glyph_tiles_workload);
     register_workload(context, "imaging/procedural/focus", focus_workload, Parameter{.name = "shapes", .values = program_shapes});
     std::ranges::for_each(noise_rows, [&](const Noise_row& row) {
         const auto name = std::format("imaging/procedural/noise/{}", row.name);

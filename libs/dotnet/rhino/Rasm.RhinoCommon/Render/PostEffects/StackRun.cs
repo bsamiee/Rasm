@@ -1,15 +1,17 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.Versioning;
 using Metal;
+using Rasm.Imaging;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
-using Rasm.Imaging.Tone;
-using Rasm.Imaging.Warping;
+using Rasm.Imaging.Reconstruction;
 using Rasm.Metal;
 using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents;
@@ -42,10 +44,14 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public Option<CameraView> Camera { get; init; }
     public Option<CameraView> PreviousCamera { get; init; }
     public Option<OutputDepth> Depth { get; init; }
+    public Option<UnitsNet.Length> PrintWidth { get; init; }
     public DisplayDevice Display { get; init; } = DisplayDevice.Srgb;
     public Gamut Working { get; init; } = Gamut.StandardRgb;
     public Option<int> Samples { get; init; }
     public bool Rendering { get; init; }
+
+    [Description("Renderer that draws the pictures, one that denoises where an effect asks for it. Leave unset for the shared one")]
+    public Option<MetalRenderer> Renderer { get; init; }
     public Option<Denoise> SourceDenoise { get; init; }
     public Option<HashMap<Guid, ushort>> OwnerIds { get; init; }
     public Option<PipelinePosition> Position { get; init; }
@@ -58,19 +64,19 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     internal IO<EffectGraph> Graph(
         PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject, EffectNeeds? additional = null,
-        Option<Rectangle> window = default, Option<PixelPass> input = default)
+        Option<Rectangle> window = default, Option<Picture> input = default)
         => IO.lift(Planned).Bind(chain => Graph(chain, source, size, held, subject, Optional(additional), window, input));
 
     private IO<EffectGraph> Graph(EffectChain chain, PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject,
-        Option<EffectNeeds> additional = default, Option<Rectangle> window = default, Option<PixelPass> input = default) {
+        Option<EffectNeeds> additional = default, Option<Rectangle> window = default, Option<Picture> input = default) {
         EffectNeeds needs = additional.Fold(chain.Needs, static (needs, more) => needs + more);
         return Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, window).Bind(context =>
-            chain.Graph(Windowed(input.IfNone(static () => new PixelPass.Frame()), source, size, Sampling.Lanczos, window), context, Files));
+            chain.Graph(Windowed(input.IfNone(static () => new Picture.Frame()), source, size, Sampling.Lanczos, window), context, Files));
     }
 
     private IO<EffectContext> Scene(
         PixelExtent size, PixelExtent source, Seq<GuideRole> held, Option<IO<PixelFrame>> subject, EffectNeeds needs, Option<Rectangle> window)
-        => from view in Camera.Map(static chosen => IO.pure(Some(chosen))).IfNone(() => Document.Traverse(static doc => new CameraSource.Rendered().Read(doc)).As())
+        => from view in Camera.Map(static chosen => IO.pure(Some(chosen))).IfNone(() => Document.Traverse(static doc => RenderView.Rendering.Read(doc)).As())
            from camera in Windowed(view, source, size, window)
            from previous in Windowed(PreviousCamera, source, size, window)
            let meters = view.Map(static chosen => (float)LengthUnit.Scale(chosen.Unit, in LengthUnit.Meters))
@@ -80,17 +86,19 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            let started = Samples.Fold(new EffectContext(size, Working, Display) {
                Window = window.Map(area => (source, area.Location)),
                Depth = Depth,
+               PrintWidth = PrintWidth,
                Camera = camera,
                PreviousCamera = previous,
                Lights = lights,
                Owners = owners,
-               Subject = foreground.Map(mask => Windowed(PixelPass.Of(mask), mask.Size, size, Sampling.Linear, window.Filter(_ => mask.Size.Equals(source)))),
+               Subject = foreground.Map(mask => Windowed(Picture.Of(mask), mask.Size, size, Sampling.Linear, window.Filter(_ => mask.Size.Equals(source)))),
                Time = Time,
                Rendering = Rendering,
                Guides = toHashMap(needs.RequestedGuides.Filter(role => held.Exists(kept => kept == role))
-                   .Map(role => (role, Windowed(role.Measured(new PixelPass.Guide(role), source, meters), source, size, Sampled(role), window)))),
+                   .Map(role => (role, Windowed(role.Measured(new Picture.Guide(role), source, meters), source, size, Sampled(role), window)))),
            }, static (context, samples) => context with { Samples = samples })
-           select Position.Fold(started, static (entered, position) => position.Entered(entered));
+           from entered in IO.lift(Position.Fold(Fin.Succ(started), static (held, position) => held.Bind(context => position.Entered(context))))
+           select entered;
 
     private IO<HashMap<Guid, ushort>> Owned(Seq<Guid> owners)
         => owners.IsEmpty
@@ -104,9 +112,9 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
             Some: crop => camera.Sized(new Size(source.Width, source.Height)).Bind(full => full.Cropped(crop)),
             None: () => camera.Sized(new Size(size.Width, size.Height))).Bind(static chosen => chosen.Imaging)).As());
 
-    private static PixelPass Windowed(PixelPass input, PixelExtent source, PixelExtent size, Sampling sampling, Option<Rectangle> window)
+    private static Picture Windowed(Picture input, PixelExtent source, PixelExtent size, Sampling sampling, Option<Rectangle> window)
         => window.Match(
-            Some: PixelPass (crop) => new PixelPass.Filtered(input, new ImageFilter.Crop(crop)),
+            Some: Picture (crop) => new Picture.Filtered(input, new ImageFilter.Crop(crop)),
             None: () => Scaled(input, source, size, sampling));
 
     private static IO<SceneLights> Lit(RhinoDoc doc, Seq<Guid> targets, Option<CameraView> camera)
@@ -139,8 +147,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         => Fault.Unless(vector.IsValid && vector.MaximumCoordinate <= float.MaxValue, RhinoReason.OutOfRange, vector)
             .Map(_ => new Vector4((float)vector.X, (float)vector.Y, (float)vector.Z, weight));
 
-    internal static PixelPass Scaled(PixelPass pass, PixelExtent source, PixelExtent size, Sampling sampling)
-        => source.Equals(size) ? pass : new PixelPass.Filtered(pass, new ImageFilter.Scale(size, sampling));
+    internal static Picture Scaled(Picture pass, PixelExtent source, PixelExtent size, Sampling sampling)
+        => source.Equals(size) ? pass : new Picture.Filtered(pass, new ImageFilter.Scale(size, sampling));
 
     internal static Sampling Sampled(GuideRole role)
         => role.Map(depth: Sampling.Nearest, normal: Sampling.Linear, albedo: Sampling.Linear, objectId: Sampling.Nearest, materialId: Sampling.Nearest);
@@ -168,9 +176,10 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                select buffer;
 
         IO<Option<IMTLCommandBuffer>> EncodedGraph(EffectGraph graph, Seq<GuideRole> held)
-            => from renderer in MetalRenderer.For(channels.Write.Device)
-               from buffer in renderer.Encode(frame.Position.Left(graph),
-                   new FrameTextures(channels.Read, channels.Write, held.ToFrozenDictionary(static role => role, role => channels.Guides[role.Channel.Id])) {
+            => from renderer in Renderer.Match(Some: IO.pure, None: () => MetalRenderer.For(channels.Write.Device))
+               from left in IO.lift(frame.Position.Left(graph))
+               from buffer in renderer.Encode(left,
+                   new FrameTextures(channels.Read, channels.Write, held.ToFrozenDictionary(static role => role, role => (FrameTexture)channels.Guides[role.Channel.Id])) {
                        Region = Conversions.Present(frame.Region.Size != frame.Extent, frame.Region),
                    },
                    Some<IProgress<double>>(frame))
@@ -178,7 +187,10 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     }
 
     public IO<PixelFrame> Rendered(IRenderedFrame frame, Option<PixelExtent> size = default)
-        => Prepared(frame, size).Bind(static prepared => MetalRenderer.Rendered(prepared.Graph.Root, prepared.Pixels));
+        => from prepared in Prepared(frame, size)
+           from renderer in Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default)
+           from rendered in renderer.Rendered(prepared.Graph.Root, prepared.Pixels)
+           select rendered;
 
     public IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(IRenderedFrame frame, Option<PixelExtent> size = default)
         => OperatingSystem.IsMacOS() && frame is GradedFrame kept ? kept.Prepared(this, size) :

@@ -79,6 +79,7 @@ Items are rows with a path and metadata, and most losses come from matching or c
 ```
 
 - Transform of the inputs as `Outputs` pairs each file with its own result, so one changed source copies one file
+- Plain paths beside the transform in `Inputs` (a script, a tool) rerun every pair once they change
 - `DestinationFiles` returns every row, copied or current. `CopiedFiles` lists what the task copied, and the index would lose the rest
 - `%(StagedAsset.IndexPath)` in `Outputs` runs the target once per locale, each run seeing the rows of its bucket
 - `%()` inside a transform reads each row and starts no batch

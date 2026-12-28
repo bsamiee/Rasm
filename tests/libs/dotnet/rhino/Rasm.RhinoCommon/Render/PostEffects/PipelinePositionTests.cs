@@ -1,7 +1,8 @@
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rhino.Render.PostEffects;
 using Xunit;
@@ -20,11 +21,11 @@ public sealed class PipelinePositionTests {
         Guid effect = Guid.NewGuid();
         PipelinePosition position = PipelinePosition.Of(PostEffectType.Early, effect, [effect, PostEffectUuids.ToneMapper_Filmic, PostEffectUuids.Gamma],
             HostGamma, PostEffectUuids.ToneMapper_Filmic).ThrowIfFail();
-        EffectContext entered = position.Entered(Context());
+        EffectContext entered = position.Entered(Context()).ThrowIfFail();
 
         Assert.False(position.Forms);
         Assert.True(position.Applied.IsNone);
-        Assert.Equal(Some(HostGamma), position.Pending.Map(static held => Assert.IsType<Transfer.Gamma>(held).Exponent));
+        Assert.Equal(Some(HostGamma), position.Pending);
         Assert.Equal<EffectStage>([EffectStage.SceneLight], position.Sliced(Stack()).ThrowIfFail().Effects.Map(static held => held.Kind.Stage));
         Assert.False(entered.Formed);
     }
@@ -46,7 +47,7 @@ public sealed class PipelinePositionTests {
         Guid effect = Guid.NewGuid();
         PipelinePosition position = PipelinePosition.Of(PostEffectType.Late, effect, [PostEffectUuids.ToneMapper_Filmic, PostEffectUuids.Gamma, effect],
             HostGamma, PostEffectUuids.ToneMapper_Filmic).ThrowIfFail();
-        EffectContext entered = position.Entered(Context());
+        EffectContext entered = position.Entered(Context()).ThrowIfFail();
 
         Assert.True(position.Pending.IsNone);
         Assert.Equal<EffectStage>([EffectStage.Display], position.Sliced(Stack()).ThrowIfFail().Effects.Map(static held => held.Kind.Stage));
@@ -61,15 +62,15 @@ public sealed class PipelinePositionTests {
             HostGamma, PostEffectUuids.ToneMapper_Filmic).ThrowIfFail();
 
         Assert.True(position.Applied.IsNone && position.Pending.IsNone);
-        Assert.True(position.Entered(Context()).DisplayReferred);
-        Assert.IsType<Transfer.Linear>(position.Entered(Context()).Signal);
+        Assert.True(position.Entered(Context()).ThrowIfFail().DisplayReferred);
+        Assert.IsType<Transfer.Linear>(position.Entered(Context()).ThrowIfFail().Signal);
     }
 
     [Fact]
     public void AnInvalidHostGammaIsRefused() {
         Guid effect = Guid.NewGuid();
 
-        Assert.True(PipelinePosition.Of(PostEffectType.Early, effect, [effect, PostEffectUuids.Gamma], -1f, None).IsFail);
+        Expect.FailedReason(PipelinePosition.Of(PostEffectType.Early, effect, [effect, PostEffectUuids.Gamma], -1f, None), RhinoReason.OutOfRange);
     }
 
     private static EffectContext Context() => new(PixelExtent.Validated(4, 4).ThrowIfFail(), Gamut.StandardRgb, DisplayDevice.Srgb);

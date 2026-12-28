@@ -11,14 +11,17 @@
 #include <expected>
 #include <functional>
 #include <map>
+#include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/materials/library.hpp"
+#include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "windows.hpp"
 
@@ -40,12 +43,23 @@ struct Held_bytes {
     auto beside(Held_bytes other) const -> Held_bytes { return {.kept = kept + other.kept, .working = std::max(working, other.working)}; }
 };
 
+struct Host_object {
+    std::uint32_t object{};
+    std::uint32_t instance{};
+    std::uint32_t face{};
+
+    auto operator==(const Host_object&) const -> bool = default;
+};
+
 struct Domain {
     material_domain bounds;
     float footprint{};
+    Host_object owner{};
     Relief_domain relief{.texel_size = bounds.placement.texel, .across = bounds.across, .down = bounds.down};
     Texels extent{.x = bounds.width, .y = bounds.height};
     MTLSize raster{MTLSizeMake(bounds.width, bounds.height, 1U)};
+
+    auto covers_all() const -> bool { return bounds.positions == nullptr && bounds.slots == nullptr; }
 
     auto all() const -> Window { return {.size = extent}; }
 
@@ -62,14 +76,17 @@ struct Domain {
 
 struct Recorder {
     const Domain& domain;
+    std::shared_ptr<scheduling::Queue> queue;
     scheduling::Storing storing;
-    std::function<std::expected<void, scheduling::Failure>(const scheduling::Pass&)> send{};
+    std::function<std::expected<void, scheduling::Failure>(std::span<const scheduling::Step>)> send{};
 
     static auto pass(
         scheduling::Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants)
         -> scheduling::Pass;
 
     auto enqueue(const scheduling::Pass& pass) -> void;
+
+    auto run(scheduling::Operation operation) -> void;
 
     auto dispatch(std::string kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::vector<scheduling::Argument> arguments, double weight = 1.0, MTLSize origin = {}) -> void;
 

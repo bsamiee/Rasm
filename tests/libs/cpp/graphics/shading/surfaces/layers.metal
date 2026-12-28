@@ -1,11 +1,13 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/light/sources.h"
+#include "graphics/shading/light/surroundings.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/fiber.h"
 #include "graphics/shading/surfaces/layers.h"
+#include "graphics/shading/surfaces/lit_surface.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -17,7 +19,7 @@ constexpr constant uint paths_per_thread = 64U;
     return shading::viewed(shading::layered(surface, metal::float3x3(1.0F), metal::float3x3(1.0F)), {view});
 }
 
-static inline auto draws(const uint lane, const uint path) -> float3 { return unit_draws(pcg(uint3(lane, path, 1U))); }
+static inline auto draws(const uint lane, const uint path) -> float3 { return unit_draws(lane, path, 1U).xyz; }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -48,6 +50,15 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     output[index] = packed_float4(sum * (metal::select(1.0F, 4.0F * M_PI_F, brute_force) / float(paths_per_thread)));
 }
 
+[[kernel]] void mirrored_probe(device float* output [[buffer(0)]],
+    const device metal_surface_properties* surfaces [[buffer(1)]],
+    constant packed_float4& view [[buffer(2)]],
+    constant uint& repeats [[buffer(3)]],
+    const uint index [[thread_position_in_grid]]) {
+    const auto response = seen(surfaces[index / repeats], float4(view).xyz);
+    output[index] = fold(Steps<paths_per_thread>(), 0.0F, [&](const uint path, const float held) { return held + response.sample(draws(index, path)).mirrored.x; }) / float(paths_per_thread);
+}
+
 [[kernel]] void lamp_probe(device packed_float2* output [[buffer(0)]],
     const device metal_surface_properties* surfaces [[buffer(1)]],
     const device packed_float4* views [[buffer(2)]],
@@ -58,17 +69,47 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
     const auto response = seen(surfaces[item], float4(views[item]).xyz);
     const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const device metal_light*>{lamps + item, 1U}, float3(0.0F)};
     const float3 sampled = response.illuminated<paths_per_thread>(shading::Light{lamps[item]}, float3(0.0F), sample_sequence(uint2(index, 0U), 0U, 0U, paths_per_thread));
-    output[index] = packed_float2(response.lit(around).x, sampled.x);
+    output[index] = packed_float2(response.lit(around).radiance.x, sampled.x);
+}
+
+[[kernel]] void window_probe(device packed_float2* output [[buffer(0)]],
+    constant metal_surface_properties& surface [[buffer(1)]],
+    constant packed_float4& view [[buffer(2)]],
+    const device metal_light* windows [[buffer(3)]],
+    constant uint& repeats [[buffer(4)]],
+    const metal::texture2d<float> panes [[texture(0)]],
+    const uint index [[thread_position_in_grid]]) {
+    const metal_surface_properties held = surface;
+    const auto response = seen(held, float4(view).xyz);
+    const metal_light window = with<&metal_light::picture>(metal_light(windows[index / repeats]), panes);
+    const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const thread metal_light*>{&window, 1U}, float3(0.0F)};
+    const float3 sampled = response.illuminated<paths_per_thread>(shading::Light{window}, float3(0.0F), sample_sequence(uint2(index, 0U), 0U, 0U, paths_per_thread));
+    output[index] = packed_float2(response.lit(around).radiance.x, sampled.x);
+}
+
+[[kernel]] void sheet_probe(device float* output [[buffer(0)]],
+    constant metal_surface_properties& surface [[buffer(1)]],
+    const device packed_float4* views [[buffer(2)]],
+    const device metal_light* lamps [[buffer(3)]],
+    const uint index [[thread_position_in_grid]]) {
+    const shading::Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), float3(0.0F, 0.0F, 1.0F)};
+    const shading::Surface_relief relief{.base = {.mean = float2(0.2F, 0.1F)}, .coat = {.mean = float2(-0.1F, 0.05F)}};
+    const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const device metal_light*>{lamps + index, 1U}, float3(0.0F)};
+    const metal_surface_properties held = surface;
+    const float3 toward = float4(views[index]).xyz;
+    output[index] = shading::Lit_surface::facing(held, relief, plane, toward).lit(around, toward, 1.0F, 1.0F).radiance.x;
 }
 
 [[kernel]] void glint_probe(device float* output [[buffer(0)]],
     const device packed_float4* footprints [[buffer(1)]],
-    constant packed_float3& flakes [[buffer(2)]],
-    constant uint& repeats [[buffer(3)]],
+    const device float* shares [[buffer(2)]],
+    constant packed_float4& crowds [[buffer(3)]],
+    constant uint& repeats [[buffer(4)]],
     const uint index [[thread_position_in_grid]]) {
+    constexpr float3 facing(0.0F, 0.0F, 1.0F);
     const float4 steps(footprints[index / repeats]);
-    const shading::Glints glints{.place = draws(index, 0U).xy, .footprint = metal::float2x2(steps.xy, steps.zw), .density = flakes[0], .roughness = flakes[1]};
-    output[index] = glints(shading::Microfacets::rough(flakes[2]), float3(0.0F, 0.0F, 1.0F), 0.0F);
+    const auto flakes = shading::Flakes::of(crowds.x, crowds.z).mixed(shading::Flakes::of(crowds.y, crowds.z), shares[index / repeats]);
+    output[index] = shading::Glints{draws(index, 0U).xy, metal::float2x2(steps.xy, steps.zw), flakes}(shading::Microfacets::rough(crowds.w).distribution(facing), facing, 0.0F);
 }
 
 [[kernel]] void fiber_probe(device packed_float2* output [[buffer(0)]],

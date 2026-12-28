@@ -11,32 +11,31 @@ namespace Rasm.RhinoCommon.Modeling.Planar;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record ConcaveCriterion {
-    public sealed record EdgeLength(double Maximum) : ConcaveCriterion;
+[SmartEnum]
+public sealed partial class ConcaveCriterion {
+    public static readonly ConcaveCriterion EdgeLength = new(double.MaxValue, ConcaveHull.ConcaveHullByLength);
+    public static readonly ConcaveCriterion EdgeLengthRatio = new(1d, ConcaveHull.ConcaveHullByLengthRatio);
+    public static readonly ConcaveCriterion AlphaRadius = new(double.MaxValue, ConcaveHull.AlphaShape);
 
-    public sealed record EdgeLengthRatio(double Maximum) : ConcaveCriterion;
+    private readonly double _largest;
 
-    public sealed record Alpha(double Radius) : ConcaveCriterion;
+    [UseDelegateFromConstructor]
+    private partial NetTopologySuite.Geometries.Geometry Fitted(NetTopologySuite.Geometries.Geometry points, double limit, bool holes);
 
-    internal Fin<NetTopologySuite.Geometries.Geometry> Hull(MultiPoint points, bool holes)
-        => this switch {
-            EdgeLength { Maximum: >= 0d and < double.PositiveInfinity and var length } => ConcaveHull.ConcaveHullByLength(points, length, holes),
-            EdgeLengthRatio { Maximum: >= 0d and <= 1d and var ratio } => ConcaveHull.ConcaveHullByLengthRatio(points, ratio, holes),
-            Alpha { Radius: >= 0d and < double.PositiveInfinity and var radius } => ConcaveHull.AlphaShape(points, radius, holes),
-            EdgeLength or EdgeLengthRatio or Alpha => Fault.Of(RhinoReason.OutOfRange, this),
-        };
+    internal Fin<NetTopologySuite.Geometries.Geometry> Hull(MultiPoint points, double limit, bool holes)
+        => Fault.Unless(limit >= 0d && limit <= _largest, RhinoReason.OutOfRange, limit).Map(_ => Fitted(points, limit, holes));
 }
 
-public closed record PlanarBoundary : IOperation<PlanarSubject, Shapes<Curve>> {
+public closed record PlanarBoundary : IOperation<PlanarFigure, Shapes<Curve>> {
     public sealed record Convex : PlanarBoundary;
 
-    public sealed record Concave(ConcaveCriterion Criterion) : PlanarBoundary {
+    public sealed record Concave(ConcaveCriterion Criterion, double Limit) : PlanarBoundary {
         public bool Holes { get; init; }
     }
 
     public sealed record Cells(Interval Width, Interval Height) : PlanarBoundary;
 
-    public IO<Shapes<Curve>> Run(Conditions conditions, PlanarSubject subject)
+    public IO<Shapes<Curve>> Run(Conditions conditions, PlanarFigure subject)
         => this switch {
             Convex =>
                 (from geometry in subject.Collection(conditions.Tolerances)
@@ -48,13 +47,13 @@ public closed record PlanarBoundary : IOperation<PlanarSubject, Shapes<Curve>> {
             Concave concave =>
                 from geometry in subject.Collection(conditions.Tolerances)
                 let points = GeometryFactory.Default.CreateMultiPointFromCoords(geometry.Coordinates)
-                from hull in IO.lift(concave.Criterion.Hull(points, concave.Holes))
+                from hull in IO.lift(concave.Criterion.Hull(points, concave.Limit, concave.Holes))
                 from polygon in IO.lift(hull.IsEmpty ? Fault.Of(RhinoReason.Missing, hull.GeometryType) : Conversions.Cast<Polygon>(hull))
                 from curves in Calls.Many<Curve>(() => polygon.Shell.Cons(toSeq(polygon.Holes)).Map(ring => new PolylineCurve(subject.Ring(ring))))
                 select new Shapes<Curve>(curves),
             Cells { Width: var width, Height: var height } =>
                 from sites in subject.Sites(conditions.Tolerances)
-                from present in IO.lift(Fault.Unless(!sites.IsEmpty, RhinoReason.Missing, nameof(PlanarSubject.Points)))
+                from present in IO.lift(Fault.Unless(!sites.IsEmpty, RhinoReason.Missing, nameof(PlanarFigure.Points)))
                 from valid in IO.lift(Fault.Unless(width is { IsValid: true, IsIncreasing: true } && height is { IsValid: true, IsIncreasing: true }, RhinoReason.Invalid, (width, height)))
                 let envelope = new Envelope(width.T0, width.T1, height.T0, height.T1)
                 let first = sites.Map(static (at, index) => (At: at, Index: index)).DistinctBy(static site => site.At)
@@ -73,16 +72,16 @@ public closed record PlanarBoundary : IOperation<PlanarSubject, Shapes<Curve>> {
 }
 
 public readonly union PlanarEnclosure(Rectangle3d, Line, Point3d, Triangle3d) {
-    public static IO<PlanarEnclosure> LeastArea(Tolerances tolerances, PlanarSubject subject)
+    public static IO<PlanarEnclosure> LeastArea(Tolerances tolerances, PlanarFigure subject)
         => subject.Collection(tolerances).Bind(geometry => IO.lift(Enclosure(subject, MinimumAreaRectangle.GetMinimumRectangle(geometry))));
 
-    public static IO<(Line Diameter, Line Support, PlanarEnclosure Rectangle)> LeastWidth(Tolerances tolerances, PlanarSubject subject)
+    public static IO<(Line Diameter, Line Support, PlanarEnclosure Rectangle)> LeastWidth(Tolerances tolerances, PlanarFigure subject)
         => from geometry in subject.Collection(tolerances)
            let diameter = new MinimumDiameter(geometry)
            from rectangle in IO.lift(Enclosure(subject, diameter.GetMinimumRectangle()))
            select (subject.Segment(diameter.Diameter), subject.Segment(diameter.SupportingSegment), rectangle);
 
-    public static IO<PlanarEnclosure> LeastTriangle(Tolerances tolerances, PlanarSubject subject)
+    public static IO<PlanarEnclosure> LeastTriangle(Tolerances tolerances, PlanarFigure subject)
         => subject.Collection(tolerances).Bind(collection => IO.lift(collection.ConvexHull() switch {
             Polygon { IsEmpty: false } hull => Triangle3d.TrySmallestEnclosingTriangle(hull.Shell.Coordinates.Select(static at => new Point2d(at.X, at.Y)), tolerances.Absolute, out Triangle3d flat)
                 ? Fin.Succ<PlanarEnclosure>(new Triangle3d(
@@ -91,7 +90,7 @@ public readonly union PlanarEnclosure(Rectangle3d, Line, Point3d, Triangle3d) {
             var degenerate => Enclosure(subject, degenerate),
         }));
 
-    private static Fin<PlanarEnclosure> Enclosure(PlanarSubject subject, NetTopologySuite.Geometries.Geometry enclosure)
+    private static Fin<PlanarEnclosure> Enclosure(PlanarFigure subject, NetTopologySuite.Geometries.Geometry enclosure)
         => enclosure switch {
             Polygon { IsEmpty: false } polygon => Rectangle3d.CreateFromPolyline(subject.Ring(polygon.Shell)) switch {
                 { IsValid: true } rectangle => Fin.Succ<PlanarEnclosure>(rectangle),
@@ -112,7 +111,7 @@ public closed record FittedCircle {
 
     public sealed record Enclosing : FittedCircle;
 
-    public IO<(Circle Circle, Seq<Point3d> Touching)> Run(Conditions conditions, PlanarSubject subject)
+    public IO<(Circle Circle, Seq<Point3d> Touching)> Run(Conditions conditions, PlanarFigure subject)
         => this switch {
             Inscribed => subject.Polygonal(conditions.Tolerances)
                 .Bind(region => IO.lift(Radius(subject, MaximumInscribedCircle.GetRadiusLine(region, conditions.Tolerances.Absolute)))),
@@ -120,7 +119,7 @@ public closed record FittedCircle {
                 from obstacles in subject.Collection(conditions.Tolerances)
                 from radius in within.IsEmpty
                     ? IO.lift(() => LargestEmptyCircle.GetRadiusLine(obstacles, conditions.Tolerances.Absolute))
-                    : new PlanarSubject(subject.Plane) { Regions = within }.Polygonal(conditions.Tolerances)
+                    : new PlanarFigure(subject.Plane) { Regions = within }.Polygonal(conditions.Tolerances)
                         .Map(boundary => LargestEmptyCircle.GetRadiusLine(obstacles, boundary, conditions.Tolerances.Absolute))
                 from circle in IO.lift(Radius(subject, radius))
                 select circle,
@@ -133,7 +132,7 @@ public closed record FittedCircle {
                     toSeq(result.Indices).Map(index => subject.World(coordinates[index])).Strict()),
         };
 
-    private static Fin<(Circle Circle, Seq<Point3d> Touching)> Radius(PlanarSubject subject, LineString radius)
+    private static Fin<(Circle Circle, Seq<Point3d> Touching)> Radius(PlanarFigure subject, LineString radius)
         => Fault.Unless(radius is { NumPoints: 2, Length: > 0d }, RhinoReason.Declined, radius.Length)
             .Map(_ => (new Circle(subject.Plane with { Origin = subject.World(radius.GetCoordinateN(0)) }, radius.Length), Seq(subject.World(radius.GetCoordinateN(1)))));
 }

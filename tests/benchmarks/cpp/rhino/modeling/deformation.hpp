@@ -11,7 +11,7 @@
 
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
-#include "rhino/values/errors.h"
+#include "rhino/errors.h"
 
 namespace bench::modeling {
 

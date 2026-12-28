@@ -23,6 +23,7 @@
 #include "data/outcomes/overloaded.hpp"
 
 extern "C" {
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 }
 
@@ -43,11 +44,39 @@ struct alignas(sizeof(metal_step_header)) Instruction {
     Parameters parameters;
 };
 
+struct Light_moments {
+    double light;
+    double across;
+    double down;
+    double wide;
+    double high;
+    double lean;
+
+    static auto of(std::span<const std::array<float, 4>> pixels, std::size_t width) -> Light_moments {
+        const auto total = [&](auto term) {
+            return std::ranges::fold_left(std::views::indices(pixels.size()), 0.0, [&](double sum, std::size_t at) {
+                return sum + double{pixels[at][0]} * term(static_cast<double>(at % width), static_cast<double>(at / width));
+            });
+        };
+        const auto light = total([](double, double) static { return 1.0; });
+        const auto across = total([](double x, double) static { return x; }) / light;
+        const auto down = total([](double, double y) static { return y; }) / light;
+        return {
+            .light = light,
+            .across = across,
+            .down = down,
+            .wide = total([&](double x, double) { return (x - across) * (x - across); }) / light,
+            .high = total([&](double, double y) { return (y - down) * (y - down); }) / light,
+            .lean = total([&](double x, double y) { return (x - across) * (y - down); }) / light
+        };
+    }
+};
+
 struct Image {
     static constexpr NSUInteger table_width = 16'384U;
 
-    test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open());
-    MTLSize extent{};
+    test::metal::Compute_harness gpu;
+    MTLSize extent;
 
     auto plane(std::span<const std::array<float, 4>> samples, NSUInteger width, std::source_location source = std::source_location::current()) const -> id<MTLTexture> _Nonnull {
         return checked(width != 0U && !samples.empty() && samples.size() % width == 0U
@@ -67,6 +96,27 @@ struct Image {
         return width == 1U && height == 1U ? plane(std::views::single(color), width, source) : plane(std::vector(width * height, color), width, source);
     }
 
+    auto leveled(const std::string& halving, id<MTLBuffer> _Nonnull settings, id<MTLTexture> _Nonnull picture, std::source_location source = std::source_location::current()) const
+        -> id<MTLTexture> _Nonnull {
+        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:picture.width height:picture.height mipmapped:YES];
+        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        const id<MTLTexture> levels = [gpu.device() newTextureWithDescriptor:descriptor];
+        REQUIRE(levels != nil);
+        const auto level_view = [&](NSUInteger level) {
+            return [levels newTextureViewWithPixelFormat:MTLPixelFormatRGBA32Float textureType:MTLTextureType2D levels:NSMakeRange(level, 1U) slices:NSMakeRange(0U, 1U)];
+        };
+        const auto steps = std::views::indices(levels.mipmapLevelCount) | std::views::transform([&](NSUInteger level) {
+            return Step{test::metal::Dispatch{
+                .entry = halving,
+                .grid = MTLSizeMake(std::max<NSUInteger>(picture.width >> level, 1U), std::max<NSUInteger>(picture.height >> level, 1U), 1U),
+                .buffers = {{.index = 0, .buffer = settings}},
+                .textures = {{.index = 0, .texture = level_view(level)}, {.index = 1, .texture = level == 0U ? picture : level_view(level - 1U)}}
+            }};
+        }) | std::ranges::to<std::vector>();
+        checked(gpu.run(steps).transform([](const auto&) static {}), source);
+        return levels;
+    }
+
     auto uniform(const auto& value, std::source_location source = std::source_location::current()) const -> id<MTLBuffer> _Nonnull { return checked(gpu.upload(std::views::single(value)), source); }
 
     template <typename Visit>
@@ -83,7 +133,7 @@ struct Image {
 
     auto pass(test::metal::Dispatch dispatch, std::vector<Step> leading = {}, std::source_location source = std::source_location::current()) const -> std::vector<std::array<float, 4>> {
         dispatch.grid = extent;
-        return test::metal::rgba32f_pass(gpu, std::move(dispatch), std::move(leading), source);
+        return checked(test::metal::run_rgba32f(gpu, std::move(dispatch), std::move(leading)), source);
     }
 
     auto pass(std::string entry,

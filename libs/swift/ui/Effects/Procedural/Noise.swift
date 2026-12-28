@@ -1,0 +1,85 @@
+public import CoreGraphics
+internal import MemberwiseInit
+public import ShadingLayout
+public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct Octaves: Hashable, Sendable {
+    public var detail: Float = 2
+    public var roughness: Float = 0.5
+    public var lacunarity: Float = 2
+    public var damping: Float = 0
+    public var advection: Float = 0
+    public var turn: Angle = .zero
+
+    internal var layout: metal_octaves_parameters {
+        metal_octaves_parameters(
+            detail: min(max(0, detail), Float(metal_octaves_limit_count.rawValue - 1)), roughness: min(max(0, roughness), 1), lacunarity: max(1, lacunarity), damping: min(max(0, damping), 100),
+            advection: min(max(-10, advection), 10), turn: Float(turn.radians))
+    }
+}
+
+@MemberwiseInit(.public) public struct Noise: Equatable, Sendable {
+    public enum Basis: Equatable, Sendable {
+        case perlin(fractal: metal_fractal_code = .fbm, offset: Float = 0, gain: Float = 1)
+        case voronoi(feature: metal_voronoi_feature_code = .f1, exponent: Float = 2, randomness: Float = 1, smoothness: Float = 0)
+        case gabor(frequency: Float = 1, anisotropy: Float = 0, orientation: Angle = .zero)
+        case magic(depth: UInt32 = 2)
+        case wave(kind: metal_wave_type_code = .bands, profile: metal_wave_profile_code = .sine, phase: Float = 0, detailScale: Float = 1)
+        case shard(sharpness: Float = 1, count: UInt32 = 1)
+        case white
+
+        fileprivate var period: Double? {
+            switch self {
+            case .magic: 2 * .pi
+            case .wave: 1
+            case .perlin, .voronoi, .gabor, .shard, .white: nil
+            }
+        }
+    }
+
+    public var basis: Basis = .perlin()
+    public var octaves: Octaves = Octaves()
+    public var distortion: Float = 0
+    public var stages: UInt32 = 0
+    public var dimensions: Int32 = 3
+    public var drift: CGSize = .zero
+    public var evolution: CGFloat = 0
+
+    internal func layout(cell: CGSize, rise: CGFloat, evolution extra: CGFloat, time: Double) -> metal_noise_source_parameters {
+        let turned = Double(evolution + extra) * time
+        var source = metal_noise_source_parameters()
+        source.scale_x = max(.leastNormalMagnitude, Float(cell.width))
+        source.scale_y = max(.leastNormalMagnitude, Float(cell.height))
+        source.drift_x = Float(Double(drift.width) * time)
+        source.drift_y = Float(Double(drift.height + rise) * time)
+        source.evolution = Float(basis.period.map { period in turned.truncatingRemainder(dividingBy: period) } ?? turned)
+        source.octaves = octaves.layout
+        source.distortion = max(0, distortion)
+        source.stages = min(stages, metal_noise_limit_stages.rawValue)
+        source.dimensions = min(max(1, dimensions), 4)
+        switch basis {
+        case .perlin(let fractal, let offset, let gain):
+            source.basis = .perlin
+            source.perlin = metal_perlin_parameters(fractal: fractal, offset: offset, gain: gain)
+        case .voronoi(let feature, let exponent, let randomness, let smoothness):
+            source.basis = .voronoi
+            source.voronoi = metal_voronoi_parameters(feature: feature, exponent: max(0.01, exponent), randomness: min(max(0, randomness), 1), smoothness: min(max(0, smoothness), 1))
+        case .gabor(let frequency, let anisotropy, let orientation):
+            source.basis = .gabor
+            source.gabor = metal_gabor_parameters(frequency: max(0.01, frequency), anisotropy: min(max(0, anisotropy), 1), orientation: Float(orientation.radians))
+        case .magic(let depth):
+            source.basis = .magic
+            source.magic = metal_magic_parameters(depth: depth)
+        case .wave(let kind, let profile, let phase, let detailScale):
+            source.basis = .wave
+            source.wave = metal_wave_noise_parameters(type: kind, profile: profile, phase: phase, detail_scale: max(0.01, detailScale))
+        case .shard(let sharpness, let count):
+            source.basis = .shard
+            source.shard = metal_shard_parameters(sharpness: max(0.02, sharpness), count: min(max(1, count), metal_noise_limit_shards.rawValue))
+        case .white: source.basis = .white
+        }
+        return source
+    }
+}

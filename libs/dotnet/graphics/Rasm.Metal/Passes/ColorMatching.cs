@@ -1,6 +1,6 @@
 using MetalPerformanceShaders;
 using Rasm.Imaging;
-using Rasm.Imaging.Effects;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
@@ -26,7 +26,7 @@ internal static class ColorMatching {
                         && apply.NeutralProtection is >= 0f and <= 1f && apply.NeutralReach > 0f && apply.Protection is >= 0f and <= 1f && apply.ProtectedReach > 0f,
                         ImagingReason.Range, apply))
                 .Apply(Work (_, _) => new Work.Kernel(Parameters.Of(apply.Parameters()).Called("color_match_applied", 4L),
-                    [apply.Source, new PixelPass.Retained(apply.Transfer), apply.Kept.IfNone(Clear)])).As(),
+                    [apply.Source, new Picture.Retained(apply.Transfer), apply.Kept.IfNone(Clear)])).As(),
         };
 
     private static IO<Unit> Matched(CommandScope scope, Matching.Lattice match, MPSImage destination) {

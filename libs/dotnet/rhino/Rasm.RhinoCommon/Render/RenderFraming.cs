@@ -1,12 +1,12 @@
 using System.Collections.Generic;
 using System.Drawing;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Editing.Values;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Geometry.Intersect;
@@ -30,6 +30,19 @@ public closed record RenderView {
             Snapshot { State: var name } => ignore((settings.RenderSource, settings.Snapshot) = (RenderSettings.RenderingSources.SnapShot, name)),
         }));
 
+    public static CameraSource Rendering { get; } = new CameraSource.Supplied(static doc => (
+        from source in use(() => new RenderSourceView(doc))
+        from view in use(Calls.Of(source.GetViewInfo))
+        from camera in new CameraSource.Stored(view).Read(doc)
+        select camera).Bracket());
+
+    public CameraSource Camera
+        => this switch {
+            Active or Specific => new CameraSource.Port(Target),
+            Named { View: var name } => new CameraSource.Named(name),
+            Snapshot => new CameraSource.Supplied(doc => RenderSettingsSource.Within(doc, [Chosen], Rendering.Read(doc))),
+        };
+
     public ViewportTarget Target
         => this switch {
             Specific { Viewport: var name } => new ViewportTarget.Named(name),
@@ -39,7 +52,7 @@ public closed record RenderView {
     public IO<Size> ViewportSize(RhinoDoc doc)
         => this switch {
             Active or Specific => Viewports.With(doc, Target, static port => IO.pure(port.Viewport.Size)).OnMainThread,
-            Named or Snapshot => new CameraSource.Rendered(Some(this)).Read(doc).Map(static camera => camera.Pixels),
+            Named or Snapshot => Camera.Read(doc).Map(static camera => camera.Pixels),
         };
 
     public static Fin<RenderView> Of(RenderSettings settings)
@@ -59,22 +72,33 @@ public closed record RenderView {
         }).OnMainThread;
 }
 
+public sealed record PrintResolution(double PerInch, UnitSystem Unit) {
+    public static PrintResolution Of(RenderSettings settings) => new(settings.ImageDpi, settings.ImageUnitSystem);
+
+    public Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Paper(Size pixels)
+        => (PerInch, Unit) switch {
+            ( > 0d and < double.PositiveInfinity, not (UnitSystem.None or UnitSystem.Unset or UnitSystem.CustomUnits))
+                => Some((UnitsNet.Length.FromInches(pixels.Width / PerInch), UnitsNet.Length.FromInches(pixels.Height / PerInch))),
+            _ => None,
+        };
+}
+
 public closed record RenderSize {
     public sealed record Viewport : RenderSize;
     public sealed record Fixed(Size Pixels) : RenderSize {
-        public Option<(double Density, UnitSystem Unit)> Print { get; init; }
+        public Option<PrintResolution> Print { get; init; }
     }
 
     public static RenderSize Of(RenderSettings settings)
         => settings.UseViewportSize
             ? new Viewport()
-            : new Fixed(settings.ImageSize) { Print = Some((settings.ImageDpi, settings.ImageUnitSystem)) };
+            : new Fixed(settings.ImageSize) { Print = Some(PrintResolution.Of(settings)) };
 
     public Step<RenderSettings> Chosen
         => Step.Write<RenderSettings>(settings => IO.lift(() => this switch {
             Viewport => ignore(settings.UseViewportSize = true),
             Fixed { Pixels: var pixels, Print: var print } => ignore((settings.UseViewportSize, settings.ImageSize, settings.ImageDpi, settings.ImageUnitSystem) = (
-                false, pixels, print.Map(static held => held.Density).IfNone(settings.ImageDpi), print.Map(static held => held.Unit).IfNone(settings.ImageUnitSystem))),
+                false, pixels, print.Map(static held => held.PerInch).IfNone(settings.ImageDpi), print.Map(static held => held.Unit).IfNone(settings.ImageUnitSystem))),
         }));
 
     public static Seq<RenderSize> Offered(IEnumerable<Size> presets) => [new Viewport(), .. toSeq(presets).Map<RenderSize>(static size => new Fixed(size))];
@@ -144,13 +168,9 @@ public closed record RenderRegion {
         return low <= high ? [edge.PointAt(low), edge.PointAt(high)] : [];
     }
 
-    internal static bool Fits(Rectangle area, Size extent)
-        => area is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 }
-            && (long)area.X + area.Width <= extent.Width && (long)area.Y + area.Height <= extent.Height;
-
     public static Fin<Rectangle> Within(Size extent, Option<Rectangle> region = default) {
         Rectangle area = region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, extent));
-        return Fits(area, extent) ? area : Fault.Of(RhinoReason.OutOfRange, (area, extent));
+        return Viewports.Fits(area, extent) ? area : Fault.Of(RhinoReason.OutOfRange, (area, extent));
     }
 
     public Fin<Rectangle> Of(Size extent, SafeFrame frame)

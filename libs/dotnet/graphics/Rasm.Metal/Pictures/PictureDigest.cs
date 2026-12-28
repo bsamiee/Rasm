@@ -14,7 +14,7 @@ namespace Rasm.Metal.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record PictureDigest(PixelPass Self, Func<PixelPass, Fin<UInt128>> Pass, Func<ImageSource, Fin<UInt128>> Content) {
+internal sealed record PictureDigest(Picture Self, Func<Picture, Fin<UInt128>> Pass, Func<ImageSource, Fin<UInt128>> Content) {
     private sealed class Shape(Type type) {
         internal UInt128 Key { get; } = new XxHash128().Text(type.AssemblyQualifiedName ?? type.Name).GetCurrentHashAsUInt128();
         internal Seq<FieldInfo> Fields { get; } = Hierarchy(type).Bind(static level =>
@@ -45,12 +45,12 @@ internal sealed record PictureDigest(PixelPass Self, Func<PixelPass, Fin<UInt128
     internal static readonly Func<Assembly, UInt128> s_library = memoUnsafe<Assembly, UInt128>(static library => new XxHash128()
         .Text(library.GetName().FullName).Id(library.ManifestModule.ModuleVersionId).GetCurrentHashAsUInt128());
 
-    internal static Seq<PixelPass> Inputs(PixelPass self) => Within(self, self, s_shapes(self.GetType()));
+    internal static Seq<Picture> Inputs(Picture self) => Within(self, self, s_shapes(self.GetType()));
 
-    private static Seq<PixelPass> Read(PixelPass self, object? value)
+    private static Seq<Picture> Read(Picture self, object? value)
         => value switch {
             null => [],
-            PixelPass pass when !ReferenceEquals(pass, self) => [pass],
+            Picture pass when !ReferenceEquals(pass, self) => [pass],
             ImageSource or Assembly or string or Delegate or Enum or ReadOnlyMemory<byte> or ReadOnlyMemory2D<float> or IConvertible<string> or IConvertible<int> => [],
             _ when s_settled.TryGetValue(value, out _) => [],
             _ => s_shapes(value.GetType()) switch { { Referenceless: true } or { Plain: true } => [], { Unordered: true } or { Enumerated: true } =>
@@ -59,7 +59,7 @@ internal sealed record PictureDigest(PixelPass Self, Func<PixelPass, Fin<UInt128
             },
         };
 
-    private static Seq<PixelPass> Within(PixelPass self, object value, Shape shape) => shape.Fields.Bind(field => Read(self, field.GetValue(value)));
+    private static Seq<Picture> Within(Picture self, object value, Shape shape) => shape.Fields.Bind(field => Read(self, field.GetValue(value)));
 
     internal Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Appended((XxHash128 Digest, Seq<UInt128> Edges) held, object? value)
         => value is null
@@ -69,8 +69,8 @@ internal sealed record PictureDigest(PixelPass Self, Func<PixelPass, Fin<UInt128
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Typed((XxHash128 Digest, Seq<UInt128> Edges) held, object value, Shape shape) {
         (XxHash128 digest, Seq<UInt128> edges) = (held.Digest.Integer(shape.Key), held.Edges);
         return value switch {
-            PixelPass pass when !ReferenceEquals(pass, Self) => Pass(pass).Map(edge => (digest.Integer(edge), edges.Add(edge))),
-            PixelPass => Fields((digest, edges), value, shape),
+            Picture pass when !ReferenceEquals(pass, Self) => Pass(pass).Map(edge => (digest.Integer(edge), edges.Add(edge))),
+            Picture => Fields((digest, edges), value, shape),
             ImageSource source => Content(source).Map(identified => (digest.Integer(identified), edges)),
             Assembly library => (digest.Integer(s_library(library)), edges),
             string text => (digest.Text(text), edges),

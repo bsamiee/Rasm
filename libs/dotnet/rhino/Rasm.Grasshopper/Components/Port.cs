@@ -12,12 +12,12 @@ using Grasshopper2.Types.Colour;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Toolbar;
 using GrasshopperIO;
+using Rasm.Editing.Properties;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Grasshopper.Components;
 
@@ -43,6 +43,7 @@ public abstract record Port {
     public MetaData HardMeta { get; init; } = MetaData.Empty;
     public MetaData SoftMeta { get; init; } = MetaData.Empty;
     public Seq<Name> Formerly { get; init; }
+    public Seq<Action<IDocumentObject>> Settings { get; init; }
 
     internal Seq<Seq<(Type Owner, string Member)>> MemberPaths { get; init; }
     internal Seq<Seq<(Name Chooser, int Index)>> Cases { get; init; }
@@ -54,6 +55,9 @@ public abstract record Port {
     public static Port<T> Of<T>(Side side, Name key, Access access = Access.Item, Wire<T>? wire = null) where T : notnull
         => new Slot(key, StateShape.Worded(key.Label)).Leaf<T>(access, (side, access) is (Side.Input, Access.Item) ? Requirement.MustExist : Requirement.MayBeMissing,
             wire ?? Wire.For<T>(side).IfNone(static () => new Wire<T>()));
+
+    public static Port<T> Panel<T>(Name key, T initial, string category = "") where T : notnull
+        => Of<T>(Side.Input, key) with { Default = Some(initial), Placement = new Placement.Panel(category) };
 
     internal Seq<Guid> Pins
         => Placement switch {
@@ -70,7 +74,7 @@ public abstract record Port {
 
     internal abstract Fin<object?> Setting(Component owner, Solving? at = null);
 
-    internal abstract Fin<ObjectChange.Stored> Stored(object? value);
+    internal abstract Fin<DocumentEdit> Stored(Component owner, object? value);
 
     internal abstract Option<BarControl> Row(IDocumentObject owner);
 
@@ -122,9 +126,9 @@ public sealed record Port<T> : Port where T : notnull {
         })
             .ToFin(Fault.Of(RhinoReason.Missing, Key)).Map(static object? (value) => Garden.Pear(value));
 
-    internal override Fin<ObjectChange.Stored> Stored(object? value)
+    internal override Fin<DocumentEdit> Stored(Component owner, object? value)
         => Conversions.Cast<T>(value is Pear<T> pear ? pear.Item : value, Key).Bind(Entered)
-            .Map(held => ObjectValue.Storing(Key, held));
+            .Map(held => ObjectValue.Storing(owner, Key, held));
 
     private Fin<T> Entered(T value) => Rules.FoldM(value, (held, rule) => rule.Entered(held, Key)).As();
 
@@ -169,9 +173,7 @@ public sealed record Port<T> : Port where T : notnull {
         Fin<T> Write(T value, Func<T, bool> matches, Guid gesture) => from latest in Read()
                                                                       from unchanged in Fault.Unless(matches(latest), RhinoReason.Declined, Key)
                                                                       from checkedValue in Entered(value)
-                                                                      from stored in EqualityComparer<T>.Default.Equals(latest, checkedValue)
-                                                                          ? unit
-                                                                          : Session.Run(ObjectValue.Storing(Key, checkedValue, gesture).Commit(owner, ("Set", Nomen.Name)))
+                                                                      from stored in Session.Run(ObjectValue.Modify(owner, Key, latest, ("Set", Nomen.Name), _ => Fin.Succ(checkedValue), gesture))
                                                                       select checkedValue;
         T Changed(T value, Guid gesture) => Write(value, static _ => true, gesture).IfFail(error => Session.Failed(error).Return(Read().IfFail(current)));
         Seq<Preset<T>> presets = Wire is Wire<T> { Presets.IsEmpty: false } typed

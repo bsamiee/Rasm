@@ -33,6 +33,8 @@ struct Boolean_model {
     float location = 0.0F;
     float deviation = 0.0F;
     float stray = 0.0F;
+    bool staggered MEANING("Stands one element in each cell of a lattice whose every other row lies half a cell aside, in place of independent places") = false;
+    float scatter MEANING("Share of its cell the place of a staggered element wanders over, 0 to 1") = 0.5F;
 
     auto sizes() const -> Distribution { return Distribution({{}, law, location, deviation, least, 1.0F, 0U}); }
 
@@ -58,11 +60,12 @@ struct Boolean_level {
     float seen;
     float radius;
     float spread;
+    float crossing MEANING("Elements of a staggered lattice that can hold one point, 0 for independent places") = 0.0F;
 
     auto hidden() const -> float { return 1.0F - seen * seen; }
 
     auto covered() const -> Dual<2> {
-        const float area = -expm1(-share);
+        const float area = crossing > 0.0F ? 1.0F - metal::powr(metal::fdim(1.0F, share / crossing), crossing) : -expm1(-share);
         return {area * (1.0F - seen), float2(0.0F), metal::float2x2(0.0F), area * (1.0F - area) * hidden()};
     }
 
@@ -85,29 +88,36 @@ static inline auto disc_moments(const Boolean_element<L> element) -> Disc_moment
 }
 
 template <int L, uint Visits = boolean_visits, typename State, typename Paint, typename Merge>
-static inline auto boolean_fold(const Boolean_model law, const Surface_location at, const uint field, const State empty, const Paint paint, const Merge merged) -> State {
+static inline auto boolean_fold(
+    const Boolean_model law, const metal::vec<float, L> point, const metal::matrix<float, 2, L> steps, const uint field, const State empty, const Paint paint, const Merge merged) -> State {
+    static_assert(Visits >= 2U * Boolean_model::most_levels, "Every level takes a visit to open and one to merge");
     const Steps<Boolean_model::most_levels> levels(law.levels);
     const bool spaced = law.spacing > 0.0F;
     const Distribution sizes = law.sizes();
     const auto [area, volume] = law.moments();
     const float filled = L > 2 ? Boolean_model::sphere * volume : Boolean_model::disc * area;
-    const float2 steps = metal::log2(float2(law.ratio, law.falloff));
+    const float2 finer = metal::log2(float2(law.ratio, law.falloff));
     const float widest = 0.5F * volume / area;
     const float whole = law.falloff == 1.0F ? float(levels.count) : (1.0F - metal::powr(law.falloff, float(levels.count))) / (1.0F - law.falloff);
-    const float pixel = at.footprint();
+    const float pixel = noise_footprint(steps);
     const float widened = 1.0F + law.stray;
-    const float spread = 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy));
+    const float spread = 0.5F * (metal::length_squared(steps[0]) + metal::length_squared(steps[1]));
+    const auto aside = lanes_of<L, float>([&](const int axis) { return law.staggered && axis + 1 < L ? 0.5F : 0.0F; });
 
     struct Opened {
         Boolean_level sieve;
         Lattice<L> lattice;
         Cell_window<L> window;
         float side;
-        metal::vec<float, L> reach;
+        metal::vec<float, L> lead;
         float chance;
         uint stream;
         uint members;
         uint count;
+        uint below;
+        uint left;
+
+        auto pending() const -> bool { return below > 0U; }
     };
 
     struct Laid {
@@ -115,19 +125,40 @@ static inline auto boolean_fold(const Boolean_model law, const Surface_location 
         State drawn;
     };
 
-    const auto margin = 0.5F * lanes_of<L, float>([&](const int axis) { return at.span()[axis]; });
-    const auto opened = [&](const uint level) {
-        const float2 shrunk = level > 0U ? metal::exp2(float(level) * steps) : float2(1.0F);
+    const auto margin = 0.5F * (metal::abs(steps[0]) + metal::abs(steps[1]));
+    const auto opened = [&](const Opened above) {
+        const uint level = levels.count - above.below;
+        const uint below = above.below - 1U;
+        const float2 shrunk = level > 0U ? metal::exp2(float(level) * finer) : float2(1.0F);
         const float size = law.size * shrunk.x;
-        const float side = Boolean_model::cell_width * size;
-        const float share = (spaced ? filled * unrolled<0, L>(1.0F, [&](const int, const float held) { return held * side / law.spacing; }) : law.share / whole) * shrunk.y;
-        const Boolean_level sieve{share, size, noise_visibility(pixel / size), widest * size, spread};
-        const float count = share / filled;
-        const uint members = Steps<boolean_members>(metal::ceil(count)).count;
-        const auto reach = sieve.seen > 0.0F ? (0.5F * size * widened + margin) / side : metal::vec<float, L>(0.0F);
-        const auto lattice = lattice_at(lanes_of<L, float>([&](const int axis) { return at.point[axis] / side; }) - reach);
-        const Cell_window<L> window{metal::vec<int, L>(0), metal::vec<uint, L>(lattice.local + 2.0F * reach) + 1U};
-        return Opened{sieve, lattice, window, side, reach, metal::saturate(safe_div(count, float(members))), branch(field, level), members, sieve.seen > 0.0F ? window.count() * members + 1U : 1U};
+        const float room = Boolean_model::cell_width * size;
+        const float share = (spaced ? filled * unrolled<0, L>(1.0F, [&](const int, const float held) { return held * room / law.spacing; }) : law.share / whole) * shrunk.y;
+        const float seen = frequency_clamp(pixel / size);
+        const float side = law.staggered ? room * metal::powr(share / filled, -1.0F / float(L)) : room;
+        const float count = law.staggered ? 1.0F : share / filled;
+        const float radius = widest * size;
+        const float crossing = law.staggered ? metal::max(unrolled<0, L>(1.0F, [&](const int, const float held) { return held * (law.scatter + 2.0F * radius / side); }), 1.0F) : 0.0F;
+        const uint members = Steps<boolean_members>(metal::ceil(count * (1.0F - 0x1p-20F))).count;
+        const auto reach = seen > 0.0F ? (0.5F * size * widened + margin) / side : metal::vec<float, L>(0.0F);
+        const auto lead = reach + aside;
+        const uint most = Cell_window<L>{metal::vec<int, L>(0), metal::vec<uint, L>(metal::ceil(lead + reach)) + 1U}.count() * members + 2U;
+        const bool drawn = seen > 0.0F && most + 2U * below <= above.left;
+        const Boolean_level sieve{share, size, drawn ? seen : 0.0F, radius, spread, crossing};
+        const auto lattice = lattice_at(point / side - lead);
+        const Cell_window<L> window{metal::vec<int, L>(0), metal::vec<uint, L>(lattice.local + lead + reach) + 1U};
+        return Opened{
+            sieve,
+            lattice,
+            window,
+            side,
+            lead,
+            metal::saturate(safe_div(count, float(members))),
+            branch(field, level),
+            members,
+            drawn ? window.count() * members + 1U : 1U,
+            below,
+            above.left - (drawn ? most : 2U)
+        };
     };
     const auto visited = [&](const Opened open, const uint index, const Laid laid) {
         const auto placed = [&] {
@@ -136,7 +167,9 @@ static inline auto boolean_fold(const Boolean_model law, const Surface_location 
             const auto cell = open.lattice.neighbor(corner);
             const uint4 words = hashed(int4(cell[0], cell[1], L > 2 ? cell[L - 1] : 0, int(index - place * open.members)), open.stream);
             const float4 draw = unit_draws(words);
-            const auto offset = (open.lattice.local + open.reach - metal::vec<float, L>(corner) - lanes_of<L, float>([&](const int axis) { return draw[axis]; })) * open.side;
+            const float odd = float(cell[L - 1] & 1);
+            const auto stood = lanes_of<L, float>([&](const int axis) { return law.staggered ? 0.5F + law.scatter * (draw[axis] - 0.5F) + odd * aside[axis] : draw[axis]; });
+            const auto offset = (open.lattice.local + open.lead - metal::vec<float, L>(corner) - stood) * open.side;
             const float distance = metal::length_squared(metal::max(metal::abs(offset) - margin, 0.0F));
             const float reach = 0.5F * open.sieve.size * widened;
             const auto reached = [&] {
@@ -145,7 +178,7 @@ static inline auto boolean_fold(const Boolean_model law, const Surface_location 
                 const float edge = radius * widened;
                 const auto painted = [&] {
                     const float inverse = 1.0F / radius;
-                    const auto axes = Dual_vector<L, 2>::made([&](const int axis) { return Dual<2>(offset[axis] * inverse, float2(at.dx[axis], at.dy[axis]) * inverse); });
+                    const auto axes = Dual_vector<L, 2>::made([&](const int axis) { return Dual<2>(offset[axis] * inverse, float2(steps[0][axis], steps[1][axis]) * inverse); });
                     return Laid{laid.held, paint(laid.drawn, Boolean_element<L>{axes, radius, float4(own.x / open.chance, own.yzw), words})};
                 };
                 return own.x < open.chance && distance < edge * edge ? painted() : laid;
@@ -154,7 +187,13 @@ static inline auto boolean_fold(const Boolean_model law, const Surface_location 
         };
         return index + 1U < open.count ? placed() : Laid{merged(laid.held, laid.drawn, open.sieve), empty};
     };
-    return fold_groups(Steps<Visits>(), spaced || law.share > 0.0F ? levels.count : 0U, Laid{empty, empty}, opened, visited).held;
+    return fold_sources(Steps<Visits>(), Opened{.below = spaced || law.share > 0.0F ? levels.count : 0U, .left = Visits}, Laid{empty, empty}, opened, visited).held;
+}
+
+template <int L, uint Visits = boolean_visits, typename State, typename Paint, typename Merge>
+static inline auto boolean_fold(const Boolean_model law, const Surface_location at, const uint field, const State empty, const Paint paint, const Merge merged) -> State {
+    const auto kept = [](const float3 held) { return lanes_of<L, float>([&](const int axis) { return held[axis]; }); };
+    return boolean_fold<L, Visits>(law, kept(at.point), metal::matrix<float, 2, L>(kept(at.dx), kept(at.dy)), field, empty, paint, merged);
 }
 
 #endif

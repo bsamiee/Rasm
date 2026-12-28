@@ -8,61 +8,7 @@ internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct PassTimingScene: Sendable {
-    let renderer: Renderer
-    let density: any MTLTexture
-    let hillshade: any MTLTexture
-    let frames: [[Pass]]
-    let digests: [UInt64]
-    let bytes: Int
-
-    init(resolution: Resolution) async throws(any Error) {
-        renderer = try Renderer.shared
-        let device = renderer.device
-        let density = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
-        let hillshade = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
-        let grid = try ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(64, 64), cellSize: 1 / 64)
-        let region = try PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
-        let ramp = try defaultVisualizationRamp()
-        let lights = [try RasterVisualization.TerrainLight(toward: simd_normalize(SIMD3(0.5, 0.5, 1)))]
-        self.density = density
-        self.hillshade = hillshade
-        let built = try [UInt32(0), 1].map { frame throws(RenderingError) -> (passes: [Pass], terrain: any MTLTexture, bytes: Int) in
-            var lcg = DeterministicLCG(seed: workloadSeed ^ 0xA101 ^ frame)
-            let points = (0..<8_192).map { _ in SIMD2<Float>(lcg.nextUnit(), lcg.nextUnit()) }
-            let pointBuffer = try makeBuffer(points, device: device)
-            let terrain = try scalarR16Texture(device: device, width: resolution.width, height: resolution.height, frame: frame)
-            let passes =
-                try ChartVisualization.density(pointBuffer, count: points.count, into: density, grid: grid, viewport: region, ramp: ramp, referenceCount: 8) + [
-                    RasterVisualization.hillshade(terrain, into: hillshade, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
-                ]
-            return (passes, terrain, density.allocatedSize + hillshade.allocatedSize + terrain.allocatedSize + pointBuffer.allocatedSize)
-        }
-        frames = built.map(\.passes)
-        try await prepareOnGPU(on: device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([density, hillshade] + built.map(\.terrain)) }
-        bytes = built.first?.bytes ?? 0
-        _ = try await renderer.run(frames[0], bundle: EffectLibrary.bundle)
-        let first = try await Self.outputDigest(density: density, hillshade: hillshade, on: renderer)
-        _ = try await renderer.run(frames[1], bundle: EffectLibrary.bundle)
-        let second = try await Self.outputDigest(density: density, hillshade: hillshade, on: renderer)
-        digests = try alternating(first, second, for: "Pipeline.passTimings")
-    }
-
-    func frame(for benchmark: Benchmark) -> Int { benchmark.currentIteration % frames.count }
-
-    func verify(_ benchmark: Benchmark) async throws(any Error) {
-        let actual = try await Self.outputDigest(density: density, hillshade: hillshade, on: renderer)
-        try requireWorkload(actual == digests[frame(for: benchmark)], or: .frameChanged(benchmark.name))
-    }
-
-    private static func outputDigest(density: any MTLTexture, hillshade: any MTLTexture, on renderer: Renderer) async throws(any Error) -> UInt64 {
-        let first = try await digest(of: .texture(density), for: "Pipeline.passTimings", on: renderer)
-        let second = try await digest(of: .texture(hillshade), for: "Pipeline.passTimings", on: renderer)
-        return foldDigest(first, word: second)
-    }
-}
-
-private struct ColdCompiler: Sendable {
+private struct Compiler: Sendable {
     let library: any MTLLibrary
     let compiler: any MTL4Compiler
     let archiveBytes: Int
@@ -72,78 +18,86 @@ private struct ColdCompiler: Sendable {
     init(device: any MTLDevice, function: String) async throws(any Error) {
         library = try PipelineLibrary.loadEffectsLibrary(device: device, bundle: EffectLibrary.bundle)
         compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
+        let capture = MTL4PipelineDataSetSerializerDescriptor()
+        capture.configuration = .captureBinaries
+        let serializer = device.makePipelineDataSetSerializer(descriptor: capture)
+        let recording = MTL4CompilerDescriptor()
+        recording.pipelineDataSetSerializer = serializer
         let archive = FileManager.default.temporaryDirectory.appending(path: "\(token).mtl4archive")
         defer { try? FileManager.default.removeItem(at: archive) }
-        let captured = try PipelineLibrary(device: device, bundle: EffectLibrary.bundle, capture: .captureBinaries)
-        _ = try await captured.pipeline(for: ComputeRequest(function))
-        try await captured.serializeArchive(to: archive)
+        let recorded = Self.descriptor(of: function, named: "\(function)_\(token)", in: library)
+        try Self.record(recorded, with: device.makeCompiler(descriptor: recording))
+        try serializer.serializeAsArchiveAndFlush(url: archive)
         archiveBytes = try Self.size(of: archive)
         libraryBytes = try (EffectLibrary.bundle.resources.urls(forResourcesWithExtension: "metallib", subdirectory: nil) ?? []).reduce(0) { total, file in try total + Self.size(of: file) }
-        try requireWorkload(archiveBytes > 0 && libraryBytes > 0, or: .pixelsInvalid("Pipeline.compileCold"))
+    }
+
+    func compile(_ function: String, iteration: Int) async throws(any Error) -> any MTLComputePipelineState {
+        let descriptor = Self.descriptor(of: function, named: "\(function)_\(token)_\(iteration)", in: library)
+        return try await compiler.makeComputePipelineState(descriptor: descriptor, dynamicLinkingDescriptor: nil, compilerTaskOptions: nil)
+    }
+
+    private static func record(_ descriptor: MTL4ComputePipelineDescriptor, with compiler: any MTL4Compiler) throws(any Error) {
+        blackHole(try compiler.makeComputePipelineState(descriptor: descriptor, dynamicLinkingDescriptor: nil, compilerTaskOptions: nil))
     }
 
     private static func size(of file: URL) throws(any Error) -> Int { try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 }
 
-    func descriptor(specializing function: String, iteration: Int) -> MTL4ComputePipelineDescriptor {
+    private static func descriptor(of function: String, named name: String, in library: any MTLLibrary) -> MTL4ComputePipelineDescriptor {
         let base = MTL4LibraryFunctionDescriptor()
-        base.library = library
-        base.name = function
+        (base.library, base.name) = (library, function)
         let specialized = MTL4SpecializedFunctionDescriptor()
-        specialized.functionDescriptor = base
-        specialized.specializedName = "\(function)_\(token)_\(iteration)"
+        (specialized.functionDescriptor, specialized.specializedName) = (base, name)
         let descriptor = MTL4ComputePipelineDescriptor()
         descriptor.computeFunctionDescriptor = specialized
+        let options = MTL4PipelineOptions()
+        options.shaderReflection = .bindingInfo
+        descriptor.options = options
         return descriptor
     }
 }
 
+private let chartPasses = ["chart_scaled_colors": "scale", "viewport_terrain_mapped": "terrain", "viewport_lit": "light", "viewport_toned": "tone"]
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal enum PipelineSuite {
-    internal static func register() {
-        let resolution = Resolution.fullHD
-        let measurement = Measurement.current
+internal func registerPipelines() {
+    registerMetalWorkload("Pipeline.passTimings", passes: chartPasses) { resolution async throws(RenderingError) in
+        let (scaled, relief) = (try resolution.output(), try resolution.output())
+        let ramp = try defaultVisualizationRamp()
+        let scale = ColorScale(0...1, colors: ramp.stops).contoured(every: 0.1)
+        let lights = [try RasterVisualization.TerrainLight(toward: simd_normalize(SIMD3(0.5, 0.5, 1)))]
+        let terrains = try resolution.textures(on: scaled.device, scalarR16Texture)
+        try await prepareOnGPU(on: scaled.device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([scaled, relief] + terrains) }
+        return Workload(measuringPasses: true) { step throws(RenderingError) in
+            try [scale.pass(terrains[cycling: step], into: scaled)]
+                + RasterVisualization.hillshade(terrains[cycling: step], into: relief, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
+        } answer: { _, read in
+            let (scaled, relief) = (try await read(scaled), try await read(relief))
+            return [
+                Claim("light of the scaled picture", scaled.light, in: 0.01...1), Claim("detail of the scaled picture", scaled.detail, in: 1e-4...0.5),
+                Claim("light of the relief", relief.light, in: 0.01...1), Claim("detail of the relief", relief.detail, in: 1e-6...0.5)
+            ]
+        }
+    }
 
-        let passMetrics = [
-            "Buffer fill": MetalMetrics.passNs("clear"), "density_accumulate": MetalMetrics.passNs("accumulate"), "density_resolve": MetalMetrics.passNs("resolve"),
-            "hillshade": MetalMetrics.passNs("hillshade")
-        ]
-        let expectedPasses = Set(passMetrics.keys)
-        let metrics = [MetalMetrics.gpuNs, MetalMetrics.gpuBytes, MetalMetrics.gpuPasses] + passMetrics.sorted { left, right in left.key < right.key }.map(\.value)
-        Benchmark("Pipeline.passTimings", configuration: measurement.configuration(tags: ["resolution": resolution.label], timing: metrics)) { (benchmark: Benchmark, scene: PassTimingScene) in
-            let result = try await scene.renderer.run(scene.frames[scene.frame(for: benchmark)], bundle: EffectLibrary.bundle, measurePasses: true)
+    ["effect_layer_body", "effect_layer_styles", "viewport_reflected"].forEach { function in
+        let configuration = Measurement.current.configuration(tags: ["function": function], timing: [MetalMetrics.archiveBytes, MetalMetrics.libraryBytes])
+        Benchmark("Pipeline.compileUncached", configuration: configuration) { (benchmark: Benchmark, compiler: Compiler) in
+            blackHole(try await compiler.compile(function, iteration: benchmark.currentIteration))
             benchmark.stopMeasurement()
-            try requireWorkload(
-                result.passTimings.count == expectedPasses.count && Set(result.passTimings.lazy.map(\.label)) == expectedPasses,
-                or: .intervalMissing("\(benchmark.name): expected \(expectedPasses.sorted()), received \(result.passTimings.map(\.label))"))
-            try result.passTimings.forEach { timing in
-                let nanoseconds = timing.duration.flatMap { Int(exactly: ($0 / .nanoseconds(1)).rounded(.towardZero)) }
-                switch (passMetrics[timing.label], nanoseconds) {
-                case (let metric?, let value?) where value > 0: benchmark.measurement(metric, value)
-                default: throw WorkloadFailure.intervalMissing("\(benchmark.name): invalid duration for \(timing.label), \(timing.sample.elapsedTicks) ticks at \(timing.timestampFrequency) Hz")
-                }
-            }
-            benchmark.measurement(MetalMetrics.gpuNs, try gpuNanoseconds(result, for: benchmark.name))
-            benchmark.measurement(MetalMetrics.gpuBytes, scene.bytes)
-            benchmark.measurement(MetalMetrics.gpuPasses, result.passTimings.count)
+            benchmark.measurement(MetalMetrics.archiveBytes, compiler.archiveBytes)
+            benchmark.measurement(MetalMetrics.libraryBytes, compiler.libraryBytes)
         } setup: {
-            try await PassTimingScene(resolution: resolution)
-        }?.releaseFixture(PassTimingScene.self) { benchmark, scene in try await scene.verify(benchmark) }
-
-        ["image_layer_styles", "viewport_ground_reflection"].forEach { function in
-            Benchmark("Pipeline.compileCold", configuration: measurement.configuration(tags: ["function": function], timing: [MetalMetrics.archiveBytes, MetalMetrics.libraryBytes])) {
-                (benchmark: Benchmark, cold: ColdCompiler) in
-                let descriptor = cold.descriptor(specializing: function, iteration: benchmark.currentIteration)
-                benchmark.startMeasurement()
-                let pipeline = try await cold.compiler.makeComputePipelineState(descriptor: descriptor, dynamicLinkingDescriptor: nil, compilerTaskOptions: nil)
-                benchmark.stopMeasurement()
-                blackHole(pipeline)
-                try requireWorkload(pipeline.maxTotalThreadsPerThreadgroup > 0, or: .pixelsInvalid("Pipeline.compileCold"))
-                benchmark.measurement(MetalMetrics.archiveBytes, cold.archiveBytes)
-                benchmark.measurement(MetalMetrics.libraryBytes, cold.libraryBytes)
-            } setup: {
-                try await ColdCompiler(device: Renderer.shared.device, function: function)
-            }?.releaseFixture(ColdCompiler.self)
+            try await Compiler(device: Renderer.shared.device, function: function)
+        }?.afterMeasuring(Compiler.self) { compiler in
+            let pipeline = try await compiler.compile(function, iteration: -1)
+            let claims = [
+                Claim("textures the pipeline binds", Float(pipeline.reflection?.bindings.count { binding in binding.type == .texture } ?? 0), in: 2...31),
+                Claim("bytes of its archive", Float(compiler.archiveBytes), in: 1...(.greatestFiniteMagnitude)),
+                Claim("bytes of its library", Float(compiler.libraryBytes), in: 1...(.greatestFiniteMagnitude))
+            ]
+            try hold(claims, for: "Pipeline.compileUncached", at: 0)
         }
     }
 }

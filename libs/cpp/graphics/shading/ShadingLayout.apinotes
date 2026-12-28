@@ -1,5 +1,12 @@
 ---
 Name: ShadingLayout
+Functions:
+    - { Name: value_scale_between, SwiftName: 'value_scale.init(from:to:)' }
+    - { Name: value_scale_share, SwiftName: 'value_scale.share(self:of:)' }
+    - { Name: value_scale_value, SwiftName: 'value_scale.value(self:at:)' }
+    - { Name: value_scale_banded, SwiftName: 'value_scale.banded(self:into:)' }
+    - { Name: value_scale_ticks, SwiftName: 'value_scale.ticks(self:atMost:)' }
+    - { Name: value_tick, SwiftName: 'value_ticks.value(self:at:)' }
 Globals:
     - { Name: metal_studio_photographic, SwiftName: metal_studio.photographic }
     - { Name: metal_fiber_hair, SwiftName: metal_fiber.hair }
@@ -13,8 +20,8 @@ Tags:
     - { Name: lamp_spectrum, EnumKind: CFClosedEnum }
     - { Name: metal_lens_glass, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_grating, SwiftConformsTo: Swift.Equatable }
-    - { Name: metal_distance_field_code, EnumKind: CFClosedEnum }
-    - { Name: metal_field_limit, EnumKind: CFClosedEnum }
+    - { Name: shading_ornament_strap, SwiftConformsTo: Swift.Equatable }
+    - { Name: shading_color_encoding, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_noise_basis_code, EnumKind: CFClosedEnum }
     - { Name: metal_fractal_code, EnumKind: CFClosedEnum }
     - { Name: metal_voronoi_feature_code, EnumKind: CFClosedEnum }

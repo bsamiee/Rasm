@@ -1,13 +1,12 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/camera.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/layers.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/textures.h"
@@ -34,9 +33,9 @@ constexpr constant float darkest_share = 0.04F;
 
 struct Depth_picture {
     metal::texture2d<float> picture;
-    metal_depth_coding coding;
+    shading_camera_depth coding;
 
-    auto operator()(const float2 at) const -> float { return coding(picture.sample(shading::flow_nearest, at).r); }
+    auto operator()(const float2 at) const -> float { return coding(picture.sample(edge_texels, at).r); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -62,19 +61,15 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
     const float4 own = input.read(id);
     const auto beside = [&](const float2 offset) { return uint2(metal::clamp(float2(id) + metal::rint(offset), float2(0.0F), float2(extent) - 1.0F)); };
     const auto compared = [&] {
-        const auto measured = [](const float4 color) {
-            const float3 lab = rgb_to_oklab(metal::max(unpremultiply_translucent(color).rgb, 0.0F));
-            return float3(lab.x, lab.yz / metal::max(lab.x, 1e-3F));
-        };
+        const auto measured = [](const float4 color) { return substance(unpremultiply(color).rgb); };
         const float3 mine = measured(own);
         const float reach = record.reach * float(metal::min(extent.x, extent.y));
         const auto turn = rotation(math_tau * unit_draws(int2(id), 0U).x);
-        const float falloff = 0.5F / (record.likeness * record.likeness);
-        const auto disc = disc_taps(Steps<uint(relighting_most_taps)>(record.taps), [&](const float share) { return reach * metal::sqrt(share); });
-        const float2 sum = disc(float2(metal::powr(mine.x, 12.0F), 1.0F), [&](const float2 offset, const float2 held) {
-            const float4 color = input.read(beside(turn * offset));
+        const Steps<uint(relighting_most_taps)> taps(record.taps);
+        const float2 sum = fold(taps, float2(metal::powr(mine.x, 12.0F), 1.0F), [&](const uint tap, const float2 held) {
+            const float4 color = input.read(beside(turn * (reach * fibonacci_point(tap, taps.count).disc())));
             const float3 other = measured(color);
-            const float weight = metal::saturate(color.a) * metal::exp(-falloff * metal::length_squared(other.yz - mine.yz));
+            const float weight = metal::saturate(color.a) * same_substance(mine, other, record.likeness);
             return held + weight * float2(metal::powr(other.x, 12.0F), 1.0F);
         });
         const float brightest = metal::max(metal::powr(sum.x / sum.y, 1.0F / 12.0F), mine.x);
@@ -115,7 +110,7 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
     const float2 at = shading::sample_position(id);
     const uint2 size = texture_extent(output);
     const float4 original = scene.read(id);
-    const metal_depth_view view = record.view;
+    const shading_camera_view view = record.view;
     const Depth_picture read_depth{depth, view.depth};
     const auto relit = [&](const float center) {
         const float3 share = present_share(light, id);
@@ -131,19 +126,13 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
         const auto lit = [&] {
             const float3 point = world_point(view, at, center);
             const float3 facing = -world_ray(view.camera, at - float2(view.jitter)).direction;
-            const auto tangent = [&](const float2 step, const float2 depths, const float2 change) {
-                const bool before = change.x < change.y;
-                const float side = before ? -1.0F : 1.0F;
-                const float beyond = before ? depths.x : depths.y;
-                return side * (world_point(view, at + side * step, metal::isfinite(beyond) ? beyond : center) - point);
-            };
-            const float3 stored = sampled_normal(normals, id, !metal::is_null_texture(normals));
+            const float3 stored = sampled_normal(normals, id);
             const bool derived = metal::all(stored == 0.0F);
-            const float3 axis = derived ? safe_normalize(metal::cross(tangent(right.yx, down, gaps[1]), tangent(right, across, gaps[0]))) : stored;
-            const float3 normal = metal::all(axis == 0.0F) ? facing : metal::faceforward(-axis, facing, axis);
+            const auto meters = [&](const uint2 pixel) { return read_depth(shading::sample_position(pixel)); };
+            const float3 normal = derived ? depth_normal(meters, view, id, size, facing) : metal::faceforward(-stored, facing, stored);
             const float4 base = read_or(albedo, id, float4(0.0F));
-            const float3 measured = unpremultiply_translucent(original).rgb;
-            const float3 color = metal::saturate(base.a > 0.0F ? unpremultiply_translucent(base).rgb : safe_div(measured, float3(record.level) * share, measured));
+            const float3 measured = unpremultiply(original).rgb;
+            const float3 color = metal::saturate(base.a > 0.0F ? unpremultiply(base).rgb : safe_div(measured, float3(record.level) * share, measured));
             const float roughness = metal::max(record.roughness, derived ? estimated_normal_roughness : minimum_roughness);
             const auto reflectance = shading::viewed(shading::Base{dielectric_surface(color, roughness), shading::basis(normal)}, {facing});
             const float grazing = 1.0F - metal::saturate(metal::dot(normal, facing));

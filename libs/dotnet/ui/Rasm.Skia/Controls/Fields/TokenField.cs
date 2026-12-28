@@ -1,12 +1,12 @@
 using System.Globalization;
 using LanguageExt.ClassInstances;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -15,7 +15,7 @@ namespace Rasm.Skia.Controls.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : notnull {
+public sealed record TokenField<T>(Bound<Seq<T>> Value) : View.Component where T : notnull {
     public Option<Seq<T>> Offered { get; init; }
     public Func<T, Item<T>> Face { get; init; } = static value => Item.Named(unit, value);
 
@@ -43,7 +43,7 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
             Ordered = Value.Settable,
             Removable = Value.Settable,
         };
-        return Reading.Marked(new Flex(PhysicalAxis.Horizontal,
+        return Readout.Marked(new Flex(PhysicalAxis.Horizontal,
             Seq(choose.Drawn(member => new Flex(PhysicalAxis.Horizontal, rows.Map(row => member(
                 Chip(Labeled(row.Value), row.Key, culture, Value.Edited(new Edit<Seq<T>>(EditPhase.Commit, current =>
                     Indexed(current).Filter(token => token.Key != row.Key).Map(static token => token.Value)))), row.Key))) { Wraps = true, Gap = Gap.Row }))
@@ -61,7 +61,7 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
             face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
             + Seq<View>(new Text(face.Name) { Role = TypeRole.Body, MaxLines = 1 })
             + (Value.Settable
-                ? Seq(Form.Dismiss(new Key.Named("Remove").Under(key), Reading.Words.Write(culture, "Item.Remove", ("item", face.Name)), remove))
+                ? Seq(Form.Dismiss(new Key.Named("Remove").Under(key), Readout.Words.Write(culture, "Item.Remove", ("item", face.Name)), remove))
                 : [])) {
             Align = UnitPoint.Center,
             Style = StyleRole.Chip,

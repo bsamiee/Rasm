@@ -30,7 +30,7 @@ static inline auto blue_texels(const metal::texture2d<float> image, const float2
 
 [[kernel]] void liquid_particles_seed(
     device float4* const points [[buffer(0)]], constant float4& spawn [[buffer(1)]], constant uint& seed [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
-    points[index] = float4(spawn.xy + unit_draws(pcg(uint3(index, seed, 0U))).xy * spawn.zw, 0.0F, 0.0F);
+    points[index] = float4(spawn.xy + unit_draws(index, seed).xy * spawn.zw, 0.0F, 0.0F);
 }
 
 [[kernel]] void liquid_grid_scatter(const device float4* const points [[buffer(0)]],

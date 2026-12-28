@@ -31,9 +31,7 @@ public enum FieldImageEffect: ComputeEffect {
         try EffectLibrary.encode(Self.edge(of: mask, above: threshold).passes(from: mask, field: output), into: &graph)
     }
 
-    fileprivate static func edge(of mask: any MTLTexture, above threshold: Float) -> imaging_distance_transform {
-        .edge(of: mask.pixelFormat.defaultCoverageChannel.rawValue, above: threshold)
-    }
+    fileprivate static func edge(of mask: any MTLTexture, above threshold: Float) -> imaging_distance_transform { .edge(of: mask.pixelFormat.defaultCoverageChannel.rawValue, above: threshold) }
 
     private func radiance(
         interval: Float, spacing: Int, levelLimit: Int, falloff: Float, scene: any MTLTexture, output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph
@@ -110,12 +108,10 @@ public enum FieldImageEffect: ComputeEffect {
         return Frame(outline: self, distance: distance, range: Float(range))
     }
 
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(textures, widthImage: nil, in: frame, into: &graph) }
-
-    public func encode(_ textures: EffectTextures, widthImage: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         try textures.destination.requireExtent(of: [source])
-        try RenderingError.require((width.follows?.readsPicture == true) == (widthImage != nil), .requiredInput)
+        try RenderingError.require((width.follows?.readsPicture == true) == (textures.picture != nil), .requiredInput)
         try validate()
         let input = frame.context.destination.stored(in: source.pixelFormat).displayEncoding
         let destinationSpace = frame.context.destination.stored(in: textures.destination.pixelFormat).linear
@@ -125,7 +121,7 @@ public enum FieldImageEffect: ComputeEffect {
         let placed = shader_effect_frame(frame.context, in: textures.destination.pixelFormat, size: MemoryLayout<shader_alpha_outline>.size)
         try RenderingError.require(placed.pixel > 0 && placed.pixel.isFinite, .parameters)
         let reach = min(outline.reach, 0.5 * (1 + abs(outline.alignment)) * outline.width.value)
-        let active = reach > 0 && ink.w > 0 && isEnabled(context: frame.context, budget: frame.budget)
+        let active = reach > 0 && ink.w > 0
         let sites: (any MTLTexture)? =
             active
             ? try textures.session.resources(of: Self.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
@@ -133,7 +129,7 @@ public enum FieldImageEffect: ComputeEffect {
             } : nil
         let nearest = try sites.map { sites throws(RenderingError) in try FieldImageEffect.edge(of: source, above: alphaThreshold).passes(from: source, sites: sites) } ?? []
         let paint = EffectLibrary.pass(
-            "alpha_outline_field", textures: [textures.destination, source, sites, widthImage], buffers: [.value(placed), .value(outline), .value(premultiplied), .value(input)])
+            "alpha_outline_field", textures: [textures.destination, source, sites, textures.picture], buffers: [.value(placed), .value(outline), .value(premultiplied), .value(input)])
         try EffectLibrary.encode(nearest + [paint], into: &graph, label: "Alpha Outline")
     }
 

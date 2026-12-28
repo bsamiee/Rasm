@@ -17,7 +17,7 @@ if(TARGET rasm-materials_listing)
     get_target_property(listing rasm-materials_listing SOURCES)
 else()
     set(listing "${CMAKE_CURRENT_BINARY_DIR}/stages.json")
-    material_listing("${listing}" "" "" ${stages})
+    package_listing("${listing}" PACKAGES graphics/materials graphics/shading)
 endif()
 
 # --- [SUPPORT] --------------------------------------------------------------------------
@@ -38,7 +38,14 @@ discover_cases(${PROJECT_NAME})
 
 # --- [STAGES]
 
-set(controls "${jq}" -nRr -L "${CMAKE_CURRENT_SOURCE_DIR}")
+set(controls
+    "${jq}"
+    -nRr
+    -L
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    -L
+    "${listing_program}"
+)
 foreach(folder IN LISTS folders)
     cmake_path(GET folder FILENAME family)
     file(GLOB sources "${folder}/*.metal")
@@ -56,14 +63,5 @@ foreach(folder IN LISTS folders)
     add_executable(${tests} "${cases}")
     target_link_libraries(${tests} PRIVATE rasm-stage-limits)
     target_metal_sources(${tests} SOURCES stages.cpp INCLUDES "${libraries}" "${CMAKE_CURRENT_SOURCE_DIR}" DEFINITIONS "ROWS=\"${rows}\"" DEPENDS "${rows}")
-    if(NOT CMAKE_DISABLE_PRECOMPILE_HEADERS)
-        set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/${tests}/stages.ii" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-        if(DEFINED header_owner)
-            target_precompile_headers(${tests} REUSE_FROM ${header_owner})
-        else()
-            target_precompile_headers(${tests} PRIVATE <catch2/catch_test_macros.hpp>)
-            set(header_owner ${tests})
-        endif()
-    endif()
     discover_cases(${tests} TIMEOUT 300)
 endforeach()

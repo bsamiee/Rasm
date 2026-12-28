@@ -17,12 +17,12 @@ public sealed class ArcChainTests {
         CircularArc first = new(Complex.Zero, Complex.One, double.Pi / 2);
         CircularArc second = new(Complex.One, new(0, 1.001), -double.Pi / 2);
 
-        Assert.Equal(Some(1), ArcChain.Validated([first, second], 1e-6).RequireFailure().Single<GeometryReason.Shape<(CircularArc, CircularArc)>>().Index);
+        Assert.Equal(Some(1), Expect.FailedReason(ArcChain.Validated([first, second], 1e-6), GeometryReason.Shape).Index);
     }
 
     [Fact]
     public void AnEndpointOffTheSpecifiedCircleCannotBeSilentlyProjectedOntoIt()
-        => ArcChain.About(Complex.One, [new ArcTurn.To(Complex.Zero, new(0, 2))], 1e-9).RequireFailure().Single<GeometryReason.Shape<(Complex, ArcTurn.To)>>();
+        => Expect.FailedReason(ArcChain.About(Complex.One, [new ArcTurn.To(Complex.Zero, new(0, 2))], 1e-9), GeometryReason.Shape);
 
     [Fact]
     public void AShallowArcResolvesSagittaBelowOneUnitOfRadiusPrecision() {
@@ -31,8 +31,7 @@ public sealed class ArcChainTests {
         ArcChain chain = ArcChain.About(-0.5d, [new ArcTurn.To(center, new(0d, Rise))], 1e-10).ThrowIfFail();
 
         Assert.Equal(Rise, chain.End.Imaginary, 1e-18);
-        ArcChain.About(-0.5d, [new ArcTurn.To(center, new(0d, Rise + 5e-10))], 1e-10)
-            .RequireFailure().Single<GeometryReason.Shape<(Complex, ArcTurn.To)>>();
+        Expect.FailedReason(ArcChain.About(-0.5d, [new ArcTurn.To(center, new(0d, Rise + 5e-10))], 1e-10), GeometryReason.Shape);
     }
 
     [Fact]
@@ -49,7 +48,7 @@ public sealed class ArcChainTests {
     public void CompoundAndReverseTurnsSweepUntilTheNextCentreLiesOnTheirRadius()
         => Assert.All(Seq<(ArcTurn Turn, Complex Next, Complex End, double Sweep)>(
             (new ArcTurn.Tangent(new(0, -1)), new(1, -1), new(1, -4), double.Pi / 2),
-            (new ArcTurn.Reversed(new(0, 3)), new(5, 3), new(5, 0), -3 * double.Pi / 2)), static row => {
+            (new ArcTurn.Tangent(new(0, 3)) { Reverse = true }, new(5, 3), new(5, 0), -3 * double.Pi / 2)), static row => {
                 ArcChain chain = ArcChain.About(Complex.One, [new ArcTurn.To(Complex.Zero, Complex.ImaginaryOne), row.Turn, new ArcTurn.To(row.Next, row.End)], 1e-9).ThrowIfFail();
 
                 Assert.Equal(row.Sweep, chain.Arcs[1].Sweep, 1e-12);
@@ -76,14 +75,14 @@ public sealed class ArcChainTests {
 
                 ArcChain moved = chain.Offset(distance, ArcCorner.Round).ThrowIfFail();
 
-                Assert.All(Seq((Moved: moved.Start, Path: chain.At(0d)), (Moved: moved.End, Path: chain.At(1d))), end =>
+                Assert.All(Seq((Moved: moved.Start, Path: chain.Locate(0d)), (Moved: moved.End, Path: chain.Locate(1d))), end =>
                     Expect.Close(end.Path.Point + Complex.ImaginaryOne * end.Path.Tangent * distance, end.Moved, 1e-9));
             });
 
     [Fact]
     public void EachCornerRuleRoundsOrExtendsTheOffsetCuspOfAPointedPair() {
         static ArcChain Pointed(CircularArc half)
-            => ArcChain.Validated([half], 1e-12).Bind(single => single.Mirrored(Complex.Zero, Complex.ImaginaryOne).Bind(mirror => single.Joined(mirror.Reversed()))).ThrowIfFail();
+            => ArcChain.Validated([half], 1e-12).Bind(static single => single.Symmetric(Complex.Zero, Complex.ImaginaryOne)).ThrowIfFail();
         ArcChain hollow = Pointed(new(new(-0.5, 0.5), new(-0.5, 0), double.Pi / 2));
         ArcChain convex = Pointed(new(new(0.5, 0), new(-0.5, 0), -double.Pi / 3));
 
@@ -97,7 +96,7 @@ public sealed class ArcChainTests {
                 ArcChain offset = row.Chain.Offset(row.Distance, row.Corner).ThrowIfFail();
 
                 Assert.Equal(row.Arcs, offset.Arcs.Count);
-                Expect.Close(row.Apex, offset.At(0.5).Point, 1e-12);
+                Expect.Close(row.Apex, offset.Locate(0.5).Point, 1e-12);
             });
     }
 }

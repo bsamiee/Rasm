@@ -70,21 +70,22 @@ struct Conductance {
     template <typename Openness>
     static auto between(const Grid grid, const int3 cell, const float drain, const Openness openness) -> Conductance {
         constexpr float half_cell = 2.0F;
+        const float4 own = openness(uint3(cell));
         const auto beyond = [&](const uint axis) {
             const int3 next = grid.around(cell + axis_unit(axis));
-            return grid.holds(next) ? openness(uint3(next))[axis] : 1.0F;
+            return grid.holds(next) ? openness(uint3(next))[axis] : own.w;
         };
         const auto passing = [&](const float3 open, const bool3 outside, const bool3 opened) {
             const float3 walls = metal::select(metal::select(float3(0.0F), float3(half_cell), opened), float3(1.0F), grid.joined);
             return open * metal::select(float3(1.0F), walls, outside) / (grid.spacing * grid.spacing);
         };
-        return {grid, cell, passing(openness(uint3(cell)), cell == 0, grid.open_below), passing(along_axes(beyond), cell == grid.cells - 1, grid.open_above), drain};
+        return {grid, cell, passing(own.xyz, cell == 0, grid.open_below), passing(along_axes(beyond), cell == grid.cells - 1, grid.open_above), drain};
     }
 
     template <typename Cells>
     static auto of(const Grid grid, const int3 cell, const Cells faces, const Cells drains) -> Conductance {
         const float drain = metal::is_null_texture(drains) ? 0.0F : layered(drains).read(uint3(cell)).r;
-        return between(grid, cell, drain, [&](const uint3 at) { return metal::is_null_texture(faces) ? float3(1.0F) : layered(faces).read(at).xyz; });
+        return between(grid, cell, drain, [&](const uint3 at) { return metal::is_null_texture(faces) ? float4(1.0F) : layered(faces).read(at); });
     }
 
     auto total() const -> float { return metal::dot(below + above, 1.0F) + drain; }
@@ -286,7 +287,7 @@ template <typename Space>
     const uint3 index = grid_index();
     const Blocks blocks = Blocks::between(layered(faces), layered(coarse));
     const auto opened = [&](const uint axis) { return block_mean<2U>(blocks.face(axis), index, [&](const uint3 at) { return layered(faces).read(at)[axis]; }); };
-    layered(coarse).write(float4(along_axes(opened), 1.0F), index);
+    layered(coarse).write(float4(along_axes(opened), block_mean<2U>(blocks, index, [&](const uint3 at) { return layered(faces).read(at).w; })), index);
     metal::is_null_texture(pooled) ? void() : layered(pooled).write(float4(block_mean<2U>(blocks, index, [&](const uint3 at) { return layered(drains).read(at).r; })), index);
 }
 
@@ -307,8 +308,7 @@ template <typename Space>
     const Grid grid = Grid::of(solve.domain, layered(source));
     const uint3 size = uint3(grid.cells);
     const uint count = metal::min(size.x * size.y * size.z, uint(pressure_bottom_cells));
-    const auto cells = collected(
-        [&](const uint turn) { return Bottom_cell::of(grid, metal::min(lane + turn * pressure_bottom_lanes, count - 1U), source, faces, drains); }, metal::make_integer_sequence<uint, turns>{});
+    const auto cells = collected<turns>([&](const uint turn) { return Bottom_cell::of(grid, metal::min(lane + turn * pressure_bottom_lanes, count - 1U), source, faces, drains); });
     const auto each_own = [&](const auto body) { each_share<turns>(count, worker, [&](const uint index) { body(index, cells[index / pressure_bottom_lanes]); }); };
     each_own([&](const uint index, const Bottom_cell) { values[index] = 0.0F; });
     const float3 own = fold_share<turns>(count, worker, float3(0.0F), [&](const uint index, const float3 summed) {
@@ -316,7 +316,7 @@ template <typename Space>
         const float wet = float(cell.share > 0.0F);
         return summed + float3(wet * cell.source, wet, cell.drain);
     });
-    const float3 total = group_reduced(own, float3(0.0F), subtotals, whole, {part, parts}, [](const float3 share) { return metal::simd_sum(share); }, metal::plus<float3>{});
+    const float3 total = group_sum(own, subtotals, whole, {part, parts});
     const float surplus = metal::any(grid.open_below | grid.open_above) || total.z > 0.0F ? 0.0F : safe_div(total.x, total.y);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<2U * pressure_most_sweeps>(2U * solve.sweeps), [&](const uint pass) {

@@ -14,7 +14,6 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/stars.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -33,7 +32,7 @@
         const auto textured = [&] {
             const auto frame = transform(fog.frame);
             const float4 point(frame * float3(pixel, 1.0F), 0.0F, even);
-            return even * shading::swung(noise_sample(fog.noise, point, seeded(fog.seed), noise_footprint(frame)).value, fog.variation);
+            return even * modulated(noise_sample<float>(fog.noise, point, seeded(fog.seed), noise_footprint(frame)), fog.variation);
         };
         const float coverage = -expm1(-(fog.variation != 0.0F && even > 0.0F && metal::isfinite(even) ? textured() : even));
         const auto glowing = [&] {

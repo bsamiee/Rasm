@@ -1,0 +1,140 @@
+using System.ComponentModel.DataAnnotations;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Curves;
+
+namespace Rasm.RhinoCommon.Modeling.Surfaces;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record ConnectedEdge(BrepEdge Edge) {
+    public BlendContinuity Continuity { get; init; } = BlendContinuity.Tangency;
+    public Option<BrepFace> Face { get; init; }
+    public Option<Interval> Domain { get; init; }
+    public bool Reversed { get; init; }
+    [Range(double.Epsilon, double.MaxValue)] public double Bulge { get; init; } = 1d;
+
+    internal Seq<GeometryBase> Guides => [Edge, .. Face.ToSeq()];
+
+    private Fin<BrepFace> Side
+        => Face.Match(
+            Some: face => Fault.Unless(ReferenceEquals(face.Brep, Edge.Brep) && Edge.AdjacentFaces().Contains(face.FaceIndex),
+                RhinoReason.Mismatched, (Edge.EdgeIndex, face.FaceIndex)).Map(_ => face),
+            None: () => toSeq(Edge.AdjacentFaces()) switch {
+                [var single] => Edge.Brep.Faces[single],
+                var faces => Fault.Of(RhinoReason.Mismatched, (nameof(BrepEdge.AdjacentFaces), faces.Count)),
+            });
+
+    internal Fin<(BrepFace Face, Interval Span, BlendContinuity Continuity)> Blend
+        => (Side, Edge.Subdomain(Domain), Conversions.Known(Continuity)).Apply(static (face, span, continuity) => (face, span, continuity)).As();
+
+    public IO<Curve> Section(double at, ConnectedEdge other, double otherAt)
+        => Calls.OnGeometry(Guides + other.Guides,
+            from first in IO.lift(() => Blend)
+            from second in IO.lift(() => other.Blend)
+            from parameters in IO.lift(() => (Conversions.Within(first.Span, at), Conversions.Within(second.Span, otherAt)).Apply(static (_, _) => unit).As())
+            from section in Calls.Of(() => Brep.CreateBlendShape(first.Face, Edge, at, Reversed, first.Continuity, second.Face, other.Edge, otherAt, other.Reversed, second.Continuity))
+            select section);
+
+    internal static Fin<(BrepFace First, BrepFace Second)> Sides(ConnectedEdge first, ConnectedEdge second) => (first.Side, second.Side).Apply(static (one, two) => (First: one, Second: two)).As();
+}
+
+public closed record EdgeConnection : IOperation<(ConnectedEdge First, ConnectedEdge Second), Shapes<Brep>> {
+    public sealed record Blend : EdgeConnection {
+        public bool SameHeight { get; init; }
+        public bool Refine { get; init; }
+        public bool InteriorShapes { get; init; } = true;
+        public Option<Vector3d> PlanarSections { get; init; }
+    }
+
+    public sealed record Match(Continuity Continuity, Continuity OtherEnd) : EdgeConnection {
+        public Seq<Curve> AdditionalTargets { get; init; }
+        public bool Average { get; init; }
+        public bool ClosestPoints { get; init; }
+        public PreserveIsoCurveMethod PreserveIso { get; init; } = PreserveIsoCurveMethod.Automatic;
+        public bool ReverseDirection { get; init; }
+        public bool ReverseAverageTarget { get; init; }
+        public Option<double> RefineCurvature { get; init; }
+    }
+
+    public sealed record Merge : EdgeConnection {
+        [Range(0d, 1d)] public double Roundness { get; init; } = 1d;
+        public bool Smooth { get; init; } = true;
+        public Option<(Point2d First, Point2d Second)> Picks { get; init; }
+    }
+
+    public sealed record Connect : EdgeConnection {
+        public Option<(Point3d First, Point3d Second)> Picks { get; init; }
+    }
+
+    public sealed record Join : EdgeConnection;
+
+    public IO<Shapes<Brep>> Run(Conditions conditions, (ConnectedEdge First, ConnectedEdge Second) subject)
+        => Calls.OnGeometry([.. subject.First.Guides, .. subject.Second.Guides, .. this is Match matching ? matching.AdditionalTargets : Seq<Curve>()], this switch {
+            Blend blend =>
+                from first in IO.lift(() => subject.First.Blend)
+                from second in IO.lift(() => subject.Second.Blend)
+                from bulges in IO.lift(Calls.Each(Seq(subject.First.Bulge, subject.Second.Bulge), static (bulge, index) =>
+                    Fault.Unless(bulge is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, bulge, index)))
+                from oriented in IO.lift(Fault.Unless(blend.PlanarSections.ForAll(static direction => direction.IsValid && !direction.IsZero), RhinoReason.Invalid, blend.PlanarSections))
+                from made in Calls.Many(() => Brep.CreateBlendSurface(
+                    first.Face, subject.First.Edge, first.Span, subject.First.Reversed,
+                    second.Face, subject.Second.Edge, second.Span, subject.Second.Reversed,
+                    new BlendSurfaceOptions {
+                        Continuity0 = first.Continuity,
+                        Continuity1 = second.Continuity,
+                        Bulge0 = subject.First.Bulge,
+                        Bulge1 = subject.Second.Bulge,
+                        SameHeight = blend.SameHeight,
+                        Refine = blend.Refine,
+                        InteriorShapes = blend.InteriorShapes,
+                        PlanarSections = blend.PlanarSections.IsSome,
+                        PlanarSectionDirection = blend.PlanarSections.IfNone(Vector3d.ZAxis),
+                    }, conditions.Tolerances.Absolute))
+                select made,
+            Match match =>
+                from continuity in IO.lift(Fault.Unless(
+                    match.Continuity is Continuity.C0_continuous or Continuity.C1_continuous or Continuity.C2_continuous or Continuity.G1_continuous or Continuity.G2_continuous
+                        or Continuity.C1_locus_continuous or Continuity.C2_locus_continuous or Continuity.G1_locus_continuous or Continuity.G2_locus_continuous
+                    && match.OtherEnd is Continuity.None or Continuity.C0_continuous or Continuity.C1_continuous or Continuity.C2_continuous or Continuity.G1_continuous or Continuity.G2_continuous
+                        or Continuity.C1_locus_continuous or Continuity.C2_locus_continuous or Continuity.G1_locus_continuous or Continuity.G2_locus_continuous,
+                    RhinoReason.Unsupported, (match.Continuity, match.OtherEnd)))
+                from iso in IO.lift(Conversions.Known(match.PreserveIso))
+                from curvature in IO.lift(Fault.Unless(match.RefineCurvature.ForAll(static value => value is >= 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, match.RefineCurvature))
+                from settings in IO.lift(() => new MatchSrfSettings(match.Continuity, match.OtherEnd) {
+                    Average = match.Average,
+                    MatchClosestPoints = match.ClosestPoints,
+                    PreserveIso = iso,
+                    ReverseMatchDirection = match.ReverseDirection,
+                    ReverseAverageTargetDirection = match.ReverseAverageTarget,
+                })
+                from refined in IO.lift(() => match.RefineCurvature.Iter(value => settings.EnableRefinement(enabled: true, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, value)))
+                from pair in Shapes<Brep>.Accepted(() => (
+                    Brep.CreateFromMatch(subject.First.Edge, [subject.Second.Edge, .. match.AdditionalTargets], settings, out Brep matched, out Brep target),
+                    match.Average || target is not null ? [matched, target] : [matched]), this)
+                select pair,
+            Merge merge => IO.lift(Fault.Unless(merge.Roundness is >= 0d and <= 1d, RhinoReason.OutOfRange, merge.Roundness))
+                .Bind(_ => Calls.Of(() => {
+                    (Point2d first, Point2d second) = merge.Picks.IfNone((Point2d.Unset, Point2d.Unset));
+                    return Brep.MergeSurfaces(subject.First.Edge.Brep, subject.Second.Edge.Brep, conditions.Tolerances.Absolute, conditions.Tolerances.Angle,
+                        first, second, merge.Roundness, merge.Smooth);
+                }))
+                .Map(static merged => Seq(merged)),
+            Connect { Picks: var picks } => IO.lift(() => Fault.Unless(picks.ForAll(static held => held.First.IsValid && held.Second.IsValid), RhinoReason.Invalid, picks)
+                    .Bind(_ => ConnectedEdge.Sides(subject.First, subject.Second)))
+                .Bind(faces => Shapes<Brep>.Accepted(() => picks.Match<(bool, Seq<Brep?>)>(
+                    Some: held => (
+                        Brep.ExtendBrepFacesToConnect(faces.First, held.First, faces.Second, held.Second, conditions.Tolerances.Absolute, conditions.Tolerances.Angle,
+                            out Brep first, out Brep second),
+                        [first, second]),
+                    None: () => (
+                        Brep.ExtendBrepFacesToConnect(
+                            faces.First, subject.First.Edge.EdgeIndex, faces.Second, subject.Second.Edge.EdgeIndex, conditions.Tolerances.Absolute, conditions.Tolerances.Angle,
+                            out Brep first, out Brep second),
+                        [first, second])), this)),
+            Join => Calls.Of(() => Brep.CreateFromJoinedEdges(
+                    subject.First.Edge.Brep, subject.First.Edge.EdgeIndex, subject.Second.Edge.Brep, subject.Second.Edge.EdgeIndex, conditions.Tolerances.Absolute))
+                .Map(static joined => Seq(joined)),
+        }).Map(static made => new Shapes<Brep>(made));
+}

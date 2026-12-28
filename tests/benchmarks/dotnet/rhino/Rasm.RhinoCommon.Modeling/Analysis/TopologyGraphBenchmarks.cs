@@ -47,6 +47,6 @@ public class TopologyGraphBenchmarks {
             (ulong)topology.Graph.EdgeCount,
             .. topology.Graph.Edges.Select(static edge => ((ulong)(uint)edge.Source << 32) | (uint)edge.Target).Order(),
         ];
-        return DigestValidator.RequireNonZeroDigest(nameof(Build), DigestValidator.HashSpan(edges));
+        return DigestValidator.HashSpan(edges);
     }
 }

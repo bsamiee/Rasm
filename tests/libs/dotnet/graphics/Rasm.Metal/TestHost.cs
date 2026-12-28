@@ -8,6 +8,8 @@ namespace Rasm.Metal.Tests;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 public sealed class TestHost : IDisposable {
+    internal static MetalRenderer Renderer => MetalRenderer.Default.Run();
+
     public IMTLDevice Device { get; } = Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false);
 
     public void Dispose() {

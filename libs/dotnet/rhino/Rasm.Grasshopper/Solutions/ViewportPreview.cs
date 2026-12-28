@@ -5,6 +5,7 @@ using Grasshopper2.Components;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
+using Rasm.Editing;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Display.Drawing;
@@ -15,7 +16,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.Skia.Editing;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -79,7 +79,7 @@ public static class ViewportPreview {
 
         public IO<ViewportRef> Present(SolutionReport solution, RhinoDoc model, ViewportTarget target, TimeProvider clock, NodaTime.Duration timeout)
             => from valid in IO.lift(() => Fault.Unless(timeout > NodaTime.Duration.Zero, RhinoReason.OutOfRange, timeout))
-               from accepted in IO.lift(solution.Valid)
+               from accepted in IO.lift(solution.Valid())
                from view in Viewports.Resolve(model, target)
                from drawn in Drawn(clock, document, accepted.Id, model, view, timeout.ToTimeSpan())
                select view;
@@ -108,11 +108,11 @@ public static class ViewportPreview {
             from pending in atomIO(new Observation())
             from notify in MainLoop.Mailbox<Unit, Unit>(_ => Observed(document, solution, model, view, pending, reached))
             from started in HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.PreDrawObjects += handler,
-                    static handler => DisplayPipeline.PreDrawObjects -= handler, mainThread: true)
+                    static handler => DisplayPipeline.PreDrawObjects -= handler)
                 .Choose(args => Serving(args, serial, view, reached))
                 .Subscribe(pass => ignore(Advanced(document, pending, pass, entering: true)))
             from observed in HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler,
-                    static handler => DisplayPipeline.DrawForeground -= handler, mainThread: true)
+                    static handler => DisplayPipeline.DrawForeground -= handler)
                 .Choose(args => Serving(args, serial, view, reached))
                 .Choose(pass => Conversions.Present(Advanced(document, pending, pass, entering: false).Drawn, unit))
                 .Within(_ => notify(unit, unit))

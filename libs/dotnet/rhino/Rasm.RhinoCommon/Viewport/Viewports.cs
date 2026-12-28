@@ -35,7 +35,7 @@ public static class Viewports {
     // --- [SIGNALS]
 
     public static DocumentEvent<DrawEventArgs> ProjectionChanged { get; } =
-        HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.ViewportProjectionChanged += h, static h => DisplayPipeline.ViewportProjectionChanged -= h, mainThread: true)
+        HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.ViewportProjectionChanged += h, static h => DisplayPipeline.ViewportProjectionChanged -= h)
             .Choose(static args => Optional(args.Viewport).Map(viewport => (Args: args, Viewport: viewport.Id, Counter: viewport.ChangeCounter)))
             .Distinct(static row => (Document: Conversions.Serial(row.Args.RhinoDoc), row.Viewport), static row => row.Counter)
             .Choose(static row => Some(row.Args))
@@ -64,7 +64,7 @@ public static class Viewports {
             .Documented(static args => Conversions.Serial(args.View?.Document));
 
     public static DocumentEvent<DisplayModeChangedEventArgs> ModeSwitched { get; } =
-        HostEvent.Of<DisplayModeChangedEventArgs>(static h => DisplayPipeline.DisplayModeChanged += h, static h => DisplayPipeline.DisplayModeChanged -= h, mainThread: true)
+        HostEvent.Of<DisplayModeChangedEventArgs>(static h => DisplayPipeline.DisplayModeChanged += h, static h => DisplayPipeline.DisplayModeChanged -= h)
             .Choose(static args => Conversions.Present(Switched(args), args)).Documented(static args => Conversions.Serial(args.RhinoDoc));
 
     public static bool Switched(DisplayModeChangedEventArgs args)
@@ -93,8 +93,8 @@ public static class Viewports {
 
     public static IO<Seq<ViewportRef>> Resolve(RhinoDoc doc, ViewportSet set)
         => (set switch {
-            ViewportSet.One { Target: var target } => Resolve(doc, target).Map(static row => Seq(row)),
-            ViewportSet.Many { Targets: var targets } => targets.MapM(target => Resolve(doc, target))
+            ViewportTarget target => Resolve(doc, target).Map(static row => Seq(row)),
+            Seq<ViewportTarget> targets => targets.MapM(target => Resolve(doc, target))
                 .Map(static rows => toSeq(rows.DistinctBy(static row => row.Id)).Strict()),
             ViewportSet.Every { Filter: var filter, Details: var details } => Scopes.Acquired(IO.lift(() => Conversions.Rows(doc.Views.GetViewList(filter)))
                 .Map(views => (views.Filter(static view => view is not RhinoPageView).Map(Main) + Members(Pages(views.OfType<RhinoPageView>()), details)).Strict()),
@@ -283,6 +283,10 @@ public static class Viewports {
 
     public static bool ContainsPixels(System.Drawing.Rectangle area)
         => area is { Width: > 0, Height: > 0 } && (long)area.X + area.Width <= int.MaxValue && (long)area.Y + area.Height <= int.MaxValue;
+
+    public static bool Fits(System.Drawing.Rectangle area, System.Drawing.Size extent)
+        => area is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 }
+            && (long)area.X + area.Width <= extent.Width && (long)area.Y + area.Height <= extent.Height;
 
     // --- [VISIBILITY]
 

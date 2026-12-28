@@ -2,8 +2,8 @@ using System.Numerics;
 using CommunityToolkit.HighPerformance;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.Polygonize;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using SkiaSharp;
 
 namespace Rasm.Skia.Plotting;

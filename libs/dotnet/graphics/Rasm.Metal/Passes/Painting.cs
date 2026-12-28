@@ -4,7 +4,7 @@ using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;
@@ -32,36 +32,43 @@ internal static class Painting {
                     layers = (uint)hatched.Layers.Count, seed = hatched.Seed,
                 }).Called("imaging_hatching", 1L + 27L * hatched.Layers.Count) with {
                     Companion = MemoryMarshal.AsBytes(new ReadOnlySpan<Hatch_layer>([.. hatched.Layers])).ToArray(),
-                }, target.Destination, [Some(target.Source), relief, .. slots.Map(static slot => slot.Map(static held => held.Stripes)), .. slots.Map(static slot => slot.Map(static held => held.Waves))])
+                }, target.Destination, [Some(target.Source), relief, .. slots.Map(static slot => slot.Map(static held => held.Stripes)), .. slots.Map(static slot => slot.Map(static held => held.Waves)), .. toSeq(Range(0, Most + 1)).Map(static _ => Option<MPSImage>.None)])
                 select drawn).Bracket();
     }
 
     private static IO<(MPSImage Stripes, MPSImage Waves)> Rows(Target target, ImageFilter.Hatched hatched, Hatch_layer layer, Option<MPSImage> form) {
         const float TexelsPerRow = 4f;
-        float ratio = float.Min(TexelsPerRow / layer.spacing, 1f);
-        (int width, int height) = (Scaled(target.Extent.Width), Scaled(target.Extent.Height));
+        const float FewestTexels = 2.5f;
         Vector3 light = hatched.Working.Luminance;
         Stripes stated = new() {
-            spacing = layer.spacing * width / target.Extent.Width, pitch = layer.pitch, stagger = layer.stagger, angle = layer.angle, hand = (float)hatched.Hand.Radians,
+            spacing = layer.spacing, pitch = layer.pitch, stagger = layer.stagger, angle = layer.angle, hand = (float)hatched.Hand.Radians,
             following = hatched.Following, crowding = layer.crowding, middle = 0.5f, reach = 4f, tone = new Vector4(-light, 0f), ground = 1f,
         };
+        float closest = float.Clamp(float.Pow(stated.middle, -stated.crowding.X), 1f, stated.reach);
+        float ratio = float.Min(float.Max(TexelsPerRow, FewestTexels * closest) / layer.spacing, 1f);
+        (int width, int height) = (Scaled(target.Extent.Width), Scaled(target.Extent.Height));
+        Stripes solved = stated with { spacing = layer.spacing * width / target.Extent.Width };
         int levels = 33 - BitOperations.LeadingZeroCount((uint)(int.Max(width, height) - 1));
-        return from waves in Staged(Stripes_stage.waves, 0, form, layer.crowding == Vector2.Zero ? None : Some(target.Source))
+        return from size in IO.lift(PixelExtent.Validated(width, height))
+               from laid in target.Scope.Scratch(size)
+               from waves in target.Scope.DispatchSlots(Parameters.Of(solved).Called("imaging_stripe_waves", 2L), laid, [form, layer.crowding == Vector2.Zero ? None : Some(target.Source)])
                from settled in toSeq(Range(0, levels)).Rev().FoldM(Option<MPSImage>.None, (above, level) =>
-                   Staged(Stripes_stage.descent, level, Some(waves), above)
-                       .Bind(first => toSeq(Range(0, (int)InternalMetalTypes.stripes_rounds)).FoldM(first, (held, _) => Staged(Stripes_stage.round, level, Some(waves), Some(held))).As())
+                   Staged(Stripes_stage.descent, level, laid, above)
+                       .Bind(first => toSeq(Range(0, (int)InternalMetalTypes.stripes_rounds)).FoldM(first, (held, _) => Staged(Stripes_stage.round, level, laid, Some(held))).As())
                        .Map(Some)).As()
-               from stripes in Staged(Stripes_stage.finish, 0, Some(waves), settled)
-               select (stripes, waves);
+               from finished in Staged(Stripes_stage.finish, 0, laid, settled)
+               from upright in Staged(Stripes_stage.waves, 0, laid, settled)
+               from stripes in Staged(Stripes_stage.mean, 0, upright, Some(finished))
+               select (stripes, upright);
 
         int Scaled(int side) => int.Max(1, (int)float.Ceiling(ratio * side));
 
-        IO<MPSImage> Staged(Stripes_stage stage, int level, Option<MPSImage> first, Option<MPSImage> second)
+        IO<MPSImage> Staged(Stripes_stage stage, int level, MPSImage waves, Option<MPSImage> held)
             => from size in IO.lift(PixelExtent.Validated((width + (1 << level) - 1) >> level, (height + (1 << level) - 1) >> level))
                from image in target.Scope.Scratch(size)
-               from solved in target.Scope.DispatchSlots(Parameters.Of(stated with { level = (uint)level }).Called("imaging_stripes", 9L) with {
+               from written in target.Scope.DispatchSlots(Parameters.Of(solved with { level = (uint)level }).Called("imaging_stripes", 40L) with {
                    Constants = [((int)InternalMetalTypes.stripes_constant_stage, (uint)stage)],
-               }, image, [first, second])
+               }, image, [Some(waves), held])
                select (MPSImage)image;
     }
 

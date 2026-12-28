@@ -21,6 +21,12 @@ public interface IOperation<in TSubject, TShapes> : IOperation<TSubject> where T
     IO<Shapes> IOperation<TSubject>.Shape(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static Shapes (made) => made);
 }
 
+public interface ISingleOperation<in TSubject, T> : IOperation<TSubject, Shapes<T>> where T : GeometryBase {
+    public new IO<T> Run(Conditions conditions, TSubject subject);
+
+    IO<Shapes<T>> IOperation<TSubject, Shapes<T>>.Run(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static piece => new Shapes<T>(piece));
+}
+
 public abstract record GeometryEdit<T> : IOperation<T, Shapes<T>> where T : GeometryBase {
     internal virtual bool SelfContained => false;
 
@@ -134,23 +140,51 @@ public static class Operations {
         public IO<TResult> With<TResult>(Conditions conditions, TSubject subject, Func<TShapes, IO<TResult>> use)
             => Scopes.Acquired(operation.Run(conditions, subject)).Bind(use).Bracket();
 
-        public IO<Batch<TShapes>> Each(Conditions conditions, Seq<TSubject> subjects) {
-            Conditions single = conditions with { Progress = None };
-            (Seq<(int Source, TShapes Made)> Made, Seq<(int Source, Error Error)> Refused) empty = ([], []);
-            return cancelToken.Bind(token => subjects.Map(static (subject, index) => (Subject: subject, Index: index))
-                .FoldM(empty, (batch, row) =>
-                    from next in Scopes.Acquired(IO.pure(row.Subject).Bind(subject => operation.Run(single, subject)))
-                        .Map(made => (Made: batch.Made.Add((row.Index, made)), batch.Refused))
-                        | @catch(static error => !error.WasCancelled,
-                            error => IO.pure((batch.Made, Refused: batch.Refused.Add((row.Index, error)))))
-                    from reported in conditions.Report((row.Index + 1d) / subjects.Count, token)
-                    select next)
-                .Map(static batch => new Batch<TShapes>(batch.Made, batch.Refused) { Findings = batch.Made.Bind(static row => row.Made.Findings).Strict() })
-                .BracketFail());
+        public IO<Batch<TShapes>> Each(Conditions conditions, Seq<TSubject> subjects)
+            => subjects.Map(static (subject, source) => (Source: source, Item: subject))
+                .Apart(conditions, subject => Scopes.Acquired(IO.pure(subject).Bind(held => operation.Run(conditions with { Progress = None }, held))))
+                .Map(static rows => new Batch<TShapes>(rows.Made, rows.Refused) {
+                    Findings = rows.Made.Bind(static row => row.Made.Findings + row.Made.Refusals.Bind(static refusal => refusal.Error.Findings)).Strict(),
+                })
+                .BracketFail();
+    }
+
+    extension<T>(Seq<(int Source, T Item)> rows) {
+        internal IO<(Seq<(int Source, TMade Made)> Made, Seq<(int Source, Error Error)> Refused)> Apart<TMade>(Conditions conditions, Func<T, IO<TMade>> run) {
+            (Seq<(int Source, TMade Made)> Made, Seq<(int Source, Error Error)> Refused) empty = ([], []);
+            return cancelToken.Bind(token => rows.Map(static (row, at) => (row.Source, row.Item, At: at)).FoldM(empty, (held, row) =>
+                from next in run(row.Item).Map(made => (Made: held.Made.Add((row.Source, made)), held.Refused))
+                    | @catch(static error => !error.WasCancelled, error => IO.pure((held.Made, Refused: held.Refused.Add((row.Source, error)))))
+                from reported in conditions.Report((row.At + 1d) / rows.Count, token)
+                select next));
         }
     }
 
+    extension<T>(Seq<T> inputs) where T : GeometryBase {
+        internal IO<TShapes> Usable<TShapes>(Conditions conditions, Func<T, IO<T>> ready, Func<Seq<(int Source, T Item)>, IO<TShapes>> make) where TShapes : Shapes<T>
+            => from sorted in inputs.Map(static (input, source) => (Source: source, Item: input)).Apart(conditions with { Progress = None }, ready)
+               from made in sorted.Made.IsEmpty && !sorted.Refused.IsEmpty
+                   ? IO.fail<TShapes>(sorted.Refused.Joined)
+                   : make(sorted.Made.Map(static row => (row.Source, Item: row.Made)).Strict())
+               let whole = made with { Refusals = sorted.Refused + made.Refusals }
+               from kept in IO.lift(whole.Values.IsEmpty && !inputs.IsEmpty && whole.Refusals.Count == inputs.Count
+                   ? Fin.Fail<TShapes>(whole.Refusals.Joined)
+                   : Fin.Succ(whole))
+               select kept;
+    }
+
+    extension(Seq<(int Source, Error Error)> refusals) {
+        internal Error Joined => Error.Many(refusals.Map(static row => row.Error.Indexed(row.Source)).Strict());
+    }
+
     // --- [ERRORS]
+
+    internal static unsafe Fin<T> Refusing<T>(SentEntry<int, Fin<T>> call) {
+        int refused = -1;
+        Fin<T> answer = call(&refused);
+        Option<int> index = Conversions.Present(refused);
+        return answer.MapFail(error => index.Fold(error, static (held, at) => held.Indexed(at)));
+    }
 
     extension(Error error) {
         internal Error Indexed(int index) => Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } fault ? fault.At(index) : leaf)).As());

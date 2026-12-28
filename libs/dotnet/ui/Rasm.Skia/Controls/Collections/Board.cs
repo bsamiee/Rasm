@@ -1,9 +1,10 @@
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
@@ -16,7 +17,7 @@ namespace Rasm.Skia.Controls.Collections;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> Identity, Metric Tile) : View.Component where T : notnull {
+public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> Identity, StyleLength Tile) : View.Component where T : notnull {
     private sealed record TilePosition(T Item, Key Key, int Row, int Column, CellSpan Span, int Band) {
         internal int End => Row + Span.Rows;
     }
@@ -42,7 +43,7 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
             > 0f and < float.PositiveInfinity and var size => int.Clamp(int.CreateSaturating((context.Width + gap) / (float.Max(size, 1f) + gap)), 1, requested),
             _ => 1,
         };
-        float width = float.Max(1f, Layouts.WithoutGaps(context.Width, gap, columns) / columns);
+        float width = float.Max(1f, Extents.WithoutGaps(context.Width, gap, columns) / columns);
         float height = float.Max(1f, width / (float)Cell);
         Tracks tracks = new(toSeq(Enumerable.Repeat(Sizing.Fill, columns)));
         Seq<TilePosition> cells = items.Fold((Free: HashMap<int, int>(), Row: 0, Column: 0, Band: 0, End: 0, Cells: Seq<TilePosition>()), (state, entry) => {

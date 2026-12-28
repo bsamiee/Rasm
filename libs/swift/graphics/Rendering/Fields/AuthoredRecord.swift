@@ -1,0 +1,111 @@
+public import Foundation
+public import ShadingLayout
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public protocol FieldRows: BitwiseCopyable {
+    associatedtype Row: BitwiseCopyable
+
+    @unsafe var first: UnsafePointer<Row>? { get }
+}
+
+public struct AuthoredRecord: Equatable, Sendable {
+    package enum Content: Equatable, Sendable {
+        case field(Field)
+        case picture(FieldPicture)
+        case rows(Data, count: Int)
+    }
+
+    package struct Member: Equatable, Sendable {
+        package let offset: Int
+        package let content: Content
+    }
+
+    package let name: String
+    package let bytes: Data
+    package let members: [Member]
+    package let controls: [FieldControl]
+
+    public init<Record: BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>] = []) {
+        name = String(describing: Record.self)
+        bytes = withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) }
+        self.members = members.compactMap(\.part.member)
+        controls = members.compactMap(\.part.control)
+    }
+
+    internal var reads: [Field] { fields + controls.map(\.following.field) }
+
+    package var fields: [Field] {
+        members.compactMap { member in
+            switch member.content {
+            case .field(let field): field
+            case .picture, .rows: nil
+            }
+        }
+    }
+
+    package var pictures: [FieldPicture] {
+        members.compactMap { member in
+            switch member.content {
+            case .picture(let picture): picture
+            case .field, .rows: nil
+            }
+        }
+    }
+}
+
+public struct FieldMember<Record: BitwiseCopyable>: Sendable {
+    fileprivate enum Part: Sendable {
+        case member(AuthoredRecord.Member)
+        case control(FieldControl)
+
+        var member: AuthoredRecord.Member? {
+            switch self {
+            case .member(let member): member
+            case .control: nil
+            }
+        }
+
+        var control: FieldControl? {
+            switch self {
+            case .control(let control): control
+            case .member: nil
+            }
+        }
+    }
+
+    fileprivate let part: Part
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension FieldMember {
+    public static func field(_ field: Field, at member: KeyPath<Record, UInt32>) -> Self { Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .field(field)))) }
+
+    @safe public static func picture(_ picture: FieldPicture, at member: KeyPath<Record, field_picture_slot>) -> Self {
+        unsafe Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .picture(picture))))
+    }
+
+    public static func rows<Rows: FieldRows>(_ rows: [Rows.Row], at member: KeyPath<Record, Rows>) -> Self {
+        Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .rows(rows.withUnsafeBytes { bytes in unsafe Data(bytes) }, count: rows.count))))
+    }
+
+    public static func control(_ control: FieldControl) -> Self { Self(part: .control(control)) }
+
+    public static func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { control(FieldControl(member, following: following)) }
+}
+
+extension MemoryLayout where T: BitwiseCopyable {
+    internal static func place(of member: PartialKeyPath<T>) -> Int {
+        switch offset(of: member) {
+        case let offset?: offset
+        case nil: preconditionFailure("A record keeps no bytes of its own for \(member)")
+        }
+    }
+}
+
+extension field_figure_rows: @unsafe FieldRows {}
+extension field_knot_rows: @unsafe FieldRows {}
+extension field_section_corner_rows: @unsafe FieldRows {}
+extension field_touch_rows: @unsafe FieldRows {}
+extension field_waypoint_rows: @unsafe FieldRows {}

@@ -10,13 +10,16 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
+using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Effects.Optics;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Print;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rhino;
@@ -91,7 +94,7 @@ public sealed class PictureTests(Fixtures fixtures) {
         Workspace edited = workspace.Edited(second.Id, static film => film with { Mix = 0.25f }).ThrowIfFail();
 
         Assert.Equal(Seq(first, second with { Mix = 0.25f }), edited.Stack.Effects);
-        Expect.FailedReason(workspace.Edited(second.Id, static film => Fault.Of(FinishingReason.Included, film.Id)), FinishingReason.Included);
+        Expect.FailedReason(workspace.Edited(second.Id, static film => Fault.Of(FinishingReason.LookChannels, film.Id)), FinishingReason.LookChannels);
         Expect.FailedReason(workspace.Edited(Guid.NewGuid(), static film => film), FinishingReason.Missing);
     }
 

@@ -1,9 +1,11 @@
 #pragma once
 
+#include "graphics/shading/parameter.h"
+
+#ifndef __METAL_VERSION__
+
 #include <stddef.h>
 #include <stdint.h>
-
-#include "graphics/shading/parameter.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,7 +20,9 @@ typedef struct scheduling_plan scheduling_plan;
 // --- [RESOURCES]
 
 typedef enum scheduling_format : uint32_t {
-    scheduling_format_any MEANING("A buffer, or a texture whose format the caller chooses. Every other value is that of MTLPixelFormat, those without a name here included"),
+    scheduling_format_any MEANING(
+        "A buffer, a texture whose format the caller chooses, or a previous one its reader takes in any format. Every other value is that of MTLPixelFormat, those without a name "
+        "here included") = 0,
     scheduling_format_r8_unorm = 10,
     scheduling_format_r16_unorm = 20,
     scheduling_format_r16_uint = 23,
@@ -37,14 +41,14 @@ typedef enum scheduling_format : uint32_t {
     scheduling_format_depth32_float = 252
 } scheduling_format;
 
-typedef enum scheduling_resource_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_resource_kind : uint32_t {
     scheduling_resource_kind_plane,
     scheduling_resource_kind_planes MEANING("Array of planes, extent[2] of them"),
     scheduling_resource_kind_volume,
     scheduling_resource_kind_buffer
 } scheduling_resource_kind;
 
-typedef enum scheduling_source : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_source : uint32_t {
     scheduling_source_scratch MEANING("Made for this run and free after its last reader"),
     scheduling_source_caller MEANING("Supplied by the caller for its role"),
     scheduling_source_prepared MEANING("Made by its own plan and kept while its identity stays, apart from the frames that read it"),
@@ -57,21 +61,27 @@ typedef struct scheduling_resource {
     scheduling_source source;
     scheduling_format format;
     uint32_t role MEANING("What it holds, by the operation's enumeration, for one the caller supplies or reads. A caller reads a kept one from the stream that owns it");
-    uint32_t extent MEANING("Width, height, and depth or planes")[3];
+    uint32_t extent MEANING("Width, height, and depth or planes. 0 for a previous resource of any size, which its reader measures")[3];
     uint32_t levels MEANING("Mip levels, 0 or 1 for a full-size image alone");
     uint64_t bytes MEANING("Length of a buffer");
-    uint64_t identity MEANING("For a prepared resource, digest of every setting that decides what it holds. For a kept pair, digest of what makes an earlier state unusable, as its size, format and "
-                              "seed. A pair whose identity changed starts again");
+    uint64_t identity MEANING("For a prepared resource, digest of every setting that decides what it holds. For a kept pair, digest of what its reader needs of an earlier state, as its format, "
+                              "seed and size. A pair whose identity changed starts again");
     const scheduling_plan* _Nullable made MEANING("Passes that make a prepared resource. They write the caller's resource of the same role and may read the caller's others");
     uint32_t zeroed MEANING("1 for a buffer that starts as zeros, as a counter does");
     uint32_t pair MEANING("Number of the pair for one kept between frames");
+    uint32_t step MEANING("Pixels of the finished picture that one texel spans along a side, at its first level. 0 counts as 1");
+    uint32_t reserved;
 } scheduling_resource;
 
 // --- [PASSES]
 
-typedef enum scheduling_access : uint32_t { scheduling_access_read, scheduling_access_written, scheduling_access_updated MEANING("Written over what it held") } scheduling_access;
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_access : uint32_t {
+    scheduling_access_read,
+    scheduling_access_written,
+    scheduling_access_updated MEANING("Written over what it held")
+} scheduling_access;
 
-typedef enum scheduling_argument_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_argument_kind : uint32_t {
     scheduling_argument_kind_texture,
     scheduling_argument_kind_buffer,
     scheduling_argument_kind_record MEANING("Bytes of the plan at a buffer slot"),
@@ -79,7 +89,7 @@ typedef enum scheduling_argument_kind : uint32_t {
     scheduling_argument_kind_memory MEANING("Threadgroup memory of size bytes")
 } scheduling_argument_kind;
 
-typedef enum scheduling_stage : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_stage : uint32_t {
     scheduling_stage_main MEANING("The kernel, or the fragment function of a draw"),
     scheduling_stage_vertex MEANING("The vertex or mesh function"),
     scheduling_stage_object
@@ -93,13 +103,14 @@ typedef struct scheduling_argument {
     uint32_t level MEANING("One mip level, counted from 1. 0 for all of them");
     uint32_t plane MEANING("One plane or depth slice, counted from 1. 0 for all of them");
     scheduling_stage stage;
-    uint32_t reserved;
+    uint16_t reach MEANING(
+        "Texels around the matching place, along each axis, that decide the result of a thread, counted from 1 at the level it names, or at the first. 0 for all of the resource")[2];
     uint64_t offset;
     uint64_t size;
     const void* _Nullable bytes;
 } scheduling_argument;
 
-typedef enum scheduling_constant_type : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_constant_type : uint32_t {
     scheduling_constant_type_float = 3,
     scheduling_constant_type_int = 29,
     scheduling_constant_type_uint = 33,
@@ -112,7 +123,11 @@ typedef struct scheduling_constant {
     scheduling_constant_type type;
 } scheduling_constant;
 
-typedef enum scheduling_unit : uint32_t { scheduling_unit_threads, scheduling_unit_groups, scheduling_unit_simdgroups MEANING("One SIMD group each, as wide as the pipeline states") } scheduling_unit;
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_unit : uint32_t {
+    scheduling_unit_threads,
+    scheduling_unit_groups,
+    scheduling_unit_simdgroups MEANING("One SIMD group each, as wide as the pipeline states")
+} scheduling_unit;
 
 typedef enum __attribute__((flag_enum)) scheduling_axis_flags : uint32_t {
     scheduling_axis_flags_none = 0U,
@@ -124,7 +139,7 @@ typedef enum __attribute__((flag_enum)) scheduling_axis_flags : uint32_t {
 
 // --- [DRAWS]
 
-typedef enum scheduling_primitive : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_primitive : uint32_t {
     scheduling_primitive_point,
     scheduling_primitive_line,
     scheduling_primitive_line_strip,
@@ -133,14 +148,14 @@ typedef enum scheduling_primitive : uint32_t {
     scheduling_primitive_mesh MEANING("The grid counts mesh groups, or object groups where an object function is named")
 } scheduling_primitive;
 
-typedef enum scheduling_blend : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_blend : uint32_t {
     scheduling_blend_replaced,
     scheduling_blend_over MEANING("Premultiplied color over what lies there"),
     scheduling_blend_added,
     scheduling_blend_multiplied
 } scheduling_blend;
 
-typedef enum scheduling_comparison : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_comparison : uint32_t {
     scheduling_comparison_less = 1,
     scheduling_comparison_equal = 2,
     scheduling_comparison_less_equal = 3,
@@ -155,7 +170,7 @@ typedef struct scheduling_target {
     uint32_t level MEANING("One mip level, counted from 1. 0 for the first");
     uint32_t plane MEANING("One plane or depth slice, counted from 1. 0 for the first");
     uint32_t reserved;
-    scheduling_access access MEANING("Updated draws over what it held, written starts from clear, read tests a depth target alone");
+    scheduling_access access MEANING("Updated draws over what it held, written starts from clear, read tests a depth target, and leaves a color target bound with what it holds");
     scheduling_blend blend;
     packed_float4 clear;
 } scheduling_target;
@@ -175,7 +190,7 @@ typedef struct scheduling_draw {
 
 typedef struct scheduling_chain {
     const char* name MEANING("Function the kernel calls, made of the steps");
-    const char* _Nonnull const* steps MEANING("Stitchable functions in the order they run, each taking the value of the one before");
+    const char* _Nonnull const* _Nullable steps MEANING("Stitchable functions in the order they run, each taking the value of the one before");
     size_t step_count;
     const char* _Nullable advance MEANING("Function that moves the last input to the record of the next step, null where all steps read one record");
     uint32_t inputs MEANING("Inputs of the function: the value, what every step shares, and the record");
@@ -193,7 +208,7 @@ typedef struct scheduling_pass {
     size_t argument_count;
     const scheduling_draw* _Nullable draw MEANING("Null for a kernel");
     uint32_t grid MEANING("Threads or groups along each axis, or the vertices and instances of a draw")[3];
-    uint32_t origin MEANING("First thread, for a pass that covers one part of a picture")[3];
+    uint32_t origin MEANING("First thread, for a pass that covers one part of a picture. The first vertex and the first instance of a draw")[3];
     scheduling_unit unit;
     uint32_t group MEANING("Threads of a group, 0 where the pipeline decides. Whole groups that leave it to the pipeline get one row of as many threads as it allows")[3];
     scheduling_axis_flags cut MEANING(
@@ -201,7 +216,7 @@ typedef struct scheduling_pass {
     uint32_t counted MEANING("Buffer the grid is read from as the arguments of an indirect dispatch or draw, counted from 1. 0 for the grid above");
     uint64_t counted_offset;
     float weight MEANING("Work of one thread against the plainest use of the same function, by taps, sources or steps. 0 counts as 1");
-    uint32_t reserved;
+    uint32_t block MEANING("Texels along a side that it decides together from a common corner. 0 counts as 1");
 } scheduling_pass;
 
 struct scheduling_plan {
@@ -210,6 +225,9 @@ struct scheduling_plan {
     const scheduling_pass* _Nullable passes MEANING("In order. Passes with no resource in common can overlap");
     size_t pass_count;
     uint64_t shape MEANING("Digest of all but identities and the bytes of the records. A frame of the same shape needs the same pipelines, lifetimes and memory");
+    uint32_t reach MEANING("Pixels around a window of the finished picture that decide its content, along each axis, counted from 1. 0 where all of the picture does")[2];
+    uint32_t step MEANING("Pixels a window starts on a multiple of");
+    uint32_t reserved;
 };
 
 // --- [REQUEST]
@@ -223,7 +241,7 @@ typedef struct scheduling_request {
 } scheduling_request;
 
 typedef struct scheduling_refusal {
-    const char* _Nullable control MEANING("Place of the refused value in the operation's record, null where memory ran out");
+    const char* _Nullable control MEANING("Place of the refused value in the operation's record, as text of the library that refuses. Null where memory ran out");
     double value;
     double least;
     double most;
@@ -231,14 +249,19 @@ typedef struct scheduling_refusal {
     uint32_t reserved;
 } scheduling_refusal;
 
-typedef size_t (*scheduling_planner)(const void* record, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+typedef size_t (*scheduling_planner MEANING("Answers the bytes a plan takes, and 0 where it refuses. Storage that holds them gets the plan at its start, with every list, record and name it leads to, "
+                                            "so the plan outlives the library that wrote it. "
+                                            "Equal requests write equal bytes into storage at one address, which is a multiple of 16"))(
+    const void* record, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-static_assert(sizeof(scheduling_resource) == 64U && sizeof(scheduling_argument) == 56U && sizeof(scheduling_constant) == 12U && sizeof(scheduling_target) == 40U);
-static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_chain) == 40U && sizeof(scheduling_pass) == 136U && sizeof(scheduling_plan) == 40U && sizeof(scheduling_request) == 32U
+static_assert(sizeof(scheduling_resource) == 72U && sizeof(scheduling_argument) == 56U && sizeof(scheduling_constant) == 12U && sizeof(scheduling_target) == 40U);
+static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_chain) == 40U && sizeof(scheduling_pass) == 136U && sizeof(scheduling_plan) == 56U && sizeof(scheduling_request) == 32U
               && sizeof(scheduling_refusal) == 40U);
 
 #pragma clang assume_nonnull end
 
 #ifdef __cplusplus
 }
+#endif
+
 #endif

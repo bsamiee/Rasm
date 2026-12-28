@@ -1,0 +1,7 @@
+---
+Name: ReconstructionLayout
+Tags:
+    - { Name: history_role, EnumKind: CFClosedEnum }
+Globals:
+    - { Name: frame_history_live, SwiftName: Frame_history.live }
+    - { Name: frame_history_still, SwiftName: Frame_history.still }

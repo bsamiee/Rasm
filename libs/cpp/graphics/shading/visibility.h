@@ -4,8 +4,6 @@
 #include "primitives.h"
 #ifdef __METAL_VERSION__
 #include "camera.h"
-#include "filter.h"
-#include "geometry.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
@@ -94,20 +92,6 @@ struct Dark {};
 
 static inline auto covered(const float4 position) -> bool { return position.w > 0.0F && present(position.xyz); }
 
-static inline auto placed(const metal::texture2d<float, metal::access::read> positions, const int2 at) -> float4 {
-    return metal::all(at >= 0 && at < int2(texture_extent(positions))) ? positions.read(uint2(at)) : float4(0.0F);
-}
-
-static inline auto facing_normal(const metal::texture2d<float, metal::access::read> positions, const uint2 position, const float3 center, const float3 stored, const float3 facing) -> float3 {
-    const auto derived = [&] {
-        const float3 across = surface_delta(positions, position, center, int2(1, 0));
-        const float3 down = surface_delta(positions, position, center, int2(0, 1));
-        return safe_normalize(metal::cross(safe_normalize(down), safe_normalize(across)));
-    };
-    const float3 normal = metal::any(stored != 0.0F) ? stored : derived();
-    return metal::all(normal == 0.0F) ? facing : metal::faceforward(-normal, facing, normal);
-}
-
 // --- [AMBIENT_OCCLUSION]
 
 static inline auto sectors(const float2 angles) -> uint {
@@ -154,14 +138,10 @@ static inline auto brought(const Radiance radiance, const uint hidden, const flo
     return occlusion_flux(hidden, leaning).x * radiance(texel, toward);
 }
 
-template <typename View, typename Radiance>
-static inline auto sky_view(const metal::texture2d<float, metal::access::read> positions,
-    const uint2 position,
-    const float3 normal,
-    const float3 facing,
-    const metal_occlusion_parameters parameters,
-    const View view,
-    const Radiance radiance) -> Sky_view {
+template <typename Place, typename View, typename Radiance>
+static inline auto sky_view(
+    const Place place, const uint2 extent, const uint2 position, const float3 normal, const float3 facing, const metal_occlusion_parameters parameters, const View view, const Radiance radiance)
+    -> Sky_view {
     struct Searched {
         uint mask;
         float3 light;
@@ -173,15 +153,15 @@ static inline auto sky_view(const metal::texture2d<float, metal::access::read> p
         float3 light;
     };
 
-    const float4 center = positions.read(position);
+    const float4 center = place(int2(position));
     const auto shade = [&] {
         const auto sequence = sample_sequence(position, parameters.frame, parameters.seed, parameters.slices);
         const float2 pixel = sample_position(position);
-        const auto place = [&](const float2 at) { return world_point(view, at, 1.0F); };
-        const float3 anchor = place(pixel);
-        const metal::float2x3 screen(place(pixel + float2(1.0F, 0.0F)) - anchor, place(pixel + float2(0.0F, 1.0F)) - anchor);
+        const auto ahead = [&](const float2 at) { return world_point(view, at, 1.0F); };
+        const float3 anchor = ahead(pixel);
+        const metal::float2x3 screen(ahead(pixel + float2(1.0F, 0.0F)) - anchor, ahead(pixel + float2(0.0F, 1.0F)) - anchor);
         const float3 origin = lifted(center.xyz, normal, 0.0F);
-        const float diagonal = metal::length(float2(texture_extent(positions)));
+        const float diagonal = metal::length(float2(extent));
         const auto slice = [&](const uint index, const Gathered held) {
             const float angle = sequence(index).square.x;
             const float2 axis(metal::cospi(angle), metal::sinpi(angle));
@@ -195,7 +175,7 @@ static inline auto sky_view(const metal::texture2d<float, metal::access::read> p
                 const Steps<metal_occlusion_most_steps> steps(metal::ceil(metal::min(reach, float(parameters.steps))));
                 const auto blocked = [&](const uint at, const Searched found, const float, const float distance, const float) {
                     const int2 texel = int2(metal::floor(pixel + side * distance * axis));
-                    const float4 hit = placed(positions, texel);
+                    const float4 hit = place(texel);
                     const float3 delta = hit.xyz - origin;
                     const float x = metal::dot(delta, across);
                     const float z = metal::dot(delta, facing);
@@ -217,9 +197,9 @@ static inline auto sky_view(const metal::texture2d<float, metal::access::read> p
     return covered(center) && metal::min3(parameters.radius, parameters.thickness, parameters.power) > 0.0F ? shade() : Sky_view{0.0F, normal, float3(0.0F)};
 }
 
-template <typename Read>
-static inline auto filtered_occlusion(const metal::texture2d<float, metal::access::read> positions, const uint2 position, const metal_occlusion_filter filter, const Read read) -> float {
-    const float4 center = positions.read(position);
+template <typename Place, typename Read>
+static inline auto filtered_occlusion(const Place place, const uint2 position, const metal_occlusion_filter filter, const Read read) -> float {
+    const float4 center = place(int2(position));
     const Occlusion_texel original = read(position);
     const auto filtered = [&] {
         constexpr uint side = 5U;
@@ -228,7 +208,7 @@ static inline auto filtered_occlusion(const metal::texture2d<float, metal::acces
             const uint cell = 2U * index;
             const int2 offset = int2(cell % side, cell / side) - int(side / 2U);
             const int2 at = int2(position) + offset * int(filter.stride);
-            const float4 neighbor = placed(positions, at);
+            const float4 neighbor = place(at);
             const auto added = [&] {
                 const Occlusion_texel texel = read(uint2(at));
                 const float3 other = safe_normalize(texel.normal);
@@ -247,10 +227,10 @@ static inline auto filtered_occlusion(const metal::texture2d<float, metal::acces
 
 // --- [SHADOWS]
 
-template <typename View>
-static inline auto position_blocker(const metal::texture2d<float, metal::access::read> positions, const View view) {
+template <typename Place, typename View>
+static inline auto position_blocker(const Place place, const View view) {
     return [=](const uint2 at) {
-        const float4 hit = positions.read(at);
+        const float4 hit = place(int2(at));
         return covered(hit) ? Blocker{camera_pixel(view, float4(hit.xyz, 1.0F)).depth, metal::saturate(hit.w)} : Blocker{};
     };
 }

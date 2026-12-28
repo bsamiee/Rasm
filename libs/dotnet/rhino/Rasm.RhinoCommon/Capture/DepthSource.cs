@@ -4,7 +4,6 @@ using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rhino;
@@ -96,7 +95,7 @@ public closed record DepthSource {
     private static bool Fits(Size size) => size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= System.Array.MaxLength;
 
     private static bool Fits(Option<Size> size, Option<Rectangle> region)
-        => size.ForAll(Fits) && region.ForAll(area => Fits(area.Size) && RenderRegion.Fits(area, size.IfNone(new Size(int.MaxValue, int.MaxValue))));
+        => size.ForAll(Fits) && region.ForAll(area => Fits(area.Size) && Viewports.Fits(area, size.IfNone(new Size(int.MaxValue, int.MaxValue))));
 
     private static Fin<Rectangle> Area(Size frame, Option<Rectangle> requested)
         => Fault.Unless(Fits(Some(frame), requested), RhinoReason.OutOfRange, (frame, requested)).Map(_ => requested.IfNone(new Rectangle(System.Drawing.Point.Empty, frame)));

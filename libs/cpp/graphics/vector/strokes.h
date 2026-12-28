@@ -2,14 +2,12 @@
 
 #ifdef __METAL_VERSION__
 
-#include "drawings.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "paths.h"
-#include "tiles.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -166,17 +164,6 @@ static inline auto cubic_curve(const vector_curve curve) -> Cubic_curve {
 
 static inline auto reversed(const Quadratic_arc arc) -> Quadratic_arc { return {arc.end, arc.control, arc.start}; }
 
-static inline auto arc_between(const Boundary from, const Boundary to) -> Quadratic_arc {
-#pragma METAL fp math_mode(safe)
-    constexpr float longest = 4.0F;
-    const float2 chord = to.point - from.point;
-    const float turn = wedge(from.heading, to.heading);
-    const float leaving = wedge(chord, to.heading) / turn;
-    const float arriving = wedge(from.heading, chord) / turn;
-    const bool meets = leaving > 0.0F && arriving > 0.0F && leaving + arriving < longest * metal::length(chord);
-    return {from.point, meets ? from.point + leaving * from.heading : 0.5F * (from.point + to.point), to.point};
-}
-
 static inline auto arc_gap(const Quadratic_arc arc, const float t, const float2 point) -> float {
     const float2 miss = point - arc.at(t);
     const float2 along = safe_normalize(arc.velocity(t));
@@ -264,7 +251,7 @@ template <typename Emit>
         const float2 tuft = stroke.bristle_length * safe_normalize(outward);
         const auto edge = [&](const uint index) { return index == bristles ? to : metal::mix(from, to, float(index) / float(bristles)); };
         const auto tip = [&](const uint index) {
-            const float draw = unit_draws(pcg(uint3(seed, index, 0U))).x;
+            const float draw = unit_draws(seed, index).x;
             return brushed ? draw * draw * tuft : cap == vector_cap_square ? outward : float2(0.0F);
         };
         const float2 reached = fold(Steps<most_bristles>(bristles), from, [&](const uint index, const float2 held) {
@@ -447,14 +434,6 @@ struct Outline_source {
     uint first;
     float unit;
 
-    static auto of(const device vector_curve* const curves,
-        const device vector_span* const spans,
-        const device vector_span* const placed,
-        const device vector_shape& shape,
-        const device vector_placement& placement) -> Outline_source {
-        return {curves, placement.first_span == vector_none ? spans + shape.first_curve : placed + placement.first_span, shape.first_curve, placement.unit};
-    }
-
     auto place(const uint index) const -> Curve_place {
         const vector_span span = spans[index - first];
         const bool last = span.next == vector_none || span.next <= index;
@@ -633,6 +612,7 @@ template <typename Emit>
     const vector_stroke stroke,
     const device vector_width* const widths,
     const vector_piece piece,
+    const uint seed,
     const Projection projection,
     const Region region,
     const float tolerance,
@@ -670,7 +650,7 @@ template <typename Emit>
         joined.x,
         joined.y
     };
-    run_outline(stroke, curve, body, banding, branch(pcg(uint3(piece.shape, index, 0U)).x, piece.dash), shown, tolerance, emit);
+    run_outline(stroke, curve, body, banding, branch(branch(seed, index), piece.dash), shown, tolerance, emit);
     const auto join = [&] {
         const Cubic_curve following = moved(place.next);
         join_outline(stroke, Corner{curve.end, curve.direction(1.0F), following.start, following.direction(0.0F)}, banding(1.0F), continuous, shown, tolerance, emit);

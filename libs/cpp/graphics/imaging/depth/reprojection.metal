@@ -2,10 +2,8 @@
 
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
-#include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
@@ -39,9 +37,9 @@ constexpr constant uint shadow_steps = 8U;
 struct Depth_reader {
     metal::texture2d<float> picture;
     metal::depth2d<float> buffer;
-    metal_depth_coding coding;
+    shading_camera_depth coding;
 
-    auto operator()(const float2 at) const -> float { return coding(depth_buffer != 0U ? buffer.sample(shading::flow_nearest, at) : picture.sample(shading::flow_nearest, at).x); }
+    auto operator()(const float2 at) const -> float { return coding(depth_buffer != 0U ? buffer.sample(edge_texels, at) : picture.sample(edge_texels, at).x); }
 };
 
 }
@@ -62,7 +60,7 @@ struct Depth_reader {
     const float2 at = shading::sample_position(id);
     const uint2 size = texture_extent(output);
     const float4 original = source.read(id);
-    const metal_depth_view view = record.view;
+    const shading_camera_view view = record.view;
     const Depth_reader read_depth{picture, buffer, view.depth};
     const auto evaluate_relighting = [&](const float center) {
         const float limit = metal::max(record.discontinuity, relative_depth_gap * center);
@@ -82,13 +80,13 @@ struct Depth_reader {
                 const float beyond = before ? depths.x : depths.y;
                 return side * (world_point(view, at + side * step, metal::isfinite(beyond) ? beyond : center) - point);
             };
-            const float3 stored = sampled_normal(normals, id, record.has_normals != 0U);
+            const float3 stored = record.has_normals != 0U ? sampled_normal(normals, id) : float3(0.0F);
             const bool derived = metal::all(stored == 0.0F);
             const float3 axis = derived ? safe_normalize(metal::cross(tangent(right.yx, down, gaps[1]), tangent(right, across, gaps[0]))) : stored;
             const float3 normal = metal::all(axis == 0.0F) ? facing : metal::faceforward(-axis, facing, axis);
             const float4 base = record.has_albedo != 0U ? albedo.read(id) : float4(0.0F);
-            const float3 measured = unpremultiply_translucent(original).rgb;
-            const float3 color = metal::saturate(base.a > 0.0F ? unpremultiply_translucent(base).rgb : safe_div(measured, float3(record.prior_illumination), measured));
+            const float3 measured = unpremultiply(original).rgb;
+            const float3 color = metal::saturate(base.a > 0.0F ? unpremultiply(base).rgb : safe_div(measured, float3(record.prior_illumination), measured));
             const float roughness = metal::max(record.roughness, derived ? estimated_normal_roughness : minimum_roughness);
             const auto reflectance = shading::viewed(shading::Base{dielectric_surface(color, roughness), shading::basis(normal)}, {facing});
             const float grazing = 1.0F - metal::saturate(metal::dot(normal, facing));
@@ -167,7 +165,7 @@ struct Depth_reader {
     const float2 at = shading::sample_position(id);
     const metal_motion_blur motion = blur.motion;
     const shading::Motion_blur_sampler<Depth_reader> moving{source, velocity, maximum, {picture, buffer, blur.depth}, blur.discontinuity, motion.reach, motion.shutter.reach(), motion.tile};
-    const auto still = [&] { return source.sample(shading::flow_nearest, at); };
+    const auto still = [&] { return source.sample(edge_texels, at); };
     const auto blurred = [&] {
         const float2 own = moving.clamp_velocity(velocity.read(id).xy);
         const float center_depth = moving.depth(at);

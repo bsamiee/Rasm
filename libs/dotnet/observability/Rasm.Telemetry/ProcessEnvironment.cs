@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using System.Text.RegularExpressions;
 using LanguageExt.ClassInstances;
 using Microsoft.Extensions.DependencyInjection;
 using OpenTelemetry;
@@ -58,7 +57,7 @@ public sealed class PropagatorScope : IDisposable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static partial class ProcessEnvironment {
+public static class ProcessEnvironment {
     public static HashMap<EqStringOrdinalIgnoreCase, string, TextMapPropagator> PropagatorCatalog { get; } =
         HashMap<EqStringOrdinalIgnoreCase, string, TextMapPropagator>(
             ("tracecontext", new TraceContextPropagator()), ("baggage", new BaggagePropagator()), ("none", new CompositeTextMapPropagator([])));
@@ -67,9 +66,6 @@ public static partial class ProcessEnvironment {
         .SelectMany(static propagator => propagator.Fields ?? Enumerable.Empty<string>()).ToFrozenSet(StringComparer.Ordinal);
     private static readonly AsyncLocal<(TextMapPropagator Propagator, (Activity? Entry, ActivityContext Context)? Parent)?> s_context = new();
     private const string BaggageSlot = "otel.baggage";
-
-    [GeneratedRegex(@"\A(?=[0-9]|\z)|[^A-Za-z0-9_]")]
-    private static partial Regex InvalidEnvironmentCharacters { get; }
 
     public static TextMapPropagator Propagator => s_context.Value?.Propagator ?? PropagatorScope.Current;
 
@@ -92,10 +88,10 @@ public static partial class ProcessEnvironment {
         TextMapPropagator active = propagator.IfNone(static () => Propagator);
         Dictionary<string, string?> outgoing = [with(StringComparer.Ordinal)];
         active.Inject(context, (Program: program, Fields: outgoing),
-            static (carrier, field, value) => carrier.Fields[Key(carrier.Program, field)] = value);
+            static (carrier, field, value) => carrier.Fields[TraceEnvironment.Key(carrier.Program, field)] = value);
 
         foreach (string field in includeUnset ? s_fields.Concat(active.Fields ?? Enumerable.Empty<string>()) : [])
-            _ = outgoing.TryAdd(Key(program, field), value: null);
+            _ = outgoing.TryAdd(TraceEnvironment.Key(program, field), value: null);
         return outgoing.AsReadOnly();
     }
 
@@ -114,7 +110,7 @@ public static partial class ProcessEnvironment {
         Func<string, string?> lookup = environment.Match<Func<string, string?>>(
             Some: static variables => variables.GetValueOrDefault, None: static () => Environment.GetEnvironmentVariable);
         PropagationContext context = propagator.IfNone(static () => Propagator).Extract(default, (Program: program, Lookup: lookup),
-            static (carrier, field) => carrier.Lookup(Key(carrier.Program, field)) is { } value ? [value] : []);
+            static (carrier, field) => carrier.Lookup(TraceEnvironment.Key(carrier.Program, field)) is { } value ? [value] : []);
         return HasTraceIdentity(context.ActivityContext) || context.Baggage.Count > 0 ? Some(context) : None;
     }
 
@@ -157,9 +153,6 @@ public static partial class ProcessEnvironment {
 
     public static T WithInherited<T>(Option<string> program, Func<ActivityContext, T> operation)
         => Within(program, parent => operation(parent.IfNone(default(ActivityContext))));
-
-    public static string Key(Option<string> program, string name)
-        => InvalidEnvironmentCharacters.Replace(program.Map(prefix => $"{prefix}_{name}").IfNone(name), "_").ToUpperInvariant();
 
     private static bool HasTraceIdentity(ActivityContext context) => context.TraceId != default && context.SpanId != default;
 

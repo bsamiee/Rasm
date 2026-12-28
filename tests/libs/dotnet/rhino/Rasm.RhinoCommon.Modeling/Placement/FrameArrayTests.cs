@@ -79,7 +79,7 @@ public sealed class FrameArrayTests {
         using Point mark = new(new Point3d(4, 2, 1));
         Atom<Seq<bool>> samples = Atom(Seq<bool>());
         LawPlacement placement = new() {
-            Scale = new Law.Function(_ => {
+            Scale = new Law(_ => {
                 samples.Swap(rows => rows.Add(RhinoApp.IsOnMainThread));
                 return 1d;
             }),

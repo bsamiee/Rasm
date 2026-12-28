@@ -1,14 +1,19 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <ranges>
+#include <string>
+#include <vector>
 
 #include "metal/image.hpp"
 #include "testing/tolerance.hpp"
@@ -20,17 +25,61 @@ extern "C" {
 
 namespace imaging {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr Tone_curve_parameters paper{.peak = 1, .middle_gray = 0.18F};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+constexpr auto segmented(const Tone_curve_parameters& display) -> Tone_curve_segmented_parameters {
+    return {.tone_curve = display, .toe = {0.25F, 0.125F}, .shoulder = 0.75F, .end = 4, .top = 1.25F, .gamma = 1, .white = 3};
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Hable's filmic curve clips negative light and scales its response to the white point", "[gpu][color]") {
-    const Tone_curve_rational_parameters settings = tone_curve_hable({}, 0.15F, 0.5F, 0.1F, 0.2F, 0.02F, 0.3F, 11.2F);
-    const auto source = std::to_array<std::array<float, 4>>({{-0.125F, settings.white, -1, 0.5F}, {0.5F, 1, 4, 0.75F}});
-    constexpr double white_response = 66556.0 / 91785.0;
-    constexpr auto expected = std::to_array<std::array<double, 4>>({{0, 1, 0, 0.5}, {(52.0 / 417) / white_response, (47.0 / 213) / white_response, (346.0 / 669) / white_response, 0.75}});
-    with_image(source.size(), 1, [&](const Image& image) {
-        const auto actual = image.color_program("tone_curve_rational", settings, source);
-        CHECK_THAT(actual | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{1e-6, 1e-6}));
+TEST_CASE("Each curve shows light as its paper states", "[gpu][color]") {
+    constexpr double white = 11.2;
+    const auto hable = [](double x) static { return (x * (0.15 * x + 0.1 * 0.5) + 0.2 * 0.02) / (x * (0.15 * x + 0.5) + 0.2 * 0.3) - 0.02 / 0.3; };
+    const auto published = [&](std::string function, const auto& settings, auto curve) {
+        CAPTURE(function);
+        constexpr auto lights = std::to_array<float>({-0.125F, 0, 0.01F, 0.05F, 0.18F, 0.5F, 1, 4, 11.2F, 64});
+        const auto source = lights | std::views::transform([](float light) static { return std::array{light, light, light, 0.5F}; }) | std::ranges::to<std::vector>();
+        const auto expected = lights | std::views::transform([&](float light) {
+            const double shown = curve(std::max(double{light}, 0.0));
+            return std::array{shown, shown, shown, 0.5};
+        }) | std::ranges::to<std::vector>();
+        CHECK_THAT(transform_row(function, settings, source) | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{1e-6, 1e-5}));
+    };
+    published("tone_curve_rational", tone_curve_reinhard(paper, std::numeric_limits<float>::infinity()), [](double x) static { return x / (1 + x); });
+    published("tone_curve_rational", tone_curve_reinhard(paper, white), [&](double x) { return x * (1 + x / (white * white)) / (1 + x); });
+    published("tone_curve_rational", tone_curve_hable(paper, 0.15F, 0.5F, 0.1F, 0.2F, 0.02F, 0.3F, white), [&](double x) { return hable(x) / hable(white); });
+    published("tone_curve_rational", tone_curve_aces_fitted(paper), [](double x) static {
+        const double exposed = 0.6 * x;
+        return std::min(exposed * (2.51 * exposed + 0.03) / (exposed * (2.43 * exposed + 0.59) + 0.14), 1.0);
     });
+    published("tone_curve_logarithmic", Tone_curve_logarithmic_parameters{.tone_curve = paper, .white = white, .bias = 0.85F}, [&](double x) {
+        return std::log1p(x) / std::log10(1 + white) / std::log(2 + 8 * std::pow(x / white, std::log(0.85) / std::log(0.5)));
+    });
+    published("tone_curve_segmented", segmented(paper), [](double x) static {
+        const auto level = [](double light) static {
+            return light < 0.25 ? 0.125 * std::pow(light / 0.25, 2) : light < 0.75 ? light - 0.125 : 1.25 - 0.625 * std::pow(std::max(4.0 - light, 0.0) / 3.25, 5.2);
+        };
+        return level(x) / level(3);
+    });
+    published("pbr_neutral", paper, [](double x) static {
+        const double shifted = x - (x < 0.08 ? x - 6.25 * x * x : 0.04);
+        return shifted < 0.76 ? shifted : 1 - 0.24 * 0.24 / (shifted + 0.24 - 0.76);
+    });
+}
+
+TEST_CASE("PBR Neutral moves a bright saturated color toward white as Khronos states", "[gpu][color]") {
+    const auto source = std::to_array<std::array<float, 4>>({{4, 1, 0.02F, 1}});
+    const double shift = 0.02 - 6.25 * 0.02 * 0.02;
+    const double peak = 1 - 0.24 * 0.24 / (4 - shift + 0.24 - 0.76);
+    const double kept = 1 / (0.15 * (4 - shift - peak) + 1);
+    const auto channel = [&](double light) { return (light - shift) * peak / (4 - shift) * kept + peak * (1 - kept); };
+    const std::array expected{channel(4), channel(1), channel(0.02), 1.0};
+    CHECK_THAT(transform_row("pbr_neutral", paper, source) | std::views::join, Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6, 1e-5}));
 }
 
 TEST_CASE("An ACES rendering gives neutral light its flared contrast curve and the inverse recovers the scene light", "[gpu][color]") {
@@ -89,27 +138,51 @@ TEST_CASE("An ACES rendering gives neutral light its flared contrast curve and t
     });
 }
 
-TEST_CASE("Every inverse tone curve returns the scene light its curve took", "[gpu][color]") {
-    const auto scene = std::views::iota(-8, 3) | std::views::transform([](int stop) static {
+TEST_CASE("A picture edited in display space returns to the light that shows it, at any peak, with its hue kept and below zero", "[gpu][color]") {
+    const auto peak = GENERATE(0.5F, 1.0F, 4.926F);
+    const auto kept = GENERATE(0.0F, 0.4F, 1.0F);
+    const auto scene = std::views::iota(-14, 6) | std::views::transform([](int stop) static {
         const auto light = std::exp2(static_cast<float>(stop));
-        return std::array{light, 0.6F * light, 0.35F * light, 1.0F};
+        const std::array shares{std::array{1.0F, 0.6F, 0.35F}, std::array{0.02F, 1.0F, 0.9F}, std::array{0.3F, -0.1F, 1.0F}, std::array{1.0F, 1.0F, 0.0F}};
+        const auto& share = shares[static_cast<std::size_t>(stop + 14) % shares.size()];
+        return std::array{light * share[0], light * share[1], light * share[2], 1.0F};
     }) | std::ranges::to<std::vector>();
     with_image(scene.size(), 1, [&](const Image& image) {
-        const auto returns = [&](const std::string& curve, auto settings, auto invert) {
-            CAPTURE(curve);
+        const auto returns = [&](const std::string& curve, auto settings, auto within) {
+            CAPTURE(curve, peak, kept);
             const auto shown = image.color_program(curve, settings, image.plane(scene, scene.size()), {});
-            invert(settings).inverted = 1U;
+            std::invoke(within, settings).inverted = 1U;
             const auto restored = image.color_program(curve, settings, image.plane(shown, shown.size()), {});
-            CHECK_THAT(restored | std::views::join, Catch::Matchers::RangeEquals(scene | std::views::join, test::Tolerance{1e-6, 5e-3}));
+            std::invoke(within, settings).inverted = 0U;
+            const auto again = image.color_program(curve, settings, image.plane(restored, restored.size()), {});
+            CHECK_THAT(again | std::views::join, Catch::Matchers::RangeEquals(shown | std::views::join, test::Tolerance{2e-5 * double{peak}, 0}));
+            CHECK_THAT(restored | std::views::take(10) | std::views::join, Catch::Matchers::RangeEquals(scene | std::views::take(10) | std::views::join, test::Tolerance{1e-6, 1e-2}));
         };
-        const auto within = [](auto& settings) static -> Tone_curve_parameters& { return settings.tone_curve; };
-        returns("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.white = 1, .exponent = 1.5F, .skew = 1, .middle_gray = 0.18F, .shown_gray = 0.18F}, within);
-        returns("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.white = 4, .exponent = 1.2F * 4 / (4 - 0.1F), .skew = 1, .middle_gray = 0.18F, .shown_gray = 0.1F}, within);
-        returns("tone_curve_rational", tone_curve_reinhard({}, std::numeric_limits<float>::infinity()), within);
-        returns("tone_curve_rational", tone_curve_reinhard({}, 16), within);
-        returns("tone_curve_rational", tone_curve_hable({}, 0.22F, 0.3F, 0.1F, 0.2F, 0.01F, 0.3F, 11.2F), within);
-        returns("tone_curve_rational", tone_curve_aces_fitted({}), within);
+        const Tone_curve_parameters display{.preserve_hue = kept, .peak = peak, .middle_gray = 0.18F, .mirrored = 1U};
+        returns("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.tone_curve = display, .exponent = 1.5F, .skew = 1, .shown_gray = 0.18F}, &Tone_curve_sigmoid_parameters::tone_curve);
+        returns("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.tone_curve = display, .exponent = 0.9F, .skew = 3, .shown_gray = 0.1F}, &Tone_curve_sigmoid_parameters::tone_curve);
+        returns("tone_curve_rational", tone_curve_reinhard(display, std::numeric_limits<float>::infinity()), &Tone_curve_rational_parameters::tone_curve);
+        returns("tone_curve_rational", tone_curve_reinhard(display, 16), &Tone_curve_rational_parameters::tone_curve);
+        returns("tone_curve_rational", tone_curve_hable(display, 0.22F, 0.3F, 0.1F, 0.2F, 0.01F, 0.3F, 11.2F), &Tone_curve_rational_parameters::tone_curve);
+        returns("tone_curve_logarithmic", Tone_curve_logarithmic_parameters{.tone_curve = display, .white = 11.2F, .bias = 0.85F}, &Tone_curve_logarithmic_parameters::tone_curve);
+        returns("pbr_neutral", display, std::identity{});
     });
+}
+
+TEST_CASE("A brighter display keeps middle gray and shows endless light at its peak", "[gpu][color]") {
+    const auto peak = GENERATE(1.0F, 4.926F);
+    const auto source = std::to_array<std::array<float, 4>>({{0.18F, 0.18F, 0.18F, 1}, {std::numeric_limits<float>::infinity(), 1, 0, 1}});
+    const Tone_curve_parameters display{.peak = peak, .middle_gray = 0.18F};
+    const auto reaches = [&](const std::string& curve, const auto& settings, double gray) {
+        CAPTURE(curve, peak);
+        const auto shown = transform_row(curve, settings, source);
+        CHECK_THAT(shown[0][0], Catch::Matchers::WithinRel(gray, 1e-5));
+        CHECK_THAT(shown[1][0], Catch::Matchers::WithinRel(double{peak}, 1e-5));
+    };
+    reaches("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.tone_curve = display, .exponent = 1.5F, .skew = 1, .shown_gray = 0.18F}, 0.18);
+    reaches("tone_curve_rational", tone_curve_reinhard(display, std::numeric_limits<float>::infinity()), 0.18 / 1.18);
+    reaches("tone_curve_rational", tone_curve_aces_fitted(display), 0.108 * (2.51 * 0.108 + 0.03) / (0.108 * (2.43 * 0.108 + 0.59) + 0.14));
+    reaches("pbr_neutral", display, 0.14);
 }
 
 }

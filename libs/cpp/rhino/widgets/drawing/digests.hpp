@@ -9,9 +9,9 @@
 #include <type_traits>
 #include <utility>
 
-#include "rhino/values/arguments.hpp"
+#include "rhino/arguments.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

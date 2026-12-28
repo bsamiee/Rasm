@@ -1,5 +1,4 @@
 internal import Concurrency
-internal import Encoding
 public import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -59,63 +58,17 @@ public struct GPUSubmission: Sendable {
     }
 
     static func awaitSuccess(of producers: [Self]) async throws(RenderingError) {
-        switch producers.count {
-        case 0: ()
-        case 1: _ = try await producers[0].completion()
-        case let count: _ = try await producers.concurrentMap(maxConcurrent: count) { producer throws(RenderingError) in try await producer.completion() }
-        }
+        _ = try await producers.concurrentMap(maxConcurrent: max(producers.count, 1)) { producer async throws(RenderingError) in try await producer.completion() }
     }
 }
 
-struct FrameSlot: ~Copyable, Sendable {
-    let index: Int
-    let owner: ObjectIdentifier
-    let allocator: any MTL4CommandAllocator
-    let commandBuffer: any MTL4CommandBuffer
-    var scratch: ScratchArena
-    var argumentTables: ArgumentTablePool
-    var fences: FencePool
-    var transients: TransientPool
-    let timestampHeap: (any MTL4CounterHeap)?
-
-    fileprivate init(index: Int, queue: any MTL4CommandQueue, label: String, scratch: ScratchArena.Configuration) throws(RenderingError) {
-        let device = queue.device
-        let descriptor = MTL4CommandAllocatorDescriptor()
-        descriptor.label = "\(label).Allocator.\(index)"
-        let allocator = try RenderingError.bridging(as: { .creationFailed(.commandAllocator(index), $0) }, { try device.makeCommandAllocator(descriptor: descriptor) })
-        let commandBuffer =
-            switch device.makeCommandBuffer() {
-            case let buffer?: buffer
-            case nil: throw .unavailable(.commandBuffer(index))
-            }
-        commandBuffer.label = "\(label).CommandBuffer.\(index)"
-        self.init(
-            index: index, owner: ObjectIdentifier(queue), allocator: allocator, commandBuffer: commandBuffer, scratch: ScratchArena(device: device, configuration: scratch),
-            argumentTables: ArgumentTablePool(device: device), fences: FencePool(device: device), transients: TransientPool(device: device))
-    }
-
-    fileprivate init(
-        index: Int, owner: ObjectIdentifier, allocator: any MTL4CommandAllocator, commandBuffer: any MTL4CommandBuffer, scratch: consuming ScratchArena, argumentTables: consuming ArgumentTablePool,
-        fences: consuming FencePool, transients: consuming TransientPool, timestampHeap: (any MTL4CounterHeap)? = nil
-    ) {
-        self.index = index
-        self.owner = owner
-        self.allocator = allocator
-        self.commandBuffer = commandBuffer
-        self.scratch = scratch
-        self.argumentTables = argumentTables
-        self.fences = fences
-        self.transients = transients
-        self.timestampHeap = timestampHeap
-    }
-
-    mutating func resetForReuse() {
-        allocator.reset()
-        scratch.reset()
-        argumentTables.reset()
-        fences.reset()
-        transients.reset()
-    }
+struct SubmissionRequest {
+    var drawable: (any CAMetalDrawable)? = nil
+    var presentation = DrawablePresentation.immediate
+    var label: String? = nil
+    var signaling: [QueueEventSignal] = []
+    var retainsResources = false
+    var ended: @Sendable (GPUCommitMetrics) -> Void = { _ in }
 }
 
 public final class FrameRing: Sendable {
@@ -136,20 +89,24 @@ public final class FrameRing: Sendable {
         }
     }
 
+    private struct Recorder: ~Copyable {
+        var tracker = BarrierTracker()
+        var slots: [3 of FrameSlot?]
+    }
+
     public let device: any MTLDevice
     public let commandQueue: any MTL4CommandQueue
     public let residency: ResidencyLedger
     public let depth: RingDepth
+    let history: FrameHistory
+    let transients: TransientLease.Pools
     private let passLimit: Int
     private let logState: (any MTLLogState)?
-    private let trimIdleFrames: Int
-    let history = FrameHistory()
-    let vectors: VectorPreparation
-    private let submissions = Mutex(BarrierTracker())
+    private let fence: any MTLFence
+    private let recorder: Mutex<Recorder>
     private let programs = AsyncLock()
     private let programsWaiting = Atomic(0)
     private let schedule: FrameSchedule
-    private let slots: Mutex<[3 of FrameSlot?]>
 
     public convenience init(device: any MTLDevice, depth: RingDepth = .triple, label: String = "MetalPipeline.FrameRing") throws(RenderingError) {
         try self.init(device: device, configuration: Configuration(depth: depth, label: label))
@@ -158,31 +115,29 @@ public final class FrameRing: Sendable {
     public convenience init(device: any MTLDevice, configuration: Configuration) throws(RenderingError) { try self.init(device: device, configuration: configuration, access: .process) }
 
     init(device: any MTLDevice, configuration: Configuration, access: GPUAccess) throws(RenderingError) {
-        let queueDescriptor = MTL4CommandQueueDescriptor()
-        queueDescriptor.label = configuration.label
-        let commandQueue: any MTL4CommandQueue =
-            switch device {
-            case let device where device.supportsFamily(.metal4):
-                try RenderingError.bridging(as: { .creationFailed(.commandQueue, $0) }, { try device.makeMTL4CommandQueue(descriptor: queueDescriptor) })
-            default: throw .metal4Unsupported
-            }
-        let residency = try ResidencyLedger(device: device, queue: commandQueue, configuration: configuration.residency)
-        let initialSlots = try InlineArray<3, FrameSlot?> { index throws(RenderingError) in
-            switch index {
-            case ..<configuration.depth.rawValue: try FrameSlot(index: index, queue: commandQueue, label: configuration.label, scratch: configuration.scratch)
-            default: nil
-            }
+        switch device.supportsFamily(.metal4) {
+        case true: ()
+        case false: throw .metal4Unsupported
         }
+        let descriptor = MTL4CommandQueueDescriptor()
+        descriptor.label = configuration.label
+        commandQueue = try RenderingError.bridging(as: { error in .creationFailed(.commandQueue, error) }) { try device.makeMTL4CommandQueue(descriptor: descriptor) }
+        switch device.makeFence() {
+        case let made?: fence = made
+        case nil: throw .unavailable(.fence)
+        }
+        residency = try ResidencyLedger(device: device, queue: commandQueue, configuration: configuration.residency)
+        let slots = try InlineArray<3, FrameSlot?> { index throws(RenderingError) in
+            index < configuration.depth.rawValue ? try FrameSlot(device: device, index: index, label: configuration.label, scratch: configuration.scratch) : nil
+        }
+        recorder = Mutex(Recorder(slots: slots))
         self.device = device
-        vectors = VectorPreparation(device: device)
-        self.commandQueue = commandQueue
-        self.residency = residency
-        self.depth = configuration.depth
+        history = FrameHistory(device: device)
+        transients = TransientLease.Pools(device: device, idleFrames: configuration.scratch.idleFrameRetention)
+        depth = configuration.depth
         passLimit = configuration.passLimit
         logState = configuration.logState
-        self.trimIdleFrames = configuration.scratch.idleFrameRetention
         schedule = FrameSchedule(depth: configuration.depth.rawValue, limit: configuration.commandLimit, access: access)
-        slots = Mutex(initialSlots)
     }
 
     public var inFlightCount: Int { schedule.inFlightCount }
@@ -191,89 +146,18 @@ public final class FrameRing: Sendable {
 
     public var needsReplacement: Bool { schedule.fault?.reason == .internal }
 
-    // --- [ACQUISITION]
-
-    func tryAcquireSlot() throws(RenderingError) -> FrameSlot? { try schedule.tryAcquire().map(takeSlot) }
-
-    func acquireSlot() async throws(RenderingError) -> FrameSlot { takeSlot(at: try await schedule.acquire()) }
-
-    private func takeSlot(at index: Int) -> FrameSlot {
-        switch slots.withLock({ $0[index].take() }) {
-        case nil: preconditionFailure("Frame slot \(index) is in use")
-        case var slot?:
-            slot.resetForReuse()
-            return slot
-        }
-    }
-
-    private func store(_ slot: consuming FrameSlot) {
-        precondition(slot.owner == ObjectIdentifier(commandQueue), "Frame slot belongs to another ring")
-        let index = slot.index
-        var stored: FrameSlot? = slot
-        slots.withLock { $0[index] = stored.take() }
-    }
-
-    func releaseUnusedSlot(_ slot: consuming FrameSlot) {
-        let index = slot.index
-        store(slot)
-        schedule.release(index)
-    }
-
     // --- [SUBMISSION]
 
     public func submit(
         drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil, after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [],
         signaling: [QueueEventSignal] = [], retainsResources: Bool = false, encode: (inout PassGraph) throws(RenderingError) -> Void
     ) async throws(RenderingError) -> GPUSubmission {
+        let request = SubmissionRequest(drawable: drawable, presentation: presentation, label: label, signaling: signaling, retainsResources: retainsResources)
         try await GPUSubmission.awaitSuccess(of: producers)
         try await waitForEvents(waitingFor)
         return try await PipelineWaits.retrying { compiling async throws(RenderingError) in
             try await inTurn { () async throws(RenderingError) in
-                try await submit(drawable: drawable, presentation: presentation, label: label, signaling: signaling, validate: {}, ended: { _ in }, retainsResources: retainsResources) {
-                    graph throws(RenderingError) in try compiling.collecting { () throws(RenderingError) in try encode(&graph) }
-                }
-            }
-        }
-    }
-
-    func inTurn<Value>(_ program: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
-        programsWaiting.add(1, ordering: .acquiringAndReleasing)
-        defer { programsWaiting.subtract(1, ordering: .acquiringAndReleasing) }
-        return try await programs.withLock(program)
-    }
-
-    func submit(
-        drawable: (any CAMetalDrawable)?, presentation: DrawablePresentation, label: String?, signaling: [QueueEventSignal], validate: () throws(RenderingError) -> Void,
-        ended: @escaping @Sendable (TimeInterval) -> Void, retainsResources: Bool = false, encode: (inout PassGraph) throws(RenderingError) -> Void
-    ) async throws(RenderingError) -> GPUSubmission {
-        try await recoverFromFault()
-        let slot = try await acquireSlot()
-        return try submit(
-            slot, drawable: drawable, presentation: presentation, label: label, signaling: signaling, ended: ended,
-            validate: { () throws(RenderingError) in
-                try RenderingError.checkCancellation()
-                try validate()
-            }, retainsResources: retainsResources, encode: encode)
-    }
-
-    func waitingForMemory<Value: Sendable>(_ submit: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
-        try await schedule.waitingForMemory(attempts: depth.rawValue, submit)
-    }
-
-    package func waitForEvents(_ waits: [QueueEventWait]) async throws(RenderingError) {
-        let pending = waits.filter { !$0.isSatisfied }
-        switch pending.count {
-        case 0: ()
-        default:
-            _ = try await pending.concurrentMap(maxConcurrent: pending.count) { wait throws(RenderingError) in
-                let signaled = Deferred<Void, RenderingError>()
-                wait.event.notify(.shared(), atValue: wait.value) { _, _ in signaled.resolve() }
-                let reached: Void? = try await Task.withDeadline(in: wait.timeout) { () async throws(RenderingError) in try await signaled.value() }
-                switch reached {
-                case .some: ()
-                case nil where wait.isSatisfied: ()
-                case nil: throw RenderingError.dependencyTimedOut(wait.value)
-                }
+                try await submit(request) { graph throws(RenderingError) in try compiling.collecting { () throws(RenderingError) in try encode(&graph) } }
             }
         }
     }
@@ -282,160 +166,161 @@ public final class FrameRing: Sendable {
         drawable: (() -> (any CAMetalDrawable)?)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil, waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [],
         retainsResources: Bool = false, encode: (inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) -> GPUSubmission? {
-        try trySubmit(drawable: drawable, presentation: presentation, label: label, waitingFor: waitingFor, signaling: signaling, ended: { _ in }, retainsResources: retainsResources, encode: encode)
+        let request = SubmissionRequest(presentation: presentation, label: label, signaling: signaling, retainsResources: retainsResources)
+        return waitingFor.allSatisfy(\.isSatisfied) ? try trySubmit(request, drawable: drawable, encode) : nil
     }
 
-    func trySubmit(
-        drawable: (() -> (any CAMetalDrawable)?)?, presentation: DrawablePresentation, label: String?, waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [],
-        ended: @escaping @Sendable (TimeInterval) -> Void, retainsResources: Bool = false, encode: (inout PassGraph) throws(RenderingError) -> Void
-    ) throws(RenderingError) -> GPUSubmission? {
-        let slot = programsWaiting.load(ordering: .acquiring) == 0 && waitingFor.allSatisfy(\.isSatisfied) ? try tryAcquireSlot() : nil
-        switch consume slot {
-        case nil: return nil
-        case let slot?:
-            let target = drawable?()
-            switch (drawable, target) {
-            case (.some, nil):
-                releaseUnusedSlot(slot)
-                return nil
-            default: return try submit(slot, drawable: target, presentation: presentation, label: label, signaling: signaling, ended: ended, retainsResources: retainsResources, encode: encode)
-            }
+    func inTurn<Value>(_ program: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+        programsWaiting.add(1, ordering: .acquiringAndReleasing)
+        defer { programsWaiting.subtract(1, ordering: .acquiringAndReleasing) }
+        return try await programs.withLock(program)
+    }
+
+    func submit(_ request: SubmissionRequest, _ encode: (inout PassGraph) throws(RenderingError) -> Void) async throws(RenderingError) -> GPUSubmission {
+        try await recoverFromFault()
+        let slot = try await schedule.acquire()
+        return try submit(request, on: slot) { graph throws(RenderingError) in
+            try RenderingError.checkCancellation()
+            try encode(&graph)
+            try RenderingError.checkCancellation()
         }
     }
 
-    private func submit(
-        _ slot: consuming FrameSlot, drawable: (any CAMetalDrawable)?, presentation: DrawablePresentation, label: String?, signaling: [QueueEventSignal] = [],
-        ended: @escaping @Sendable (TimeInterval) -> Void, validate: () throws(RenderingError) -> Void = {}, retainsResources: Bool, encode: (inout PassGraph) throws(RenderingError) -> Void
-    ) throws(RenderingError) -> GPUSubmission {
-        precondition(slot.owner == ObjectIdentifier(commandQueue), "Frame slot belongs to another ring")
-        switch drawable {
-        case let target? where target.texture.device !== device:
-            releaseUnusedSlot(slot)
-            throw .unmet(.sameDevice)
-        default: ()
-        }
-        var pending: FrameSlot? = slot
-        return try submissions.withLock { tracker throws(RenderingError) in
-            switch pending.take() {
-            case let slot?:
-                try submit(
-                    slot, drawable: drawable, presentation: presentation, label: label, signaling: signaling, ended: ended, tracker: &tracker, validate: validate, retainsResources: retainsResources,
-                    encode: encode)
-            case nil: preconditionFailure("Submission frame slot is absent")
-            }
+    func trySubmit(_ request: SubmissionRequest, drawable: (() -> (any CAMetalDrawable)?)?, _ encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission? {
+        let slot = programsWaiting.load(ordering: .acquiring) == 0 ? try schedule.tryAcquire() : nil
+        let target = slot == nil ? nil : drawable?()
+        switch (slot, drawable, target) {
+        case (nil, _, _): return nil
+        case (let slot?, .some, nil):
+            schedule.release(slot)
+            return nil
+        case (let slot?, _, _):
+            var request = request
+            request.drawable = target
+            return try submit(request, on: slot, encode)
         }
     }
 
-    private func submit(
-        _ slot: consuming FrameSlot, drawable: (any CAMetalDrawable)?, presentation: DrawablePresentation, label: String?, signaling: [QueueEventSignal],
-        ended: @escaping @Sendable (TimeInterval) -> Void, tracker: inout BarrierTracker, validate: () throws(RenderingError) -> Void, retainsResources: Bool,
-        encode: (inout PassGraph) throws(RenderingError) -> Void
-    ) throws(RenderingError) -> GPUSubmission {
-        let commandBuffer = slot.commandBuffer
-        let allocator = slot.allocator
-        let owner = slot.owner
-        let slotIndex = slot.index
-        commandBuffer.label = label
+    private func submit(_ request: SubmissionRequest, on slot: Int, _ encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission {
+        do throws(RenderingError) { return try recorder.withLock { held throws(RenderingError) in try submit(request, on: slot, in: &held, encode) } } catch {
+            schedule.release(slot)
+            throw error
+        }
+    }
+
+    private func submit(_ request: SubmissionRequest, on index: Int, in held: inout Recorder, _ encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission {
         let options = MTL4CommandBufferOptions()
         options.logState = logState
-        commandBuffer.beginCommandBuffer(allocator: allocator, options: options)
-        var workingTracker = tracker
-        workingTracker.beginSubmission(completedThrough: schedule.completedThrough.rawValue)
-        var graph = PassGraph(
-            commandQueue: commandQueue, commandBuffer: commandBuffer, scratch: slot.scratch, argumentTables: slot.argumentTables, fences: slot.fences, transients: slot.transients,
-            tracker: workingTracker, history: history, timestampHeap: slot.timestampHeap, passLimit: passLimit)
-        let recording = Result { () throws(RenderingError) in
-            try validate()
+        var tracker = held.tracker
+        tracker.beginSubmission(completedThrough: schedule.completedThrough.rawValue)
+        var slot = held.slots[index].take()!
+        slot.begin(label: request.label, options: options)
+        var graph = PassGraph(commandQueue: commandQueue, slot: slot, tracker: tracker, history: history, fence: fence, passLimit: passLimit)
+        let commands = graph.commandBuffer
+        let recorded = Result { () throws(RenderingError) in
+            defer { commands.endCommandBuffer() }
             try encode(&graph)
+            let retentions = try graph.finish()
+            let resident = try residency.hold(retentions)
+            commands.useResidencySet(resident)
+            return (retentions: retentions, resident: resident)
         }
-        commandBuffer.endCommandBuffer()
-        let finished = graph.finish()
-        let retentions = finished.retentions
-        let measurements = finished.measurements
-        var slotToStore: FrameSlot? = FrameSlot(
-            index: slotIndex, owner: owner, allocator: allocator, commandBuffer: commandBuffer, scratch: finished.scratch, argumentTables: finished.argumentTables, fences: finished.fences,
-            transients: finished.transients, timestampHeap: finished.timestampHeap)
-        defer {
-            switch slotToStore.take() {
-            case var rejected?:
-                rejected.scratch.discardUnregisteredBuffers()
-                rejected.transients.discardUnregistered()
-                releaseUnusedSlot(rejected)
-            case nil: ()
-            }
+        let (recordedTracker, measurements, submitted) = (graph.tracker, graph.measurements, graph.submittedHistory)
+        let plans = graph.plans
+        slot = graph.slot
+        switch recorded {
+        case .success: ()
+        case .failure: slot.discardFrame()
         }
-        try recording.get()
-        try retentions.validateDevice(device)
-        try validate()
-        try residency.acquireTransient(retentions.allocations)
+        held.slots[index] = consume slot
+        let (retentions, resident) = try recorded.get()
         let result = Deferred<GPUCommitMetrics, RenderingError>()
         let ticket = try schedule.begin(
-            on: slotIndex,
-            answer: { id, outcome in
+            on: index,
+            answer: { [history, ended = request.ended] id, outcome in
                 let metrics = outcome.map { GPUCommitMetrics(id: id, gpuStartTime: $0.start, gpuEndTime: $0.end, passTimings: measurements?.resolve() ?? []) }
                 switch metrics {
-                case .success(let metrics): ended(metrics.gpuEndTime - metrics.gpuStartTime)
+                case .success(let metrics):
+                    ended(metrics)
+                    plans.finish(in: history)
                 case .failure: ()
                 }
                 result.resolve(with: metrics)
-            }, signal: { signaling.forEach { signal in signal.event.signaledValue = max(signal.event.signaledValue, signal.value) } },
-            retire: { [self] in withExtendedLifetime(retentions) { residency.retireTransient(retentions.allocations, inFlightCount: inFlightCount) } })
-        switch slotToStore.take() {
-        case nil: preconditionFailure("Submission frame slot is absent")
-        case var slot?:
-            let retired = slot.scratch.trimUnusedSlabs(afterIdleFrames: trimIdleFrames)
-            let allocated = slot.scratch.consumeUnregisteredBuffers()
-            let idle = slot.transients.trimUnused(afterIdleFrames: trimIdleFrames)
-            residency.updatePersistent(adding: allocated.map { $0 as any MTLAllocation } + slot.transients.consumeUnregistered(), removing: retired.map { $0 as any MTLAllocation } + idle)
-            store(slot)
+            }, signal: { [signaling = request.signaling] in signaling.forEach { signal in signal.event.signaledValue = max(signal.event.signaledValue, signal.value) } },
+            retire: { [residency] in withExtendedLifetime((retentions, measurements)) { residency.release(resident) } })
+        held.tracker = recordedTracker
+        plans.commit(in: history)
+        commit(commands, as: ticket, presenting: request.drawable, request.presentation)
+        submitted.values.forEach { $0() }
+        return GPUSubmission(id: ticket, retentions: request.retainsResources ? retentions : nil, owner: self, result: result)
+    }
+
+    private func commit(_ commands: any MTL4CommandBuffer, as ticket: GPUCommitMetrics.ID, presenting drawable: (any CAMetalDrawable)?, _ presentation: DrawablePresentation) {
+        let options = MTL4CommitOptions()
+        options.addFeedbackHandler { [schedule] feedback in schedule.complete(ticket, with: .init(start: feedback.gpuStartTime, end: feedback.gpuEndTime, error: feedback.error as NSError?)) }
+        drawable.map(commandQueue.waitForDrawable)
+        commandQueue.commit([commands], options: options)
+        drawable.map(commandQueue.signalDrawable)
+        switch presentation {
+        case .immediate: drawable?.present()
+        case .afterMinimumDuration(let duration): drawable?.present(afterMinimumDuration: duration)
+        case .manual: ()
         }
-        tracker = finished.tracker
-        let commit = MTL4CommitOptions()
-        commit.addFeedbackHandler { [schedule] feedback in schedule.complete(ticket, with: .init(start: feedback.gpuStartTime, end: feedback.gpuEndTime, error: feedback.error as NSError?)) }
-        switch drawable {
-        case let drawable?: commandQueue.waitForDrawable(drawable)
-        case nil: ()
-        }
-        commandQueue.commit([commandBuffer], options: commit)
-        finished.submittedHistory.values.forEach { $0() }
-        switch drawable {
-        case let drawable?:
-            commandQueue.signalDrawable(drawable)
-            switch presentation {
-            case .immediate: drawable.present()
-            case .afterMinimumDuration(let duration): drawable.present(afterMinimumDuration: duration)
-            case .manual: ()
+    }
+
+    // --- [DEPENDENCIES]
+
+    package func waitForEvents(_ waits: [QueueEventWait]) async throws(RenderingError) {
+        let pending = waits.filter { !$0.isSatisfied }
+        _ = try await pending.concurrentMap(maxConcurrent: max(pending.count, 1)) { wait async throws(RenderingError) in
+            let signaled = Deferred<Void, RenderingError>()
+            wait.event.notify(.shared(), atValue: wait.value) { _, _ in signaled.resolve() }
+            let reached: Void? = try await Task.withDeadline(in: wait.timeout) { () async throws(RenderingError) in try await signaled.value() }
+            switch reached {
+            case nil where !wait.isSatisfied: throw .dependencyTimedOut(wait.value)
+            case .some, nil: ()
             }
-        case nil: ()
         }
-        let captured: SubmissionRetentions? =
-            switch retainsResources {
-            case true: retentions
-            case false: nil
+    }
+
+    // --- [MEMORY]
+
+    func waitingForMemory<Value: Sendable>(_ submit: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+        try await schedule.waitingForMemory(attempts: depth.rawValue, submit)
+    }
+
+    public func releaseIdleMemory() {
+        transients.removeAll()
+        history.prepared.removeAll()
+        recorder.withLock { held in
+            held.slots.indices.forEach { index in
+                switch held.slots[index].take() {
+                case var slot?:
+                    slot.removeAll()
+                    held.slots[index] = consume slot
+                case nil: ()
+                }
             }
-        return GPUSubmission(id: ticket, retentions: captured, owner: self, result: result)
+        }
     }
 
     // --- [COMPLETION]
 
     public func awaitCompletion(_ submission: GPUSubmission) async throws(RenderingError) -> GPUCommitMetrics {
-        switch ObjectIdentifier(submission.owner) {
-        case ObjectIdentifier(self): try await submission.completion()
-        default: throw .unmet(.sameRing)
-        }
+        try RenderingError.require(submission.owner === self, .sameRing)
+        return try await submission.completion()
     }
 
     func drained() async throws(RenderingError) { try await schedule.drained() }
 
     public func recoverFromFault() async throws(RenderingError) {
         try await schedule.settled()
-        try submissions.withLock { tracker throws(RenderingError) in
+        try recorder.withLock { held throws(RenderingError) in
             switch try schedule.clearFault() {
             case false: ()
             case true:
-                tracker.discardHistory()
+                held.tracker.discardHistory()
                 history.removeAll()
-                residency.flushPendingTransientReleases()
             }
         }
     }

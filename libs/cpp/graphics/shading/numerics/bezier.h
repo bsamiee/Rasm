@@ -291,11 +291,11 @@ struct Cubic_curve {
 
     auto length(const float2 range) const -> float {
         constexpr float2 nodes(0.3399810436F, 0.8611363116F);
-        constexpr float2 weights(0.6521451549F, 0.3478548451F);
+        constexpr float2 node_shares(0.6521451549F, 0.3478548451F);
         const float half_width = 0.5F * (range.y - range.x);
         const float middle = 0.5F * (range.x + range.y);
         const auto speeds = [&](const float node) { return metal::length(velocity(middle - half_width * node)) + metal::length(velocity(middle + half_width * node)); };
-        return half_width * metal::dot(weights, float2(speeds(nodes.x), speeds(nodes.y)));
+        return half_width * metal::dot(node_shares, float2(speeds(nodes.x), speeds(nodes.y)));
     }
 };
 
@@ -343,5 +343,18 @@ struct Cubic_lengths {
         return share <= 0.0F ? 0.0F : share >= 1.0F ? 1.0F : solved();
     }
 };
+
+// --- [APPROXIMATION]
+
+static inline auto arc_between(const Boundary from, const Boundary to) -> Quadratic_arc {
+#pragma METAL fp math_mode(safe)
+    constexpr float longest = 4.0F;
+    const float2 chord = to.point - from.point;
+    const float turn = wedge(from.heading, to.heading);
+    const float leaving = wedge(chord, to.heading) / turn;
+    const float arriving = wedge(from.heading, chord) / turn;
+    const bool meets = leaving > 0.0F && arriving > 0.0F && leaving + arriving < longest * metal::length(chord);
+    return {from.point, meets ? from.point + leaving * from.heading : 0.5F * (from.point + to.point), to.point};
+}
 
 #endif

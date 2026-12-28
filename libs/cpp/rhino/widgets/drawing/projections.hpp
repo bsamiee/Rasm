@@ -8,7 +8,7 @@
 
 #include "evaluations.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -66,6 +66,6 @@ inline auto crossing_of(const ON_Line& line, const ON_Plane& plane) -> std::opti
     return ON_Intersect(line, plane, &along) && ON_Interval::ZeroToOne.Includes(along) ? std::optional{line.PointAt(along)} : std::nullopt;
 }
 
-inline auto pixel_length(const Look& look, double length) -> float { return static_cast<float>(length * look.dpi); }
+inline auto pixel_length(const Resolved_style& look, double length) -> float { return static_cast<float>(length * look.dpi); }
 
 }

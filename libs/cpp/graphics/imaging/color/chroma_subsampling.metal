@@ -28,7 +28,7 @@
     constexpr uint most = 2U * color_planes_limit_ratio;
     const uint2 position = grid_position();
     const uint2 ratio = metal::clamp(texture_extent(picture) / texture_extent(chroma), 1U, uint(color_planes_limit_ratio));
-    const auto stored = [&](const int2 at) { return planes.split(unpremultiply_translucent(picture.read(edge, at)).rgb); };
+    const auto stored = [&](const int2 at) { return planes.split(unpremultiply(picture.read(edge, at)).rgb); };
     luma.write(float4(stored(int2(position)).x), position);
     each(Steps<1U>(uint(metal::all(position % ratio == 0U))), [&](const uint) {
         const float2 center = float2(position) + float2(planes.site) * float2(ratio - 1U);

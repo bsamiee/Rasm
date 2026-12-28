@@ -1,14 +1,14 @@
 #pragma once
 
-#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "spectra.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "spaces.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -48,7 +48,9 @@ struct Pigment {
     Band_spectrum absorption;
     Band_spectrum scattering;
 
-    static auto from(const float3 color, const float scattering = 1.0F) -> Pigment;
+    static auto from(const Band_spectrum seen, const float scattering = 1.0F) -> Pigment;
+
+    static auto from(const float3 color, const float scattering = 1.0F) -> Pigment { return from(Band_spectrum::reflecting(color), scattering); }
 
     static auto from(const metal_colorant colorant, const float binder, const float solids) -> Pigment;
 
@@ -89,8 +91,13 @@ static inline auto saunderson_internal(const T seen, const float index, const fl
 // --- [TWO_FLUX]
 
 template <typename T>
+static inline auto attainable(const T reflectance) -> T {
+    return metal::clamp(reflectance, 1.0e-3F, 1.0F);
+}
+
+template <typename T>
 static inline auto kubelka_munk_ratio(const T reflectance) -> T {
-    const T bounded = metal::clamp(reflectance, 1.0e-3F, 1.0F);
+    const T bounded = attainable(reflectance);
     return (1.0F - bounded) * (1.0F - bounded) / (2.0F * bounded);
 }
 
@@ -118,12 +125,16 @@ static inline auto kubelka_munk_transmittance(const T absorption, const T scatte
 
 template <typename T>
 static inline auto reflectance_scaled(const T color, const T absorption, const T scattering = T(1.0F)) -> T {
-    return metal::select(kubelka_munk_reflectance(kubelka_munk_ratio(color) * absorption, scattering), color, absorption == scattering);
+    return metal::select(kubelka_munk_reflectance(kubelka_munk_ratio(color) * absorption, scattering) + (color - attainable(color)), color, absorption == scattering);
 }
 
 static inline auto pigment_mix(const float3 from, const float3 to, const float share) -> float3 {
-    const auto mixed = [&] { return mix(Pigment::from(from), Pigment::from(to), share).opaque().color(); };
-    return share <= 0.0F ? from : share >= 1.0F ? to : mixed();
+    const float stirred = metal::saturate(share);
+    const auto mixed = [&](const float4 a, const float4 b) {
+        const float4 beyond = metal::mix(a - attainable(a), b - attainable(b), stirred);
+        return kubelka_munk_reflectance(metal::mix(kubelka_munk_ratio(a), kubelka_munk_ratio(b), stirred), float4(1.0F)) + beyond;
+    };
+    return Band_spectrum::reflecting(from).mapped(Band_spectrum::reflecting(to), mixed).color();
 }
 
 // --- [GRAINS]
@@ -142,15 +153,10 @@ static inline auto grain_scattering(const float index, const float surrounding, 
     return metal::min3(regimes.x * contrast * (size * size) * (size * size), regimes.y * contrast * metal::sqrt(size), float4(regimes.z * metal::sqrt(contrast))) / grain;
 }
 
-static inline auto crowding(const float solids) -> float {
-    constexpr float densest = 0.64F;
-    return 1.0F - metal::powr(metal::min(solids, densest), 1.0F / 3.0F);
-}
-
 // --- [PIGMENTS]
 
-inline auto Pigment::from(const float3 color, const float scattering) -> Pigment {
-    return {Band_spectrum::reflecting(color).mapped([&](const float4 seen) { return kubelka_munk_ratio(seen) * scattering; }), scattering};
+inline auto Pigment::from(const Band_spectrum seen, const float scattering) -> Pigment {
+    return {seen.mapped([&](const float4 band) { return kubelka_munk_ratio(band) * scattering; }), scattering};
 }
 
 inline auto Pigment::from(const metal_colorant colorant, const float binder, const float solids) -> Pigment {
@@ -167,7 +173,7 @@ inline auto Pigment::from(const metal_colorant colorant, const float binder, con
     };
     const Band_spectrum absorption = ratio * (resolved ? turned(reference, body.grain) : Band_spectrum(1.0F)) * body.scattering;
     const Band_spectrum scattering = (resolved ? turned(binder, body.grain * coarser) : Band_spectrum(1.0F / coarser)) * body.scattering;
-    const float packed = body.packing > 0.0F ? crowding(solids) / crowding(body.packing) : 1.0F;
+    const float packed = body.packing > 0.0F ? metal::max(1.0F - solids, 0.0F) / (1.0F - body.packing) : 1.0F;
     const auto shadowed = [&](const float4 absorbed) {
         constexpr float meters = 1.0e-6F;
         return absorbed / (1.0F + metal::min(absorbed * (body.grain * meters / 3.0F), 1.0F) * (coarser - 1.0F));
@@ -191,32 +197,10 @@ inline auto Pigment::direct() const -> Band_spectrum {
     return (absorption + scattering).mapped([](const float4 depth) { return metal::exp(-2.0F * depth); });
 }
 
-inline auto Pigment::hiding() const -> float { return safe_div(rec709_luma(over(0.0F).color()), rec709_luma(over(1.0F).color()), 1.0F); }
+inline auto Pigment::hiding() const -> float { return safe_div(luminance(over(0.0F).color()), luminance(over(1.0F).color()), 1.0F); }
 
 // --- [MOISTURE]
 
 static inline auto scattering_ratio(const float grain, const float before, const float after) -> float { return safe_div(grain_contrast(grain, after), grain_contrast(grain, before), 1.0F); }
-
-[[gnu::always_inline]] static inline auto wetted(const thread metal_surface_properties& surface, const float open, const float moisture, const float liquid) -> metal_surface_properties {
-    constexpr float clearest = 1.0F / 256.0F;
-    const float filled = open * metal::saturate(moisture);
-    const float bridged = metal::smoothstep(1.0F - open, 1.0F, moisture);
-    const float remaining = metal::max(metal::mix(1.0F, scattering_ratio(surface.ior, 1.0F, liquid), filled), clearest);
-    const auto soaked = [&](const float4 dry) { return float4(kubelka_munk_reflectance(kubelka_munk_ratio(dry.rgb), float3(remaining)), dry.a); };
-    return with<&metal_surface_properties::base,
-        &metal_surface_properties::subsurface,
-        &metal_surface_properties::subsurface_radius,
-        &metal_surface_properties::diffuse_roughness,
-        &metal_surface_properties::coat,
-        &metal_surface_properties::coat_ior,
-        &metal_surface_properties::coat_roughness>(surface,
-        soaked(surface.base),
-        soaked(surface.subsurface),
-        float4(surface.subsurface_radius.xyz / remaining, surface.subsurface_radius.w),
-        surface.diffuse_roughness * (1.0F - filled),
-        float4(metal::mix(surface.coat.rgb, 1.0F, bridged), metal::max(surface.coat.a, bridged)),
-        metal::mix(surface.coat_ior, liquid, bridged),
-        surface.coat_roughness * (1.0F - bridged));
-}
 
 #endif

@@ -6,6 +6,10 @@ using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -13,10 +17,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -86,7 +87,7 @@ internal static class QueueSession {
                 .. status.Map<View>(PanelLayout.Note).ToSeq(),
             ]) { Align = UnitPoint.Leading },
             new View.Flex(PhysicalAxis.Horizontal, bars) {
-                Style = PanelLayout.Spacing(2f), BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(0.25f))),
+                Gap = new StyleLength(2f), BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 0.25f })),
             },
             .. measure.Map<View>(PanelLayout.Note).ToSeq(),
             .. timeline.Opens.Map(_ => ViewTimeline.Clock(timeline, DarkroomPlugIn.Zone, state.Format.Culture)).ToSeq(),
@@ -155,14 +156,14 @@ internal static class QueueSession {
     private static Item<QueuedRender> SessionRow(Workspace workspace, QueuedRender entry, Option<DeliverySize> bytes = default,
         Option<(Option<Instant> Start, Option<Instant> Finish)> due = default) {
         RunReading run = workspace.Run;
-        Option<TakeProgress> take = run.TakeOf(entry.Id);
+        Option<JobProgress> take = run.TakeOf(entry.Id);
         bool morning = workspace.MorningWall;
         bool available = morning && IsPrint(workspace, entry);
         int frames = take.Map(static progress => progress.Frames.Count).IfNone(0);
         bool active = run.Rendering == Some(entry.Id);
         bool retrying = run.Retrying.Exists(ids => ids.Contains(entry.Id));
         bool deferred = run.Running && !active && frames < entry.Frames && run.Skipped(entry.Id).IsNone
-            && run.Work.Bind(static work => work.Data.Failure).IfNone(run.Settings.Failure) is TakeFailure.Last
+            && run.Work.Bind(static work => work.Data.Failure).IfNone(run.Settings.Failure) is JobFailure.Last
             && take.Exists(static progress => progress.PriorFailure.IsSome);
         Fin<EffectChain> grade = run.Grade(entry, workspace.Looks, workspace.Stack);
         Option<string> failure = run.Skipped(entry.Id)
@@ -178,10 +179,8 @@ internal static class QueueSession {
 
         string retry = morning ? Wording.Write(LocalText.Culture, "Morning.Retry") : Wording.Write(LocalText.Culture, "Run.RetryLast");
         return new Item<QueuedRender>(entry.Label) {
-            Picture = RunPicture(workspace, entry, take, grade),
             Omitted = morning && (!available || workspace.View.LeftOut.Contains(entry.Id)),
-            On = Conversions.Present(morning && available, Row.Of(static (QueuedRender held) => held.Active) with {
-                Control = ControlForm.Check,
+            On = Conversions.Present(morning && available, Row.Of(static (QueuedRender held) => held.Active).Styled(control: ControlKind.Check) with {
                 Name = entry.Label,
             }),
             Reading = available ? bytes.Filter(static amount => amount.Count > 0).Map(FileRows.SizeText)
@@ -207,7 +206,7 @@ internal static class QueueSession {
                 .. Conversions.Present(!retrying && run.CanRetry(entry.Id), (Command<QueuedRender>)Row.Run<QueuedRender>(retry,
                     held => QueueRun.Act(workspace.Document, new RunAct.Retry(held.Id))) with { Emphasis = Emphasis.Primary }).ToSeq(),
             ],
-        };
+        }.Styled(picture: RunPicture(workspace, entry, take, grade));
     }
 
     internal static IO<Unit> Review(RhinoDoc doc)
@@ -218,7 +217,8 @@ internal static class QueueSession {
 
     // --- [WALL]
 
-    public static Items<Workspace, QueuedRender> WallEntries { get; } = ViewRows.Entries with {
+    public static Items<Workspace, QueuedRender> WallEntries { get; } = ViewRows.Entries
+        .Styled(arrangement: new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(320f)), FillOdd = false, Spacing = Some(new StyleLength(20f)) }) with {
         Member = new Property<Workspace, Seq<QueuedRender>>(new Key.Named("Prints"), Wording.Write(LocalText.Culture, "Morning.Title"), static workspace => Some(
             workspace.MorningWall ? workspace.Proofs.Map(entry => IsPrint(workspace, entry) ? entry with { Active = !workspace.View.LeftOut.Contains(entry.Id) } : entry) : workspace.Queue.Entries)) {
             Write = Some<Func<Workspace, Seq<QueuedRender>, Fin<Workspace>>>(static (workspace, prints) => workspace.MorningWall
@@ -232,7 +232,6 @@ internal static class QueueSession {
                     entry) => held with { View = held.View with { LeftOut = held.View.LeftOut.SymmetricExcept([entry]) } })
                 : workspace.View.Wall is WallState.Every every ? workspace with { View = workspace.View with { Wall = every with { Target = every.Target == id ? None : id } } } : workspace)),
         }),
-        Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new Metric.Points(320f)), FillOdd = false, Spacing = Some<Metric>(new Metric.Points(20f)) },
         Face = WallRow,
         Added = None,
         Activated = Some<Func<Workspace, QueuedRender, IO<Unit>>>(static (workspace, entry) => workspace.MorningWall
@@ -241,24 +240,21 @@ internal static class QueueSession {
         Ordered = false,
     };
 
-    public static Group<Workspace> Wall { get; } = new() {
-        Content = static (snapshot, session, theme, _) => snapshot.Targets.Head.Map(workspace => {
+    public static Group<Workspace> Wall(Snapshot<Workspace> snapshot, SessionView session, SolvedTheme theme)
+        => new(snapshot.Targets.Head.Map(workspace => {
             int count = WallEntries.Member.Read(workspace).Map(static entries => entries.Count).IfNone(0);
             float height = session.Stage.Active.Map(static region => region.Frame.Height).IfNone(session.Stage.Bounds.Height);
             float available = float.Max(theme.Control, height - (workspace.MorningWall ? 88f : 148f));
             return Seq<Row<Workspace>>(
-                new Display<Workspace>((held, _) => Some(WallHeader(held))),
-                WallEntries with {
-                    Arrangement = new Arrangement.Gallery {
-                        FillOdd = false,
-                        Tile = new Sizing.Fixed(new Metric.Controls(5f)),
-                        Spacing = Some<Metric>(new Metric.Points(count > 20 ? 8f : 20f)),
-                        Fit = Conversions.Present(count <= 24, (Height: (Metric)new Metric.Points(available),
-                            Aspect: Factor.Clamped(1080f / 735f), Caption: (Metric)new Metric.Points(30f))),
-                    },
-                });
-        }).IfNone([]),
-    };
+                new Display<Workspace, View>((held, _) => Some(WallHeader(held))),
+                WallEntries.Styled(arrangement: new Arrangement.Gallery {
+                    FillOdd = false,
+                    Tile = new Sizing.Fixed(new StyleLength { Controls = 5f }),
+                    Spacing = Some(new StyleLength(count > 20 ? 8f : 20f)),
+                    Fit = Conversions.Present(count <= 24, (Height: new StyleLength(available),
+                        Aspect: Factor.Clamped(1080f / 735f), Caption: new StyleLength(30f))),
+                }));
+        }).IfNone([]));
 
     private static View WallHeader(Workspace workspace) {
         string title = Wording.Write(LocalText.Culture, workspace.MorningWall ? "Morning.Title" : "Views.Compare");
@@ -285,7 +281,7 @@ internal static class QueueSession {
     private static Option<int> SelectedMoment(Workspace workspace, QueuedRender entry)
         => workspace.View.Entry.Filter(id => id == entry.Id).Map(_ => workspace.View.Moment);
 
-    internal static ItemPicture.Live RunPicture(Workspace workspace, QueuedRender entry, Option<TakeProgress> take, Fin<EffectChain> grade) {
+    internal static ItemPicture.Live RunPicture(Workspace workspace, QueuedRender entry, Option<JobProgress> take, Fin<EffectChain> grade) {
         Option<KeptGeneration> print = SelectedMoment(workspace, entry).Bind(at => workspace.Run.Generation(entry.Id, at)) || workspace.Run.AvailablePrints.Find(entry.Id);
         bool live = workspace.Run.Rendering == Some(entry.Id) && workspace.Picture.Frame.IsSome && workspace.Picture.Active.Exists(render => render.Id == workspace.Picture.SourceId);
         Workspace proof = workspace with { View = workspace.View with { Entry = Some(entry.Id), Moment = print.Map(static kept => kept.Moment.To()).IfNone(0), Preview = None } };

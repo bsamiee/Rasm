@@ -16,7 +16,8 @@ public enum ImageSampling: Sendable {
     public static func paletteLabels(of source: any MTLTexture, means: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target, sampling: [means])
         try RenderingError.require(target.pixelFormat == .rgba32Float, .pixelFormat(.rgba32Float))
-        return [ImageGPU.kernel("palette_labels", into: target, reading: [source, means])]
+        let palette = imaging_palette(count: UInt32(means.width), turns: 1, samples: 0, perceived: 0, gamut: rec709_gamut)
+        return [ImageGPU.kernel("imaging_palette_labels", into: target, reading: [source, means], buffers: [.value(palette)])]
     }
 
     public static func skyKey(of source: any MTLTexture, profile: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -68,7 +69,7 @@ public enum ImageScope: Sendable {
         let counters = try target.device.buffer(of: SIMD4<UInt32>.self, count: target.width)
         let clear = Pass.fill(counters, range: 0..<counters.length, value: 0)
         let extent = MTLSize(width: source.width, height: source.height, depth: 1)
-        let accumulate = Pass("histogram_accumulate", bindings: Pass.bindings([source], buffers: [.value(settings), nil, .buffer(counters)]), library: .rendering, grid: .threads(extent))
+        let accumulate = Pass("histogram_accumulate", bindings: Pass.bindings([source], buffers: [.value(settings), nil, .buffer(counters)]), library: .imaging, grid: .threads(extent))
         let resolve = ImageGPU.kernel(resolveName, into: target, buffers: [nil, nil, .buffer(counters)])
         return [clear, accumulate, resolve]
     }
@@ -76,7 +77,7 @@ public enum ImageScope: Sendable {
     public static func digest(of source: any MTLTexture, using renderer: Renderer) async throws(RenderingError) -> SIMD4<UInt32> {
         let sums = try renderer.device.buffer(copying: SIMD4<UInt32>.zero)
         let size = MTLSize(width: source.width, height: source.height, depth: 1)
-        _ = try await renderer.run([Pass("texture_digest", bindings: Pass.bindings([source], buffers: [.buffer(sums)]), library: .rendering, grid: .threads(size))])
+        _ = try await renderer.run([Pass("texture_digest", bindings: Pass.bindings([source], buffers: [.buffer(sums)]), library: .imaging, grid: .threads(size))])
         return unsafe sums.contents().load(as: SIMD4<UInt32>.self)
     }
 

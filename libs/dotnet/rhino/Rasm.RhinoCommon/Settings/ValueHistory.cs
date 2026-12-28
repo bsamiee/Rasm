@@ -132,7 +132,7 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
             select change.Diff;
         return Scope switch {
             HistoryScope.ApplicationScope => edit.Uninterrupted,
-            HistoryScope.DocumentScope { Doc: var doc, Redraw: var redraw } => Commits.Commit(doc, Caption, edit.Uninterrupted, redraw).Map(static committed => committed.Value),
+            HistoryScope.DocumentScope { Doc: var doc, Redraw: var redraw } => Commits.Commit(doc, Caption, edit.Uninterrupted, redraw),
         };
     }
 

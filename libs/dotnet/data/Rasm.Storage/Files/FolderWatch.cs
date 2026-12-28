@@ -7,7 +7,7 @@ namespace Rasm.Storage.Files;
 internal sealed partial class FolderInterpreter {
     protected internal override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
         => _address.ResolvedFolder(channel).Map(folder => Execution.Direct(WatchSubscription.FromSource(channel, prefix,
-            from _ in FilePublication.OffUi(FilePublication.Answered(folder, IO.lift(() => _address.Confined(folder)).Bind(_ => IO.lift(() => Directory.CreateDirectory(folder)))))
+            from _ in NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(() => _address.Confined(folder)).Bind(_ => IO.lift(() => Directory.CreateDirectory(folder)))))
             from watcher in use(() => new FileWatcher(folder, prefix))
             from started in IO.lift(watcher.Started)
             select new Source<ChangeNotice>(

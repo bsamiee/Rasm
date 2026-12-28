@@ -29,6 +29,10 @@
         <None Include="$(MSBuildThisFileDirectory)testconfig.json" TargetPath="$(AssemblyName).testconfig.json" CopyToOutputDirectory="IfDifferent" Visible="false" />
     </ItemGroup>
 
+    <ItemGroup Label="Unhosted Library" Condition="'$(_SuiteHost)' != '' and '$(OutputType)' == 'Library'">
+        <Using Remove="@(Using)" />
+    </ItemGroup>
+
     <ItemGroup Label="Rhino Mac Assemblies">
         <PackageReference Update="@(_RhinoMacAssembly->'%(Filename)')" ExcludeAssets="compile;runtime" />
     </ItemGroup>

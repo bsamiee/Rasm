@@ -146,7 +146,7 @@ public readonly ref struct MetalFrame {
 
     public static unsafe IO<MetalFrameInfo> Read(DisplayPipeline pipeline, double tolerance)
         => IO.lift(() => Native.Value<(rhino_frame Facts, rhino_frame_pass Pass)>(pipeline,
-                read => HostNative.rhino_frame_inspect((void*)Interop.NativeNonConstPointer(pipeline), tolerance, &read->Facts, &read->Pass), pipeline)
+                read => HostNative.rhino_frame_read((void*)Interop.NativeNonConstPointer(pipeline), tolerance, &read->Facts, &read->Pass), pipeline)
             .Map(static read => new MetalFrameInfo(read.Facts, read.Pass))).OnMainThread;
 
     public static unsafe Fin<T> Draw<T>(DrawEventArgs args, double tolerance, Func<MetalFrame, Fin<T>> draw) {

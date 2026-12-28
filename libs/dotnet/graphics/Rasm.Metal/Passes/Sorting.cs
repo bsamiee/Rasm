@@ -4,8 +4,9 @@ using Metal;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
 using Rasm.Imaging;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
@@ -16,8 +17,6 @@ namespace Rasm.Metal.Passes;
 
 file sealed record RowSort(PixelExtent Extent, Option<(int Index, bool Descending)> Channel)
     : GraphPass(Channel.IsSome ? [new(Extent)] : [new(Extent), new(Extent)], [new(Extent)]) {
-    internal override long Operations => 1L << 4;
-
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds)
         => Channel.Match(
             Some: key => Seq(graph.Reordered(feeds[0], Extent, graph.FloatOrder(graph.Channel(feeds[0], key.Index)), key.Descending)),
@@ -36,8 +35,6 @@ file sealed record RowSort(PixelExtent Extent, Option<(int Index, bool Descendin
 }
 
 internal sealed record AverageRanks(PixelExtent Extent) : GraphPass(Extent) {
-    internal override long Operations => 1L << 4;
-
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         int count = Extent.Width * Extent.Height;
         MPSGraphTensor colors = graph.Reshape(graph.Colors(feeds[0]), [count, 3], name: null);
@@ -67,8 +64,6 @@ internal sealed record PrefixSum(PixelExtent Extent, int Axis, bool Exclusive) :
 }
 
 internal sealed record Quantiles(PixelExtent Extent, PixelExtent Strip, int Lower, int Upper) : GraphPass([new(Extent), new(Strip)], [new(Strip)]) {
-    internal override long Operations => 1L << 4;
-
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         int count = Extent.Width * Extent.Height;
         MPSGraphTensor level = graph.Plane(feeds[0], 0, count);
@@ -101,8 +96,6 @@ internal sealed record Quantiles(PixelExtent Extent, PixelExtent Strip, int Lowe
 
 internal sealed record LevelPicks(PixelExtent Extent, int Count)
     : GraphPass([new(Extent)], [new(PixelExtent.Validated(Count, 1).ThrowIfFail())]) {
-    internal override long Operations => 1L << 4;
-
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         int count = Extent.Width * Extent.Height;
         MPSGraphTensor lights = graph.Reshape(graph.Colors(feeds[0]), [count, 3], name: null);

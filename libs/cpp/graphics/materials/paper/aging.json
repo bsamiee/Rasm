@@ -1,9 +1,16 @@
 {
     "material_paper_aging": {
         "shelved": { "color": [0.8, 0.62, 0.34], "yellowing": 0.35, "rim": 0.9, "reach": 0.012 },
-        "foxed": { "base": "shelved", "yellowing": 0.5, "foxing": 1.6, "spacing": 0.018, "size": 0.005, "seed": 1 },
-        "tide_marked": { "base": "shelved", "stain": 0.25, "patch": 0.12, "washed": 0.2, "tide": 1.4, "line": 0.0012, "seed": 2 },
+        "rag": { "base": "shelved", "color": [0.86, 0.73, 0.48], "yellowing": 0.25, "rim": 0.6, "seed": 1 },
         "acid_newsprint": { "base": "shelved", "color": [0.72, 0.5, 0.24], "yellowing": 1.3, "rim": 2.2, "reach": 0.02, "seed": 3 }
     },
-    "material_cockling": { "damp": { "height": 0.0008, "length": 0.12, "width": 0.04, "fluting": 1.5, "reach": 0.04, "damp": 0.5 }, "dried": { "base": "damp", "height": 0.0005, "damp": 0.0, "seed": 1 }, "waterlogged": { "base": "damp", "height": 0.0014, "damp": 1.0, "fluting": 0.5, "seed": 2 } }
+    "material_foxing": {
+        "iron": { "source": "Colors, sizes and spacing estimated", "core": [0.42, 0.17, 0.06], "halo": [0.78, 0.55, 0.28], "rusting": 2.5, "browning": 0.8, "spacing": 0.018, "size": 0.005, "least": 0.15, "middle": 0.12, "raggedness": 0.35, "clustering": { "reach": [0.06, 0.06, 0.0], "contrast": 1.2 }, "seed": 1 },
+        "mold": { "base": "iron", "halo": [0.82, 0.66, 0.4], "rusting": 0.0, "browning": 1.1, "spacing": 0.022, "size": 0.009, "seed": 2 }
+    },
+    "material_cockling": {
+        "damp": { "waves": { "amplitude": 0.0008, "wavelength": 0.04, "finest": 0.04, "hurst": 1.0, "ductility": 1.0, "stretch": 3.0 }, "fluting": 1.5, "reach": 0.04, "damp": 0.5 },
+        "dried": { "base": "damp", "waves": { "amplitude": 0.0005 }, "damp": 0.0, "seed": 1 },
+        "waterlogged": { "base": "damp", "waves": { "amplitude": 0.0014 }, "damp": 1.0, "fluting": 0.5, "seed": 2 }
+    }
 }

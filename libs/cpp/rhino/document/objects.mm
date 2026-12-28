@@ -3,7 +3,6 @@
 #include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
@@ -26,18 +25,17 @@
 
 #include "documents.hpp"
 #include "editing.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/buffers.h"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/identities.hpp"
-#include "rhino/values/threads.hpp"
-#include "rhino/viewport/views.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/buffers.h"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.h"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.h"
+#include "rhino/geometry.hpp"
+#include "rhino/identities.h"
+#include "rhino/identities.hpp"
+#include "rhino/threads.hpp"
 
 namespace rhino::document {
 
@@ -210,16 +208,6 @@ extern "C" rhino_status rhino_default_override_remove(rhino_archive staged, rhin
         values::receiver_of(edited));
 }
 
-extern "C" rhino_status rhino_decal_edit_apply(rhino_archive staged, const rhino_decal_edit* edit, uint32_t* crc, rhino_rows edited) noexcept {
-    return values::boundary(
-        values::borrowed(crc),
-        [staged](const rhino_rows& receiver, const rhino_decal_edit& change) {
-            return restaged(staged, receiver, [&change](ON_3dmObjectAttributes& attributes) { return edit_decals(attributes, change); });
-        },
-        values::receiver_of(edited),
-        values::borrowed(edit));
-}
-
 extern "C" rhino_status rhino_attributes_decal_edit(void* attributes, const rhino_decal_edit* edit, uint32_t* crc) noexcept {
     return values::boundary(
         values::borrowed(crc),
@@ -326,79 +314,6 @@ extern "C" rhino_status rhino_clipping_dynamic_display_set(rhino_object object, 
 
 namespace {
 
-static_assert(std::to_underlying(rhino_iterator_flags_normal) == CRhinoObjectIterator::normal_objects && std::to_underlying(rhino_iterator_flags_locked) == CRhinoObjectIterator::locked_objects
-              && std::to_underlying(rhino_iterator_flags_hidden) == CRhinoObjectIterator::hidden_objects && std::to_underlying(rhino_iterator_flags_idef) == CRhinoObjectIterator::idef_objects
-              && std::to_underlying(rhino_iterator_flags_deleted) == CRhinoObjectIterator::deleted_objects);
-
-auto scan_objects(const CRhinoDoc& doc,
-    const rhino_object_filter& filter,
-    std::span<const std::int32_t> layers,
-    std::optional<std::reference_wrapper<const CRhinoViewport>> viewport,
-    std::optional<bool> activity,
-    const auto& project) {
-    constexpr std::uint32_t states{std::uint32_t{CRhinoObjectIterator::undeleted_objects} | std::uint32_t{CRhinoObjectIterator::idef_objects} | std::uint32_t{CRhinoObjectIterator::deleted_objects}};
-    const auto enabled = [flags = filter.flags](rhino_iterator_flags bit) { return magic_enum::enum_flags_test(flags, bit); };
-    const auto state = std::to_underlying(filter.flags) & states;
-    const bool active = !enabled(rhino_iterator_flags_exclude_active);
-    const bool reference = enabled(rhino_iterator_flags_reference);
-    const auto scan = [&] {
-        const auto category = !active ? CRhinoObjectIterator::reference_objects : reference ? CRhinoObjectIterator::active_and_reference_objects : CRhinoObjectIterator::active_objects;
-        CRhinoObjectIterator objects{doc, static_cast<CRhinoObjectIterator::object_state>(state), category};
-        objects.IncludeLights(static_cast<BOOL32>(enabled(rhino_iterator_flags_lights)));
-        objects.IncludeGrips(enabled(rhino_iterator_flags_grips));
-        objects.IncludePhantoms(enabled(rhino_iterator_flags_phantoms));
-        objects.IncludeMarkups(enabled(rhino_iterator_flags_markups));
-        objects.SetMarkupFilter(std::bit_cast<ON_UUID>(filter.markup));
-        objects.EnableVisibleFilter(static_cast<BOOL32>(enabled(rhino_iterator_flags_visible)));
-        objects.EnableSelectedFilter(static_cast<BOOL32>(enabled(rhino_iterator_flags_selected)), static_cast<BOOL32>(enabled(rhino_iterator_flags_subobjects)));
-        objects.EnableFastSelection(enabled(rhino_iterator_flags_fast_selection));
-        objects.SetObjectFilter(filter.types);
-        objects.SetMaterialFilter(enabled(rhino_iterator_flags_material) ? filter.material : ON_UNSET_INT_INDEX);
-        objects.SetLayerFilter(layers.size() == 1UZ ? layers.front() : -1);
-        std::ranges::for_each(viewport, [&](const CRhinoViewport& view) { activity ? objects.SetActiveInViewportFilter(true, view, *activity) : objects.SetViewportFilter(view); });
-        const auto space = filter.space != ON::no_space ? std::optional{ON::ActiveSpace(filter.space)} : std::nullopt;
-        std::ranges::for_each(space, [&](ON::active_space selected) { objects.SetSpaceFilter(true, selected, true); });
-        const auto listed = layers.size() > 1UZ ? layers : std::span<const std::int32_t>{};
-        const ankerl::unordered_dense::set<int> allowed{listed.begin(), listed.end()};
-        return std::invoke(
-            project, values::objects_in(objects) | std::views::filter([&allowed](const CRhinoObject& object) { return allowed.empty() || allowed.contains(object.Attributes().m_layer_index); }));
-    };
-    return state != 0U && (active || reference) ? scan() : std::invoke(project, std::views::empty<const CRhinoObject>);
-}
-
-auto query_objects(std::uint32_t document, const rhino_object_filter& query, const auto& project) {
-    const auto viewport = ON_UuidIsNil(std::bit_cast<ON_UUID>(query.viewport)) ? std::nullopt : std::optional<const rhino_uuid&>{query.viewport};
-    const auto enabled = [flags = query.flags](rhino_iterator_flags bit) { return magic_enum::enum_flags_test(flags, bit); };
-    const bool active = enabled(rhino_iterator_flags_active_in_viewport);
-    const bool inactive = enabled(rhino_iterator_flags_inactive_in_viewport);
-    const auto activity = active || inactive ? std::optional{active} : std::nullopt;
-    return values::all(values::require(query.flags == rhino_iterator_flags_none || values::flag_set_of(query.flags), values::Rhino_error::invalid),
-        values::require(!enabled(rhino_iterator_flags_fast_selection) || enabled(rhino_iterator_flags_selected), values::Rhino_error::invalid),
-        values::require(!(active && inactive) && (viewport || !activity), values::Rhino_error::invalid),
-        values::require(ON::ActiveSpace(query.space) == query.space, values::Rhino_error::invalid))
-        .and_then([&] {
-            return values::build_from(
-                [&](const CRhinoDoc& doc, std::span<const std::int32_t> layers) {
-                    return values::require(std::ranges::all_of(layers, [](std::int32_t layer) static { return layer >= 0; }), values::Rhino_error::out_of_range)
-                        .and_then([&] { return values::decode_optional(viewport, std::bind_front(viewport::viewport_in, std::cref(doc))); })
-                        .transform([&](const auto& view) { return scan_objects(doc, query, layers, view, activity, project); });
-                },
-                document_at(document),
-                values::elements_of(query.layers, query.layer_count));
-        });
-}
-
-auto read_object_rows(std::uint32_t document, std::optional<const rhino_object_filter&> filter, const rhino_rows& rows, auto project) noexcept -> rhino_status {
-    return values::boundary(
-        [&](const rhino_object_filter& query, const rhino_rows& receiver) {
-            return query_objects(document, query, [&](auto matches) {
-                return std::move(matches) | std::views::transform(project) | std::ranges::to<std::vector>();
-            }).transform([&receiver](const auto& found) { values::deliver(receiver, found); });
-        },
-        filter,
-        values::receiver_of(rows));
-}
-
 auto with_grip_status(const CRhinoObject& original, bool keep, std::invocable auto replace) -> std::expected<rhino_uuid, values::Rhino_error> {
     auto grips = keep && original.GripsOn() != 0 ? std::optional<CRhinoCopyGripsHelper>{std::in_place} : std::nullopt;
     std::ranges::for_each(grips, [&original](CRhinoCopyGripsHelper& saved) { saved.SaveGripStatus(&original); });
@@ -429,21 +344,6 @@ extern "C" rhino_status rhino_object_replace_keep_grips(uint32_t document, rhino
                 .and_then(replace);
         });
     });
-}
-
-extern "C" rhino_status rhino_object_iterator_read(uint32_t document, const rhino_object_filter* filter, rhino_rows serials) noexcept {
-    return read_object_rows(document, values::borrowed(filter), serials, &CRhinoObject::RuntimeSerialNumber);
-}
-
-extern "C" rhino_status rhino_object_ids_read(uint32_t document, const rhino_object_filter* filter, rhino_rows ids) noexcept {
-    return read_object_rows(document, values::borrowed(filter), ids, [](const CRhinoObject& found) static { return std::bit_cast<rhino_uuid>(found.ModelObjectId()); });
-}
-
-extern "C" rhino_status rhino_object_count_read(uint32_t document, const rhino_object_filter* filter, size_t* count) noexcept {
-    return values::boundary(
-        values::borrowed(count),
-        [document](const rhino_object_filter& query) { return query_objects(document, query, [](auto matches) static { return static_cast<std::size_t>(std::ranges::distance(matches)); }); },
-        values::borrowed(filter));
 }
 
 // --- [CAGES]
@@ -534,33 +434,28 @@ auto lattice_of(const ON_Geometry& shape) -> std::expected<std::reference_wrappe
     return values::present(lattice, values::Rhino_error::mismatched);
 }
 
-auto set_cage(const rhino_object& object, const ON_Geometry& shape) -> std::expected<rhino_uuid, values::Rhino_error> {
+auto set_cage(const rhino_object& object, const ON_Geometry& shape, std::optional<const ON_3dmObjectAttributes&> attributes) -> std::expected<rhino_uuid, values::Rhino_error> {
     return document_at(object.document).and_then([&](CRhinoDoc& doc) {
-        const auto place = [&](std::optional<const CRhinoCageObject&> cage) {
-            return lattice_of(shape).and_then([&](const ON_NurbsCage& lattice) { return place_cage(doc, lattice, std::nullopt, cage); });
+        const auto place = [&](std::optional<const ON_3dmObjectAttributes&> stated, std::optional<const CRhinoCageObject&> cage) {
+            return lattice_of(shape).and_then([&](const ON_NurbsCage& lattice) { return place_cage(doc, lattice, stated, cage); });
         };
-        return ON_UuidIsNil(std::bit_cast<ON_UUID>(object.id)) ? place(std::nullopt) : values::object_of(object).and_then([&](const CRhinoObject& found) {
+        return ON_UuidIsNil(std::bit_cast<ON_UUID>(object.id)) ? place(attributes, std::nullopt) : values::object_of(object).and_then([&](const CRhinoObject& found) {
             const auto* const control = CRhinoMorphControl::Cast(&found);
             return control != nullptr ? values::as<ON_MorphControl>(shape).and_then(std::bind_front(replace_volume, std::cref(*control)))
-                                      : values::as<CRhinoCageObject>(found).and_then([&](const CRhinoCageObject& cage) { return place(cage); });
+                                      : values::as<CRhinoCageObject>(found).and_then([&](const CRhinoCageObject& cage) { return place(std::nullopt, cage); });
         });
     });
 }
 
 }
 
-extern "C" rhino_status rhino_control_set(rhino_object object, const void* control, rhino_uuid* id) noexcept {
-    return values::boundary(values::borrowed(id), [object, control] { return values::as<ON_Geometry>(control).and_then(std::bind_front(set_cage, std::cref(object))); });
-}
-
-extern "C" rhino_status rhino_cage_add(uint32_t document, const void* cage, const void* _Nullable attributes, rhino_uuid* id) noexcept {
-    return values::boundary(values::borrowed(id), [=] {
+extern "C" rhino_status rhino_control_set(rhino_object object, const void* control, const void* _Nullable attributes, rhino_uuid* id) noexcept {
+    return values::boundary(values::borrowed(id), [&object, control, attributes] {
         return values::build_from(
-            [](CRhinoDoc& doc, const ON_NurbsCage& lattice, const std::optional<std::reference_wrapper<const ON_3dmObjectAttributes>>& stated) static {
-                return place_cage(doc, lattice, stated.transform(&std::reference_wrapper<const ON_3dmObjectAttributes>::get));
+            [&object](const ON_Geometry& shape, const std::optional<std::reference_wrapper<const ON_3dmObjectAttributes>>& stated) {
+                return set_cage(object, shape, stated.transform(&std::reference_wrapper<const ON_3dmObjectAttributes>::get));
             },
-            document_at(document),
-            values::as<ON_NurbsCage>(cage),
+            values::as<ON_Geometry>(control),
             values::decode_optional(values::borrowed(static_cast<const ON_Object*>(attributes)), [](const ON_Object& row) static { return values::as<ON_3dmObjectAttributes>(row); }));
     });
 }

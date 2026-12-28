@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/imaging/color/luminance.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
@@ -8,92 +9,241 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "jpeg.h"
+#else
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Glitch_limit : uint32_t { glitch_limit_smear = 64U } Glitch_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Glitch_limit : uint32_t { glitch_limit_smear = 128U } Glitch_limit;
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_glitch_layout : uint32_t {
+    imaging_glitch_layout_scattered MEANING("Blocks fall where their scatter puts them, and the later ones lie over the earlier"),
+    imaging_glitch_layout_nested MEANING("Blocks share one grid, the smaller inside the larger and none over another. The widest is the coarsest of the levels, and spacing, levels, density, gain and "
+                                         "seed are all it reads of the scatter")
+} imaging_glitch_layout;
+
+#ifdef __METAL_VERSION__
+struct Glitch_place {
+    float2 block;
+    float2 line;
+    float2 bend;
+    float wraps;
+};
+#endif
 
 typedef struct Glitch {
     metal_scatter_parameters blocks MEANING("Damaged blocks over the frame, in short sides of it from its center. Gain is the strength of their damage");
-    packed_float2 shift MEANING("Farthest a block moves its picture across and down, in pixels");
+    imaging_glitch_layout layout;
+    float divided PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of nested blocks that divide in four again, down to the finest level");
+    packed_float2 shift PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Farthest a block moves its picture across and down") USUAL(0.0F, 0.2F);
     packed_float2 freeze MEANING("Share of its picture a block replaces across and down by the line through its center, 1 along both leaving one color");
+    packed_float2 speeds MEANING(
+        "Short sides the picture of motion moves in a second where its blocks start to break, and the faster ones where all of them do. 0 for both breaks blocks wherever they fall");
     packed_float2 heading MEANING("Unit vector lines run along and slide in, 1 across and 0 down for the lines of a screen");
-    packed_float2 split MEANING("Offset between the color channels, in pixels");
+    packed_float2 split PARAMETER(parameter_unit_short_side, -16.0F, 16.0F, "Offset between the color channels, right and down") USUAL(-0.05F, 0.05F);
     packed_float3 lean MEANING("Share of the split red, green and blue take, against its direction when negative");
     packed_float3 follow MEANING("Share of a block's movement red, green and blue take");
-    packed_float2 weights MEANING("Shares of red and blue in luma");
-    float aspect MEANING("Width of a block over its height");
-    float snap MEANING("Grid blocks and lines move on, in pixels, 0 for none");
-    float band MEANING("Height of a band of lines, in pixels");
-    float tear MEANING("Sweep of the sawtooth lines follow through each band, in pixels");
-    float drift MEANING("Farthest lines drift smoothly from band to band, in pixels");
+    Light_weights light MEANING("Shares of red, green and blue in the luma a bend tells from color");
+    float aspect PARAMETER(parameter_unit_one, 0.001F, 1000.0F, "Width of a block over its height") USUAL(0.25F, 8.0F);
+    float snap PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Grid blocks and lines move on, taken to whole pixels, so a picture torn twice stays as sharp. 0 for none") USUAL(0.0F, 0.02F);
+    float band PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Height of a band of lines") USUAL(0.01F, 0.5F);
+    float tear PARAMETER(parameter_unit_short_side, -16.0F, 16.0F, "Sweep of the sawtooth lines follow through each band") USUAL(0.0F, 0.2F);
+    float drift PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Farthest lines drift smoothly from band to band") USUAL(0.0F, 0.1F);
     float torn PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of bands that come apart, the rest hold together");
-    float ragged MEANING("Farthest a strip of a torn band slides, in pixels");
-    float strip MEANING("Mean height of those strips, in pixels. Theirs and a band's vary from none to twice the mean");
+    float ragged PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Farthest a strip of a torn band slides") USUAL(0.0F, 0.2F);
+    float strip PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Mean height of those strips, a pixel or more. Theirs and a band's vary from none to twice the mean, less by their evenness")
+        USUAL(0.002F, 0.05F);
+    float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of chance taken out of the heights of bands and strips, 1 for slices of one width");
+    float joint PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Height over which a strip passes into the next by a slanted step, 0 for a clean cut") USUAL(0.0F, 0.01F);
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the split varies from one held frame to the next");
     float smear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the split its channels streak along");
     float luma MEANING("Share of the bend luma takes inside a block");
     float chroma MEANING("Share of the bend color differences take inside a block");
     float stops PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Range of the bend's exponent in stops");
+    float wraps PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Times the luma of a block runs through its range, which turns form into contour stripes. 0 leaves it") USUAL(0.0F, 16.0F);
+    float fall PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each run spent coming back down, 0 to drop at once and 0.5 to mirror");
+    float grain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a run by which grain moves each pixel along it, so a stripe thins into dots on its slope and stays hard at its drop")
+        USUAL(0.0F, 0.5F);
     metal_wrap_mode_code wrap MEANING("What lies past the edge of the picture");
     motion_field motion MEANING("What the picture of motion beside it holds: another clip, a simulation or a drawn stroke");
-    float carried MEANING("Seconds of the motion under its center that a block is carried along, below 0 against it");
+    float carried PARAMETER(
+        parameter_unit_second, -INFINITY, INFINITY, "Time of the motion under its middle by which a block is carried along and a strip of a torn band slides. Below 0 they run against it")
+        USUAL(-1.0F, 1.0F);
     uint32_t reserved;
 
 #ifdef __METAL_VERSION__
-    auto scale(const float2 extent) const -> float2 { return float2(aspect, 1.0F) * metal::min(extent.x, extent.y); }
-
     struct Still {
-        auto operator()(const float2) const -> float2 { return float2(0.0F); }
+        auto operator()(const float2) const -> shading::Motion { return {float2(0.0F), 1.0F, 0.0F}; }
     };
 
-    template <typename Read, typename Tap, typename Drag = Still>
-    [[gnu::always_inline]] auto operator()(const float2 point, const float2 extent, const Read read, const Tap tap, const Drag drag = {}) const -> float4;
+    auto scale(const float2 extent) const -> float2 { return float2(aspect, 1.0F) * metal::min(extent.x, extent.y); }
+
+    template <typename T>
+    auto stepped(const T moved, const float side) const -> T {
+        const float grid = metal::max(metal::rint(snap * side), 1.0F);
+        return snap > 0.0F ? grid * metal::rint(moved / grid) : moved;
+    }
+
+    template <typename Read, typename Drag>
+    [[gnu::always_inline]] auto place(const float2 point, const float2 extent, const Read read, const Drag drag) const -> Glitch_place;
+
+    template <typename Tap>
+    [[gnu::always_inline]] auto shown(const float2 point, const float2 extent, const Glitch_place moved, const Tap tap) const -> float4;
+
+    template <typename Read, typename Tap>
+    [[gnu::always_inline]] auto operator()(const float2 point, const float2 extent, const Read read, const Tap tap) const -> float4 {
+        return shown(point, extent, place(point, extent, read, Still{}), tap);
+    }
 #endif
 } Glitch;
 
-static_assert(sizeof(Glitch) == 464U && alignof(Glitch) == 8U);
+static_assert(sizeof(Glitch) == 504U && alignof(Glitch) == 8U);
+
+#ifndef __METAL_VERSION__
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_glitch_role : uint32_t {
+    imaging_glitch_role_picture MEANING("Picture before the damage, in display code values, premultiplied"),
+    imaging_glitch_role_motion MEANING("Picture of motion its blocks and strips are carried along, of any size"),
+    imaging_glitch_role_density MEANING("Share of the density of blocks at each place of the frame, in red. The three after it do the same for the other controls of the blocks"),
+    imaging_glitch_role_size,
+    imaging_glitch_role_gain,
+    imaging_glitch_role_attractor,
+    imaging_glitch_role_torn MEANING("The damaged picture"),
+    imaging_glitch_role_moves MEANING(
+        "Way from each pixel to the one it takes, in pixels right and down with 1 in the third lane. It tears a matte, a depth or the picture of motion the same way before a second pass")
+} imaging_glitch_role;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
-template <typename Read, typename Tap, typename Drag>
-[[gnu::always_inline]] inline auto Glitch::operator()(const float2 point, const float2 extent, const Read read, const Tap tap, const Drag drag) const -> float4 {
+#pragma clang assume_nonnull begin
+
+[[gnu::nothrow]] MEANING("Pass that breaks a picture into moved blocks, torn lines, split channels and bent signal") size_t
+    imaging_glitch_plan(const Glitch* glitch, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
+
+#else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Read, typename Drag>
+[[gnu::always_inline]] inline auto Glitch::place(const float2 point, const float2 extent, const Read read, const Drag drag) const -> Glitch_place {
+    struct Damage {
+        float4 placed;
+        float wrapped;
+    };
+
+    const float side = metal::min(extent.x, extent.y);
+    const uint seed = seeded(blocks.seed);
+
+    // --- [BLOCKS]
+
     const float2 unit = scale(extent);
-    const bool bends = stops != 0.0F && metal::any(float2(luma, chroma) != 0.0F);
-    const auto damaged = [&] {
+    const bool follows = metal::any(float2(speeds) != 0.0F);
+    const auto broken = [&](const Damage held, const float4 draw, const float2 offset, const float gain, const float share) {
+        const shading::Motion way = follows || carried != 0.0F ? drag(point - offset * unit) : Still{}(point);
+        const float woken = follows ? way.confidence * linearstep(speeds[0], speeds[1], metal::length(way.offset) / side) : 1.0F;
+        const float2 moved = side * float2(shift) * (2.0F * draw.xy - 1.0F) + float2(freeze) * offset * unit + carried * way.confidence * way.offset;
+        return Damage{metal::mix(held.placed, gain * float4(moved, stops * (draw.yx - 0.5F)), share * woken), metal::mix(held.wrapped, gain * wraps, share * woken)};
+    };
+    const auto scattered = [&] {
         const auto reach = [&](const float size, const float, const Scatter_lattice) { return size + 0.5F / metal::min(unit.x, unit.y); };
-        return scatter_fold(blocks, point / unit, reach, 0.0F, read, float4(0.0F), [&](const float4 held, const Scattered block, const float2 offset, const Scatter_lattice) {
+        return scatter_fold(blocks, point / unit, reach, 0.0F, read, Damage{float4(0.0F), 0.0F}, [&](const Damage held, const Scattered block, const float2 offset, const Scatter_lattice) {
             const float2 covered = metal::clamp(0.5F + (block.size - metal::abs(offset)) * unit, 0.0F, metal::min(2.0F * block.size * unit, 1.0F));
-            const float2 dragged = carried != 0.0F ? drag(point - offset * unit) : float2(0.0F);
-            const float2 moved = float2(shift) * (2.0F * block.draw.xy - 1.0F) + float2(freeze) * offset * unit + dragged;
-            return metal::mix(held, block.gain * float4(moved, stops * (block.draw.yx - 0.5F)), metal::saturate(covered.x * covered.y * block.share));
+            const float share = metal::saturate(covered.x * covered.y * block.share);
+            return share > 0.0F ? broken(held, block.draw, offset, block.gain, share) : held;
         });
     };
-    const float4 damage = bends || carried != 0.0F || metal::any(float4(shift, freeze) != 0.0F) ? damaged() : float4(0.0F);
-    const uint field = branch(seeded(blocks.seed), 3U);
-    const float2 frame = unit_draws(int4(0), field).xy;
-    const float line = heading.x * point.y - heading.y * point.x;
-    const auto drawn = [&](const float height, const uint stream) {
-        const float place = line / height;
-        const float cell = metal::floor(place);
-        const auto draw = [&](const float index, const uint lane) { return unit_draws(pcg(uint3(as_type<uint>(int(index)), branch(field, stream), lane))).x; };
-        return draw(cell - float(place - cell < draw(cell, 0U)), 1U);
+    const auto nested = [&] {
+        struct Cell {
+            float size;
+            bool divides;
+        };
+
+        const float2 at = point / unit;
+        const uint stream = branch(seed, 4U);
+        const uint levels = scatter_levels(blocks);
+        const auto draws = [&](const float size, const int lane) { return unit_draws(int4(int2(metal::floor(at / size)), int(metal::rint(metal::log2(size / blocks.spacing))), lane), stream); };
+        const auto divided_once = [&](const uint, const Cell held) {
+            const bool divides = draws(held.size, 0).x < divided;
+            return Cell{divides ? 0.5F * held.size : held.size, divides};
+        };
+        const Cell cell =
+            fold(Steps<metal_scatter_levels>(metal::subsat(levels, 1U)), Cell{metal::ldexp(blocks.spacing, int(levels) - 1), true}, divided_once, [](const Cell held) { return held.divides; });
+        const float2 middle = (metal::floor(at / cell.size) + 0.5F) * cell.size;
+        const float4 chance = draws(cell.size, 1);
+        const Damage whole{float4(0.0F), 0.0F};
+        return levels > 0U && chance.x < scatter_density(blocks, read, middle) ? broken(whole, draws(cell.size, 2), at - middle, scatter_values(blocks, read, middle).y, 1.0F) : whole;
     };
-    const auto sawtooth = [](const float at, const float length) { return at + 0.5F * length - 0.5F; };
-    const auto swept = [&] { return tear * periodic_box_average(line / band + frame.x, 1.0F / band, 0.0F, -1.0F, sawtooth); };
-    const auto drifted = [&] { return drift * gradient_noise(lattice_at(line, 1.0F / band), branch(field, 0U)); };
-    const auto apart = [&] { return ragged * (2.0F * drawn(strip, 2U) - 1.0F); };
-    const float slid = (tear != 0.0F ? swept() : 0.0F) + (drift != 0.0F ? drifted() : 0.0F) + (ragged != 0.0F && drawn(band, 1U) < torn ? apart() : 0.0F);
-    const auto placed = [&](const float at, const float3 moved) { return at - (snap > 0.0F ? snap * metal::rint(moved / snap) : moved); };
-    const float3 across = placed(point.x, damage.x * float3(follow) + slid * heading.x);
-    const float3 down = placed(point.y, damage.y * float3(follow) + slid * heading.y);
-    const float2 parted = metal::mix(1.0F, 2.0F * frame.y - 1.0F, jitter) * float2(split);
+    const bool bends = stops != 0.0F && metal::any(float2(luma, chroma) != 0.0F);
+    const bool breaks = bends || wraps != 0.0F || carried != 0.0F || metal::any(float4(shift, freeze) != 0.0F);
+    const Damage damage = !breaks ? Damage{float4(0.0F), 0.0F} : layout == imaging_glitch_layout_nested ? nested() : scattered();
+
+    // --- [LINES]
+
+    const uint field = branch(seed, 3U);
+    const float2 along(heading);
+    const float pixel = 1.0F / side;
+    const float line = wedge(along, point) * pixel;
+    const float bands = metal::max(band, pixel);
+    const auto drawn = [&](const uint stream, const float index, const uint lane) { return unit_draws(as_type<uint>(int(index)), branch(field, stream), lane).x; };
+    const auto edge = [&](const uint stream, const float index) { return index + (1.0F - evenness) * drawn(stream, index, 0U); };
+    const auto slice = [&](const uint stream, const float height) {
+        const float cell = metal::floor(line / height);
+        return cell - float(line / height < edge(stream, cell));
+    };
+    const auto swept = [&] {
+        const float start = unit_draws(int4(0), field).x;
+        return tear * (wave_form(1.0F, 0.0F, 0.0F).averaged(line / bands + start, Blur::of(float2(pixel / bands, 0.0F), 0.0F)).level - 0.5F);
+    };
+    const auto drifted = [&] { return drift * gradient_noise(lattice_at(line, 1.0F / bands), branch(field, 0U)); };
+    const auto apart = [&] {
+        constexpr uint stream = 2U;
+        const float height = metal::max(strip, pixel);
+        const float own = slice(stream, height);
+        const auto slide = [&](const float index) {
+            const auto dragged = [&] {
+                const float middle = 0.5F * height * (edge(stream, index) + edge(stream, index + 1.0F));
+                const shading::Motion way = drag(side * middle * float2(-along.y, along.x));
+                return carried * way.confidence * pixel * metal::dot(way.offset, along);
+            };
+            return ragged * (2.0F * drawn(stream, index, 1U) - 1.0F) + (carried != 0.0F ? dragged() : 0.0F);
+        };
+        const auto slanted = [&] {
+            const float2 gaps(line - height * edge(stream, own), height * edge(stream, own + 1.0F) - line);
+            const float share = metal::saturate(0.5F - metal::min(gaps.x, gaps.y) / joint);
+            return share > 0.0F ? metal::mix(slide(own), slide(own + (gaps.x < gaps.y ? -1.0F : 1.0F)), share) : slide(own);
+        };
+        return joint > 0.0F ? slanted() : slide(own);
+    };
+    const bool parts = torn > 0.0F && (ragged != 0.0F || carried != 0.0F) && drawn(1U, slice(1U, bands), 1U) < torn;
+    const float slid = (tear != 0.0F ? swept() : 0.0F) + (drift != 0.0F ? drifted() : 0.0F) + (parts ? apart() : 0.0F);
+    return {damage.placed.xy, side * slid * along, damage.placed.zw, damage.wrapped};
+}
+
+template <typename Tap>
+[[gnu::always_inline]] inline auto Glitch::shown(const float2 point, const float2 extent, const Glitch_place moved, const Tap tap) const -> float4 {
+    const float side = metal::min(extent.x, extent.y);
+    const float3 across = point.x - stepped(moved.block.x * float3(follow) + moved.line.x, side);
+    const float3 down = point.y - stepped(moved.block.y * float3(follow) + moved.line.y, side);
+    const auto wavering = [&] { return metal::mix(1.0F, 2.0F * unit_draws(int4(0), branch(seeded(blocks.seed), 3U)).y - 1.0F, jitter); };
+    const float2 parted = (jitter > 0.0F ? wavering() : 1.0F) * side * float2(split);
     const auto channels = [&](const float share) {
         const float3 x = across - share * parted.x * float3(lean);
         const float3 y = down - share * parted.y * float3(lean);
@@ -110,13 +260,21 @@ template <typename Read, typename Tap, typename Drag>
     const float4 color = fold(Steps<glitch_limit_smear>(taps), float4(0.0F), [&](const uint index, const float4 held) { return held + channels(1.0F - smear * (float(index) + 0.5F) / taps); }) / taps;
     const auto bent = [&] {
         constexpr float3 range(1.0F, 0.5F, 0.5F);
+        const float2 weights = float3(light.rgb).rb;
         const float4 straight = unpremultiply(color);
         const float3 signal = jpeg::split(straight.rgb, weights);
         const float3 magnitude = metal::abs(signal);
-        const float3 power = metal::fast::exp2(damage.zww);
-        const float3 curve = metal::fma(metal::max(magnitude - range, 0.0F), power, range * metal::fast::powr(metal::min(magnitude / range, 1.0F), power));
-        return premultiply(float4(jpeg::joined(metal::mix(signal, metal::copysign(curve, signal), float3(luma, chroma, chroma)), weights), straight.a));
+        const float3 curve = metal::max(magnitude - range, 0.0F) + range * metal::fast::powr(metal::min(magnitude / range, 1.0F), metal::fast::exp2(moved.bend.xyy));
+        const float3 powered = metal::mix(signal, metal::copysign(curve, signal), float3(luma, chroma, chroma));
+        const auto wrapped = [&] {
+            const auto change = [&](const float2 step) { return jpeg::split(unpremultiply(tap(float2(across.g, down.g) + step)).rgb, weights).x - signal.x; };
+            const float rate = moved.wraps * metal::length(float2(change(float2(1.0F, 0.0F)), change(float2(0.0F, 1.0F))));
+            const float stray = grain * (unit_draws(int4(int2(metal::floor(point + 0.5F * extent)), 0, 0), branch(seeded(blocks.seed), 5U)).x - 0.5F);
+            return wave_form(1.0F - fall, 0.0F, fall).averaged(moved.wraps * powered.x + stray, Blur::of(float2(rate, 0.0F), 0.0F)).level;
+        };
+        const float3 striped = moved.wraps > 0.0F ? float3(wrapped(), powered.yz) : powered;
+        return premultiply(float4(jpeg::joined(striped, weights), straight.a));
     };
-    return bends && metal::any(damage.zw != 0.0F) ? bent() : color;
+    return moved.wraps > 0.0F || (metal::any(moved.bend != 0.0F) && metal::any(float2(luma, chroma) != 0.0F)) ? bent() : color;
 }
 #endif

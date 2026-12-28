@@ -1,0 +1,174 @@
+#include <metal_stdlib>
+
+#include "aurora.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/paths.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/light/transport.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
+
+namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Air_row {
+    float altitude;
+    float warmth;
+    packed_float3 particles;
+};
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant uint air_rows = 24U;
+constexpr constant metal::array<Air_row, air_rows> upper_air{
+    {Air_row{80.0F, 198.6F, packed_float3(3.0e14F, 5.0e10F, 8.1e13F)},
+        Air_row{86.0F, 186.9F, packed_float3(1.130e14F, 8.600e10F, 3.031e13F)},
+        Air_row{90.0F, 186.9F, packed_float3(5.547e13F, 2.443e11F, 1.479e13F)},
+        Air_row{95.0F, 188.4F, packed_float3(2.268e13F, 4.365e11F, 5.830e12F)},
+        Air_row{100.0F, 195.1F, packed_float3(9.210e12F, 4.298e11F, 2.151e12F)},
+        Air_row{105.0F, 208.8F, packed_float3(3.883e12F, 3.406e11F, 7.645e11F)},
+        Air_row{110.0F, 240.0F, packed_float3(1.641e12F, 2.303e11F, 2.621e11F)},
+        Air_row{115.0F, 300.0F, packed_float3(7.254e11F, 1.428e11F, 9.646e10F)},
+        Air_row{120.0F, 360.0F, packed_float3(3.726e11F, 9.275e10F, 4.395e10F)},
+        Air_row{130.0F, 469.3F, packed_float3(1.326e11F, 4.625e10F, 1.375e10F)},
+        Air_row{140.0F, 559.6F, packed_float3(6.009e10F, 2.729e10F, 5.702e9F)},
+        Air_row{150.0F, 634.4F, packed_float3(3.124e10F, 1.780e10F, 2.750e9F)},
+        Air_row{160.0F, 696.3F, packed_float3(1.774e10F, 1.238e10F, 1.460e9F)},
+        Air_row{180.0F, 790.1F, packed_float3(6.740e9F, 6.747e9F, 4.921e8F)},
+        Air_row{200.0F, 854.6F, packed_float3(2.925e9F, 4.050e9F, 1.918e8F)},
+        Air_row{220.0F, 899.0F, packed_float3(1.373e9F, 2.573e9F, 8.145e7F)},
+        Air_row{240.0F, 929.7F, packed_float3(6.778e8F, 1.695e9F, 3.653e7F)},
+        Air_row{260.0F, 951.0F, packed_float3(3.459e8F, 1.143e9F, 1.700e7F)},
+        Air_row{300.0F, 976.0F, packed_float3(9.593e7F, 5.433e8F, 3.942e6F)},
+        Air_row{350.0F, 990.1F, packed_float3(2.069e7F, 2.249e8F, 6.850e5F)},
+        Air_row{400.0F, 995.8F, packed_float3(4.669e6F, 9.584e7F, 1.252e5F)},
+        Air_row{450.0F, 998.2F, packed_float3(1.086e6F, 4.164e7F, 2.368e4F)},
+        Air_row{500.0F, 999.2F, packed_float3(2.592e5F, 1.836e7F, 4.607e3F)},
+        Air_row{600.0F, 999.9F, packed_float3(1.575e4F, 3.707e6F, 1.880e2F)}}
+};
+constexpr constant metal::array<float4, 8> dissipation{
+    {float4(1.24616F, 1.45903F, -2.42269e-1F, 5.95459e-2F),
+        float4(2.23976F, -4.22918e-7F, 1.36458e-2F, 2.53332e-3F),
+        float4(1.41754F, 1.44597e-1F, 1.70433e-2F, 6.39717e-4F),
+        float4(2.48775e-1F, -1.50890e-1F, 6.30894e-9F, 1.23707e-3F),
+        float4(-4.65119e-1F, -1.05081e-1F, -8.95701e-2F, 1.22450e-2F),
+        float4(3.86019e-1F, 1.75430e-3F, -7.42960e-4F, 4.60881e-4F),
+        float4(-6.45454e-1F, 8.49555e-4F, -4.28581e-2F, -2.99302e-3F),
+        float4(9.48930e-1F, 1.97385e-1F, -2.50660e-3F, -2.06938e-3F)}
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto dissipated(const float energy, const float column) -> float {
+    const float logarithm = metal::log(energy);
+    const float4 powers(1.0F, logarithm, logarithm * logarithm, logarithm * logarithm * logarithm);
+    const auto shape = [&](const uint index) { return metal::exp(metal::dot(dissipation[index], powers)); };
+    const auto lobe = [&](const uint index) { return shape(index) * metal::powr(column, shape(index + 1U)) * metal::exp(-shape(index + 2U) * metal::powr(column, shape(index + 3U))); };
+    return lobe(0U) + lobe(4U);
+}
+
+auto emitted(const float energy, const float kilometers) -> float3 {
+    constexpr float3 weights(28.0134F, 15.9994F, 31.9988F);
+    constexpr float gas = 8.314463e+7F;
+    constexpr float avogadro = 6.02214e+23F;
+    constexpr float pair_energy = 0.035F;
+    constexpr float kilorayleighs = 0.62415F;
+    const uint row = partition_point(1U, air_rows - 1U, [&](const uint index) { return upper_air[index].altitude <= kilometers; });
+    const Air_row below = upper_air[row - 1U];
+    const Air_row above = upper_air[row];
+    const float share = metal::saturate((kilometers - below.altitude) / (above.altitude - below.altitude));
+    const float warmth = metal::mix(below.warmth, above.warmth, share);
+    const float3 particles = metal::exp(metal::mix(metal::log(float3(below.particles)), metal::log(float3(above.particles)), share));
+    const float number = metal::dot(particles, float3(1.0F));
+    const float weight = metal::dot(particles, weights) / number;
+    const float globe = 6356.8F / (6356.8F + kilometers);
+    const float rise = gas * warmth / (weight * 980.665F * globe * globe);
+    const float column = 2.0F / energy * metal::powr(number / avogadro * weight * rise / 6.0e-6F, 0.7F);
+    const float rate = kilorayleighs * dissipated(energy, column) / (pair_energy * rise);
+
+    const float nitrogen = particles.x;
+    const float oxygen = particles.y;
+    const float molecules = particles.z;
+    const float3 struck = float3(0.92F, 0.56F, 1.0F) * particles;
+    const float3 shares = struck / metal::dot(struck, float3(1.0F));
+    const float handed = 2.8e-11F * oxygen / (2.8e-11F * oxygen + 4.0e-12F * molecules + 0.38F);
+    const float quick = 1.28F / (1.28F + 4.0e-12F * metal::exp(-865.0F / warmth) * molecules + 2.0e-14F * oxygen);
+    const float slow = 0.0071F / (0.0093F + 2.0e-11F * metal::exp(107.8F / warmth) * nitrogen + 2.9e-11F * metal::exp(67.5F / warmth) * molecules + 5.0e-12F * oxygen);
+    return rate * float3(0.1F * handed * quick, 0.9F * (shares.y + shares.z) * slow, 0.0145F * shares.x);
+}
+
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[kernel]] void effect_aurora_heights(metal::texture2d<float, metal::access::write> output [[texture(0)]]) {
+    constexpr uint most_rows = 512U;
+    constexpr uint pieces = 4U;
+    const uint2 position = grid_position();
+    const float2 last = float2(texture_extent(output) - 1U);
+    const float energy = Aurora::energies.x * metal::powr(Aurora::energies.y / Aurora::energies.x, float(position.x) / last.x);
+    const auto altitude = [&](const float row) {
+        constexpr float lowest = 1e-3F * float(effect_aurora_lowest);
+        constexpr float highest = 1e-3F * float(effect_aurora_highest);
+        return lowest + (highest - lowest) * (row / last.y) * (row / last.y);
+    };
+    const float3 below = fold(Steps<pieces * most_rows>(pieces * position.y), float3(0.0F), [&](const uint piece, const float3 held) {
+        const float low = altitude(float(piece) / float(pieces));
+        const float high = altitude(float(piece + 1U) / float(pieces));
+        return held + 1e+5F * (high - low) * emitted(energy, 0.5F * (low + high));
+    });
+    output.write(float4(below, 1.0F), position);
+}
+
+[[kernel]] void effect_aurora_footprint(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float> current [[texture(1)]],
+    metal::texture2d<float> energy [[texture(2)]],
+    const device uchar* const block [[buffer(0)]]) {
+    constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
+    constexpr metal::sampler edge(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    const uint2 position = grid_position();
+    const Aurora aurora{*reinterpret_cast<const device effect_aurora_drawing*>(block)};
+    const Path_tree way{reinterpret_cast<const device field_tree*>(block + sizeof(effect_aurora_drawing))};
+    const float side = float(output.get_width());
+    const Aurora::Cell cell = Aurora::cell_at(shading::sample_position(position) / side, side);
+    const float2 point = cell.offset + transform(aurora.record.view.camera.view_to_world)[3].xz;
+    const float4 area(aurora.record.area);
+    const float2 uv = 0.5F + 0.5F * safe_div(point - area.xy, area.zw);
+    const auto even = [&] {
+        const float2 painted = 2.0F * area.zw / float2(metal::max(texture_extent(current), 1U));
+        return float4(1.0F, 1.0F, 0.0F, 1e-3F * metal::max(metal::max(painted.x, painted.y), cell.texel.y));
+    };
+    const bool follows = way.held->leaf_count > 0U;
+    const float4 hung = follows ? aurora.hung(point, cell, way) : even();
+    const float share = metal::is_null_texture(current) ? float(follows) : metal::max(current.sample(bounded, uv).r, 0.0F);
+    const float deeper = metal::is_null_texture(energy) ? 1.0F : metal::max(energy.sample(edge, uv).r, 0.0F);
+    output.write(hung * float4(share, deeper, 1.0F, 1.0F), position);
+}
+
+[[kernel]] void effect_aurora(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::write> light [[texture(1)]],
+    metal::texture2d<float> footprint [[texture(2)]],
+    metal::texture2d<float> heights [[texture(3)]],
+    metal::texture2d<float, metal::access::read> depth [[texture(4)]],
+    metal::texture2d<float, metal::access::read> scene [[texture(5)]],
+    constant effect_aurora_drawing& drawing [[buffer(0)]]) {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    const uint2 position = grid_position();
+    const Aurora aurora{drawing};
+    const Ray ray = world_ray(drawing.view.camera, shading::sample_position(position) - float2(drawing.view.jitter));
+    const bool open = present(ray.direction) && !metal::isfinite(shading::surface_distance(drawing.view, ray, depth, position));
+    const auto below = [&](const float2 uv) {
+        const float2 extent(texture_extent(heights));
+        return heights.sample(linear, (uv * (extent - 1.0F) + 0.5F) / extent).xyz;
+    };
+    const auto seen = [&] { return aurora.light(ray, [&](const float2 uv) { return footprint.sample(linear, uv); }, below); };
+    const float4 shone = open ? seen() : float4(0.0F);
+    const float4 base = display_decoded(read_or(scene, position, float4(0.0F)), drawing.source);
+    write_bound(light, shone, position);
+    write_bound(output, display_encoded(lit_over(base, metal::max(air_seen(shone), 0.0F)), drawing.destination), position);
+}

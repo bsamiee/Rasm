@@ -1,12 +1,12 @@
 using System.Linq.Expressions;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI.StockDialogs;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Interfaces;
 using Rasm.Storage.Files;
 using Rhino.Display;
 using Rhino.Render;
@@ -164,10 +164,14 @@ internal static class PhysicalEditor {
 
     // --- [SOURCE]
 
+    private static Option<MaterialFinish> Source(StudioState state)
+        => state.Physical.Bind(_ => state.Stored).Bind(entry => Optional(state.Document.RenderMaterials.Find(entry.Id)))
+            .Bind(static material => MaterialFinish.Of(material).ToOption().Bind(identity));
+
     private static readonly Group<StudioState> s_source = new(
-        Row.Run<StudioState>("Edit Source Design", static state => state.Physical.Bind(static material => material.Original)
+        Row.Run<StudioState>("Edit Source Design", static state => Source(state)
             .Map(finish => StudioState.Draft(state.Document, finish, state.Name)).ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))) with {
-            Shown = static state => state.Physical.Exists(static material => material.Original.IsSome),
+            Shown = static state => Source(state).IsSome,
             Help = "Open a draft of the design these maps were baked from.",
         });
 

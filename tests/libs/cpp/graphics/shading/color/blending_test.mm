@@ -11,7 +11,7 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr std::array association_cases{shading_association_case_unpremultiplied, shading_association_case_repremultiplied, shading_association_case_translucent};
+constexpr std::array association_cases{shading_association_case_unpremultiplied, shading_association_case_premultiplied, shading_association_case_associated};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -23,12 +23,12 @@ TEST_CASE_METHOD(shading::Probes, "Coverage division distinguishes hidden color 
     }) | std::ranges::to<std::vector>();
     const auto result = probe<std::array<float, 4>, association_cases>("association_probe", inputs.size(), inputs);
     std::ranges::for_each(result.zip(alpha, inputs), [](const auto& observation) static {
-        const auto& [coverage, input, unpremultiplied, repremultiplied, translucent] = observation;
+        const auto& [coverage, input, unpremultiplied, premultiplied, associated] = observation;
         CAPTURE(coverage);
         const std::array straight{1.0F, 2.0F, -1.0F, coverage};
-        CHECK(unpremultiplied == (coverage > 0 ? straight : std::array<float, 4>{}));
-        CHECK(repremultiplied == (coverage > 0 ? input : std::array<float, 4>{}));
-        CHECK(translucent == straight);
+        CHECK(unpremultiplied == straight);
+        CHECK(premultiplied == (coverage > 0 ? input : std::array<float, 4>{}));
+        CHECK(associated == input);
     });
 }
 

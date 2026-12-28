@@ -42,7 +42,7 @@ public struct FlowTrails: Sendable {
         let particles = try device.buffer(of: shader_flow_particle.self, count: count, label: "FlowParticles")
         let updating = try device.buffer(of: shader_flow_particle.self, count: count, label: "FlowParticles")
         let emission = shader_flow_emission(
-            extent: extent, lifetime: SIMD2(lifetime.lowerBound, lifetime.upperBound), seed: seed, encoding: picture.map { $0.space.stored(in: $0.texture.pixelFormat).displayEncoding } ?? .linear_srgb
+            extent: extent, lifetime: SIMD2(lifetime.lowerBound, lifetime.upperBound), seed: seed, encoding: picture.map { $0.space.stored(in: $0.texture.pixelFormat).displayEncoding } ?? .init()
         )
         let spawn = EffectLibrary.pass(
             "flow_trails_seed", textures: [picture?.texture], buffers: [.buffer(particles), .value(emission), .value(scatter)], grid: .threads(RasterVisualization.grid(count)))

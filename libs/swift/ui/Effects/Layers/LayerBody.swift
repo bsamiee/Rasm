@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Interface
 internal import MemberwiseInit
 internal import ShadingLayout
 public import SwiftUI
@@ -9,72 +10,142 @@ public import SwiftUI
 
 internal enum LayerFunction: String, EffectFunction {
     case body = "effect_layer_body"
+    case styles = "effect_layer_styles"
+    case finish = "effect_layer_finish"
+    case sweep = "effect_layer_sweep"
 
     var name: String { "\(rawValue)_view" }
     var textureName: String? { rawValue }
-    var usage: Shader.UsageType { .layerEffect }
-}
-
-public enum LayerOutline: Equatable, Sendable {
-    case bounds
-    case content
-    case region(SurfaceRegion)
-    case joined([SurfaceRegion], flow: CGFloat)
-    case shape(Image, range: CGFloat)
+    var usage: Shader.UsageType {
+        switch self {
+        case .body, .styles, .finish: .layerEffect
+        case .sweep: .colorEffect
+        }
+    }
 }
 
 @MemberwiseInit(.public) public struct LayerBody: DrawnEffect {
-    public var outline: LayerOutline = .bounds
-    public var surface: LayerSurface = LayerSurface()
+    @unsafe internal struct Lowered {
+        let record: effect_layer_body
+        let regions: [effect_layer_region]
+        let styles: [effect_layer_style]
+        let lines: [effect_layer_line]
+        let lamps: [metal_light]
+        let knots: [field_knot]
+        let corners: [field_section_corner]
+        let colors: [SIMD4<Float>]
+        let image: Image?
+        let reach: Float
+        let spread: Float
 
-    public var drivers: EffectDriver { (surface.lighting?.drivers ?? []).union(surface.profile.center.drivers) }
-    public var authoredColors: Set<Color> { (surface.lighting ?? LayerLighting()).colors }
-    public var degradesOnReduceTransparency: Bool { surface.material.surface.transmission.w > 0 }
+        var rows: Data {
+            unsafe Data(elements: regions) + Data(elements: styles) + Data(elements: lines) + Data(elements: lamps) + Data(elements: knots) + Data(elements: corners)
+        }
+    }
+
+    public var outline: LayerOutline = .bounds
+    public var surface: LayerSurface? = LayerSurface()
+    public var foil: LayerFoil? = nil
+    public var flakes: LayerFlakes? = nil
+    public var styles: [LayerStyle] = []
+    public var heights: Image? = nil
+
+    public var drivers: EffectDriver {
+        let parts = [outline.drivers, surface?.drivers ?? [], foil?.drivers ?? [], flakes?.drivers ?? []] + styles.map(\.drivers)
+        return parts.reduce([]) { held, drivers in held.union(drivers) }
+    }
+    public var authoredColors: Set<Color> {
+        styles.reduce((surface?.colors ?? []).union(flakes?.color.authored ?? []).union(LayerLighting().colors)) { held, style in held.union(style.authoredColors) }
+    }
+    public var degradesOnReduceTransparency: Bool {
+        let record = unsafe lowered(in: EffectFrame(size: .zero)).record
+        return unsafe record.backing.opacity > 0 && withUnsafePointer(to: record) { body in unsafe effect_layer_body_passes(body) }
+    }
+
+    public var withoutTransparency: Self {
+        let straight = LayerLamp(placement: .distant(toward: SIMD3(0, 0, 1), radius: .degrees(1)), intensity: .pi)
+        return degradesOnReduceTransparency
+            ? with { body in
+                body.surface?.material = .opaque(.theme(\.surface), roughness: 1, index: 1)
+                body.surface?.backing = LayerBacking(thickness: surface?.backing.thickness ?? 0)
+                (body.surface?.front, body.surface?.back, body.surface?.content) = (.plain, .plain, outline.liesOverPart ? .beneath : .color)
+                body.surface?.lighting = LayerLighting(lamps: [straight], room: LayerRoom(intensity: 0))
+            } : self
+    }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let (size, context) = (frame.bounds.size, frame.context)
-        let lighting = surface.lighting ?? LayerLighting()
-        let lamps = lighting.lamps.filter { lamp in lamp.intensity > 0 }.prefix(Int(effect_layer_most_lamps)).map { lamp in lamp.record(in: size, context: context) }
-        let edge = outline.edge(in: size, isRTL: context.isRTL)
-        let light = effect_layer_light(
-            room: lighting.room.record(in: context), surroundings: SIMD2(min(max(lighting.room.surroundings, 0), 1), Float(max(lighting.room.reach, 0))), origin: .zero, white: 100,
-            lamps: UInt32(lamps.count))
-        let record = effect_layer_body(
-            material: surface.material.surface, backing: surface.backing.record, light: light, outline: surface.profile.record(source: edge.source, flow: edge.flow, in: size, following: context),
-            front: surface.front, back: surface.back, glints: surface.material.glints, content: surface.content, regions: UInt32(edge.regions.count), reserved: (0, 0, 0))
-        return EffectDraw(
-            LayerFunction.body, record, payload: Data(elements: edge.regions) + Data(elements: Array(lamps)), images: [edge.image], reach: .square(max(record.reach, Float(context.pixelLength))))
+        let lowered = unsafe lowered(in: frame)
+        let record = unsafe lowered.record
+        let pixel = Float(frame.context.pixelLength)
+        let reach = unsafe CGSize.square(max(lowered.reach, pixel))
+        let spread = unsafe lowered.spread(in: frame.bounds.size, over: pixel)
+        let images = unsafe [lowered.image, heights]
+        switch (foil, flakes) {
+        case (nil, nil):
+            return unsafe EffectDraw(surface == nil ? LayerFunction.styles : .body, record, payload: lowered.rows, colors: lowered.colors, images: images, reach: reach, spread: spread)
+        case (let foil, let flakes):
+            let finish = unsafe effect_layer_finish(
+                body: record, flakes: flakes?.scatter.record(at: frame.context.time).elements ?? metal_scatter_parameters(), flake: flakes?.record(in: frame) ?? effect_layer_flake(),
+                foil: foil?.record(in: frame) ?? effect_layer_foil(), reserved: (0, 0, 0))
+            return unsafe EffectDraw(LayerFunction.finish, finish, payload: lowered.rows, colors: lowered.colors, images: images, reach: reach, spread: spread)
+        }
     }
+
+    @unsafe internal func lowered(in frame: EffectFrame) -> Lowered {
+        let (size, context) = (frame.bounds.size, frame.context)
+        let lighting = surface?.lighting ?? context.lighting ?? LayerLighting()
+        let origin = surface?.lighting == nil && context.lighting != nil ? frame.bounds.origin : .zero
+        let place = SIMD4(Float(origin.x), Float(origin.y), Float(size.width), Float(size.height))
+        let lamps = Array(lighting.lamps.filter { lamp in lamp.intensity > 0 }.prefix(Int(effect_layer_most_lamps)).map { lamp in lamp.record(in: size, context: context) })
+        let edge = outline.edge(in: frame)
+        let laid = styles.lowered(in: context, lean: lamps.map { lamp in effect_layer_lamp_lean(lamp, place) }.max() ?? 0)
+        let light = effect_layer_light(
+            room: lighting.room.record(in: context), surroundings: SIMD2(min(max(lighting.room.surroundings, 0), 1), Float(max(lighting.room.reach, 0))), origin: place.lowHalf,
+            white: max(lighting.white, 0), lamps: UInt32(lamps.count))
+        let drawn = surface ?? LayerSurface(backing: LayerBacking(opacity: 0))
+        var material = drawn.material.record(in: context)
+        let (backing, frosted) = drawn.backing.record(under: material.ior, in: frame)
+        material.roughness = max(material.roughness, frosted)
+        let first = Self.bytes(of: edge.regions) + Self.bytes(of: laid.styles) + Self.bytes(of: laid.lines) + Self.bytes(of: lamps) + Self.bytes(of: laid.knots)
+        let record = unsafe effect_layer_body(
+            material: material, backing: backing, light: light, outline: drawn.profile.record(of: edge, in: frame), front: drawn.front.record(in: context, corners: first),
+            back: drawn.back.record(in: context, corners: first + Self.bytes(of: drawn.front.ribs.corners)), glints: drawn.material.glints, content: drawn.content,
+            regions: UInt32(edge.regions.count), styles: UInt32(laid.styles.count), lines: UInt32(laid.lines.count), lean: drawn.tilt.slope(in: frame))
+        let through = unsafe surface == nil ? 0 : withUnsafePointer(to: record) { body in unsafe effect_layer_body_reach(body) }
+        return unsafe Lowered(
+            record: record, regions: edge.regions, styles: laid.styles, lines: laid.lines, lamps: lamps, knots: laid.knots, corners: drawn.front.ribs.corners + drawn.back.ribs.corners,
+            colors: laid.colors, image: edge.image, reach: max(through, laid.reach), spread: laid.reach)
+    }
+
+    private static func bytes<Row>(of rows: [Row]) -> Int { rows.count * MemoryLayout<Row>.stride }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension LayerOutline {
-    fileprivate func edge(in size: CGSize, isRTL: Bool) -> (source: effect_layer_outline_source, regions: [effect_layer_region], flow: CGFloat, image: Image?) {
-        switch self {
-        case .bounds: (.bounds, [], 0, nil)
-        case .content: (.alpha, [], 0, nil)
-        case .region(let region): (.regions, region.isDrawable ? [region.record(isRTL: isRTL)] : [], 0, nil)
-        case .joined(let regions, let flow): (.regions, regions.filter(\.isDrawable).prefix(Int(effect_layer_most_regions)).map { region in region.record(isRTL: isRTL) }, flow, nil)
-        case .shape(let image, let range): (.shape, [Self.drawn(over: size, range: range, isRTL: isRTL)], 0, image)
-        }
-    }
-
-    private static func drawn(over size: CGSize, range: CGFloat, isRTL: Bool) -> effect_layer_region {
-        var region = SurfaceRegion(CGRect(origin: .zero, size: size)).record(isRTL: isRTL)
-        (region.range, region.drawn) = (Float(max(range, 0)), 1)
-        return region
+extension LayerBody.Lowered {
+    fileprivate func spread(in size: CGSize, over pixel: Float) -> CGSize {
+        let stretch = unsafe record.outline.stretch
+        let swollen = { (factor: Float, side: CGFloat) in CGFloat(max(factor - 1, 0)) * side / 2 }
+        let drawn = CGFloat(max(spread, pixel))
+        return CGSize(width: drawn + swollen(stretch.x, size.width), height: drawn + swollen(stretch.y, size.height))
     }
 }
 
-extension effect_layer_body {
-    fileprivate var reach: Float {
-        let bend = max(material.ior, 1)
-        let depth = backing.thickness + abs(outline.dome) + front.height + back.height
-        let isSloped = outline.rise != 0 || outline.dome != 0 || front.height + back.height > 0
-        let shift = isSloped ? depth * max(bend * bend - 1, 0).squareRoot() + backing.distance * 4 : 0
-        let rough = material.roughness * material.roughness * (depth + backing.distance) * 1.2083 + backing.roughness * backing.roughness * backing.distance * 0.7071
-        let softness = max(front.relief.softness, back.relief.softness)
-        return material.transmission.w > 0 ? max(shift + 3 * (bend - 1) * rough, softness, light.surroundings.x > 0 ? light.surroundings.y : 0) : softness
+// --- [SCENES]
+
+private struct SurfaceLighting: ViewModifier {
+    let lighting: LayerLighting
+    let interaction: SurfaceInteraction
+
+    @State private var space = UUID()
+    @State private var size = CGSize.zero
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGSize.self, of: \.size) { next in size = next }.coordinateSpace(.named(space)).environment(
+            \.sceneLighting, SceneLighting(lighting: lighting.placed(in: size, following: interaction), space: space))
     }
+}
+
+extension View {
+    public func surfaceLighting(_ lighting: LayerLighting) -> some View { followingPointer { interaction in SurfaceLighting(lighting: lighting, interaction: interaction) } }
 }

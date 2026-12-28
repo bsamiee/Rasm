@@ -3,7 +3,6 @@ using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.Traversals;
-using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Intersections;
 
@@ -19,7 +18,7 @@ public enum ClashDensity {
 [BenchmarkCategory("Intersections")]
 public class MeshClashesBenchmarks {
     private RhinoBenchHost.Scope? _scope;
-    private IO<Seq<MeshClash>>? _clashes;
+    private IO<Seq<(int First, int Second, Point3d Point, double Radius)>>? _clashes;
     private IO<Unit>? _verify;
 
     [Params(64, 256, 1_024, 4_096)]
@@ -43,33 +42,24 @@ public class MeshClashesBenchmarks {
             select originals + copies;
         _scope = RhinoBenchHost.OpenSession(setup, (meshes, cancellation) => {
             _clashes = new MeshClashes(ModelGrid.Model.Absolute) { MaximumEvents = Meshes }.Run(new Operands<Mesh>(meshes));
-            ulong expected = Digest(meshes, RhinoBenchHost.Run(_clashes, cancellation));
-            _verify = _clashes.Bind(found => IO.lift(() => DigestValidator.RequireEqual(nameof(Find), expected, Digest(meshes, found))));
+            ulong expected = Digest(RhinoBenchHost.Run(_clashes, cancellation));
+            _verify = _clashes.Bind(found => IO.lift(() => DigestValidator.RequireEqual(nameof(Find), expected, Digest(found))));
         }, Cancellation).Scope;
     }
 
     [Benchmark]
-    public Seq<MeshClash> Find() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_clashes));
+    public Seq<(int First, int Second, Point3d Point, double Radius)> Find() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_clashes));
 
     [GlobalCleanup]
     public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 
-    private ulong Digest(Seq<Mesh> meshes, Seq<MeshClash> found) {
+    private ulong Digest(Seq<(int First, int Second, Point3d Point, double Radius)> found) {
         int pairs = Density switch {
             ClashDensity.Paired => Meshes / 2,
             ClashDensity.Disjoint => 0,
         };
-        HashMap<Mesh, int> indices = toHashMap(meshes.Map(static (mesh, index) => (mesh, index)));
-        DigestValidator.Require(nameof(Find), found.Count == pairs && found.ForAll(static clash => clash.ClashPoint.IsValid)
-            && found.Map(clash => {
-                int a = indices[clash.MeshA];
-                int b = indices[clash.MeshB];
-                return (int.Min(a, b), int.Max(a, b));
-            }).Order().SequenceEqual(Enumerable.Range(0, pairs).Select(index => (index, index + pairs))));
-        return found.IsEmpty
-            ? 0UL
-            : DigestValidator.RequireNonZeroDigest(
-                nameof(Find),
-                DigestValidator.HashSpan([.. found.Select(static clash => clash.ClashPoint).OrderBy(static point => (point.X, point.Y, point.Z))]));
+        DigestValidator.Require(nameof(Find), found.Count == pairs && found.ForAll(static clash => clash.Point.IsValid)
+            && found.Map(static clash => (int.Min(clash.First, clash.Second), int.Max(clash.First, clash.Second))).Order().SequenceEqual(Enumerable.Range(0, pairs).Select(index => (index, index + pairs))));
+        return DigestValidator.HashSpan([.. found.Select(static clash => clash.Point).OrderBy(static point => (point.X, point.Y, point.Z))]);
     }
 }

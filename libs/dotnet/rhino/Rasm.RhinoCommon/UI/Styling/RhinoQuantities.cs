@@ -1,6 +1,6 @@
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.Skia.Editing.Quantities;
 using Rhino;
 using Rhino.UI;
 
@@ -42,21 +42,21 @@ public static class RhinoQuantities {
                 .Map(symbol => text[..^symbol.Length].TrimEnd()).IfNone(text));
 
     extension(Notation notation) {
-        internal double Shown(double based, LengthUnit length)
+        public double Shown(double based, LengthUnit length)
             => notation switch {
                 Notation.Spatial { Power: var power } => based * double.Pow(LengthUnit.Scale(in LengthUnit.Meters, in length), power),
                 Notation.Angle or Notation.Physical => notation.UnitInfo.Map(unit => unit.ConversionFromBase.Evaluate(based).ToDouble()).IfNone(based),
                 Notation.Number or Notation.Time => based,
             };
 
-        internal double Based(double shown, LengthUnit length)
+        public double Based(double shown, LengthUnit length)
             => notation switch {
                 Notation.Spatial { Power: var power } => shown * double.Pow(LengthUnit.Scale(in length, in LengthUnit.Meters), power),
                 Notation.Angle or Notation.Physical => notation.UnitInfo.Map(unit => unit.ConversionToBase.Evaluate(shown).ToDouble()).IfNone(shown),
                 Notation.Number or Notation.Time => shown,
             };
 
-        internal Option<string> Symbol(LengthUnit length)
+        public Option<string> Symbol(LengthUnit length)
             => notation switch {
                 Notation.Spatial { Power: >= 1 and <= 3 and var power } when !LengthUnit.IsNone(in length) => Conversions.Present(length.DisplaySymbol).Map(symbol => power switch {
                     2 => $"{symbol}²",

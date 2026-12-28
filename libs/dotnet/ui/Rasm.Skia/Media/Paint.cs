@@ -1,5 +1,5 @@
 using System.Numerics;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -15,6 +15,7 @@ public closed record Paint {
     }
 
     public sealed record Gradient(ColorRamp Ramp, GradientShape Shape) : Paint {
+        public Seq<(ColorValue Color, Fraction At)> Stops { get; init; }
         public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
         public Matrix3x2 UnitTransform { get; init; } = Matrix3x2.Identity;
 
@@ -26,10 +27,14 @@ public closed record Paint {
                 ? SKMatrix.Identity
                 : inverse.PostConcat(ToMatrix(UnitTransform)).PostConcat(unit);
             return ImageRules.FinitePositive(target.Frame.Size)
-                ? Ramp.Dense(target.ResolvePigment, target.Boundary).Bind(dense => Optional(Shape.Shader(
+                ? Solved(target).Bind(ramp => ramp.Dense(target.Boundary)).Bind(dense => Optional(Shape.Shader(
                     target.Frame, [.. dense.Map(static stop => stop.Color)], target.Boundary.Destination, [.. dense.Map(static stop => (float)stop.At)], Tile, local)))
                 : None;
         }
+
+        private Option<ColorRamp> Solved(PaintTarget target)
+            => Stops.IsEmpty ? Some(Ramp)
+                : Stops.Traverse(stop => target.ResolvePigment(stop.Color).Map(color => new RampStop(color, stop.At))).As().Map(Ramp.WithStops);
     }
 
     public sealed record Effect : Paint {

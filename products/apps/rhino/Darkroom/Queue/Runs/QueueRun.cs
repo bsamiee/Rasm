@@ -3,6 +3,7 @@ using Darkroom.Cameras;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using NodaTime;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -13,7 +14,6 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
@@ -190,8 +190,8 @@ internal static partial class QueueRun {
                    let edited = current.Entries.Find(held => held.Id == id).IfNone(entry) with { Active = true }
                    let originals = remaining ? work.Data.Entries.Map(held => held.Id == id ? edited : held) : Seq(edited)
                    let continued = remaining ? Some(prior with {
-                       Batch = new BatchProgress(prior.Batch.Takes.Map(held => held.Take == id && held.Pending.IsNone
-                           ? new TakeProgress(id) { PriorFailure = held.PriorFailure } : held).Strict()),
+                       Batch = new BatchProgress(prior.Batch.Jobs.Map(held => held.Job == id && held.Pending.IsNone
+                           ? new JobProgress(id) { PriorFailure = held.PriorFailure } : held).Strict()),
                        Generations = prior.Generations.Remove(id),
                        Grades = [],
                        Rendering = None,
@@ -233,7 +233,7 @@ internal static partial class QueueRun {
                    .Bind(items => Other(items.Filter(item => !belongs(item.Data)), settings, now))
                : IO.pure(Option<OtherRunSummary>.None)
            from plan in QueuePlan.Inspect(doc, requested, settings)
-           from findings in QueueChecks.Find(plan, requested, target, settings, another.IsSome ? Seq(StandardCheck.RhinoIdle) : [])
+           from findings in QueueChecks.Find(plan, requested, target, settings, another.IsSome ? Seq(RenderCheck.RhinoIdle) : [])
            let refused = QueueChecks.Reasons(findings)
            let runnable = plan.Entries.Exists(row => !refused.ContainsKey(row.Index))
            let job = requested with {
@@ -255,7 +255,7 @@ internal static partial class QueueRun {
            let text = Wording.Write(LocalText.Culture, "Queue.FileSaved", ("file", packed.File.To()))
            from logged in IO.lift(() => RhinoApp.WriteLine(text)).OnMainThread
            from panel in FinishingPanel.Interface.Show(doc)
-           from told in panel.Session.Tell(new Rasm.Skia.Interfaces.Toast(text) {
+           from told in panel.Session.Tell(new Rasm.Skia.Panels.Toast(text) {
                Action = Some((Wording.Write(LocalText.Culture, "Files.ShowInFinder"), FileViewer.Reveal([packed.File]))),
            })
            select unit;
@@ -350,7 +350,7 @@ internal static partial class QueueRun {
             }).Find(start => start > now).Map(start => start - now);
         });
 
-    private static Fin<string> Variable(string name) => Session.Activities.Map(activities => ProcessEnvironment.Key(Some(activities.Name), name));
+    private static Fin<string> Variable(string name) => Session.Activities.Map(activities => TraceEnvironment.Key(Some(activities.Name), name));
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "render queue caution: {Caution}")]
     private static partial void Cautioned(ILogger logger, string caution);

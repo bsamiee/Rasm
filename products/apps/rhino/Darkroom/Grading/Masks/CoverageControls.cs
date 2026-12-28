@@ -1,25 +1,24 @@
 using Darkroom.Pictures;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.RhinoCommon.Widgets;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 using Rhino.UI;
-using Rhino;
 using Wacton.Unicolour;
 
 namespace Darkroom.Grading.Masks;
@@ -104,61 +103,12 @@ internal static class CoverageControls {
             + Monoid.combine(values.Map(value => (Widget)Handles.Along(value, rail)));
     }
 
-    internal static Widget FloorLines(GradedFrame frame, Bound<(UnitsNet.Length Near, UnitsNet.Length Far)> span, Func<UnitsNet.Length, bool, string> label) {
-        CameraView camera = frame.Camera;
-        LengthUnit unit = camera.Unit;
-        double unitsPerMeter = Quantities.As(UnitsNet.Length.FromMeters(1d), unit);
-        const double Minimum = 0d;
-        double farthest = span.Value.Map(pair => Quantities.As(pair.Far, unit)).Filter(double.IsFinite).IfNone(Minimum);
-        double maximum = double.Max(farthest + unitsPerMeter, frame.DepthRange.Map(pair => Quantities.As(pair.Far, unit)).IfNone(camera.Window.Far));
-        Seq<bool> ends = span.Value.Exists(static pair => pair.Near != pair.Far) ? [true, false] : [true];
-        return Monoid.combine(ends.Map(first => (Widget)FloorLine(camera, span, label, first, (Minimum, maximum))));
-    }
-
-    private static Handle FloorLine(CameraView camera, Bound<(UnitsNet.Length Near, UnitsNet.Length Far)> span, Func<UnitsNet.Length, bool, string> label, bool first,
-        (double Min, double Max) range) {
-        Plane eye = camera.Pose.Frame;
-        Rectangle3d sheet = camera.Sheet;
-        LengthUnit unit = camera.Unit;
-        Bound<UnitsNet.Length> distance = span.Focused(pair => Optional(first ? pair.Near : pair.Far).Filter(static at => double.IsFinite(at.Meters.ToDouble())),
-            (pair, value) => first ? (value, pair.Far) : (pair.Near, value)) with {
-            Key = new Key.Named(first ? nameof(CoverageSource.Distance.Near) : nameof(CoverageSource.Distance.Far)).Under(span.Key),
-            Name = first ? Wording.Write(LocalText.Culture, "Part.Near") : Wording.Write(LocalText.Culture, "Part.Far"),
-            Domain = new Domain<UnitsNet.Length>.Measured(DistanceScale.Within(range.Min, range.Max)),
+    internal static Widget Distances(GradedFrame frame, Bound<(UnitsNet.Length Near, UnitsNet.Length Far)> span, Func<UnitsNet.Length, bool, string> label)
+        => new DepthSpan(frame.Camera, span) {
+            Names = (Wording.Write(LocalText.Culture, "Part.Near"), Wording.Write(LocalText.Culture, "Part.Far")),
+            Label = label,
+            Farthest = frame.DepthRange.Map(static range => range.Far),
         };
-        double at = distance.Value.Map(length => Quantities.As(length, unit)).IfNone(range.Min);
-        Vector3d sight = -eye.ZAxis;
-        Vector3d along = new(sight.X, sight.Y, 0d);
-        Vector3d vertical = sheet.Plane.YAxis;
-        bool floor = !along.IsTiny() && double.Abs(vertical.Z) > RhinoMath.ZeroTolerance && camera.TargetDepth > 0d;
-        Point3d origin = new(eye.Origin.X, eye.Origin.Y, 0d);
-        double depth = Vector3d.Multiply(origin - eye.Origin, sight);
-        double scale = floor ? along.Length : 1d;
-        double Traveled(double value) => floor ? (value - depth) / scale : value;
-        Bound<double> traveled = distance.Focused(length => Some(Traveled(Quantities.As(length, unit))),
-            (_, moved) => Quantities.From(floor ? moved * scale + depth : moved, unit)) with {
-            Domain = new Domain<double>.Measured(Scale.Free.Within(Traveled(range.Min), Traveled(range.Max))),
-        };
-        Point3d OnFloor(double edge) {
-            Point3d point = sheet.PointAt(edge, 0.5d);
-            Point3d section = camera.Pose.Lens is CameraLens.Parallel ? point + sight * (at - camera.TargetDepth)
-                : eye.Origin + (point - eye.Origin) * (at / camera.TargetDepth);
-            return section - vertical * (section.Z / vertical.Z);
-        }
-
-        Point3d left = floor ? OnFloor(0d) : sheet.PointAt(0.22d, 0.2d);
-        Point3d right = floor ? OnFloor(1d) : sheet.PointAt(0.78d, 0.2d);
-        Handle handle = floor ? Handles.Along(traveled, new Ray3d(origin, along / scale)) : Handles.Along(traveled, new LineCurve(left, right));
-        return handle with {
-            Grip = handle.Grip with { Readout = Some<Readout>(label(Quantities.From(at, unit), first)) },
-            Beside = [
-                new WidgetPart(new Primitive.Path(left, right)) {
-                    Role = WidgetRole.Line,
-                    Style = new WidgetStyle { Width = Some<Scalar>(4d), Cover = 1.5d },
-                },
-            ],
-        };
-    }
 
     internal static bool IsDistanceEdge(UnitsNet.Length near, UnitsNet.Length far) => (float)far.Meters <= float.BitIncrement((float)near.Meters);
 

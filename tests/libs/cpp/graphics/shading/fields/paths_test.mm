@@ -1,5 +1,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +22,14 @@ namespace {
 
 using test::Tolerance;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Edge {
+    simd_double2 start;
+    simd_double2 control;
+    simd_double2 end;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto tree_of(std::span<const field_waypoint> waypoints) -> std::vector<std::uint32_t> {
@@ -38,6 +48,48 @@ auto closed(std::span<const simd_double2> corners, float smoothness) -> std::vec
         const auto at = corners[row % corners.size()];
         return on_page(at.x, at.y, row == 0UZ ? +field_none : static_cast<std::uint32_t>(row - 1UZ), smoothness);
     }) | std::ranges::to<std::vector>();
+}
+
+auto rectangle(simd_double2 low, simd_double2 high) -> std::vector<simd_double2> { return {low, {high.x, low.y}, high, {low.x, high.y}}; }
+
+auto outline(std::span<const simd_double2> corners) -> std::vector<Edge> {
+    return std::views::indices(corners.size()) | std::views::transform([&](std::size_t at) {
+        const auto next = corners[(at + 1UZ) % corners.size()];
+        return Edge{corners[at], 0.5 * (corners[at] + next), next};
+    }) | std::ranges::to<std::vector>();
+}
+
+auto tree_of(std::span<const std::vector<Edge>> outlines, double seam) -> std::vector<std::uint32_t> {
+    const auto packed = [](simd_double2 at) { return packed_float3{static_cast<float>(at.x), static_cast<float>(at.y), 0}; };
+    const auto leaves = std::views::indices(static_cast<std::uint32_t>(outlines.size()))
+                        | std::views::transform([&](std::uint32_t shape) {
+                              return outlines[shape] | std::views::transform([&, shape](const Edge& edge) {
+                                  const simd_double2 leaving = 0.5 * (edge.start + edge.control);
+                                  const simd_double2 arriving = 0.5 * (edge.control + edge.end);
+                                  const simd_double2 middle = 0.5 * (leaving + arriving);
+                                  const auto half = [&](simd_double2 start, simd_double2 control, simd_double2 end) {
+                                      return field_tree_leaf{
+                                          .start = packed(start),
+                                          .start_along = 0,
+                                          .control = packed(control),
+                                          .end_along = 0,
+                                          .end = packed(end),
+                                          .source = shape,
+                                          .widths = {},
+                                          .shares = {0, 1},
+                                          .contour = field_none
+                                      };
+                                  };
+                                  return std::array{half(edge.start, leaving, middle), half(middle, arriving, edge.end)};
+                              });
+                          })
+                        | std::views::join
+                        | std::views::join
+                        | std::ranges::to<std::vector>();
+    const auto count = static_cast<std::uint32_t>(leaves.size());
+    std::vector<std::uint32_t> held(field_outline_tree_size(count) / sizeof(std::uint32_t));
+    field_outline_tree_write(leaves.data(), count, static_cast<float>(seam), reinterpret_cast<field_tree*>(held.data()));
+    return held;
 }
 
 auto place(const packed_float3& at) -> simd_double3 { return {at.x, at.y, at.z}; }
@@ -126,6 +178,81 @@ TEST_CASE_METHOD(shading::Probes, "A stroke reads the corner ahead and the lengt
     CHECK(matches(extended[0], {14, 10.5, 0.5, right_angle}));
     CHECK(matches(extended[1], {14, 13.5, 0.5, right_angle}));
     CHECK(matches(read(6, field_stroke_reading_place)[2], {1.1, 1, 1, 1}));
+}
+
+TEST_CASE_METHOD(shading::Probes, "A point beside the border two units share lies inside its own", "[gpu][shading][paths]") {
+    const std::vector outlines{outline(rectangle({0, 0}, {1, 1})), outline(rectangle({1, 0}, {2, 1}))};
+    const std::vector points{packed_float3{0.9F, 0.5F, 0}, packed_float3{1.1F, 0.5F, 0}};
+    const auto found = probe<field_nearest>("nearest_probe", points.size(), tree_of(outlines, 1e-6F), points, std::views::single(packed_float2{INFINITY, 0}));
+    std::ranges::for_each(std::views::zip(std::views::indices(2U), found), [](const auto& pair) static {
+        const auto& [unit, answer] = pair;
+        CAPTURE(unit);
+        CHECK(answer.source == unit);
+        CHECK(Tolerance{.absolute = 1e-5}(static_cast<double>(answer.distance), -0.1));
+    });
+}
+
+TEST_CASE_METHOD(shading::Probes, "A point outside a shape stays outside where the shape is thinner than its seam or ends in a cusp", "[gpu][shading][paths]") {
+    struct Row {
+        std::vector<Edge> outline;
+        packed_float3 point;
+        double distance;
+    };
+
+    constexpr double seam = 0x1p-7;
+    constexpr double thin = 0.5 * seam;
+    const auto sliver = outline(rectangle({0, 0}, {10, thin}));
+    const std::vector<Edge> cusp{{{-1, -1}, {-0.5, 0}, {0, 0}}, {{0, 0}, {-0.5, 0}, {-1, 1}}, {{-1, 1}, {-1, 0}, {-1, -1}}};
+    const std::vector<Edge> notch{{{0, 0}, {-0.5, 0}, {-1, -1}}, {{-1, -1}, {0, -1}, {1, -1}}, {{1, -1}, {1, 0}, {1, 1}}, {{1, 1}, {0, 1}, {-1, 1}}, {{-1, 1}, {-0.5, 0}, {0, 0}}};
+    const auto [shape, point, distance] = GENERATE_COPY(values<Row>({
+        {sliver, {3.3F, 1, 0}, 1 - thin},
+        {sliver, {3.3F, -1, 0}, 1},
+        {sliver, {5, 1, 0}, 1 - thin},
+        {sliver, {11, 1, 0}, std::hypot(1, 1 - thin)},
+        {sliver, {11, 0, 0}, 1},
+        {cusp, {0.1F, 0.05F, 0}, std::hypot(0.1, 0.05)},
+        {cusp, {0.1F, -0.05F, 0}, std::hypot(0.1, 0.05)},
+        {cusp, {0.1F, 0, 0}, 0.1},
+        {notch, {0.1F, 0.05F, 0}, -std::hypot(0.1, 0.05)},
+        {notch, {0.1F, -0.05F, 0}, -std::hypot(0.1, 0.05)},
+        {notch, {0.1F, 0, 0}, -0.1},
+    }));
+    CAPTURE(point.x, point.y);
+    const auto found = probe<field_nearest>("nearest_probe", 1, tree_of(std::array{shape}, seam), std::vector{point}, std::views::single(packed_float2{INFINITY, 0})).front();
+    CHECK(Tolerance{.absolute = 1e-5}(static_cast<double>(found.distance), distance));
+}
+
+TEST_CASE("Bends lie between the stations of a fork, on its sheet, and are measured along their own way", "[shading][paths]") {
+    const auto depth = GENERATE(0U, 1U, 5U);
+    CAPTURE(depth);
+    const std::array given{
+        field_branch_station{.position = {.x = 0, .y = 0, .z = 0}, .radius = 0.4F},
+        field_branch_station{.position = {.x = 0, .y = 8, .z = 0}, .radius = 0.2F, .arrival = 8, .parent = 1},
+        field_branch_station{.position = {.x = 6, .y = 8, .z = 0}, .radius = 0.2F, .arrival = 14, .parent = 2},
+        field_branch_station{.position = {.x = 0, .y = 11, .z = 0}, .radius = 0, .arrival = 11, .parent = 2, .order = 1}
+    };
+    const field_branch_bends bends{.displacement = 0.3F, .roughness = 0.6F, .depth = depth, .drift = 0, .facing = {.x = 0, .y = 0, .z = 1}, .seed = {.seed = 7, .draw = 0, .stream = 0}};
+    std::vector<field_branch_station> bent(field_branches_bend(given.data(), given.size(), &bends, nullptr, 0));
+    const auto pieces = std::size_t{1} << depth;
+    REQUIRE(bent.size() == 1 + (3 * pieces));
+    REQUIRE(field_branches_bend(given.data(), given.size(), &bends, bent.data(), bent.size()) == bent.size());
+
+    std::ranges::for_each(std::views::indices(given.size()), [&](std::size_t row) {
+        const auto& kept = bent[row * pieces];
+        CAPTURE(row);
+        CHECK((kept.position.x == given[row].position.x && kept.position.y == given[row].position.y));
+        CHECK_THAT(kept.radius, Catch::Matchers::WithinAbs(given[row].radius, 1e-6));
+        CHECK(kept.order == given[row].order);
+    });
+    CHECK(bent[1 + (2 * pieces)].parent == 1 + pieces);
+    std::ranges::for_each(std::views::indices(bent.size()) | std::views::drop(1), [&](std::size_t row) {
+        const auto& to = bent[row];
+        CAPTURE(row);
+        REQUIRE((to.parent > 0U && to.parent <= row));
+        const auto& from = bent[to.parent - 1U];
+        CHECK(to.position.z == 0.0F);
+        CHECK_THAT(double(to.distance) - double(from.distance), Catch::Matchers::WithinRel(std::hypot(double(to.position.x) - from.position.x, double(to.position.y) - from.position.y), 1e-3));
+    });
 }
 
 }

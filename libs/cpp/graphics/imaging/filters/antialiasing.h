@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/imaging/color/luminance.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -16,7 +17,7 @@ enum : uint32_t { edge_search_limit = 255U };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Antialias {
-    packed_float3 luminance MEANING("Share of each channel in luminance");
+    Light_weights light MEANING("Shares of the channels in the light whose steps are edges");
     float threshold MEANING("Contrast of display codes above which a step is an edge");
     uint32_t search MEANING("Pixels walked along an edge to find its ends");
     uint32_t encoded MEANING("1 for a picture in display codes, 0 for linear light");
@@ -28,9 +29,9 @@ static_assert(sizeof(Antialias) == 24U && alignof(Antialias) == 4U);
 
 #ifdef __METAL_VERSION__
 static inline auto edge_signal(const float4 color, const Antialias record) -> float2 {
-    const float coverage = translucency(color.a);
+    const float coverage = association(color.a);
     const float3 straight = color.rgb / coverage;
-    return float2(metal::dot(record.encoded != 0U ? straight : srgb_encoded(straight), float3(record.luminance)) * coverage, color.a);
+    return float2(record.light(record.encoded != 0U ? straight : srgb_encoded(straight)) * coverage, color.a);
 }
 
 struct Light_mix {

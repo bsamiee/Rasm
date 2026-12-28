@@ -19,16 +19,16 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/text.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/text.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/lettering.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/lists.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 
@@ -120,10 +120,9 @@ auto replay_list(std::span<const std::uint8_t> bytes) -> std::expected<bool, Mis
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t*, std::size_t);
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t length) {
-    const auto outcome = rhino::values::elements_of(bytes, length)
-                             .transform_error([](rhino::values::Rhino_error) static { return rhino::widgets::drawing::Mismatch::input; })
-                             .and_then(rhino::widgets::drawing::replay_list);
-    const auto fail = [](rhino::widgets::drawing::Mismatch mismatch) static -> int {
+    const auto outcome =
+        rhino::values::elements_of(bytes, length).transform_error([](rhino::values::Rhino_error) static { return rhino::widgets::Mismatch::input; }).and_then(rhino::widgets::replay_list);
+    const auto fail = [](rhino::widgets::Mismatch mismatch) static -> int {
         std::println(stderr, "Display list mismatch: {}", magic_enum::enum_name(mismatch));
         std::abort();
     };

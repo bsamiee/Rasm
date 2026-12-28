@@ -1,17 +1,17 @@
 #pragma once
 
-#include "graphics/shading/random/hash.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/camera.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/stars.h"
-#include "graphics/shading/varying.h"
+#include "graphics/shading/textures.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Fog_layer {
     metal_varying_parameters density;
-    metal_depth_view view;
+    shading_camera_view view;
     metal_noise_source_parameters noise;
     metal_packed_float3x2 frame;
     metal_seed_parameters seed;
@@ -47,9 +47,9 @@ typedef struct Starfield_layer {
     uint32_t reserved;
 } Starfield_layer;
 
-static_assert(sizeof(Fog_layer) == 408U && alignof(Fog_layer) == 8U);
+static_assert(sizeof(Fog_layer) == 392U && alignof(Fog_layer) == 8U);
 static_assert(__builtin_offsetof(Fog_layer, density) == 0U && __builtin_offsetof(Fog_layer, view) == 16U);
-static_assert(__builtin_offsetof(Fog_layer, variation) == 368U && __builtin_offsetof(Fog_layer, falloff) == 372U);
+static_assert(__builtin_offsetof(Fog_layer, variation) == 352U && __builtin_offsetof(Fog_layer, falloff) == 356U);
 static_assert(sizeof(Starfield_layer) == 1120U && alignof(Starfield_layer) == 8U);
 
 #ifdef __METAL_VERSION__
@@ -58,8 +58,8 @@ static_assert(sizeof(Starfield_layer) == 1120U && alignof(Starfield_layer) == 8U
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <uint Most = metal_star_budget, typename Sky, typename Read, typename Read_cluster, typename Palette>
-[[gnu::always_inline]] static inline auto starfield_radiance(const Sky& sky, const float2 at, const float pixel, const uint colors, const Read read, const Read_cluster read_cluster, const Palette palette)
-    -> float3 {
+[[gnu::always_inline]] static inline auto starfield_radiance(
+    const Sky& sky, const float2 at, const float pixel, const uint colors, const Read read, const Read_cluster read_cluster, const Palette palette) -> float3 {
     const metal_star_parameters stars = sky.stars;
     const metal_scatter_parameters elements = stars.population.elements;
     const uint field = seeded(elements.seed);
@@ -71,7 +71,7 @@ template <uint Most = metal_star_budget, typename Sky, typename Read, typename R
     const auto whole = with<&metal_scatter_parameters::density>(elements, with<&metal_varying_parameters::value>(elements.density, 1.0F));
     const float body = aligned ? metal::saturate(scatter_density(whole, read, at)) : 1.0F;
     const auto cloud = [&](const metal_noise_source_parameters source, const uint lane)
-                           __attribute__((always_inline)) { return metal::saturate(noise_sample(source, float4(at, 0.0F, 0.0F), branch(field, lane), pixel).value); };
+                           __attribute__((always_inline)) { return metal::saturate(noise_sample<float>(source, float4(at, 0.0F, 0.0F), branch(field, lane), pixel)); };
     const auto envelope = [&](const metal_table_texture mask, const float influence) { return metal::mix(1.0F, body, influence) * (metal::is_null_texture(mask) ? 1.0F : coverage_read(mask, uv)); };
     const auto emission = [&] {
         const float weight = envelope(sky.nebula_mask, sky.nebula_alignment);

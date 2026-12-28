@@ -1,20 +1,22 @@
 using System.Globalization;
 using Darkroom.Pictures;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Film;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.Skia;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 
 namespace Darkroom.Grading;
 
@@ -149,14 +151,11 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                             _ => true,
                         }))
                     }).IfNone(view)))) { Settable = picture.IsSome };
-            return new(label) {
-                Picture = picture.Filter(_ => shown),
-                Presentation = Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(parts =>
-                    new EffectPlate(Caption(label, note, enabled, visibility, Open(layer, label).ToSeq()),
-                        parts.Picture, aspect, enabled, near, selected) {
-                        Inspection = inspection.Filter(_ => shown).Map(run => (run, inspect)),
-                    }),
-            };
+            return new Item<Layer>(label).Styled(picture: picture.Filter(_ => shown), presentation: Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(parts =>
+                new EffectPlate(Caption(label, note, enabled, visibility, Open(layer, label).ToSeq()),
+                    parts.Picture, aspect, enabled, near, selected) {
+                    Inspection = inspection.Filter(_ => shown).Map(run => (run, inspect)),
+                }));
         }
 
         Option<View> Open(Layer layer, string label)
@@ -166,7 +165,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
             };
 
         View Button(string label, string icon, IO<Unit> run)
-            => Form.Button(Row.Run<Workspace>(label, _ => run) with { Name = None, Help = label, Icon = Overlays.IconFor(icon) }, snapshot);
+            => Form.Button(Row.Run<Workspace>(label, _ => run).Styled(icon: Overlays.IconFor(icon)) with { Name = None, Help = label }, snapshot);
     }
 
     private static View Caption(string label, Option<string> note, bool enabled, Bound<bool> visibility, Seq<View> tools) {
@@ -180,7 +179,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                     Shape = new Shape.Capsule(),
                     Strokes = enabled ? [] : Seq(new Stroke(ink)),
                     Fills = enabled ? Seq<Paint>(new Paint.Solid(ink)) : [],
-                    Lengths = [(LengthProperty.Stroke, new Metric.Stems(1f))],
+                    Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })],
                 })])
                 },
             },
@@ -188,7 +187,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                 new Text(label) { Role = TypeRole.Label, MaxLines = 2 },
                 .. note.Map<View>(static text => new Text(text) { Role = TypeRole.Note, MaxLines = 3 }).ToSeq(),
                 new Flex(PhysicalAxis.Horizontal, Conversions.Present<View>(visibility.Settable, new Toggle(visibility) {
-                    Key = visibility.Key, Form = ControlForm.Check,
+                    Key = visibility.Key, Kind = ControlKind.Check,
                     Behavior = Behavior.None with { Help = new Text(visibility.Name) },
                 }).ToSeq() + tools) { Gap = Gap.Inner },
             ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal)) {
@@ -216,7 +215,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                 ViewportComparison = selected ? None : view.ViewportComparison,
             }))) { Settable = true };
         return new Toggle(current) {
-            Key = current.Key, Form = ControlForm.Button,
+            Key = current.Key, Kind = ControlKind.Button,
             Content = [new Text(label)],
             Behavior = Behavior.None with { Help = new Text(label) },
         };

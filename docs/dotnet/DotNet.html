@@ -245,7 +245,7 @@ h2, h3 { break-after: avoid; }
 <li><a href="#01-versions" id="toc-01-versions"><span class="num">01</span> Versions</a></li>
 <li><a href="#02-closed_values" id="toc-02-closed_values"><span class="num">02</span> Closed values</a></li>
 <li><a href="#03-construction_and_binding" id="toc-03-construction_and_binding"><span class="num">03</span> Construction and binding</a></li>
-<li><a href="#04-expression_trees" id="toc-04-expression_trees"><span class="num">04</span> Expression trees</a></li>
+<li><a href="#04-queries_and_trees" id="toc-04-queries_and_trees"><span class="num">04</span> Queries and trees</a></li>
 <li><a href="#05-source_generators" id="toc-05-source_generators"><span class="num">05</span> Source generators</a></li>
 <li><a href="#06-streams" id="toc-06-streams"><span class="num">06</span> Streams</a></li>
 <li><a href="#07-async" id="toc-07-async"><span class="num">07</span> Async</a></li>
@@ -347,9 +347,9 @@ h2, h3 { break-after: avoid; }
 <section id="02-closed_values" class="level2">
 <h2><span class="num">02</span> <a href="#02-closed_values">Closed values</a></h2>
 <p>Closed records hold states that share a base, and unions join types that exist already:</p>
-<div class="sourceCode" id="cb1"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Ack</span><span class="op">(</span><span class="dt">uint</span> Sequence<span class="op">);</span></span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Resend</span><span class="op">(</span><span class="dt">uint</span> Expected<span class="op">);</span></span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Reject</span><span class="op">(</span><span class="dt">int</span> Code<span class="op">);</span></span>
+<div class="sourceCode" id="cb1"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Ack</span><span class="op">(</span><span class="dt">uint</span> Sequence<span class="op">);</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Resend</span><span class="op">(</span><span class="dt">uint</span> Expected<span class="op">);</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Reject</span><span class="op">(</span><span class="dt">int</span> Code<span class="op">);</span></span>
 <span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> union <span class="fu">Reply</span><span class="op">(</span>Ack<span class="op">,</span> Resend<span class="op">,</span> Reject<span class="op">);</span></span>
 <span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> closed record Link <span class="op">{</span></span>
 <span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Open</span><span class="op">(</span><span class="dt">uint</span> Next<span class="op">)</span> <span class="op">:</span> Link<span class="op">;</span></span>
@@ -372,6 +372,7 @@ h2, h3 { break-after: avoid; }
 <p>Unions:</p>
 <ul>
 <li>Generated unions hold one <code>object?</code>, so a value type boxes when it enters and a pattern unboxes it</li>
+<li>Types declared for a union are sealed records, as a struct gains nothing there</li>
 <li><code>default(Reply)</code> holds no case and throws in a <code>switch</code> with no <code>null</code> arm, which the compiler does not report</li>
 <li>Cases match by the type of the value held, so give 2 roles of one scalar 2 types</li>
 <li><code>Reply?</code> adds an outer absence, and a <code>null</code> arm matches both that and an empty union</li>
@@ -397,7 +398,9 @@ h2, h3 { break-after: avoid; }
 <li>Members of a type win over extensions, so an extension stops being called once a rebuilt type gains that member</li>
 <li>Arrays convert to spans during binding, so an added span overload takes calls an <code>IEnumerable&lt;T&gt;</code> overload served before</li>
 <li><code>[OverloadResolutionPriority]</code> picks between applicable overloads of one type</li>
-<li>Type parameters that appear in a constraint alone need explicit arguments at the call</li>
+<li>Type parameters that appear in a constraint alone need explicit arguments at the call, as inference reads neither constraints nor the target</li>
+<li>Lambdas returning a value on one path and an error on another state their result (<code>static Fin&lt;int&gt; (row) =&gt; …</code>), as no common type is inferred</li>
+<li>Attributes on a record parameter stay on the parameter. <code>[property: JsonPropertyName(&quot;data&quot;)]</code> reaches the property a serializer reads</li>
 <li><code>scoped</code> keeps a reference inside a call, and <code>[UnscopedRef]</code> lets a struct member return a reference to its own storage</li>
 <li>Readonly receivers copy a struct before a member not marked <code>readonly</code></li>
 <li>Interpolated string handlers can skip holes, and <code>[Conditional]</code> skips arguments, so neither holds a call the program needs</li>
@@ -406,8 +409,14 @@ h2, h3 { break-after: avoid; }
 <p><a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/collection-expression-arguments.md">Collection arguments</a> · <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/extension-indexers.md">Extension indexers</a> · <a href="https://github.com/dotnet/csharplang/blob/main/proposals/csharp-14.0/first-class-span-types.md">Span conversions</a> · <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/ref-struct">Ref safety</a></p>
 </div>
 </section>
-<section id="04-expression_trees" class="level2">
-<h2><span class="num">04</span> <a href="#04-expression_trees">Expression trees</a></h2>
+<section id="04-queries_and_trees" class="level2">
+<h2><span class="num">04</span> <a href="#04-queries_and_trees">Queries and trees</a></h2>
+<p>Query clauses become lambdas passed to <code>Select</code> and <code>SelectMany</code> of the source&#39;s type:</p>
+<ul>
+<li>First source of a query runs while the query is built, and every later one inside a lambda. Over <code>IO</code>, put a host read there in <code>IO.lift</code></li>
+<li>Spans, <code>ref</code> locals, and <code>in</code> parameters cannot enter a clause, as no lambda holds them</li>
+<li><code>let</code> is a <code>Select</code> that runs once per element in process, and a provider translating the query can repeat its expression</li>
+</ul>
 <p>Libraries that read a member selector (<code>static state =&gt; state.Name</code>) receive a tree, never a compiled function:</p>
 <ul>
 <li>Reuse the <code>ParameterExpression</code> objects a body already names. New parameters of the same name are unbound</li>
@@ -449,9 +458,9 @@ h2, h3 { break-after: avoid; }
 <section id="06-streams" class="level2">
 <h2><span class="num">06</span> <a href="#06-streams">Streams</a></h2>
 <p>Bytes arrive in segments of any size, so a decoder returns what it read and how far it looked:</p>
-<div class="sourceCode" id="cb3"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Frame</span><span class="op">(</span><span class="dt">short</span> Channel<span class="op">,</span> <span class="dt">int</span> Reading<span class="op">);</span></span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Need</span><span class="op">(</span><span class="dt">long</span> Bytes<span class="op">);</span></span>
-<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> record <span class="kw">struct</span> <span class="fu">Unknown</span><span class="op">(</span><span class="dt">byte</span> Kind<span class="op">);</span></span>
+<div class="sourceCode" id="cb3"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Frame</span><span class="op">(</span><span class="dt">short</span> Channel<span class="op">,</span> <span class="dt">int</span> Reading<span class="op">);</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Need</span><span class="op">(</span><span class="dt">long</span> Bytes<span class="op">);</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">sealed</span> record <span class="fu">Unknown</span><span class="op">(</span><span class="dt">byte</span> Kind<span class="op">);</span></span>
 <span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">readonly</span> union <span class="fu">FrameRead</span><span class="op">(</span>Frame<span class="op">,</span> Need<span class="op">,</span> Unknown<span class="op">);</span></span>
 <span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="kw">internal</span> <span class="kw">static</span> <span class="kw">class</span> Frames <span class="op">{</span></span>
 <span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="dt">const</span> <span class="dt">byte</span> Kind <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
@@ -480,8 +489,10 @@ h2, h3 { break-after: avoid; }
 <li>Results hold copied values, so the pipe takes its buffer back before anyone awaits further work</li>
 <li><code>examined</code> reaches the end only when the frame is short. Reporting complete bytes as examined leaves them unread until more arrive</li>
 <li><code>Need</code> at the end of input tells a clean end from a truncated frame by its size</li>
+<li>Input that ended can still hold whole frames, so the caller reads on until <code>Need</code></li>
 <li><code>FirstSpan</code> alone misreads a frame crossing 2 segments</li>
 <li><code>BinaryPrimitives</code> states byte order, and <code>MemoryMarshal.Cast</code> takes the machine&#39;s order and alignment</li>
+<li>Spans end with their call, as no field, lambda, <code>await</code>, or iterator holds one. Methods returning <code>IO</code> or a task take <code>ReadOnlyMemory&lt;T&gt;</code></li>
 <li>Pooled buffers can be longer than asked, so read the logical length, and drop each view before the release</li>
 <li><code>IBufferWriter&lt;T&gt;.GetSpan</code> ends its loan at <code>Advance</code>. Ask again for the next write</li>
 </ul>
@@ -519,6 +530,7 @@ h2, h3 { break-after: avoid; }
 <span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
 <ul>
 <li>Each case needs its <code>JsonDerivedType</code> row, as an unlisted one fails when written</li>
+<li>Stored keys, ids, and random seeds never derive from the name of a type, as a rename then changes saved files and pictures</li>
 <li><code>[GenerateShape(InferClosedTypePolymorphism = true)]</code> derives the cases of a closed record for PolyType readers, MessagePack included</li>
 <li>Smart enums and value objects write their key through generated converters, and reading runs their validation</li>
 <li>Unions carry no discriminator, so a reader tells their cases apart by token kind or by property names no other case has</li>
@@ -536,6 +548,7 @@ h2, h3 { break-after: avoid; }
 <li><code>CreateChecked</code> throws past the range, <code>CreateSaturating</code> stops at its bound, and <code>CreateTruncating</code> keeps the low bits</li>
 <li><code>FusedMultiplyAdd</code> rounds once where <code>a * b + c</code> rounds twice. Use one form for a vector pass and its scalar tail, or their results differ</li>
 <li>Sums of integers widen before they multiply, and <code>Int128</code> holds sums of squares of any <code>int</code> sequence</li>
+<li>Passes over bands join count, sum, and sum of squares, and divide once at the end, as a mean of band means weighs each band alike</li>
 <li><code>TensorPrimitives</code> covers named operations over spans. Write a kernel with <code>Vector128&lt;T&gt;</code> or wider where none fits</li>
 <li><code>Vector&lt;T&gt;</code> takes the machine&#39;s width, so a layout or test that assumes a count uses a fixed-width type</li>
 <li><code>Avx2.IsSupported</code> and <code>AdvSimd.IsSupported</code> guard their own calls, and the portable vector types need no guard</li>
@@ -561,19 +574,34 @@ h2, h3 { break-after: avoid; }
 </section>
 <section id="11-native_calls" class="level2">
 <h2><span class="num">11</span> <a href="#11-native_calls">Native calls</a></h2>
-<p>C headers bind through ClangSharp at build, as <a href="../DotNet.md">DotNet</a> lists, and <code>[LibraryImport]</code> declares a call no header here owns:</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">internal</span> <span class="kw">static</span> <span class="kw">partial</span> <span class="kw">class</span> Posix <span class="op">{</span></span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="op">[</span><span class="fu">LibraryImport</span><span class="op">(</span><span class="st">&quot;libc&quot;</span><span class="op">,</span> EntryPoint <span class="op">=</span> <span class="st">&quot;read&quot;</span><span class="op">,</span> SetLastError <span class="op">=</span> <span class="kw">true</span><span class="op">)]</span></span>
-<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="kw">static</span> <span class="kw">unsafe</span> partial nint <span class="fu">Read</span><span class="op">(</span><span class="dt">int</span> descriptor<span class="op">,</span> <span class="dt">byte</span><span class="op">*</span> buffer<span class="op">,</span> nuint count<span class="op">);</span></span>
-<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">internal</span> <span class="kw">static</span> <span class="kw">unsafe</span> nint <span class="fu">ReadInto</span><span class="op">(</span><span class="dt">int</span> descriptor<span class="op">,</span> Span<span class="op">&lt;</span><span class="dt">byte</span><span class="op">&gt;</span> destination<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">fixed</span> <span class="op">(</span><span class="dt">byte</span><span class="op">*</span> start <span class="op">=</span> destination<span class="op">)</span></span>
-<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>            <span class="kw">return</span> <span class="fu">Read</span><span class="op">(</span>descriptor<span class="op">,</span> start<span class="op">,</span> <span class="op">(</span>nuint<span class="op">)</span>destination<span class="op">.</span><span class="fu">Length</span><span class="op">);</span></span>
-<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>C headers bind through ClangSharp at build, as <a href="../DotNet.md">DotNet</a> lists, and one public type owns each object native code hands out. <code>[LibraryImport]</code> declares a call no header here owns:</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode csharp"><code class="sourceCode cs"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span> <span class="kw">sealed</span> <span class="kw">unsafe</span> <span class="kw">class</span> DistanceField <span class="op">:</span> IDisposable <span class="op">{</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="kw">readonly</span> NativeResource _field<span class="op">;</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">private</span> <span class="fu">DistanceField</span><span class="op">(</span>nint opened<span class="op">)</span> <span class="op">=&gt;</span> _field <span class="op">=</span> <span class="kw">new</span><span class="op">(</span>opened<span class="op">,</span> <span class="kw">static</span> address <span class="op">=&gt;</span> NativeMethods<span class="op">.</span><span class="fu">distance_field_close</span><span class="op">((</span>distance_field<span class="op">*)</span>address<span class="op">));</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="kw">static</span> IO<span class="op">&lt;</span>DistanceField<span class="op">&gt;</span> <span class="fu">Open</span><span class="op">(</span>ReadOnlyMemory<span class="op">&lt;</span>Vector3<span class="op">&gt;</span> points<span class="op">)</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>        <span class="op">=&gt;</span> IO<span class="op">.</span><span class="fu">lift</span><span class="op">(()</span> <span class="op">=&gt;</span> <span class="op">{</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>            distance_field<span class="op">*</span> opened <span class="op">=</span> <span class="kw">null</span><span class="op">;</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>            <span class="kw">using</span> PinnedMemory pinned <span class="op">=</span> <span class="kw">new</span><span class="op">();</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>            <span class="kw">return</span> NativeMethods<span class="op">.</span><span class="fu">distance_field_open</span><span class="op">(</span>pinned<span class="op">.</span><span class="fu">Of</span><span class="op">(</span>points<span class="op">),</span> <span class="op">(</span>nuint<span class="op">)</span>points<span class="op">.</span><span class="fu">Length</span><span class="op">,</span> <span class="op">&amp;</span>opened<span class="op">)</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>                <span class="op">.</span><span class="fu">ToFin</span><span class="op">(</span>points<span class="op">.</span><span class="fu">Length</span><span class="op">,</span> <span class="op">(</span>nint<span class="op">)</span>opened<span class="op">).</span><span class="fu">Map</span><span class="op">(</span><span class="kw">static</span> made <span class="op">=&gt;</span> <span class="kw">new</span> <span class="fu">DistanceField</span><span class="op">(</span>made<span class="op">));</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>        <span class="op">});</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> IO<span class="op">&lt;</span>ReadOnlyMemory<span class="op">&lt;</span><span class="dt">float</span><span class="op">&gt;&gt;</span> <span class="fu">Distances</span><span class="op">(</span>ReadOnlyMemory<span class="op">&lt;</span>Vector3<span class="op">&gt;</span> at<span class="op">)</span></span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">=&gt;</span> IO<span class="op">.</span><span class="fu">lift</span><span class="op">(()</span> <span class="op">=&gt;</span> <span class="op">{</span></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>            <span class="dt">float</span><span class="op">[]</span> distances <span class="op">=</span> <span class="kw">new</span> <span class="dt">float</span><span class="op">[</span>at<span class="op">.</span><span class="fu">Length</span><span class="op">];</span></span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>            <span class="kw">using</span> PinnedMemory pinned <span class="op">=</span> <span class="kw">new</span><span class="op">();</span></span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>            <span class="kw">return</span> _field<span class="op">.</span><span class="fu">Retained</span><span class="op">(</span>address <span class="op">=&gt;</span> NativeMethods<span class="op">.</span><span class="fu">distance_field_read</span><span class="op">((</span>distance_field<span class="op">*)</span>address<span class="op">,</span> pinned<span class="op">.</span><span class="fu">Of</span><span class="op">(</span>at<span class="op">),</span> <span class="op">(</span>nuint<span class="op">)</span>at<span class="op">.</span><span class="fu">Length</span><span class="op">,</span> pinned<span class="op">.</span><span class="fu">Of</span><span class="op">&lt;</span><span class="dt">float</span><span class="op">&gt;(</span>distances<span class="op">))</span></span>
+<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>                <span class="op">.</span><span class="fu">ToFin</span><span class="op">(</span>at<span class="op">.</span><span class="fu">Length</span><span class="op">,</span> <span class="op">(</span>ReadOnlyMemory<span class="op">&lt;</span><span class="dt">float</span><span class="op">&gt;)</span>distances<span class="op">));</span></span>
+<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>        <span class="op">});</span></span>
+<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a>    <span class="kw">public</span> <span class="dt">void</span> <span class="fu">Dispose</span><span class="op">()</span> <span class="op">=&gt;</span> _field<span class="op">.</span><span class="fu">Dispose</span><span class="op">();</span></span>
+<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>ToFin</code> maps each status to the assembly&#39;s reason in one <code>switch</code> and yields the value on success alone.</p>
 <ul>
 <li><code>fixed</code> holds an address for the call alone. Memory native code keeps is native or pinned until it reports completion</li>
 <li><code>long</code> in C is 32 bits on Windows and 64 on macOS and Linux, and a C <code>bool</code> is one byte. Take widths from the header</li>
-<li><code>SafeHandle</code> counts references around each call, so a close on another thread waits for calls in progress</li>
+<li><code>NativeResource</code> and <code>PinnedMemory</code> compile into each project binding a library. <code>Retained</code> counts the handle around a call, as generated bindings take raw pointers</li>
+<li><code>SafeHandle</code> parameters of a <code>[LibraryImport]</code> are counted without it, and a close on another thread waits for counted calls</li>
+<li>Objects whose native memory points into another&#39;s name it as their <code>owner</code>, which holds a counted reference until their own release</li>
+<li>Pointers are no type arguments, so one crosses <code>Fin</code>, <code>Func</code>, and tuples as <code>nint</code></li>
 <li><code>[UnmanagedCallersOnly]</code> methods end the process when an exception leaves them</li>
 <li>Callbacks, their context, and the thread they need stay alive until the library confirms removal</li>
 <li><code>SuppressGCTransition</code> suits calls under a microsecond that never block or call back</li>

@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Drawing;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Storage.Files;
@@ -26,113 +25,74 @@ public enum RhinoMode {
     Interface = 1,
 }
 
-internal sealed class RhinoFaults(Func<Option<string>> alertLog) {
-    internal static RhinoFaults Current { get; } = new(static () => RhinoPlatform.AlertLog);
+internal static class RhinoFaults {
+    private static readonly Lock s_gate = new();
+    private static Seq<Exception> s_reported = [];
+    private static int s_read;
 
-    private readonly Lock _reader = new();
-    private long _seen;
-    private ImmutableArray<Exception> _faults = [];
+    internal static Option<string> AlertLog { private get; set; }
 
-    internal bool Pending {
+    internal static bool Pending {
         get {
-            lock (_reader)
-                return !_faults.IsEmpty || UnreadLog.IsSome;
+            lock (s_gate)
+                return !s_reported.IsEmpty || Unread().Length > 0;
         }
     }
 
-    private Option<FileInfo> UnreadLog => alertLog().Map(static path => new FileInfo(path)).Filter(log => log.Exists && log.Length > _seen);
+    internal static void Reported(string source, Exception exception) {
+        lock (s_gate)
+            s_reported = s_reported.Add(new InvalidOperationException(source, exception));
+    }
 
-    internal void Reported(string source, Exception exception) => ImmutableInterlocked.Update(ref _faults, static (held, raised) => held.Add(raised), new InvalidOperationException(source, exception));
-
-    internal IO<Unit> Checked(string phase, Action<string> write)
+    internal static IO<Unit> Checked(string phase, Action<string> write)
         => IO.lift(static () => RhinoApp.CapturedCommandWindowStrings(clearBuffer: true)).OnMainThread
             .Bind(captured => IO.lift(() => toSeq(captured).Iter(write)))
             .Ensuring(IO.lift(() => Check(phase)));
 
-    internal Unit Check(string phase, bool final = false)
-        => Drained(final) switch {
-            { IsEmpty: true } => unit,
-            var raised => throw new InvalidOperationException($"Rhino reported faults {phase}.", new AggregateException(raised)),
-        };
-
-    private Seq<Exception> Drained(bool final) {
-        lock (_reader) {
-            Seq<Exception> alerts = Try.lift(() => UnreadLog.Match(Some: log => ReadAlerts(log, final), None: static () => Seq<Exception>())).Run()
-                .IfFail(static error => Seq<Exception>(new IOException("Could not read Rhino's alert log.", error.ToException())));
-            return toSeq(ImmutableInterlocked.InterlockedExchange(ref _faults, [])) + alerts;
+    internal static Unit Check(string phase) {
+        lock (s_gate) {
+            string[] alerts = Unread();
+            Seq<Exception> raised = s_reported + toSeq(alerts).Map(static Exception (alert) => new InvalidOperationException(alert));
+            (s_reported, s_read) = ([], s_read + alerts.Length);
+            return raised.IsEmpty ? unit : throw new InvalidOperationException($"Rhino reported faults {phase}.", new AggregateException(raised));
         }
     }
 
-    private Seq<Exception> ReadAlerts(FileInfo log, bool final) {
-        using FileStream stream = log.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        byte[] records = GC.AllocateUninitializedArray<byte>(checked((int)(stream.Length - _seen)));
-        stream.Position = _seen;
-        stream.ReadExactly(records);
-        int end = records.AsSpan().LastIndexOf((byte)'\n') + 1;
-        _seen += final ? records.Length : end;
-        Seq<Exception> complete = toSeq(Encoding.UTF8.GetString(records, 0, end).Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            .Map(static alert => (Exception)new InvalidOperationException(alert));
-        return final && end < records.Length
-            ? complete.Add(new InvalidDataException($"Rhino's final alert record was incomplete. {Encoding.UTF8.GetString(records.AsSpan(end))}"))
-            : complete;
-    }
+    private static string[] Unread() => AlertLog.Filter(File.Exists).Match(Some: static log => File.ReadAllLines(log)[s_read..], None: static () => []);
 }
 
 internal sealed class RhinoStartup(Action revoked) {
-    private enum State { Starting, Permitted, Denied, Waiting, Licensed, Ended }
-
-    private readonly TaskCompletionSource<Unit> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
+    private readonly TaskCompletionSource<Unit> _licensed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Lock _gate = new();
-    private State _state;
+    private (bool Running, bool? Allowed) _state;
 
-    internal bool Ready => _completion.Task.IsCompletedSuccessfully;
+    internal bool Ready => _licensed.Task.IsCompletedSuccessfully;
 
-    internal void Initialized(bool canSave)
-        => Transition(state => (state, canSave) switch {
-            (State.Permitted, _) or (State.Starting, true) => State.Licensed,
-            (State.Starting or State.Denied, _) => State.Waiting,
-            _ => state,
-        });
+    internal Task<Unit> LicensedAsync(CancellationToken cancellation) => _licensed.Task.WaitAsync(cancellation);
 
-    internal void LicenseChanged(object? sender, LicenseStateChangedEventArgs args)
-        => Transition(state => (state, args.CallingRhinoCommonAllowed) switch {
-            (State.Ended, _) => State.Ended,
-            (State.Waiting or State.Licensed, true) => State.Licensed,
-            (State.Waiting or State.Licensed, false) => State.Waiting,
-            (_, true) => State.Permitted,
-            (_, false) => State.Denied,
-        });
+    internal void Initialized(bool canSave) => Transition(state => (true, state.Allowed ?? canSave));
 
-    private void Transition(Func<State, State> next) {
+    internal void LicenseChanged(object? sender, LicenseStateChangedEventArgs args) => Transition(state => (state.Running, args.CallingRhinoCommonAllowed));
+
+    internal Fin<Unit> Ended(Fin<Unit> outcome) {
+        Error failure = outcome.Match(
+            Succ: static _ => Error.New(new InvalidOperationException("Rhino stopped before licensed operations became available.")),
+            Fail: identity);
+        return _licensed.TrySetException(failure.ToException()) ? failure : outcome;
+    }
+
+    private void Transition(Func<(bool Running, bool? Allowed), (bool Running, bool? Allowed)> next) {
         lock (_gate) {
-            State previous = _state;
-            _state = next(previous);
-            _ = (previous, _state) switch {
-                (_, State.Licensed) => ignore(_completion.TrySetResult(unit)),
-                (State.Licensed, _) => fun(revoked)(),
+            bool licensed = _state is (true, true);
+            _state = next(_state);
+            _ = (licensed, _state is (true, true)) switch {
+                (false, true) => ignore(_licensed.TrySetResult(unit)),
+                (true, false) => fun(revoked)(),
                 _ => unit,
             };
         }
     }
-
-    internal Fin<Unit> Ended(Fin<Unit> outcome) {
-        lock (_gate) {
-            _state = State.Ended;
-            Option<Error> failure = _completion.Task.IsCompleted ? None : Some(outcome.Match(
-                Succ: static _ => Error.New(new InvalidOperationException("Rhino stopped before licensed operations became available.")),
-                Fail: identity));
-            return failure.Match(Some: error => {
-                _completion.SetException(error.ToException());
-                return error;
-            }, None: () => outcome);
-        }
-    }
-
-    internal Task<Unit> LicensedAsync(CancellationToken cancellation) => _completion.Task.WaitAsync(cancellation);
 }
-
-internal sealed record HostProfile(string[] Arguments, IO<Unit> Activate, IO<Unit> Restore);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -148,28 +108,26 @@ internal static partial class RhinoPlatform {
             ? value
             : throw new InvalidOperationException($"Runtime configuration option '{name}' is required.");
 
-    internal static partial Option<string> AlertLog { get; }
+    internal static partial void Prepare(string application);
 
-    internal static partial Action? Prepare(string application);
-
-    internal static partial HostProfile Profile(DirectoryInfo home, string hostKind);
+    internal static partial string[] Enter(DirectoryInfo home);
 
     internal static partial void RequestWindowedLicense();
 
-    internal static partial void Pump(RhinoCore core, Task work, string hostKind);
+    internal static partial void Pump(RhinoCore core, Task work);
 
     internal static partial void EndHostedProcess(int status);
 
     internal static partial RhinoDoc? Untitled();
 
-    internal static partial void Close(uint serial, string hostKind);
+    internal static partial void Close(uint serial);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static partial class RhinoProcess {
     private static readonly AsyncManualResetEvent s_requested = new();
-    private static readonly RhinoStartup s_booted = new(static () => RhinoFaults.Current.Reported(nameof(RhinoApp.LicenseStateChanged),
+    private static readonly RhinoStartup s_booted = new(static () => RhinoFaults.Reported(nameof(RhinoApp.LicenseStateChanged),
         new InvalidOperationException("Rhino no longer permits licensed operations.")));
     private static readonly TaskCompletionSource s_shutdownRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource<Fin<Unit>> s_stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -177,14 +135,14 @@ internal static partial class RhinoProcess {
 
     internal static bool Booted => s_booted.Ready;
 
-    internal static IO<Unit> Boot
-        => IO.liftAsync(static environment => {
-            s_requested.Set();
-            return s_booted.LicensedAsync(environment.Token);
-        });
+    internal static Task<Unit> BootAsync(CancellationToken cancellation) {
+        s_requested.Set();
+        return s_booted.LicensedAsync(cancellation);
+    }
 
-    internal static IO<T> Finished<T>(IO<T> work, string phase, Action<string> write)
-        => work.Ensuring(Calls.Each(Seq(Session.Close.OnMainThread, RhinoFaults.Current.Checked(phase, write), Stopped)));
+    internal static IO<Unit> Finished(string phase, Action<string> write)
+        => IO.lift(static () => Booted)
+            .Bind(booted => when(booted, Calls.Each(Seq(Session.Close.OnMainThread, RhinoFaults.Checked(phase, write), Stopped)).Map(unit)).As());
 
     internal static IO<Unit> StopRequested => IO.lift(static () => ignore(s_shutdownRequested.TrySetResult())).Uninterrupted;
 
@@ -198,7 +156,7 @@ internal static partial class RhinoProcess {
         }));
 
     internal static IO<Unit> Closed(RhinoDoc doc)
-        => IO.lift(() => doc.IsHeadless).Bind(headless => headless ? IO.lift(doc.Dispose) : IO.lift(() => RhinoPlatform.Close(doc.RuntimeSerialNumber, HostKind)));
+        => IO.lift(() => doc.IsHeadless).Bind(headless => headless ? IO.lift(doc.Dispose) : IO.lift(() => RhinoPlatform.Close(doc.RuntimeSerialNumber)));
 
     internal static (bool Valid, string Log) Audit(RhinoDoc doc) {
         using TextLog log = new();
@@ -234,75 +192,58 @@ internal static partial class RhinoProcess {
         => IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
             .Bind(static id => Calls.Accepted(() => PlugIn.LoadPlugIn(id)) >> IO.lift(() => Conversions.Required(PlugIn.Find(id))));
 
-    private static partial Task<int> RunAsync(string[] args, string launchDirectory);
+    private static partial Task<int> RunAsync(string[] args);
 
     [STAThread]
     private static int Main(string[] args) {
-        string launchDirectory = Environment.CurrentDirectory;
-        Action? release = RhinoPlatform.Prepare(RhinoPlatform.Option("RhinoApplication"));
-        try {
-            using JoinableTaskContext mainThread = new();
-            JoinableTask<int> run = mainThread.Factory.RunAsync(() => Task.Run(() => RunAsync(args, launchDirectory), CancellationToken.None));
-            _ = mainThread.Factory.Run(() => Task.WhenAny(s_requested.WaitAsync(CancellationToken.None), run.JoinAsync(CancellationToken.None)));
-            return run.Task.IsCompleted ? run.Join(CancellationToken.None) : RunHosted(run, launchDirectory);
-        } finally {
-            release?.Invoke();
-        }
+        RhinoPlatform.Prepare(RhinoPlatform.Option("RhinoApplication"));
+        using JoinableTaskContext mainThread = new();
+        JoinableTask<int> run = mainThread.Factory.RunAsync(() => Task.Run(() => RunAsync(args), CancellationToken.None));
+        _ = mainThread.Factory.Run(() => Task.WhenAny(s_requested.WaitAsync(CancellationToken.None), run.JoinAsync(CancellationToken.None)));
+        return run.Task.IsCompleted ? run.Join(CancellationToken.None) : RunHosted(run);
     }
 
-    private static int RunHosted(JoinableTask<int> run, string launchDirectory) {
-        Fin<HostProfile> profile = Profiled(launchDirectory);
-        Fin<Unit> outcome = s_booted.Ended(profile.Bind(active => Try.lift(() => Hosted(run.Task, active.Arguments)).Run()));
-        bool stranded = outcome.IsFail && Booted && !s_shutdownRequested.Task.IsCompleted && !run.Task.IsCompleted;
-        Fin<Unit> native = stranded ? outcome.MapFail(static error => Error.New(new InvalidOperationException(
-            $"The Rhino {HostKind} host faulted before its run requested shutdown.", error.ToException()))) : outcome;
+    private static int RunHosted(JoinableTask<int> run) {
+        TemporaryFolder home = new("rhino-");
+        Fin<Unit> native = s_booted.Ended(Try.lift(() => {
+            Environment.CurrentDirectory = home.FullName;
+            return Hosted(run.Task, RhinoPlatform.Enter(home.Root));
+        }).Run());
+        bool stranded = native.IsFail && Booted && !s_shutdownRequested.Task.IsCompleted && !run.Task.IsCompleted;
         _ = s_stopped.TrySetResult(native);
 
         Fin<int> runner = stranded ? 1 : Try.lift(() => run.Join(CancellationToken.None)).Run();
-        Fin<Unit> disposed = profile.Match(Succ: static active => active.Restore.RunSafe(), Fail: static _ => unit);
-        int status = (runner, native, disposed).Apply(static (code, _, _) => code).As().IfFail(error => {
+        Fin<Unit> removed = Try.lift(() => {
+            Environment.CurrentDirectory = AppContext.BaseDirectory;
+            home.Dispose();
+        }).Run();
+        int status = (runner, native, removed).Apply(static (code, _, _) => code).As().IfFail(error => {
             Console.Error.WriteLine(error.ToException());
             return runner.IfFail(1) switch { 0 => 1, var code => code };
         });
-        return profile.IsSucc ? Ended(status) : status;
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Fin<HostProfile> Profiled(string launchDirectory)
-        => IO.lift(static () => new TemporaryFolder(nameof(HostProfile) + "-")).Transferring(home => {
-            HostProfile profile = RhinoPlatform.Profile(home.Root, HostKind);
-            IO<Unit> restore = IO.lift(() => { Environment.CurrentDirectory = launchDirectory; }).Ensuring(profile.Restore);
-            return (IO.lift(() => { Environment.CurrentDirectory = home.FullName; }) >> profile.Activate)
-                .Ensuring(result => when(result.IsFail, restore))
-                .Map(_ => profile with { Restore = restore.Ensuring(IO.lift(home.Dispose)) });
-        }, static home => IO.lift(home.Dispose)).RunSafe();
-
-    private static Fin<Unit> Hosted(Task<int> run, string[] arguments) {
-        Fin<Unit> pumped;
-        Fin<Unit> disposed;
-        HostUtils.OnExceptionReport += RhinoFaults.Current.Reported;
-        try {
-            RhinoApp.LicenseStateChanged += s_booted.LicenseChanged;
-            Fin<RhinoCore> opened = Try.lift(() => new RhinoCore(["/batchmode", "/nosplash", .. arguments], RhinoPlatform.Mode switch {
-                RhinoMode.Headless => WindowStyle.NoWindow,
-                RhinoMode.Interface => WindowStyle.Hidden,
-            })).Run();
-            pumped = opened.Bind(core => Try.lift(() => Pumped(core, run)).Run());
-            disposed = IO.lift(static () => { RhinoApp.LicenseStateChanged -= s_booted.LicenseChanged; })
-                .Ensuring(opened.Match(Succ: static core => IO.lift(core.Dispose), Fail: static _ => unitIO)).RunSafe();
-        } finally {
-            HostUtils.OnExceptionReport -= RhinoFaults.Current.Reported;
-        }
-
-        Fin<Unit> faults = Try.lift(static () => RhinoFaults.Current.Check(Booted ? "during shutdown" : "during startup", final: true)).Run();
-        return (pumped, disposed, faults).Apply(static (_, _, _) => unit).As();
-    }
-
-    private static int Ended(int status) {
         Console.Out.Flush();
         Console.Error.Flush();
         RhinoPlatform.EndHostedProcess(status);
         return status;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Fin<Unit> Hosted(Task<int> run, string[] arguments) {
+        HostUtils.OnExceptionReport += RhinoFaults.Reported;
+        RhinoApp.LicenseStateChanged += s_booted.LicenseChanged;
+        Fin<Unit> pumped = Try.lift(() => {
+            using RhinoCore core = new(["/batchmode", "/nosplash", .. arguments], RhinoPlatform.Mode switch {
+                RhinoMode.Headless => WindowStyle.NoWindow,
+                RhinoMode.Interface => WindowStyle.Hidden,
+            });
+            try {
+                return Pumped(core, run);
+            } finally {
+                RhinoApp.LicenseStateChanged -= s_booted.LicenseChanged;
+            }
+        }).Run();
+        Fin<Unit> faults = Try.lift(static () => RhinoFaults.Check(Booted ? "during shutdown" : "during startup")).Run();
+        return (pumped, faults).Apply(static (_, _) => unit).As();
     }
 
     private static Unit Pumped(RhinoCore core, Task<int> run) {
@@ -315,9 +256,9 @@ internal static partial class RhinoProcess {
             _ => unit,
         };
         _ = when(!RhinoApp.CanSave && RhinoPlatform.Mode is RhinoMode.Interface, IO.lift(RhinoPlatform.RequestWindowedLicense)).As().Run();
-        _ = RhinoFaults.Current.Check("during startup");
+        _ = RhinoFaults.Check("during startup");
         s_booted.Initialized(RhinoApp.CanSave);
-        RhinoPlatform.Pump(core, Task.WhenAny(run, s_shutdownRequested.Task), HostKind);
+        RhinoPlatform.Pump(core, Task.WhenAny(run, s_shutdownRequested.Task));
         return unit;
     }
 }

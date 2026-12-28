@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <ranges>
 #include <set>
 #include <utility>
@@ -40,6 +42,16 @@ TEST_CASE_METHOD(shading::Probes, "Every aligned block of pixels fills each equa
                            | std::ranges::to<std::set>();
         CAPTURE(frame, key, corner, columns, rows);
         CHECK(cells.size() == points);
+    });
+}
+
+TEST_CASE_METHOD(shading::Probes, "Golden-ratio places stay exact at indices past the precision of a float", "[gpu][shading][sequences]") {
+    constexpr std::array indices{0U, 1U, 2U, 1023U, 262143U, 16777215U};
+    std::ranges::for_each(std::views::zip(indices, probe<float>("golden_probe", indices.size(), indices)), [](const auto& entry) static {
+        const auto [index, place] = entry;
+        const double turns = double(index) * (2 - std::numbers::phi);
+        CAPTURE(index, place);
+        CHECK_THAT(std::remainder(double(place) - turns, 1.0), Catch::Matchers::WithinAbs(0, 2e-7 + (1.2e-10 * double(index))));
     });
 }
 

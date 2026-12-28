@@ -1,0 +1,41 @@
+{
+    "chains": {
+        "render_repair_in_rain": {
+            "width": 1.2,
+            "synonyms": ["patched render", "painted repair", "filled crack in a facade"],
+            "source": "A filler brushed 3 mm proud over a crack in lime render, then the storms of wall_rain. Sizes are a choice",
+            "fields": {
+                "repair": {
+                    "stage": "field_stroke",
+                    "waypoints": [
+                        { "name": "start", "position": [0.3, 0.38, 0.0], "width": 0.03, "facing": [0.0, 0.0, 1.0], "from": 4294967295, "smoothness": 1.0 },
+                        { "name": "bend", "position": [0.56, 0.52, 0.0], "width": 0.05, "facing": [0.0, 0.0, 1.0], "from": 0, "smoothness": 1.0 },
+                        { "name": "end", "position": [0.92, 0.46, 0.0], "width": 0.025, "facing": [0.0, 0.0, 1.0], "from": 1, "smoothness": 1.0 }
+                    ],
+                    "width": 1.0,
+                    "reach": 0.01,
+                    "corner": 0.5
+                }
+            },
+            "stages": [
+                { "stage": "material_plaster", "base": "three_coat_lime" },
+                {
+                    "stage": "material_layer",
+                    "share": {
+                        "field": "repair",
+                        "knots": [
+                            [-0.002, 1.0],
+                            [0.002, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": 0.003,
+                    "leveling": 0.7,
+                    "blend": 0.001,
+                    "with": [{ "stage": "material_plaster", "base": "cement_render" }]
+                },
+                { "stage": "material_weathering", "base": "wall_rain" }
+            ]
+        }
+    }
+}

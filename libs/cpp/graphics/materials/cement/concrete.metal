@@ -1,10 +1,19 @@
 #include "concrete.h"
-#include "graphics/materials/program.h"
+#include "graphics/materials/forming.h"
+#include "graphics/materials/stated_steps.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-MATERIAL_STAGE(material_paste);
-MATERIAL_STAGE(material_lifts);
-MATERIAL_STAGE(material_concrete_form);
-MATERIAL_STAGE(material_ties);
-MATERIAL_STAGE(material_trowel);
+MATERIAL_STAGE(material_concrete,
+    &material_concrete::form,
+    &material_concrete::lifts,
+    &material_concrete::ties,
+    &material_concrete::skin,
+    &material_concrete::cracks,
+    &material_concrete::joints,
+    &material_concrete::washing,
+    &material_concrete::batches);
+
+MATERIAL_SPACINGS(material_lifts);
+MATERIAL_SPACINGS(material_ties);
+MATERIAL_SPACINGS(material_sawn_joints);

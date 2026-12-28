@@ -23,14 +23,14 @@
 #include <vector>
 
 #include "lettering.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
+#include "rhino/arguments.hpp"
+#include "rhino/geometry.h"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
 #include "rhino/viewport/pipelines.h"
 #include "rhino/widgets/lists.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -174,6 +174,19 @@ struct Scale {
     }
 
     auto warped(double value, bool inverse = false) const -> double;
+
+    auto bounded() const -> Scale {
+        const bool low = ON_IsValid(range[0]);
+        const bool high = ON_IsValid(range[1]);
+        return {
+            .range = low && high ? range
+                     : low       ? ON_Interval{range[0], range[0] + 1.0}
+                     : high      ? ON_Interval{range[1] - 1.0, range[1]}
+                                 : ON_Interval{0.0, 1.0},
+            .curve = curve,
+            .mirrored = mirrored
+        };
+    }
 
     auto reach() const -> ON_Interval { return ON_Interval{warped(range[0]), warped(range[1])}; }
 
@@ -374,7 +387,7 @@ struct Dash {
     }
 };
 
-struct Look {
+struct Resolved_style {
     std::reference_wrapper<const rhino_style> row;
     ON_Color fill;
     ON_Color stroke;
@@ -392,7 +405,7 @@ struct Look {
 };
 
 struct Staged {
-    Look look;
+    Resolved_style look;
     std::span<const Occlusion> passes;
     std::uint32_t part;
     bool passive;
@@ -631,7 +644,7 @@ auto approached(const List_snapshot& list, Evaluation& evaluation, const ON_2dPo
 
 auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& interaction, std::span<const double> values = {}) -> rhino_style_state;
 
-auto record(List& list, std::uint32_t part, rhino_style_state from, rhino_style_state to, Clock::time_point now) -> void;
+auto change_state(List& list, std::uint32_t part, rhino_style_state from, rhino_style_state to, Clock::time_point now) -> void;
 
 auto progress(const rhino_transition& transition, double duration, Clock::time_point since, Clock::time_point now) -> std::optional<double>;
 
@@ -695,15 +708,15 @@ inline auto shades(const CDisplayPipelineMaterial& material, const ON_Color& fil
 
 auto color_at(const Reader& reader, rhino_range components, rhino_color color) -> ON_Color;
 
-auto look_of(const Reader& reader, Clock::time_point now) -> Look;
+auto resolved_style_of(const Reader& reader, Clock::time_point now) -> Resolved_style;
 
-auto look_with(const Reader& reader, std::uint32_t style, rhino_style_state state, Clock::time_point now) -> Look;
+auto look_with(const Reader& reader, std::uint32_t style, rhino_style_state state, Clock::time_point now) -> Resolved_style;
 
-auto readout_look_of(const Reader& reader, Clock::time_point now) -> Look;
+auto readout_look_of(const Reader& reader, Clock::time_point now) -> Resolved_style;
 
-auto fade(Look look, double opacity) -> Look;
+auto fade(Resolved_style look, double opacity) -> Resolved_style;
 
-auto style_look_of(const List_snapshot& list, Evaluation& evaluation, std::uint32_t style, rhino_style_state state) -> Look;
+auto style_look_of(const List_snapshot& list, Evaluation& evaluation, std::uint32_t style, rhino_style_state state) -> Resolved_style;
 
 // --- [PLACEMENT]
 
@@ -728,25 +741,25 @@ auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cac
 
 auto render_form(Solid& solid [[clang::lifetimebound]], CRhinoCacheHandle& filled, std::optional<const CRhinoDoc&> document) -> std::optional<const ON_Brep&>;
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool;
+auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, const Resolved_style& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool;
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, const ON_3dPoint& at, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> bool;
+auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, const ON_3dPoint& at, const Resolved_style& look, const View& view, CRhinoDisplayPipeline& pipeline) -> bool;
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> bool;
+auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Resolved_style& look, const View& view, CRhinoDisplayPipeline& pipeline) -> bool;
 
-auto draw_stroke(Scene& state, const Trace& trace, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool;
+auto draw_stroke(Scene& state, const Trace& trace, const Resolved_style& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool;
 
 auto draw(Scene& state,
     const Reader& reader,
     std::uint32_t primitive,
     std::uint32_t copy,
-    const Look& look,
+    const Resolved_style& look,
     Occlusion occlusion,
     const View& view,
     CRhinoDisplayPipeline& pipeline,
     std::optional<const List&> live) -> bool;
 
-auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
+auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Resolved_style& look) -> void;
 
 // --- [BOUNDS]
 

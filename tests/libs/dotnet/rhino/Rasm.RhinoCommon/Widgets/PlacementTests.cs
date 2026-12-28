@@ -1,12 +1,12 @@
 using CsCheck;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rhino;
 using Xunit;
 
@@ -51,6 +51,18 @@ public sealed class PlacementTests {
                 RhinoHost.PointsClose(pose.Origin, turned.Origin, RhinoMath.SqrtEpsilon);
                 RhinoHost.PointsClose(end, turned.PointAt(0d, 1d), RhinoMath.SqrtEpsilon);
             });
+        });
+
+    [Fact]
+    public void APlaneTurnsAboutAPivotAwayFromItsOriginAndStaysPutUntilItIsTurned()
+        => ModelGrid.Frame.Sample(static frame => {
+            Point3d pivot = frame.PointAt(2d, 1d);
+            Motion turn = new Motion.Rotate(Held(nameof(frame), frame), frame) { Origin = Some<ScalarPoint>(pivot) };
+            Plane turned = turn.Moved(ScalarScope.Still, pivot + frame.XAxis, pivot + frame.YAxis).Bind(values => BoundComponents.With(frame, values)).ThrowIfFail();
+
+            RhinoHost.PointsClose(frame.Origin, turn.Placed(ScalarScope.Still).ThrowIfFail() * frame.Origin, RhinoMath.SqrtEpsilon);
+            RhinoHost.PointsClose(frame.PointAt(3d, -1d), turned.Origin, RhinoMath.SqrtEpsilon);
+            RhinoHost.PointsClose(turned.Origin + frame.YAxis, turned.PointAt(1d, 0d), RhinoMath.SqrtEpsilon);
         });
 
     [Fact]

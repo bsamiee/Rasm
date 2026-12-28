@@ -16,9 +16,9 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/arguments.hpp"
 #include "rhino/events/watchers.hpp"
-#include "rhino/session/library.h"
-#include "rhino/values/arguments.hpp"
+#include "rhino/session.h"
 #include "rhino_host/headless_document.hpp"
 #include "rhino_host/library_session.hpp"
 

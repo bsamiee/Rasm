@@ -1,4 +1,6 @@
 using MaterialStudio.Delivery;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -10,8 +12,6 @@ using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -52,12 +52,12 @@ internal static class Placement {
                 Help = "When whole objects take the material, clear the materials set on their faces.",
             },
             Row.Run<StudioState>("Current Layer", static state => Layers.Table.Current(state.Document).Bind(layer =>
-                state.Assign(new MaterialTarget.ByLayer(new ComponentRef<Layer>.ById(layer.Id))))) with {
+                state.Assign(new MaterialTarget.ByLayer(new ComponentRef<Layer>(layer.Id))))) with {
                 Help = "Objects that take their material from the layer follow.",
             },
             Row.Run<StudioState>("Ground Plane", static state => state.Assign(new MaterialTarget.Ground())),
             Row.Run<StudioState>("Displace Object Mesh", static state => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))
-                .Map(finish => MaterialBake.Of(finish, MaterialDetail.Resting, Some(state.Document))
+                .Map(finish => MaterialBake.Of(finish, Some(state.Document))
                     .Bind(bake => bake.Displace(state.Document, finish, state.Selected.Map(static row => row.Target.Object).Distinct().Strict())))) with {
                 Shown = static state => state.Finish.Exists(static finish => !finish.Displacement) && !state.Selected.IsEmpty
                     && state.Selected.ForAll(static row => !row.Target.Face.IsSet),

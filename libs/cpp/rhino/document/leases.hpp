@@ -4,9 +4,9 @@
 #include <expected>
 #include <memory>
 
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/slot_map.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
+#include "rhino/slot_map.hpp"
 
 namespace rhino::document {
 

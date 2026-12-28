@@ -7,9 +7,11 @@ internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-extension Memory {
-    fileprivate var read: PassResourceUsage { PassResourceUsage(resource: self, access: .read(stages: .dispatch)) }
-    fileprivate var write: PassResourceUsage { PassResourceUsage(resource: self, access: .write(stages: .dispatch)) }
+private final class Memory: NSObject, MTLAllocation, Sendable {
+    let allocatedSize = 1
+
+    var read: PassResourceUsage { PassResourceUsage(resource: self, access: .read(stages: .dispatch)) }
+    var write: PassResourceUsage { PassResourceUsage(resource: self, access: .write(stages: .dispatch)) }
 }
 
 private final class RecordingEncoder: NSObject {
@@ -17,6 +19,7 @@ private final class RecordingEncoder: NSObject {
         case dispatch
         case barrier(after: MTLStages, before: MTLStages, MTL4VisibilityOptions)
         case queueBarrier(after: MTLStages, before: MTLStages, MTL4VisibilityOptions)
+        case fence(before: MTLStages)
     }
 
     private(set) var calls: [Call] = []
@@ -34,6 +37,8 @@ private final class RecordingEncoder: NSObject {
     @objc(barrierAfterQueueStages:beforeStages:visibilityOptions:) func recordQueueBarrier(after: MTLStages, before: MTLStages, visibility: MTL4VisibilityOptions) {
         calls.append(.queueBarrier(after: after, before: before, visibility))
     }
+
+    @objc(waitForFence:beforeEncoderStages:) func recordFence(_: AnyObject, before: MTLStages) { calls.append(.fence(before: before)) }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -42,9 +47,10 @@ struct BarrierTests {
     private static func calls(_ commands: [[PassResourceUsage]], following queue: BarrierTracker = BarrierTracker()) throws -> [RecordingEncoder.Call] {
         let recorder = RecordingEncoder()
         let one = MTLSize(width: 1, height: 1, depth: 1)
-        var scope = ComputePassScope(encoder: recorder.encoder, residency: RecordingResidency(), queue: queue, accesses: BarrierTracker.Accesses())
+        let fence = unsafe unsafeBitCast(NSObject(), to: (any MTLFence).self)
+        var scope = ComputePassScope(encoder: recorder.encoder, recording: PassRecording(residency: RecordingResidency(), queue: queue, fence: fence, accesses: BarrierTracker.Accesses()))
         commands.forEach { usages in scope.encode(accessing: usages) { scope in scope.encoder.dispatchThreads(threadsPerGrid: one, threadsPerThreadgroup: one) } }
-        let failure = scope.recordingFailure
+        let failure = scope.recording.failure
         try #require(failure == nil)
         return recorder.calls
     }
@@ -65,9 +71,20 @@ struct BarrierTests {
         let unrelated = (0..<unrelatedCount).map { _ in Memory() }
         var queue = BarrierTracker()
         queue.beginSubmission(completedThrough: 0)
-        queue.record(BarrierTracker.Accesses([memory.write] + unrelated.map(\.write)), source: .encoder)
+        queue.record(BarrierTracker.Accesses([memory.write] + unrelated.map(\.write)))
         queue.beginSubmission(completedThrough: completed)
         let expected: [RecordingEncoder.Call] = [.queueBarrier(after: .dispatch, before: .dispatch, .device), .dispatch, .dispatch]
         try withExtendedLifetime(unrelated) { expectNoDifference(try Self.calls([[memory.read], [memory.read]], following: queue), completed == 0 ? expected : Array(expected.dropFirst())) }
+    }
+
+    @Test func aPassThatReadsWhatMetalFXWroteWaitsForItsFenceAndNamesNoStageOfIt() throws {
+        let (scaled, drawn, unrelated) = (Memory(), Memory(), Memory())
+        var queue = BarrierTracker()
+        queue.beginSubmission(completedThrough: 0)
+        queue.record(BarrierTracker.Accesses([scaled.write.staged(in: .framework)]))
+        queue.record(BarrierTracker.Accesses([drawn.write]))
+        expectNoDifference(try Self.calls([[unrelated.read]], following: queue), [.dispatch])
+        expectNoDifference(try Self.calls([[scaled.read]], following: queue), [.fence(before: .dispatch), .dispatch])
+        expectNoDifference(try Self.calls([[scaled.read, drawn.read]], following: queue), [.queueBarrier(after: .dispatch, before: .dispatch, .device), .fence(before: .dispatch), .dispatch])
     }
 }

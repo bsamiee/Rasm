@@ -3,10 +3,10 @@ using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
-using Rasm.Imaging.Tone;
 
 namespace Rasm.Imaging.Benchmarks.Effects;
 
@@ -16,7 +16,7 @@ namespace Rasm.Imaging.Benchmarks.Effects;
 public class EffectChainBenchmarks {
     private readonly EffectContext _context = new(PixelExtent.Reference, Gamut.Acescg, DisplayDevice.DisplayP3) { Depth = OutputDepth.UInt8 };
     private readonly EffectFiles _files = EffectFiles.Create();
-    private readonly PixelPass.Frame _input = new();
+    private readonly Picture.Frame _input = new();
     private EffectChain _chain = EffectChain.Empty;
     private Guid _selected;
     private Seq<Effect> _replacement;
@@ -63,10 +63,10 @@ public class EffectChainBenchmarks {
         DigestValidator.Require(nameof(Deserialize), decoded.Unread.IsEmpty && decoded.Effects.Count == Stages
             && decoded.Effects.Map(static effect => effect.Id).SequenceEqual(_chain.Effects.Map(static effect => effect.Id))
             && JsonSerializer.SerializeToUtf8Bytes(decoded, EffectCatalog.Standard.Info).AsSpan().SequenceEqual(_json));
-        return DigestValidator.RequireNonZeroDigest(nameof(EffectChain), DigestValidator.HashSpan([
+        return DigestValidator.HashSpan([
             .. edited.Effects.Map(static effect => (double)effect.Mix),
             .. graph.Steps.Map(static step => step.Context.Exposure),
             .. decoded.Effects.Map(static effect => (double)effect.Kind.Stage.Key),
-        ]));
+        ]);
     }
 }

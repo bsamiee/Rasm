@@ -10,7 +10,6 @@ using NodaTime;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
-using Rhino.PlugIns;
 
 namespace Darkroom;
 
@@ -23,10 +22,9 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
     internal static LocalDate Today => Clock.GetLocalNow().DateTime.ToLocalDateTime().Date;
 
     public static PlugInDefinition Definition { get; } = new() {
-        LoadTime = PlugInLoadTime.AtStartup,
         Views = [FinishingPanel.Definition, PlugInSettings.Page],
         Commands = [FinishingPanel.Interface.Open, .. GradeCommands.All, OutputCapture.Command, .. OutputExport.Commands, .. QueueCommands.All],
-        Instrumentation = [MetalRenderer.InstrumentationName],
-        Load = [GradeEffect.Snapshots, GradeEffect.Requested, LookStorage.Follow, FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Offered],
+        Logger = PlugInTelemetry.Logger(MetalRenderer.InstrumentationName),
+        Startup = [GradeEffect.Snapshots, GradeEffect.Requested, LookLibrary.Follow, FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Offered],
     };
 }

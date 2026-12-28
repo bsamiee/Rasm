@@ -32,12 +32,11 @@ auto Multigrid::coarsened() const -> std::vector<Pass> {
 auto Multigrid::cycled(std::size_t level, bool guessed) const -> std::vector<Pass> {
     const auto& [cells, held, wanted, faces, drains] = levels[level];
     const auto below = level + 1U;
-    const id<MTLTexture> _Nullable open = fenced ? faces : nil;
     const auto sweep = [&](std::uint32_t parity, bool blank, bool corrected) {
         return Pass{
             .kernel = kernel("pressure_relax", {{.index = pressure_constant_blank, .value = blank}, {.index = pressure_constant_corrected, .value = corrected}}),
             .grid = {.width = (cells.width + 1U) / 2U, .height = cells.height, .depth = cells.depth},
-            .textures = {held, wanted, open, corrected ? levels[below].pressure : nil, drains},
+            .textures = {held, wanted, faces, corrected ? levels[below].pressure : nil, drains},
             .arguments = {{.slot = 0U, .value = bytes(pressure_sweep{.domain = domain, .parity = parity})}}
         };
     };
@@ -49,7 +48,7 @@ auto Multigrid::cycled(std::size_t level, bool guessed) const -> std::vector<Pas
         return std::vector{Pass{
             .kernel = kernel("pressure_bottom"),
             .grid = lanes,
-            .textures = {held, wanted, open, drains},
+            .textures = {held, wanted, faces, drains},
             .arguments = {{.slot = 0U, .value = bytes(solve)}},
             .group = lanes,
             .weight = static_cast<double>(solve.sweeps * count_of(cells)) / static_cast<double>(lanes.width),
@@ -58,7 +57,7 @@ auto Multigrid::cycled(std::size_t level, bool guessed) const -> std::vector<Pas
     };
     const auto descend = [&] {
         const Pass restriction{
-            .kernel = kernel("pressure_restrict"), .grid = levels[below].cells, .textures = {levels[below].source, held, wanted, open, drains}, .arguments = {{.slot = 0U, .value = bytes(domain)}}
+            .kernel = kernel("pressure_restrict"), .grid = levels[below].cells, .textures = {levels[below].source, held, wanted, faces, drains}, .arguments = {{.slot = 0U, .value = bytes(domain)}}
         };
         return flatten_passes(
             std::array{std::vector{sweep(0U, !guessed, false), sweep(1U, false, false), restriction}, cycled(below, false), std::vector{sweep(0U, false, true), sweep(1U, false, false)}});

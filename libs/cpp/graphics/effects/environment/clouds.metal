@@ -1,6 +1,5 @@
 #include "clouds.h"
 #include "graphics/reconstruction/accumulation.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
@@ -9,13 +8,13 @@
 
 namespace {
 
-[[gnu::always_inline]] auto atmospheric_view(const metal_depth_view scene, const float altitude) -> metal_depth_view {
+[[gnu::always_inline]] auto atmospheric_view(const shading_camera_view scene, const float altitude) -> shading_camera_view {
     const auto axes = scene.camera.view_to_world;
     const metal_packed_float4x4 placed{{axes.rows[0], axes.rows[1], axes.rows[2], packed_float4(0.0F, altitude, 0.0F, 1.0F)}};
     return {{placed, scene.camera.lens}, scene.depth, scene.jitter};
 }
 
-[[gnu::always_inline]] auto pixel_footprint(const metal_camera_parameters camera, const float2 at, const uint2 size, const Ray sight) -> float2 {
+[[gnu::always_inline]] auto pixel_footprint(const shading_camera_pose camera, const float2 at, const uint2 size, const Ray sight) -> float2 {
     const float2 pitch = extent_of(camera.lens) / float2(size);
     const auto span = [&](const float2 offset) {
         const Ray adjacent = world_ray(camera, at + offset);
@@ -24,7 +23,7 @@ namespace {
     return metal::sqrt(metal::max(span(float2(pitch.x, 0.0F)), span(float2(0.0F, pitch.y))));
 }
 
-[[gnu::always_inline]] auto camera_position(const uint2 pixel, const uint2 size, const metal_camera_parameters camera) -> float2 {
+[[gnu::always_inline]] auto camera_position(const uint2 pixel, const uint2 size, const shading_camera_pose camera) -> float2 {
     return shading::sample_position(pixel) * extent_of(camera.lens) / float2(size);
 }
 
@@ -57,10 +56,10 @@ template <typename Depth>
     metal::texture2d<float, metal::access::write> moments [[texture(5)]],
     constant metal_cloud_layer& layer [[buffer(0)]],
     constant shader_sky_air& air [[buffer(1)]],
-    constant metal_depth_view& scene [[buffer(2)]]) {
+    constant shading_camera_view& scene [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const uint2 output_size = texture_extent(output);
-    const metal_camera_parameters camera = atmospheric_view(scene, air.altitude).camera;
+    const shading_camera_pose camera = atmospheric_view(scene, air.altitude).camera;
     const float2 place = camera_position(pixel, output_size, camera) - float2(scene.jitter);
     const Ray view = world_ray(camera, place);
     const Cloud_shell shell = Cloud_shell::around(layer, air.medium.planet_radius, float(stored.get_width()), pixel_footprint(camera, place, output_size, view));
@@ -122,11 +121,11 @@ template <typename Depth>
     metal::texture3d<float> stored [[texture(6)]],
     constant metal_cloud_layer& layer [[buffer(0)]],
     constant shader_sky_air& air [[buffer(1)]],
-    constant metal_depth_view& scene [[buffer(2)]]) {
+    constant shading_camera_view& scene [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const bool integrated = !metal::is_null_texture(radiance) || !metal::is_null_texture(transmission);
     const uint2 size = !metal::is_null_texture(radiance) ? texture_extent(radiance) : integrated ? texture_extent(transmission) : texture_extent(sunlight);
-    const metal_camera_parameters camera = atmospheric_view(scene, air.altitude).camera;
+    const shading_camera_pose camera = atmospheric_view(scene, air.altitude).camera;
     const Ray view = world_ray(camera, camera_position(pixel, size, camera) - float2(scene.jitter));
     const Cloud_shell shell = Cloud_shell::around(layer, air.medium.planet_radius, metal::is_null_texture(stored) ? 1.0F : float(stored.get_width()));
     const Cloud_shade shade{shell, stored};
@@ -145,10 +144,10 @@ template <typename Depth>
     write_bound(sunlight, float4(!metal::is_null_texture(sunlight) && metal::isfinite(distance) ? lit() : float3(0.0F), 1.0F), pixel);
 }
 
-INSTANTIATE_KERNEL("cloud_layer", clouds_drawn, metal::texture2d<float, metal::access::read>);
-INSTANTIATE_KERNEL("cloud_layer_depth", clouds_drawn, metal::depth2d<float, metal::access::read>);
-INSTANTIATE_KERNEL("air_layer", air_drawn, metal::texture2d<float, metal::access::read>);
-INSTANTIATE_KERNEL("air_layer_depth", air_drawn, metal::depth2d<float, metal::access::read>);
+INSTANTIATE("cloud_layer", kernel, clouds_drawn, metal::texture2d<float, metal::access::read>);
+INSTANTIATE("cloud_layer_depth", kernel, clouds_drawn, metal::depth2d<float, metal::access::read>);
+INSTANTIATE("air_layer", kernel, air_drawn, metal::texture2d<float, metal::access::read>);
+INSTANTIATE("air_layer_depth", kernel, air_drawn, metal::depth2d<float, metal::access::read>);
 
 [[kernel]] void cloud_history(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> current [[texture(1)]],

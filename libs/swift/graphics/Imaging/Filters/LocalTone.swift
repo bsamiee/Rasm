@@ -77,7 +77,8 @@ public import Rendering
         let most = Int(local_tone_levels)
         try RenderingError.require(
             short >= 8 && edge > 0 && intervals >= 1 && intervals < Float(local_tone_references) && reach > 0 && noise >= 0 && pivot > 0 && gains.allSatisfy(\.isFinite)
-                && (base.map { (0...most).contains($0) } ?? true) && [edge, reach, noise, pivot].allSatisfy(\.isFinite) && [contrast, lift, detail].allSatisfy { $0.x.isFinite && $0.y.isFinite }, .parameters)
+                && (base.map { (0...most).contains($0) } ?? true) && [edge, reach, noise, pivot].allSatisfy(\.isFinite) && [contrast, lift, detail].allSatisfy { $0.x.isFinite && $0.y.isFinite },
+            .parameters)
         try RenderingError.require(equalization?.fits(target) ?? true, .parameters)
         try RenderingError.require(
             haze.map { haze in
@@ -105,24 +106,19 @@ public import Rendering
         let slices = references / 4 + 1
         let levels = try (0..<max(read, veiled)).map { index throws(RenderingError) in
             let level = index + 1
-            return try target.layers(
-                slices + (level <= veiled ? (references + 1) / 2 : 0), width: 1 + ((source.width - 1) >> level), height: 1 + ((source.height - 1) >> level), format: .rgba16Float)
+            return try target.layers(slices + (level <= veiled ? (references + 1) / 2 : 0), width: 1 + ((source.width - 1) >> level), height: 1 + ((source.height - 1) >> level), format: .rgba16Float)
         }
         let measured = [
             share?.pass, sky.map { ImageGPU.kernel("imaging_airlight", into: $0, reading: [source], buffers: [settings], grid: cells) },
-            curves.map {
-                ImageGPU.kernel("imaging_tone_curves", into: $0, reading: [source], buffers: [settings], grid: .cooperative(MTLSize(width: 1, height: $0.height, depth: 1), simdgroups: 8))
-            },
-            levels.first.map {
-                ImageGPU.kernel(
-                    "imaging_tone_levels", into: $0, reading: [source, sky, share?.texture], buffers: [settings], grid: .threads((width: $0.width, height: $0.height)))
-            }
+            curves.map { ImageGPU.kernel("imaging_tone_curves", into: $0, reading: [source], buffers: [settings], grid: .cooperative(MTLSize(width: 1, height: $0.height, depth: 1), simdgroups: 8)) },
+            levels.first.map { ImageGPU.kernel("imaging_tone_levels", into: $0, reading: [source, sky, share?.texture], buffers: [settings], grid: .threads((width: $0.width, height: $0.height))) }
         ]
         let reduced = levels.adjacentPairs().map { finer, coarser in ImageGPU.kernel("imaging_tone_reduced", into: coarser, reading: [finer]) }
         let weights = gains.prefix(read) + repeatElement(0, count: max(1, read) - min(gains.count, read))
-        let bindings = Pass.bindings([target, source, curves, sky, share?.texture], buffers: [settings, nil, .buffer(try target.device.buffer(copying: Array(weights).span))])
-            .merging([.texture(5): .textures(levels + repeatElement(nil, count: most - levels.count))]) { _, bound in bound }
-        return measured.compactMap(\.self) + reduced + [Pass("imaging_local_tone", bindings: bindings, library: .rendering)]
+        let bindings = Pass.bindings([target, source, curves, sky, share?.texture], buffers: [settings, nil, .buffer(try target.device.buffer(copying: Array(weights).span))]).merging([
+            .texture(5): .textures(levels + repeatElement(nil, count: most - levels.count))
+        ]) { _, bound in bound }
+        return measured.compactMap(\.self) + reduced + [Pass("imaging_local_tone", bindings: bindings, library: .imaging)]
     }
 }
 
@@ -141,7 +137,7 @@ public import Rendering
         try RenderingError.require(
             radius > 0 && variance > 0 && variance.isFinite && reduction > 0 && color.isFinite && color >= 0 && black.isFinite && black >= 0
                 && [luminance.x, luminance.y, luminance.z].allSatisfy(\.isFinite), .parameters)
-        let record = Imaging_guided(guide: .init(light: .init(luminance), color: color, black: black), tolerance: variance, radius: UInt32(clamping: 1 + (radius - 1) / reduction))
+        let record = Imaging_guided(guide: .init(light: .init(luminance), color: color, black: black), tolerance: variance, radius: Float(1 + (radius - 1) / reduction))
         let grid = (width: 1 + (target.width - 1) / reduction, height: 1 + (target.height - 1) / reduction)
         let isColored = color > 0
         func planes(_ layers: Int) throws(RenderingError) -> any MTLTexture { try source.layers(layers, width: grid.width, height: grid.height, format: .rgba32Float) }
@@ -149,7 +145,7 @@ public import Rendering
         let (moments, across, fit, smoothed) = (try planes(layers.moments), try planes(layers.moments), try planes(layers.lines), try planes(layers.lines))
         func kernel(_ name: String, into output: any MTLTexture, reading inputs: [(any MTLTexture)?], down: Bool = false, fitted: Bool = false, grid: Pass.Grid? = nil) -> Pass {
             Pass(
-                name, bindings: Pass.bindings([output] + inputs, buffers: [.value(record)]), library: .rendering,
+                name, bindings: Pass.bindings([output] + inputs, buffers: [.value(record)]), library: .imaging,
                 constants: [
                     Int(imaging_guided_constant_scalar.rawValue): .bool(averagesRedAlone), Int(imaging_guided_constant_colored.rawValue): .bool(isColored),
                     Int(imaging_guided_constant_column.rawValue): .bool(down), Int(imaging_guided_constant_fitted.rawValue): .bool(fitted)

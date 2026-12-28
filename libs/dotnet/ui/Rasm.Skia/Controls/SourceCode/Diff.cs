@@ -2,12 +2,13 @@ using System.Globalization;
 using BitFaster.Caching.Lru;
 using DiffPlex;
 using DiffPlex.Chunkers;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Traversals;
+using Rasm.Typography;
 using SuperLinq;
 
 namespace Rasm.Skia.Controls.SourceCode;
@@ -27,7 +28,7 @@ public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Rang
     private static readonly FastConcurrentLru<(string Original, string Modified, Func<Context, string, Seq<int>> Breaks, CultureInfo Culture),
         (Seq<System.Range> Original, Seq<System.Range> Modified)> s_refined = new(capacity: 1024);
 
-    public Func<Context, string, Seq<int>> Breaks { get; init; } = static (context, text) => context.Theme.Host.Shaping.WordBreaks(text, context.Format.Culture);
+    public Func<Context, string, Seq<int>> Breaks { get; init; } = static (context, text) => TextBoundaries.Words(text, context.Format.Culture);
     public bool Unified { get; init; }
     public Option<(int Context, Bound<HashSet<Key>> Opened)> Collapsed { get; init; }
 
@@ -134,7 +135,7 @@ public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Rang
             Option<Key> target = (before.List.Anchor.Bind(key => originals.Position(key)) || after.List.Anchor.Bind(key => modifieds.Position(key))).Map(at => rows[at]);
             View list = new Scroll(PhysicalAxis.Vertical, new List(PhysicalAxis.Vertical, rows, key => pairs.Find(key).Map(Row).IfNone(Empty)) {
                 Estimate = left.Wrap ? Some<Func<Key, float>>(key => pairs.Find(key).Map(pair => float.Max(leftHeight(pair.Original), rightHeight(pair.Modified))).IfNone(0f)) : None,
-                Extent = new Metric.Points(Tallest(before, after)),
+                Extent = new StyleLength(Tallest(before, after)),
                 VariableExtent = true,
                 Rows = StyleRole.Flex,
                 Anchor = target,

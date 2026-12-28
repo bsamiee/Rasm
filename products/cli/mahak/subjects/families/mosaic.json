@@ -4,8 +4,9 @@
         "reference": "Old Mosaic Floor_Poly Haven",
         "width": 2.000000238418579,
         "formed": [
-            { "stage": "material_terrazzo", "base": "palladiana", "layout": { "size": [0.62, 0.62], "joint": [0.05, 0.05], "depth": 0.003, "cell": "stack" }, "chips": { "packing": { "volume": 0.25 } } },
-            { "stage": "material_dust", "base": "household" }
+            { "stage": "material_terrazzo", "base": "palladiana", "mixes": { "floor": { "chips": { "packing": { "volume": 0.25 } } } }, "panels": { "size": [0.62, 0.62], "joint": [0.05, 0.05], "depth": 0.003, "cell": "stack" } },
+            { "stage": "material_abrasion", "base": "honed" },
+            { "stage": "material_dust", "base": "household", "up": [0.0, 0.0, 1.0] }
         ]
     }
 ]

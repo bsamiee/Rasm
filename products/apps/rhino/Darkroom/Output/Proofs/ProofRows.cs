@@ -3,25 +3,27 @@ using Darkroom.Cameras;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Queue;
+using NodaTime;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 using Rasm.Storage.Files;
-using Rhino.UI;
 using Rhino;
 using SkiaSharp;
 
@@ -46,7 +48,7 @@ internal static class ProofRows {
            select (plan, file, pin);
 
     internal static Group<Workspace> Exploded { get; } = new() {
-        Content = static (snapshot, _, _, _) => snapshot.Targets.Head.Map(workspace => {
+        Content = static (snapshot, _) => snapshot.Targets.Head.Map(workspace => {
             CultureInfo culture = snapshot.Format.Culture;
             Seq<Row<Workspace>> Planned() => Preview(workspace, snapshot.Hovered).Map(selected => selected.File switch {
                 PlannedFile.Print print => PlannedPrint(workspace, selected.Plan, print, selected.Pin, culture),
@@ -58,23 +60,24 @@ internal static class ProofRows {
                 Some: proof => proof switch {
                     OutputProof.Reading reading => Seq(Header(workspace, reading.Path, Located(workspace, reading), culture, Wording.Write(culture, "Files.Reading"))),
                     OutputProof.Read actual => Opened(workspace, actual, culture),
-                    OutputProof.Beside beside => SideBySide(workspace, beside, culture),
+                    OutputProof.Beside beside => SideBySide(workspace, beside, snapshot),
                     OutputProof.Planned => Planned(),
                 },
                 None: Planned);
         }).IfNone([]),
     };
 
-    private static Seq<Row<Workspace>> SideBySide(Workspace workspace, OutputProof.Beside proof, CultureInfo culture) {
+    private static Seq<Row<Workspace>> SideBySide(Workspace workspace, OutputProof.Beside proof, Snapshot<Workspace> snapshot) {
+        CultureInfo culture = snapshot.Format.Culture;
         RhinoDoc doc = workspace.Document;
         string Word(string key) => Wording.Write(culture, key);
-        IO<Unit> Change(Func<OutputProof.Beside, OutputProof.Beside> change) => OutputProof.Beside.Change(doc, change);
+        IO<Unit> Change(Func<OutputProof.Beside, Option<OutputProof.Beside>> change) => OutputProof.Beside.Change(doc, change);
         Bound<UnitPoint> place = Bound.OnCommit(new Key.Named(nameof(OutputProof.Beside.At)), Word("Files.Proof.Place"), proof.At,
             at => Change(held => held with { At = at }));
 
-        return workspace.Delivery.Plan.Map(plan => (Plan: plan, Prints: proof.Prints(plan))).Filter(static shown => !shown.Prints.IsEmpty).Match(
+        return workspace.Delivery.Plan.Map(plan => (Plan: plan, Prints: proof.Shown(plan))).Filter(static shown => !shown.Prints.IsEmpty).Match(
             Some: shown => {
-                double finest = shown.Prints.Choose(static print => print.PrintDensity).Max(0d);
+                double finest = shown.Prints.Map(static row => row.Print.Resolution.PerInch).Max(0d);
                 return Seq<Row<Workspace>>(
                     Row.Show<Workspace>(nameof(OutputProof.Beside), _ => new View.Flex(PhysicalAxis.Vertical, [
                         new View.Text(Wording.Write(culture, "Files.Proof.Compared", ("count", shown.Prints.Count))) {
@@ -90,20 +93,39 @@ internal static class ProofRows {
                                 Some(Change(static held => held with { Enlarged = !held.Enlarged }))),
                             PanelLayout.Button(Word("Pill.Done"), Some(OutputProof.Close(doc)))) { Gap = Gap.Inner },
                     ]) { Gap = Gap.Inner }),
-                    Row.Show<Workspace>(nameof(OutputProof.Beside.Files), _ => new View.Flex(PhysicalAxis.Horizontal,
-                        shown.Prints.Map(print => Compared(shown.Plan, print, print.PrintDensity.Map(density => finest / density).IfNone(1d)))) {
+                    Row.Show<Workspace>(nameof(OutputProof.Beside.Prints), _ => new View.Flex(PhysicalAxis.Horizontal,
+                        shown.Prints.Map(row => Compared(shown.Plan, row.Version, row.Print, row.Print.Resolution.PerInch is > 0d and var own ? finest / own : 1d))) {
                         Gap = Gap.Group,
                     }.Grown()));
             },
             None: () => Seq(Header(workspace, proof.Path, None, culture, Word("Files.Unavailable"))));
 
-        View Compared(DeliveryPlan plan, PlannedFile.Print print, double scale)
-            => new View.Flex(PhysicalAxis.Vertical, [
-                plan.Grade(print).Match<View>(Succ: grade => Pictured(print, grade, scale), Fail: static error => PanelLayout.Note(error.Message)).Grown(),
-                new View.Text(print.DisplayName) { Role = TypeRole.Label, MaxLines = 1 },
+        View Compared(DeliveryPlan plan, OutputProof.ComparedPrint version, PlannedFile.Print print, double scale) {
+            Option<Looks.Look.Stack> look = version.Look.Bind(workspace.Looks.FindStack);
+            return new View.Flex(PhysicalAxis.Vertical, [
+                version.Grade(workspace, plan, print).Match<View>(Succ: grade => Pictured(print, grade, scale), Fail: static error => PanelLayout.Note(error.Message)).Grown(),
+                new View.Text(look.Map(held => held.DisplayName(culture)).IfNone(print.DisplayName)) { Role = TypeRole.Label, MaxLines = 1 },
+                PanelLayout.Note(Wording.Write(culture, "Files.Proof.Rendered", ("when",
+                    Instant.FromDateTimeUtc(print.Source.Written).InZone(DarkroomPlugIn.Zone).LocalDateTime.ToString("g", culture)))),
                 .. PrintDescription(print, culture).Map<View>(PanelLayout.Note).ToSeq(),
-                PanelLayout.Button(Word("Files.Proof.TakeOut"), Some(OutputProof.Beside.Toggle(workspace, plan, print))),
+                new View.Opening(new View.Layers(new View.Text(Word("Files.Proof.With")) { Role = TypeRole.Body, MaxLines = 1 }) {
+                    Align = UnitPoint.Center, Style = StyleRole.Button,
+                    Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = Word("Files.Proof.With") },
+                }, new Lazy<View>(() => new Menu<Workspace>([
+                    Row.Run<Workspace>(Word("Files.Proof.Earlier"), state => OutputProof.Beside.AddEarlier(state.Document, version, print)),
+                    .. workspace.Looks.Stacks.Map<Row<Workspace>>(other => Row.Run<Workspace>(other.DisplayName(culture), _ =>
+                        Change(held => held.Toggled(version with { Look = Some(other.Id) })))),
+                ], snapshot))),
+                .. look.Map<View>(held => PanelLayout.Button(Word("Files.Proof.UseLook"), Some(Used(print, held)))).ToSeq(),
+                PanelLayout.Button(Word("Files.Proof.TakeOut"), Some(Change(held => held.Toggled(version)))),
             ]) { Gap = Gap.Inner }.Grown();
+        }
+
+        IO<Unit> Used(PlannedFile.Print print, Looks.Look.Stack look)
+            => IO.lift(workspace.Queue.Entries.Find(entry => entry.Id == print.View).ToFin(Fault.Of(FinishingReason.Missing, print.View)))
+                .Bind(view => ViewRows.Edited(doc, Wording.Write(culture, "Undo.View.Look", ("view", view.Label), ("look", look.DisplayName(culture))),
+                    queue => queue.Entries.Find(entry => entry.Id == view.Id).ToFin(Fault.Of(FinishingReason.Missing, view.Id))
+                        .Map(entry => queue.Replaced(entry with { Look = Some(look.Id) }))));
 
         View Pictured(PlannedFile.Print print, EffectChain grade, double scale) {
             LayerKey layer = print.Output.Cover(grade, print.Output.IncludedLayers(grade, Some(print.Channels.IfNone([])))).IfNone(static () => new LayerKey.Beauty());
@@ -216,8 +238,6 @@ internal static class ProofRows {
         return new Item<LayerKey>(title) {
             Omitted = omitted,
             Note = note.Map(key => Wording.Write(culture, key)),
-            Picture = Some<ItemPicture>(new ItemPicture.Drawn(ProofImages.Displayed(
-                ProofImages.Print(workspace.Document, print, stack, layer, difference), title, difference.IsSome ? None : ProofImages.Mapping(target, layer)))),
             Actions = Conversions.Present<Command<LayerKey>>(target.SupportsLayers && workspace.Delivery.Active.IsNone && workspace.View.OutputProof.IsSome,
                 Row.Run<LayerKey>(Wording.Write(culture, omitted ? "Undo.Files.IncludeLayer" : "Undo.Files.OmitLayer", ("layer", title)),
                     next => FileRows.UpdateTarget(workspace, "Files.Layers", target, live => {
@@ -225,7 +245,8 @@ internal static class ProofRows {
                         return Fault.Unless(live.Layers(stack, channels).Exists(key => !changed.Omissions.Contains(key)), FinishingReason.Missing, nameof(OutputTarget.Layers))
                             .Map(_ => Some(changed));
                     }))).ToSeq(),
-        };
+        }.Styled(picture: Some<ItemPicture>(new ItemPicture.Drawn(ProofImages.Displayed(
+            ProofImages.Print(workspace.Document, print, stack, layer, difference), title, difference.IsSome ? None : ProofImages.Mapping(target, layer)))));
     }
 
     private static Row<Workspace> Focused(Workspace workspace, PlannedFile.Print print, OutputTarget target, EffectChain stack,
@@ -241,7 +262,7 @@ internal static class ProofRows {
         => proof.Result.Match(
             Succ: file => Header(workspace, proof.Path, Located(workspace, proof), culture, string.Join(" · ", [
                 Wording.Write(culture, "Files.FromFolder", ("folder", proof.Path.Folder.To())),
-                .. OpenedExtent(workspace, proof, file).Map(size => PrintDescription(size.Width, size.Height, file.Density, file.PrintUnit, culture)).ToSeq(),
+                .. OpenedExtent(workspace, proof, file).Map(size => Wording.PrintSize(new(size.Width, size.Height), file.Resolution, culture)).ToSeq(),
             ]), file.Camera.Map<View>(camera => PanelLayout.Button(Wording.Write(culture, "Files.RestoreCamera"),
                 CameraNavigation.Start(workspace.Document, "Files.RestoreCamera", ViewRows.Stand(workspace.Document, camera)))), opened: true)
                 .Cons(OpenedLayers(workspace, proof, file, culture)),
@@ -276,9 +297,8 @@ internal static class ProofRows {
                 }).IfNone(() => Slides(culture, file.Sheets, file.Extent, static sheet => SheetKey(sheet.Source),
                     static sheet => sheet.Label, sheet => new Item<OutputProof.Sheet>(sheet.Label) {
                         Note = Some(ProofImages.SheetNote(sheet, culture)),
-                        Picture = Conversions.Present<ItemPicture>(!sheet.Deep, new ItemPicture.Drawn(ProofImages.Displayed(
-                            new ItemPicture.Live((proof.Request, sheet.Source), size => ProofImages.Mapped(sheet.Image, size, sheet.Mapping)), sheet.Label, sheet.Mapping))),
-                    }, static sheet => !sheet.Deep, Choose));
+                    }.Styled(picture: Conversions.Present<ItemPicture>(!sheet.Deep, new ItemPicture.Drawn(ProofImages.Displayed(
+                        new ItemPicture.Live((proof.Request, sheet.Source), size => ProofImages.Mapped(sheet.Image, size, sheet.Mapping)), sheet.Label, sheet.Mapping)))), static sheet => !sheet.Deep, Choose));
     }
 
     private static Key SheetKey(OutputProof.SheetSource source) => source switch {
@@ -295,20 +315,15 @@ internal static class ProofRows {
         string action = Wording.Write(culture, "Files.Proof.Inspect");
         Arrangement.Sheets sheets = PanelInterface.Sheets with {
             Aspect = extent.Map(static size => Factor.Clamped((float)size.Width / size.Height)).IfNone(Factor.Unit),
-            Width = new Metric.Controls(30f),
+            Width = new StyleLength { Controls = 30f },
             WidthShare = Fraction.Create(0.64f),
-            Rise = Some<Metric>(Gap.Row),
+            Rise = Some<StyleLength>(Gap.Row),
         };
         Seq<Option<T>> choices = layers.Filter(readable).Map(Some).Strict();
         return [
             Row.Show<Workspace>(nameof(OutputProof.Detail), _ => PanelLayout.Setting(label, Option<T>.None, choices,
                 layer => layer.Map(name).IfNone(() => Wording.Write(culture, "Files.Proof.AllLayers")), choose)),
             new Items<Workspace, T>(new Property<Workspace, Seq<T>>(new Key.Named(nameof(OutputProof.Inspection.Sheets)), label, _ => Some(layers))) {
-                Arrangement = layers.Count switch {
-                    1 => sheets with { Tilt = SKMatrix.Identity, WidthShare = Fraction.Create(0.78f), Pitch = Limits.Open, Rise = None },
-                    > 8 => PanelLayout.Thumbnails(124f, 82f) with { Height = Sizing.Fill },
-                    _ => sheets,
-                },
                 Identity = Some(identity),
                 Face = (_, layer) => {
                     Item<T> item = face(layer);
@@ -316,7 +331,11 @@ internal static class ProofRows {
                 },
                 Activated = Some<Func<Workspace, T, IO<Unit>>>((_, layer) => readable(layer) ? choose(Some(layer)) : unitIO),
                 Removable = false, Ordered = false,
-            },
+            }.Styled(arrangement: layers.Count switch {
+                1 => sheets with { Tilt = SKMatrix.Identity, WidthShare = Fraction.Create(0.78f), Pitch = Limits.Open, Rise = None },
+                > 8 => PanelLayout.Thumbnails(124f, 82f) with { Height = Sizing.Fill },
+                _ => sheets,
+            }),
         ];
     }
 
@@ -341,14 +360,5 @@ internal static class ProofRows {
                 stops => Wording.Write(culture, "Files.Proof.Stops", ("stops", stops.ToString("+0;-0;0", culture))), apply)] : [];
 
     internal static Option<string> PrintDescription(PlannedFile.Print print, CultureInfo culture)
-        => print.Extent.Map(size => PrintDescription(size.Width, size.Height, print.PrintDensity, print.PrintUnit, culture));
-
-    private static string PrintDescription(int width, int height, Option<double> density, UnitSystem unit, CultureInfo culture) {
-        double scale = unit is UnitSystem.None or UnitSystem.Unset or UnitSystem.CustomUnits ? 0d : RhinoMath.UnitScale(UnitSystem.Inches, unit);
-        return density.Filter(static dpi => dpi is > 0d and < double.PositiveInfinity).Filter(_ => scale is > 0d and < double.PositiveInfinity)
-            .Map(dpi => Wording.Write(culture, "Frame.PrintTag", ("w", width), ("h", height),
-                ("printW", (width * scale / dpi).ToString("0.0##", culture)), ("printH", (height * scale / dpi).ToString("0.0##", culture)),
-                ("unit", Localization.UnitSystemName(unit, capitalize: false, singular: true, abbreviate: true)), ("dpi", dpi)))
-            .IfNone(() => Wording.Write(culture, "Frame.Pixels", ("w", width), ("h", height)));
-    }
+        => print.Extent.Map(size => Wording.PrintSize(new(size.Width, size.Height), Some(print.Resolution), culture));
 }

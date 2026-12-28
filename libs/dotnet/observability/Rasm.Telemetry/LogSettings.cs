@@ -43,7 +43,7 @@ public sealed record LogSettings(LogDestination Destination, Seq<LoggerFilterRul
         return new(
             destination.IfNone(OpenFile),
             [.. roots.Map(root => Rule(root, appLevel)), .. filters.Choose(static pair => pair.Rule)],
-            rejected.Map(rejection => rejection with { Setting = ProcessEnvironment.Key(Some(name), rejection.Setting) }).Strict());
+            rejected.Map(rejection => rejection with { Setting = TraceEnvironment.Key(Some(name), rejection.Setting) }).Strict());
 
         LogDestination OpenFile() => new LogDestination.File(
             Path.Join(folder(UserFolder.Log), $"{name}.log"), size.IfNone(8L << 20), age.IfNone(FileArchivePeriod.Day), files.IfNone(7)) { MaxArchiveDays = days.IfNone(0) };

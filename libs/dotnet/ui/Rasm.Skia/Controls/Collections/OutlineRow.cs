@@ -1,12 +1,12 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
@@ -30,7 +30,7 @@ internal sealed record OutlineRow<T>(T Item, Key Key, int Depth, DisclosureState
 
     internal Option<View> Count(CultureInfo culture)
         => ChildCount > 0 ? Some(CommandAppearance.Badge(ChildCount.ToString(culture)) with {
-            Spoken = Accessible.Derived with { Label = Reading.Words.Write(culture, "Item.Count", ("count", ChildCount)) },
+            Spoken = Accessible.Derived with { Label = Readout.Words.Write(culture, "Item.Count", ("count", ChildCount)) },
         }) : None;
 
     internal Seq<View> Indented(Func<Key, Option<IO<Unit>>> toggle, Option<string> label = default)
@@ -111,7 +111,7 @@ internal static class Keyed {
         => opened.Settable ? Some(opened.Edited(new Edit<HashSet<Key>>(EditPhase.Commit, held => held.SymmetricExcept([key])) { Value = opened.Value.IfNone([]) })) : None;
 
     internal static Snapshot<T> Held<T>(Seq<T> targets, QuantityFormat format, Option<Func<Edit<T>, IO<Unit>>> edited) where T : notnull
-        => new(targets, (property, edit) => edited.Map(run => run(edit)).IfNone(() => IO.fail<Unit>(Fault.Of(SkiaReason.Derived, property.Key)))) {
+        => new(targets, (property, edit) => edited.Map(run => run(edit)).IfNone(() => IO.fail<Unit>(Fault.Of(EditingReason.ReadOnly, property.Key)))) {
             Format = format,
             Locked = edited.IsSome ? [] : [new Key.Path([])],
         };

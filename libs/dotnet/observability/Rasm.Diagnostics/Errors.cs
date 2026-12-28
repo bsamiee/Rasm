@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace Rasm.Diagnostics;
 
@@ -29,9 +30,15 @@ public sealed record Fault<TReason>(object? Subject, Option<TReason> Reason, Opt
         => Subject is string text && Reason.IsNone && Index.IsNone
             ? text
             : string.Join(' ', Seq(
-                Optional(Subject).Map(static subject => subject is "" ? "\"\"" : string.Create(CultureInfo.InvariantCulture, $"{subject}")),
+                Optional(Subject).Map(Written),
                 Reason.Map(static reason => reason.Message),
                 Index.Map(static index => string.Create(CultureInfo.InvariantCulture, $"at index {index}"))).Somes());
+
+    private static string Written(object? value) => value switch {
+        "" => "\"\"",
+        ITuple parts => $"({string.Join(", ", Enumerable.Range(0, parts.Length).Select(at => Written(parts[at])))})",
+        _ => string.Create(CultureInfo.InvariantCulture, $"{value}"),
+    };
 
     public override string ToString() => Message;
 

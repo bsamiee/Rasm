@@ -1,0 +1,27 @@
+{
+    "effect_drops": {
+        "rain": {
+            "wind": { "velocity": [3.0, 0.0, 5.0], "roughness": 0.03, "gustiness": 0.15, "gust_length": 25.0, "gust_life": 12.0, "seed": 1 },
+            "fall": { "rate": 10.0, "frozen": 0.0, "temperature": 280.0, "mist": 0.0, "seed": 1 },
+            "facing": [0.0, 0.0, -1.0],
+            "size": [0.6, 0.3375],
+            "contact": [0.5, 1.15],
+            "retention": 1.0,
+            "tension": 0.073,
+            "viscosity": 0.001,
+            "width": 1.0,
+            "start": 0.22,
+            "condensing": 0.0,
+            "drying": 0.05,
+            "angle": 0.8,
+            "capacity": 6144,
+            "seed": 1
+        },
+        "downpour": { "base": "rain", "fall": { "rate": 50.0 }, "wind": { "velocity": [4.0, 0.0, 9.0] }, "start": 0.35 },
+        "after_rain": { "base": "rain", "fall": { "rate": 0.0 }, "start": 0.3 },
+        "waxed": { "base": "rain", "contact": [1.5, 1.85], "start": 0.15 },
+        "greasy": { "base": "rain", "contact": [0.15, 1.3], "retention": 1.4 },
+        "driving": { "base": "rain", "wind": { "velocity": [25.0, 0.0, 6.0] }, "start": 0.12 },
+        "fogged": { "base": "rain", "fall": { "rate": 0.0 }, "start": 0.04, "condensing": 0.08, "drying": 0.0, "contact": [0.6, 1.3] }
+    }
+}

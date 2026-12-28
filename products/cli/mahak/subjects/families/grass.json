@@ -4,7 +4,7 @@
         "reference": "Grass 004_ambientCG",
         "width": 1.4,
         "formed": [
-            { "stage": "material_soil", "base": "loose_earth" },
+            { "stage": "material_bed", "base": "loose_earth" },
             { "stage": "material_litter", "base": "grass" }
         ]
     },
@@ -13,7 +13,7 @@
         "reference": "Sparse Grass_Poly Haven",
         "width": 2.0,
         "formed": [
-            { "stage": "material_soil", "base": "loose_earth" },
+            { "stage": "material_bed", "base": "loose_earth" },
             { "stage": "material_litter", "base": "straw" },
             { "stage": "material_litter", "base": "sparse_grass" }
         ]

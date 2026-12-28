@@ -130,6 +130,8 @@ public closed record ReleaseAction {
     public sealed record Requeue(Option<NodaTime.Duration> Delay) : ReleaseAction;
 
     public sealed record Reclaim(Option<NodaTime.Duration> StaleAfter) : ReleaseAction;
+
+    public sealed record Prioritize(int Priority) : ReleaseAction;
 }
 
 public sealed record LeaseRunnerOptions(NodaTime.Duration LeaseDuration, NodaTime.Duration HeartbeatInterval, TimeProvider Clock) {
@@ -286,7 +288,7 @@ public static class Work {
         => Fault
             .Unless(
                 action switch {
-                    ReleaseAction.Cancel => true,
+                    ReleaseAction.Cancel or ReleaseAction.Prioritize => true,
                     ReleaseAction.Requeue { Delay: var delay } => delay.ForAll(static span => span >= NodaTime.Duration.Zero),
                     ReleaseAction.Reclaim { StaleAfter: var staleAfter } => staleAfter.ForAll(static span => span >= NodaTime.Duration.Zero),
                 },

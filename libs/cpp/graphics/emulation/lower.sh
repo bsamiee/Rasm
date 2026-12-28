@@ -6,9 +6,24 @@ set -euo pipefail
 output=$1
 shift
 folder=$(cd "$(dirname "$0")" && pwd)
+! command -v cygpath >/dev/null || folder=$(cygpath -m "${folder}")
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
-compiler=("${CXX:-clang++}" "@${folder}/language.rsp")
+compiler=${CXX:-clang++}
+metal=("@${folder}/language.rsp")
+placed=(-fPIC)
+runtime=()
+case ${OSTYPE} in
+    msys* | cygwin*) placed=() ;;
+    linux*)
+        library=$("${compiler}" -print-file-name=libc++.a)
+        support=$("${compiler}" -print-file-name=libc++abi.a)
+        case ${library} in
+            */*) runtime=(-nostdlib++ -static-libgcc "-Wl,--exclude-libs,ALL" "${library}" "${support}") ;;
+            *) runtime=(-static-libstdc++ -static-libgcc "-Wl,--exclude-libs,ALL") ;;
+        esac
+        ;;
+esac
 
 # --- [OUTPUT] ---------------------------------------------------------------------------
 
@@ -16,18 +31,26 @@ case ${output} in
     *.ii)
         source=$1
         shift
-        "${compiler[@]}" -x c++ "-isystem${folder}" "$@" -E "${source}" | sed -E -f "${folder}/lower.sed" >"${work}/output"
+        "${compiler}" "${metal[@]}" -x c++ "-isystem${folder}" "$@" -E "${source}" | awk -f "${folder}/kernels.awk" | sed -E -f "${folder}/lower.sed" >"${work}/output"
+        ;;
+    *.o | *.obj)
+        source=$1
+        shift
+        launcher=()
+        ! command -v sccache >/dev/null || launcher=(sccache)
+        case ${source} in
+            *.ii) language=("${metal[@]}") ;;
+            *) language=(-std=c++2d) ;;
+        esac
+        "${launcher[@]}" "${compiler}" "${language[@]}" "${placed[@]}" "$@" -c "${source}" -o "${work}/output"
         ;;
     *)
-        runtime=()
-        case ${OSTYPE} in
-            linux*)
-                library=$("${compiler[0]}" -print-file-name=libc++.a)
-                support=$("${compiler[0]}" -print-file-name=libc++abi.a)
-                runtime=(-nostdlib++ -static-libgcc "-Wl,--exclude-libs,ALL" "${library}" "${support}")
-                ;;
+        own=("${work}"/{groups,kernel,rows}.o)
+        case " $* " in
+            *kernel.o*) own=() ;;
+            *) (cd "${work}" && "${compiler}" -std=c++2d "${placed[@]}" -O2 -c "${folder}"/{groups,kernel,rows}.cpp) ;;
         esac
-        "${compiler[@]}" -fPIC -shared "${folder}/rows.cpp" -x c++-cpp-output "$@" -x none "${runtime[@]}" -o "${work}/output"
+        "${compiler}" "${metal[@]}" "${placed[@]}" -shared "$@" "${own[@]}" "${runtime[@]}" -o "${work}/output"
         ;;
 esac
 mv -- "${work}/output" "${output}"

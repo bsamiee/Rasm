@@ -26,9 +26,16 @@ public sealed class InkPrintTests {
     public void ALookThatStatesItsWidthKeepsIt()
         => Assert.Equal(0.1f / 320f, Texel(InkPrint.Default with { Width = Some(UnitsNet.Length.FromMillimeters(100m)) }, s_poster), 1e-9f);
 
-    private static float Texel(InkPrint print, EffectContext context) {
-        EffectResult result = Assert.Single(print.Pass(new PixelPass.Frame(), context).ThrowIfFail().ToSeq());
-        PixelPass.Generated drawn = Assert.IsType<PixelPass.Generated>(Assert.IsType<EffectResult.Picture>(result).Pass);
-        return Assert.IsType<Printing.Sheet>(drawn.Field).Process.texel_size;
+    [Fact]
+    public void ATilePrintsThePartOfTheSheetItCovers() {
+        PrintedSheet corner = Printed(InkPrint.Default, s_poster with { Window = Some((PixelExtent.Validated(1280, 720).ThrowIfFail(), new Point(960, 540))) });
+        float texel = 0.42f / 1280f;
+
+        Assert.Equal(480f * texel, corner.Center.X, 1e-6f);
+        Assert.Equal(270f * texel, corner.Center.Y, 1e-6f);
     }
+
+    private static float Texel(InkPrint print, EffectContext context) => Printed(print, context).TexelSize;
+
+    private static PrintedSheet Printed(InkPrint print, EffectContext context) => print.Printed(new Picture.Frame(), context).ThrowIfFail();
 }

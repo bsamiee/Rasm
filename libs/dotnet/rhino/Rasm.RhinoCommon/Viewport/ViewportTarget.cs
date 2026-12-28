@@ -16,21 +16,15 @@ public closed record ViewportTarget {
     public sealed record Detail(Guid Object, Option<Guid> Layout = default) : ViewportTarget;
 
     public sealed record Serial(uint ViewSerial) : ViewportTarget;
-
-    public static ViewportTarget Of(Option<Guid> viewport) => viewport.Map<ViewportTarget>(static id => new Id(id)).IfNone(static () => new Active());
 }
 
-public closed record ViewportSet {
-    public sealed record One(ViewportTarget Target) : ViewportSet;
+public readonly union ViewportSet(ViewportTarget, Seq<ViewportTarget>, ViewportSet.Every, ViewportSet.Group) {
+    public sealed record Every(ViewTypeFilter Filter, bool Details);
 
-    public sealed record Many(Seq<ViewportTarget> Targets) : ViewportSet;
-
-    public sealed record Every(ViewTypeFilter Filter, bool Details) : ViewportSet;
-
-    public sealed record Group(ComponentRef<PageViewGroup> Address, bool Details) : ViewportSet;
+    public sealed record Group(ComponentRef<PageViewGroup> Address, bool Details);
 
     public static ViewportSet Of(Option<Seq<Guid>> viewports)
         => viewports.Match<ViewportSet>(
-            Some: static ids => new Many(ids.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).Strict()),
-            None: static () => new One(new ViewportTarget.Active()));
+            Some: static ids => ids.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).Strict(),
+            None: static () => new ViewportTarget.Active());
 }

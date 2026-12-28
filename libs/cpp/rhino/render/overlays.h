@@ -2,9 +2,9 @@
 
 #include <stdint.h>
 
-#include "rhino/values/errors.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
+#include "rhino/errors.h"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
 #include "windows.h"
 
 #ifdef __cplusplus
@@ -30,22 +30,18 @@ typedef enum __attribute__((flag_enum)) rhino_overlay_features_flags : uint32_t 
     rhino_overlay_features_flags_section_boundary = 1U << 10U
 } rhino_overlay_features_flags;
 
-typedef enum rhino_overlay_format : uint32_t { rhino_overlay_format_rgba, rhino_overlay_format_coverage, rhino_overlay_format_combined } rhino_overlay_format;
-
 typedef struct rhino_render_overlay {
     rhino_render_view view;
     rhino_uuid mode;
     uint32_t document;
     rhino_overlay_features_flags features;
-    rhino_overlay_format format;
     int32_t width;
     int32_t height;
-    uint32_t reserved;
 } rhino_render_overlay;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_render_overlay_read(const rhino_render_overlay* overlay, const rhino_pixels* pixels);
+[[gnu::nothrow]] rhino_status rhino_render_overlay_combine(const rhino_render_overlay* overlay, const rhino_pixels* pixels);
 
 #pragma clang assume_nonnull end
 

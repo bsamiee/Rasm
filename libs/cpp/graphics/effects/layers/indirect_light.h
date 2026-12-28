@@ -28,8 +28,8 @@ typedef struct effect_indirect_light {
     float surface PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that takes the color of what it falls on. 0 for dust in the air, 1 for paint");
     float spill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that shows where the picture is clear");
     float elevation PARAMETER(parameter_unit_radian, 0.01F, 1.57079633F, "Angle above the picture at which light meets its relief") USUAL(0.2F, 1.2F);
-    metal_display_encoding source MEANING("How the picture is stored");
-    metal_display_encoding destination MEANING("How the result is stored");
+    shading_color_encoding source MEANING("How the picture is stored");
+    shading_color_encoding destination MEANING("How the result is stored");
     uint32_t spacing PARAMETER(parameter_unit_pixel, 1, 64, "Pixels between the places light is gathered at") USUAL(1, 4);
     float interval PARAMETER(
         parameter_unit_pixel, 0.0F, 1024.0F, "Longest first piece of a ray. A source narrower than twice this can fall between two rays and flicker as it moves. 0 for the spacing") USUAL(0.0F, 8.0F);
@@ -43,7 +43,7 @@ typedef struct effect_indirect_light {
 #endif
 } effect_indirect_light;
 
-typedef enum effect_indirect_light_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_indirect_light_role : uint32_t {
     effect_indirect_light_role_scene MEANING("Picture whose bright parts shed light and which receives it"),
     effect_indirect_light_role_sources MEANING("Share of its light each pixel sheds, in red"),
     effect_indirect_light_role_walls MEANING("Share of light each pixel holds back, in red"),
@@ -86,7 +86,8 @@ PRESET effect_indirect_light effect_indirect_light_bounce = {
 extern "C" {
 #endif
 
-size_t effect_indirect_light_plan(const effect_indirect_light* _Nonnull light, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t effect_indirect_light_plan(
+    const effect_indirect_light* _Nonnull light, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
@@ -96,7 +97,7 @@ size_t effect_indirect_light_plan(const effect_indirect_light* _Nonnull light, c
 // --- [MATTER]
 
 inline auto effect_indirect_light::matter(const float4 color, const float share, const float wall, const float own) const -> float4 {
-    const float coverage = translucency(color.a);
+    const float coverage = association(color.a);
     const float3 light = share * bright_light(color.rgb, threshold * coverage, knee * coverage);
     const float bright = metal::saturate(metal::max3(light.r, light.g, light.b));
     const float clear = (1.0F - metal::saturate(opacity * (color.a - own))) * (1.0F - metal::saturate(wall));
@@ -109,7 +110,7 @@ static inline auto indirect_light_crossed(const float4 matter, const float lengt
     const auto through = [&] {
         const float gain = held < faint ? 1.0F + held * (0.5F + held / 3.0F) : -metal::log(1.0F - held) / held;
         const float density = gain * held;
-        return float4(matter.rgb * (gain * length * shading::survival_integral((density + falloff) * length)), metal::exp(-density * length));
+        return float4(matter.rgb * (gain * length * exprel(-(density + falloff) * length)), metal::exp(-density * length));
     };
     return held == 1.0F ? float4(matter.rgb, 0.0F) : through();
 }
@@ -119,7 +120,7 @@ static inline auto indirect_light_behind(const float4 nearer, const float4 farth
 // --- [JOINING]
 
 inline auto effect_indirect_light::joined(const float4 base, const float4 arriving, const float own) const -> float4 {
-    const float3 color = metal::saturate(unpremultiply_translucent(base).rgb);
+    const float3 color = metal::saturate(unpremultiply(base).rgb);
     const float3 received = float3(tint) * arriving.rgb * metal::mix(float3(1.0F), color, surface) * metal::mix(base.a, 1.0F, spill);
     return float4(base.rgb * (1.0F - occlusion * arriving.a * (1.0F - own)) + received, base.a);
 }

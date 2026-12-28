@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import OrderedCollections
 public import QuartzCore
@@ -6,115 +7,37 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SubmissionRetentions: Sendable {
+@MemberwiseInit(.public) public struct SubmissionRetentions: Sendable {
     public var allocations: [any MTLAllocation] = []
-    public var argumentTables: [any MTL4ArgumentTable] = []
-    public var samplers: [any MTLSamplerState] = []
-    public var computePipelines: [any MTLComputePipelineState] = []
-    public var renderPipelines: [any MTLRenderPipelineState] = []
-    public var memorylessTextures: [any MTLTexture] = []
-    var counterHeaps: [any MTL4CounterHeap] = []
-    var viewResources: [any MTLAllocation] = []
-    var nativeObjects: [any AnyObject & Sendable] = []
-
-    public init() {}
-
-    package init(allocations: [any MTLAllocation]) { self.allocations = allocations }
-
-    func validateDevice(_ device: any MTLDevice) throws(RenderingError) {
-        let resources = chain(allocations, viewResources).lazy.compactMap(\.owningDevice)
-        let textureDevices = memorylessTextures.lazy.map(\.device)
-        let pipelineDevices = chain(computePipelines.lazy.map(\.device), renderPipelines.lazy.map(\.device))
-        let bindingDevices = chain(argumentTables.lazy.map(\.device), samplers.lazy.map(\.device))
-        switch chain(chain(resources, textureDevices), chain(pipelineDevices, bindingDevices)).first(where: { $0 !== device }) {
-        case .some: throw .unmet(.sameDevice)
-        case nil: ()
-        }
-    }
+    public var resources: [any MTLAllocation] = []
+    public var counterHeaps: [any MTL4CounterHeap] = []
+    public var objects: [any AnyObject & Sendable] = []
 }
 
 public struct RecordingResidency: ~Copyable, ~Sendable {
-    private var seenResources: Set<ObjectIdentifier> = []
     private var allocations: OrderedDictionary<ObjectIdentifier, any MTLAllocation> = [:]
-    private var views: OrderedDictionary<ObjectIdentifier, any MTLAllocation> = [:]
-    private var memoryless: OrderedDictionary<ObjectIdentifier, any MTLTexture> = [:]
-    private var tables: OrderedDictionary<ObjectIdentifier, any MTL4ArgumentTable> = [:]
-    private var samplers: OrderedDictionary<ObjectIdentifier, any MTLSamplerState> = [:]
-    private var computePipelines: OrderedDictionary<ObjectIdentifier, any MTLComputePipelineState> = [:]
-    private var renderPipelines: OrderedDictionary<ObjectIdentifier, any MTLRenderPipelineState> = [:]
-    private var counterHeaps: OrderedDictionary<ObjectIdentifier, any MTL4CounterHeap> = [:]
-    private var references: OrderedDictionary<ObjectIdentifier, any AnyObject & Sendable> = [:]
+    private var resources: [ObjectIdentifier: any MTLAllocation] = [:]
+    private var counterHeaps: [ObjectIdentifier: any MTL4CounterHeap] = [:]
+    private var objects: [ObjectIdentifier: any AnyObject & Sendable] = [:]
 
     public init() {}
 
     public var retentions: SubmissionRetentions {
-        var result = SubmissionRetentions()
-        let indirectCompute = computePipelines.values.lazy.filter(\.supportIndirectCommandBuffers).map { $0 as any MTLAllocation }
-        let indirectRender = renderPipelines.values.lazy.filter(\.supportIndirectCommandBuffers).map { $0 as any MTLAllocation }
-        let indirectPipelines = chain(indirectCompute, indirectRender).filter { allocations[ObjectIdentifier($0)] == nil }
-        result.allocations = indirectPipelines.isEmpty ? allocations.values.elements : allocations.values.elements + indirectPipelines
-        result.viewResources = views.values.elements
-        result.memorylessTextures = memoryless.values.elements
-        result.argumentTables = tables.values.elements
-        result.samplers = samplers.values.elements
-        result.computePipelines = computePipelines.values.elements
-        result.renderPipelines = renderPipelines.values.elements
-        result.counterHeaps = counterHeaps.values.elements
-        result.nativeObjects = references.values.elements
-        return result
+        SubmissionRetentions(allocations: allocations.values.elements, resources: Array(resources.values), counterHeaps: Array(counterHeaps.values), objects: Array(objects.values))
     }
 
     public mutating func retain(_ allocation: any MTLAllocation) {
-        let identifier = ObjectIdentifier(allocation)
-        switch seenResources.update(with: identifier) {
+        switch resources.updateValue(allocation, forKey: ObjectIdentifier(allocation)) {
         case .some: ()
-        case nil:
-            switch allocation {
-            case let texture as any MTLTexture where texture.storageMode == .memoryless: retainMemoryless(texture)
-            case let tensor as any MTLTensor:
-                switch tensor.buffer {
-                case let buffer?: retain(buffer)
-                case nil: ()
-                }
-                tensor.auxiliaryPlanes.lazy.compactMap(\.buffer).forEach { retain($0) }
-                allocations[identifier] = tensor
-            default:
-                let root = storage(of: allocation)
-                let resident = (root as? any MTLResource)?.heap ?? root
-                let residentIdentifier = ObjectIdentifier(resident)
-                switch residentIdentifier {
-                case identifier: ()
-                default: views[identifier] = allocation
-                }
-                switch ObjectIdentifier(root) {
-                case identifier, residentIdentifier: ()
-                case let rootIdentifier: views[rootIdentifier] = root
-                }
-                allocations[residentIdentifier] = resident
-            }
+        case nil: allocation.residentAllocations.forEach { resident in allocations[ObjectIdentifier(resident)] = resident }
         }
     }
 
-    public mutating func retain(_ allocations: [any MTLAllocation]) { allocations.forEach { retain($0) } }
+    public mutating func retain(_ allocations: some Sequence<any MTLAllocation>) { allocations.forEach { retain($0) } }
 
-    public mutating func retain(table: any MTL4ArgumentTable) { tables[ObjectIdentifier(table)] = table }
+    public mutating func retain(_ counterHeap: any MTL4CounterHeap) { counterHeaps[ObjectIdentifier(counterHeap)] = counterHeap }
 
-    public mutating func retain(sampler: any MTLSamplerState) { samplers[ObjectIdentifier(sampler)] = sampler }
-
-    public mutating func retain(computePipeline: any MTLComputePipelineState) { computePipelines[ObjectIdentifier(computePipeline)] = computePipeline }
-
-    public mutating func retain(renderPipeline: any MTLRenderPipelineState) { renderPipelines[ObjectIdentifier(renderPipeline)] = renderPipeline }
-
-    public mutating func retainMemoryless(_ texture: any MTLTexture) { memoryless[ObjectIdentifier(texture)] = texture }
-
-    mutating func retain(depthStencilState: any MTLDepthStencilState) { retainReference(depthStencilState) }
-    mutating func retain(rasterizationRateMap: any MTLRasterizationRateMap) { retainReference(rasterizationRateMap) }
-    mutating func retain(counterHeap: any MTL4CounterHeap) { counterHeaps[ObjectIdentifier(counterHeap)] = counterHeap }
-    mutating func retain(fence: any MTLFence) { retainReference(fence) }
-
-    mutating func retainReference(_ object: any AnyObject & Sendable) { references[ObjectIdentifier(object)] = object }
-
-    public consuming func finalize() -> SubmissionRetentions { retentions }
+    public mutating func retain(object: any AnyObject & Sendable) { objects[ObjectIdentifier(object)] = object }
 }
 
 public final class ResidencyLedger: Sendable {
@@ -143,118 +66,60 @@ public final class ResidencyLedger: Sendable {
 
     private struct State: ~Copyable {
         let persistentSet: any MTLResidencySet
-        let transientSet: any MTLResidencySet
-        var working = WorkingSet()
-        var attachedSets: OrderedDictionary<ObjectIdentifier, AttachedSet> = [:]
+        var owners: [ObjectIdentifier: Set<ObjectIdentifier?>] = [:]
         var requesters: Set<ObjectIdentifier> = []
+        var attachedSets: OrderedDictionary<ObjectIdentifier, AttachedSet> = [:]
+        var submittedSets: [any MTLResidencySet] = []
+        var emptySets: [any MTLResidencySet] = []
 
-        func apply(_ change: WorkingSet.Change) {
-            ResidencyLedger.applyChanges(to: transientSet, adding: change.transient.added)
-            ResidencyLedger.applyChanges(to: persistentSet, adding: change.persistent.added, removing: change.persistent.removed)
-            ResidencyLedger.applyChanges(to: transientSet, removing: change.transient.removed)
+        func size(with allocations: [any MTLAllocation]) -> Int {
+            chain(allocations, ([persistentSet] + submittedSets).flatMap(\.allAllocations)).uniqued(on: ObjectIdentifier.init).reduce(0) { total, allocation in total + allocation.allocatedSize }
         }
     }
 
     public static let maximumQueueResidencySets = 32
-    private static let internalQueueSetCount = 2
 
     private let queue: any MTL4CommandQueue
+    private let configuration: Configuration
     private let memoryLimit: Int
     private let state: Mutex<State>
 
     public init(device: any MTLDevice, queue: any MTL4CommandQueue, configuration: Configuration = .standard) throws(RenderingError) {
         try RenderingError.require(queue.device === device, .sameDevice)
-        let capacity = configuration.initialCapacity
-        let persistentSet = try Self.makeResidencySet(device: device, label: "MetalPipeline.PersistentResidency", capacity: capacity)
-        let transientSet = try Self.makeResidencySet(device: device, label: "MetalPipeline.TransientResidency", capacity: capacity)
-        queue.addResidencySets([persistentSet, transientSet])
+        let persistentSet = try device.residencySet(label: "Persistent residency", capacity: configuration.initialCapacity)
+        queue.addResidencySet(persistentSet)
         self.queue = queue
+        self.configuration = configuration
         memoryLimit = configuration.memoryLimit ?? Int(clamping: device.recommendedMaxWorkingSetSize)
-        self.state = Mutex(State(persistentSet: persistentSet, transientSet: transientSet))
+        state = Mutex(State(persistentSet: persistentSet))
     }
 
-    deinit { state.withLock { held in queue.removeResidencySets([held.persistentSet, held.transientSet] + held.attachedSets.values.map(\.residencySet)) } }
+    deinit { state.withLock { held in queue.removeResidencySets([held.persistentSet] + held.attachedSets.values.map(\.residencySet)) } }
 
-    public var activeQueueSetCount: Int { state.withLock { held in Self.internalQueueSetCount + held.attachedSets.count } }
+    // --- [SUBMISSIONS]
 
-    // --- [ATTACHED_SETS]
-
-    public func attachLayer(_ layer: CAMetalLayer, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(RenderingError) {
-        switch layer.device {
-        case let device? where device === queue.device:
-            try attach(AttachedSet(residencySet: layer.residencySet, owner: owner.map { AttachedSet.Owner(object: $0) }, layer: AttachedSet.Owner(object: layer), evictable: evictable), to: queue)
-        default: throw .unmet(.sameDevice)
-        }
-    }
-
-    public func attachSet(_ residencySet: any MTLResidencySet, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(RenderingError) {
-        try attach(AttachedSet(residencySet: residencySet, owner: owner.map { AttachedSet.Owner(object: $0) }, layer: nil, evictable: evictable), to: queue)
-    }
-
-    private func attach(_ attachment: AttachedSet, to queue: any MTL4CommandQueue) throws(RenderingError) {
-        switch (ObjectIdentifier(queue), ObjectIdentifier(attachment.residencySet.device)) {
-        case (ObjectIdentifier(self.queue), ObjectIdentifier(queue.device)): ()
-        default: throw .unmet(.sameQueue)
-        }
-        let identifier = ObjectIdentifier(attachment.residencySet)
-        let layer = attachment.layer?.object
+    public func hold(_ retentions: SubmissionRetentions) throws(RenderingError) -> any MTLResidencySet {
         try state.withLock { held throws(RenderingError) in
-            let obsolete = held.attachedSets.elements.filter { key, entry in key != identifier && (entry.isExpired || (layer != nil && entry.layer?.object === layer)) }
-            switch obsolete.count {
-            case 0: ()
-            default:
-                let obsoleteIDs = Set(obsolete.lazy.map(\.key))
-                held.attachedSets.removeAll { obsoleteIDs.contains($0.key) }
-                queue.removeResidencySets(obsolete.map(\.value.residencySet))
-            }
-
-            switch held.attachedSets.index(forKey: identifier) {
-            case let index?:
-                held.attachedSets.values[index] = attachment
-                held.attachedSets.moveSubrange(index...index, to: held.attachedSets.count)
-            case nil:
-                switch Self.maximumQueueResidencySets - Self.internalQueueSetCount - held.attachedSets.count {
-                case ...0:
-                    switch held.attachedSets.elements.firstIndex(where: { $0.value.evictable }) {
-                    case let victim?: queue.removeResidencySet(held.attachedSets.remove(at: victim).value.residencySet)
-                    case nil: throw .unmet(.capacity(Self.internalQueueSetCount + held.attachedSets.count + 1, limit: Self.maximumQueueResidencySets))
-                    }
-                default: ()
+            let size = queue.device.currentAllocatedSize <= memoryLimit ? 0 : held.size(with: retentions.allocations)
+            try RenderingError.require(size <= memoryLimit, .workingSet(bytes: size, limit: memoryLimit))
+            let set =
+                switch held.emptySets.popLast() {
+                case let empty?: empty
+                case nil: try queue.device.residencySet(label: "Submission residency", capacity: configuration.initialCapacity)
                 }
-                held.attachedSets[identifier] = attachment
-                queue.addResidencySet(attachment.residencySet)
-            }
+            set.addAllocations(retentions.allocations)
+            set.commit()
+            held.submittedSets.append(set)
+            return set
         }
     }
 
-    public func detachLayer(_ layer: CAMetalLayer, from queue: any MTL4CommandQueue) {
-        switch ObjectIdentifier(queue) {
-        case ObjectIdentifier(self.queue):
-            state.withLock { held in
-                let identifier: ObjectIdentifier? =
-                    switch held.attachedSets.elements.first(where: { $0.value.layer?.object === layer }) {
-                    case let entry?: entry.key
-                    case nil: layer.device === queue.device ? ObjectIdentifier(layer.residencySet) : nil
-                    }
-                switch identifier.flatMap({ held.attachedSets.removeValue(forKey: $0) }) {
-                case let removed?: queue.removeResidencySet(removed.residencySet)
-                case nil: ()
-                }
-            }
-        default: ()
-        }
-    }
-
-    public func detachSet(_ residencySet: any MTLResidencySet, from queue: any MTL4CommandQueue) {
-        switch ObjectIdentifier(queue) {
-        case ObjectIdentifier(self.queue):
-            state.withLock { held in
-                switch held.attachedSets.removeValue(forKey: ObjectIdentifier(residencySet)) {
-                case let removed?: queue.removeResidencySet(removed.residencySet)
-                case nil: ()
-                }
-            }
-        default: ()
+    public func release(_ submitted: any MTLResidencySet) {
+        state.withLock { held in
+            submitted.removeAllAllocations()
+            submitted.commit()
+            held.submittedSets.removeAll { set in set === submitted }
+            held.emptySets.append(submitted)
         }
     }
 
@@ -262,30 +127,33 @@ public final class ResidencyLedger: Sendable {
 
     public func registerPersistent(_ allocations: some Collection<any MTLAllocation>) { updatePersistent(adding: allocations) }
 
-    public func registerPersistent(_ buffers: ArraySlice<any MTLBuffer>) { registerPersistent(buffers.lazy.map { $0 as any MTLAllocation }) }
-
-    public func registerICBPipelines(compute: [any MTLComputePipelineState], render: [any MTLRenderPipelineState]) {
-        let computeAllocations = compute.lazy.filter(\.supportIndirectCommandBuffers).map { $0 as any MTLAllocation }
-        let renderAllocations = render.lazy.filter(\.supportIndirectCommandBuffers).map { $0 as any MTLAllocation }
-        registerPersistent(chain(computeAllocations, renderAllocations))
-    }
-
     public func removePersistent(_ allocations: some Collection<any MTLAllocation>) { updatePersistent(removing: allocations) }
 
     package func updatePersistent(adding allocations: some Collection<any MTLAllocation> = [], removing released: some Collection<any MTLAllocation> = [], owner: ObjectIdentifier? = nil) {
         state.withLock { held in
-            let change = held.working.update(adding: allocations, removing: released, owner: owner)
-            held.apply(change)
+            let added = Self.roots(of: allocations).filter { allocation in
+                let id = ObjectIdentifier(allocation)
+                let isNew = held.owners[id] == nil
+                held.owners[id, default: []].insert(owner)
+                return isNew
+            }
+            let removed = Self.roots(of: released).filter { allocation in
+                let id = ObjectIdentifier(allocation)
+                let isLast = held.owners[id]?.subtracting([owner]).isEmpty == true
+                held.owners[id] = isLast ? nil : held.owners[id]?.subtracting([owner])
+                return isLast
+            }
+            held.persistentSet.addAllocations(added)
+            held.persistentSet.removeAllocations(removed)
+            (added.isEmpty && removed.isEmpty ? nil : held.persistentSet)?.commit()
         }
     }
 
-    public var persistentUsage: (allocations: Int, bytes: UInt64) { state.withLock { held in (held.persistentSet.allocationCount, held.persistentSet.allocatedSize) } }
-
     package func setRequested(_ isRequested: Bool, owner: ObjectIdentifier) {
         state.withLock { held in
-            let requested = held.requesters.isEmpty == false
+            let wasRequested = !held.requesters.isEmpty
             held.requesters = isRequested ? held.requesters.union([owner]) : held.requesters.subtracting([owner])
-            switch (requested, held.requesters.isEmpty) {
+            switch (wasRequested, held.requesters.isEmpty) {
             case (false, false): held.persistentSet.requestResidency()
             case (true, true): held.persistentSet.endResidency()
             case (false, true), (true, false): ()
@@ -293,67 +161,64 @@ public final class ResidencyLedger: Sendable {
         }
     }
 
-    // --- [TRANSIENT_ALLOCATIONS]
+    public var persistentUsage: (allocations: Int, bytes: UInt64) { state.withLock { held in (held.persistentSet.allocationCount, held.persistentSet.allocatedSize) } }
 
-    public func acquireTransient(_ allocations: [any MTLAllocation]) throws(RenderingError) {
+    package static func roots(of allocations: some Sequence<any MTLAllocation>) -> [any MTLAllocation] { Array(allocations.lazy.flatMap(\.residentAllocations).uniqued(on: ObjectIdentifier.init)) }
+
+    // --- [ATTACHED_SETS]
+
+    public var activeQueueSetCount: Int { state.withLock { held in held.attachedSets.count + 1 } }
+
+    public func attachLayer(_ layer: CAMetalLayer, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(RenderingError) {
+        try RenderingError.require(layer.device === queue.device, .sameDevice)
+        try attach(AttachedSet(residencySet: layer.residencySet, owner: owner.map { AttachedSet.Owner(object: $0) }, layer: AttachedSet.Owner(object: layer), evictable: evictable), to: queue)
+    }
+
+    public func attachSet(_ residencySet: any MTLResidencySet, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(RenderingError) {
+        try attach(AttachedSet(residencySet: residencySet, owner: owner.map { AttachedSet.Owner(object: $0) }, layer: nil, evictable: evictable), to: queue)
+    }
+
+    private func attach(_ attachment: AttachedSet, to queue: any MTL4CommandQueue) throws(RenderingError) {
+        try RenderingError.require(queue === self.queue && attachment.residencySet.device === queue.device, .sameQueue)
+        let id = ObjectIdentifier(attachment.residencySet)
+        let layer = attachment.layer?.object
         try state.withLock { held throws(RenderingError) in
-            let change = try held.working.acquire(allocations, limit: memoryLimit)
-            held.apply(change)
-        }
-    }
-
-    public func retireTransient(_ allocations: [any MTLAllocation], inFlightCount: Int = 0) {
-        state.withLock { held in
-            held.working.retire(allocations)
-            let change = inFlightCount > 0 ? WorkingSet.Change() : held.working.flush()
-            held.apply(change)
-        }
-    }
-
-    public func flushPendingTransientReleases() {
-        state.withLock { held in
-            let change = held.working.flush()
-            held.apply(change)
-        }
-    }
-
-    // --- [RESIDENCY_SETS]
-
-    package static func roots(of allocations: some Sequence<any MTLAllocation>) -> [any MTLAllocation] {
-        let resident = { (allocation: any MTLAllocation) -> any MTLAllocation in
-            let root = storage(of: allocation)
-            return (root as? any MTLResource)?.heap ?? root
-        }
-        return Array(
-            allocations.lazy.flatMap { allocation -> [any MTLAllocation] in
-                switch allocation {
-                case let texture as any MTLTexture where texture.storageMode == .memoryless: []
-                case let tensor as any MTLTensor: [resident(tensor)] + tensor.auxiliaryPlanes.lazy.compactMap(\.buffer).map(resident)
-                default: [resident(allocation)]
+            let obsolete = held.attachedSets.elements.filter { key, entry in key != id && (entry.isExpired || (layer != nil && entry.layer?.object === layer)) }.map(\.key)
+            obsolete.forEach { detach($0, in: &held) }
+            let isAttached = held.attachedSets.removeValue(forKey: id) != nil
+            switch isAttached || held.attachedSets.count + 1 < Self.maximumQueueResidencySets {
+            case true: ()
+            case false:
+                switch held.attachedSets.elements.first(where: { $0.value.evictable }) {
+                case let oldest?: detach(oldest.key, in: &held)
+                case nil: throw .unmet(.capacity(held.attachedSets.count + 2, limit: Self.maximumQueueResidencySets))
                 }
-            }.uniqued(on: ObjectIdentifier.init))
+            }
+            held.attachedSets[id] = attachment
+            (isAttached ? nil : queue)?.addResidencySet(attachment.residencySet)
+        }
     }
 
-    private static func makeResidencySet(device: any MTLDevice, label: String, capacity: Int) throws(RenderingError) -> any MTLResidencySet {
+    public func detachLayer(_ layer: CAMetalLayer, from queue: any MTL4CommandQueue) {
+        state.withLock { held in
+            let attached = held.attachedSets.elements.first { $0.value.layer?.object === layer }?.key
+            (queue === self.queue ? attached : nil).map { detach($0, in: &held) }
+        }
+    }
+
+    public func detachSet(_ residencySet: any MTLResidencySet, from queue: any MTL4CommandQueue) {
+        state.withLock { held in (queue === self.queue ? ObjectIdentifier(residencySet) : nil).map { detach($0, in: &held) } }
+    }
+
+    private func detach(_ id: ObjectIdentifier, in held: inout State) { held.attachedSets.removeValue(forKey: id).map { entry in queue.removeResidencySet(entry.residencySet) } }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MTLDevice {
+    fileprivate func residencySet(label: String, capacity: Int) throws(RenderingError) -> any MTLResidencySet {
         let descriptor = MTLResidencySetDescriptor()
-        descriptor.label = label
-        descriptor.initialCapacity = max(capacity, 0)
-        let mapError: (NSError) -> RenderingError = { error in .creationFailed(.residencySet, error) }
-        return try RenderingError.bridging(as: mapError) { try device.makeResidencySet(descriptor: descriptor) }
-    }
-
-    package static func applyChanges(to set: any MTLResidencySet, adding additions: [any MTLAllocation] = [], removing removals: [any MTLAllocation] = []) {
-        switch additions.count {
-        case 0: ()
-        default: set.addAllocations(additions)
-        }
-        switch removals.count {
-        case 0: ()
-        default: set.removeAllocations(removals)
-        }
-        switch (additions.count, removals.count) {
-        case (0, 0): ()
-        default: set.commit()
-        }
+        (descriptor.label, descriptor.initialCapacity) = (label, capacity)
+        return try RenderingError.bridging(as: { error in .creationFailed(.residencySet, error) }) { try makeResidencySet(descriptor: descriptor) }
     }
 }

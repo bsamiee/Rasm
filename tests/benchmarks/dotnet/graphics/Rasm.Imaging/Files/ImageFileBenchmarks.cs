@@ -7,7 +7,6 @@ using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 
 namespace Rasm.Imaging.Benchmarks.Files;
 
@@ -40,11 +39,10 @@ public class ImageFileBenchmarks : CodecBenchmarks<ImageFile, PixelFrame> {
                 DeliveryFormat.Png16 or DeliveryFormat.FloatTiff or DeliveryFormat.ExrBeautyZip => None,
             };
             return Format switch {
-                DeliveryFormat.Png16 => new ImageFile.Raster(
-                    Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)), Alpha: true, new RasterCodec.Png(Wide: true)),
+                DeliveryFormat.Png16 => new ImageFile.Png(Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)), OutputDepth.UInt16, Alpha: true),
                 DeliveryFormat.FloatTiff => new ImageFile.Tiff(Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Straight, linear)), OutputDepth.Float32, Alpha: true),
                 DeliveryFormat.ExrBeautyZip or DeliveryFormat.ExrGuidesZip or DeliveryFormat.ExrMultipartZip => new ImageFile.Exr(
-                    Plates.Render(extent, linear.Gamut, guideWindow), OutputDepth.Float16, ExrCompression.Zip,
+                    Plates.Render(extent, linear.Gamut, guideWindow).Map(static layer => layer.Map<PixelStream>(static frame => frame)).Strict(), OutputDepth.Float16, ExrCompression.Zip,
                     Multipart: Format is DeliveryFormat.ExrMultipartZip),
             };
         }
@@ -59,23 +57,27 @@ public class ImageFileBenchmarks : CodecBenchmarks<ImageFile, PixelFrame> {
 
     private protected override void Validate(ImageFile image, PixelFrame decoded) {
         Action validate = image switch {
-            ImageFile.Raster raster => () => DigestValidator.Require($"{Format} samples", Holds(raster.Frame, decoded, OutputDepth.UInt16)),
-            ImageFile.Tiff tiff => () => DigestValidator.Require($"{Format} samples", Holds(tiff.Frame, decoded, OutputDepth.Float32)),
+            ImageFile.Png png => () => DigestValidator.Require($"{Format} samples", Holds(Held(png.Pixels), decoded, OutputDepth.UInt16)),
+            ImageFile.Tiff tiff => () => DigestValidator.Require($"{Format} samples", Holds(Held(tiff.Pixels), decoded, OutputDepth.Float32)),
             ImageFile.Exr exr => () => ValidateLayers(exr, decoded),
-            ImageFile.Dng or ImageFile.Document => throw new InvalidOperationException($"Unexpected codec fixture for {Format}."),
+            ImageFile.Separations or ImageFile.Document or ImageFile.Dng or ImageFile.Jpeg or ImageFile.Radiance or ImageFile.Bmp or ImageFile.Targa =>
+                throw new InvalidOperationException($"Unexpected codec fixture for {Format}."),
         };
         validate();
     }
 
+    private static PixelFrame Held(PixelStream pixels) => pixels.Read(pixels.Window).Run();
+
     private void ValidateLayers(ImageFile.Exr image, PixelFrame beauty) {
-        Seq<ExrPlane> planes = ImageFile.ExrPlanes(SavedPath).Run();
+        Seq<ExrPlane> planes = ImageFile.Exr.Open(SavedPath, static file => IO.pure(file.Planes.Strict())).Run();
         DigestValidator.Require($"{Format} layer names", planes.Choose(static plane => plane.Name).Order(StringComparer.Ordinal)
             .SequenceEqual(image.Layers.Choose(static layer => layer.Name).Order(StringComparer.Ordinal), StringComparer.Ordinal));
         _ = image.Layers.Iter(layer => {
-            PixelFrame decoded = layer.Name == Some(Plates.Beauty) ? beauty : ImageFile.ReadPlane(SavedPath, planes.Single(plane => plane.Name == layer.Name)).Run();
+            PixelFrame decoded = layer.Name == Some(Plates.Beauty) ? beauty
+                : ImageFile.Exr.Open(SavedPath, file => file.Read(planes.Single(plane => plane.Name == layer.Name))).Run();
             string label = $"{Format} {layer.Name.IfNone("")}";
             DigestValidator.Require($"{label} content", layer.Pixels.Content == decoded.Content);
-            DigestValidator.Require($"{label} samples", Holds(layer.Pixels, decoded,
+            DigestValidator.Require($"{label} samples", Holds(Held(layer.Pixels), decoded,
                 layer.Pixels.Content is PixelContent.Values ? OutputDepth.Float32 : image.Depth));
         });
     }

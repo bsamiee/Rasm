@@ -1,15 +1,15 @@
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing;
 using Rasm.Storage.Files;
-using Rhino.Display;
 using Rhino;
+using Rhino.Display;
 
 namespace Darkroom.Styles;
 
@@ -235,7 +235,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
             }).Strict();
             HashSet<Guid> defined = toHashSet(presets.Map(static choice => choice.Id));
             return (presets + catalog.Filter(mode => mode.InMenu
-                    && (!comparison || mode.SupportsViewportCapture) && !defined.Contains(mode.Id))
+                    && (!comparison || !mode.HostsRenderer) && !defined.Contains(mode.Id))
                 .Map(static mode => new ViewportStyleChoice(mode.Id, mode.Name, None) {
                     IsTechnical = mode.IsTechnical,
                     AllowObjectAssignment = mode.AllowObjectAssignment,
@@ -298,7 +298,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
 
         return (from before in Ready()
                 from mode in registered.Match(Some: IO.pure, None: () => choice.Registered(Owner))
-                from selected in Viewports.Edit(doc, new ViewportSet.One(Target), row =>
+                from selected in Viewports.Edit(doc, Target, row =>
                     from stillReady in Ready()
                     from current in use(Calls.Of(() => row.Viewport.DisplayMode)).Map(static display => display.Id).Bracket()
                     from known in IO.lift(guard<Error>(current == Current.Id, () => Errors.Cancelled).ToFin())
