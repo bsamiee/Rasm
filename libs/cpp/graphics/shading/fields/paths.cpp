@@ -19,8 +19,11 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/vectors.h"
+#include "graphics/shading/vectors.hpp"
 
 namespace {
+
+using graphics::shading::Vector3;
 
 using data::outcomes::borrowed;
 
@@ -28,27 +31,23 @@ using data::outcomes::borrowed;
 
 // --- [CURVES]
 
-auto placed(packed_float3 held) -> simd_double3 { return simd_make_double3(double{held.x}, double{held.y}, double{held.z}); }
-
-auto packed(simd_double3 held) -> packed_float3 { return {static_cast<float>(held.x), static_cast<float>(held.y), static_cast<float>(held.z)}; }
-
-auto unit(simd_double3 way) -> simd_double3 {
-    const auto length = simd_length(way);
-    return length > 0.0 ? way / length : simd_double3{};
+auto unit(Vector3 way) -> Vector3 {
+    const auto length = way.length();
+    return length > 0.0 ? way / length : Vector3{};
 }
 
-auto mixed(simd_double3 from, simd_double3 to, double share) -> simd_double3 { return from + share * (to - from); }
+auto mixed(Vector3 from, Vector3 to, double share) -> Vector3 { return from + share * (to - from); }
 
 struct Quadratic {
-    simd_double3 start;
-    simd_double3 control;
-    simd_double3 end;
+    Vector3 start;
+    Vector3 control;
+    Vector3 end;
 
-    static auto approaching(simd_double3 start, simd_double3 leaving, simd_double3 arriving, simd_double3 end) -> Quadratic { return {start, 0.25 * (3.0 * (leaving + arriving) - start - end), end}; }
+    static auto approaching(Vector3 start, Vector3 leaving, Vector3 arriving, Vector3 end) -> Quadratic { return {start, 0.25 * (3.0 * (leaving + arriving) - start - end), end}; }
 
     auto length() const -> double {
         constexpr std::array gauss{std::pair{0.0, 0.5688888888888889}, std::pair{0.5384693101056831, 0.4786286704993665}, std::pair{0.9061798459386640, 0.2369268850561891}};
-        const auto speed = [this](double at) { return simd_length(mixed(control - start, end - control, at)); };
+        const auto speed = [this](double at) { return mixed(control - start, end - control, at).length(); };
         return std::ranges::fold_left(gauss, 0.0, [&](double sum, const auto& node) {
             const auto [reach, weight] = node;
             return sum + weight * (reach > 0.0 ? speed(0.5 - 0.5 * reach) + speed(0.5 + 0.5 * reach) : speed(0.5));
@@ -64,8 +63,8 @@ struct Turn {
 };
 
 struct Ends {
-    simd_double3 arriving;
-    simd_double3 leaving;
+    Vector3 arriving;
+    Vector3 leaving;
 };
 
 // --- [BOXES]
@@ -218,7 +217,7 @@ struct Paths {
         std::ranges::for_each(indices() | std::views::reverse | std::views::filter([this](std::uint32_t row) { return joined(rows, row); }), [&](std::uint32_t row) { after[rows[row].from] = row; });
         const auto closes = [&](std::uint32_t row) {
             const auto root = roots[row];
-            return joined(rows, row) && after[row] == field_none && before[root] == field_none && after[root] != row && simd_distance(place(row), place(root)) == 0.0;
+            return joined(rows, row) && after[row] == field_none && before[root] == field_none && after[root] != row && (place(row) - place(root)).length() == 0.0;
         };
         std::ranges::for_each(indices() | std::views::filter(closes), [&](std::uint32_t row) {
             before[roots[row]] = row;
@@ -228,31 +227,31 @@ struct Paths {
 
     auto indices() const -> decltype(std::views::indices(std::uint32_t{})) { return std::views::indices(static_cast<std::uint32_t>(rows.size())); }
 
-    auto place(std::uint32_t row) const -> simd_double3 { return placed(rows[row].position); }
+    auto place(std::uint32_t row) const -> Vector3 { return Vector3::of(rows[row].position); }
 
-    auto chord(std::uint32_t row) const -> simd_double3 { return place(row) - place(rows[row].from); }
+    auto chord(std::uint32_t row) const -> Vector3 { return place(row) - place(rows[row].from); }
 
     auto ends(std::uint32_t joint, std::uint32_t onward) const -> Ends {
         const auto arriving = before[joint];
-        const auto from = arriving != field_none ? chord(arriving) : simd_double3{};
-        const auto to = onward != field_none ? chord(onward) : simd_double3{};
+        const auto from = arriving != field_none ? chord(arriving) : Vector3{};
+        const auto to = onward != field_none ? chord(onward) : Vector3{};
         const Ends straight{.arriving = unit(from), .leaving = unit(to)};
-        const auto through = unit(simd_length(to) * straight.arriving + simd_length(from) * straight.leaving);
+        const auto through = unit(to.length() * straight.arriving + from.length() * straight.leaving);
         const auto smooth = arriving != field_none && onward != field_none && onward == after[joint] ? static_cast<double>(rows[joint].smoothness) : 0.0;
         return {.arriving = mixed(straight.arriving, through, smooth), .leaving = mixed(straight.leaving, through, smooth)};
     }
 
     auto turn(std::uint32_t joint, std::uint32_t onward) const -> double {
         const auto [in, out] = ends(joint, onward);
-        const auto across = simd_cross(in, out);
-        const auto facing = unit(placed(rows[joint].facing));
-        return before[joint] == field_none || onward == field_none ? 0.0 : std::atan2(simd_length_squared(facing) == 0.0 ? simd_length(across) : simd_dot(across, facing), simd_dot(in, out));
+        const auto across = in.cross(out);
+        const auto facing = unit(Vector3::of(rows[joint].facing));
+        return before[joint] == field_none || onward == field_none ? 0.0 : std::atan2(facing.dot(facing) == 0.0 ? across.length() : across.dot(facing), in.dot(out));
     }
 
     auto halves(std::uint32_t row) const -> std::array<Quadratic, 2> {
         const auto start = place(rows[row].from);
         const auto end = place(row);
-        const auto third = simd_length(chord(row)) / 3.0;
+        const auto third = chord(row).length() / 3.0;
         const auto leaving = start + third * ends(rows[row].from, row).leaving;
         const auto arriving = end - third * ends(row, after[row]).arriving;
         const auto first = mixed(start, leaving, 0.5);
@@ -325,18 +324,18 @@ struct Bends {
         });
     }
 
-    auto aside(simd_double3 way) const -> std::array<simd_double3, 2> {
+    auto aside(Vector3 way) const -> std::array<Vector3, 2> {
         const auto along = unit(way);
-        const auto facing = placed(held.facing);
-        const auto free = simd_length_squared(facing) == 0.0;
-        const auto least = std::abs(along.x) < 0.6 ? simd_make_double3(1.0, 0.0, 0.0) : simd_make_double3(0.0, 1.0, 0.0);
-        const auto first = unit(simd_cross(free ? least : facing, along));
-        return {first, free ? simd_cross(along, first) : simd_double3{}};
+        const auto facing = Vector3::of(held.facing);
+        const auto free = facing.dot(facing) == 0.0;
+        const auto least = std::abs(along.x) < 0.6 ? Vector3(1.0, 0.0, 0.0) : Vector3(0.0, 1.0, 0.0);
+        const auto first = unit((free ? least : facing).cross(along));
+        return {first, free ? along.cross(first) : Vector3{}};
     }
 
-    auto turned(simd_double3 heading, double turn, double around) const -> simd_double3 {
+    auto turned(Vector3 heading, double turn, double around) const -> Vector3 {
         const auto [first, second] = aside(heading);
-        const auto side = simd_length_squared(second) > 0.0 ? std::cos(around) * first + std::sin(around) * second : first;
+        const auto side = second.dot(second) > 0.0 ? std::cos(around) * first + std::sin(around) * second : first;
         return std::cos(turn) * unit(heading) + std::sin(turn) * side;
     }
 };
@@ -352,7 +351,7 @@ auto standing_at(std::span<const field_branch_station> given, float time) -> std
         const bool came = to.arrival <= time;
         const auto share = came ? 1.0F : (time - from.arrival) / (to.arrival - from.arrival);
         const field_branch_station station{
-            .position = came ? to.position : packed(mixed(placed(from.position), placed(to.position), double{share})),
+            .position = came ? to.position : mixed(Vector3::of(from.position), Vector3::of(to.position), double{share}).packed(),
             .radius = std::lerp(from.radius, to.radius, share),
             .distance = std::lerp(from.distance, to.distance, share),
             .arrival = std::min(to.arrival, time),
@@ -386,7 +385,7 @@ auto joined_count(std::span<const field_waypoint> rows) -> std::size_t {
 float field_branch_draw(const field_branch_bends* _Nonnull const bends, const uint32_t row, const uint32_t node, const uint32_t use) noexcept { return Bends{*bends}.draw(row, node, use); }
 
 packed_float3 field_branch_turned(const field_branch_bends* _Nonnull const bends, const packed_float3 heading, const float turn, const float around) noexcept {
-    return packed(Bends{*bends}.turned(placed(heading), double{turn}, double{around}));
+    return Bends{*bends}.turned(Vector3::of(heading), double{turn}, double{around}).packed();
 }
 
 size_t field_branches_bend(const field_branch_station* _Nullable const stations,
@@ -407,19 +406,19 @@ size_t field_branches_bend(const field_branch_station* _Nullable const stations,
         const auto first = last[row] - parts;
         const auto before = to.parent > 0U ? last[to.parent - 1U] : 0UZ;
         const auto from = to.parent > 0U ? rows[before - 1U] : to;
-        const auto way = placed(to.position) - placed(from.position);
+        const auto way = Vector3::of(to.position) - Vector3::of(from.position);
         const auto [left, up] = shape.aside(way);
         const auto number = static_cast<std::uint32_t>(row);
         std::ranges::for_each(std::views::indices(parts), [&](std::size_t piece) {
             const auto node = static_cast<std::uint32_t>(piece + 1UZ);
             const auto share = static_cast<float>(node) / static_cast<float>(parts);
-            const auto strayed = simd_length(way) * (shape.sway(number, node, 0U) * left + shape.sway(number, node, 1U) * up);
-            const auto position = node == parts ? to.position : packed(placed(from.position) + double{share} * way + strayed);
+            const auto strayed = way.length() * (shape.sway(number, node, 0U) * left + shape.sway(number, node, 1U) * up);
+            const auto position = node == parts ? to.position : (Vector3::of(from.position) + double{share} * way + strayed).packed();
             const auto& behind = piece == 0UZ ? from : rows[first + piece - 1UZ];
             rows[first + piece] = {
                 .position = position,
                 .radius = std::lerp(from.radius, to.radius, share),
-                .distance = to.parent > 0U ? behind.distance + static_cast<float>(simd_distance(placed(position), placed(behind.position))) : to.distance,
+                .distance = to.parent > 0U ? behind.distance + static_cast<float>((Vector3::of(position) - Vector3::of(behind.position)).length()) : to.distance,
                 .arrival = std::lerp(from.arrival, to.arrival, share),
                 .parent = static_cast<std::uint32_t>(piece > 0UZ ? first + piece : before),
                 .order = to.order
@@ -461,11 +460,11 @@ void field_tree_write(const field_waypoint* _Nullable const waypoints, const uin
         const auto leaf = [&](const Quadratic& piece, packed_float2 shares, double entered, double left) {
             const auto width = [&](float at) { return std::lerp(from.width, to.width, at); };
             return field_tree_leaf{
-                .start = packed(piece.start),
+                .start = piece.start.packed(),
                 .start_along = static_cast<float>(entered),
-                .control = packed(piece.control),
+                .control = piece.control.packed(),
                 .end_along = static_cast<float>(left),
-                .end = packed(piece.end),
+                .end = piece.end.packed(),
                 .source = row,
                 .widths = {width(shares.x), width(shares.y)},
                 .shares = shares,
