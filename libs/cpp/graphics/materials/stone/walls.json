@@ -334,7 +334,7 @@
         "random_rubble": { "base": "rubble_to_courses", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "cell": "random_rubble", "size": [0.32, 0.21], "joint": [0.02, 0.02], "scatter": [0.11, 0.11], "seed": 43 },
         "polygonal_rubble": { "base": "random_rubble", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "cell": "polygonal", "tolerance": "squared", "size": [0.35, 0.29], "joint": [0.01, 0.01], "seed": 47 },
         "malun": { "source": "https://www.bartarsang.ir/c-4025/a-2570012", "base": "snecked", "cell": "running", "size": [0.3, 0.28], "joint": [0.03, 0.03], "scatter": [0.15, 0.0], "seed": 53 },
-        "dry_stone": { "base": "random_rubble", "source": "https://www.dswa.org.uk", "cell": "dry_stone", "scatter": [0.0, 0.0], "size": [0.27, 0.092], "joint": [0.01, 0.008], "depth": 0.15, "seed": 59 },
+        "dry_stone": { "base": "random_rubble", "source": "http://www.dswales.org.uk/files/StoneworkPDF24.pdf", "cell": "dry_stone", "scatter": [0.0, 0.0], "size": [0.27, 0.092], "joint": [0.01, 0.008], "depth": 0.15, "seed": 59 },
         "cyclopean": {
             "base": "random_rubble",
             "source": "https://etheses.durham.ac.uk/id/eprint/5374/1/5374_2812-vol1.PDF",
@@ -477,7 +477,7 @@
         },
         "dry_stone_wall": {
             "width": 1.6,
-            "source": "https://www.dswa.org.uk",
+            "source": "http://www.dswales.org.uk/files/StoneworkPDF24.pdf",
             "synonyms": ["drystane dyke", "drystone wall", "field wall", "through-stones"],
             "stages": [
                 { "stage": "material_units", "base": "dry_stone" },
