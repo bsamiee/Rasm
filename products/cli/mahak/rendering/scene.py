@@ -18,7 +18,6 @@ from rasm.mahak.rendering.bodies import Body, Box, CELLS, Extent, sheet, solid
 from rasm.mahak.rendering.cameras import Camera
 from rasm.mahak.rendering.drawings import Job, opened, Report
 from rasm.mahak.rendering.lighting import lit, located
-from rasm.mahak.rendering.plate import Evaluator
 from rasm.mahak.rendering.stages import NAMESPACE, square, staged, traced
 from rasm.mahak.rendering.surfaces import coded, formed, Inside, plotted, scanned, settled, Surface, thinned
 from rasm.mahak.views.shots import Form
@@ -33,7 +32,6 @@ from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import MaterialMaps
-from rasm.textures.materials.surfaces import SurfaceLibrary
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

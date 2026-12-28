@@ -11,7 +11,6 @@ from numpy.typing import NDArray
 
 from rasm.mahak.rendering.bodies import Box, CELLS, Extent
 from rasm.mahak.rendering.drawings import Report
-from rasm.mahak.rendering.plate import Evaluator
 from rasm.mahak.views import windows
 from rasm.mahak.views.shots import Channel
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_oklab
@@ -108,7 +107,6 @@ class Inside(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 def formed(former: SurfaceLibrary | Program, window: windows.Window, /) -> Surface:
     """Forms a surface at any place and pitch, so an area of it holds the texels the whole would."""
     (x, y), (columns, rows), first = window.origin, window.texels, window.frames[0]
-    shading = *OpenPBR.properties(former.listing), "slope", "coat_slope", "color"
 
     def raster(pitch: float, shape: tuple[int, int], right: float = 0.0, down: float = 0.0, /) -> Raster:
         return unwrap(former.raster(Tile(shape, pitch=pitch, across="clamp", down="clamp"), origin=(x + right, y + down)))
