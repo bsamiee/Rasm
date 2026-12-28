@@ -15,10 +15,11 @@ discover_cases(${PROJECT_NAME})
 # --- [STAGES] ---------------------------------------------------------------------------
 
 set(cases "${CMAKE_CURRENT_BINARY_DIR}/cases.cpp")
+set(listing "$<TARGET_FILE_DIR:rasm-materials-processor>/rasm-materials-processor.json")
 add_custom_command(
     OUTPUT "${cases}"
-    COMMAND "${jq}" -r -f "${CMAKE_CURRENT_SOURCE_DIR}/cases.jq" "$<TARGET_FILE_DIR:rasm-materials-processor>/rasm-materials-processor.json" > "${cases}"
-    DEPENDS cases.jq rasm-materials-processor
+    COMMAND "${jq}" -r -f "${CMAKE_CURRENT_SOURCE_DIR}/cases.jq" "${listing}" > "${cases}"
+    DEPENDS cases.jq "${listing}"
     CODEGEN
     VERBATIM
 )
