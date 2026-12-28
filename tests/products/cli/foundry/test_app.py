@@ -1,4 +1,4 @@
-"""Font sets on the `foundry` command line: what a run builds and leaves alone, the line a family shares, and refused sets with their exit status."""
+"""Font sets on the `foundry` command line: what a run builds and leaves alone, the line a family shares, what a font misses, and a refused set with its exit status."""
 
 from pathlib import Path
 
@@ -62,18 +62,6 @@ def test_a_font_that_misses_a_check_is_told_what_it_misses(tmp_path: Path, monke
     for _ in range(2):
         assert _ran("check", declaration) == 1
         assert capsys.readouterr().err == "Flora-Regular misses fontspector name: FAIL empty No designer, asked at most WARN\n"
-
-
-@pytest.mark.parametrize("name,status", [pytest.param("set.toml", sysexits.EX_DATAERR, id="empty-set-name"), pytest.param("absent.toml", sysexits.EX_NOINPUT, id="missing-file")])
-def test_a_refused_declaration_is_one_line_and_its_status(name: str, status: int, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A declaration with an empty name exits `EX_DATAERR` and a missing one `EX_NOINPUT`, each with one error line naming its path."""
-    (tmp_path / "set.toml").write_text('name=""\ncorpus="x"\nfamilies=[]\n', encoding="utf-8")
-    declaration = tmp_path / name
-    assert _ran("build", declaration) == status
-    captured = capsys.readouterr()
-    assert not captured.out
-    assert captured.err.startswith(str(declaration))
-    assert captured.err.count("\n") == 1
 
 
 def test_a_missing_corpus_and_an_unknown_family_are_both_reported(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

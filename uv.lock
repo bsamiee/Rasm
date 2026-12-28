@@ -7857,8 +7857,7 @@ dependencies = [
     { name = "pytest" },
     { name = "rasm-fonts" },
     { name = "rasm-records" },
-    { name = "rasm-testing", extra = ["bench", "fonts"] },
-    { name = "skia-pathops" },
+    { name = "rasm-testing", extra = ["fonts"] },
 ]
 
 [[package]]

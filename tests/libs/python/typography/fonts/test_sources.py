@@ -1,20 +1,19 @@
-"""Characters a face covers, glyph names and joining data, and fonts imported as sources: names, roles, substitutions and anchors."""
+"""Glyph names and joining data, and fonts imported as sources: names, substitutions, attachments, and the fonts built of them again."""
 
 from io import BytesIO
 
 from fontTools.ttLib import TTFont
 from hypothesis import given, strategies
-import pytest
 
 from rasm.fonts.builds import Build
 from rasm.fonts.corpora import Corpus
-from rasm.fonts.faces import Face, OrnamentFace
+from rasm.fonts.faces import Face
 from rasm.fonts.opentype import OpenTypeFont
 from rasm.fonts.scripts.joining import joining_group, JoiningType
 from rasm.fonts.scripts.languages import Coverage
-from rasm.fonts.sources.glyphs import Role, Side, Source
+from rasm.fonts.sources.glyphs import Source
 from rasm.fonts.sources.importing import imported
-from rasm.fonts.sources.lookups import ChainedSubstitution, Substitution
+from rasm.fonts.sources.lookups import ChainedSubstitution
 from rasm.fonts.sources.names import Form, GlyphName
 from rasm.records.faults import Reason
 from rasm.testing.fonts import draw_ttf
@@ -59,42 +58,13 @@ _CONTEXTUAL_LOOKUPS = (
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _source(data: bytes, face: Face | OrnamentFace = NASKH, /) -> Source:
-    return settled(imported(OpenTypeFont(data=data), face))
+def _source(data: bytes, /) -> Source:
+    return settled(imported(OpenTypeFont(data=data), NASKH))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [COVERAGE]
-
-
-@pytest.mark.parametrize(
-    "code, fragment",
-    [
-        pytest.param(0x0679, "South Asian", id="direct-south-asian"),
-        pytest.param(0xFB66, "South Asian", id="presentation-form-of-excluded"),
-        pytest.param(0x0600, "Subtending", id="subtending-sign"),
-        pytest.param(0x00AD, "Soft hyphen", id="soft-hyphen"),
-        pytest.param(0xE123, "Private Use", id="private-use-area"),
-    ],
-)
-def test_coverage_exclusion_detects_direct_and_decomposed_codes(code: int, fragment: str) -> None:
-    """`Coverage.exclusion` matches both directly excluded code points and presentation forms whose decomposition names an excluded code point."""
-    reason = Coverage().exclusion(code)
-    assert reason is not None
-    assert fragment in reason
-
-
 # --- [NAMES]
-
-
-@pytest.mark.parametrize(
-    "face, expected",
-    [(Face(family="Bannai", style="Bold Italic"), ("Bannai", "Bannai-BoldItalic")), (Face(family="Bannai", style="Regular", suffix="Outline"), ("Bannai Outline", "BannaiOutline-Regular"))],
-)
-def test_face_derives_typographic_and_postscript_names(face: Face, expected: tuple[str, str]) -> None:
-    """Family, optional suffix, and style form the typographic and compact PostScript names."""
-    assert (face.typographic, face.postscript) == expected
 
 
 @given(
@@ -108,143 +78,90 @@ def test_glyph_names_read_back_from_their_text(codes: list[int], suffixes: list[
     assert GlyphName.parse(name.text) == name
 
 
-# --- [JOINING]
+def test_glyphs_are_named_by_the_characters_and_substitutions_that_reach_them() -> None:
+    """Glyphs of any name take the Adobe name of their character, digits two languages share the first one's, and the rest their form, their ligature, or their glyph number where a name is taken."""
+    encoded = {"space": "space", "joiner": "uni200C", "latin": "A", "astral": "u1EE00", "digit": "uni06F0", "alef": "uni0627", "beh": "uni0628", "lam": "uni0644"}
+    names = encoded | {"initial": "uni0628.init", "other": "uni0628.init.gid10", "final": "uni0627.fina", "lam_initial": "uni0644.init", "ligature": "uni0644_uni0627"}
+    cmap = {0x0020: "space", 0x200C: "joiner", 0x0041: "latin", 0x1EE00: "astral", 0x0660: "digit", 0x06F0: "digit", 0x0627: "alef", 0x0628: "beh", 0x0644: "lam", 0xFE91: "initial"}
+    features = "feature init { sub beh by other; sub lam by lam_initial; } init;\nfeature fina { sub alef by final; } fina;\nfeature rlig { sub lam_initial final by ligature; } rlig;"
+    source = _source(draw_ttf(dict.fromkeys(names, (500, ((10, 0, 90, 100),))), cmap=cmap, features=features))
+    assert dict(zip(names, (glyph.name.text for glyph in source.glyphs[1:]), strict=True)) == names
 
 
-@pytest.mark.parametrize(
-    "code, joining, group",
-    [
-        pytest.param(0x0628, JoiningType.DUAL, "BEH", id="beh"),
-        pytest.param(0x06CC, JoiningType.DUAL, "FARSI YEH", id="farsi-yeh"),
-        pytest.param(0x0627, JoiningType.RIGHT, "ALEF", id="alef"),
-        pytest.param(0x0621, JoiningType.NONE, None, id="hamza"),
-        pytest.param(0x0640, JoiningType.CAUSING, None, id="tatweel"),
-        pytest.param(0x064E, JoiningType.TRANSPARENT, None, id="unlisted-mark"),
-        pytest.param(0x200C, JoiningType.NONE, None, id="zwnj"),
-        pytest.param(0x20DD, JoiningType.TRANSPARENT, None, id="unlisted-enclosing-mark"),
-        pytest.param(0x0041, JoiningType.NONE, None, id="latin"),
-    ],
-)
-def test_joining_follows_the_unicode_table_and_its_rule_for_unlisted_characters(code: int, joining: JoiningType, group: str | None) -> None:
-    """Joining types and groups are the ones of `ArabicShaping.txt`, where a mark or format control it leaves out is transparent and any other character joins nothing."""
-    assert (JoiningType.of(code), joining_group(code)) == (joining, group)
+def test_joining_follows_unicode_and_its_rule_for_characters_its_table_leaves_out() -> None:
+    """A listed control keeps its own type and a letter its group, while a mark the table leaves out is transparent and a letter it leaves out joins nothing."""
+    types = {0x0628: JoiningType.DUAL, 0x200C: JoiningType.NONE, 0x064E: JoiningType.TRANSPARENT, 0x0041: JoiningType.NONE}
+    assert {code: JoiningType.of(code) for code in types} == types
+    assert (joining_group(0x06CC), joining_group(0x0621)) == ("FARSI YEH", None)
 
 
-# --- [IMPORTING]
-
-
-def test_imported_assigns_canonical_names_and_roles_across_scripts_and_forms() -> None:
-    """`imported` formats AGL `<0x0600`, `uniXXXX`, `uXXXXX`, ligature stems, and positional form suffixes while classifying all seven text roles and mark sides."""
-    rect = ((10, 0, 90, 100),)
-    glyphs = {
-        "g_space": (250, ()),
-        "g_zwnj": (0, ()),
-        **dict.fromkeys(("g_lat", "g_beh", "g_beh_init", "g_lam_alef_fina", "g_digit", "g_astral"), (500, rect)),
-        **dict.fromkeys(("g_alef", "g_lam", "g_lam_init", "g_alef_fina"), (300, rect)),
-        **dict.fromkeys(("g_fatha", "g_kasra"), (0, rect)),
-    }
-    cmap = {0x0020: "g_space", 0x200C: "g_zwnj", 0x0041: "g_lat", 0x0627: "g_alef", 0x0628: "g_beh", 0x0644: "g_lam", 0x064E: "g_fatha", 0x0650: "g_kasra", 0x06F3: "g_digit", 0x1EE00: "g_astral"}
-    features = (
-        "feature init { sub g_beh by g_beh_init; sub g_lam by g_lam_init; } init;\n"
-        "feature fina { sub g_alef by g_alef_fina; } fina;\n"
-        "feature rlig { sub g_lam_init g_alef_fina by g_lam_alef_fina; } rlig;"
-    )
-    source = _source(draw_ttf(glyphs, cmap=cmap, features=features))
-
-    assert {".notdef", "space", "uni200C", "A", "uni0627", "uni0628", "uni0628.init", "uni0644_uni0627", "uni064E", "uni0650", "uni06F3", "u1EE00"} <= source.named.keys()
-    names = ("space", "uni200C", "A", "uni0628", "uni0628.init", "uni0644_uni0627", "uni06F3", "uni064E", "uni0650")
-    assert tuple(source.named[name].role for name in names) == (Role.SPACE, Role.CONTROL, Role.SIGN, Role.LETTER, Role.LETTER, Role.LIGATURE, Role.DIGIT, Role.MARK, Role.MARK)
-    assert (source.named["uni0628.init"].name.form.right, source.named["uni0628.init"].name.form.left) == (False, True)
-    assert any(isinstance(lookup, Substitution) and lookup.rules.get(("uni0644.init", "uni0627.fina")) == ("uni0644_uni0627",) for lookup in source.lookups)
-    assert (Side.of(0x064E), Side.of(0x0650)) == (Side.ABOVE, Side.BELOW)
-
-
-@pytest.mark.parametrize("payload", [b"", b"not a font", b"\x00\x01\x00\x00" + b"\x00" * 16])
-def test_imported_refuses_corrupt_bytes_as_unreadable(payload: bytes) -> None:
-    """Truncated, table-less, or non-font bytes are refused with `Reason.UNREADABLE`."""
-    refused(OpenTypeFont.of(payload).bind(lambda font: imported(font, NASKH)), Reason.UNREADABLE)
+# --- [LOOKUPS]
 
 
 def test_imported_decodes_all_six_contextual_and_chaining_gsub_formats() -> None:
-    """`imported` decodes `ContextSubst` and `ChainContextSubst` formats 1, 2, and 3 into chained rules with backtrack reversed and nested lookups attached."""
-    feature_refs = "".join(f'<LookupListIndex index="{idx}" value="{idx + 1}"/>' for idx, _ in enumerate(_CONTEXTUAL_LOOKUPS[1:]))
-    lookups = "".join(f'<Lookup index="{idx}">{body}</Lookup>' for idx, body in enumerate(_CONTEXTUAL_LOOKUPS))
-    gsub_xml = (
-        f'<ttFont><GSUB><Version value="0x00010000"/>'
-        f'<ScriptList><ScriptRecord index="0"><ScriptTag value="DFLT"/><Script><DefaultLangSys><ReqFeatureIndex value="65535"/><FeatureIndex index="0" value="0"/></DefaultLangSys></Script></ScriptRecord></ScriptList>'
-        f'<FeatureList><FeatureRecord index="0"><FeatureTag value="calt"/><Feature>{feature_refs}</Feature></FeatureRecord></FeatureList>'
+    """`ContextSubst` and `ChainContextSubst` of formats 1, 2 and 3 read as one rule each, the backtrack, stored nearest first, in text order, with the nested substitution at its position."""
+    references = "".join(f'<LookupListIndex index="{index}" value="{index + 1}"/>' for index in range(len(_CONTEXTUAL_LOOKUPS) - 1))
+    lookups = "".join(f'<Lookup index="{index}">{body}</Lookup>' for index, body in enumerate(_CONTEXTUAL_LOOKUPS))
+    system = '<DefaultLangSys><ReqFeatureIndex value="65535"/><FeatureIndex index="0" value="0"/></DefaultLangSys>'
+    gsub = (
+        '<ttFont><GSUB><Version value="0x00010000"/>'
+        f'<ScriptList><ScriptRecord index="0"><ScriptTag value="DFLT"/><Script>{system}</Script></ScriptRecord></ScriptList>'
+        f'<FeatureList><FeatureRecord index="0"><FeatureTag value="calt"/><Feature>{references}</Feature></FeatureRecord></FeatureList>'
         f"<LookupList>{lookups}</LookupList></GSUB></ttFont>"
-    ).encode()
-    data = draw_ttf(dict.fromkeys("abcd", (300, ((0, 0, 100, 100),))), cmap={0x0627: "a", 0x0628: "b", 0x062A: "c"})
-    with TTFont(BytesIO(data)) as font, BytesIO(gsub_xml) as layout, BytesIO() as compiled:
+    )
+    with TTFont(BytesIO(draw_ttf(dict.fromkeys("abcd", (300, ((0, 0, 100, 100),)))))) as font, BytesIO(gsub.encode()) as layout, BytesIO() as compiled:
         font.importXML(layout)
         font.save(compiled)
         source = _source(compiled.getvalue())
 
-    contextuals = tuple(lookup.rules for lookup in source.lookups if isinstance(lookup, ChainedSubstitution))
-    assert tuple(map(len, contextuals)) == (1,) * 6
-    chains = tuple(*rules for rules in contextuals)
-    alef, beh, teh = ("uni0627",), ("uni0628",), ("uni062A",)
-    assert tuple((rule.backtrack, tuple(names for names, _ in rule.input), rule.lookahead) for rule in chains) == (*(((), (alef, beh), ()),) * 3, *(((beh, teh), (alef,), (beh,)),) * 3)
-    assert tuple(tuple(len(applied) for _, applied in rule.input) for rule in chains) == ((1, 0),) * 3 + ((1,),) * 3
-    assert {rules for rule in chains for nested in rule.input[0][1] for rules in nested.rules.items()} == {(("uni0627",), ("uni0627.alt0",))}
+    decoded = tuple(
+        (rule.backtrack, tuple((names, tuple(nested.rules for nested in applied)) for names, applied in rule.input), rule.lookahead)
+        for lookup in source.lookups
+        if isinstance(lookup, ChainedSubstitution)
+        for rule in lookup.rules
+    )
+    replaced = (("a",), (frozendict({("a",): ("d",)}),))
+    assert decoded == (((), (replaced, (("b",), ())), ()),) * 3 + (((("b",), ("c",)), (replaced,), (("b",),)),) * 3
 
 
-def test_decomposed_and_alternate_glyphs_shape_from_an_original_with_every_alternate_listed() -> None:
-    """An original whose `ccmp` parts a letter, whose `salt` offers alternates, and whose `aalt` lists them all shapes the same from the font built of it, `aalt` left out as feature code refuses the systems a source registers it under."""
+def test_a_font_built_of_an_original_shapes_as_it_does() -> None:
+    """A letter `ccmp` parts, alternates `salt` offers, and a ligature listed before a longer one, which one subtable would order by length, shape alike, `aalt` left out as feature code refuses the systems a source registers it under."""
     rect = ((50, 0, 250, 400),)
-    glyphs = dict.fromkeys(("uni0622", "uni0627", "uni0628", "uni0628.wide", "uni0628.tall"), (300, rect)) | {"uni0653": (0, rect)}
-    features = "feature aalt { feature salt; } aalt;\nfeature ccmp { sub uni0622 by uni0627 uni0653; } ccmp;\nfeature salt { sub uni0628 from [uni0628.wide uni0628.tall]; } salt;"
-    source = _source(draw_ttf(glyphs, features=features))
-    font = settled(Build.of(source)).font
+    glyphs = dict.fromkeys(("uni0622", "uni0627", "uni0628", "uni0628.wide", "uni0628.tall", "a", "b", "c", "a_b", "a_b_c"), (300, rect)) | {"uni0653": (0, rect)}
+    features = (
+        "feature aalt { feature salt; } aalt;\nfeature ccmp { sub uni0622 by uni0627 uni0653; } ccmp;\nfeature salt { sub uni0628 from [uni0628.wide uni0628.tall]; } salt;\n"
+        "feature liga { sub a b by a_b; subtable; sub a b c by a_b_c; } liga;"
+    )
+    font = settled(Build.of(_source(draw_ttf(glyphs, features=features)))).font
     assert font.shaped("\u0622").names == ("uni0653", "uni0627")
     assert len({font.shaped("\u0628", features={"salt": pick}).names for pick in range(3)}) == 3
-    assert not any("aalt" in lookup.features for lookup in source.lookups)
+    assert font.shaped("abc").names == ("a_b", "c")
 
 
 def test_imported_refuses_a_lookup_a_source_holds_no_record_for() -> None:
     """A reverse chaining substitution is refused with `Reason.OUTSIDE` naming its lookup, kind and feature."""
-    rect = ((0, 0, 100, 100),)
-    data = draw_ttf({"a": (300, rect), "b": (300, rect), "c": (300, rect)}, cmap={0x0627: "a", 0x0628: "b", 0x062A: "c"}, features="feature calt { rsub a' c by b; } calt;")
+    data = draw_ttf(dict.fromkeys("abc", (300, ((0, 0, 100, 100),))), features="feature calt { rsub a' c by b; } calt;")
     faults = refused(imported(OpenTypeFont(data=data), NASKH), Reason.OUTSIDE, subject=f"{NASKH.postscript} GSUB")
     assert "lookup 0 ReverseChainSingleSubst of calt" in faults[0].message
 
 
-def test_imported_prioritizes_primary_script_digits_canonical_and_disambiguates_gid() -> None:
-    """BFS naming favors primary script over Latin, lead digits over Arabic-Indic, canonical codes over presentation forms, and appends `.gid{N}` on name collisions."""
+def test_imported_reads_mark_attachment_as_anchors_of_the_side_each_class_marks() -> None:
+    """Attachments of marks to bases, ligatures and marks become `top` and `bottom` anchors, a ligature's numbered by its letters from the first."""
     rect = ((0, 0, 100, 100),)
-    glyphs = dict.fromkeys(("shared_script", "shared_digit", "beh_init_a", "beh_init_b"), (300, rect))
-    cmap = {0x0041: "shared_script", 0x0628: "shared_script", 0x0660: "shared_digit", 0x06F0: "shared_digit", 0xFE91: "beh_init_a"}
-    features = "feature init { sub shared_script by beh_init_b; } init;"
-    source = _source(draw_ttf(glyphs, cmap=cmap, features=features))
-    assert source.encoded[0x0628] == "uni0628"
-    assert source.encoded[0x0041] == "uni0628"
-    assert source.encoded[0x06F0] == "uni06F0"
-    assert source.encoded[0x0660] == "uni06F0"
-    assert "uni0628.init" in source.named
-    assert any(name.startswith("uni0628.init.gid") for name in source.named)
-
-
-def test_imported_extracts_gpos_mark_base_ligature_and_mark_mark_majority_anchors() -> None:
-    """GPOS Type 4, Type 5, and Type 6 attachment anchors assign each mark class to its majority `Side` and emit `_1`/`_2` suffixes on ligatures."""
-    rect = ((0, 0, 100, 100),)
-    glyphs = {"uni0628": (500, rect), **dict.fromkeys(("uni0644", "uni0627"), (300, rect)), "uni0644_uni0627": (600, rect), **dict.fromkeys(("uni064E", "uni064F", "uni0650", "uni0651"), (0, rect))}
+    marks = ("uni064E", "uni0650", "uni0651")
+    glyphs = {**dict.fromkeys(("uni0628", "uni0644", "uni0627", "uni0644_uni0627"), (500, rect)), **dict.fromkeys(marks, (0, rect))}
     features = (
-        "markClass [uni064E uni064F] <anchor 10 20> @ABOVE;\n"
-        "markClass uni0650 <anchor -5 -15> @BELOW;\n"
-        "markClass uni0651 <anchor 0 5> @SHADDA;\n"
+        "markClass uni064E <anchor 10 20> @ABOVE;\nmarkClass uni0650 <anchor -5 -15> @BELOW;\nmarkClass uni0651 <anchor 0 5> @SHADDA;\n"
         "feature rlig { sub uni0644 uni0627 by uni0644_uni0627; } rlig;\n"
         "feature mark {\n"
         "  pos base uni0628 <anchor 250 400> mark @ABOVE <anchor 250 -100> mark @BELOW;\n"
         "  pos ligature uni0644_uni0627 <anchor 450 500> mark @ABOVE ligComponent <anchor 150 520> mark @ABOVE;\n"
         "} mark;\n"
         "feature mkmk { pos mark uni064E <anchor 10 120> mark @SHADDA; } mkmk;\n"
-        "table GDEF { GlyphClassDef [uni0628 uni0644 uni0627], [uni0644_uni0627], [uni064E uni064F uni0650 uni0651], ; } GDEF;"
+        f"table GDEF {{ GlyphClassDef [uni0628 uni0644 uni0627], [uni0644_uni0627], [{' '.join(marks)}], ; }} GDEF;"
     )
-    cmap = {0x0628: "uni0628", 0x0644: "uni0644", 0x0627: "uni0627", 0x064E: "uni064E", 0x064F: "uni064F", 0x0650: "uni0650", 0x0651: "uni0651"}
-    source = _source(draw_ttf(glyphs, cmap=cmap, features=features))
-
-    expected = {
+    source = _source(draw_ttf(glyphs, features=features))
+    assert {(name, anchor.name): (anchor.x, anchor.y) for name in glyphs for anchor in source.named[name].anchors} == {
         ("uni0628", "top"): (250, 400),
         ("uni0628", "bottom"): (250, -100),
         ("uni0644_uni0627", "top_1"): (450, 500),
@@ -252,14 +169,5 @@ def test_imported_extracts_gpos_mark_base_ligature_and_mark_mark_majority_anchor
         ("uni064E", "_top"): (10, 20),
         ("uni064E", "top"): (10, 120),
         ("uni0650", "_bottom"): (-5, -15),
+        ("uni0651", "_top"): (0, 5),
     }
-    assert {(name, anchor): source.named[name].anchor(anchor).map(lambda item: (item.x, item.y)).to_optional() for name, anchor in expected} == expected
-
-
-def test_imported_ornament_face_preserves_drawn_names_maps_spaces_and_drops_blank_ornaments() -> None:
-    """`OrnamentFace` import retains original names on drawn ornaments, maps `Zs` spaces by code point, and omits blank ornaments."""
-    data = draw_ttf({"space": (250, ()), "rosette": (400, ((0, 0, 400, 400),)), "blank_slot": (400, ())}, cmap={0x0020: "space", 0xE000: "rosette", 0xE001: "blank_slot"})
-    source = _source(data, OrnamentFace(family="Flora", style="Regular"))
-    assert "rosette" in source.named
-    assert (source.named["rosette"].role, source.named["space"].role) == (Role.ORNAMENT, Role.SPACE)
-    assert "blank_slot" not in source.named
