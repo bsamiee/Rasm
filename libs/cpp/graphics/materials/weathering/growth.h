@@ -157,7 +157,9 @@ typedef struct SUBJECT(pattern) material_vine_paths {
     float thickening PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width a stem gains in a year") USUAL(0.0005F, 0.003F);
     uint32_t seed SEED("Draw of the stems");
 #ifdef __METAL_VERSION__
-    MEANING("The two stems nearest a place, which leave one middle at a fork") auto nearest(const Surface_state held) const -> metal::array<struct Vine_stem, 2>;
+    struct Stem;
+
+    MEANING("The two stems nearest a place, which leave one middle at a fork") auto nearest(const Surface_state held) const -> metal::array<Stem, 2>;
 #endif
 } material_vine_paths;
 
@@ -200,7 +202,7 @@ struct Grown_crust {
     float seen MEANING("Share of the spread between places a pixel still shows") = 1.0F;
 };
 
-struct Vine_stem {
+struct material_vine_paths::Stem {
     Dual<2> climbed MEANING("Meters from the line it started at");
     Dual<2> across MEANING("Meters to its middle, across it");
     Dual<2> years MEANING("Years since its tip passed");
@@ -416,7 +418,7 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
 
 // --- [PATHS]
 
-[[gnu::always_inline]] inline auto material_vine_paths::nearest(const Surface_state held) const -> metal::array<Vine_stem, 2> {
+[[gnu::always_inline]] inline auto material_vine_paths::nearest(const Surface_state held) const -> metal::array<Stem, 2> {
     struct Climb {
         float years;
         float slowness;
@@ -442,7 +444,7 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
         };
         const auto middle = [&](const int strip, const int after) { return (float(strip) + 0.5F + wander * (unit_draws(words(strip, after)).x - 0.5F)) * metal::ldexp(spacing, -after); };
         const int parent = int(metal::floor(metal::ldexp(place.value / spacing, metal::max(fork - 1, 0)))) - 1;
-        return fold(Steps<6U>(fork > 0 ? 6U : 3U), metal::array<Vine_stem, 2>{}, [&](const uint index, const metal::array<Vine_stem, 2> best) {
+        return fold(Steps<6U>(fork > 0 ? 6U : 3U), metal::array<Stem, 2>{}, [&](const uint index, const metal::array<Stem, 2> best) {
             const int strip = fork > 0 ? 2 * (parent + int(index >> 1U)) + int(index & 1U) : parent + int(index);
             const float own = middle(strip, fork);
             const float from = fork > 0 ? middle(strip >> 1, fork - 1) : own;
@@ -463,19 +465,19 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
             const float width = tip + thickening * climb.years;
             const Dual<2> across = (place - climbed.mapped(metal::mix(from, own, smootherstep(along)), lean)) * metal::rsqrt(1.0F + lean * lean);
             const float outside = metal::abs(across.value) - 0.5F * width;
-            const auto ranked = [&]() -> metal::array<Vine_stem, 2> {
-                const Vine_stem stem{climbed, across, climbed.mapped(climb.years, -climb.slowness), width, lean, outside, words(strip >> fork, 0).x};
-                return outside < best[0].outside ? metal::array<Vine_stem, 2>{{stem, best[0]}} : metal::array<Vine_stem, 2>{{best[0], stem}};
+            const auto ranked = [&]() -> metal::array<Stem, 2> {
+                const Stem stem{climbed, across, climbed.mapped(climb.years, -climb.slowness), width, lean, outside, words(strip >> fork, 0).x};
+                return outside < best[0].outside ? metal::array<Stem, 2>{{stem, best[0]}} : metal::array<Stem, 2>{{best[0], stem}};
             };
             return climb.alive && climb.years > 0.0F && outside < best[1].outside ? ranked() : best;
         });
     };
-    return metal::min3(planted, climbing, spacing) > 0.0F && climbed.value > 0.0F ? grown() : metal::array<Vine_stem, 2>{};
+    return metal::min3(planted, climbing, spacing) > 0.0F && climbed.value > 0.0F ? grown() : metal::array<Stem, 2>{};
 }
 
 template <typename Read>
 inline auto material_vine_reading::operator()(const Field_site, const Read read) const -> Field_sample {
-    const Vine_stem stem = paths.nearest(read.surface(0U))[0];
+    const material_vine_paths::Stem stem = paths.nearest(read.surface(0U))[0];
     const Dual<2> beside = stem.present() ? max(abs(stem.across) - 0.5F * stem.width, 0.0F) : Dual<2>(paths.spacing);
     return {stem.years, beside, Dual<2>(metal::precise::atan2(-1.0F, stem.lean)), stem.climbed};
 }
@@ -484,7 +486,7 @@ inline auto material_vine_reading::operator()(const Field_site, const Read read)
 
 [[gnu::always_inline]] inline auto material_vines::operator()(const Surface_state held) const -> Surface_state {
     const auto stems = paths.nearest(held);
-    const auto drawn = [&](const Vine_stem stem) -> Strand_sample {
+    const auto drawn = [&](const material_vine_paths::Stem stem) -> Strand_sample {
         const float length = 4.0F * (stem.climbed.value + 1.0F);
         const auto grown = with<&material_strands::density, &material_strands::length, &material_strands::width, &material_strands::depth>(body, 1.0F, length, stem.width, rise * stem.width);
         const Dual<2> breadth = (paths.tip + paths.thickening * stem.years) * (1.0F / stem.width);

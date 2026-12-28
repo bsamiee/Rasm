@@ -124,7 +124,9 @@ typedef struct SUBJECT(age) material_run {
 
     [[gnu::always_inline]] auto filled(const Dual<2> since) const -> Dual<2> { return filling > 0.0F ? saturating_growth(max(since, 0.0F), filling) / filling : shape_coverage(-since); }
 
-    auto on(const Surface_state held) const -> struct Run_course;
+    struct Course;
+
+    auto on(const Surface_state held) const -> Course;
     auto below(const Dual<2> down, const Dual<2> aside, const float scale = 1.0F, const float opening = 0.0F, const float stop = 0.0F) const -> Dual<2>;
     auto operator()(const Front_ground ground, const Surface_state held, const Dual<2> years, const float retention = 0.0F) const -> Dual<2>;
     auto operator()(const material_line_source line, const Surface_state held, const Dual<2> years) const -> Dual<2>;
@@ -191,7 +193,7 @@ struct Dried_edge {
     }
 };
 
-struct Run_course {
+struct material_run::Course {
     material_run run MEANING("The run as long as the slope of the face lets it be");
     float2 way MEANING("Way down the face, along the right and the down of the raster");
     float3 down MEANING("That way in the coordinates of the material");
@@ -429,7 +431,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
 
 // --- [RUNS]
 
-[[gnu::always_inline]] inline auto material_run::on(const Surface_state held) const -> Run_course {
+[[gnu::always_inline]] inline auto material_run::on(const Surface_state held) const -> Course {
     const auto& around = held.surroundings;
     const float2 pulled = around.along_gravity(bearing(fall));
     const float steep = metal::length(pulled);
@@ -459,7 +461,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
         Dual<2> load;
     };
 
-    const Run_course face = on(held);
+    const Course face = on(held);
     const Dual<2> strength = filled(years - (line.arrival.stated() ? line.arrival(held.site) : Dual<2>()));
     const auto climbed = [&](const uint, const Climb before) {
         const Dual<2> beside = max(line.distance(held.site.shifted(face.down * -before.up)).without_unresolved_variance(), 0.0F);
@@ -471,7 +473,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
 
 [[gnu::always_inline]] inline auto material_run::operator()(const material_spring_rows springs, const material_fronts sites, const Surface_state held, const Dual<2> years) const -> Dual<2> {
     constexpr float pooled = 1.5F;
-    const Run_course face = on(held);
+    const Course face = on(held);
     const float2 down = face.down.xy;
     const auto poured = [&](const uint index, const Dual<2> sum) {
         const material_spring spring = springs.first[index];
@@ -494,7 +496,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
     constexpr float lasting = 0.9064F;
     constexpr float widening = 0.3064F;
     constexpr float outside = 0.1573F;
-    const Run_course face = on(held);
+    const Course face = on(held);
     const material_run run = face.run;
     const Dual<2> exposure = (years * ground.rate).without_unresolved_variance();
     const auto course = Dual_vector<2, 2>::made([&](const int axis) { return held.surroundings.runoff[uint(axis)].field() + held.surroundings.water * face.way[axis]; });
@@ -568,7 +570,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
         const float3 facing = metal::any(float3(up) != 0.0F) ? safe_normalize(float3(up)) * float3(-1.0F, -1.0F, 1.0F) : fed.surroundings.facing;
         const Surface_state source = fed.with<&Surface_state::surroundings>(with<&Surface_surroundings::facing>(fed.surroundings, facing));
         const auto& around = source.surroundings;
-        const Run_course face = run.on(source);
+        const material_run::Course face = run.on(source);
         const auto spilt = [&](const material_fronts from, const material_spring_rows chosen, const Dual<2> elapsed) {
             const auto poured = [&] {
                 const Dual<2> scattered = from.sites.spacing > 0.0F ? run(from.drawn(source), source, elapsed, retention) : Dual<2>();
