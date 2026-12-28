@@ -282,6 +282,21 @@
             "seed": 12
         }
     },
+    "material_units": {
+        "armor_scales": {
+            "source": "Scales in rows that each cover the gaps of the row below, their lower ends round. Sizes are estimates after Roman scale armor",
+            "cell": "scale",
+            "size": [0.0152, 0.028],
+            "joint": [0.0004, 0.0],
+            "depth": 0.0006,
+            "crown": { "rise": [0.0009, 0.0], "fullness": 1.5, "share": 1.0, "rolls": 1 },
+            "tolerance": { "shift": [0.0002, 0.0], "tilt": [0.012, 0.012], "turn": 0.01 },
+            "edge": { "width": 0.0003, "depth": 0.0002, "fullness": 2.0 },
+            "lap": [0.0, 0.12],
+            "cut": [6.0, 6.0, 0.0],
+            "seed": 11
+        }
+    },
     "material_stamping": {
         "five_bar": { "rows": { "spacing": [0.0565685, 0.0282843], "stagger": 0.5 }, "section": "lug", "gauge": 0.001, "extent": [0.034, 0.0045], "taper": 0.35, "turn": 0.785398, "alternate": [0.0, 1.570796], "gap": 0.0075, "worn": 0.00015, "traffic": 0.6, "bars": 5 },
         "diamond": { "rows": { "spacing": [0.0254, 0.0254] }, "section": "lug", "gauge": 0.0014, "extent": [0.0286, 0.0075], "taper": 0.85, "turn": 0.785398, "alternate": [1.570796, 1.570796], "worn": 0.00015, "traffic": 0.6 },

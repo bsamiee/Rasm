@@ -964,6 +964,15 @@
                 { "stage": "material_metal_finish", "base": "buff", "seed": 110 }
             ]
         },
+        "scale_armor": {
+            "synonyms": ["scale mail", "lorica squamata"],
+            "width": 0.15,
+            "stages": [
+                { "stage": "material_units", "base": "armor_scales" },
+                { "stage": "material_alloy", "base": "bronze" },
+                { "stage": "material_metal_finish", "base": "buff", "seed": 110 }
+            ]
+        },
         "rusted_mail": { "synonyms": ["rusty chainmail"], "width": 0.1, "stages": [{ "chain": "riveted_mail" }, { "stage": "material_corrosion", "base": "lapped_rust" }] }
     }
 }
