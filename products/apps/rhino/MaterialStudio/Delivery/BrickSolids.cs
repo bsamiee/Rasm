@@ -42,7 +42,7 @@ internal static class BrickSolids {
         },
         Row.Run<StudioState>("Model the Bricks", static state => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Map(finish => Model(state, finish))) with {
             Shown = static state => !state.Laid.IsEmpty,
-            Help = "Closed solids on the layer Bricks, as deep as each brick reaches in, with a joint left open around them and around the ring of an arch. Modeling again replaces them. Select one face to model that side of a wall.",
+            Help = "Closed solids on the layer Bricks, as deep as each brick reaches in, with a joint left open around them and around the ring of an arch. Modeling again replaces them. A solid wall takes as many leaves as its thickness holds. Pick a face to start the bond there.",
         }) {
         Name = "Bricks as solids",
         Shown = static state => state.Finish.Exists(static finish => !UnitLayout.Of(finish.Design).IsEmpty),
@@ -70,31 +70,73 @@ internal static class BrickSolids {
                (true, { IsEmpty: false } arched) => arched,
                (true, _) => toSeq(lined.OrderByDescending(static row => row.Face.Outline.Area)).Take(1),
            }
-           from bricks in modeled.MapM(row => Laid(finish, row.Face, placed.Placement, row.Openings, state.Bench.Delivery.Units)).OffMainThread
+           from backs in IO.lift(() => placed.Object.IsSolid).OnMainThread.Bind(solid => solid
+               ? WallFace.Read(placed.Object, SurfaceTarget.Whole(placed.Object.Id), state.Units.Tolerances.Absolute)
+                   .Map(static rows => rows.Choose(static row => row.Flat).Strict()).Bracket().OnMainThread
+               : IO.pure(Seq<WallFace>()))
+           let fronts = modeled.Filter((row) => !modeled.TakeWhile(other => !ReferenceEquals(row.Face, other.Face))
+               .Exists(other => Opposite(other.Face.Face, row.Face.Face))).Strict()
+           from bricks in fronts.MapM(row => Laid(finish, row.Face, placed.Placement, row.Openings, state.Bench.Delivery.Units,
+               backs.Filter(back => Opposite(row.Face.Face, back)).Map(back => -row.Face.Face.Frame.DistanceTo(back.Frame.Origin)
+                   * (placed.Placement * row.Face.Face.Frame.ZAxis).Length / row.Face.PerMeter).Min(double.PositiveInfinity))).OffMainThread
            select (string.Join('/', placed.Path), bricks.Flatten().Filter(brick => !state.Bench.CutsAlone || brick.Piece.IsCut).Strict(), surface.Left);
 
-    private static IO<Seq<(MaterialPiece Piece, Func<Conditions, IO<Brep>> Solid)>> Laid(MaterialFinish finish, LaidFace laid, Transform placement, Seq<Placed<MasonryOpening>> openings, MaterialUnitState units) {
-        double joint = UnitLayout.Of(finish.Design).Last.Map(static layout => layout.Numbers.Beside).IfNone(0d);
+    private static bool Opposite(WallFace front, WallFace back) {
+        Point3d center = front.Frame.PointAt(front.Across.Mid, front.Up.Mid);
+        return front.Frame.ZAxis.IsParallelTo(back.Frame.ZAxis) is -1 && front.Frame.DistanceTo(back.Frame.Origin) < -front.Tolerance
+            && back.Frame.RemapToPlaneSpace(center, out Point3d at) && back.Across.IncludesParameter(at.X) && back.Up.IncludesParameter(at.Y);
+    }
+
+    private static IO<Seq<(MaterialPiece Piece, Func<Conditions, IO<Brep>> Solid)>> Laid(MaterialFinish finish, LaidFace laid, Transform placement, Seq<Placed<MasonryOpening>> openings, MaterialUnitState units, double thickness) {
+        UnitLayout layout = UnitLayout.Of(finish.Design)[^1];
+        (double length, double height, double joint, _) = layout.Numbers;
+        double breadth = layout.Units.Read(finish.Design).Map(static row => (double)row.breadth).Filter(static side => side > 0d).IfNone((length - joint) / 2d);
+        bool divided = double.IsFinite(thickness) && layout.Units.Control(static (ref material_units row) => ref row.bond)
+            .Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(finish.Design).Exists(static entry => entry.Row.axis == material_axis.through);
+        Option<uint> header = MaterialPresets.material_unit_kind_header.Read(static (ref material_unit_kind kind) => ref kind.name);
         Seq<ArcPolygon> regions = openings.Map(opening => Lining(laid.Onto * placement * opening.ToModel, opening.Value.Outline).Inflated(joint))
             .Fold(Seq(laid.Outline), (held, ring) => held.Bind(region => region.Difference(ring, laid.Slack)).Strict());
         Plane frame = new(laid.Standing * Point3d.Origin, laid.Standing * Vector3d.XAxis, laid.Standing * Vector3d.YAxis);
         double outward = double.Sign(frame.ZAxis * (placement * laid.Face.Frame.ZAxis)) * laid.PerMeter;
-        FrozenDictionary<uint, Seq<ArcVertex>> sections = UnitLayout.Of(finish.Design).Last.Map(static layout => layout.Sections).IfNone(FrozenDictionary<uint, Seq<ArcVertex>>.Empty);
-        return regions.MapM(region => (laid with { Outline = region, Openings = [] }).Laid(finish, units)).Map(read => read.Bind(part => part.Pieces
+        FrozenDictionary<uint, Seq<ArcVertex>> sections = layout.Sections;
+        return regions.MapM(Leaves).Map(read => read.Bind(parts => parts
             .Filter(static piece => piece.Outline.Area > Sliver * piece.Size.Length * piece.Size.Height)
             .Map(piece => (piece, piece.Kind.Bind(kind => Optional(sections.GetValueOrDefault(kind.Number))).Filter(static section => !section.IsEmpty)
-                .Match(Some: section => Molded(piece, section, Upward(piece, part.Pieces)), None: () => Plain(piece, piece.Projection))))).Strict());
+                .Match(Some: section => Molded(piece, section, Upward(piece, parts)), None: () => Plain(piece, piece.Projection))))).Strict());
+
+        IO<Seq<MaterialPiece>> Leaves(ArcPolygon region) {
+            LayoutWall wall = new() { Outlines = [region], High = divided ? new Vector3(0f, 0f, (float)thickness) : Vector3.Zero };
+            Bounds box = region.Bounds;
+            int slices = divided ? (int)double.Ceiling(thickness / double.Min(height, breadth)) : 1;
+            Seq<LayoutFace> faces = divided ? toSeq(Range(0, slices)).Map(index => {
+                float at = (float)(thickness * index / slices);
+                return new LayoutFace(new Vector3((float)box.Min.X, (float)box.Min.Y, at), new Vector3((float)box.Max.X, (float)box.Max.Y, at));
+            }).Strict() : [];
+            return MaterialPieces.Of(finish.Design, LaidSurface.Request(finish, laid.Own, wall) with { State = units, Faces = faces })
+                .Map(read => toSeq(read.Pieces.DistinctBy(static piece => (piece.Place, piece.Element, piece.Part))).Bind(ThroughWall).Strict());
+        }
+
+        Seq<MaterialPiece> ThroughWall(MaterialPiece piece) {
+            double depth = Inward(piece);
+            double pitch = depth + joint;
+            int count = divided || !double.IsFinite(thickness) || piece.Place.Leaf < 0 ? 1 : int.Max(1, (int)double.Ceiling((thickness - laid.Slack) / pitch));
+            return toSeq(Range(0, count)).Map(index => piece with {
+                Place = piece.Place with { Leaf = piece.Place.Leaf + index },
+                Inset = piece.Inset + index * pitch,
+                Depth = double.Min(depth, thickness - piece.Inset - index * pitch),
+            }).Filter(part => part.Depth > laid.Slack).Strict();
+        }
 
         Func<Conditions, IO<Brep>> Plain(MaterialPiece piece, double front) {
-            double depth = Inward(piece);
-            OutlineSolid solid = new(frame, new Interval(outward * (piece.Projection - depth), outward * front)) {
+            double depth = piece.Depth;
+            OutlineSolid solid = new(frame, new Interval(outward * (piece.Projection - piece.Inset - depth), outward * (front - piece.Inset))) {
                 Scale = laid.PerMeter,
                 Drafted = piece.Splay is (0d, 0d, 0d, 0d) ? None : Some<Func<ArcPolygon, double, ArcPolygon>>(Draft),
             };
             return conditions => solid.Run(conditions, piece.Outline);
 
             ArcPolygon Draft(ArcPolygon outline, double distance) {
-                double share = (piece.Projection - distance / outward) / (piece.Size.Depth > 0d ? piece.Size.Depth : depth);
+                double share = (piece.Projection - piece.Inset - distance / outward) / (piece.Size.Depth is > 0d and < double.PositiveInfinity ? piece.Size.Depth : depth);
                 (double left, double right, double foot, double head) = piece.Splay;
                 return new(Moved(outline.Shell), outline.Holes.Map(Moved));
 
@@ -110,7 +152,7 @@ internal static class BrickSolids {
         Func<Conditions, IO<Brep>> Molded(MaterialPiece piece, Seq<ArcVertex> section, (Complex Middle, Complex Way, double Tall) up) {
             double most = section.Map(static corner => corner.Position.Imaginary).Max(0d) + Clear;
             Vector3d outside = double.Sign(outward) * frame.ZAxis;
-            Plane across = new(laid.Standing * new Point3d(up.Middle.Real, up.Middle.Imaginary, 0d) + double.Abs(outward) * piece.Projection * outside,
+            Plane across = new(laid.Standing * new Point3d(up.Middle.Real, up.Middle.Imaginary, 0d) + double.Abs(outward) * (piece.Projection - piece.Inset) * outside,
                 laid.Standing * new Vector3d(up.Way.Real, up.Way.Imaginary, 0d), outside);
             double beyond = laid.PerMeter * (Complex.Abs(piece.Middle - up.Middle) + piece.Size.Length + piece.Size.Height);
             ArcPolygon above = new((section + Seq(new ArcVertex(new Complex(section[^1].Position.Real, most + Clear)), new ArcVertex(new Complex(section[0].Position.Real, most + Clear)))).Strict());
@@ -138,7 +180,8 @@ internal static class BrickSolids {
             return outline.Placed(new Complex(middle.X, middle.Y), new Complex(along.X, along.Y));
         }
 
-        double Inward(MaterialPiece piece) => Seq(piece.Depth, piece.Size.Depth).Find(static depth => depth > 0d).IfNone((piece.Size.Length - joint) / 2d);
+        double Inward(MaterialPiece piece) => Seq(piece.Depth, piece.Size.Depth).Find(static depth => depth is > 0d and < double.PositiveInfinity)
+            .IfNone(() => header.IsSome && piece.Kind.Map(static kind => kind.Number) == header ? length : breadth);
     }
 
     private static Action<ObjectAttributes> Drawn(StudioState state, MaterialDesign design, MaterialPiece piece) {
