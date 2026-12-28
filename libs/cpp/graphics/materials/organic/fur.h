@@ -2,6 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
+#include "graphics/materials/textiles/hairs.h"
 #include "graphics/materials/textiles/yarn.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -26,11 +27,6 @@
 enum { material_hair_sections = 4, material_fur_tops = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct material_hair_section {
-    packed_float3 color COLOR("Color of this length of the hair, linear Rec.709");
-    float end PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Place along the hair where the next color takes over, 0 for one that runs on to the tip");
-} material_hair_section;
 
 typedef struct material_pelage {
     material_fiber fiber;
