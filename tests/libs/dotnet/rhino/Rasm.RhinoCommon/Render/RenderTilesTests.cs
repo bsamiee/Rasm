@@ -89,10 +89,10 @@ public sealed class RenderTilesTests(Fixtures fixtures) {
         Assert.Equal((byte)240, Assert.Single(await File.ReadAllBytesAsync(Assert.Single(Directory.GetFiles(saved.To(), "*.raw")), TestContext.Current.CancellationToken)));
 
         async Task<QueuedJob> RunAsync(Renderer renderer) {
-            RenderProgram<int, int> program = new("Tiles", 1, RhinoJson.Info<int>(), RhinoJson.Info<int>(), (_, _) => IO.pure(new JobPlan(
-                tiled with { Renderer = renderer }, output, static (_, view) => IO.pure(Seq(new FrameSave.Encoded(FileExtension.Create(".raw"), static (frame, stream) =>
-                    frame.Size.Bind(size => IO.lift(() => stream.WriteByte((byte)size.Width)))).Staged(view.Frame))))));
-            RenderWorker worker = new(queue, [program]) { Clock = TimeProvider.System, Failure = new JobFailure.Skip(), Tiles = Some(kept), Open = _ => new DocumentSource.Live(doc) };
+            RenderProgram<int, int> program = new("Tiles", 1, (_, _) => IO.pure(new JobPlan(
+                tiled with { Renderer = renderer }, output, static (_, view) => IO.pure(Seq(StagedFile.Encoded(FileExtension.Create(".raw"), stream =>
+                    view.Frame.Size.Bind(size => IO.lift(() => stream.WriteByte((byte)size.Width)))))))));
+            RenderWorker worker = new(queue, [program]) { Clock = TimeProvider.System, Failure = JobFailure.Skip, Tiles = Some(kept), Open = _ => new DocumentSource.Live(doc) };
             return Assert.Single((await RhinoHost.RunAsync(
                 from held in queue.Read(program)
                 from sent in held.Jobs.IsEmpty ? IO.lift(program.Job("tiled", 1, 0)).Bind(job => queue.Submit(doc, job)).Map(unit) : held.Jobs.IterM(job => queue.Resume(job.Id).Map(unit))

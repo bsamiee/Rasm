@@ -13,7 +13,7 @@ namespace Rasm.RhinoCommon.Benchmarks.Render.Queues;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Render")]
-public class QueueReadingBenchmarks {
+public class QueuedJobBenchmarks {
     private const int Frames = 60;
     private static readonly Instant s_start = Instant.FromUnixTimeSeconds(0);
     private Seq<WorkItem<JsonElement, JsonElement>> _items;
@@ -24,24 +24,24 @@ public class QueueReadingBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         EncodedBytes work = StoreCodec.Json<int>(JsonSerializerOptions.Default).Encode(1).ThrowIfFail();
-        FrameTiming timing = new(NodaTime.Duration.FromSeconds(1), NodaTime.Duration.FromSeconds(58), NodaTime.Duration.FromSeconds(1));
-        Seq<FrameReceipt> receipts = toSeq(Range(0, Frames)).Map(index => new FrameReceipt(SequenceNumber.From(index).ToOption(), Some(timing))).Strict();
+        WorkerId studio = new("studio", 1, s_start);
+        Seq<QueuedFrame> rendered = toSeq(Range(0, Frames)).Map(index => new QueuedFrame(SequenceNumber.From(index).ThrowIfFail(), studio, s_start) { Render = NodaTime.Duration.FromMinutes(1) }).Strict();
         _items = toSeq(Range(0, Jobs)).Map(index => {
             WorkId id = WorkId.Create(Guid.CreateVersion7(DateTimeOffset.UnixEpoch.AddSeconds(index)));
             bool saved = index % 2 is 0;
             return new WorkItem<JsonElement, JsonElement>(id, RenderProgram.Partition("Study", 1), saved ? WorkStatus.Completed : WorkStatus.Ready,
                 RenderQueue.Encoded(new QueuedJob("Study", 1, "View", Frames, work)),
-                saved ? Some(RenderQueue.Encoded(new JobProgress(s_start, receipts))) : None,
+                saved ? Some(RenderQueue.Encoded(new JobProgress(s_start, rendered))) : None,
                 None, None, 1, int.MaxValue, 0, s_start, s_start, None);
         }).Strict();
         Verify();
     }
 
     [Benchmark]
-    public QueueReading Of() => QueueReading.Of(_items, s_start, [RenderProgram.Partition("Study", 1)]);
+    public Seq<QueuedJob> Of() => QueueForecast.Of(_items, s_start, [RenderProgram.Partition("Study", 1)]);
 
     [GlobalCleanup]
     public void Verify()
-        => DigestValidator.Require(nameof(Of), Of().Jobs.Choose(static job => job.Finishes).Fold(s_start, static (last, at) => Instant.Max(last, at))
+        => DigestValidator.Require(nameof(Of), Of().Choose(static job => job.Finishes).Fold(s_start, static (last, at) => Instant.Max(last, at))
             == s_start + NodaTime.Duration.FromMinutes((long)Frames * (Jobs / 2)));
 }

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using LanguageExt.Traits.Domain;
 using NodaTime;
@@ -99,7 +100,9 @@ public sealed record Lease<TData, TCheckpoint>(string Queue, WorkId Id, string P
 public closed record WorkOutcome {
     public sealed record Complete : WorkOutcome;
 
-    public sealed record Retry(NodaTime.Duration Delay, Option<string> Detail = default) : WorkOutcome;
+    public sealed record Retry(
+        [property: Description("Time until the work is due again. A negative one keeps it ahead of work of its priority that came later")] NodaTime.Duration Delay,
+        Option<string> Detail = default) : WorkOutcome;
 
     public sealed record DeadLetter(string Detail) : WorkOutcome;
 
@@ -118,8 +121,7 @@ public closed record LeaseAction {
         => this switch {
             Renew { Extension: var extension } => extension > NodaTime.Duration.Zero,
             Checkpoint { Extension: var extension } => extension.ForAll(static span => span > NodaTime.Duration.Zero),
-            Finish { Outcome: WorkOutcome.Retry { Delay: var delay } } => delay >= NodaTime.Duration.Zero,
-            Finish { Outcome: WorkOutcome.Complete or WorkOutcome.DeadLetter or WorkOutcome.Cancel } => true,
+            Finish => true,
         };
 }
 
@@ -477,17 +479,21 @@ public static class Work {
             using EnvIO heartbeatEnv = EnvIO.New(resources: null, token: heartbeatCts.Token, source: heartbeatCts, syncContext: null);
             IO<Fin<LeaseTransition>> heartbeat = IO.liftAsync(state => Task.Delay(options.HeartbeatInterval.ToTimeSpan(), options.Clock, state.Token).ToUnit())
                 .Bind(_ => ApplyWithBackoff(store, lease.Extend(options.LeaseDuration), options)).Try().runFin.As();
+            long renewed = options.Clock.GetTimestamp();
             try {
                 while (!heartbeatCts.Token.IsCancellationRequested) {
+                    long begun = options.Clock.GetTimestamp();
                     Fin<LeaseTransition> beat = await heartbeat.RunAsync(heartbeatEnv).ConfigureAwait(false);
+                    renewed = beat.IsSucc ? begun : renewed;
                     if (beat.Match(Succ: leaseScope.Observe, Fail: Failed) is not LeaseOutcome.Applied)
                         return;
                 }
             } catch (OperationCanceledException) when (heartbeatCts.Token.IsCancellationRequested) { }
 
             LeaseOutcome Failed(Error error) {
-                _ = heartbeatCts.Token.IsCancellationRequested ? unit : SignalLoss(LeaseOutcome.Lost, Some(error));
-                return LeaseOutcome.Lost;
+                bool lasts = options.Clock.GetElapsedTime(renewed) + options.HeartbeatInterval.ToTimeSpan() < options.LeaseDuration.ToTimeSpan();
+                _ = lasts || heartbeatCts.Token.IsCancellationRequested ? unit : SignalLoss(LeaseOutcome.Lost, Some(error));
+                return lasts ? LeaseOutcome.Applied : LeaseOutcome.Lost;
             }
         }
 

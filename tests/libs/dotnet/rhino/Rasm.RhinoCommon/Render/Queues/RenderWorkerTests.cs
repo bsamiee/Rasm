@@ -16,6 +16,7 @@ namespace Rasm.RhinoCommon.Tests.Render.Queues;
 
 public sealed class RenderWorkerTests(Fixtures fixtures) {
     private static readonly NodaTime.Duration s_minute = NodaTime.Duration.FromMinutes(1);
+    private static readonly WorkerId s_laptop = new("laptop", 1, Instant.FromUnixTimeSeconds(1));
     private static readonly JobPlan s_plan = new(new RenderJob(), None, static (_, _) => IO.pure(Seq<StagedFile>()));
 
     [Fact]
@@ -27,9 +28,9 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
         RenderProgram<string, int> study = Study((view, frame) => drawn.SwapIO(rows => rows.Add((view, frame))).Map(unit));
 
         Seq<Guid> ids = await SubmittedAsync(queue, study, ("film", 3), ("garden", 1), ("dropped", 1), ("urgent", 1));
-        QueueReading reading = await RhinoHost.RunAsync(
+        Seq<QueuedJob> jobs = await RhinoHost.RunAsync(
             from kept in IO.lift(study.Kept.Encode(1))
-            from asleep in Interrupted(queue, clock, new JobProgress(clock.Value, [new FrameReceipt(Some(SequenceNumber.MinValue), None)]) { Attempt = 1, Kept = Some(kept) })
+            from asleep in Interrupted(queue, clock, new JobProgress(clock.Value, [new QueuedFrame(SequenceNumber.MinValue, s_laptop, clock.Value)]) { Attempt = 1, Kept = Some(kept) })
             from moved in queue.MoveToFront(ids[3])
             from cancelled in queue.Cancel(ids[2])
             from worked in Worker(queue, study).Run
@@ -38,13 +39,15 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
 
         Assert.Equal([("urgent", 0), ("garden", 0), ("film", 1), ("film", 2)], drawn.Value);
         Assert.Equal([typeof(JobState.Finished), typeof(JobState.Finished), typeof(JobState.Cancelled), typeof(JobState.Finished)],
-            ids.Map(id => Assert.Single(reading.Jobs, job => job.Id == id).State.GetType()));
-        Assert.Equal(Some(3), study.Read(Assert.Single(reading.Jobs, job => job.Id == ids[0])).ThrowIfFail().Kept);
+            ids.Map(id => Assert.Single(jobs, job => job.Id == id).State.GetType()));
+        QueuedJob film = Assert.Single(jobs, job => job.Id == ids[0]);
+        Assert.Equal(Some(3), study.Read(film).ThrowIfFail().Kept);
+        Assert.Equal([(0, true), (1, false), (2, false)], film.Rendered.Map(static frame => (frame.Number.To(), frame.By == s_laptop)));
         Assert.NotEmpty(Directory.EnumerateFiles(folder.To(), "*.3dm", SearchOption.AllDirectories));
 
         _ = await RhinoHost.RunAsync(queue.Clear());
         Assert.Empty(Directory.EnumerateFiles(folder.To(), "*.3dm", SearchOption.AllDirectories));
-        Assert.Empty((await RhinoHost.RunAsync(queue.Read(study))).Jobs);
+        Assert.Empty(await RhinoHost.RunAsync(queue.Read(study)));
     }
 
     [Fact]
@@ -55,11 +58,11 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
             .Bind(_ => view is "broken" ? IO.fail<Unit>(Fault.Of(RhinoReason.Missing, view)) : unitIO));
 
         Seq<Guid> ids = await SubmittedAsync(queue, study, ("broken", 1), ("sound", 1));
-        QueueReading reading = await RhinoHost.RunAsync(Worker(queue, study).Run >> queue.Read(study));
+        Seq<QueuedJob> jobs = await RhinoHost.RunAsync(Worker(queue, study).Run >> queue.Read(study));
 
         Assert.Equal(["broken", "sound", "broken"], tried.Value);
-        Assert.Equal(Fault.Of(RhinoReason.Missing, "broken").Message, Assert.IsType<JobState.Failed>(Assert.Single(reading.Jobs, job => job.Id == ids[0]).State).Reason);
-        _ = Assert.IsType<JobState.Finished>(Assert.Single(reading.Jobs, job => job.Id == ids[1]).State);
+        Assert.Equal(Fault.Of(RhinoReason.Missing, "broken").Message, Assert.IsType<JobState.Failed>(Assert.Single(jobs, job => job.Id == ids[0]).State).Reason);
+        _ = Assert.IsType<JobState.Finished>(Assert.Single(jobs, job => job.Id == ids[1]).State);
     }
 
     [Theory]
@@ -85,7 +88,7 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
         _ = await SubmittedAsync(queue, program, ("study", 2));
         _ = await RhinoHost.RunAsync(Interrupted(queue, clock, new JobProgress(clock.Value) {
             Attempt = 1, Destination = Some(new OutputAddress(saved, output.Stem.Of(None).ThrowIfFail())), Pending = Some(new StagedFrame(Some(SequenceNumber.MinValue), output.Mode, pending)),
-        }) >> (Worker(queue, program) with { Failure = new JobFailure.Skip(), Report = Refusing(begun) }).Run);
+        }) >> (Worker(queue, program) with { Failure = JobFailure.Skip, Report = Refusing(begun) }).Run);
 
         Assert.False(File.Exists(Path.Join(saved.To(), pending.Entries[0].StagedKey)));
         Assert.Equal(sealedBefore ? payload : null, File.Exists(destination) ? await File.ReadAllBytesAsync(destination, TestContext.Current.CancellationToken) : null);
@@ -98,15 +101,16 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
         Atom<Seq<(string View, bool Again)>> failed = Atom(Seq<(string View, bool Again)>());
         JobPlan plan = s_plan with { Files = static (_, _) => throw new InvalidOperationException(), Frames = Numbered(2) };
 
-        QueueReading reading = await RhinoHost.RunAsync(RhinoHost.Headless(doc => RenderWorker.Render(doc, TimeProvider.System, [("first", plan), ("second", plan)], worker => worker with {
+        Seq<QueuedJob> jobs = await RhinoHost.RunAsync(RhinoHost.Headless(doc => RenderWorker.Render(doc, TimeProvider.System, [("first", plan), ("second", plan)], worker => worker with {
             Interval = NodaTime.Duration.FromMilliseconds(10),
-            Failure = new JobFailure.Skip { Retries = 1 },
+            Failure = JobFailure.Skip,
+            FrameRetries = 1,
             Report = happened => happened is QueueEvent.Failed refused ? failed.SwapIO(rows => rows.Add((refused.Job.Title, refused.Again))).Map(unit) : Refusing(begun)(happened),
         })));
 
         Assert.Equal([0, 0, 0, 0], begun.Value);
         Assert.Equal([("first", true), ("first", false), ("second", true), ("second", false)], failed.Value);
-        Assert.All(reading.Jobs, static job => Assert.True(job is { State: JobState.Failed, Saved: 0 }));
+        Assert.All(jobs, static job => Assert.True(job is { State: JobState.Failed, Saved: 0 }));
     }
 
     [Fact]
@@ -118,7 +122,8 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
         bool enabled = await RhinoHost.RunAsync(IO.lift(() => doc.Views.RedrawEnabled).OnMainThread);
 
         Exception? stopped = await Record.ExceptionAsync(() => RenderWorker.Render(doc, TimeProvider.System, [("first", s_plan), ("second", s_plan)], worker => worker with {
-            Failure = new JobFailure.Skip { Retries = 2 },
+            Failure = JobFailure.Skip,
+            FrameRetries = 2,
             Report = happened => when(happened is QueueEvent.Rendering, begun.SwapIO(static count => count + 1) >> IO.liftAsync(() => stop.CancelAsync().ToUnit())).As(),
         }).RunAsync(stop.Token).AsTask());
 
@@ -136,7 +141,7 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
             .Map(static job => job.Id);
 
     private static IO<Unit> Interrupted(RenderQueue queue, Atom<Instant> clock, JobProgress progress)
-        => from leases in queue.Use(store => store.Run(Work.Lease(queue.Name, new WorkerId("laptop", 1, Instant.FromUnixTimeSeconds(1)), s_minute, RenderQueue.Codec, RenderQueue.Codec)))
+        => from leases in queue.Use(store => store.Run(Work.Lease(queue.Name, s_laptop, s_minute, RenderQueue.Codec, RenderQueue.Codec)))
            from saved in queue.Use(store => store.Run(leases[0].Checkpoint(RenderQueue.Encoded(progress))))
            from asleep in clock.SwapIO(static at => at + s_minute)
            select unit;
@@ -154,7 +159,7 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
     private static Seq<JobFrame> Numbered(int count) => toSeq(Range(0, count)).Map(static index => new JobFrame(SequenceNumber.From(index).ToOption(), None)).Strict();
 
     private static RenderProgram<string, int> Program(Func<RenderTurn<string, int>, JobPlan> plan)
-        => new("Study", 1, RhinoJson.Info<string>(), RhinoJson.Info<int>(), (_, turn) => IO.pure(plan(turn)));
+        => new("Study", 1, (_, turn) => IO.pure(plan(turn)));
 
     private static RenderProgram<string, int> Study(Func<string, int, IO<Unit>> draw)
         => Program(turn => s_plan with {

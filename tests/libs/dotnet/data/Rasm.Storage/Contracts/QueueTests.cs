@@ -127,6 +127,20 @@ public abstract class QueueTests {
     }
 
     [Fact]
+    public async Task WorkGivenBackWithATimeAlreadyPastIsClaimedBeforeWorkOfItsPriorityThatWaitedLonger() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await using Store store = await (await AddressAsync()).Open(Now).RunAsync(token);
+        Operation<Seq<Lease<int, int>>> claim = Work.Lease("jobs", Worker, Minute, Number, Number);
+        _ = await store.Run(Work.Enqueue("jobs", "one", 1, Number, 3)).RunAsync(token);
+        Clock.Advance(TimeSpan.FromSeconds(1));
+        _ = await store.Run(Work.Enqueue("jobs", "one", 2, Number, 3)).RunAsync(token);
+        Lease<int, int> first = Assert.Single(await store.Run(claim).RunAsync(token));
+        Clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(LeaseOutcome.Applied, await store.Run(first.Finish(new WorkOutcome.Retry(-Minute))).RunAsync(token));
+        Assert.Equal((first.Id, 1), Assert.Single((await store.Run(claim).RunAsync(token)).Map(static lease => (lease.Id, lease.Data))));
+    }
+
+    [Fact]
     public async Task RetentionCannotReleaseADeduplicationKeyBeforeItsWindowCloses() {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync();
