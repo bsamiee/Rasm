@@ -38,7 +38,7 @@ internal enum FilterFunction: String, EffectFunction {
         let (opening, softness, pupil, highlights): (imaging_blur_opening, Float, Lens_pupil, Float) =
             switch opening {
             case .even(let softness): (.even, softness, Lens_pupil(), 0)
-            case .lens(let aperture, let highlights): (.lens, 0.42, Lens_pupil(aperture), highlights)
+            case .lens(let aperture, let highlights): (.lens, 0.42, aperture.pupil, highlights)
             case .picture(_, let highlights): (.picture, 0.42, Lens_pupil(), highlights)
             }
         return imaging_blur(
@@ -85,13 +85,6 @@ internal enum FilterFunction: String, EffectFunction {
 extension SurfaceEffect where Self == Blur {
     public static var blur: Self { Self() }
     public static func blur(radius: EffectLength) -> Self { Self(radius: radius) }
-}
-
-extension Lens_pupil {
-    fileprivate init(_ aperture: Aperture) {
-        self.init()
-        iris = aperture.record
-    }
 }
 
 extension imaging_blur_frame {

@@ -24,38 +24,6 @@ internal enum OpticsFunction: String, EffectFunction {
     var usage: Shader.UsageType { .layerEffect }
 }
 
-public struct Aperture: Hashable, Sendable {
-    public let blades: Int
-    public let rotation: Angle
-    public let roundness: CGFloat
-    public let obstruction: CGFloat
-    public let squeeze: CGFloat
-
-    public init(blades: Int = 7, rotation: Angle = .zero, roundness: CGFloat = 0.35, obstruction: CGFloat = 0, squeeze: CGFloat = 1) {
-        self.blades = min(max(3, blades), Int(iris_most_blades))
-        self.rotation = rotation
-        self.roundness = CGFloat(transitionProgress(roundness))
-        self.obstruction = CGFloat(min(0.99, transitionProgress(obstruction)))
-        self.squeeze = min(max(squeeze, 0.125), 8)
-    }
-
-    private var circumradius: Double {
-        let count = Double(blades)
-        let round = Double(roundness)
-        let half = Double.pi / count
-        let chord = sin(half)
-        let bent = round * chord
-        let squared = bent * bent
-        let segment = squared < sqrt(Double.ulpOfOne) ? (2.0 / 3.0) * bent * (1 + 0.3 * squared) : (asin(bent) - bent * sqrt(1 - squared)) / squared
-        return sqrt(Double.pi / (count * chord * (cos(half) + chord * segment)))
-    }
-
-    internal var record: metal_iris_parameters {
-        metal_iris_parameters(
-            blades: Int32(blades), rotation: Float(rotation.radians), roundness: Float(roundness), obstruction: Float(obstruction), squeeze: Float(squeeze), circumradius: Float(circumradius))
-    }
-}
-
 public enum OpticsEffect: Sendable {
     // --- [EFFECTS]
 
