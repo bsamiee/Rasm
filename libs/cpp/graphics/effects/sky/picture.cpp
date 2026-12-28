@@ -566,12 +566,18 @@ auto seen_to(const Seen_sky& sky, float highest) -> float {
     return sky.clouds.reach > 0.0F ? sky.clouds.reach : horizon();
 }
 
-auto timed_deck(const effect_cloud_deck& deck, float time) -> effect_cloud_deck {
-    const auto moving = [](const field_noise& field) static { return field.evolution != 0.0F || field.drift.x != 0.0F || field.drift.y != 0.0F || field.drift.z != 0.0F; };
+auto turned_over(const field_noise& noise) -> float {
+    const auto crossed = [](float speed, float wavelength) static { return wavelength > 0.0F ? std::abs(speed) / wavelength : 0.0F; };
+    return std::max({noise.evolution, crossed(noise.drift.x, noise.wavelength.x), crossed(noise.drift.y, noise.wavelength.y), crossed(noise.drift.z, noise.wavelength.z)});
+}
+
+auto timed_deck(const effect_cloud_deck& deck, float time, float paces = 0.0F) -> effect_cloud_deck {
     const auto timed = [&] {
         auto now = deck;
         auto& density = now.noise.density;
-        density.time = moving(density.noise) || (density.bend_reach != 0.0F && moving(density.bend)) ? time : 0.0F;
+        const auto rate = std::max(turned_over(density.noise), density.bend_reach > 0.0F ? turned_over(density.bend) : 0.0F);
+        const auto stepped = paces > 0.0F && rate > 0.0F ? snapped(time, 1.0F / (paces * rate)) : time;
+        density.time = rate > 0.0F ? stepped : 0.0F;
         return now;
     };
     return deck.body == effect_cloud_body_noise ? timed() : deck;
@@ -714,6 +720,7 @@ auto shades_of(Plan& plan, const Seen_sky& sky, std::span<const Cloud_row> rows,
         row.carried = placed ? packed_float2{snapped(row.carried.x, step), snapped(row.carried.y, step)} : packed_float2{};
         row.placed = placed ? row.placed : packed_float2{};
         row.time = pace > 0.0F ? snapped(row.time, pace) : row.time;
+        row.deck = timed_deck(row.deck, sky.time, paces);
         row.boiled = 0.0F;
         row.deck.wind = {};
         row.deck.paint = {};
