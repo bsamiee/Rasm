@@ -81,6 +81,11 @@ struct Particle_mineral {
     Dual<2> hardness MEANING("Mohs over 10, 0 where its substance states none");
     float wear MEANING("Share of its face worn bare") = 0.0F;
 };
+
+struct Filled_face {
+    Surface_state state;
+    Dual<2> grains;
+};
 #endif
 
 typedef struct SUBJECT(variation) material_sieve {
@@ -1370,11 +1375,6 @@ template <typename Rich, typename... Around>
 
 template <typename Finish, typename... Around>
 [[gnu::always_inline]] inline auto material_aggregate::operator()(const Particle_bed bed, const Particle_exposure exposure, const Finish finish, const Around... around) const -> Surface_state {
-    struct Filled_face {
-        Surface_state state;
-        Dual<2> grains;
-    };
-
     const thread Surface_state& binder = bed.state;
     const Dual<2> worn = max(binder.surroundings.worn, 0.0F);
     const float open = metal::min(safe_div(packing.air(), 1.0F - packing.laid().volume), 0.98F);
