@@ -152,11 +152,11 @@ internal static class QueuePlanning {
         Key key = new Key.Named(nameof(RunReading.Other));
         Option<ItemPicture> picture = from serial in other.DocumentSerial
                                       from entry in other.Entry
-                                      select (ItemPicture)new ItemPicture.Live((serial, entry, other.Saved), size =>
+                                      select (ItemPicture)new ItemPicture.Live((serial, entry, other.Saved), (size, publish) =>
                                           from doc in IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)).OnMainThread
                                           from states in Workspace.Of(doc).Read
                                           from state in IO.lift(states.Head.ToFin(Fault.Of(FinishingReason.Missing, serial)))
-                                          from image in QueueSession.RunPicture(state, entry, state.Run.Grade(entry, state.Looks, state.Grade.Stack)).Render(size)
+                                          from image in QueueSession.RunPicture(state, entry, state.Run.Grade(entry, state.Looks, state.Grade.Stack)).Render(size, publish)
                                           select image);
         Option<IO<Unit>> show = other.DocumentSerial.Map(QueueRun.ActivateOther);
         return new(new Bound<Seq<OtherRun>>(key, other.Name, Some(Seq(other)), static _ => unitIO),
@@ -229,28 +229,27 @@ internal static class QueuePlanning {
                     Row.Run<Unit>(Wording.Write(LocalText.Culture, "Queue.Priority"), _ => FinishingPanel.Interface.Ask(workspace.Document, new Question<ViewList>(Wording.Write(LocalText.Culture, "Queue.Priority"), workspace.Queue,
                                new Group<ViewList>(Row.Of(static (ViewList queue) => queue.Priority))),
                            next => ViewRows.Edited(workspace.Document, Wording.Write(LocalText.Culture, "Queue.Priority"), queue => queue with { Priority = next.Priority }))),
-                    Row.Run<Unit>(Wording.Write(LocalText.Culture, "Queue.Clear"), _ => Cleared(workspace)),
+                    Row.Run<Unit>(Wording.Write(LocalText.Culture, "Queue.Clear"), _ => Cleared()),
                     .. Conversions.Present(!locked, (Command<Unit>)Row.Run<Unit>(Wording.Write(LocalText.Culture, "Queue.RefreshChecks"),
                         _ => QueueInspection.Refresh(workspace.Document))).ToSeq(),
                 ],
             },
         };
+        IO<Unit> Cleared()
+            => from queue in workspace.Run.Settings.Queue
+               from jobs in queue.Bytes
+               from pictures in KeptFrames.Bytes
+               from deliveries in DeliveryJournals.Bytes
+               let choices = Seq(
+                   (Caption: Wording.Write(LocalText.Culture, "Queue.ClearRuns", ("size", Wording.FormatBytes(jobs, LocalText.Culture))), Run: queue.Clear() >> ViewRendering.Signal),
+                   (Caption: Wording.Write(LocalText.Culture, "Queue.ClearPictures", ("size", Wording.FormatBytes(pictures, LocalText.Culture))),
+                       Run: queue.Read(ViewRendering.Program).Bind(static jobs => KeptFrames.Clear(toHashSet(ViewRun.Of(jobs)
+                           .Bind(static run => run.Jobs).Filter(static job => !job.Job.Ended).Map(static job => job.Entry.Id)))) >> ViewRendering.Signal),
+                   (Caption: Wording.Write(LocalText.Culture, "Queue.ClearDeliveries", ("size", Wording.FormatBytes(deliveries, LocalText.Culture))),
+                       Run: DeliveryJournals.Clear >> DeliveryReading.Refresh(workspace.Document)))
+               from chosen in ViewRows.Chosen(workspace, "Queue.Clear", choices[0], choices, static choice => new Item<(string Caption, IO<Unit> Run)>(choice.Caption), static choice => choice.Run)
+               select chosen;
     }
-
-    private static IO<Unit> Cleared(Workspace workspace)
-        => from queue in workspace.Run.Settings.Queue
-           from jobs in queue.Bytes
-           from pictures in KeptFrames.Bytes
-           from deliveries in DeliveryJournals.Bytes
-           let choices = Seq(
-               (Caption: Wording.Write(LocalText.Culture, "Queue.ClearRuns", ("size", Wording.FormatBytes(jobs, LocalText.Culture))), Run: queue.Clear() >> ViewRendering.Signal),
-               (Caption: Wording.Write(LocalText.Culture, "Queue.ClearPictures", ("size", Wording.FormatBytes(pictures, LocalText.Culture))),
-                   Run: queue.Read(ViewRendering.Program).Bind(static jobs => KeptFrames.Clear(toHashSet(ViewRun.Of(jobs)
-                       .Bind(static run => run.Jobs).Filter(static job => !job.Job.Ended).Map(static job => job.Entry.Id)))) >> ViewRendering.Signal),
-               (Caption: Wording.Write(LocalText.Culture, "Queue.ClearDeliveries", ("size", Wording.FormatBytes(deliveries, LocalText.Culture))),
-                   Run: DeliveryJournals.Clear >> DeliveryReading.Refresh(workspace.Document)))
-           from chosen in ViewRows.Chosen(workspace, "Queue.Clear", choices[0], choices, static choice => new Item<(string Caption, IO<Unit> Run)>(choice.Caption), static choice => choice.Run)
-           select chosen;
 
     private static Group<Workspace> Checks { get; } = new(
         new Items<Workspace, RenderFinding>(new Property<Workspace, Seq<RenderFinding>>(new Key.Named(nameof(Checks)),
