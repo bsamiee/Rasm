@@ -312,7 +312,7 @@ auto Visibility::of(const Engine& engine, std::shared_ptr<const View> view) -> s
         };
     };
     return std::move(storing.outcome).transform_error(viewport::refusal_of).and_then([&] { return view->rows.empty() ? std::expected<void, values::Rhino_error>{} : found(); }).transform([&] {
-        const auto counted = graphics::scheduling::viewed(static_cast<const rhino_shading_bound*>(bounds.contents), scene.slots.size());
+        const auto counted = data::outcomes::borrowed(static_cast<const rhino_shading_bound*>(bounds.contents), scene.slots.size());
         auto areas = std::views::zip_transform(area, scene.slots, counted) | std::ranges::to<std::vector>();
         return std::make_shared<const Visibility>(Visibility{.view = std::move(view), .numbers = numbers, .depth = depth, .areas = std::move(areas)});
     });
