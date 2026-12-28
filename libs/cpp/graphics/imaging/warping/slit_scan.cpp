@@ -44,17 +44,17 @@ auto planned(const imaging_slit_scan& scan, const scheduling_request& request) -
         const auto counted = [](float pixels) static { return static_cast<std::uint32_t>(std::clamp(std::ceil(pixels - 0x1p-8F), 1.0F, float{shading_grid_longest_side})); };
         const auto length = counted(std::min(band, ahead) + (scan.opening > 0.0F ? behind : 0.0F));
         const auto breadth = counted((std::abs(down) * width) + (std::abs(along) * height));
-        const auto strip = double{scan.speed} * side * scan.interval;
-        const auto number = scan.interval > 0.0F ? std::round(double{scan.time} / scan.interval) : 0.0;
+        const auto strip = double{scan.speed} * double{side} * double{scan.interval};
+        const auto number = scan.interval > 0.0F ? std::round(double{scan.time} / double{scan.interval}) : 0.0;
         const auto laid = [&](double pictures) { return std::floor(strip * std::max(pictures, 0.0)); };
         const auto added = std::min(laid(number) - laid(number - 1.0), static_cast<double>(length));
         const imaging_slit_pass pass{
             .way = {along, down},
             .slit = slit,
             .lowest = std::min(-down * width, 0.0F) + std::min(along * height, 0.0F),
-            .opened = std::min(static_cast<float>(std::round(scan.opening * laid(number))), behind),
+            .opened = std::min(static_cast<float>(std::round(double{scan.opening} * laid(number))), behind),
             .band = band,
-            .within = static_cast<float>(std::max(added - ahead, 0.0)),
+            .within = static_cast<float>(std::max(added - double{ahead}, 0.0)),
             .added = static_cast<std::uint32_t>(added)
         };
         Plan plan{request, imaging_slit_scan_role_shown};
