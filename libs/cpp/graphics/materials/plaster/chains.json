@@ -37,6 +37,15 @@
                 { "stage": "material_weathering", "base": "wall_rain" }
             ]
         },
+        "scored_gypsum": {
+            "width": 0.9,
+            "synonyms": ["scored stucco", "scratched plaster band", "gach-bori", "گچ‌بری"],
+            "source": "A band of rules and lozenges drawn with a point into the soft face. A design hands the lay a line of its own, as the edge of an arch",
+            "stages": [
+                { "stage": "material_plaster", "base": "gypsum" },
+                { "stage": "material_engraving", "base": "scored" }
+            ]
+        },
         "soaped_tadelakt": {
             "synonyms": ["hammam plaster", "waterproof lime plaster", "bath plaster", "polished lime"],
             "source": "Tadelakt as its preset, then olive soap rubbed in with the stone. Its fats and the lime make a soap water runs off. How far it soaks and the shine the stone leaves are estimates",
