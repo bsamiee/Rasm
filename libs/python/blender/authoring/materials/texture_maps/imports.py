@@ -36,6 +36,7 @@ from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
@@ -217,18 +218,22 @@ class LayerChoice(bpy.types.PropertyGroup):
 
 
 class _Ground(msgspec.Struct, frozen=True):
-    """What patches are chosen for: the tile, and of each picture its files, what is in them and the width it shows."""
+    """What patches are chosen for: the tile, and of each picture its files, what is in them, the width it shows and its rows and columns."""
 
     size: tuple[float, float]
     whole: bool
     periodic: tuple[bool, bool]
     patch: tuple[float, float] | None
-    pictures: tuple[tuple[tuple[str, ...], tuple[ContentHash, ...], float], ...]
+    pictures: tuple[tuple[tuple[str, ...], tuple[ContentHash, ...], tuple[float, tuple[int, int]]], ...]
 
     def follows(self, before: "_Ground", /) -> bool:
-        """Whether patches chosen before can be gone on from, as the tile is the same and its pictures are too, by their files or by what is in them, others added behind them or none."""
+        """Whether patches chosen before can be gone on from.
+
+        Returns:
+            Whether the tile is the same and its pictures are too, others added behind them or none. A picture is the same by what is in it, wherever it lies, or by its files, which somebody may have retouched but not cut to another size.
+        """
         one, other = ((held.size, held.whole, held.periodic, held.patch) for held in (self, before))
-        same = (width == length and (files == paths or content == held) for (files, content, width), (paths, held, length) in zip(self.pictures, before.pictures, strict=False))
+        same = (span == size and (files == paths or content == held) for (files, content, span), (paths, held, size) in zip(self.pictures, before.pictures, strict=False))
         return one == other and len(self.pictures) >= len(before.pictures) and all(same)
 
 
@@ -253,8 +258,8 @@ class _Order(msgspec.Struct, frozen=True, eq=False, kw_only=True):
     strokes: Mapping[str, NDArray[numpy.uint8]]
     folder: Path | None
 
-    def ground(self) -> Outcome[_Ground]:
-        """States what the patches are chosen for, each picture read once for what is in it."""
+    def ground(self, exemplars: tuple[Exemplar, ...], /) -> Outcome[_Ground]:
+        """States what the patches are chosen for, the files of each picture read once for what is in them."""
         tile, contents = self.synthesis, completed(completed(map(file_hash, files)) for files, _ in self.pictures)
         return contents.map(
             lambda held: _Ground(
@@ -262,7 +267,7 @@ class _Order(msgspec.Struct, frozen=True, eq=False, kw_only=True):
                 whole=tile.whole,
                 periodic=tile.periodic,
                 patch=tile.patch,
-                pictures=tuple((tuple(map(str, files)), tuple(content), width) for (files, width), content in zip(self.pictures, held, strict=True)),
+                pictures=tuple((tuple(map(str, files)), tuple(content), (width, exemplar.maps.extent)) for (files, width), content, exemplar in zip(self.pictures, held, exemplars, strict=True)),
             )
         )
 
@@ -276,7 +281,7 @@ class _Patches(msgspec.Struct, frozen=True, eq=False):
     strokes: Mapping[str, NDArray[numpy.uint8]]
 
 
-class _Kept(msgspec.Struct, frozen=True, eq=False, kw_only=True):
+class _Kept(msgspec.Struct, frozen=True, kw_only=True):
     """What the .blend file keeps with a material that was laid.
 
     - `patches`: `_Patches` in few bytes, read where a press goes on from them
@@ -307,51 +312,52 @@ class _Laid(msgspec.Struct, frozen=True, eq=False):
     """What a material was last laid from, with the picture of it somebody paints over in an image for each layer."""
 
     kept: _Kept
-    picture: NDArray[numpy.uint8] = msgspec.field(default_factory=lambda: numpy.empty((0, 0, 3), numpy.uint8))
-    layers: Mapping[str, IdReference[bpy.types.Image]] = MappingProxyType({})
+    picture: NDArray[numpy.uint8]
+    layers: Mapping[str, IdReference[bpy.types.Image]]
+
+    @classmethod
+    def of(cls, kept: _Kept, layers: Mapping[str, IdReference[bpy.types.Image]] = MappingProxyType({}), /) -> Self:
+        """Goes by the picture as the file gives it back, which texels are compared with in this session and in later ones."""
+        blank = numpy.empty((0, 0, 3), numpy.uint8)
+        return cls(kept, jpeg_decoded(kept.picture).default_value(blank) if kept.picture else blank, layers)
 
     def images(self) -> dict[str, bpy.types.Image]:
-        """The layers there are, those an undo took back left out."""
+        """The layers there are, those somebody deleted left out."""
         return {layer: image for layer, held in self.layers.items() for image in held.resolve().to_option().to_list()}
 
-    def brushed(self, image: bpy.types.Image, /) -> Outcome[NDArray[numpy.uint8]]:
-        """What differs from the picture in a layer and was not erased."""
-
-        def went(pixels: NDArray[numpy.float32], /) -> NDArray[numpy.uint8]:
-            codes = _fitted(numpy.rint(255.0 * pixels).astype(numpy.uint8), self.picture.shape)
-            mask = (codes[..., :3] != self.picture).any(axis=2) & (codes[..., 3] > 127)
-            return numpy.dstack((codes[..., :3], numpy.full(mask.shape, 255, numpy.uint8))) * mask[..., None]
-
-        return read_pixels(image).map(went)
-
     def strokes(self) -> dict[str, NDArray[numpy.uint8]]:
-        """What is painted in each layer, one without an image yet as the file keeps it."""
-        held = {layer: catch(STROKES.decode, exception=msgspec.DecodeError)(data) for layer, data in self.kept.painted.items() if layer not in self.layers}
-        shown = {layer: self.brushed(image) for layer, image in self.images().items()}
+        """What is painted in each layer, one without an image as the file keeps it."""
+        shown = {layer: _brushed(image, self.picture) for layer, image in self.images().items()}
+        held = {layer: catch(STROKES.decode, exception=msgspec.DecodeError)(data) for layer, data in self.kept.painted.items() if layer not in shown}
         return {layer: plane for layer, found in {**held, **shown}.items() for plane in found.to_option().to_list()}
 
     def painted(self, brushed: Container[IdReference[bpy.types.Image]] | None = None, /) -> Self:
         """Takes the strokes of every layer into what is kept, or those of some images alone."""
         read = {layer: image for layer, image in self.images().items() if brushed is None or self.layers[layer] in brushed}
-        found = {layer: plane for layer, image in read.items() for plane in self.brushed(image).to_option().to_list()}
-        still = {layer: data for layer, data in self.kept.painted.items() if layer not in found and (layer not in self.layers or brushed is not None)}
-        return msgspec.structs.replace(self, kept=msgspec.structs.replace(self.kept, painted={**still, **_packed(found)}))
+        return self.keeping({layer: plane for layer, image in read.items() for plane in _brushed(image, self.picture).to_option().to_list()})
+
+    def keeping(self, strokes: Mapping[str, NDArray[numpy.uint8]], /) -> Self:
+        """Keeps these strokes in place of what was painted in their layers, a layer without a stroke not at all."""
+        still = {layer: data for layer, data in self.kept.painted.items() if layer not in strokes}
+        return msgspec.structs.replace(self, kept=msgspec.structs.replace(self.kept, painted={**still, **_packed(strokes)}))
 
     def shown(self, images: Mapping[str, bpy.types.Image], strokes: Mapping[str, NDArray[numpy.uint8]], /) -> Outcome[None]:
-        """Fills the image of each layer with the picture and what is painted over it."""
+        """Fills the image of each layer with the picture and what is painted over it. One that shows it already is left alone, as Blender asks to save every image written to."""
         rows, columns = self.picture.shape[:2]
 
         def filled(image: bpy.types.Image, plane: NDArray[numpy.uint8] | None, /) -> Outcome[None]:
             if tuple(image.size) != (columns, rows):
                 image.scale(columns, rows)
-            return write_pixels(image, _painted(self.picture, None if plane is None else _fitted(plane, self.picture.shape)))
+            wanted = _painted(self.picture, None if plane is None else _fitted(plane, self.picture.shape))
+            same = _codes(image).map(lambda codes: numpy.array_equal(codes, wanted)).default_value(value=False)
+            return Ok(None) if same else write_pixels(image, wanted.astype(numpy.float32) / numpy.float32(255.0))
 
         return completed(filled(image, strokes.get(layer)) for layer, image in images.items()).map(lambda _: None)
 
 
 @dataclass(slots=True, eq=False)
 class LaidMaterials:
-    """What each material was laid from, by its session UID. A material keeps it in the .blend file, and this session what it knows beyond that, as an undo takes back no patch and no stroke."""
+    """What each material was laid from, by its session UID, as it keeps it in the .blend file. An undo takes both back alike."""
 
     addon: Addon
     held: dict[int, _Laid] = field(default_factory=dict)
@@ -362,7 +368,7 @@ class LaidMaterials:
         """What a material was laid from, read from the file where this session has not laid it. A copy goes on from what its original kept, in layers of its own."""
         uid = material.session_uid
         if uid not in self.held and (kept := _stored(material)) is not None:
-            self.held[uid] = _Laid(msgspec.structs.replace(kept, images={}), jpeg_decoded(kept.picture).default_with(lambda _: numpy.empty((0, 0, 3), numpy.uint8)))
+            self.held[uid] = _Laid.of(msgspec.structs.replace(kept, images={}))
         return self.held.get(uid)
 
     def keep(self, material: bpy.types.Material, laid: _Laid, /) -> Outcome[None]:
@@ -372,31 +378,43 @@ class LaidMaterials:
 
     def restore(self) -> Outcome[None]:
         """Shows the layers of an opened or appended file as somebody left them, as Blender saves no texel of an image nobody packed. A material whose record cannot be read is named."""
-        used = {held for laid in self.held.values() for held in laid.layers.values()}
+        fresh = (material for material in bpy.data.materials if material.is_editable and material.session_uid not in self.held)
+        return accumulated(LAYING.read(material).bind(lambda held, material=material: held.map(partial(self._taken, material)).default_value(Ok(None))) for material in fresh).map(lambda _: None)
 
-        def filled(material: bpy.types.Material, kept: _Kept, /) -> Outcome[None]:
-            laid = self.find(material)
-            if laid is None or laid.layers or not laid.picture.size:
+    def undone(self) -> Outcome[None]:
+        """Follows an undo or redo, which takes what a material keeps back or forth with the file, and the strokes on its images by steps of their own."""
+
+        def followed(material: bpy.types.Material, laid: _Laid, /) -> Outcome[None]:
+            kept = _stored(material)
+            if kept is None or (msgspec.structs.replace(kept, images={}) == laid.kept and _references(self._named(material, kept)) == laid.layers):
                 return Ok(None)
-            images = {layer: image for layer, image in kept.images.items() if image is not None and IdReference.of(image) not in used}
-            layers = {layer: IdReference.of(image) for layer, image in images.items()}
-            used.update(layers.values())
-            self.held[material.session_uid] = msgspec.structs.replace(laid, layers=layers)
-            return laid.shown(images, laid.strokes())
+            return self._taken(material, kept, laid.picture).bind(lambda _: self.keep(material, self.held[material.session_uid]))
 
-        return accumulated(LAYING.read(material).bind(lambda held, material=material: held.map(partial(filled, material)).default_value(Ok(None))) for material in bpy.data.materials).map(
-            lambda _: None
-        )
+        return accumulated(followed(material, laid) for material, laid in self._live() if material.is_editable).map(lambda _: None)
+
+    def _named(self, material: bpy.types.Material, kept: _Kept, /) -> dict[str, bpy.types.Image]:
+        """The images a record names, but for those another material paints on, as that of a copy names the ones of its original."""
+        others = {held for uid, laid in self.held.items() if uid != material.session_uid for held in laid.layers.values()}
+        return {layer: image for layer, image in kept.images.items() if image is not None and IdReference.of(image) not in others}
+
+    def _taken(self, material: bpy.types.Material, kept: _Kept, before: NDArray[numpy.uint8] | None = None, /) -> Outcome[None]:
+        """Goes on from a record, its images filled as it says. After an undo an image Blender calls changed holds the strokes instead, over the picture of the record or the one from `before`."""
+        laid = _Laid.of(msgspec.structs.replace(kept, images={}))
+        images = self._named(material, kept) if laid.picture.size else {}
+        painted = {layer: _brushed(image, laid.picture, before) for layer, image in images.items() if before is not None and image.is_dirty}
+        followed = laid.keeping({layer: plane for layer, found in painted.items() for plane in found.to_option().to_list()})
+        self.held[material.session_uid] = msgspec.structs.replace(followed, layers=_references(images))
+        return followed.shown(images, followed.strokes())
 
     def save(self) -> Outcome[None]:
-        """Keeps what was painted since with every material, for a file about to be saved."""
+        """Keeps what was painted since with every material, for a file about to be saved, and gives a copy a record that names no image of its original."""
+        seq.iter(self.find)(bpy.data.materials)
         return self._saved(None)
 
-    def notice(self, depsgraph: bpy.types.Depsgraph, /) -> Outcome[None]:
+    def notice(self, updates: tuple[bpy.types.DepsgraphUpdate, ...], /) -> Outcome[None]:
         """Hears a brush on any layer. Its strokes are kept once it rests, as a file saved by itself asks nobody."""
-        images = (update.id.original for update in depsgraph.updates if isinstance(update.id, bpy.types.Image)) if self.held else ()
-        brushed = {IdReference.of(image) for image in images if isinstance(image, bpy.types.Image)}
-        if brushed and not brushed.isdisjoint(held for laid in self.held.values() for held in laid.layers.values()):
+        brushed = {IdReference.of(image) for update in updates if isinstance(image := update.id, bpy.types.Image)}
+        if not brushed.isdisjoint(held for laid in self.held.values() for held in laid.layers.values()):
             self._heard = time.monotonic()
             self._brushed |= brushed
             self.addon.scheduler.repeat(self.rest, after=_REST, persistent=False)
@@ -410,9 +428,11 @@ class LaidMaterials:
         brushed, self._brushed = self._brushed, set()
         return self._saved(brushed).map(lambda _: None)
 
+    def _live(self) -> tuple[tuple[bpy.types.Material, _Laid], ...]:
+        return tuple((material, self.held[material.session_uid]) for material in bpy.data.materials if material.session_uid in self.held)
+
     def _saved(self, brushed: Container[IdReference[bpy.types.Image]] | None, /) -> Outcome[None]:
-        live = ((material, self.held[material.session_uid]) for material in bpy.data.materials if material.session_uid in self.held)
-        touched = ((material, laid) for material, laid in live if brushed is None or any(held in brushed for held in laid.layers.values()))
+        touched = ((material, laid) for material, laid in self._live() if brushed is None or any(held in brushed for held in laid.layers.values()))
         return accumulated(self.keep(material, laid.painted(brushed)) for material, laid in touched).map(lambda _: None)
 
 
@@ -485,10 +505,30 @@ def _fitted(plane: NDArray[numpy.uint8], shape: tuple[int, ...], /) -> NDArray[n
     return plane[down[:, None], across]
 
 
-def _painted(picture: NDArray[numpy.uint8], strokes: NDArray[numpy.uint8] | None = None, /) -> NDArray[numpy.float32]:
+def _references(images: Mapping[str, bpy.types.Image], /) -> dict[str, IdReference[bpy.types.Image]]:
+    return {layer: IdReference.of(image) for layer, image in images.items()}
+
+
+def _codes(image: bpy.types.Image, /) -> Outcome[NDArray[numpy.uint8]]:
+    """Reads what an image holds in eight bits."""
+    return read_pixels(image).map(lambda pixels: numpy.rint(255.0 * pixels).astype(numpy.uint8))
+
+
+def _brushed(image: bpy.types.Image, *pictures: NDArray[numpy.uint8]) -> Outcome[NDArray[numpy.uint8]]:
+    """What differs from a picture in an image and was not erased, by the one of these pictures it shows most of."""
+
+    def over(codes: NDArray[numpy.uint8], picture: NDArray[numpy.uint8], /) -> NDArray[numpy.uint8]:
+        held = _fitted(codes, picture.shape)
+        mask = (held[..., :3] != picture).any(axis=2) & (held[..., 3] > 127)
+        return numpy.dstack((held[..., :3], numpy.full(mask.shape, 255, numpy.uint8))) * mask[..., None]
+
+    return _codes(image).map(lambda codes: min((over(codes, picture) for picture in pictures if picture.size), key=lambda plane: float(plane[..., 3].mean())))
+
+
+def _painted(picture: NDArray[numpy.uint8], strokes: NDArray[numpy.uint8] | None, /) -> NDArray[numpy.uint8]:
     """States a picture as an image holds it, with strokes over it."""
     whole = numpy.dstack((picture, numpy.full(picture.shape[:2], 255, numpy.uint8)))
-    return (whole if strokes is None else numpy.where(strokes[..., 3:] > 0, strokes, whole)).astype(numpy.float32) / numpy.float32(255.0)
+    return whole if strokes is None else numpy.where(strokes[..., 3:] > 0, strokes, whole)
 
 
 def _changed(now: Mapping[str, NDArray[numpy.uint8]], then: Mapping[str, NDArray[numpy.uint8]], /) -> NDArray[numpy.bool]:
@@ -601,7 +641,7 @@ def _exemplar(developing: Callable[[Path], Outcome[Path]], picture: tuple[tuple[
 def _choosing(order: _Order, before: _Kept | None, /, *, anew: bool) -> Generator[float, None, Outcome[_Chosen]]:
     """Reads the pictures and chooses the patches, going on from those laid before where they still fit. Closed, it returns what is chosen so far, if anything is."""
     yield 0.0
-    read = combined(completed(starmap(partial(_exemplar, order.develop), zip(order.pictures, order.uses, strict=True))), order.ground()).outcome
+    read = completed(starmap(partial(_exemplar, order.develop), zip(order.pictures, order.uses, strict=True))).bind(lambda found: order.ground(found).map(lambda ground: (found, ground)))
     if isinstance(read, Error):
         return read
     exemplars, ground = read.ok
@@ -661,10 +701,12 @@ def _laying(
     before = LAID[addon].held.get(0) if material is None else LAID[addon].find(material)
 
     def kept(chosen: _Chosen, /) -> _Chosen:
-        """Holds what was chosen for the next press, whatever becomes of showing it, under 0 for a material that is still to be made."""
+        """Holds what was chosen for the next press, whatever becomes of showing it, in the file too, or under 0 for a material that is still to be made."""
         for laid in LAID.get(addon).to_list():
-            last = laid.held.get(key, _Laid(chosen.kept))
+            last = laid.held.get(key, _Laid.of(chosen.kept))
             laid.held[key] = msgspec.structs.replace(last, kept=msgspec.structs.replace(chosen.kept, picture=last.kept.picture, painted=last.kept.painted))
+            for target in () if held is None else held.resolve().to_option().to_list():
+                addon.log.faults(laid.keep(target, laid.held[key]))
         return chosen
 
     def rest(chosen: Outcome[_Chosen], /) -> None:
@@ -701,9 +743,9 @@ def _laying(
 
         def noted(shows: bpy.types.Material, /) -> Outcome[OperatorResult]:
             """Lays what was painted, until now and while this went on, over the picture of what was laid, and keeps both with the material."""
-            last = LAID[addon].held.pop(key, _Laid(chosen.kept))
+            last = LAID[addon].held.pop(key, _Laid.of(chosen.kept))
             strokes = last.strokes()
-            laid = _Laid(msgspec.structs.replace(chosen.kept, picture=jpeg_encoded(picture), painted=_packed(strokes)), picture, last.layers)
+            laid = _Laid.of(msgspec.structs.replace(chosen.kept, picture=jpeg_encoded(picture), painted=_packed(strokes)), last.layers)
             answer = combined(begun(shows) if target is None else Ok(None), laid.shown(laid.images(), strokes), LAID[addon].keep(shows, laid))
             if not bpy.app.background:
                 addon.log.faults(call_operator(bpy.ops.ed.undo_push, {"message": "Lay Photographs"}))
@@ -811,12 +853,14 @@ def paint_photographed(call: Call[LayerChoice]) -> Outcome[OperatorResult]:
         return uv_density(context, item, tile.uv_map).bind(scaled)
 
     def painted(material: bpy.types.Material, tile: PhotographedTile, laid: _Laid, item: bpy.types.Object, tools: bpy.types.ToolSettings, /) -> Outcome[object]:
+        """Puts the brush on a layer. Blender builds its graph again, as it reports no stroke on an image a custom property came to name since."""
         name = f"{material.name} {label(layer)}"
         with ExitStack() as scope:
             still = call_operator(bpy.ops.object.mode_set, {"mode": "OBJECT"})
             image = commit(still.bind(lambda _: unwrapped(item, tile, laid, f"{material.name} Tile")).bind(lambda _: begun(laid, name, scope)), scope)
         for canvas in image.to_option().to_list():
             addon.log.faults(LAID[addon].keep(material, msgspec.structs.replace(laid, layers={**laid.layers, layer: IdReference.of(canvas)})))
+            context.evaluated_depsgraph_get().debug_tag_update()
             tools.image_paint.mode, tools.image_paint.canvas = "IMAGE", canvas
             for space in (at.area.spaces.active for at in AreaQuery(space=bpy.types.SpaceView3D).areas()[:1]):
                 if isinstance(space, bpy.types.SpaceView3D):
@@ -824,9 +868,8 @@ def paint_photographed(call: Call[LayerChoice]) -> Outcome[OperatorResult]:
         return image.bind(lambda _: call_operator(bpy.ops.object.mode_set, {"mode": "TEXTURE_PAINT"}))
 
     def wiped(material: bpy.types.Material, laid: _Laid, /) -> Outcome[object]:
-        image, layers, painted = laid.images().get(layer), dict(laid.layers), dict(laid.kept.painted)
-        seq.iter(lambda held: held.pop(layer, None))((layers, painted))
-        wiped = LAID[addon].keep(material, msgspec.structs.replace(laid, layers=layers, kept=msgspec.structs.replace(laid.kept, painted=painted)))
+        image, layers = laid.images().get(layer), {name: held for name, held in laid.layers.items() if name != layer}
+        wiped = LAID[addon].keep(material, msgspec.structs.replace(laid.keeping({layer: numpy.zeros((1, 1, 4), numpy.uint8)}), layers=layers))
         return wiped if image is None else wiped.bind(lambda _: bpy_call(image, bpy.data.images.remove, image))
 
     def pressed(material: bpy.types.Material, tile: PhotographedTile, /) -> Outcome[object]:
@@ -868,7 +911,9 @@ class PhotographPanel(msgspec.Struct, frozen=True):
             LAID,
             Startup(heard(LaidMaterials.restore)),
             Handler(events.blend_import_post, heard(LaidMaterials.restore)),
-            Handler(events.depsgraph_update_post, lambda _scene, depsgraph: LAID[addon].notice(depsgraph)),
+            Handler(events.undo_post, heard(LaidMaterials.undone)),
+            Handler(events.redo_post, heard(LaidMaterials.undone)),
+            Handler(events.depsgraph_update_post, when_updated((bpy.types.Image,), lambda _scene, updates: LAID[addon].notice(updates))),
             Handler(events.save_pre, heard(LaidMaterials.save)),
             lay,
             paint_photographed,
