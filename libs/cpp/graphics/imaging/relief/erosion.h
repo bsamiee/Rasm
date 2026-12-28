@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Relief_weathering {
+typedef struct Relief_erosion {
     packed_float2 drift PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Slope of the mean plane downhill, 0 on a floor and (0, 1) on a wall, y down");
     packed_float2 slant PARAMETER(parameter_unit_one,
         -100.0F,
@@ -28,7 +28,7 @@ typedef struct Relief_weathering {
     float capacity PARAMETER(parameter_unit_one, 0.0F, 1.0e6F, "Matter that a depth of water moving down a unit slope can hold, as a depth") USUAL(0.5F, 10.0F);
     float abrasion PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e6F, "Share of missing load picked up per meter of travel") USUAL(1.0F, 50.0F);
     float settling PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e6F, "Share of excess load dropped per meter of travel") USUAL(5.0F, 100.0F);
-} Relief_weathering;
+} Relief_erosion;
 
-static_assert(sizeof(Relief_weathering) == 72U && alignof(Relief_weathering) == 4U);
-static_assert(__builtin_offsetof(Relief_weathering, wake) == 32U && __builtin_offsetof(Relief_weathering, settling) == 68U);
+static_assert(sizeof(Relief_erosion) == 72U && alignof(Relief_erosion) == 4U);
+static_assert(__builtin_offsetof(Relief_erosion, wake) == 32U && __builtin_offsetof(Relief_erosion, settling) == 68U);

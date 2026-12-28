@@ -1,5 +1,6 @@
 #include "composition.h"
-#include "graphics/imaging/relief/exposure.h"
+#include "graphics/imaging/relief/heights.h"
+#include "graphics/imaging/relief/sky_view.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
@@ -318,11 +319,11 @@ auto encode_channels(const float4 value, const constant Material_region& region,
 [[kernel]] void material_sky(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
     metal::texture2d<float, metal::access::read> mesh [[texture(2)]],
-    constant Relief_exposure& settings [[buffer(0)]],
+    constant Relief_sky_view& settings [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]],
     constant metal_grid_origin& first [[buffer(2)]]) {
     const uint2 pixel = grid_position();
-    const float4 sky = sky_exposure(heights, domain, settings, pixel);
+    const float4 sky = sky_view(heights, domain, settings, pixel);
     output.write(float4(sky.xyz, sky.w * wrapped_mesh(mesh, first, pixel).z), pixel);
 }
 

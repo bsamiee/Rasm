@@ -75,14 +75,14 @@ public import ShadingLayout
     @MemberwiseInit(.public) public struct Environment: Sendable {
         public var given: Given = Given()
         public var relaxation: Relief_relaxation? = nil
-        public var exposure: Relief_exposure? = nil
-        public var weathering: Relief_weathering? = nil
+        public var exposure: Relief_sky_view? = nil
+        public var weathering: Relief_erosion? = nil
         public var wash: material_wash? = nil
         public var grouping: material_grouping? = nil
         public var outline: Outline? = nil
         public var finest: Float = 0
 
-        public static func measured(over domain: Domain, given: Given = Given()) -> Self { Self(given: given, exposure: Relief_exposure(), finest: domain.placement.texel) }
+        public static func measured(over domain: Domain, given: Given = Given()) -> Self { Self(given: given, exposure: Relief_sky_view(), finest: domain.placement.texel) }
 
         @unsafe fileprivate func record(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> material_environment {
             let passes = try unsafe material_passes(

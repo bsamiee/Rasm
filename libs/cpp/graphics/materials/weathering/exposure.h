@@ -1,14 +1,14 @@
 #pragma once
 
-#include "graphics/imaging/relief/exposure.h"
-#include "graphics/imaging/relief/weathering.h"
+#include "graphics/imaging/relief/erosion.h"
+#include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(wear, 0.3F) material_weathering {
-    Relief_exposure sky MEANING("Horizon of the surface at this point in its history");
-    Relief_weathering weather MEANING("Water, loose matter and erosion during this exposure. Zero mobility leaves the surface intact");
+    Relief_sky_view sky MEANING("Horizon of the surface at this point in its history");
+    Relief_erosion weather MEANING("Water, loose matter and erosion during this exposure. Zero mobility leaves the surface intact");
     float finest PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Finest relief that influences subsequent processes. Three further scales progress by factors of four. Zero keeps the previous scales");
     float burnish PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Erosion depth that polishes a surface by half. Zero leaves its finish intact");
     float run PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance previous deposits can travel before a later stage lays them down. Zero for none") USUAL(0.01F, 0.5F);

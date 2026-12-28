@@ -20,7 +20,7 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/relief/weathering.h"
+#include "graphics/imaging/relief/erosion.h"
 }
 
 namespace imaging {
@@ -36,7 +36,7 @@ auto total(const std::vector<std::array<float, 4>>& states, std::array<double, 4
 }
 
 auto weathered(
-    const Image& image, id<MTLTexture> initial, const Relief_domain& domain, const Relief_weathering& rates, float hardness, int count, MTLPixelFormat held_shares = MTLPixelFormatRGBA32Float)
+    const Image& image, id<MTLTexture> initial, const Relief_domain& domain, const Relief_erosion& rates, float hardness, int count, MTLPixelFormat held_shares = MTLPixelFormatRGBA32Float)
     -> std::vector<std::array<float, 4>> {
     const Relief_passes passes{image};
     const std::array states{passes.target(), passes.target()};
@@ -46,13 +46,13 @@ auto weathered(
     const auto resistance = image.solid({hardness, 0.0F, 0.0F, 1.0F});
     const auto open = image.solid({1.0F, 1.0F, 1.0F, 1.0F});
     const std::vector<test::metal::Buffer_binding> buffers{{.index = 0U, .buffer = image.uniform(rates)}, {.index = 1U, .buffer = image.uniform(domain)}};
-    std::vector<Step> steps{step("weathering_wind", image.extent, {{.index = 0U, .texture = winds}, {.index = 1U, .texture = initial}}, buffers)};
+    std::vector<Step> steps{step("erosion_wind", image.extent, {{.index = 0U, .texture = winds}, {.index = 1U, .texture = initial}}, buffers)};
     steps.append_range(std::views::indices(count) | std::views::transform([&](int index) {
         const auto held = index == 0 ? initial : states[static_cast<std::size_t>(index) % 2U];
         const auto next = states[static_cast<std::size_t>(index + 1) % 2U];
         return std::array{
-            step("weathering_shares", image.extent, {{.index = 0U, .texture = shares}, {.index = 1U, .texture = held}, {.index = 2U, .texture = winds}}, buffers),
-            step("weathering_step",
+            step("erosion_shares", image.extent, {{.index = 0U, .texture = shares}, {.index = 1U, .texture = held}, {.index = 2U, .texture = winds}}, buffers),
+            step("erosion_step",
                 image.extent,
                 {{.index = 0U, .texture = next},
                     {.index = 1U, .texture = held},
@@ -97,7 +97,7 @@ TEST_CASE("Erosion moves material without making or losing any, and stays stable
         constexpr double texels = weathered_side * weathered_side;
         const float travel = across * std::sqrt(narrowing);
         const Relief_domain domain{.texel_size = {across, across * narrowing}, .across = wrap, .down = wrap};
-        const Relief_weathering rates{
+        const Relief_erosion rates{
             .drift = {0.0F, tilt}, .rain = 0.01F, .evaporation = 0.0F, .fall = 0.0F, .repose = 0.6F, .strength = 1.5F, .mobility = 1.0F, .capacity = 4.0F, .abrasion = 10.0F, .settling = 40.0F
         };
         const auto start = rolling(image, 2.0F * travel);
@@ -125,7 +125,7 @@ TEST_CASE("Slanted rain wets the face turned to it, and a tile receives the same
         constexpr float texel = 0.5F;
         constexpr double relief = 1.0;
         const Relief_domain domain{.texel_size = {texel, texel}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic};
-        const Relief_weathering rates{.slant = {slant, 0.0F}, .rain = 0.01F, .repose = INFINITY, .strength = INFINITY, .mobility = 1.0F};
+        const Relief_erosion rates{.slant = {slant, 0.0F}, .rain = 0.01F, .repose = INFINITY, .strength = INFINITY, .mobility = 1.0F};
         constexpr double turn = 2.0 * std::numbers::pi / double{weathered_side};
         const auto struck = [&](std::size_t x) { return 1.0 + (double{slant} * relief * std::cos(turn * static_cast<double>(x)) * std::sin(turn) / double{texel}); };
         const auto wet = weathered(image, ridged(image, relief), domain, rates, 0.0F, 1);
@@ -149,7 +149,7 @@ TEST_CASE("Wind clears open ground, leaves loose matter in the still air behind 
             image.plane(weathered_side, weathered_side, [](std::size_t x, std::size_t) static { return std::array{x == 4U || x == 5U ? 1.0F : 0.0F, static_cast<float>(depth), 0.0F, 0.0F}; });
         const auto blown = [&](float wake) {
             const Relief_domain domain{.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic};
-            const Relief_weathering rates{.wind = {blowing, 0.0F}, .wake = wake, .repose = 0.5F, .strength = INFINITY, .mobility = 1.0F};
+            const Relief_erosion rates{.wind = {blowing, 0.0F}, .wake = wake, .repose = 0.5F, .strength = INFINITY, .mobility = 1.0F};
             return weathered(image, ground, domain, rates, 0.0F, 400);
         };
         const auto behind = [&](const auto& states) {
@@ -174,7 +174,7 @@ TEST_CASE("Rates act by the meter, so still water dries and clears alike at ever
         constexpr double load = 0.25;
         const float texel = reach / static_cast<float>(steps);
         const Relief_domain domain{.texel_size = {texel, texel}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic};
-        const Relief_weathering rates{
+        const Relief_erosion rates{
             .drift = {0.0F, 0.0F}, .rain = 0.0F, .evaporation = 0.5F, .fall = 0.0F, .repose = 0.6F, .strength = 1.5F, .mobility = 1.0F, .capacity = 4.0F, .abrasion = 10.0F, .settling = 1.0F
         };
         const auto dried = std::exp(-double{reach * rates.evaporation});
@@ -195,7 +195,7 @@ TEST_CASE("Loose grains slide to their angle of repose and keep their volume", "
             return std::array{0.0F, static_cast<float>(std::max(0.0, 8.0 - (2.0 * reach))), 0.0F, 0.0F};
         });
         const Relief_domain domain{.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
-        const Relief_weathering rates{
+        const Relief_erosion rates{
             .drift = {0.0F, 0.0F}, .rain = 0.0F, .evaporation = 0.0F, .fall = 0.0F, .repose = repose, .strength = INFINITY, .mobility = 1.0F, .capacity = 0.0F, .abrasion = 0.0F, .settling = 0.0F
         };
         const auto settled = weathered(image, pile, domain, rates, 0.0F, 800);
@@ -230,7 +230,7 @@ TEST_CASE("Coarse erosion refines onto finer relief, keeping its detail and ever
         fill(1U, half, mean);
         const auto coarse = image.plane(half, half, [&](std::size_t x, std::size_t y) { return std::array{mean(x, y) - change(x, y), change(x, y), 0.25F, 0.0F}; });
         const Relief_domain domain{.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic};
-        const auto refined = image.pass("weathering_begin", {heights, coarse}, {image.uniform(Relief_weathering{}), image.uniform(domain)});
+        const auto refined = image.pass("erosion_begin", {heights, coarse}, {image.uniform(Relief_erosion{}), image.uniform(domain)});
         const auto moved = std::ranges::fold_left(std::views::indices(half * half), 0.0, [&](double sum, std::size_t at) { return sum + double{change(at % half, at / half)}; });
         image.each_pixel(refined, [&](std::size_t x, std::size_t y, const auto& state) {
             CAPTURE(x, y);

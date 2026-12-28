@@ -10,7 +10,7 @@ include(listing.cmake)
 
 file(GLOB implementations CONFIGURE_DEPENDS "*.mm")
 get_target_property(relief rasm-imaging SOURCE_SET_kernels)
-list(FILTER relief INCLUDE REGEX "/relief/(conversion|exposure|padding|profiles|regions|transport|weathering)\\.metal$")
+list(FILTER relief INCLUDE REGEX "/relief/(conversion|erosion|heights|padding|profiles|regions|sky_view|transport)\\.metal$")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

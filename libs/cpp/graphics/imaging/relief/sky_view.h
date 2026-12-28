@@ -6,32 +6,20 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Relief_exposure {
+typedef struct Relief_sky_view {
     float radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance within which relief shades a point") USUAL(0.001F, 0.1F);
     uint32_t slices PARAMETER(parameter_unit_one, 0, relief_slices, "Directions the horizon is traced along, 0 for the usual count") USUAL(4, 12);
     uint32_t steps PARAMETER(parameter_unit_one, 0, relief_steps, "Samples along each direction, 0 for the usual count") USUAL(6, 16);
-} Relief_exposure;
+} Relief_sky_view;
 
-typedef struct Relief_curvature {
-    float radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Radius of the disc the surface is averaged over before it is measured") USUAL(0.0005F, 0.02F);
-} Relief_curvature;
-
-static_assert(sizeof(Relief_exposure) == 12U && alignof(Relief_exposure) == 4U);
-static_assert(sizeof(Relief_curvature) == 4U && alignof(Relief_curvature) == 4U);
+static_assert(sizeof(Relief_sky_view) == 12U && alignof(Relief_sky_view) == 4U);
 
 #ifdef __METAL_VERSION__
 
-struct Principal_curvature {
-    float2 convexity;
-    float2 axis;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [HORIZONS]
-
 template <typename Horizon>
-static inline auto sky_exposure(const float2 slope, const uint slices, const Horizon horizon) -> float4 {
+static inline auto sky_view(const float2 slope, const uint slices, const Horizon horizon) -> float4 {
     struct Sky {
         float3 bent;
         float2 flux;
@@ -57,7 +45,7 @@ static inline auto sky_exposure(const float2 slope, const uint slices, const Hor
 
 static inline auto horizon_slope(const metal::texture2d<float, metal::access::sample> heights,
     const Relief_domain domain,
-    const Relief_exposure settings,
+    const Relief_sky_view settings,
     const float2 at,
     const float height,
     const float2 along,
@@ -91,30 +79,12 @@ static inline auto horizon_slope(const metal::texture2d<float, metal::access::sa
     }).slope;
 }
 
-static inline auto sky_exposure(const metal::texture2d<float, metal::access::sample> heights, const Relief_domain domain, const Relief_exposure settings, const uint2 pixel) -> float4 {
+static inline auto sky_view(const metal::texture2d<float, metal::access::sample> heights, const Relief_domain domain, const Relief_sky_view settings, const uint2 pixel) -> float4 {
     const float2 at = shading::sample_position(pixel);
     const float height = heights.read(pixel).r;
-    const float4 sky = sky_exposure(
+    const float4 sky = sky_view(
         surface_slope(heights, domain, pixel), settings.slices, [&](const float2 along, const float tangent) { return horizon_slope(heights, domain, settings, at, height, along, tangent); });
     return float4(raster_up(sky.xyz), sky.w);
-}
-
-// --- [CURVATURE]
-
-static inline auto principal_curvature(const Dual<2> surface, const float2 texel_size) -> Principal_curvature {
-    const float2 p = safe_div(surface.slope, texel_size);
-    const float3 metric(1.0F + p.x * p.x, p.x * p.y, 1.0F + p.y * p.y);
-    const float determinant = 1.0F + metal::length_squared(p);
-    const float3 bend = safe_div(float3(surface.curvature[0], surface.curvature[1].y), float3(texel_size.x * texel_size, texel_size.y * texel_size.y));
-    const float3 form = -bend * metal::rsqrt(determinant);
-    const float mean = 0.5F * metal::dot(form, float3(metric.z, -2.0F * metric.y, metric.x)) / determinant;
-    const float gauss = (form.x * form.z - form.y * form.y) / determinant;
-    const float spread = metal::sqrt(metal::max(0.0F, mean * mean - gauss));
-    const float3 residual = form - (mean + spread) * metric;
-    const float2 first(-residual.y, residual.x);
-    const float2 second(-residual.z, residual.y);
-    const float2 axis = safe_normalize(metal::length_squared(first) > metal::length_squared(second) ? first : second);
-    return present(mean) ? Principal_curvature{mean + float2(spread, -spread), axis} : Principal_curvature{};
 }
 
 #endif

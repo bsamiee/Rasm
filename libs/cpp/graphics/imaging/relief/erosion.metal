@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
-#include "exposure.h"
+#include "erosion.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
-#include "weathering.h"
+#include "sky_view.h"
 
 namespace {
 
@@ -40,7 +40,7 @@ auto layer_heights(const float4 state) -> float3 {
     return state.x + float3(0.0F, state.y, state.y + state.z + state.w);
 }
 
-auto stable_mobility(const Relief_weathering settings, const Relief_domain domain) -> float {
+auto stable_mobility(const Relief_erosion settings, const Relief_domain domain) -> float {
     constexpr float sides = 4.0F;
     constexpr float corners = 4.0F;
     const float2 texel(domain.texel_size);
@@ -51,7 +51,7 @@ auto stable_mobility(const Relief_weathering settings, const Relief_domain domai
 template <typename State, typename Step>
 auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
     const metal::texture2d<float, metal::access::read> winds,
-    const Relief_weathering settings,
+    const Relief_erosion settings,
     const Relief_domain domain,
     const uint2 pixel,
     const float3 center,
@@ -98,7 +98,7 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
 
 // --- [INITIALIZATION]
 
-[[kernel]] void weathering_begin(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void erosion_begin(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
     metal::texture2d<float, metal::access::sample> coarse [[texture(2)]],
     constant Relief_domain& domain [[buffer(1)]]) {
@@ -116,14 +116,14 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
 
 // --- [WIND_EXPOSURE]
 
-[[kernel]] void weathering_wind(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void erosion_wind(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
-    constant Relief_weathering& settings [[buffer(0)]],
+    constant Relief_erosion& settings [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const float2 extent = float2(texture_extent(heights));
     const float2 size = extent * float2(domain.texel_size);
-    const Relief_exposure upwind{.radius = metal::max(size.x, size.y), .steps = 1U + uint(metal::ceil(metal::log2(metal::max(extent.x, extent.y))))};
+    const Relief_sky_view upwind{.radius = metal::max(size.x, size.y), .steps = 1U + uint(metal::ceil(metal::log2(metal::max(extent.x, extent.y))))};
     const auto shelter = [&] { return horizon_slope(heights, domain, upwind, shading::sample_position(pixel), heights.read(pixel).r, -safe_normalize(float2(settings.wind)), 0.0F); };
     const float blocked = settings.wake > 0.0F && metal::any(float2(settings.wind) != 0.0F) ? metal::saturate(shelter() / settings.wake) : 0.0F;
     output.write(float4(1.0F - blocked, float3(0.0F)), pixel);
@@ -131,10 +131,10 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
 
 // --- [TRANSPORT]
 
-[[kernel]] void weathering_shares(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void erosion_shares(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> states [[texture(1)]],
     metal::texture2d<float, metal::access::read> winds [[texture(2)]],
-    constant Relief_weathering& settings [[buffer(0)]],
+    constant Relief_erosion& settings [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const float4 state = states.read(pixel);
@@ -146,7 +146,7 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
     output.write(float4(metal::max(shares, 0.0F), limit * excess.x), pixel);
 }
 
-[[kernel]] void weathering_step(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void erosion_step(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> states [[texture(1)]],
     metal::texture2d<float, metal::access::read> shares [[texture(2)]],
     metal::texture2d<float, metal::access::sample> hardness [[texture(3)]],
@@ -154,7 +154,7 @@ auto fold_neighbors(const metal::texture2d<float, metal::access::read> states,
     metal::texture2d<float, metal::access::sample> exposures [[texture(5)]],
     metal::texture2d<float, metal::access::write> runoff [[texture(6)]],
     metal::texture2d<float, metal::access::read> winds [[texture(7)]],
-    constant Relief_weathering& settings [[buffer(0)]],
+    constant Relief_erosion& settings [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]]) {
     constexpr float ends = 2.0F;
     const uint2 pixel = grid_position();

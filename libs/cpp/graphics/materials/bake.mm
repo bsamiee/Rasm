@@ -16,11 +16,12 @@
 #include <string_view>
 
 #include "graphics/imaging/relief/conversion.h"
-#include "graphics/imaging/relief/exposure.h"
+#include "graphics/imaging/relief/erosion.h"
+#include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/profiles.h"
 #include "graphics/imaging/relief/regions.h"
+#include "graphics/imaging/relief/sky_view.h"
 #include "graphics/imaging/relief/transport.h"
-#include "graphics/imaging/relief/weathering.h"
 #include "graphics/scheduling/transients.hpp"
 #include "library.hpp"
 #include "weathering/exposure.h"
@@ -176,9 +177,9 @@ struct Relief_field_map {
 
 struct Relief_requests {
     material_given supplied{};
-    Relief_exposure search{};
+    Relief_sky_view search{};
     bool opens{};
-    std::optional<Relief_weathering> weathering{};
+    std::optional<Relief_erosion> weathering{};
     std::optional<material_wash> wash{};
     std::optional<material_grouping> grouping{};
     float finest{};
@@ -239,8 +240,8 @@ struct Environment {
 
     material_given given;
     std::optional<Relief_relaxation> relaxation;
-    std::optional<Relief_exposure> exposure;
-    std::optional<Relief_weathering> weathering;
+    std::optional<Relief_sky_view> exposure;
+    std::optional<Relief_erosion> weathering;
     std::optional<material_wash> wash;
     std::optional<material_grouping> grouping;
     std::optional<material_outline> outline;
@@ -410,7 +411,7 @@ auto disc_support(float radius, float texel) -> Support {
     return {.margin = 3L << level, .level = level};
 }
 
-auto horizon_support(const Relief_exposure& search, float texel) -> Support {
+auto horizon_support(const Relief_sky_view& search, float texel) -> Support {
     const auto distance = std::min(static_cast<double>(relief_side), static_cast<double>(search.radius) / static_cast<double>(texel));
     const auto farthest = std::log2(std::max(distance, 1.0));
     const auto pace = farthest / (std::max(search.steps, 2U) - 1U);
@@ -773,7 +774,7 @@ struct material_raster {
 
     // --- [RELIEF_REQUESTS]
 
-    auto search_of(Relief_exposure stated) const -> Relief_exposure {
+    auto search_of(Relief_sky_view stated) const -> Relief_sky_view {
         const auto reach = exposure_radius_fraction * std::min(domain.texel_size.x * static_cast<float>(raster.width), domain.texel_size.y * static_cast<float>(raster.height));
         return {
             .radius = stated.radius > 0.0F ? stated.radius : reach,
@@ -782,7 +783,7 @@ struct material_raster {
         };
     }
 
-    auto search_of(const Relief_requests& requests, const material_field& field) const -> Relief_exposure {
+    auto search_of(const Relief_requests& requests, const material_field& field) const -> Relief_sky_view {
         auto search = requests.search;
         search.radius = field.radius;
         return search_of(search);
@@ -807,7 +808,7 @@ struct material_raster {
             const auto& given = environment.given;
             return Relief_requests{
                 .supplied = given,
-                .search = environment.exposure.value_or(Relief_exposure{}),
+                .search = environment.exposure.value_or(Relief_sky_view{}),
                 .opens = given.sky == nullptr && environment.exposure,
                 .weathering = given.ground == nullptr ? environment.weathering : std::nullopt,
                 .wash = environment.wash,
@@ -1005,7 +1006,7 @@ struct material_raster {
         return {.x = static_cast<std::uint32_t>(remainder_of(over.first.x, extent.x)), .y = static_cast<std::uint32_t>(remainder_of(over.first.y, extent.y))};
     }
 
-    auto measure_sky(id<MTLTexture> relief, const Relief_exposure& search, const Window& over, const Window& need) -> id<MTLTexture> {
+    auto measure_sky(id<MTLTexture> relief, const Relief_sky_view& search, const Window& over, const Window& need) -> id<MTLTexture> {
         const auto mesh = borrowed(environment.given.mesh);
         const auto distance = std::min(static_cast<double>(relief_side), static_cast<double>(search.radius) / static_cast<double>(simd_reduce_min(domain.texel_size)));
         const auto spacing = std::log2(std::max(1.0, distance)) / (search.steps - 1U);
@@ -1013,7 +1014,7 @@ struct material_raster {
         const auto samples = distance < 1.0 ? 0.0 : search.steps + 2.0 * refinements;
         const auto sky = image(MTLPixelFormatRGBA16Float, over.size);
         const auto [origin, grid] = interior(over, need);
-        dispatch(mesh != nil ? "material_sky" : "relief_exposure",
+        dispatch(mesh != nil ? "material_sky" : "relief_sky_view",
             grid,
             {sky, relief, mesh},
             {{.slot = 0U, .value = bytes(search)}, {.slot = 1U, .value = bytes(domain_over(over))}, {.slot = 2U, .value = bytes(place_in_domain(over))}},
@@ -1109,7 +1110,7 @@ struct material_raster {
 
     // --- [WEATHER]
 
-    auto erode(id<MTLTexture> relief, id<MTLTexture> _Nullable sky, const Relief_weathering& stated) -> Erosion_maps {
+    auto erode(id<MTLTexture> relief, id<MTLTexture> _Nullable sky, const Relief_erosion& stated) -> Erosion_maps {
         const auto mesh = borrowed(environment.given.mesh);
         const id<MTLTexture> hardness = borrowed(environment.given.hardness);
         const id<MTLTexture> supply = borrowed(environment.given.supply);
@@ -1135,15 +1136,15 @@ struct material_raster {
             const id<MTLTexture> shares = sized(MTLPixelFormatRGBA16Float, level);
             const auto over = spread(level);
             const id<MTLTexture> winds =
-                windy ? dispatch_relief("weathering_wind", {sized(MTLPixelFormatR16Float, level), levels_of(relief, level, relief.mipmapLevelCount - level)}, stated, over) : nil;
+                windy ? dispatch_relief("erosion_wind", {sized(MTLPixelFormatR16Float, level), levels_of(relief, level, relief.mipmapLevelCount - level)}, stated, over) : nil;
             const auto stepped = [&](id<MTLTexture> held, std::size_t step) {
-                const id<MTLTexture> taken = dispatch_relief("weathering_shares", {shares, held, winds}, stated, over);
-                return dispatch_relief("weathering_step", {grounds[(step + 1U) % 2U], held, taken, hardness, supply, exposure, level == smoothed ? runoff : nil, winds}, stated, over);
+                const id<MTLTexture> taken = dispatch_relief("erosion_shares", {shares, held, winds}, stated, over);
+                return dispatch_relief("erosion_step", {grounds[(step + 1U) % 2U], held, taken, hardness, supply, exposure, level == smoothed ? runoff : nil, winds}, stated, over);
             };
-            return std::ranges::fold_left(std::views::indices(steps), dispatch_relief("weathering_begin", {grounds[0], relief, coarse}, stated, over), stepped);
+            return std::ranges::fold_left(std::views::indices(steps), dispatch_relief("erosion_begin", {grounds[0], relief, coarse}, stated, over), stepped);
         };
         const auto ground = std::ranges::fold_left(std::views::iota(smoothed, levels) | std::views::reverse, id<MTLTexture>{nil}, settled);
-        return {.ground = smoothed > 0U ? dispatch_relief("weathering_begin", {sized(MTLPixelFormatRGBA32Float, 0U), relief, ground}, stated) : ground, .runoff = runoff};
+        return {.ground = smoothed > 0U ? dispatch_relief("erosion_begin", {sized(MTLPixelFormatRGBA32Float, 0U), relief, ground}, stated) : ground, .runoff = runoff};
     }
 
     auto transport(id<MTLTexture> relief, id<MTLTexture> taken, const material_wash& wash, const Relief_domain& measured) -> id<MTLTexture> {
@@ -1392,8 +1393,8 @@ struct material_raster {
     auto survey_bytes(const Relief_survey& survey, const Window& over) const -> std::pair<double, double> {
         constexpr auto sky = 4.0 * sizeof(std::uint16_t);
         const auto requests = requests_of(survey);
-        const auto scaled = [&](const Relief_weathering& weather) { return std::max(1.0, static_cast<double>(weather.scale / domain.texel_size.x)); };
-        const auto coarse = requests.weathering.transform([&](const Relief_weathering& weather) { return 1.0 / std::exp2(2.0 * std::floor(std::log2(scaled(weather)))); }).value_or(0.0);
+        const auto scaled = [&](const Relief_erosion& weather) { return std::max(1.0, static_cast<double>(weather.scale / domain.texel_size.x)); };
+        const auto coarse = requests.weathering.transform([&](const Relief_erosion& weather) { return 1.0 / std::exp2(2.0 * std::floor(std::log2(scaled(weather)))); }).value_or(0.0);
         const auto lanes = requests.wash.transform([](const material_wash& wash) static { return wash.lane == 0U ? sizeof(float) : sizeof(simd_float4); }).value_or(0U);
         const auto heights = reads_heights(requests, survey) ? pyramid_share * sizeof(float) : 0.0;
         const auto fields =
@@ -1636,7 +1637,7 @@ auto validate_domain(const material_program& stated, const material_domain& doma
     const auto& turn = domain.placement.turn;
     const std::array coordinates{origin.x, origin.y, origin.z, turn.x, turn.y, turn.z, turn.w, domain.overlap, domain.feather, passes.finest};
     const bool sampled = footprint > 0.0F;
-    const auto search = passes.exposure != nullptr ? *passes.exposure : Relief_exposure{};
+    const auto search = passes.exposure != nullptr ? *passes.exposure : Relief_sky_view{};
     const bool relief = passes.exposure != nullptr || passes.finest > 0.0F || passes.weathering != nullptr || passes.wash != nullptr || passes.outline != nullptr || passes.grouping != nullptr
                         || std::ranges::contains(program.surfaces.nodes, weathering_stage, &Node::stage) || given.normals != nullptr
                         || (!sampled && !program.fields(material_field_kind_cavity, material_field_kind_curvature).empty());
