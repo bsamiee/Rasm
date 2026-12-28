@@ -112,6 +112,8 @@ Workspace configuration and operations for Nx plugins.
 
 - `nx affected -t build check test` selects tasks whose inputs match the changes and runs their scheduled dependencies
 - `nx run-many -t <targets> -p <projects>` selects each listed target a listed project declares, under one configuration and one set of arguments
+- Named projects without a listed target get a warning there, and the call can exit 0 with nothing run
+- `nx <target> <project>` fails in that case and lists the targets the project has, so run a single suite in that form
 - Selection propagates to dependent tasks only through `dependentTasksOutputFiles` inputs, never through plain `dependsOn`
 - Aggregate targets a manifest states need the inputs of each tool. A checker with no outputs cannot pass changes through `dependentTasksOutputFiles`
 - Runtime and environment values change cache keys. Nx compares package and lockfile changes to find tasks that use the changed external dependencies

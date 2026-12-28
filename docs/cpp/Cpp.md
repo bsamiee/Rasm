@@ -22,18 +22,18 @@ Clang 23 builds every unit outside the `unreal` family with `-std=c++2d` and `-f
 
 Facilities libc++ lacks take the form beside them:
 
-| [INDEX] | [MISSING]                                                                | [USE]                                                      |
-| :-----: | :----------------------------------------------------------------------- | :--------------------------------------------------------- |
-|  [01]   | `views::chunk`, `slide`, `cartesian_product`, `cache_latest`, `as_input` | [Iteration forms](../functional/Cpp.md#04-iteration)       |
-|  [02]   | `std::function_ref`, `move_only_function`, `copyable_function`           | Constrained parameter, member of type `F`, `std::function` |
-|  [03]   | `std::bind_back<fn>`                                                     | `bind_back(fn, last)`. `bind_front<fn>` exists             |
-|  [04]   | `std::indirect`, `polymorphic`                                           | `std::vector<Node>` in an arm, `std::unique_ptr`           |
-|  [05]   | `std::inplace_vector`, `hive`                                            | `boost::container::static_vector`, keyed `std::vector`     |
-|  [06]   | `std::submdspan`                                                         | `layout_stride::mapping` from the slice's first element    |
-|  [07]   | `std::simd`, `std::linalg`                                               | Vectorizable loop, `<simd/simd.h>` on Apple, Eigen         |
-|  [08]   | `std::start_lifetime_as`                                                 | `std::bit_cast` of copied bytes                            |
-|  [09]   | `std::generator`, `std::execution` senders                               | `std::jthread` with a stop token, Dispatch queues          |
-|  [10]   | `std::atomic<std::shared_ptr<T>>`, hazard pointers, `<rcu>`              | `std::shared_ptr<const T>` copied under a mutex            |
+| [INDEX] | [MISSING]                                                                | [USE]                                                                                                  |
+| :-----: | :----------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------- |
+|  [01]   | `views::chunk`, `slide`, `cartesian_product`, `cache_latest`, `as_input` | [Iteration forms](../functional/Cpp.md#04-iteration)                                                   |
+|  [02]   | `std::function_ref`, `move_only_function`, `copyable_function`           | Constrained parameter, member of type `F`, `std::function`                                             |
+|  [03]   | `std::bind_back<fn>`                                                     | `bind_back(fn, last)`. `bind_front<fn>` exists                                                         |
+|  [04]   | `std::indirect`, `polymorphic`                                           | `std::vector<Node>` in an arm, `std::unique_ptr`                                                       |
+|  [05]   | `std::inplace_vector`, `hive`                                            | `boost::container::static_vector`, keyed `std::vector`                                                 |
+|  [06]   | `std::submdspan`                                                         | `layout_stride::mapping` from the slice's first element                                                |
+|  [07]   | `std::simd`, `std::linalg`                                               | Vectorizable loop, `<simd/simd.h>` on Apple, Eigen                                                     |
+|  [08]   | `std::start_lifetime_as`                                                 | `std::bit_cast` of copied bytes, `__builtin_assume_aligned` in a `static_cast` for bytes read in place |
+|  [09]   | `std::generator`, `std::execution` senders                               | `std::jthread` with a stop token, Dispatch queues                                                      |
+|  [10]   | `std::atomic<std::shared_ptr<T>>`, hazard pointers, `<rcu>`              | `std::shared_ptr<const T>` copied under a mutex                                                        |
 
 ## [02]-[CLOSURES_AND_CALLABLES]
 

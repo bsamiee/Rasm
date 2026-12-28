@@ -327,9 +327,9 @@ This kernel blends dot products of row embeddings into a running Gram matrix. On
     auto previous = multiply.get_destination_cooperative_tensor<decltype(row_band), decltype(column_band), float>();
     multiply.run(row_band, column_band, product);
     previous.load(result);
-    for (short index = 0; index < product.get_capacity(); ++index) {
-        product.set(index, metal::fma(blend.x, product.get(index), blend.y * previous.get(index)));
-    }
+    each(Steps<uint(shape.m * shape.n)>(uint(product.get_capacity())), [&](const uint index) {
+        product.set(short(index), metal::fma(blend.x, product.get(short(index)), blend.y * previous.get(short(index))));
+    });
     metal::threadgroup_barrier(metal::mem_flags::mem_device);
     product.store(result);
 }

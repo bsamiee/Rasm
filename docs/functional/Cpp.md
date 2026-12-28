@@ -195,7 +195,7 @@ inline constexpr Overloaded each_leaf{
 - `traits(Kind) -> Traits` reads the enumerator table, and `ranges::find(magic_enum::enum_values<Kind>(), host, host_of)` reverses it
 - `magic_enum::enum_cast<Kind>(raw)` decodes C input, dropping values outside -128 to 127 without `customize::enum_range`, and `enum_flags_cast` masks
 - `std::array{Column{.name = "width", .value = &Row::width}, ...}` drives each reader, members of unlike types taking `std::tuple` and `std::apply`
-- Rows state what differs from default member initializers, C struct rows copy a base value, as `-Wmissing-designated-field-initializers` refuses gaps
+- Rows state what differs from default member initializers, and members a C struct's row leaves out are zero
 
 Layout is what clang-format writes at 200 columns from the tokens alone, so code is written in that form and never repacked by hand:
 - Calls, declarations, braced lists, and enumerations stay on one line while they fit
