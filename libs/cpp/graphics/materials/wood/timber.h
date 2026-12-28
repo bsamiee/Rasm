@@ -69,7 +69,7 @@ inline auto material_timber::operator()(const Surface_state held) const -> Surfa
     const Wood_sample soaked = traffic.erosion + traffic.baring + traffic.burnish + traffic.fuzz > 0.0F ? rubbed(traffic, rubbed_in) : rubbed_in;
     const auto warped = [&] {
         const Wood_cut seasoned = sawing.cut(board.with<&Surface_state::stock, &Surface_state::element>(face, key), {}, {}, number);
-        return seasoned.dried(plane_axis(laid.within, float2(1.0F, 0.0F)), lost, wood.wood.spiral);
+        return seasoned.dried(plane_axis(laid.within, float2(1.0F, 0.0F)), laid.half_extent.y, lost, wood.wood.spiral);
     };
     const auto rounded = [&] {
         const Dual<2> beyond = soaked.grain.growth - wood.stem.radius;

@@ -1,8 +1,8 @@
 {
     "material_sawing": {
         "plain": { "distance": 0.12, "stem_scatter": 3.0, "face_scatter": 0.16, "pith_scatter": 0.16, "turn_scatter": 6.2832, "seed": 3 },
-        "rift": { "distance": 0.19, "angle": 0.785, "stem_scatter": 3.0, "face_scatter": 0.06, "pith_scatter": 0.1, "turn_scatter": 6.2832, "seed": 3 },
-        "quarter": { "distance": 0.14, "angle": 1.5708, "stem_scatter": 3.0, "face_scatter": 0.02, "pith_scatter": 0.06, "turn_scatter": 6.2832, "seed": 3 },
+        "rift": { "distance": 0.19, "angle": 0.785, "angle_scatter": 0.35, "stem_scatter": 3.0, "face_scatter": 0.06, "pith_scatter": 0.1, "turn_scatter": 6.2832, "seed": 3 },
+        "quarter": { "distance": 0.14, "angle": 1.4, "angle_scatter": 0.34, "stem_scatter": 3.0, "face_scatter": 0.02, "pith_scatter": 0.06, "turn_scatter": 6.2832, "seed": 3 },
         "end": { "distance": 0.08, "pitch": 1.5708, "stem_scatter": 3.0, "face_scatter": 0.1, "pith_scatter": 0.1, "turn_scatter": 6.2832, "seed": 3 },
         "center": { "seed": 3 },
         "panel_edge": { "angle": 1.5708, "heading": 1.5708 },

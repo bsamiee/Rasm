@@ -14,6 +14,7 @@ typedef struct ROLE(finish, 0.3F) material_sawing {
     simd_float2 leaf PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and width of a leaf of veneer, 0 for a face in one piece") USUAL(0.0F, 3.0F);
     float distance PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Distance from the pith to the middle of the face, the first of a matched row") USUAL(0.02F, 0.3F);
     float angle PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Turn of the face away from the rings, 0 flat, 0.79 rift, 1.57 quarter");
+    float angle_scatter PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Range of that turn between logs, as a sawyer keeps boards near the quarter") USUAL(0.0F, 0.5F);
     float heading PARAMETER(parameter_unit_radian, -1.5708F, 1.5708F, "Turn of the grain from the length of the board");
     float pitch PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Angle between the face and the stem, 0 along it and 1.57 for end grain");
     float crossing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the boards turned across the others, which shows their ends in the edge of a crossed stack");
@@ -73,7 +74,7 @@ struct Wood_cut {
         return Dual_vector<3, 2>::made([&](const int lane) { return extent.value > 0.0F ? composed<3>(heading[lane] / extent, point) : Dual<2>(); });
     }
 
-    auto dried(const Dual<2> along, const float2 lost, const float spiral) const -> Dual<2> {
+    auto dried(const Dual<2> along, const float breadth, const float2 lost, const float spiral) const -> Dual<2> {
         const Dual<2> y = point[1].without_unresolved_variance();
         const Dual<2> z = point[2].without_unresolved_variance();
         const float2 across(-facing.y, facing.x);
@@ -83,7 +84,7 @@ struct Wood_cut {
         const Dual<2> swing = safe_div(z * middle.x - y * middle.y, length(y, z)) * nearness;
         const Dual<2> lever = z * facing.x - y * facing.y;
         const float leaning = wedge(middle, across) * nearness * (middle.y * facing.x - middle.x * facing.y) * nearness;
-        const float winding = 2.0F * spiral * lost.y / (1.0F + lost.y) * nearness;
+        const float winding = 2.0F * spiral * lost.y / ((1.0F + lost.y) * metal::length(float2(distance, breadth)));
         return (swing * lever - beside * leaning) * (lost.y - lost.x) + along * beside * winding;
     }
 };
@@ -119,7 +120,7 @@ inline auto material_sawing::cut(const Surface_state held, const Dual<2> level, 
     });
 
     const float2 lean = bearing(pitch + M_PI_2_F * float(laid.x < crossing));
-    const auto skew = rotation(angle);
+    const auto skew = rotation(angle + angle_scatter * (unit_draws(int4(as_type<int>(log), 1, 0, 0), seed).x - 0.5F));
     const auto azimuth = rotation(place.w);
     const float2 center(0.0F, distance + place.z);
     const Dual_vector<2, 2> section{{{path[0], local[0] * lean.y + path[1] * lean.x}}};
