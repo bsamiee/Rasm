@@ -2,11 +2,11 @@
 
 from collections.abc import Mapping
 from functools import cache
-from importlib import import_module
 from pathlib import Path
 from types import MappingProxyType
 
 from expression.collections import seq
+from MaterialX import getDefaultDataLibraryFolders, getDefaultDataSearchPath
 from MaterialX.PyMaterialXCore import createDocument, Document, LinearUnitConverter, ValueElement
 from MaterialX.PyMaterialXFormat import FilePath, FileSearchPath, loadLibraries, readFromXmlFileBase, XmlReadOptions
 from MaterialX.PyMaterialXGenShader import getUdimCoordinates
@@ -17,8 +17,8 @@ import numpy
 
 def search_path(search: tuple[Path, ...] = (), /) -> FileSearchPath:
     """Searches supplied folders before the MaterialX data path."""
-    paths: FileSearchPath = import_module("MaterialX.main").getDefaultDataSearchPath()
-    seq.iter(lambda folder: paths.prepend(FilePath(str(folder.resolve()))))(reversed(search))
+    paths = getDefaultDataSearchPath()
+    seq.iter(lambda folder: paths.prepend(str(folder.resolve())))(reversed(search))
     return paths
 
 
@@ -26,8 +26,7 @@ def search_path(search: tuple[Path, ...] = (), /) -> FileSearchPath:
 def data_library() -> Document:
     """Returns the shared MaterialX data library. Copy it to edit its definitions."""
     library = createDocument()
-    folders: list[str] = import_module("MaterialX.main").getDefaultDataLibraryFolders()
-    loadLibraries(tuple(map(FilePath, folders)), search_path(), library)
+    loadLibraries(getDefaultDataLibraryFolders(), search_path(), library)
     return library
 
 
@@ -49,7 +48,7 @@ def read_document(path: str | Path, /, *, search: tuple[Path, ...] = (), library
     source, location = createDocument(), Path(path).resolve()
     options = XmlReadOptions()
     options.readXIncludeFunction = included
-    readFromXmlFileBase(source, FilePath(str(location)), search_path((location.parent, *search)), options)
+    readFromXmlFileBase(source, str(location), search_path((location.parent, *search)), options)
     source.setDataLibrary(data_library() if library is None else library)
     return source
 
@@ -68,9 +67,9 @@ def resolved_filename(port: ValueElement, paths: FileSearchPath, /, *, tile: int
         resolver.setUvTileString(f"u{int(uv[0]) + 1}_v{int(uv[1]) + 1}")
     local = FileSearchPath()
     folder = Path(port.getActiveSourceUri()).parent
-    local.append(FilePath(str(folder)))
+    local.append(str(folder))
     local.append(paths)
-    found = local.find(FilePath(port.getResolvedValueString(resolver)))
+    found = local.find(port.getResolvedValueString(resolver))
     return str((folder / found.asString()).resolve())
 
 

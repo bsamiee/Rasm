@@ -1,6 +1,7 @@
 """Generate stubs for each native imaging library the build environment holds."""
 
 from abc import ABCMeta
+import ast
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack
 from dataclasses import replace
@@ -8,11 +9,12 @@ from functools import reduce
 from importlib import import_module, metadata
 from importlib.resources import files
 from importlib.util import find_spec
-from itertools import accumulate, takewhile
+from itertools import accumulate, chain
 from pathlib import Path
+from pkgutil import iter_modules
 import re
 from tempfile import TemporaryDirectory
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from typing import override
 
 from hatchling.builders.config import BuilderConfig
@@ -23,7 +25,7 @@ from pybind11_stubgen.parser.interface import IParser
 from pybind11_stubgen.parser.mixins.fix import FixMissingImports, RewritePybind11EnumValueRepr
 from pybind11_stubgen.parser.mixins.parse import ExtractSignaturesFromPybind11Docstrings
 from pybind11_stubgen.printer import Printer
-from pybind11_stubgen.structs import Argument, Function, InvalidExpression, Module, QualifiedName, ResolvedType, Value
+from pybind11_stubgen.structs import Annotation, Argument, Function, InvalidExpression, Module, QualifiedName, ResolvedType, Value
 from pybind11_stubgen.writer import Writer
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -45,6 +47,108 @@ _NULLABLE_RETURN = re.compile(
     """,
     re.VERBOSE,
 )
+_PATH_PARAMETER = re.compile(r"(?<!self)(: (?:[\w.]+\[)?File(?:Search)?Path)(?=[],) ])")
+
+# --- [SIGNATURES]
+
+_EXR = """
+class Part:
+    @property
+    def channels(self) -> dict[str, Channel]: ...
+    @property
+    def header(self) -> dict[str, typing.Any]: ...
+
+class File:
+    def __enter__(self) -> File: ...
+    def channels(self, part_index: typing.SupportsIndex = 0) -> dict[str, Channel]: ...
+    def header(self, part_index: typing.SupportsIndex = 0) -> dict[str, typing.Any]: ...
+    @property
+    def parts(self) -> list[Part]: ...
+
+def isOpenExrFile(filename: str, /) -> bool: ...
+"""
+_COLOR = """
+class ColorSpaceMenuParameters:
+    def getConfig(self) -> Config: ...
+"""
+_MATERIAL = """
+class Element:
+    def addChild(self, elementClass: typing.Never, name: str, typeString: str = "") -> typing.Never: ...
+    def getChild(self, name: str | None) -> Element | None: ...
+    def getChildOfType[E: {children}](self, elementClass: type[E], name: str) -> E | None: ...
+    def getChildrenOfType[E: {children}](self, elementClass: type[E]) -> list[E]: ...
+    def isA(self, elementClass: type[Element], category: str = "") -> bool: ...
+    def removeChildOfType(self, elementClass: type[{children}], name: str) -> None: ...
+
+class ValueElement:
+    def getDefaultValue(self) -> object: ...
+    def getValue(self) -> object: ...
+    def setValue(self, value: {values}, typeString: str = "") -> None: ...
+
+class InterfaceElement:
+    def getInputValue(self, name: str, target: str = "") -> object: ...
+    def setInputValue(self, name: str, value: {values}, typeString: str = "") -> Input: ...
+
+class PropertySet:
+    def getPropertyValue(self, name: str, target: str = "") -> object: ...
+    def setPropertyValue(self, name: str, value: {values}, typeString: str = "") -> Property: ...
+
+class GeomInfo:
+    def setGeomPropValue(self, name: str, value: {values}, typeString: str = "") -> GeomProp: ...
+"""
+_MATERIAL_PACKAGE = """
+from .PyMaterialXCore import *
+from .PyMaterialXFormat import *
+
+__version__: str
+readFromXmlFile = readFromXmlFileBase
+
+def createValueFromStrings(valueString: str, typeString: str) -> object: ...
+def getDefaultDataLibraryFolders() -> list[str]: ...
+def getDefaultDataSearchPath() -> FileSearchPath: ...
+def getTypeString(value: object) -> str | None: ...
+def getValueString(value: object) -> str | None: ...
+def isColorType(t: object) -> bool: ...
+def isColorValue(value: object) -> bool: ...
+def stringToBoolean(value: bool | str) -> bool: ...
+"""
+_DENOISING = """
+class Buffer:
+    @property
+    def device(self) -> Device: ...
+
+class Filter:
+    @property
+    def device(self) -> Device: ...
+    @property
+    def input_scale(self) -> float | None: ...
+    @input_scale.setter
+    def input_scale(self, value: float | None) -> None: ...
+    def set_image(self, name: str, image: object, format: Format | None = None, width: int | None = None, height: int | None = None, byte_offset: int = 0, pixel_stride: int = 0, row_stride: int = 0) -> None: ...
+    def set_progress_monitor(self, func: Callable[[float], bool] | None) -> None: ...
+
+def image_info(array: object) -> tuple[int, int, int, int, int, int, bool, int]: ...
+"""
+_DENOISE = """
+from typing import Literal
+
+from ._mitsuba_oidn_ext import Device, Quality
+
+def denoise[A](
+    color: A,
+    albedo: object = None,
+    normal: object = None,
+    *,
+    hdr: bool = False,
+    srgb: bool = False,
+    clean_aux: bool = False,
+    quality: Quality = Quality.High,
+    input_scale: float | None = None,
+    filter: Literal["RT", "RTLightmap"] = "RT",
+    device: Device | None = None,
+    output: A | None = None,
+) -> A: ...
+"""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -56,7 +160,6 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
     _bindings: tuple[ModuleType, ...] = ()
     _namespace: str | None = None
     _nullable: tuple[type, ...] = ()
-    _returns: Mapping[str, str] = MappingProxyType({})
 
     @override
     def handle_module(self, path: QualifiedName, module: ModuleType) -> Module | None:
@@ -82,16 +185,17 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
             candidates = (vars(binding).get(name) for binding in self._bindings)
             return any(isinstance(candidate, type) and issubclass(candidate, self._nullable) for candidate in candidates)
 
-        def annotated(signature: Function, /) -> Function:
-            match signature:
-                case Function(returns=returned) if stated is not None and str(returned or stated) != "None":
-                    return replace(signature, returns=self.parse_annotation_str(stated))
-                case Function(returns=ResolvedType(name=name, parameters=None) as result) if _NULLABLE_RETURN.match(path[-1]) and is_nullable(name[-1]):
-                    return replace(signature, returns=ResolvedType(name=QualifiedName.from_str("typing.Optional"), parameters=[result]))
-                case _:
-                    return signature
+        def optional(annotation: Annotation, /) -> ResolvedType:
+            return ResolvedType(name=QualifiedName.from_str("typing.Optional"), parameters=[annotation])
 
-        stated = self._returns.get(".".join(tuple(filter(None, path))[-2:]))
+        def annotated(signature: Function, /) -> Function:
+            args = [replace(arg, annotation=optional(arg.annotation)) if arg.annotation is not None and str(arg.default) == "None" else arg for arg in signature.args]
+            match signature.returns:
+                case ResolvedType(name=name, parameters=None) as result if _NULLABLE_RETURN.match(path[-1]) and is_nullable(name[-1]):
+                    return replace(signature, args=args, returns=optional(result))
+                case _:
+                    return replace(signature, args=args)
+
         return list(map(annotated, super().handle_function(path, func)))
 
     @override
@@ -116,17 +220,6 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
     @override
     def parse_args_str(self, args_str: str) -> list[Argument]:
         return super().parse_args_str(scrub_opaque_defaults(self._pybind11_enum_pattern, args_str))
-
-
-class StubPrinter(Printer):
-    """Print signatures that preserve keyword-only defaults."""
-
-    @override
-    def print_function(self, func: Function) -> list[str]:
-        positional = takewhile(lambda arg: not (arg.kw_only or arg.variadic or arg.kw_variadic), func.args)
-        required = max((index for index, arg in enumerate(positional) if arg.default is None), default=0)
-        args = [*(replace(arg, default=None) for arg in func.args[:required]), *func.args[required:]]
-        return super().print_function(replace(func, args=args))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -157,20 +250,35 @@ def scrub_opaque_defaults(enum: re.Pattern[str], args: str, /) -> str:
     return "".join(chunks())
 
 
-def bound_parser(args: CLIArgs, bindings: tuple[ModuleType, ...] = (), namespace: str | None = None, nullable: tuple[type, ...] = (), returns: Mapping[str, str] = MappingProxyType({})) -> IParser:
-    """Compose native signature handling with the generator's parser, lookups of `nullable` classes answering None too and `returns` typing members by `Class.member`."""
+def bound_parser(args: CLIArgs, bindings: tuple[ModuleType, ...] = (), namespace: str | None = None, nullable: tuple[type, ...] = ()) -> IParser:
+    """Compose native signature handling with the generator's parser, lookups of `nullable` classes answering None too."""
     parser = stub_parser_from_args(args)
-    parser.__class__ = ABCMeta(BindingSignatures.__name__, (BindingSignatures, type(parser)), {"_bindings": bindings, "_namespace": namespace, "_nullable": nullable, "_returns": returns})
+    parser.__class__ = ABCMeta(BindingSignatures.__name__, (BindingSignatures, type(parser)), {"_bindings": bindings, "_namespace": namespace, "_nullable": nullable})
     return parser
 
 
-def generate(
-    destination: Path, *bindings: ModuleType, options: tuple[str, ...] = (), namespace: str | None = None, nullable: tuple[type, ...] = (), returns: Mapping[str, str] = MappingProxyType({})
-) -> None:
+def restated(stub: str, signatures: str, /) -> str:
+    """Returns a stub whose functions take the parameters and results stated for them, raising `KeyError` for one the stub lacks."""
+
+    def functions(tree: ast.Module, /) -> dict[tuple[str, str, tuple[str, ...]], ast.FunctionDef]:
+        owners = (("", tree.body), *((node.name, node.body) for node in tree.body if isinstance(node, ast.ClassDef)))
+        return {(owner, node.name, tuple(map(ast.unparse, node.decorator_list))): node for owner, body in owners for node in body if isinstance(node, ast.FunctionDef)}
+
+    tree = ast.parse(stub)
+    held = functions(tree)
+    for member, stated in functions(ast.parse(signatures)).items():
+        held[member].args, held[member].returns, held[member].type_params = stated.args, stated.returns, stated.type_params
+    return ast.unparse(tree)
+
+
+# --- [FILES]
+
+
+def generate(destination: Path, *bindings: ModuleType, options: tuple[str, ...] = (), namespace: str | None = None, nullable: tuple[type, ...] = ()) -> None:
     """Write a stub package for native modules."""
     args = arg_parser().parse_args(("--root-suffix=-stubs", *options, *(module.__name__ for module in bindings)), namespace=CLIArgs())
-    parser = bound_parser(args, bindings, namespace, nullable, returns)
-    run(parser, StubPrinter(invalid_expr_as_ellipses=True), args.module_names, str(destination), args.root_suffix, args.dry_run, Writer(stub_ext=args.stub_extension))
+    parser = bound_parser(args, bindings, namespace, nullable)
+    run(parser, Printer(invalid_expr_as_ellipses=True), args.module_names, str(destination), args.root_suffix, args.dry_run, Writer(stub_ext=args.stub_extension))
 
 
 def write_partial(destination: Path, package: str, modules: Mapping[str, str], /) -> None:
@@ -186,36 +294,34 @@ def write_partial(destination: Path, package: str, modules: Mapping[str, str], /
 
 def exr_stubs(destination: Path, module: ModuleType, /) -> None:
     """Type OpenEXR, whose binding names its containers without their elements."""
-    channels, header = f"dict[str, {module.__name__}.Channel]", "dict[str, typing.Any]"
-    returns = {
-        "File.__enter__": f"{module.__name__}.File",
-        "File.parts": f"list[{module.__name__}.Part]",
-        "File.channels": channels,
-        "File.header": header,
-        "Part.channels": channels,
-        "Part.header": header,
-    }
-    generate(destination, module, returns=returns)
+    generate(destination, module)
+    stub = destination / f"{module.__name__}-stubs" / "__init__.pyi"
+    planes = "dict[str, Channel] | dict[str, numpy.ndarray] | dict[str, Channel | numpy.ndarray]"
+    given = stub.read_text(encoding="utf-8").replace("header: dict, channels: dict", f"header: dict[str, typing.Any], channels: {planes}").replace("parts: list", "parts: list[Part]")
+    stub.write_text(restated(given, _EXR), encoding="utf-8")
 
 
-def color_stubs(destination: Path, module: ModuleType, /) -> None:
-    """Type OpenColorIO, whose lookups answer None for a name the config lacks and for a direction left unset."""
-    generate(
-        destination,
-        module,
-        options=(f"--enum-class-locations=.*:{module.GradingStyle.__module__}",),
-        nullable=(module.ColorSpace, module.Look, module.NamedTransform, module.PyConfigIOProxy, module.Transform, module.ViewTransform),
-    )
+def color_stubs(destination: Path, package: ModuleType, /) -> None:
+    """Type OpenColorIO, whose lookups answer None for a name the config lacks and for a transform or config left unset."""
+    module = package.GradingStyle.__module__
+    held = (package.ColorSpace, package.Config, package.ConfigMergingParameters, package.Look, package.NamedTransform, package.PyConfigIOProxy, package.Transform, package.ViewTransform)
+    generate(destination, package, options=(f"--enum-class-locations=.*:{module}",), nullable=held)
+    stub = destination.joinpath(f"{package.__name__}-stubs", *module.split(".")[1:], "__init__.pyi")
+    stub.write_text(restated(stub.read_text(encoding="utf-8"), _COLOR), encoding="utf-8")
 
 
 def material_stubs(destination: Path, package: ModuleType, /) -> None:
-    """Type MaterialX's native modules beside the Python ones it ships."""
-    renderer = f"{package.__name__}.PyMaterialXRenderMsl"
-    bindings = (
-        *(import_module(f".{member}", package.__name__) for member in ("PyMaterialXCore", "PyMaterialXFormat", "PyMaterialXGenShader", "PyMaterialXGenMsl", "PyMaterialXRender")),
-        *((import_module(renderer),) if find_spec(renderer) is not None else ()),
-    )
-    core, _, shading, _, render, *_ = bindings
+    """Type MaterialX's native modules, the methods its Python layer adds to them, and the package itself."""
+
+    def loaded(name: str, /) -> Iterator[ModuleType]:
+        """Yields a native module, none where this host lacks a graphics library the module links."""
+        try:
+            yield import_module(f"{package.__name__}.{name}")
+        except ImportError:
+            return
+
+    bindings = tuple(chain.from_iterable(loaded(found.name) for found in iter_modules(package.__path__) if found.name.startswith("PyMaterialX")))
+    core, shading, render = (import_module(f"{package.__name__}.PyMaterialX{part}") for part in ("Core", "GenShader", "Render"))
     enums = tuple(
         f"--enum-class-locations=^{re.escape(member.__qualname__)}$:{module.__name__}"
         for module in bindings
@@ -241,28 +347,29 @@ def material_stubs(destination: Path, package: ModuleType, /) -> None:
             render.Mesh,
             render.MeshStream,
         ),
-        returns={"ValueElement.getValue": "builtins.object"},
     )
-    write_partial(destination, package.__name__, {})
+    stubs = destination / f"{package.__name__}-stubs"
+    given, paths = ((stubs / f"PyMaterialX{part}.pyi").read_text(encoding="utf-8") for part in ("Core", "Format"))
+    children = " | ".join(name.removeprefix("_addChild") for name in vars(core.Element) if name.startswith("_addChild"))
+    values = " | ".join((*(kind.__name__ for kind in vars(import_module(f"{package.__name__}.datatype"))["_typeToName"]), "list[typing.Any]", "tuple[typing.Any, ...]"))
+    write_partial(
+        destination,
+        package.__name__,
+        {
+            "__init__.pyi": _MATERIAL_PACKAGE,
+            "PyMaterialXCore.pyi": restated(given, _MATERIAL.format(children=children, values=values)),
+            "PyMaterialXFormat.pyi": _PATH_PARAMETER.sub(r"\1 | str", paths),
+        },
+    )
 
 
 def denoising_stubs(destination: Path, package: ModuleType, /) -> None:
-    """Split the native buffer view's optional dtype before required shape into both legal call forms."""
+    """Type Open Image Denoise's `denoise`, name the classes its own stub calls objects, and split `view`, whose dtype can be left out before a required shape."""
     source = next(path for path in files(package).iterdir() if path.name.endswith(".pyi"))
     signature = re.compile(r"^( +)(def view\(self, dtype: str)( = [^,]+), (shape: .+?:)$", re.MULTILINE)
-    body = signature.sub(r"\1@overload\n\1\2, \4 ...\n\n\1@overload\n\1\2\3, *, \4", source.read_text(encoding="utf-8"))
-    write_partial(destination, package.__name__, {source.name: "from typing import overload\n" + body})
-
-
-def dtype_stubs(destination: Path, package: ModuleType, /) -> None:
-    """Qualify the builtin `type` in NumPy's dtype classes, whose own `type` property shadows it in releases that leave it bare."""
-    source = files(package).joinpath("__init__.pyi")
-    given = source.read_text(encoding="utf-8")
-    owners = re.compile(r"^class (?:_DTypeMeta|dtype)\b.*?(?=^\S)", re.DOTALL | re.MULTILINE)
-    bare = re.compile(r"#.*|(?<![\w.])type(?=\[)")
-    qualified = owners.sub(lambda owner: bare.sub(lambda found: "builtins.type" if found[0] == "type" else found[0], owner[0]), given)
-    if qualified != given:
-        write_partial(destination, package.__name__, {source.name: qualified})
+    given = signature.sub(r"\1@overload\n\1\2, \4 ...\n\n\1@overload\n\1\2\3, *, \4", source.read_text(encoding="utf-8"))
+    native = f"from collections.abc import Callable\nfrom typing import overload\n{given}\nclass Error(RuntimeError): ...\n"
+    write_partial(destination, package.__name__, {source.name: restated(native, _DENOISING), "_denoise.pyi": _DENOISE})
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
@@ -273,7 +380,7 @@ class StubsHook(BuildHookInterface[BuilderConfig]):
 
     @override
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
-        writers = {"OpenEXR": exr_stubs, "PyOpenColorIO": color_stubs, "MaterialX": material_stubs, "mitsuba_oidn": denoising_stubs, "numpy": dtype_stubs}
+        writers = {"OpenEXR": exr_stubs, "PyOpenColorIO": color_stubs, "MaterialX": material_stubs, "mitsuba_oidn": denoising_stubs}
         with ExitStack() as scope:
             generated = Path(scope.enter_context(TemporaryDirectory()))
             for name in filter(find_spec, writers):
