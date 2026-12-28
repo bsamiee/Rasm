@@ -1,10 +1,10 @@
 #pragma once
 
 #include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #endif
 
