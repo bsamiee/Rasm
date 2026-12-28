@@ -1,0 +1,32 @@
+{
+    "chains": {
+        "wall_by_kiln_heat": {
+            "width": 1.2,
+            "synonyms": ["brick firing series", "kiln temperature"],
+            "source": "studies/evidence/masonry/clay.md, firing_color and firing_pores: one clay at 800, 950 and 1100 °C. Move heat, and shrinkage, cracks and color follow by the curves of the clay",
+            "fields": { "heat": { "stage": "field_value", "value": 1323.0, "least": 1073.0, "most": 1473.0, "unit": "kelvin" } },
+            "stages": [
+                { "stage": "material_fired_clay", "base": "handmade", "kiln": { "temperature": { "field": "heat" } } },
+                { "stage": "material_pointing", "base": "lime" }
+            ]
+        },
+        "wall_damp_below_a_joint": {
+            "width": 1.2,
+            "synonyms": ["rising damp under a damp-proof course", "damp brick wall foot"],
+            "source": "A line that wanders by up to 12 cm and ends at the bed joint eight courses down, where a damp-proof course lies. Heights are a choice",
+            "fields": {
+                "line": { "stage": "field_ramp", "start": [0.0, 0.66, 0.0], "end": [0.0, 1.66, 0.0] },
+                "course": { "stage": "field_ramp", "start": [0.0, 0.6, 0.0], "end": [0.0, 1.6, 0.0] },
+                "patches": { "stage": "field_patches", "reach": 0.4, "finest": 0.004, "exponent": 3.0, "share": 0.6, "rise": 1.0, "seed": 11 },
+                "swing": { "stage": "field_combination", "operation": "product", "first": "patches", "other": 0.12, "share": 1.0 },
+                "drawn": { "stage": "field_combination", "operation": "sum", "first": "line", "second": "swing", "share": 1.0 },
+                "damp": { "stage": "field_combination", "operation": "least", "first": "drawn", "second": "course", "share": 1.0 }
+            },
+            "stages": [
+                { "stage": "material_fired_clay", "base": "handmade" },
+                { "stage": "material_pointing", "base": "lime" },
+                { "stage": "material_stain", "base": "water", "spacing": 0.0, "size": 0.03, "front": { "field": "damp" }, "washing": 0.1, "wet": 0.9 }
+            ]
+        }
+    }
+}
