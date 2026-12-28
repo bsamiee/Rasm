@@ -104,10 +104,7 @@
             "fines": { "body": { "color": [0.31, 0.15, 0.08] }, "pitch": 0.006, "relief": 0.0012, "seed": 5 },
             "swell": { "amplitude": 0.0099, "wavelength": 0.7, "hurst": 0.7, "ductility": 0.9 },
             "stones": {
-                "aggregate": {
-                    "packing": { "grading": "talus", "shape": { "base": "crushed", "flatness": 0.45, "elongation": 0.58, "roundness": 0.2 }, "clustering": { "reach": [0.6, 0.6, 0.6], "contrast": 0.28 }, "seed": 6 },
-                    "parts": [{ "name": "limestone", "kind": "limestone", "share": 1.0 }]
-                },
+                "aggregate": { "packing": { "grading": "talus", "shape": { "base": "crushed", "flatness": 0.45, "elongation": 0.58, "roundness": 0.2 }, "clustering": { "reach": [0.6, 0.6, 0.6], "contrast": 0.28 }, "seed": 6 }, "parts": [{ "name": "limestone", "kind": "limestone", "share": 1.0 }] },
                 "exposure": { "recess": 0.09 },
                 "face": { "amplitude": 0.00085, "wavelength": 0.03, "hurst": 0.75, "ductility": 0.35 },
                 "roughness": 0.88
