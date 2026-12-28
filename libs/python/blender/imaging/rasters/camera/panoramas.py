@@ -9,10 +9,10 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
-from rasm.rasters.arithmetic import ARRAYS, Elementwise, Namespace
-from rasm.rasters.frames import Quad
 from scipy.spatial.transform import RigidTransform, Rotation
 
+from rasm.rasters.arithmetic import ARRAYS, Elementwise, Namespace
+from rasm.rasters.frames import Quad
 from rasm.records.fields import Bearing, Finite, Inclination, NonNegative, Positive, Unit
 from rasm.records.structs import Case
 

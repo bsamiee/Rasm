@@ -5,8 +5,8 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import pytest
-from rasm.rasters.frames import displaced, Homography, Quad, Raster, Rectangle, slope, softened, StMap, tapped
 
+from rasm.rasters.frames import displaced, Homography, Quad, Raster, Rectangle, slope, softened, StMap, tapped
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
