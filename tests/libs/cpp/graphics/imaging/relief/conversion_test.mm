@@ -96,30 +96,94 @@ TEST_CASE("Normals report the slope variance a coarser texel hides", "[gpu][reli
     });
 }
 
+TEST_CASE("Normals beside a border or a hole take the side that is there, and a hole covers nothing", "[gpu][relief]") {
+    constexpr auto side = 8UZ;
+    constexpr auto hole = 27UZ;
+    with_image(side, side, [](const Image& image) static {
+        constexpr std::array pitch{0.5F, 0.25F};
+        const Relief_passes passes{image};
+        const auto plane = image.plane(side, side, [&](std::size_t x, std::size_t y) {
+            const float height = (0.3F * pitch[0] * static_cast<float>(x)) - (0.2F * pitch[1] * static_cast<float>(y));
+            return std::array{(y * side) + x == hole ? std::numeric_limits<float>::quiet_NaN() : height, 0.0F, 0.0F, 1.0F};
+        });
+        const Relief_domain domain{.texel_size = {pitch[0], pitch[1]}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
+        const auto normals = passes.target();
+        const std::array steps{step("height_normals",
+            image.extent,
+            {{.index = 0U, .texture = normals}, {.index = 1U, .texture = plane}, {.index = 2U, .texture = passes.target()}},
+            {{.index = 1U, .buffer = image.uniform(domain)}})};
+        const double length = std::hypot(0.3, 0.2, 1.0);
+        image.each_pixel(image.read(normals, steps), [&](std::size_t x, std::size_t y, const auto& observed) {
+            const auto expected = (y * side) + x == hole ? std::array{0.0, 0.0, 1.0, 0.0} : std::array{-0.3 / length, -0.2 / length, 1.0 / length, 1.0};
+            CAPTURE(x, y);
+            CHECK_THAT(observed, Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-5}));
+        });
+    });
+}
+
+TEST_CASE("Normals reduced level by level hold the slope and hidden variance of one reduction", "[gpu][relief]") {
+    with_image(3U, 3U, [](const Image& image) static {
+        constexpr auto side = 27UZ;
+        const Relief_passes passes{image};
+        const auto heights = image.plane(side, side, [](std::size_t x, std::size_t y) static { return std::array{static_cast<float>(((x * 7U) + (y * 11U)) % 13U) / 13.0F, 0.0F, 0.0F, 1.0F}; });
+        const std::vector<test::metal::Buffer_binding> metric{
+            {.index = 1U, .buffer = image.uniform(Relief_domain{.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic})}
+        };
+        const auto middle = MTLSizeMake(9U, 9U, 1U);
+        const std::array normals{passes.target(), passes.target(middle), passes.target()};
+        const std::array moments{passes.target(), passes.target(middle), passes.target()};
+        const auto reduced = [&](std::size_t level, MTLSize grid, id<MTLTexture> relief, id<MTLTexture> facing, id<MTLTexture> hidden) {
+            return step("height_normals",
+                grid,
+                {{.index = 0U, .texture = normals[level]},
+                    {.index = 1U, .texture = relief},
+                    {.index = 2U, .texture = moments[level]},
+                    {.index = 3U, .texture = facing},
+                    {.index = 4U, .texture = hidden}},
+                metric);
+        };
+        const std::array steps{reduced(0U, image.extent, heights, nil, nil), reduced(1U, middle, heights, nil, nil), reduced(2U, image.extent, nil, normals[1], moments[1])};
+        const auto chained = image.read(moments[2], steps);
+        const auto direct = checked(image.gpu.read_texture<std::array<float, 4>>(moments[0]));
+        const auto facing = checked(image.gpu.read_texture<std::array<float, 4>>(normals[0]));
+        const auto turned = checked(image.gpu.read_texture<std::array<float, 4>>(normals[2]));
+        image.each_pixel(chained, [&](std::size_t x, std::size_t y, const auto& observed) {
+            const auto at = (y * 3U) + x;
+            CAPTURE(x, y);
+            CHECK_THAT(observed, Catch::Matchers::RangeEquals(direct[at], test::Tolerance{1e-5}));
+            CHECK_THAT(turned[at], Catch::Matchers::RangeEquals(facing[at], test::Tolerance{1e-5}));
+        });
+    });
+}
+
 TEST_CASE("Reductions in one step or two hold the range, mean and variance of an uneven field, holes left out", "[gpu][relief]") {
     constexpr auto width = 13UZ;
     constexpr auto height = 7UZ;
-    const auto [split, hole] = GENERATE(table<std::size_t, std::size_t>({{1U, 45U}, {3U, width * height}}));
+    const auto [split, hole] = GENERATE(table<std::size_t, std::size_t>({{1U, 45U}, {3U, width * height}, {3U, 45U}}));
     with_image(1U, 1U, [&](const Image& image) {
         constexpr double base = 1000.0;
         const auto signal = [&](std::size_t at) { return at == hole ? std::numeric_limits<double>::quiet_NaN() : base + (0.125 * static_cast<double>((at * 37U) % 91U)); };
         const Relief_passes passes{image};
         const auto field = image.plane(width, height, [&](std::size_t x, std::size_t y) { return std::array{0.0F, static_cast<float>(signal((y * width) + x)), 0.0F, 1.0F}; });
-        const auto middle = passes.target(MTLSizeMake(split, split, 1U));
+        const auto size = MTLSizeMake(split, split, 1U);
+        const auto middle = passes.target(size);
+        const auto filled = passes.target(size);
         const auto whole = passes.target();
-        const auto level = image.uniform(Relief_level{.reduced = 0U, .channel = 1U});
         const std::array steps{
-            step("relief_statistics", MTLSizeMake(split, split, 1U), {{.index = 0U, .texture = middle}, {.index = 1U, .texture = field}}, {{.index = 0U, .buffer = level}}),
+            step("relief_statistics",
+                size,
+                {{.index = 0U, .texture = middle}, {.index = 1U, .texture = field}, {.index = 2U, .texture = filled}, {.index = 3U, .texture = nil}},
+                {{.index = 0U, .buffer = image.uniform(Relief_level{.reduced = 0U, .channel = 1U})}}),
             step("relief_statistics",
                 image.extent,
-                {{.index = 0U, .texture = whole}, {.index = 1U, .texture = middle}},
+                {{.index = 0U, .texture = whole}, {.index = 1U, .texture = middle}, {.index = 2U, .texture = nil}, {.index = 3U, .texture = filled}},
                 {{.index = 0U, .buffer = image.uniform(Relief_level{.reduced = 1U, .channel = 0U})}})
         };
         const auto observed = image.read(whole, steps).front();
         const auto samples = std::views::indices(width * height) | std::views::filter([&](std::size_t at) { return at != hole; }) | std::views::transform(signal) | std::ranges::to<std::vector>();
-        const auto size = static_cast<double>(samples.size());
-        const double mean = std::ranges::fold_left(samples, 0.0, std::plus{}) / size;
-        const double variance = std::ranges::fold_left(samples, 0.0, [&](double sum, double sample) { return sum + ((sample - mean) * (sample - mean)); }) / size;
+        const auto count = static_cast<double>(samples.size());
+        const double mean = std::ranges::fold_left(samples, 0.0, std::plus{}) / count;
+        const double variance = std::ranges::fold_left(samples, 0.0, [&](double sum, double sample) { return sum + ((sample - mean) * (sample - mean)); }) / count;
         const auto [low, high] = std::ranges::minmax(samples);
         CAPTURE(split, hole);
         CHECK_THAT(observed, Catch::Matchers::RangeEquals(std::array{mean, low, high, variance}, test::Tolerance{.absolute = 2e-3}));

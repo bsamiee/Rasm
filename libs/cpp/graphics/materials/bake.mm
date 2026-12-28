@@ -1049,27 +1049,24 @@ struct material_raster {
         };
         const std::vector<Argument> arguments{
             {.slot = 0U, .value = bytes(rule)},
-            {.slot = 2U, .value = Range{.buffer = storing.room<Region_tally>(raster.height + 1U)}},
+            {.slot = 2U, .value = Range{.buffer = storing.room<std::uint32_t>(raster.height + 1U)}},
             {.slot = 3U, .value = Range{.buffer = made.pieces}},
             {.slot = 4U, .value = Range{.buffer = storing.room<Region_link>(lines * region_seam_lines)}},
             {.slot = 5U, .value = Range{.buffer = made.regions}}
         };
         const auto rows = MTLSizeMake(raster.height, 1U, 1U);
         const auto entries = MTLSizeMake(rule.capacity, 1U, 1U);
-        const std::array joined{std::pair{"region_joins", raster}, std::pair{"region_roots", rows}, std::pair{"region_offsets", MTLSizeMake(1U, 1U, 1U)}};
-        const auto run = [&](const auto& step) { dispatch(step.first, step.second, {values, nil, made.labels}, arguments); };
-        run(std::pair{"region_runs", rows});
-        std::ranges::for_each(joined, run);
-        std::ranges::for_each(joined, run);
-        std::ranges::for_each(
-            std::array{
-                std::pair{"region_numbers", rows},
-                std::pair{"region_seams", MTLSizeMake(lines, rule.diagonal != 0U ? std::size_t{region_seam_lines} : 2UZ, 1U)},
-                std::pair{"region_places", entries},
-                std::pair{"region_measures", rows},
-                std::pair{"region_shapes", entries}
-            },
-            run);
+        const auto run = [&](const char* kernel, MTLSize grid, double weight = 1.0) { dispatch(kernel, grid, {values, nil, made.labels}, arguments, weight); };
+        const auto across = static_cast<double>(raster.width);
+        run("region_runs", rows, across);
+        run("region_joins", raster);
+        run("region_roots", raster);
+        run("region_offsets", MTLSizeMake(1U, 1U, 1U), static_cast<double>(raster.height));
+        run("region_numbers", rows, across);
+        run("region_seams", MTLSizeMake(lines, rule.diagonal != 0U ? std::size_t{region_seam_lines} : 2UZ, 1U));
+        run("region_places", entries);
+        run("region_measures", rows, across);
+        run("region_shapes", entries);
         return made;
     }
 
@@ -1090,18 +1087,13 @@ struct material_raster {
         const std::vector<Argument> arguments{
             {.slot = 0U, .value = bytes(Relief_boundary{.level = level, .channel = outline.channel})},
             {.slot = 2U, .value = Range{.buffer = storing.room<std::uint16_t>(texels * 2U)}},
-            {.slot = 3U, .value = Range{.buffer = storing.room<std::uint16_t>(texels * 8U)}},
-            {.slot = 4U, .value = Range{.buffer = storing.room<std::uint32_t>(texels)}},
-            {.slot = 5U, .value = Range{.buffer = storing.room<std::uint16_t>(texels)}}
+            {.slot = 3U, .value = Range{.buffer = storing.room<std::uint32_t>(domain.down == metal_wrap_mode_code_periodic ? texels * 2U : texels)}},
+            {.slot = 4U, .value = Range{.buffer = storing.room<std::uint32_t>(texels)}}
         };
-        std::ranges::for_each(
-            std::array{
-                std::pair{"boundary_edges", raster},
-                std::pair{"boundary_rows", MTLSizeMake(raster.height, 2U, 1U)},
-                std::pair{"boundary_columns", MTLSizeMake(raster.width, 2U, 1U)},
-                std::pair{"boundary_distances", raster}
-            },
-            [&](const auto& step) { dispatch(step.first, step.second, {mask, distances}, arguments); });
+        const auto run = [&](const char* kernel, MTLSize grid, double weight = 1.0) { dispatch(kernel, grid, {mask, distances}, arguments, weight); };
+        run("boundary_edges", raster);
+        run("boundary_rows", MTLSizeMake(raster.height, 2U, 1U), static_cast<double>(raster.width));
+        run("boundary_distances", MTLSizeMake(raster.width, 1U, 1U), static_cast<double>(raster.height));
         const auto groups = label_regions(mask, {.low = level, .high = INFINITY, .channel = outline.channel, .diagonal = outline.diagonal, .capacity = outline.capacity});
         const id<MTLTexture> cut_from = image(MTLPixelFormatRGBA32Float, raster.width, raster.height);
         const id<MTLTexture> lifts = image(MTLPixelFormatRGBA32Float, raster.width, raster.height);
@@ -1390,7 +1382,7 @@ struct material_raster {
 
     auto placement_bytes() const -> std::pair<double, double> {
         constexpr auto drawn = 3.0 * sizeof(simd_float4) + sizeof(simd_uint2);
-        constexpr auto drawing = 13.0 * sizeof(std::uint16_t) + 2.0 * sizeof(std::uint32_t) + (sizeof(Region_piece) + sizeof(Region)) / static_cast<double>(texels_per_region);
+        constexpr auto drawing = 5.0 * sizeof(std::uint32_t) + (sizeof(Region_piece) + sizeof(Region)) / static_cast<double>(texels_per_region);
         constexpr auto integrating = pyramid_share * (sizeof(simd_float2) + sizeof(float)) + sizeof(float);
         const auto texels = Window{.size = extent}.texels();
         const bool raised = environment.given.relief == nullptr && environment.given.normals != nullptr;

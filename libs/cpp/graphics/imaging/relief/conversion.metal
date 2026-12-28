@@ -52,17 +52,28 @@ struct Block_rise {
 [[kernel]] void height_normals(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> heights [[texture(1)]],
     metal::texture2d<float, metal::access::write> moments [[texture(2)]],
+    metal::texture2d<float, metal::access::read> normals [[texture(3)]],
+    metal::texture2d<float, metal::access::read> spreads [[texture(4)]],
     constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const uint2 extent = texture_extent(heights);
+    const bool measured = metal::is_null_texture(normals);
+    const uint2 extent = measured ? texture_extent(heights) : texture_extent(normals);
     const float2 ratio = float2(extent) / float2(texture_extent(output));
-    const auto summed = fold_footprint(Footprint(shading::sample_position(pixel) * ratio, ratio), extent, metal::float2x3(0.0F), [&](const uint2 at, const float share, const metal::float2x3 held) {
-        const float3 slope = raster_up(float3(surface_slope(heights, domain, at), 0.0F));
-        return held + share * metal::float2x3(slope, slope.xyx * slope.xyy);
+    const auto rising = [&](const uint2 at) { return float4(raster_up(float3(surface_slope(heights, domain, at), 0.0F)), float(present(heights.read(at).r))); };
+    const auto stated = [&](const uint2 at) {
+        const float4 normal = normals.read(at);
+        const float2 slope = normal_slope(normal.xyz);
+        return present(slope) ? float4(slope, 0.0F, normal.w) : float4(0.0F);
+    };
+    const auto summed = fold_footprint(Footprint(shading::sample_position(pixel) * ratio, ratio), extent, metal::float2x4(0.0F), [&](const uint2 at, const float share, const metal::float2x4 held) {
+        const float4 slope = measured ? rising(at) : stated(at);
+        const float3 spread = read_or(spreads, at, float4(0.0F)).xyz + slope.xyx * slope.xyy;
+        return held + share * slope.w * metal::float2x4(float4(slope.xyz, 1.0F), float4(spread, 0.0F));
     });
-    const float3 mean = summed[0];
-    const float3 variance = metal::max(summed[1] - mean.xyx * mean.xyy, float3(0.0F, 0.0F, -INFINITY));
-    output.write(float4(slope_normal(mean.xy), 1.0F), pixel);
+    const float covered = summed[0].w;
+    const float2 mean = safe_div(summed[0].xy, float2(covered));
+    const float3 variance = metal::max(safe_div(summed[1].xyz, float3(covered)) - mean.xyx * mean.xyy, float3(0.0F, 0.0F, -INFINITY));
+    output.write(float4(slope_normal(mean), metal::saturate(covered)), pixel);
     write_bound(moments, float4(variance, 1.0F), pixel);
 }
 
@@ -100,8 +111,11 @@ struct Block_rise {
     output.write(point.w > 0.0F && present(point) && present(height) && framed ? solved() : float4(0.0F, 0.0F, 1.0F, 0.0F), pixel);
 }
 
-[[kernel]] void relief_statistics(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Relief_level& level [[buffer(0)]]) {
+[[kernel]] void relief_statistics(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<float, metal::access::write> filled [[texture(2)]],
+    metal::texture2d<float, metal::access::read> shares [[texture(3)]],
+    constant Relief_level& level [[buffer(0)]]) {
     struct Pool {
         float3 moments;
         float2 range;
@@ -117,19 +131,19 @@ struct Block_rise {
             const auto [center, minimum, maximum, variance] = level.reduced != 0U ? stored : float4(float3(stored[level.channel & 3U]), 0.0F);
             const float origin = metal::select(center, held.pivot, held.moments.x > 0.0F);
             const float offset = center - origin;
-            const float3 counted = share * float3(1.0F, offset, variance + offset * offset);
+            const float3 counted = share * read_or(shares, at, float4(1.0F)).r * float3(1.0F, offset, variance + offset * offset);
             return present(offset) ? Pool{held.moments + counted, float2(metal::min(held.range.x, minimum), metal::max(held.range.y, maximum)), origin} : held;
         });
     const float2 mean = moments.yz / moments.x;
     output.write(float4(pivot + mean.x, range, metal::max(0.0F, mean.y - mean.x * mean.x)), pixel);
+    write_bound(filled, float4(moments.x), pixel);
 }
 
 [[kernel]] void relief_rises(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> normals [[texture(1)]], constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const auto slope = [&](const int2 offset) {
-        const float3 normal = raster_up(texel(normals, int2(pixel) + offset, domain.across, domain.down).xyz);
-        const float2 stated = safe_div(-normal.xy, float2(normal.z));
+        const float2 stated = normal_slope(raster_up(texel(normals, int2(pixel) + offset, domain.across, domain.down).xyz));
         return metal::select(float2(0.0F), stated, metal::isfinite(stated));
     };
     const float2 next(slope(int2(1, 0)).x, slope(int2(0, 1)).y);

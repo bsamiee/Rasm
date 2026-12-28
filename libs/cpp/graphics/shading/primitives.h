@@ -223,6 +223,21 @@ template <typename Field>
 
 // --- [GEOMETRY]
 
+template <typename Height>
+[[gnu::always_inline]] static inline auto height_slope(const Height height) -> float2 {
+    const float own = height(int2(0));
+    const auto rise = [&](const int2 step) {
+        const float2 change(height(step) - own, own - height(-step));
+        const bool2 held = metal::isfinite(change);
+        return safe_div(metal::dot(metal::select(float2(0.0F), change, held), float2(1.0F)), metal::dot(float2(held), float2(1.0F)));
+    };
+    return float2(rise(int2(1, 0)), rise(int2(0, 1)));
+}
+
+static inline auto slope_normal(const float2 slope) -> float3 { return safe_normalize(float3(-slope, 1.0F)); }
+
+static inline auto normal_slope(const float3 normal) -> float2 { return safe_div(-normal.xy, float2(normal.z)); }
+
 static inline auto bearing(const float angle) -> float2 {
     float cosine;
     const float sine = metal::sincos(angle, cosine);
@@ -253,23 +268,6 @@ static inline auto segment_offset(const float2 point, const float2 start, const 
     const float2 reach = point - start;
     const float squared = metal::length_squared(edge);
     return reach - edge * (squared > 0.0F ? metal::saturate(metal::dot(reach, edge) / squared) : 0.0F);
-}
-
-template <typename T>
-static inline auto disc_coverage(const T diameter, const float aspect) -> T {
-    const float height = metal::abs(aspect);
-    const T radius = metal::clamp(diameter, T(0.0F), T(metal::length(float2(1.0F, height))));
-    const auto chord = [&](const T distance) { return metal::sqrt(metal::max(radius - distance, T(0.0F)) * (radius + distance)); };
-    const T reach = metal::min(radius, T(1.0F));
-    const T knee = metal::min(chord(T(height)), reach);
-    const auto integrated = [&] {
-        const T low = chord(knee);
-        const T high = chord(reach);
-        const T angle = metal::precise::atan2(low * reach - knee * high, low * high + knee * reach);
-        const T area = knee + safe_div(high * reach - low * knee + radius * radius * angle, T(2.0F * height));
-        return metal::select(metal::saturate(area), reach, knee >= reach);
-    };
-    return metal::all(knee >= reach) ? reach : integrated();
 }
 
 namespace shading {
