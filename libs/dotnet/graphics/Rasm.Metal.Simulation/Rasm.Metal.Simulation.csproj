@@ -46,7 +46,7 @@
         <RecordType Include="$(RootNamespace).FluidSource" Declaration="simulation_fluid_source" />
         <RecordType Include="$(RootNamespace).AmbientFluid" Declaration="simulation_medium" />
         <RecordType Include="$(RootNamespace).OceanFoam" Declaration="simulation_foam" />
-        <RecordType Include="$(RootNamespace).ParticleSource.Children" Declaration="simulation_particle_child_source" />
+        <RecordType Include="$(RootNamespace).ParticleSource.Children" Declaration="simulation_particle_child_source" Looks="true" />
         <RecordType Include="$(RootNamespace).ParticleSource.Grid" Declaration="simulation_particle_grid_source" />
         <RecordType Include="$(RootNamespace).SimulationBody" Declaration="simulation_body" />
         <RecordType Include="$(RootNamespace).SimulationShape" Declaration="simulation_shape" />

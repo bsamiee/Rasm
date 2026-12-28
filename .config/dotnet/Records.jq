@@ -26,7 +26,7 @@ def look($record): .name | pascal | if test("^\\d") then ($record | bare | [scan
 
 def typed: $types[.] // "\($spaces[.] // error("\(.) stands in a header no RecordHeader row names")).\(bare)";
 
-def bound: . as $name | if $types[$name] // "" | endswith(".\($name)") then $types[$name] elif $spaces[$name] == $namespace then "\($namespace).\($name)" else "Rasm.Imaging.Shading.\($name)" end;
+def bound: . as $name | if $types[$name] // "" | endswith(".\($name)") then $types[$name] elif $spaces[$name] | IN($namespace, ($references | split(";")[-1])) then "\($spaces[$name]).\($name)" else "Rasm.Imaging.Shading.\($name)" end;
 
 def escaped: if IN("as", "base", "checked", "event", "fixed", "in", "is", "lock", "new", "object", "operator", "out", "params", "ref", "string") then "@\(.)" else . end;
 
@@ -165,8 +165,10 @@ def limits: .member as $member | .shape as $shape
 def credits: [(select(.family != null) | "Family = \(.family | tojson)"), (select(.source != null) | "Source = \(.source | tojson)"), (select(.synonyms != null) | "Synonyms = [\(.synonyms | map(tojson) | join(", "))]")]
     | if . == [] then "" else " { \(join(", ")) }" end;
 
-def looks: . as $record | "Preset<\(.name | bound)>" as $preset | "internal static class \(.name | bare)Presets {",
-    (.presets[] | . as $look | "    internal static \($preset) \(look($record.name)) { get; } = new(\(.name | tojson), \(.title | tojson), \($record | native($look; "")))\(credits);"),
+def looks($firsts): . as $record | [.parameters[] | select(.kind == "part" and $types[.part] == null) | .path] as $made | "Preset<\(.name | bound)>" as $preset | "internal static class \(.name | bare)Presets {",
+    (.presets[] | . as $look | "    internal static \($preset) \(look($record.name)) { get; } = new(\(.name | tojson), \(.title | tojson), \($record | native($look; "")))\(credits);",
+        (select($made != []) | unrolled($record) as $stated | $record | [properties | select(.member.path | IN($made[]))] as $parts | texts($firsts; $stated; "") as $text
+            | $parts[] | select(.name == $text.name) | "    internal static \(.type) \($look | look($record.name))\(.name) { get; } = \($text.text);")),
     "",
     "    internal static Seq<\($preset)> All { get; } = [\([.presets[] | look($record.name)] | join(", "))];",
     "}", "";
@@ -272,7 +274,8 @@ def filling: choices as $choices | . as $record | "    internal static \(.name) 
   def declared: (reduce $listed[].name as $name ({}; settled($name))) as $firsts | ($listed[] | . as $record | choices as $choices | .parameters[] | select(IN(.path; $choices[])) | union($record)),
       ([($listed[] | choices as $choices | .parameters[] | select((IN(.path; $choices[]) or given) | not) | .enumeration // empty), ($types | keys[])] | unique[] | select(typed | startswith("\($space).") and (ltrimstr("\($space).") | contains(".") | not)) | $enumerations[.] // empty | enumeration),
       ($listed[] | record($firsts));
-  def chosen: ($named[] | select(.[2] == "true" and (.[1] | startswith("\($references | split(";")[-1])."))) | $records[.[0]] // empty | select($spaces[.name] == $space) | looks);
+  def chosen: ($named[] | select(.[2] == "true" and (.[1] | startswith("\($references | split(";")[-1])."))) | $records[.[0]] // empty | select($spaces[.name] == $space)
+      | (reduce (.parameters[] | select(given or seeded | not) | .part // empty) as $part ({}; settled($part))) as $firsts | looks($firsts));
   def filled(fill): "internal static unsafe class \($space | split(".") | last)Parameters {", ($listed[] | fill), "}";
   ($form | split(";")) as $forms | ($forms != ["Parameters"]) as $declares | ($forms != ["Records"]) as $fills | ([chosen] != []) as $chooses
 | [(select($declares) | "System.ComponentModel", "System.ComponentModel.DataAnnotations", (select(references("Rasm.Editing")) | "Rasm.Editing.Properties")),

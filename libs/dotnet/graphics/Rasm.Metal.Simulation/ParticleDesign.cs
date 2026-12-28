@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Metal;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -56,6 +57,12 @@ public closed record ParticleSource(ParticleBirth Birth) {
 
     [Description("Particles of other sources, named by their place in the design from 0. Children can have children")]
     public sealed record Children(Seq<int> Parents, ParticleBirth Birth) : ParticleSource(Birth) {
+        [Description("Star of glowing drops at the end of each spark of mild steel, which are the particles of the first source")]
+        public static Children SteelBurst { get; } = Of(ParticleChildSourcePresets.SteelBurst.Value, ParticleChildSourcePresets.SteelBurstBirth);
+
+        [Description("Children by name, with their titles and where their numbers come from")]
+        public static Seq<Preset<Children>> Presets { get; } = [ParticleChildSourcePresets.SteelBurst.Map(static _ => SteelBurst)];
+
         [Description("Time from one birth to the next while the parent lives. None gives birth as the parent ends, by its age or by a force, and never as it leaves the box")]
         public Option<NodaTime.Duration> Every { get; init; }
 
@@ -64,6 +71,11 @@ public closed record ParticleSource(ParticleBirth Birth) {
 
         [Description("Share of the velocity of the parent they start with")]
         [Range(-1d, 1d)] public float Inherited { get; init; } = 0.5f;
+
+        private static Children Of(simulation_particle_child_source stated, ParticleBirth birth)
+            => new(toSeq(Range(0, 32)).Filter(place => (stated.parents >> place & 1u) is not 0u).Strict(), birth) {
+                Every = stated.occasion is simulation_particle_occasion.flight ? Some(NodaTime.Duration.FromSeconds(stated.every)) : None, Count = stated.count, Inherited = stated.inherited, Seed = stated.seed,
+            };
     }
 
     [Description("Another set of births")]
@@ -99,6 +111,11 @@ public sealed record ParticleDesign {
     public static ParticleDesign Sparks { get; } = new() {
         Sources = [new ParticleSource.Emitted(SimulationShape.Ball(Vector3.Zero, UnitsNet.Length.FromMillimeters(4)), ParticleEmission.Steady with { Rate = UnitsNet.Frequency.FromPerSecond(1500) }, ParticleBirth.Spark)],
         Forces = [ParticleGravity.Earth, ParticleAir.Still, ParticleBurning.Iron, ParticleHeat.Iron, ParticleMove.Plain, ParticleCollision.Ground],
+    };
+
+    [Description("Glowing mild steel from a grinder, whose sparks end in stars")]
+    public static ParticleDesign SteelSparks { get; } = Sparks with {
+        Sources = [.. Sparks.Sources.Map(static source => source with { Birth = ParticleBirth.SteelSpark }), ParticleSource.Children.SteelBurst],
     };
 
     [Description("Char that rises from a fire on its warm air and burns out")]
