@@ -5,7 +5,7 @@ from rasm.addons.registration.declarations import Registration
 from rasm.editors.interface.preferences import PreferencesPage
 from rasm.render.execution.slots import RENDER_HISTORY
 
-from . import interchange, sidebar, views
+from . import interchange, sidebar, viewport
 from .catalog import effect_chain
 from .color import looks
 from .render import export, queue
@@ -24,7 +24,7 @@ _registration = Registration(
         *image_editor.declarations,
         *metering.declarations,
         *color_chart.declarations,
-        *views.declarations,
+        *viewport.declarations,
         *interchange.declarations,
         *sidebar.declarations,
     ),
