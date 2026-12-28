@@ -38,7 +38,8 @@ typedef struct Guide_measure {
         const float level = light(rgb);
         const float lifted = metal::max(level, 0.0F) + black;
         const float scale = black > 0.0F ? M_LOG2E_F / lifted : 1.0F;
-        return float3(black > 0.0F ? metal::log2(lifted) : level, color * scale * (rgb.rb - level));
+        const float3 seen(black > 0.0F ? metal::log2(lifted) : level, color * scale * (rgb.rb - level));
+        return present(seen) ? seen : float3(0.0F);
     }
 #endif
 } Guide_measure;

@@ -114,7 +114,7 @@ extension URL {
 }
 
 extension CIImage {
-    fileprivate func placed(in area: CGRect, fit: picture_fit) -> CIImage {
+    func placed(in area: CGRect, fit: picture_fit) -> CIImage {
         let scale = SIMD2(area.width / extent.width, area.height / extent.height)
         let side =
             switch fit {

@@ -38,7 +38,12 @@ struct Averages {
 
     explicit Averages(const imaging_guided_filter& stated)
         : filter{stated},
-          reduction{stated.reduction != 0U ? stated.reduction : stated.radius >= 16U ? 4U : stated.radius >= 8U ? 2U : 1U},
+          reduction{
+              stated.reduction != 0U ? stated.reduction
+              : stated.radius >= 16U ? 4U
+              : stated.radius >= 8U  ? 2U
+                                     : 1U
+          },
           scalar{stated.scalar != 0U},
           colored{stated.guide.color > 0.0F} {}
 
