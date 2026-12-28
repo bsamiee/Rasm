@@ -10,7 +10,6 @@
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/site.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/dual.h"
 #include "loss.h"
@@ -250,22 +249,22 @@ template <typename... Type>
     const float2 extent = float2(region.extent.x, region.extent.y) * region.placement.texel;
     const Material_host host{held, surfaces, region, {pictures, extent}, texel};
     const Field_site at(whole ? whole_piece(held) : held.site);
-    fields_read(chain, Field_types<void, Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
+    fields_read(chain, Field_types<Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
         const uint place = read.step().result;
         place != 0U ? void(after[(place - 1U) * region.stride * region.stride + texel.index] = whole ? Field_sample(found.value) : found) : void();
         return count + 1U;
     });
 }
 
-#define MATERIAL_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_formed, stage)
+#define MATERIAL_STAGE(stage) INSTANTIATE(#stage, kernel, material_formed, stage)
 
 #define MATERIAL_WEAR(stage) \
-    INSTANTIATE_KERNEL(#stage, material_formed, stage, 1U, material_loss_worn); \
-    INSTANTIATE_KERNEL(#stage "_worn", material_lost, stage)
+    INSTANTIATE(#stage, kernel, material_formed, stage, 1U, material_loss_worn); \
+    INSTANTIATE(#stage "_worn", kernel, material_lost, stage)
 
 #define MATERIAL_BREAK(stage) \
-    INSTANTIATE_KERNEL(#stage, material_formed, stage, 1U, material_loss_broken); \
-    INSTANTIATE_KERNEL(#stage "_broken", material_lost, stage)
+    INSTANTIATE(#stage, kernel, material_formed, stage, 1U, material_loss_broken); \
+    INSTANTIATE(#stage "_broken", kernel, material_lost, stage)
 
 #else
 
