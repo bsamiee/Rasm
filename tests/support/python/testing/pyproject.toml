@@ -25,7 +25,6 @@ dependencies = [
 arrays    = ["numpy"]                                                                                                   # Seeded plates and array digests
 bench     = ["memray; sys_platform != 'win32'", "psutil", "pytest-benchmark", "pytest-memray; sys_platform != 'win32'"] # Benchmark fixture, memory budgets, allocation captures, and resident bytes off Darwin
 fonts     = ["fonttools"]                                                                                               # Probe fonts built in memory
-hosting   = ["anyio", "hypercorn"]                                                                                      # HTTP server a test hosts
 ocio      = ["opencolorio; python_version == '3.13'"]                                                                   # Session OCIO config on Blender's interpreter
 telemetry = ["opentelemetry-api", "opentelemetry-test-utils", "structlog"]                                              # Context, provider state and logging isolation
 
@@ -33,13 +32,9 @@ telemetry = ["opentelemetry-api", "opentelemetry-test-utils", "structlog"]      
 rasm_testing = "rasm.testing.plugin"
 
 [project.entry-points."pytest11.optional"]
-rasm_hosting   = "rasm.testing.hosting"
 rasm_telemetry = "rasm.testing.telemetry"
 rasm_bench     = "rasm.testing.bench"
 rasm_ocio      = "rasm.testing.ocio"
-
-[dependency-groups]
-test = ["httpx2"] # Client for the hosting fixture tests
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

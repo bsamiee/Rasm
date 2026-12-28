@@ -10,7 +10,7 @@ dependencies = [
     "expression",                        # Results, options, and collections of every stage and panel
     "msgspec",                           # Records and tagged unions for stage settings, looks, and review results
     "rasm-addons[telemetry]",
-    "rasm-blender-blend-files[addon]",
+    "rasm-blender-blend-files",
     "rasm-blender-compositing",
     "rasm-blender-datablocks",
     "rasm-blender-image-data[addon]",

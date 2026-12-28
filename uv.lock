@@ -7802,6 +7802,7 @@ name = "rasm-cli"
 version = "0.1.0"
 source = { editable = "libs/python/terminal/cli" }
 dependencies = [
+    { name = "anyio" },
     { name = "cyclopts" },
     { name = "expression" },
     { name = "msgspec" },
@@ -7965,7 +7966,7 @@ dependencies = [
     { name = "pytest" },
     { name = "rasm-records" },
     { name = "rasm-telemetry", extra = ["configuration", "faults", "otlp-http", "process"] },
-    { name = "rasm-testing", extra = ["hosting", "telemetry"] },
+    { name = "rasm-testing", extra = ["telemetry"] },
     { name = "structlog" },
 ]
 
@@ -7998,20 +7999,11 @@ bench = [
 fonts = [
     { name = "fonttools" },
 ]
-hosting = [
-    { name = "anyio" },
-    { name = "hypercorn" },
-]
 ocio = []
 telemetry = [
     { name = "opentelemetry-api" },
     { name = "opentelemetry-test-utils" },
     { name = "structlog" },
-]
-
-[package.dev-dependencies]
-test = [
-    { name = "httpx2" },
 ]
 
 [[package]]

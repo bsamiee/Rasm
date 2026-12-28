@@ -13,7 +13,7 @@ dependencies = [
     "pytest",                                                 # Fixtures, parameters, captured logs, and patched members
     "rasm-records",                                           # Faults a span records
     "rasm-telemetry[configuration,faults,otlp-http,process]", # Library under test with every extra its process scope and collector import
-    "rasm-testing[hosting,telemetry]",                        # HTTP server a test hosts, its answers, and the requests it received
+    "rasm-testing[telemetry]",                                # HTTP server a test hosts, its answers, and the requests it received
 
     # --- [LOGGING]
 

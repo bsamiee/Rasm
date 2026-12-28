@@ -12,13 +12,14 @@ requires-python   = ">=3.13"
 dependencies = [
     # --- [CORE]
 
+    "anyio",                                                                    # Event loop of async commands and results
     "expression",                                                               # Results every command answers in
     "msgspec",                                                                  # JSON-line encoding of command results
     "rasm-records",                                                             # Fault results and the reasons exit statuses key on
 
     # --- [COMMANDS]
 
-    "cyclopts>=5.5.1",                                                          # Meta app settings, command selection, and argument binding
+    "cyclopts>=5.9.0",                                                          # `allow_config` of a parameter from 5.9.0. Meta app settings, command selection, and argument binding
     "platformdirs>=4.14.5",                                                     # Per-user cache, log, runtime, and state folders on each platform
     "rich",                                                                     # Refused command lines printed without breaking them
     "sysexits>=0.5.0",                                                          # Portable process exit codes
