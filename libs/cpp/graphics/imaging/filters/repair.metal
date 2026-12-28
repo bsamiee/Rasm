@@ -1,3 +1,4 @@
+#include "downsampling.hxx"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
@@ -89,13 +90,12 @@ private:
         const float2 cell = metal::floor(place);
         const float2 beside = place - cell;
         const metal::float2x2 shares(1.0F - beside, beside);
-        const float3 sum = fold(Steps<4U>(), float3(0.0F), [&](const uint corner, const float3 held) {
-            const uint2 step(corner % 2U, corner / 2U);
+        const float4 sum = spread_sum<2U>(int2(0), [&](const int2 step) {
             const float weight = shares[step.x].x * shares[step.y].y;
-            return weight > 0.0F ? held + weight * normal_draws(int2(cell) + int2(step), branch(pass.seed, size)).xyz : held;
+            return weight > 0.0F ? weight * normal_draws(int2(cell) + step, branch(pass.seed, size)) : float4(0.0F);
         });
         const float2 power = shares[0] * shares[0] + shares[1] * shares[1];
-        return sum / metal::sqrt(power.x * power.y);
+        return sum.xyz / metal::sqrt(power.x * power.y);
     }
 };
 
@@ -135,12 +135,6 @@ inline auto grain_answer(const uint seen, const uint size) -> float {
     const int coarser = int(seen) - int(size);
     const float lattice = coarser < -2 ? 0.0F : coarser <= 1 ? grain_answers[coarser + 2] : grain_answers[3] * metal::powr(grain_fall, float(coarser - 1));
     return size == 0U ? metal::exp2(-2.0F * float(seen)) : size == 1U ? finest_drawn * lattice : lattice;
-}
-
-template <int Reach, typename Share>
-inline auto gathered(const Share share) -> float4 {
-    constexpr uint side = 2U * uint(Reach) + 1U;
-    return fold(Steps<side * side>(), float4(0.0F), [&](const uint tap, const float4 held) { return held + share(int2(uint2(tap % side, tap / side)) - Reach); });
 }
 
 inline auto reduced_share(const int2 offset) -> float {
@@ -190,7 +184,7 @@ struct Patch {
 
 [[kernel]] void imaging_spread_reduced(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> finer [[texture(1)]]) {
     const uint2 position = grid_position();
-    output.write(gathered<2>([&](const int2 offset) { return reduced_share(offset) * known_texel(finer, 2 * int2(position) + offset); }) / reduced_whole, position);
+    output.write(spread_sum<5U>(int2(-2), [&](const int2 offset) { return reduced_share(offset) * known_texel(finer, 2 * int2(position) + offset); }) / reduced_whole, position);
 }
 
 [[kernel]] void imaging_spread_joined(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -204,7 +198,7 @@ struct Patch {
         return share > 0.0F ? share * known_texel(coarse, place) : float4(0.0F);
     };
     const auto kept = [&](const int2 offset) { return kept_shares[metal::abs(offset.x)] * kept_shares[metal::abs(offset.y)] * known_texel(fine, at + offset); };
-    output.write(raised_share * gathered<1>(raised) + gathered<1>(kept), position);
+    output.write(raised_share * spread_sum<3U>(int2(-1), raised) + spread_sum<3U>(int2(-1), kept), position);
 }
 
 // --- [PATCHES]
@@ -259,7 +253,7 @@ struct Patch {
         return missed < held.missed ? Place{metal::rint(offset), missed} : held;
     };
     const auto drawn = [&](const uint index, const float share) {
-        const float2 draw = 2.0F * unit_draws(at + int2(pass.origin.x, pass.origin.y), branch(search.seed + pass.draw, index)).xy - 1.0F;
+        const float2 draw = 2.0F * unit_draws(at + int2(int(pass.origin.x), int(pass.origin.y)), branch(search.seed + pass.draw, index)).xy - 1.0F;
         return scale * share * (draw.x * search.reach * along + draw.y * metal::min(search.aside, search.reach) * across);
     };
     const auto started = [&] {

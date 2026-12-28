@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "domain.h"
+#include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
@@ -179,16 +180,12 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
     constant imaging_relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const auto around = [&] {
-        const float2 at = graphics::shading::sample_position(pixel) * float2(texture_extent(coarser)) / float2(texture_extent(heights)) - 0.5F;
-        const float2 base = metal::floor(at);
-        const float2 share = at - base;
-        const float2 sum = unrolled<0, 4>(float2(0.0F), [&](const int index, const float2 held) {
-            const int2 corner(index & 1, index >> 1);
-            const float height = texel(coarser, int2(base) + corner, domain.across, domain.down).r;
-            const float2 weight = metal::select(1.0F - share, share, corner != 0);
-            return present(height) ? held + weight.x * weight.y * float2(height, 1.0F) : held;
+        const float2 center = graphics::shading::sample_position(pixel) * float2(texture_extent(coarser)) / float2(texture_extent(heights));
+        const float4 wide = spread_from(center, [&](const int2 cell) {
+            const float height = texel(coarser, cell, domain.across, domain.down).r;
+            return present(height) ? float4(height, 0.0F, 0.0F, 1.0F) : float4(0.0F);
         });
-        return float4(present(sum.x / sum.y, sum.y > 0.0F), 0.0F, 0.0F, 1.0F);
+        return float4(present(wide.x, wide.w > 0.0F), 0.0F, 0.0F, 1.0F);
     };
     present(heights.read(pixel).r) ? void() : heights.write(around(), pixel);
 }

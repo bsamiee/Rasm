@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
@@ -74,10 +75,8 @@ constant uint stated_source [[function_constant(structure_constant_source)]];
     const Halved_grid below = own.below();
     const float2 extent = float2(own.base);
     const float2 center = own.center(int2(position)) / extent;
-    const float4 sum = fold(Steps<4U>(), float4(0.0F), [&](const uint index, const float4 held) {
-        const int2 cell = 2 * int2(position) + int2(uint2(index, index >> 1U) & 1U);
-        return below.holds(cell) && !marks.between(center, below.center(cell) / extent) ? held + float4(finer.read(uint2(cell)).xyz, 1.0F) : held;
-    });
+    const float4 sum = spread_sum<2U>(
+        2 * int2(position), [&](const int2 cell) { return below.holds(cell) && !marks.between(center, below.center(cell) / extent) ? float4(finer.read(uint2(cell)).xyz, 1.0F) : float4(0.0F); });
     output.write(float4(sum.xyz / metal::max(sum.w, 1.0F), 1.0F), position);
 }
 
@@ -93,24 +92,21 @@ constant uint stated_source [[function_constant(structure_constant_source)]];
     const Halved_grid above = grid.above();
     const float2 extent = float2(grid.base);
     const float2 center = grid.center(int2(position)) / extent;
-    const auto around = [&] {
-        return fold_above(int2(position), float4(0.0F), [&](const int2 cell, const float share, const float4 held) {
-            const auto met = [&] {
-                const float4 found = coarser.read(uint2(cell));
-                return held + share * float4(Orientation::doubled(found.xyz), found.w, 1.0F);
-            };
-            return above.holds(cell) && !marks.between(center, above.center(cell) / extent) ? met() : held;
-        });
+    const auto across = [&](const int2 cell) {
+        const auto met = [&] {
+            const float4 found = coarser.read(uint2(cell));
+            return float4(Orientation::doubled(found.xyz), found.w, 1.0F);
+        };
+        return above.holds(cell) && !marks.between(center, above.center(cell) / extent) ? met() : float4(0.0F);
     };
-    const float4 sum = metal::is_null_texture(coarser) ? float4(0.0F) : around();
-    const float3 wide = safe_div(sum.xyz, float3(sum.w));
+    const float4 wide = metal::is_null_texture(coarser) ? float4(0.0F) : spread_from(0.5F * graphics::shading::sample_position(position), across);
     const float cells = float(1U << record.level) * float(1U << record.level);
-    const float smoothed = sum.w > 0.0F ? metal::saturate((record.structure.deviation * record.structure.deviation - (cells - 1.0F) / 3.0F) / cells) : 0.0F;
+    const float smoothed = wide.w > 0.0F ? metal::saturate((record.structure.deviation * record.structure.deviation - (cells - 1.0F) / 3.0F) / cells) : 0.0F;
     const float3 tensor = gathered.read(position).xyz;
     const float energy = tensor.x + tensor.z;
     const float2 own = Orientation::doubled(tensor) * safe_div(energy, energy + record.structure.faint * record.structure.faint);
     const auto filled = [](const float3 found, const float2 beyond) { return float3(found.xy + (1.0F - metal::saturate(metal::length(found.xy))) * beyond, found.z); };
-    const float3 held = metal::mix(filled(float3(own, metal::length(own)), wide.xy), wide, smoothed);
+    const float3 held = metal::mix(filled(float3(own, metal::length(own)), wide.xy), wide.xyz, smoothed);
     const auto below = [&] {
         const float4 last = under.read(position);
         return filled(float3(held.xy, held.z + (1.0F - held.z) * last.w), Orientation::doubled(last.xyz));

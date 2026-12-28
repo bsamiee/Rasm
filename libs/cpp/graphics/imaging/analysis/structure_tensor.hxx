@@ -5,13 +5,13 @@
 #include "structure_tensor.h"
 #ifndef __METAL_VERSION__
 #include <algorithm>
-#include <bit>
 #include <cstdint>
 #include <initializer_list>
 #include <ranges>
 #include <utility>
 #include <vector>
 
+#include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/scheduling/plan.hxx"
 #endif
 
@@ -55,11 +55,8 @@ inline auto form(scheduling::Plan& plan,
     const scheduling_resource& content,
     const imaging_structure& structure,
     scheduling::Resource outlines = scheduling::Resource::none) -> scheduling::Resource {
-    const auto levels = std::views::indices(static_cast<std::uint32_t>(std::bit_width(std::max({content.extent[0], content.extent[1], 1U}) - 1U)));
-    const auto leveled = [&](std::uint32_t level) {
-        const auto side = [&](std::uint32_t whole) { return (whole + (1U << level) - 1U) >> level; };
-        return scheduling::plane(content.format, side(content.extent[0]), side(content.extent[1]));
-    };
+    const auto levels = halvings(scheduling::plane(content.format, content.extent[0], content.extent[1]));
+    const auto count = static_cast<std::uint32_t>(levels.size());
     const auto staged = [&](const char* function, std::uint32_t level, const scheduling_resource& output, std::vector<scheduling::Resource> read) {
         const Structure_level record{.structure = structure, .level = level, .width = content.extent[0], .height = content.extent[1]};
         return plan.run({.function = function}, output, {.resources = std::move(read), .records = {scheduling::Record{record}}});
@@ -67,14 +64,14 @@ inline auto form(scheduling::Plan& plan,
     const auto shown = [](const Form_guide& guide) static { return guide.picture != scheduling::Resource::none; };
     const auto* const leading = std::ranges::find_if(guides, shown);
     return std::ranges::fold_left(guides | std::views::filter(shown) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource under, const Form_guide& guide) {
-        std::vector gathered{plan.run(
-            {.function = "imaging_structure_tensor"}, leveled(0U), {.resources = {guide.picture, outlines}, .constants = {scheduling::constant(structure_constant_source, guide.source)}})};
-        std::ranges::for_each(levels, [&](std::uint32_t level) { gathered.push_back(staged("imaging_structure_gather", level + 1U, leveled(level + 1U), {gathered.back(), outlines})); });
-        return std::ranges::fold_left(
-            std::views::indices(static_cast<std::uint32_t>(gathered.size())) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource above, std::uint32_t level) {
-                const auto ends = level == 0U;
-                return staged("imaging_structure_spread", level, ends && &guide == leading ? content : leveled(level), {gathered[level], above, outlines, ends ? under : scheduling::Resource::none});
-            });
+        const auto first =
+            plan.run({.function = "imaging_structure_tensor"}, levels.front(), {.resources = {guide.picture, outlines}, .constants = {scheduling::constant(structure_constant_source, guide.source)}});
+        const auto gather = [&](std::uint32_t level, scheduling::Resource finer) { return staged("imaging_structure_gather", level, levels[level], {finer, outlines}); };
+        const auto join = [&](std::uint32_t level, scheduling::Resource fine, scheduling::Resource coarse) {
+            const auto ends = level == 0U;
+            return staged("imaging_structure_spread", level, ends && &guide == leading ? content : levels[level], {fine, coarse, outlines, ends ? under : scheduling::Resource::none});
+        };
+        return spread_levels(first, count, count, gather, join).front().joined;
     });
 }
 
