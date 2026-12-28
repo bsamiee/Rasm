@@ -120,7 +120,7 @@
                 "depth": 0.012,
                 "bond": { "base": "running", "divisions": { "courses": { "scatter": [0, 0.04, 0] }, "stretchers": { "scatter": [0.3, 0, 0] }, "lapped": { "scatter": [0.3, 0, 0] } } },
                 "cut": [1, 1, 1],
-                "tolerance": { "shift": [0.004, 0.004], "size": [0.02, 0.006], "thickness": 0.005, "wander": 0.003, "reach": 0.08 },
+                "tolerance": { "shift": [0.004, 0.004], "size": [0.02, 0.006], "thickness": 0.005, "bow": 0.0015 },
                 "edge": "tumbled",
                 "turns": 1
             },

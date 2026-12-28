@@ -37,7 +37,7 @@
                 "joint": [0, 0],
                 "depth": 0.006,
                 "bond": { "base": "raking", "divisions": { "stretchers": { "scatter": [0.25, 0, 0] } } },
-                "tolerance": { "size": [0.022, 0.0007], "shift": [0.016, 0.0004], "lippage": [0.002, 0.002], "end_rise": 0.0016, "thickness": 0.003, "reach": 0.015, "span": 0.25, "drift": 0.0016 },
+                "tolerance": { "size": [0.022, 0.0007], "shift": [0.016, 0.0004], "lippage": [0.002, 0.002], "end_rise": 0.0016, "thickness": 0.003, "span": 0.25, "drift": 0.0016 },
                 "edge": "square",
                 "lap": [0.024, 0.0012],
                 "angle": 1.5708

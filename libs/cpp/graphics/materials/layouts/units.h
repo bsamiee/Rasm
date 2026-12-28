@@ -34,9 +34,7 @@ typedef struct SUBJECT(variation) material_tolerance {
     simd_float2 lippage PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Maximum departure from the face plane at either end along each axis, limited by the joint") USUAL(0.0F, 0.0016F);
     float end_rise PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Maximum in-plane rise from center to end, limited by the space left in the joints") USUAL(0.0F, 0.0016F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of how far a unit stands proud") USUAL(0.0F, 0.005F);
-    float wander PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of an outline from its straight line") USUAL(0.0F, 0.002F);
-    float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Longest distance between departures of an outline") USUAL(0.01F, 0.1F);
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure each halving of that distance keeps") USUAL(0.3F, 0.7F);
+    float bow PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Maximum lateral bow at midspan of the long arrises, zero at their ends") USUAL(0.0F, 0.0016F);
     float drift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Maximum departure of a course across its bed joint, limited to a quarter of the joint") USUAL(0.0F, 0.0016F);
     float span PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between departures of a course, 0 for straight ones") USUAL(0.5F, 3.0F);
 } material_tolerance;
@@ -66,7 +64,7 @@ typedef struct SUBJECT(form) material_unit_work {
     uint32_t kind WORD("Name of the kind of unit it shapes, as header, rubbed or voussoir");
     uint32_t reserved;
     simd_float2 lap PARAMETER(parameter_unit_radian, -0.5F, 0.5F, "Slope each of them leans at, its right end and its foot standing out over the next");
-    material_tolerance tolerance MEANING("How far they lie from their places. How often an outline wanders and how a whole course strays stays that of the layout");
+    material_tolerance tolerance MEANING("How far they lie from their places. The course follows the line of the layout");
     material_edge_section edge;
     material_crown crown MEANING("Shape of their face between its edges");
 } material_unit_work;
@@ -142,12 +140,8 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     }
 
     MEANING("Meters an outline strays from its place at most, that of the kind which strays farthest") auto straying() const -> float {
-        const auto strayed = [](const material_tolerance by) { return farthest_deviation * (metal::length(by.shift) + metal::length(by.size) + by.wander) + by.end_rise; };
+        const auto strayed = [](const material_tolerance by) { return farthest_deviation * (metal::length(by.shift) + metal::length(by.size)) + by.end_rise + by.bow; };
         return tolerance.drift + fold(Steps<field_rows_limit>(works.count), strayed(tolerance), [&](const uint index, const float held) { return metal::max(held, strayed(works.first[index].tolerance)); });
-    }
-
-    auto wanders() const -> bool {
-        return tolerance.reach > 0.0F && (tolerance.wander > 0.0F || row_where(works, [&](const uint index) { return works.first[index].tolerance.wander > 0.0F; }) < works.count);
     }
 
     auto divided() const -> bool { return metal::all(size > 0.0F) && (coursed() || bond.tiling.outlines.count > 0U); }
@@ -394,6 +388,7 @@ struct Unit_layout {
         float2 growth;
         float2 lean;
         float proud;
+        float bow;
         metal::float2x2 turned;
 
         static auto of(const material_tolerance by, const uint4 key, const Unit_frame frame, const float offset = 0.0F) -> Unit_pose {
@@ -410,13 +405,15 @@ struct Unit_layout {
             const float radius = metal::length(extent);
             const float rise = metal::min(by.end_rise, metal::min(free.x, free.y));
             const float2 lean = (2.0F * leant.yz - 1.0F) * metal::min(by.lippage, slack) / extent;
-            return {key, taken.xyz, taken.w, shift, growth, lean, normal_quantile(leant.w) * by.thickness, rotation((2.0F * leant.x - 1.0F) * rise / radius)};
+            return {key, taken.xyz, taken.w, shift, growth, lean, normal_quantile(leant.w) * by.thickness, (2.0F * unit_draws(key).w - 1.0F) * by.bow, rotation((2.0F * leant.x - 1.0F) * rise / radius)};
         }
 
-        auto setback(const Unit_frame frame, const Unit_distortion distortion, const Dual_vector<2, 2>& normal) const -> Dual<2> {
+        auto setback(const Unit_frame frame, const Unit_distortion distortion, const Dual_vector<2, 2>& normal, const Dual<2> along) const -> Dual<2> {
             const metal::float2x2 axes = rotation(frame.axis);
             const float2 lost = frame.half_extent * distortion.strain;
-            return abs(dot(normal, axes[0])) * lost.x + abs(dot(normal, axes[1])) * lost.y - abs(normal[0]) * growth.x - abs(normal[1]) * growth.y;
+            const Dual<2> fraction = along / metal::max(frame.half_extent.x, finest_relief);
+            const Dual<2> bent = bow * max(1.0F - fraction * fraction, 0.0F);
+            return dot(normal, axes[1]) * bent + abs(dot(normal, axes[0])) * lost.x + abs(dot(normal, axes[1])) * lost.y - abs(normal[0]) * growth.x - abs(normal[1]) * growth.y;
         }
 
         auto extent(const Unit_frame frame, const Unit_distortion distortion) const -> float2 {
@@ -424,8 +421,6 @@ struct Unit_layout {
             const float2 added(metal::dot(metal::abs(axes[0]), growth), metal::dot(metal::abs(axes[1]), growth));
             return metal::max(frame.half_extent * (1.0F - distortion.strain) + added, finest_relief);
         }
-
-        auto departure(const float wander) const -> float2 { return bearing(math_tau * unit_draws(words).w) * wander; }
     };
 
 private:
@@ -438,7 +433,6 @@ private:
     struct Unit_contact {
         float distance = FLT_MAX;
         Surface_corner corner;
-        float2 direction MEANING("Way the wander of the layout moves its outline, as long as a deviation of it is for this unit");
         Unit_frame frame MEANING("On the face in view");
         Unit_frame laid MEANING("On the face of the wall");
         Unit_identity own;
@@ -481,7 +475,6 @@ public:
     int2 lanes MEANING("Axes of the face in view: along and up on the face of the wall, through and up on a return, along and through on its top");
     float2 start;
     Distort distorted;
-    Dual_vector<2, 2> variation MEANING("Stray of an outline there, in deviations");
     material_unit_object wall;
     float margin;
     uint object MEANING("Number its draws take in, of the object and the instance");
@@ -529,19 +522,6 @@ public:
         return unit_corner({max(x, y), x.value >= y.value ? y : x, 1.0F, uint(beyond.x) + 2U * uint(beyond.y)}, words, half_extent);
     }
 
-    static auto outline_variation(const material_units& laid, const float2 period, const Surface_location& place, const uint seed) -> Dual_vector<2, 2> {
-        const material_tolerance tolerance = laid.tolerance;
-        const auto drawn = [&] {
-            const float reach = metal::max(tolerance.reach, finest_relief);
-            const metal::float2x2 pixel(place.dx.xy, place.dy.xy);
-            return Dual_vector<2, 2>::made([&](const int lane) {
-                const auto wave = fbm(branch(seed, uint(lane)), {.detail = metal::log2(reach / finest_relief), .roughness = tolerance.raggedness, .lacunarity = 2.0F}).repeating(period, reach);
-                return wave(place.point.xy, pixel).pulled_back(pixel);
-            });
-        };
-        return laid.wanders() ? drawn() : Dual_vector<2, 2>{};
-    }
-
     auto centered(const float2 middle) const -> float3 { return float3(start + grid.tile.laid * Laid_panel::plan(grid.tile.homed(middle), vault), 0.0F); }
 
     auto near(const float2 middle, const float2 half_box) const -> bool { return metal::all(metal::abs(at.point.xy - middle) <= half_box + margin); }
@@ -567,17 +547,14 @@ public:
             const Unit_identity own{drawn.element, place, frame.kind, drawn.lot, drawn.standing};
             const Projection view = projected(own.element, frame, at);
             const Unit_distortion distortion = distorted(own, center, grid.period);
-            const auto fired = [&](const Dual_vector<2, 2>& normal) { return view.pose.setback(frame, distortion, normal); };
+            const auto fired = [&](const Dual_vector<2, 2>& normal) { return view.pose.setback(frame, distortion, normal, plane_axis(view.local, frame.axis)); };
             const Unit_outline outline = outlined(view, fired);
             const Surface_corner corner = outline.corner.rounded(units.worked<&material_unit_work::edge, &material_units::edge>(frame.kind).corner);
-            const float wander = units.worked<&material_unit_work::tolerance, &material_units::tolerance>(frame.kind).wander;
-            const float2 direction = outline.sawn ? float2(0.0F) : view.pose.departure(wander);
-            const float distance = corner.distance().value + metal::dot(variation.value(), direction);
+            const float distance = corner.distance().value;
             const bool clipped = trim.value >= distance;
             return {
                 .distance = metal::max(trim.value, distance),
                 .corner = clipped ? Surface_corner{.across = trim} : corner,
-                .direction = clipped ? float2(0.0F) : direction,
                 .frame = frame,
                 .laid = frame,
                 .own = own,
@@ -710,7 +687,7 @@ public:
                     .break_depth = opened ? cut_open() : Dual<2>(),
                     .opening = -gone
                 },
-                max(found.corner.distance() + dot(variation, found.direction), gone),
+                max(found.corner.distance(), gone),
                 face + (fronted ? units.worked<&material_unit_work::crown, &material_units::crown>(found.own.kind).raised(square, half_extent, bow) : Dual<2>()),
                 sawn(),
                 1.0F - taken.x * taken.y
@@ -1334,7 +1311,7 @@ template <typename Distort>
                 const auto pose = Unit_layout<Distort>::Unit_pose::of(by, cell_words(raw.own.element), frame);
                 const Surface_location local = turned_by(metal::transpose(pose.turned), raw.within.shifted(float3(-pose.shift, 0.0F)));
                 const auto normal = border_normal(raw.within, distance);
-                const Dual<2> setback = distance + plane_axis(local, normal.value()) - plane_axis(raw.within, normal.value()) + pose.setback(frame, change, normal);
+                const Dual<2> setback = distance + plane_axis(local, normal.value()) - plane_axis(raw.within, normal.value()) + pose.setback(frame, change, normal, plane_axis(local, frame.axis));
                 const metal::float2x2 axes = rotation(float3(raw.along).xy);
                 const float2 center = float3(raw.center).xy + axes * pose.shift;
                 const auto shifted = with<&Surface_unit::within, &Surface_unit::half_extent, &Surface_unit::center, &Surface_unit::along>(raw,
@@ -1400,7 +1377,6 @@ template <typename Distort>
                 lanes,
                 first + part.place,
                 distorted,
-                Unit_layout<Distort>::outline_variation(*this, grid.tile.period, facing == 0U ? wall : at, branch(seed, 3U)),
                 belongings,
                 reach,
                 named(held.object.object, held.object.instance),
@@ -1447,8 +1423,7 @@ template <typename Distort>
             const auto inside = [&]() __attribute__((always_inline)) -> Unit_layout<Distort> {
                 const auto local = [&](const Surface_location& place) { return turned_by(laid_in.grid.tile.stated, place.shifted(float3(-laid_in.place, 0.0F))); };
                 const Surface_location site = local(still);
-                const auto stray = Unit_layout<Distort>::outline_variation(*this, 0.0F, still.shifted(float3(-laid_in.place, 0.0F)), branch(seed, 3U));
-                return {site, site, laid_in.grid, *this, lanes, first + laid_in.place, distorted, stray, belongings, reach, base.object, base.instance};
+                return {site, site, laid_in.grid, *this, lanes, first + laid_in.place, distorted, belongings, reach, base.object, base.instance};
             };
             const Unit_layout<Distort> layout = filled ? inside() : base;
             const auto searched = [&]() __attribute__((always_inline)) { return coursed() || filled ? layout.courses(set_out(laid_in), max(trim, tiles.rim)) : tiles.tiles; };

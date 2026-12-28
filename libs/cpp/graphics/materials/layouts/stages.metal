@@ -133,8 +133,7 @@ struct Unit_rows {
             each(Steps<field_rows_limit>(count), [&](const uint index) { corners[first + index] = corner(index); });
             const auto seated = [&] {
                 const material_tolerance by = layout.worked<&material_unit_work::tolerance, &material_units::tolerance>(unit.kind);
-                const float wander = by.wander > 0.0F && layout.tolerance.reach > 0.0F && unit.address.z != material_leaf_line ? layout.tolerance.reach : INFINITY;
-                const float step = metal::max(finest_relief, 0.125F * wander);
+                const float step = by.bow > 0.0F && unit.address.z != material_leaf_line ? metal::max(finest_relief, 0.125F * seat.size[0]) : INFINITY;
                 const auto measured = [&](const uint index, const uint held) {
                     return held
                            + side_steps(corners[first + index],
@@ -355,7 +354,7 @@ static inline auto outlines_listed(const material_units& laid,
     const Unit_module grid = laid.module(period);
     const float2 middle = frame.low + (float2(frame.square) + 0.5F) * frame.cell - start;
     const Surface_location seen{float3(grid.tile.stated * middle, 0.0F), float3(0.0F), float3(0.0F)};
-    const Unit_layout<Unit_distortion> layout{seen, seen, grid, laid, int2(0, 1), start, {}, {}, wall, 0.0F, object, rows.instance};
+    const Unit_layout<Unit_distortion> layout{seen, seen, grid, laid, int2(0, 1), start, {}, wall, 0.0F, object, rows.instance};
     const float2 scale(metal::length(grid.tile.laid[0]), metal::length(grid.tile.laid[1]));
     const auto visited = [&](const uint held, const auto& unit) __attribute__((always_inline)) {
         const Unit_frame framed = layout.fitted(unit);
@@ -650,18 +649,12 @@ MATERIAL_LOSS(material_lost_units);
         return kiln.distorted({unit.element, 0U, unit.kind, unit.lot, unit.standing + 0.5F}, clays);
     };
     const Unit_distortion change = site.fired != 0U && !line ? fired() : Unit_distortion{};
-    const float2 drawing = pose.departure(by.wander);
-    const auto at = [&](const float2 point) { return Surface_location{float3(point, 0.0F), float3(0.0F), float3(0.0F), 1.0F, {{float3(site.tile.x, 0.0F, 0.0F), float3(0.0F, site.tile.y, 0.0F)}}}; };
     const auto corner = [&](const uint index) -> material_set_corner { return corners[unit.first_corner + index]; };
     const auto way = [&](const float2 point) { return middle + wall * (pose.shift + pose.turned * point); };
-    const auto drawn = [&](const float2 point) {
-        const auto variation = Unit_layout<Unit_distortion>::outline_variation(laid, float2(seat.period), at(way(point) - origin), branch(laid.seed, 3U));
-        return metal::dot(variation.value(), drawing);
-    };
     const float winding = wedge(wall[0], wall[1]) < 0.0F ? -1.0F : 1.0F;
     const auto setback = [&](const Outline_side side, const float2 point) {
-        const float amount = pose.setback(frame, change, varying_direction(side.normal, 0.0F)).value;
-        return corner(side.index).sawn != 0U ? metal::dot(side.normal, pose.shift) : winding * (amount + (by.wander > 0.0F ? drawn(point) : 0.0F));
+        const float amount = pose.setback(frame, change, varying_direction(side.normal, 0.0F), Dual<2>(metal::dot(point, frame.axis))).value;
+        return corner(side.index).sawn != 0U ? metal::dot(side.normal, pose.shift) : winding * amount;
     };
     const auto stated_at = [&](const uint index) {
         const material_set_corner found = corner(index);
@@ -684,14 +677,14 @@ MATERIAL_LOSS(material_lost_units);
                 return start.xy + (rotation(turn) * arc.normal - arc.normal) / arc.bend;
             };
             const float2 point = start.z == 0.0F ? metal::mix(start.xy, end.xy, share) : bent();
-            const auto wandering = [&] {
+            const auto bowed = [&] {
                 const float3 source = stated_at(index);
                 const float2 beyond = stated_at(next).xy;
                 const Outline_side own = outline_side(source, beyond, point, index);
                 const auto closer = [&](const uint, const float2 guess) { return point - own.normal * (own.level + setback(own, guess)); };
                 return fold(Steps<4U>(), point, closer);
             };
-            const float2 found = fixed ? point : way(part != 0U && by.wander > 0.0F && from.sawn == 0U ? wandering() : point);
+            const float2 found = fixed ? point : way(part != 0U && by.bow > 0.0F && from.sawn == 0U ? bowed() : point);
             points[seat.first + written + part] =
                 material_set_corner{found, count == 1U ? start.z : metal::tan(0.25F * curve_side_turn(start.z) / float(count)), from.ring, from.sawn, from.joint};
         };

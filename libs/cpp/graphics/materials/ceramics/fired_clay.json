@@ -426,7 +426,7 @@
             "breadth": 0.11275,
             "joint": [0.0015, 0.0015],
             "depth": 0.006,
-            "tolerance": { "shift": [0.0001, 0.0001], "size": [0.0002, 0.0002], "lippage": [0.000165, 0.0001], "end_rise": 8.8e-05, "thickness": 0.0003, "wander": 0.0002, "reach": 0.03, "raggedness": 0.5, "drift": 0.0003, "span": 1.5 },
+            "tolerance": { "shift": [0.0001, 0.0001], "size": [0.0002, 0.0002], "lippage": [0.000165, 0.0001], "end_rise": 8.8e-05, "thickness": 0.0003, "drift": 0.0003, "span": 1.5, "bow": 0.0001 },
             "edge": { "chips": { "share": 0.04, "size": 0.004, "slope": 0.4, "jag": 0.25, "hurst": 0.74, "halvings": 2 }, "width": 0.0005, "depth": 0.0004, "fullness": 2.0, "corner": 0.0004 },
             "lots": ["run"]
         },

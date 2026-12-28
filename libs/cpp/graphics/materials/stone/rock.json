@@ -1631,7 +1631,7 @@
         "flags": {
             "base": "paving",
             "source": "PavingExpert, Natural Stone Paving: old flags 18 to 36 inches wide with lengths that vary, here courses of two feet. studies/evidence/masonry/ground.md [03]: riven flags with joints of 9 to 15 mm. How far they settled is an estimate",
-            "tolerance": { "lippage": [0.0008, 0.0004], "end_rise": 0.0004, "thickness": 0.0015, "wander": 0.0012 },
+            "tolerance": { "lippage": [0.0008, 0.0004], "end_rise": 0.0004, "thickness": 0.0015, "bow": 0.0006 },
             "edge": "handled",
             "size": [0.738, 0.588],
             "joint": [0.012, 0.012],
@@ -1679,7 +1679,7 @@
             "base": "random_rubble",
             "source": "e-Zbornik 26, 2023, e-zbornik.gf.sum.ba/images/radovi/e-Zbornik_26_07_en.pdf, read in a search excerpt: stones about 1 m long and 600 to 800 mm high. Bulge, corners and joints are estimates",
             "bond": "cyclopean",
-            "tolerance": { "base": "rubble", "lippage": [0.004, 0.004], "thickness": 0.04, "wander": 0.014, "reach": 0.35 },
+            "tolerance": { "base": "rubble", "lippage": [0.004, 0.004], "thickness": 0.04, "bow": 0.007 },
             "edge": "boulder",
             "crown": { "rise": [0.06, 0.05], "fullness": 2.6, "share": 1.0, "rolls": 1 },
             "size": [1.02, 0.77],
@@ -1737,7 +1737,7 @@
                     }
                 }
             },
-            "tolerance": { "shift": [0.0001, 0.0001], "size": [0.0001, 0.0001], "lippage": [0.0004, 0.0002], "end_rise": 0.0004, "thickness": 0.0001, "wander": 0.0001, "reach": 0.01, "raggedness": 0.6 },
+            "tolerance": { "shift": [0.0001, 0.0001], "size": [0.0001, 0.0001], "lippage": [0.0004, 0.0002], "end_rise": 0.0004, "thickness": 0.0001, "bow": 5e-05 },
             "edge": "square",
             "size": [0.048, 0.048],
             "joint": [0.00045, 0.00045],

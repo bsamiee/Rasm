@@ -4,7 +4,7 @@
         "reference": "Japanese Stone Wall_Poly Haven",
         "width": 1.9,
         "formed": [
-            { "stage": "material_units", "base": "random_rubble", "size": [0.416, 0.264], "joint": [0.016, 0.016], "crown": { "base": "split_rubble", "rise": [0.004, 0.004] }, "edge": { "base": "hammer_dressed", "width": 0.007, "depth": 0.004, "corner": 0.012 }, "tolerance": { "base": "squared", "wander": 0.002 } },
+            { "stage": "material_units", "base": "random_rubble", "size": [0.416, 0.264], "joint": [0.016, 0.016], "crown": { "base": "split_rubble", "rise": [0.004, 0.004] }, "edge": { "base": "hammer_dressed", "width": 0.007, "depth": 0.004, "corner": 0.012 }, "tolerance": { "base": "squared", "bow": 0.001 } },
             {
                 "stage": "material_granite",
                 "base": "bianco_sardo",
@@ -83,7 +83,7 @@
                 "base": "coursed_rubble",
                 "size": [0.1875, 0.045],
                 "joint": [0.006, 0.006],
-                "tolerance": { "base": "squared", "wander": 0.0018, "drift": 0.0016 },
+                "tolerance": { "base": "squared", "drift": 0.0016, "bow": 0.0009 },
                 "crown": { "base": "split_courses", "rise": [0.004, 0.004] },
                 "edge": { "base": "hammer_dressed", "width": 0.007, "depth": 0.004, "corner": 0.005 }
             },
@@ -112,7 +112,7 @@
                 "base": "coursed_rubble",
                 "size": [0.2, 0.066],
                 "joint": [0.03, 0.034],
-                "tolerance": { "base": "rubble", "wander": 0.004, "thickness": 0.003 },
+                "tolerance": { "base": "rubble", "thickness": 0.003, "bow": 0.002 },
                 "crown": { "base": "split_courses", "rise": [0.004, 0.004] },
                 "edge": { "base": "hammer_dressed", "width": 0.007, "depth": 0.004, "corner": 0.012 }
             },
@@ -142,7 +142,7 @@
                 "bond": { "base": "random_ashlar", "divisions": { "blocks": { "halvings": 2 } } },
                 "size": [0.4, 0.36],
                 "joint": [0.03, 0.03],
-                "tolerance": { "base": "rubble", "wander": 0.005, "thickness": 0.005 },
+                "tolerance": { "base": "rubble", "thickness": 0.005, "bow": 0.0025 },
                 "edge": { "base": "hammer_dressed", "width": 0.007, "depth": 0.004, "corner": 0.023 },
                 "crown": { "base": "split_sandstone", "rise": [0.004, 0.004] }
             },

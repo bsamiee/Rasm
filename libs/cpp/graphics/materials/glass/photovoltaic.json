@@ -20,8 +20,8 @@
         }
     },
     "material_units": {
-        "modules": { "bond": "stack", "tolerance": { "shift": [0.001, 0.001], "lippage": [0.00012, 0.00012], "end_rise": 4.8e-05, "reach": 0.1, "span": 1.0 }, "edge": "square", "joint": [0.02, 0.02], "depth": 0.035, "turns": 1 },
-        "cells": { "bond": "stack", "tolerance": { "reach": 0.1, "span": 1.0 }, "edge": "square", "turns": 1 }
+        "modules": { "bond": "stack", "tolerance": { "shift": [0.001, 0.001], "lippage": [0.00012, 0.00012], "end_rise": 4.8e-05 }, "edge": "square", "joint": [0.02, 0.02], "depth": 0.035, "turns": 1 },
+        "cells": { "bond": "stack", "tolerance": {}, "edge": "square", "turns": 1 }
     },
     "material_electrode": {
         "silver_fingers": { "color": [0.72, 0.71, 0.68], "roughness": 0.45, "width": 4e-5, "rise": 1.5e-5, "count": 100, "overhang": -0.0012 },
@@ -63,7 +63,7 @@
         "shingled": {
             "base": "monocrystalline",
             "modules": { "size": [1.0, 1.64] },
-            "cells": { "bond": "stack", "tolerance": { "shift": [0.0001, 0.0001], "end_rise": 3.2e-05, "reach": 0.1, "span": 1.0 }, "edge": { "width": 0.0004, "depth": 0.00018, "fullness": 2.0 }, "size": [0.15675, 0.02995], "joint": [0.0025, 0.0] },
+            "cells": { "bond": "stack", "tolerance": { "shift": [0.0001, 0.0001], "end_rise": 3.2e-05 }, "edge": { "width": 0.0004, "depth": 0.00018, "fullness": 2.0 }, "size": [0.15675, 0.02995], "joint": [0.0025, 0.0] },
             "columns": 6,
             "rows": 53,
             "busbars": { "count": 0 },
@@ -88,7 +88,7 @@
         },
         "polycrystalline": {
             "base": "monocrystalline",
-            "cells": { "bond": "stack", "tolerance": { "shift": [0.0003, 0.0003], "end_rise": 0.00012, "reach": 0.1, "span": 1.0 }, "size": [0.156, 0.156], "joint": [0.003, 0.003] },
+            "cells": { "bond": "stack", "tolerance": { "shift": [0.0003, 0.0003], "end_rise": 0.00012 }, "size": [0.156, 0.156], "joint": [0.003, 0.003] },
             "wafer": { "texture": 0.42, "roughness": 0.36, "film": 0.082, "film_drift": 0.05, "film_spread": 0.045, "crystal": { "size": 0.0066, "spread": 0.45, "nucleation": 0.3, "width": 1.0, "thickness": 1.0, "raggedness": 0.12 }, "crystal_spread": 0.26, "twinned": 0.45, "twin": 0.0013, "seed": 7 },
             "source": "Mean crystals of 3.4 to 8.2 mm on wafers of 156 mm, PubMed 22966635 and Sol. Energy Mater. Sol. Cells S0927024818302976. Etching, twins and spread are chosen"
         },

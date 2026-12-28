@@ -31,7 +31,7 @@
         "width": 2,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_units", "base": "slats", "size": [4.1, 0.108], "joint": [0, 0.016], "depth": 0.019, "tolerance": { "size": [0, 0.00088], "wander": 0.00054 }, "bond": "stack" },
+            { "stage": "material_units", "base": "slats", "size": [4.1, 0.108], "joint": [0, 0.016], "depth": 0.019, "tolerance": { "size": [0, 0.00088], "bow": 0.00027 }, "bond": "stack" },
             { "stage": "material_sawing", "base": "plain" },
             { "stage": "material_log", "base": "larch", "grain": { "fibers": { "variety": 0.067, "contrast": 0.35, "clouding": 0.042 } }, "wood": { "living_variety": 0.054, "ring": 0.0041 } },
             { "stage": "material_tooling", "base": "bandsawn" },

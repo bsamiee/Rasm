@@ -276,7 +276,7 @@
                     "joint": [0.014, 0.014],
                     "lots": { "burnt": { "share": 0.012 } },
                     "edge": { "base": "worn", "chips": { "share": 0.64, "jag": 0.38 }, "width": 0.014, "depth": 0.005, "corner": 0.014 },
-                    "tolerance": { "base": "salvaged", "wander": 0.0032 }
+                    "tolerance": { "base": "salvaged", "bow": 0.0016 }
                 },
                 "clays": { "red": { "body": { "matrix": { "body": { "color": [0.188, 0.076, 0.045] }, "mottle": 0.18, "patch": 0.035, "relief": 0.00065, "pitch": 0.017, "speckle": 0.15 } } } },
                 "formings": [{ "base": "handmade", "swell": { "amplitude": 0.0011, "wavelength": 0.095 }, "pores": { "marks": { "share": 0.09, "size": 0.007 } } }]

@@ -223,7 +223,7 @@
         "scaffold_culm": { "base": "timber_culm", "bow": 0.12, "reversed": 0.5 }
     },
     "material_units": {
-        "culms": { "source": "Round pieces side by side, upright, each the width of its unit", "bond": "stack", "edge": "square", "size": [2.6, 0.052], "tolerance": { "size": [0.0, 0.0009], "reach": 1.0, "span": 10.0 }, "angle": 1.5708, "turns": 1, "seed": 55 },
+        "culms": { "source": "Round pieces side by side, upright, each the width of its unit", "bond": "stack", "edge": "square", "size": [2.6, 0.052], "tolerance": { "size": [0.0, 0.0009] }, "angle": 1.5708, "turns": 1, "seed": 55 },
         "slender_culms": { "base": "culms", "size": [2.6, 0.032] },
         "timber_culms": { "base": "culms", "size": [2.6, 0.091] },
         "stout_culms": { "base": "culms", "size": [3.0, 0.11] },

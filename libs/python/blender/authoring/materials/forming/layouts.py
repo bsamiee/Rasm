@@ -50,7 +50,7 @@ class Tolerance(msgspec.Struct, frozen=True, kw_only=True):
     shift: Annotated[Length, msgspec.Meta(description="Departure of a bed or a head joint from its line"), usual(0.0, 0.003)] = 0.0012
     lippage: Annotated[Length, msgspec.Meta(description="Maximum end departure from the face plane"), usual(0.0, 0.0016)] = 0.0005
     thickness: Annotated[Length, msgspec.Meta(description="How far a unit stands proud"), usual(0.0, 0.005)] = 0.0008
-    outline: Annotated[Relief, msgspec.Meta(description="Departure of an outline from its straight line")] = Relief(height=0.0009, wavelength=0.06)
+    bow: Annotated[Length, msgspec.Meta(description="Maximum bow across a unit at midspan"), usual(0.0, 0.0016)] = 0.00045
 
 
 class EdgeSection(msgspec.Struct, frozen=True, kw_only=True):
@@ -100,11 +100,12 @@ class Units(Process, frozen=True, kw_only=True):
         stock = framed(block, combine_xyz(block["Y"], block["X"] * -1.0, block["Z"])) + (combine_xyz(cut["Red"], cut["Green"], cut["Blue"]) - 0.5) * self.cut
 
         tolerance, edge = self.tolerance, self.edge
-        stray = tolerance.outline.at(stock, seed)
-        inward = half - abs(within)
+        along = math("DIVIDE", within["X"], half["X"])
+        bow = (cut["Blue"] * 2.0 - 1.0) * tolerance.bow * positive(1.0 - along * along)
+        inward = half - abs(within + combine_xyz(0.0, bow))
         corner = math("MINIMUM", edge.corner, math("MINIMUM", half["X"], half["Y"]) * 0.9)
         nook = combine_xyz(corner, corner) - inward
-        inset = corner - vector_math("LENGTH", vector_math("MAXIMUM", nook, 0.0)) - math("MINIMUM", math("MAXIMUM", nook["X"], nook["Y"]), 0.0) + stray
+        inset = corner - vector_math("LENGTH", vector_math("MAXIMUM", nook, 0.0)) - math("MINIMUM", math("MAXIMUM", nook["X"], nook["Y"]), 0.0)
         shoulder = (1.0 - math("DIVIDE", positive(inset), math("MAXIMUM", edge.width, 0.000001), clamp=True)) ** edge.fullness * edge.depth
         ends = (combine_xyz(seat["Red"], seat["Green"]) * 2.0 - 1.0) * math("MINIMUM", tolerance.lippage, math("MINIMUM", self.head_joint, self.bed_joint) * 0.5)
         slope = vector_math("DIVIDE", ends, half)

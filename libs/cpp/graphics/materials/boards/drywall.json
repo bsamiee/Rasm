@@ -3,7 +3,7 @@
         "drywall": {
             "source": "studies/evidence/masonry/cement.md, Taper of 0.51 to 2.29 mm. Board of 2.4 by 1.2 m",
             "bond": "running",
-            "tolerance": { "lippage": [0.00012, 0.00012], "reach": 0.1, "span": 1.0 },
+            "tolerance": { "lippage": [0.00012, 0.00012] },
             "edge": { "width": 0.05, "depth": 0.0012, "fullness": 1.0 },
             "size": [2.4, 1.2],
             "joint": [0.002, 0.002],
