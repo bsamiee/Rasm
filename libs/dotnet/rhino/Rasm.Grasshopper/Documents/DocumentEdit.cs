@@ -302,8 +302,7 @@ public sealed class DocumentEdit {
             from sources in WireGraph.Ends(document, middle.Inputs).Traverse(source => Existing(document, new WireEnds(source.InstanceId, middle.InstanceId)).Map(_ => source)).As()
             from targets in WireGraph.Ends(document, middle.Outputs).Traverse(target => Existing(document, new WireEnds(middle.InstanceId, target.InstanceId)).Map(_ => target)).As()
             let sourceIds = toHashSet(sources.Map(static source => source.InstanceId))
-            from paired in Fault.Unless(sources.Count > 0 && sources.Count == middle.Inputs.Count && targets.Count > 0
-                && targets.Count == middle.Outputs.Count && !targets.Exists(target => sourceIds.Contains(target.InstanceId)),
+            from paired in Fault.Unless(sources.Count > 0 && targets.Count > 0 && !targets.Exists(target => sourceIds.Contains(target.InstanceId)),
                 RhinoReason.Invalid, middle.InstanceId)
             from wired in (sources.Count, targets.Count) switch {
                 (1, 1) when sources[0].Outputs.IndexOf(targets[0].InstanceId) < 0 =>
