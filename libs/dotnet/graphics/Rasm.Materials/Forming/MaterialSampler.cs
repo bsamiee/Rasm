@@ -122,7 +122,7 @@ public sealed unsafe class MaterialSampler : IDisposable {
             material_status status = _session.Library.Table->sampler_write((material_sampler*)address, &stated, planes, (nuint)points.Planes.Count,
                 _session.Library.Address(points.Rows.Map(static rows => rows.Texture), pins), points.Rows.Map(static rows => rows.Mask).IfNone(0ul), parts, cancelled, share, &measure, &mean, error);
             GC.KeepAlive(points);
-            return (status, *share < 1d ? Option<(material_measure Measure, material_texel Mean)>.None : Some((measure, mean)));
+            return (status, *share < 1d ? Option<(material_measure Measure, material_texel Mean)>.None : Some((Measure: measure, Mean: mean)));
         }, points, progress, points.Textures).Map(static found => found.Map(static held => new MaterialView(new MaterialMeasure(held.Measure, material_texel.Properties), held.Mean)));
 
     [Description("Steps that look across the whole surface, and what the planes show of each")]

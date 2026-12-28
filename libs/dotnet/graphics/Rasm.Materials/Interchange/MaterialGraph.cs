@@ -204,8 +204,8 @@ internal sealed class MaterialGraph {
         ["acescg"] = ColorEncoding.Linear(Gamut.Acescg), ["lin_ap1"] = ColorEncoding.Linear(Gamut.Acescg), ["lin_ap1_scene"] = ColorEncoding.Linear(Gamut.Acescg),
         ["lin_displayp3"] = ColorEncoding.Linear(Gamut.DisplayP3), ["lin_p3d65_scene"] = ColorEncoding.Linear(Gamut.DisplayP3), ["lin_rec2020_scene"] = ColorEncoding.Linear(Gamut.Rec2020),
         ["srgb_displayp3"] = ColorEncoding.Srgb with { Gamut = Gamut.DisplayP3 }, ["srgb_p3d65_scene"] = ColorEncoding.Srgb with { Gamut = Gamut.DisplayP3 },
-        ["g22_rec709"] = new(Gamut.StandardRgb, new Transfer.Gamma(2.2f)), ["g22_rec709_scene"] = new(Gamut.StandardRgb, new Transfer.Gamma(2.2f)),
-        ["g18_rec709"] = new(Gamut.StandardRgb, new Transfer.Gamma(1.8f)), ["g22_ap1"] = new(Gamut.Acescg, new Transfer.Gamma(2.2f)), ["rec709_display"] = new(Gamut.StandardRgb, Transfer.Gamma.Rec709),
+        ["g22_rec709"] = new(Gamut.StandardRgb, Transfer.Gamma.Of(2.2f).ThrowIfFail()), ["g22_rec709_scene"] = new(Gamut.StandardRgb, Transfer.Gamma.Of(2.2f).ThrowIfFail()),
+        ["g18_rec709"] = new(Gamut.StandardRgb, Transfer.Gamma.Of(1.8f).ThrowIfFail()), ["g22_ap1"] = new(Gamut.Acescg, Transfer.Gamma.Of(2.2f).ThrowIfFail()), ["rec709_display"] = new(Gamut.StandardRgb, Transfer.Gamma.Rec709),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static readonly FrozenDictionary<string, (ImmutableArray<string> Ports, Operation Apply)> s_operations = new (string Node, ImmutableArray<string> Ports, Operation Apply)[] {
