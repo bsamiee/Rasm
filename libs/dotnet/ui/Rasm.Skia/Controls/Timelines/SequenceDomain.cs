@@ -163,6 +163,11 @@ public closed record SequenceDomain {
     public Fin<PlotPlane.Track> Track(Option<PhysicalAxis> along = default, Option<AxisRange> display = default)
         => ToAxis(display).Map(axis => new PlotPlane.Track(along.IfNone(PhysicalAxis.Horizontal), axis));
 
+    internal Guide Ruled(PhysicalAxis along, QuantityFormat format)
+        => new(along) {
+            Format = this is Sampled { Origin: not 0L } sampled ? Some<Func<float, string>>(at => format.Write(new Notation.Number(0), sampled.IndexOf(at))) : None,
+        };
+
     // --- [EDITING]
 
     public float Quantize(double raw, AxisRange display, Option<AxisRange> bounds = default, bool snap = true)
